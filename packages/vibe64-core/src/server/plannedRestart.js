@@ -35,7 +35,7 @@ import {
 
 const RECORD_SCHEMA = "vibe64.planned-restart-record.v1";
 const RECORD_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$/u;
-// How often the notice file is read; a notice gives five minutes' warning.
+// How often the notice file is read; a notice names its restart's time, minutes ahead.
 const POLL_MS = 5_000;
 // An editor that started at or after this long before the restart time, with no notice file, is the restarted one.
 const RESTART_START_SLACK_MS = 60_000;
