@@ -50,8 +50,8 @@ const SESSION_AREA = ".studio-ai-sessions";
 const PROJECT_BAR = ".studio-home-shell-project-controls";
 const SHOWN_SETTINGS = ".studio-ai-session-runtime:not([style*='display: none']) .project-settings";
 
-// expectUsable passes for a root that is not shown at all (it has no usable controls to check), so the root must be
-// shown, and only one: a selector that also matched a hidden session's copy would check that copy instead.
+// The root must be one shown element: expectUsable checks the first match, so a selector that also matched a hidden
+// session's copy could check that copy instead.
 async function expectUsableIn(page: Page, root: string, width: string) {
   await expect(page.locator(root), `${root} at ${width}`).toBeVisible();
   await expectUsable(page, root, width);

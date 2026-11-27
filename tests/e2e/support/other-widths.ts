@@ -16,8 +16,8 @@ const OPEN_OVERLAYS = ".v-overlay.v-overlay--active:not(.v-tooltip):not(.v-snack
  * Every control a person could not use at the current width: each control shown in `root` (a selector), or in the
  * topmost menu, dialog or other overlay open over the page (the highest in Vuetify's overlay stack; what it covers
  * waits until it closes), that once scrolled to lies outside the screen or under another element at its centre (its
- * own label, or another part of its own field, counts as itself; feedback that times out does not cover it), and a
- * root that scrolls sideways. A control that takes no pointer now (disabled) is not one a person can use at any width.
+ * own label, or another part of its own field, counts as itself; feedback that times out does not cover it), a root
+ * that is not shown while no overlay is open, and a root that scrolls sideways. A control that takes no pointer now (disabled) is not one a person can use at any width.
  * Empty when everything shown is usable at this width.
  */
 async function unusableControls(page: Page, root: string): Promise<string[]> {
@@ -26,7 +26,8 @@ async function unusableControls(page: Page, root: string): Promise<string[]> {
     const stackLevel = (content: Element) => Number.parseInt(getComputedStyle(content.parentElement!).zIndex, 10) || 0;
     const topmost = overlays.reduce<Element | null>((top, content) => top === null || stackLevel(content) >= stackLevel(top) ? content : top, null);
     const container = document.querySelector(rootSelector);
-    if (!container && overlays.length === 0) return [`${rootSelector} is not shown`];
+    // A hidden root shows no controls, so sweeping it would find nothing to refuse.
+    if (overlays.length === 0 && !container?.checkVisibility({ visibilityProperty: true })) return [`${rootSelector} is not shown`];
     const problems: string[] = [];
     if (overlays.length === 0 && container && container.scrollWidth > container.clientWidth + 1) {
       problems.push(`${rootSelector} scrolls sideways: ${container.scrollWidth}px of content in ${container.clientWidth}px`);
