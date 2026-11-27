@@ -488,10 +488,36 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
           } : {})
         });
       });
+      const listedTokenProviders = providerBatch === "resend" ? [["Resend", "resend"]] : providerBatch === "replicate" ? [["Replicate", "replicate"]] : providerBatch === "pipedrive" ? [["Pipedrive", "pipedrive"]] : providerBatch === "perplexity" ? [["Perplexity", "perplexity"]] : providerBatch === "notion" ? [["Notion", "notion"]] : providerBatch === "mapbox" ? [["Mapbox", "mapbox"]] : providerBatch === "mailgun" ? [["Mailgun", "mailgun"]] : providerBatch === "logo-dev" ? [["Logo.dev", "logo-dev"]] : providerBatch === "lexware" ? [["Lexware", "lexware"]] : providerBatch === "klipy" ? [["KLIPY", "klipy"]] : providerBatch === "incident-io" ? [["incident.io", "incident-io"]] : providerBatch === "google-maps" ? [["Google Maps Platform", "google-maps-platform"]] : ["gmail", "google-docs", "google-drive", "google-search-console", "google-sheets", "google-slides", "heygen", "hubspot", "lightspeed", "linear", "linkedin", "microsoft-excel", "microsoft-onedrive", "microsoft-onenote", "microsoft-outlook", "microsoft-sharepoint", "microsoft-teams", "fabric", "miro", "n8n", "oura", "existing-tokens", "existing-google", "compact-env", "compact-verification"].includes(providerBatch) ? [] : providerBatch === "gitlab-api" ? [["GitLab API", "gitlab-api"]] : providerBatch === "github-api" ? [["GitHub API", "github-api"]] : providerBatch === "gatewayapi" ? [["GatewayAPI", "gatewayapi"]] : providerBatch === "fireflies" ? [["Fireflies", "fireflies"]] : providerBatch === "firecrawl" ? [["Firecrawl", "firecrawl"]] : providerBatch === "elevenlabs" ? [["ElevenLabs", "elevenlabs"]] : providerBatch === "contentful" ? [["Contentful", "contentful"]] : providerBatch === "clay" ? [["Clay", "clay"]] : providerBatch === "calendly" ? [["Calendly", "calendly"]] : providerBatch === "airtable" ? [["Airtable", "airtable"]] : providerBatch === "apify" ? [["Apify", "apify"]] : providerBatch === "apollo" ? [["Apollo.io", "apollo-io"]] : providerBatch === "asana" ? [["Asana", "asana"]] : providerBatch === "brevo" ? [["Brevo", "brevo"]] : providerBatch === "attention" ? [["Attention", "attention"]] : providerBatch === "ashby" ? [["Ashby", "ashby"]] : null;
+      // The Resend and Firecrawl token flow runs in full in the responsive test, which pins the file it leaves
+      // (INTEGRATIONS_AFTER_TOKEN_FLOW); every other test that names no token providers of its own starts from that file
+      // instead of repeating the flow.
+      const tokenProviders = listedTokenProviders ?? (providerBatch === "responsive" ? [["Resend", "resend"], ["Firecrawl", "firecrawl"]] : []);
+      const startsAfterTokenFlow = listedTokenProviders === null && providerBatch !== "responsive";
+      if (providerBatch === "existing-tokens") tokenProviders.push(
+        ["Airtable", "airtable"], ["Notion", "notion"], ["Brevo", "brevo"],
+        ["ElevenLabs", "elevenlabs"], ["GitHub API", "github-api"], ["Apify", "apify"],
+        ["Calendly", "calendly"], ["HubSpot", "hubspot"], ["Linear", "linear"], ["Pipedrive", "pipedrive"],
+        ["GitLab API", "gitlab-api"], ["Tally", "tally"], ["Contentful", "contentful"], ["Asana", "asana"]
+      );
+      if (providerBatch === "additional-tokens") tokenProviders.push(
+        ["Stripe", "stripe"], ["Replicate", "replicate"],
+        ["incident.io", "incident-io"], ["Fireflies", "fireflies"]
+      );
+      if (providerBatch === "service-readers") tokenProviders.push(
+        ["HeyGen", "heygen"], ["Perplexity", "perplexity"], ["Supabase", "supabase"]
+      );
+      if (providerBatch === "storyblok") tokenProviders.push(["Storyblok", "storyblok"]);
+      if (providerBatch === "regional") tokenProviders.push(["Paddle", "paddle"], ["Mailgun", "mailgun"], ["Storyblok", "storyblok"]);
+      if (providerBatch === "platform-readers") tokenProviders.push(["Fireworks AI", "fireworks-ai"], ["GatewayAPI", "gatewayapi"], ["Polar", "polar"]);
+      if (providerBatch === "account-readers") tokenProviders.push(["Ashby", "ashby"], ["Lexware", "lexware"], ["Sevdesk", "sevdesk"]);
+      if (providerBatch === "sales-readers") tokenProviders.push(["Apollo.io", "apollo-io"], ["Attention", "attention"], ["Clay", "clay"]);
+      if (providerBatch === "path-readers") tokenProviders.push(["Telegram", "telegram"], ["KLIPY", "klipy"]);
+      if (providerBatch === "public-resources") tokenProviders.push(["Mapbox", "mapbox"], ["Google Maps Platform", "google-maps-platform"], ["Logo.dev", "logo-dev"]);
       const calendarFlow = ["calendar", "responsive"].includes(providerBatch);
       if (!calendarFlow && !["google-ads-search", "analytics", "bigquery", "aws"].includes(providerBatch)) {
         await writeFile(path.join(source, "integrations.json"),
-          ["compact-env", "compact-verification"].includes(providerBatch) ? INTEGRATIONS_AFTER_TOKEN_FLOW : INTEGRATIONS_AFTER_CALENDAR_FLOW);
+          ["compact-env", "compact-verification"].includes(providerBatch) || startsAfterTokenFlow ? INTEGRATIONS_AFTER_TOKEN_FLOW : INTEGRATIONS_AFTER_CALENDAR_FLOW);
       }
       await page.goto(`${DASHBOARD_PATH}/integrations`);
       const showProject = page.getByRole("button", { name: "Show project", exact: true });
@@ -976,27 +1002,6 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect(errors).toEqual([]);
         return;
       }
-      const tokenProviders = providerBatch === "resend" ? [["Resend", "resend"]] : providerBatch === "replicate" ? [["Replicate", "replicate"]] : providerBatch === "pipedrive" ? [["Pipedrive", "pipedrive"]] : providerBatch === "perplexity" ? [["Perplexity", "perplexity"]] : providerBatch === "notion" ? [["Notion", "notion"]] : providerBatch === "mapbox" ? [["Mapbox", "mapbox"]] : providerBatch === "mailgun" ? [["Mailgun", "mailgun"]] : providerBatch === "logo-dev" ? [["Logo.dev", "logo-dev"]] : providerBatch === "lexware" ? [["Lexware", "lexware"]] : providerBatch === "klipy" ? [["KLIPY", "klipy"]] : providerBatch === "incident-io" ? [["incident.io", "incident-io"]] : providerBatch === "google-maps" ? [["Google Maps Platform", "google-maps-platform"]] : ["gmail", "google-docs", "google-drive", "google-search-console", "google-sheets", "google-slides", "heygen", "hubspot", "lightspeed", "linear", "linkedin", "microsoft-excel", "microsoft-onedrive", "microsoft-onenote", "microsoft-outlook", "microsoft-sharepoint", "microsoft-teams", "fabric", "miro", "n8n", "oura", "existing-tokens", "existing-google", "compact-env", "compact-verification"].includes(providerBatch) ? [] : providerBatch === "gitlab-api" ? [["GitLab API", "gitlab-api"]] : providerBatch === "github-api" ? [["GitHub API", "github-api"]] : providerBatch === "gatewayapi" ? [["GatewayAPI", "gatewayapi"]] : providerBatch === "fireflies" ? [["Fireflies", "fireflies"]] : providerBatch === "firecrawl" ? [["Firecrawl", "firecrawl"]] : providerBatch === "elevenlabs" ? [["ElevenLabs", "elevenlabs"]] : providerBatch === "contentful" ? [["Contentful", "contentful"]] : providerBatch === "clay" ? [["Clay", "clay"]] : providerBatch === "calendly" ? [["Calendly", "calendly"]] : providerBatch === "airtable" ? [["Airtable", "airtable"]] : providerBatch === "apify" ? [["Apify", "apify"]] : providerBatch === "apollo" ? [["Apollo.io", "apollo-io"]] : providerBatch === "asana" ? [["Asana", "asana"]] : providerBatch === "brevo" ? [["Brevo", "brevo"]] : providerBatch === "attention" ? [["Attention", "attention"]] : providerBatch === "ashby" ? [["Ashby", "ashby"]] : [["Resend", "resend"], ["Firecrawl", "firecrawl"]];
-      if (providerBatch === "existing-tokens") tokenProviders.push(
-        ["Airtable", "airtable"], ["Notion", "notion"], ["Brevo", "brevo"],
-        ["ElevenLabs", "elevenlabs"], ["GitHub API", "github-api"], ["Apify", "apify"],
-        ["Calendly", "calendly"], ["HubSpot", "hubspot"], ["Linear", "linear"], ["Pipedrive", "pipedrive"],
-        ["GitLab API", "gitlab-api"], ["Tally", "tally"], ["Contentful", "contentful"], ["Asana", "asana"]
-      );
-      if (providerBatch === "additional-tokens") tokenProviders.push(
-        ["Stripe", "stripe"], ["Replicate", "replicate"],
-        ["incident.io", "incident-io"], ["Fireflies", "fireflies"]
-      );
-      if (providerBatch === "service-readers") tokenProviders.push(
-        ["HeyGen", "heygen"], ["Perplexity", "perplexity"], ["Supabase", "supabase"]
-      );
-      if (providerBatch === "storyblok") tokenProviders.push(["Storyblok", "storyblok"]);
-      if (providerBatch === "regional") tokenProviders.push(["Paddle", "paddle"], ["Mailgun", "mailgun"], ["Storyblok", "storyblok"]);
-      if (providerBatch === "platform-readers") tokenProviders.push(["Fireworks AI", "fireworks-ai"], ["GatewayAPI", "gatewayapi"], ["Polar", "polar"]);
-      if (providerBatch === "account-readers") tokenProviders.push(["Ashby", "ashby"], ["Lexware", "lexware"], ["Sevdesk", "sevdesk"]);
-      if (providerBatch === "sales-readers") tokenProviders.push(["Apollo.io", "apollo-io"], ["Attention", "attention"], ["Clay", "clay"]);
-      if (providerBatch === "path-readers") tokenProviders.push(["Telegram", "telegram"], ["KLIPY", "klipy"]);
-      if (providerBatch === "public-resources") tokenProviders.push(["Mapbox", "mapbox"], ["Google Maps Platform", "google-maps-platform"], ["Logo.dev", "logo-dev"]);
       for (const [name, id] of tokenProviders) {
         await addIntegration(panel, name);
         if (id === "contentful") {
