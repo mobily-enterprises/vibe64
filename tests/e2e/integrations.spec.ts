@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { dismissFeedbackIfShown, expandPanel, openMenu, waitForFeedbackToClear } from "./support/settled-ui";
+import { dismissFeedbackIfShown, expandPanel as expandSettledPanel, openMenu, waitForFeedbackToClear } from "./support/settled-ui";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
@@ -10,6 +10,7 @@ import { mockIntegrationShellReads } from "./support/integration-shell-mocks";
 import { DASHBOARD_PATH, directChatSessionId, viewports } from "./support/base-shell-data";
 import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
 import { INTEGRATIONS_AFTER_CALENDAR_FLOW, INTEGRATIONS_AFTER_TOKEN_FLOW } from "./support/integration-calendar-flow";
+import { expectUsable, expectUsableAtOtherWidths, viewportsNamed } from "./support/other-widths";
 
 // On a compact screen the Dashboard's sections are a "Dashboard section" select.
 async function openCompactDashboardSection(page: Page, name: string) {
@@ -17,7 +18,7 @@ async function openCompactDashboardSection(page: Page, name: string) {
   await openMenu(page).getByRole("option", { name, exact: true }).click();
 }
 
-async function addIntegration(panel: Locator, name: string) {
+async function addPanelIntegration(panel: Locator, name: string) {
   const search = panel.getByRole("textbox", { name: "Search integrations", exact: true });
   await search.fill(name);
   const add = panel.getByRole("button", { name: `Add ${name}`, exact: true });
@@ -27,6 +28,7 @@ async function addIntegration(panel: Locator, name: string) {
   await add.click();
   await search.fill("");
 }
+
 
 const credentialLabels: Record<string, string> = {
   clay: "Public API key reference",
@@ -42,7 +44,7 @@ const optionalKeyFields: Record<string, { label: string; setting: string; refere
   "google-maps-platform": { label: "Browser API key reference (optional)", setting: "browserKeyRef", reference: "env:GOOGLE_MAPS_BROWSER_KEY" }
 };
 
-for (const { viewport, providerBatch } of [
+for (const { viewport, providerBatch, otherWidths = [] } of [
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "google-ads-search" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "airtable" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "apify" },
@@ -69,7 +71,7 @@ for (const { viewport, providerBatch } of [
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "google-drive" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "google-docs" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "calendar" },
-  ...viewports.map((viewport) => ({ viewport, providerBatch: viewport.name === "expanded" ? "existing" : "responsive" })),
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "responsive", otherWidths: viewportsNamed("medium", "expanded") },
   // The compact screen's Env and per-user steps, and its verification-input and second-account steps, each from the
   // file the tests above leave.
   { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "compact-env" },
@@ -83,7 +85,7 @@ for (const { viewport, providerBatch } of [
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "microsoft-onenote" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "microsoft-onedrive" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "microsoft" },
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "microsoft-documents" })),
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "microsoft-documents", otherWidths: viewportsNamed("expanded") },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "additional-tokens" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "service-readers" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "regional" },
@@ -100,7 +102,7 @@ for (const { viewport, providerBatch } of [
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "logo-dev" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "public-resources" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "wordpress" },
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "wordpress-com" })),
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "wordpress-com", otherWidths: viewportsNamed("expanded") },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "mcp" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "n8n" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "notion" },
@@ -109,64 +111,64 @@ for (const { viewport, providerBatch } of [
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "replicate" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "resend" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "inngest" },
-  ...viewports.map((viewport) => ({ viewport, providerBatch: "amplitude" })),
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "amplitude", otherWidths: viewportsNamed("medium", "expanded") },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "atlassian" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "design-mcp" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "miro" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "figma" },
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "prestashop" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "clickhouse" })),
-  ...viewports.map((viewport) => ({ viewport, providerBatch: "twitch" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "slack" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "aws" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "redshift" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "bigquery" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "xero" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "semrush" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "granola" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "hex" })),
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "prestashop", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "clickhouse", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "twitch", otherWidths: viewportsNamed("medium", "expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "slack", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "aws", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "redshift", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "bigquery", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "xero", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "semrush", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "granola", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "hex", otherWidths: viewportsNamed("expanded") },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "heygen" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "linear" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "hubspot" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "incident-io" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "klipy" },
   { viewport: viewports.find((viewport) => viewport.name === "expanded")!, providerBatch: "lexware" },
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "confidence" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "lightspeed" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "databricks" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "fabric" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "dbt" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "firebase" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "salesforce" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "google-ads" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "linkedin" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "tiktok" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "wordpress-self-hosted" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "woocommerce" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "wix" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "snowflake" })),
-  ...viewports.map((viewport) => ({ viewport, providerBatch: "storyblok" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "workday" })),
-  ...viewports.map((viewport) => ({ viewport, providerBatch: "shopify" })),
-  ...viewports.map((viewport) => ({ viewport, providerBatch: "wiz" })),
-  ...viewports.map((viewport) => ({ viewport, providerBatch: "ai" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "gemini-enterprise" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "x-twitter" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "tally" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "telegram" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "sanity" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "sentry" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "wave" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "zoho-books" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "zoho-crm" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "canva" })),
-  ...viewports.map((viewport) => ({ viewport, providerBatch: "twilio" })),
-  ...viewports.filter((viewport) => viewport.name !== "medium").map((viewport) => ({ viewport, providerBatch: "posthog" }))
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "confidence", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "lightspeed", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "databricks", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "fabric", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "dbt", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "firebase", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "salesforce", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "google-ads", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "linkedin", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "tiktok", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "wordpress-self-hosted", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "woocommerce", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "wix", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "snowflake", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "storyblok", otherWidths: viewportsNamed("medium", "expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "workday", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "shopify", otherWidths: viewportsNamed("medium", "expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "wiz", otherWidths: viewportsNamed("medium", "expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "ai", otherWidths: viewportsNamed("medium", "expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "gemini-enterprise", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "x-twitter", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "tally", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "telegram", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "sanity", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "sentry", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "wave", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "zoho-books", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "zoho-crm", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "canva", otherWidths: viewportsNamed("expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "twilio", otherWidths: viewportsNamed("medium", "expanded") },
+  { viewport: viewports.find((viewport) => viewport.name === "compact")!, providerBatch: "posthog", otherWidths: viewportsNamed("expanded") }
 ]) {
   const name = providerBatch === "google-ads-search" ? "Google Ads Search saves portable plans and requires separate launch approval" : providerBatch === "google-slides" ? "Slides form supports create-first decks and explains editing ownership" : providerBatch === "google-sheets" ? "Sheets form supports create-first access and explains formula writes" : providerBatch === "google-search-console" ? "Search Console form explains property verification and sitemap writes" : providerBatch === "google-maps" ? "Maps form preserves separate keys and composes the native map boundary" : providerBatch === "google-drive" ? "Drive form explains file grants and bounded transfers" : providerBatch === "google-docs" ? "Docs form supports create-first access and explains native edits" : providerBatch === "calendar" ? "Calendar form explains event writes and attendee effects" : providerBatch === "sentry"
-    ? `Sentry registration and scoped OAuth lifecycle (${viewport.name})`
+    ? "Sentry registration and scoped OAuth lifecycle"
     : providerBatch === "sanity"
-    ? `Sanity registration and OAuth lifecycle (${viewport.name})`
+    ? "Sanity registration and OAuth lifecycle"
     : providerBatch === "airtable"
     ? "Airtable form saves PAT references and explains scopes, verification and revocation"
     : providerBatch === "calendly"
@@ -200,7 +202,7 @@ for (const { viewport, providerBatch } of [
     : providerBatch === "microsoft"
     ? "Microsoft integration forms save portable permissions and registration references"
     : providerBatch === "microsoft-documents"
-      ? `Microsoft Word and PowerPoint forms persist tenant, ownership and credential references (${viewport.name})`
+      ? "Microsoft Word and PowerPoint forms persist tenant, ownership and credential references"
     : providerBatch === "additional-tokens"
       ? "additional token integration forms save secret references and setup instructions"
     : providerBatch === "service-readers"
@@ -218,11 +220,11 @@ for (const { viewport, providerBatch } of [
     : providerBatch === "algolia"
       ? "Algolia form validates application settings and separate credential references"
     : providerBatch === "twilio"
-      ? `Twilio form validates regional key settings and persists them (${viewport.name})`
+      ? "Twilio form validates regional key settings and persists them"
     : providerBatch === "gong"
       ? "Gong form validates company credentials and an optional API origin"
     : providerBatch === "posthog"
-      ? `PostHog form saves public project references and regional settings (${viewport.name})`
+      ? "PostHog form saves public project references and regional settings"
     : providerBatch === "gmail"
       ? "Gmail form explains body read and explicit send permissions"
     : providerBatch === "gitlab-api"
@@ -258,93 +260,93 @@ for (const { viewport, providerBatch } of [
     : providerBatch === "public-resources"
       ? "public resource forms save Mapbox, Google Maps and Logo.dev references and load image fixtures"
     : providerBatch === "woocommerce"
-      ? `WooCommerce configuration and account lifecycle (${viewport.name})`
+      ? "WooCommerce configuration and account lifecycle"
     : providerBatch === "wordpress-self-hosted"
-      ? `WordPress self-hosted configuration and account lifecycle (${viewport.name})`
+      ? "WordPress self-hosted configuration and account lifecycle"
     : providerBatch === "wordpress"
       ? "WordPress and WooCommerce forms validate sites and persist credential references"
     : providerBatch === "prestashop"
-      ? `PrestaShop form saves store paths and Webservice key references (${viewport.name})`
+      ? "PrestaShop form saves store paths and Webservice key references"
     : providerBatch === "twitch"
-      ? `Twitch form persists registration, ownership and all permission choices (${viewport.name})`
+      ? "Twitch form persists registration, ownership and all permission choices"
     : providerBatch === "slack"
-      ? `Slack form persists actor, compatible permissions and registration references (${viewport.name})`
+      ? "Slack form persists actor, compatible permissions and registration references"
     : providerBatch === "aws"
-      ? `AWS S3 and Athena forms persist region, credential references and resource settings (${viewport.name})`
+      ? "AWS S3 and Athena forms persist region, credential references and resource settings"
     : providerBatch === "bigquery"
-      ? `BigQuery form saves project ownership and explains OAuth permissions (${viewport.name})`
+      ? "BigQuery form saves project ownership and explains OAuth permissions"
     : providerBatch === "redshift"
-      ? `Redshift form persists serverless and provisioned targets without mixed fields (${viewport.name})`
+      ? "Redshift form persists serverless and provisioned targets without mixed fields"
     : providerBatch === "xero"
-      ? `Xero form persists Basic registration, ownership and accounting permissions (${viewport.name})`
+      ? "Xero form persists Basic registration, ownership and accounting permissions"
     : providerBatch === "zoho-books"
-      ? `Zoho Books form persists region, optional organisation, ownership and references (${viewport.name})`
+      ? "Zoho Books form persists region, optional organisation, ownership and references"
     : providerBatch === "zoho-crm"
-      ? `Zoho CRM form persists data center, environment, ownership and references (${viewport.name})`
+      ? "Zoho CRM form persists data center, environment, ownership and references"
     : providerBatch === "wave"
-      ? `Wave form persists ownership, read scopes and registration references (${viewport.name})`
+      ? "Wave form persists ownership, read scopes and registration references"
     : providerBatch === "semrush"
-      ? `Semrush form persists V4 key references and shared or assistant ownership (${viewport.name})`
+      ? "Semrush form persists V4 key references and shared or assistant ownership"
     : providerBatch === "granola"
-      ? `Granola form persists key references and shared or assistant ownership (${viewport.name})`
+      ? "Granola form persists key references and shared or assistant ownership"
     : providerBatch === "lexware"
-      ? `Lexware form explains accounting permissions and draft limits (${viewport.name})`
+      ? "Lexware form explains accounting permissions and draft limits"
     : providerBatch === "klipy"
-      ? `KLIPY form explains media setup and embedding limits (${viewport.name})`
+      ? "KLIPY form explains media setup and embedding limits"
     : providerBatch === "incident-io"
-      ? `incident.io form explains roles and safe management (${viewport.name})`
+      ? "incident.io form explains roles and safe management"
     : providerBatch === "linear"
-      ? `Linear form explains approved MCP workflows and credential modes (${viewport.name})`
+      ? "Linear form explains approved MCP workflows and credential modes"
     : providerBatch === "hubspot"
-      ? `HubSpot form explains CRM permissions and both credential modes (${viewport.name})`
+      ? "HubSpot form explains CRM permissions and both credential modes"
     : providerBatch === "heygen"
-      ? `HeyGen form separates keys and registers MCP OAuth (${viewport.name})`
+      ? "HeyGen form separates keys and registers MCP OAuth"
     : providerBatch === "hex"
-      ? `Hex form persists endpoint, permissions and assistant registration (${viewport.name})`
+      ? "Hex form persists endpoint, permissions and assistant registration"
     : providerBatch === "lightspeed"
-      ? `Lightspeed form persists store prefix, permissions and ownership (${viewport.name})`
+      ? "Lightspeed form persists store prefix, permissions and ownership"
     : providerBatch === "salesforce"
-      ? `Salesforce form preserves environment, My Domain and credential references (${viewport.name})`
+      ? "Salesforce form preserves environment, My Domain and credential references"
     : providerBatch === "telegram"
-      ? `Telegram form and account lifecycle (${viewport.name})`
+      ? "Telegram form and account lifecycle"
     : providerBatch === "tally"
-      ? `Tally form and account lifecycle (${viewport.name})`
+      ? "Tally form and account lifecycle"
     : providerBatch === "x-twitter"
-      ? `X Twitter form persists app token references and shared or assistant ownership (${viewport.name})`
+      ? "X Twitter form persists app token references and shared or assistant ownership"
     : providerBatch === "storyblok"
-      ? `Storyblok content configuration and lifecycle (${viewport.name})`
+      ? "Storyblok content configuration and lifecycle"
     : providerBatch === "snowflake"
-      ? `Snowflake form persists account, role scopes and credential references (${viewport.name})`
+      ? "Snowflake form persists account, role scopes and credential references"
     : providerBatch === "workday"
-      ? `Workday form validates tenant endpoints and preserves personal OAuth references (${viewport.name})`
+      ? "Workday form validates tenant endpoints and preserves personal OAuth references"
     : providerBatch === "shopify"
-      ? `Shopify form preserves store credentials and assistant action permissions (${viewport.name})`
+      ? "Shopify form preserves store credentials and assistant action permissions"
     : providerBatch === "wiz"
-      ? `Wiz form preserves scanner credentials, endpoints and policy filters (${viewport.name})`
+      ? "Wiz form preserves scanner credentials, endpoints and policy filters"
     : providerBatch === "ai"
-      ? `AI form preselects no model and preserves model and credential ownership (${viewport.name})`
+      ? "AI form preselects no model and preserves model and credential ownership"
     : providerBatch === "gemini-enterprise"
-      ? `Gemini Enterprise form preserves project, region, engine and OAuth references (${viewport.name})`
+      ? "Gemini Enterprise form preserves project, region, engine and OAuth references"
     : providerBatch === "wix"
-      ? `Wix form saves account ID, key reference and ownership (${viewport.name})`
+      ? "Wix form saves account ID, key reference and ownership"
     : providerBatch === "tiktok"
-      ? `TikTok form saves Client key, required and optional permissions across ownership modes (${viewport.name})`
+      ? "TikTok form saves Client key, required and optional permissions across ownership modes"
     : providerBatch === "linkedin"
-      ? `LinkedIn form preserves required and optional permissions, ownership and references (${viewport.name})`
+      ? "LinkedIn form preserves required and optional permissions, ownership and references"
     : providerBatch === "google-ads"
-      ? `Google Ads form preserves API access mode, manager and credential references (${viewport.name})`
+      ? "Google Ads form preserves API access mode, manager and credential references"
     : providerBatch === "firebase"
-      ? `Firebase Cloud Messaging form preserves service credentials and conditional web settings (${viewport.name})`
+      ? "Firebase Cloud Messaging form preserves service credentials and conditional web settings"
     : providerBatch === "dbt"
-      ? `dbt Semantic Layer form preserves host, exact Environment ID and service token reference (${viewport.name})`
+      ? "dbt Semantic Layer form preserves host, exact Environment ID and service token reference"
     : providerBatch === "fabric"
-      ? `Microsoft Fabric form persists tenant, endpoint and grant-specific permissions (${viewport.name})`
+      ? "Microsoft Fabric form persists tenant, endpoint and grant-specific permissions"
     : providerBatch === "databricks"
-      ? `Databricks form persists user and service credentials without mixed fields (${viewport.name})`
+      ? "Databricks form persists user and service credentials without mixed fields"
     : providerBatch === "confidence"
-      ? `Confidence forms persist separate assistant registrations and permissions (${viewport.name})`
+      ? "Confidence forms persist separate assistant registrations and permissions"
     : providerBatch === "clickhouse"
-      ? `ClickHouse form saves credential modes and optional passwords (${viewport.name})`
+      ? "ClickHouse form saves credential modes and optional passwords"
     : providerBatch === "resend"
       ? "Resend form explains verified senders and reviewed broadcasts"
     : providerBatch === "replicate"
@@ -362,11 +364,11 @@ for (const { viewport, providerBatch } of [
     : providerBatch === "inngest"
       ? "Inngest form separates Signing and Event Key references and persists branch settings"
     : providerBatch === "amplitude"
-      ? `Amplitude form saves assistant OAuth registration, region and permissions (${viewport.name})`
+      ? "Amplitude form saves assistant OAuth registration, region and permissions"
     : providerBatch === "atlassian"
       ? "Atlassian form saves assistant registration and independent product permissions"
     : providerBatch === "canva"
-      ? `Canva form saves metadata clients without secrets and preserves design permissions (${viewport.name})`
+      ? "Canva form saves metadata clients without secrets and preserves design permissions"
     : providerBatch === "figma"
       ? "Figma form explains remote client approval and desktop topology"
     : providerBatch === "miro"
@@ -374,12 +376,12 @@ for (const { viewport, providerBatch } of [
     : providerBatch === "design-mcp"
       ? "Figma and Miro forms save assistant registrations and independent design permissions"
     : providerBatch === "wordpress-com"
-      ? `WordPress.com form saves OAuth registration and selected permissions (${viewport.name})`
+      ? "WordPress.com form saves OAuth registration and selected permissions"
     : providerBatch === "compact-env"
       ? "compact integration form sets the callback and credentials in Env and switches to per-user accounts"
     : providerBatch === "compact-verification"
       ? "compact integration form checks each provider's verification input and keeps two Gmail accounts apart"
-    : `integration form saves the CLI configuration and protects drafts (${viewport.name})`;
+    : "integration form saves the CLI configuration and protects drafts";
   test(name, async ({ page }) => {
     test.setTimeout(120_000);
     await page.setViewportSize(viewport);
@@ -486,7 +488,7 @@ for (const { viewport, providerBatch } of [
           } : {})
         });
       });
-      const calendarFlow = ["calendar", "existing", "responsive"].includes(providerBatch);
+      const calendarFlow = ["calendar", "responsive"].includes(providerBatch);
       if (!calendarFlow && !["google-ads-search", "analytics", "bigquery", "aws"].includes(providerBatch)) {
         await writeFile(path.join(source, "integrations.json"),
           ["compact-env", "compact-verification"].includes(providerBatch) ? INTEGRATIONS_AFTER_TOKEN_FLOW : INTEGRATIONS_AFTER_CALENDAR_FLOW);
@@ -495,6 +497,30 @@ for (const { viewport, providerBatch } of [
       const showProject = page.getByRole("button", { name: "Show project", exact: true });
       if (viewport.name !== "expanded") await showProject.click();
       const panel = page.locator(".integrations-panel");
+      // A behaviour that runs at more than one width runs here once, at the compact width where the form is most
+      // crowded, and checks at each of its other widths what the width changes. Whenever the form shows something new
+      // (an integration added, a section opened, a menu or dialog about to be used) and when the behaviour ends, every
+      // control shown is usable at each other width in that width's own layout (expectUsableAtOtherWidths); then the
+      // page opens afresh at each of them through that width's own navigation.
+      const checkOtherWidths = () => expectUsableAtOtherWidths(page, ".integrations-panel", otherWidths);
+      const openAtOtherWidths = async () => {
+        await checkOtherWidths();
+        for (const width of otherWidths) {
+          await page.setViewportSize(width);
+          await page.reload();
+          if (width.name !== "expanded") await showProject.click();
+          await expect(panel.getByRole("heading", { name: "Integrations", exact: true })).toBeVisible();
+          await expectUsable(page, ".integrations-panel", width.name);
+        }
+      };
+      const expandPanel = async (title: Locator) => {
+        await expandSettledPanel(title);
+        await checkOtherWidths();
+      };
+      const addIntegration = async (target: Locator, name: string) => {
+        await addPanelIntegration(target, name);
+        await checkOtherWidths();
+      };
       await expect(panel.getByRole("heading", { name: "Integrations", exact: true })).toBeVisible();
       if (providerBatch === "google-ads-search") {
         page.setDefaultTimeout(15000);
@@ -510,6 +536,7 @@ for (const { viewport, providerBatch } of [
         await ads.getByRole("textbox", { name: "Ads customer ID", exact: true }).fill("1234567890");
         await ads.getByRole("button", { name: "Load account and goals", exact: true }).click();
         await ads.getByRole("combobox", { name: "Website conversion goal" }).press("ArrowDown");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Booking (22)", exact: true }).click();
         await expect(ads.getByRole("textbox", { name: "Google tag snippet 1 (display only)" })).toHaveValue(/__adsMustNotExecute/);
         expect(await page.evaluate(() => (window as any).__adsMustNotExecute)).toBeUndefined();
@@ -521,9 +548,11 @@ for (const { viewport, providerBatch } of [
         await ads.getByRole("textbox", { name: "Find a target location" }).fill("Australia");
         await ads.getByRole("button", { name: "Find locations and languages" }).click();
         await ads.getByRole("combobox", { name: "Target location IDs" }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Australia", exact: true }).click();
         await ads.getByRole("combobox", { name: "Target location IDs" }).press("Escape");
         await ads.getByRole("combobox", { name: "Target language ID", exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "English", exact: true }).click();
         await ads.getByRole("textbox", { name: "Phrase keywords — one per line" }).fill("dog grooming");
         await ads.getByRole("textbox", { name: "Ad headlines — one per line" }).fill("Book Dog Grooming\nLocal Groomers\nMake A Booking");
@@ -579,6 +608,7 @@ for (const { viewport, providerBatch } of [
         await expect(panel.getByText(/Choose one tracking owner/)).toBeVisible();
         await expect(panel.getByText(/For conversions, emit an event such as generate_lead/)).toBeVisible();
         await panel.getByRole("button", { name: "Remove", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Remove integration", exact: true }).click();
         await panel.getByRole("button", { name: "Save configuration", exact: true }).click();
         await expect(panel.getByRole("button", { name: "Save configuration", exact: true })).toBeDisabled();
@@ -689,9 +719,11 @@ for (const { viewport, providerBatch } of [
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
         await expect(page.getByText(/Provider permissions are not revoked\./)).toBeVisible();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         expect(JSON.parse(await readFile(filePath, "utf8"))).toEqual(saved);
+        await openAtOtherWidths();
         expect(errors).toEqual([]);
         return;
       }
@@ -724,8 +756,10 @@ for (const { viewport, providerBatch } of [
           await resource.fill(provider.id === "aws-s3" ? "my-app-files" : "reports");
           await session.fill("env:AWS_SESSION_TOKEN");
           await panel.getByText("N. Virginia (us-east-1)", { exact: true }).click();
+          await checkOtherWidths();
           await expect(openMenu(page).getByRole("option", { name: "N. Virginia (us-east-1)", exact: true })).toBeVisible();
           await region.press("c");
+          await checkOtherWidths();
           await openMenu(page).getByRole("option", { name: "Cape Town (af-south-1)", exact: true }).click();
           await panel.getByRole("textbox", { name: "Display name", exact: true }).fill(`${provider.name} account`);
           if (provider.id === "aws-s3") {
@@ -799,18 +833,20 @@ for (const { viewport, providerBatch } of [
             await connection.getByRole("button", { name: "Reconnect", exact: true }).click();
             await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
             await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+            await checkOtherWidths();
             await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
             await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
           }
         }
+        await openAtOtherWidths();
         expect(errors).toEqual([]);
         return;
       }
       const filePath = path.join(source, "integrations.json");
       // The Google Calendar flow: add, validate, save, reload, a CLI edit beside an
-      // unsaved draft, discard and save again. It runs in full in the calendar,
-      // existing and responsive tests, on every viewport, and pins the file it leaves;
-      // every other provider test starts from that file instead of repeating it.
+      // unsaved draft, discard and save again. It runs in full in the calendar and
+      // responsive tests, and pins the file it leaves; every other provider test
+      // starts from that file instead of repeating it.
       const runCalendarFlow = async () => {
         await addIntegration(panel, "Google Calendar");
         if (providerBatch === "calendar") {
@@ -835,7 +871,7 @@ for (const { viewport, providerBatch } of [
         if (viewport.name !== "expanded") await showProject.click();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Team calendar", { exact: true }).click();
         await expect(panel.getByRole("textbox", { name: "Display name", exact: true })).toHaveValue("Team calendar");
-        if (["existing", "responsive"].includes(providerBatch)) {
+        if (providerBatch === "responsive") {
           const connectionPanel = panel.getByRole("region", { name: "Application connection" });
           for (const [issue, instruction] of [
             ["credentials-missing", "Complete the required provider settings and credentials."],
@@ -848,23 +884,21 @@ for (const { viewport, providerBatch } of [
             await expect(connectionPanel.getByRole("button", { name: "Connect account", exact: true })).toHaveCount(0);
           }
           delete setupIssues["google-calendar"];
-          if (viewport.name === "compact") {
-            connectionStatuses["google-calendar"] = "unconfigured";
-            await connectionPanel.getByRole("button", { name: "Check connection", exact: true }).click();
-            await expect(connectionPanel.getByRole("button", { name: "Prepare setup request", exact: true })).toBeVisible();
-            await page.getByRole("button", { name: "Show chat", exact: true }).click();
-            const composer = page.getByLabel("Message AI assistant");
-            await composer.fill("Keep my existing request.");
-            await showProject.click();
-            await connectionPanel.getByRole("button", { name: "Prepare setup request", exact: true }).click();
-            await expect(composer).toBeVisible();
-            await expect(composer).toHaveValue(/^Keep my existing request\.\n\nImplement the saved integration "google-calendar"/);
-            await expect(composer).toHaveValue(/Use this project's selected framework/);
-            expect(await readFile(filePath, "utf8")).not.toContain("Keep my existing request");
-            await composer.fill("");
-            await showProject.click();
-            connectionStatuses["google-calendar"] = "disconnected";
-          }
+          connectionStatuses["google-calendar"] = "unconfigured";
+          await connectionPanel.getByRole("button", { name: "Check connection", exact: true }).click();
+          await expect(connectionPanel.getByRole("button", { name: "Prepare setup request", exact: true })).toBeVisible();
+          await page.getByRole("button", { name: "Show chat", exact: true }).click();
+          const composer = page.getByLabel("Message AI assistant");
+          await composer.fill("Keep my existing request.");
+          await showProject.click();
+          await connectionPanel.getByRole("button", { name: "Prepare setup request", exact: true }).click();
+          await expect(composer).toBeVisible();
+          await expect(composer).toHaveValue(/^Keep my existing request\.\n\nImplement the saved integration "google-calendar"/);
+          await expect(composer).toHaveValue(/Use this project's selected framework/);
+          expect(await readFile(filePath, "utf8")).not.toContain("Keep my existing request");
+          await composer.fill("");
+          await showProject.click();
+          connectionStatuses["google-calendar"] = "disconnected";
           await connectionPanel.getByRole("button", { name: "Check connection", exact: true }).click();
           await expect(connectionPanel.getByText("Not connected", { exact: true })).toBeVisible();
           await connectionPanel.getByRole("button", { name: "Connect account", exact: true }).click();
@@ -899,12 +933,13 @@ for (const { viewport, providerBatch } of [
           await expect(connectionPanel.getByText("Connected", { exact: true })).toBeVisible();
           await connectionPanel.getByRole("button", { name: "Disconnect", exact: true }).click();
           await expect(page.getByText(/Provider permissions are not revoked\./)).toBeVisible();
+          await checkOtherWidths();
           await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
           await expect(connectionPanel.getByText("Not connected", { exact: true })).toBeVisible();
           await expect(connectionPanel.getByText(/disconnecting here does not revoke them\./)).toBeVisible();
         }
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Unsaved form draft");
-        if (providerBatch === "responsive" && viewport.name === "compact") {
+        if (providerBatch === "responsive") {
           await routeApiEndpoint(page, "/vibe64/env", (route) => fulfillJson(route, {
             ok: true, env: { environment: "dev", records: [], unavailable: null }
           }));
@@ -925,6 +960,7 @@ for (const { viewport, providerBatch } of [
         expect(JSON.parse(await readFile(filePath, "utf8")).integrations["google-calendar"].displayName).toBe("CLI update");
         await page.getByRole("button", { name: "Dismiss", exact: true }).click();
         await panel.getByRole("button", { name: "Discard", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Discard and reload" }).click();
         await expect(panel.getByRole("textbox", { name: "Display name", exact: true })).toHaveValue("CLI update");
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("After CLI update");
@@ -967,16 +1003,19 @@ for (const { viewport, providerBatch } of [
           await panel.getByRole("textbox", { name: "Space ID", exact: true }).fill("space-one");
           await panel.getByRole("textbox", { name: "Environment ID", exact: true }).fill("published-web");
           await panel.getByRole("combobox", { name: "Region", exact: true }).press("Enter");
+          await checkOtherWidths();
           await openMenu(page).getByRole("option", { name: "Europe", exact: true }).click();
         }
         if (id === "gitlab-api") {
           await panel.getByRole("textbox", { name: "Instance URL", exact: true }).fill("https://code.example.test");
           await panel.getByRole("combobox", { name: "Authentication", exact: true }).press("Enter");
+          await checkOtherWidths();
           await openMenu(page).getByRole("option", { name: "OAuth", exact: true }).click();
         }
         if (["calendly", "github-api", "gitlab-api"].includes(id)) {
           await expect(panel.getByRole("textbox", { name: "Client ID", exact: true })).toBeVisible();
           await panel.getByRole("combobox", { name: "Authentication", exact: true }).press("Enter");
+          await checkOtherWidths();
           await openMenu(page).getByRole("option", { name: "API key", exact: true }).click();
         }
         await expect(panel.getByRole("textbox", { name: "Client ID", exact: true })).toHaveCount(0);
@@ -1036,7 +1075,7 @@ for (const { viewport, providerBatch } of [
         }
         await panel.getByRole("button", { name: "Save configuration" }).click();
         await expect(panel.getByRole("button", { name: "Save configuration" })).toBeDisabled();
-        if (id === "resend" && ["existing", "responsive"].includes(providerBatch)) {
+        if (id === "resend" && providerBatch === "responsive") {
           // The connection checks below leave feedback that times out on the page's own timers (see waitForFeedbackToClear).
           await page.clock.install();
           const connectionPanel = panel.getByRole("region", { name: "Application connection" });
@@ -1085,6 +1124,7 @@ for (const { viewport, providerBatch } of [
           await connection.getByRole("button", { name: "Connect account", exact: true }).click();
           await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
           await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+          await checkOtherWidths();
           await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
           await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         }
@@ -1097,6 +1137,7 @@ for (const { viewport, providerBatch } of [
           await connection.getByRole("button", { name: "Connect account", exact: true }).click();
           await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
           await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+          await checkOtherWidths();
           await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
           await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         }
@@ -1112,6 +1153,7 @@ for (const { viewport, providerBatch } of [
           await connection.getByRole("button", { name: "Verify again", exact: true }).click();
           await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
           await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+          await checkOtherWidths();
           await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
           await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         }
@@ -1175,6 +1217,7 @@ for (const { viewport, providerBatch } of [
           await expect(panel.getByText(/Current Messaging API callbacks use Signature/)).toBeVisible();
           await expect(panel.getByText(/API Keys in the left menu/)).toBeVisible();
           await panel.getByRole("combobox", { name: "API domain", exact: true }).press("Enter");
+          await checkOtherWidths();
           await openMenu(page).getByRole("option", { name: "EU (gatewayapi.eu)", exact: true }).click();
           await panel.getByRole("button", { name: "Save configuration" }).click();
           await expect(panel.getByRole("button", { name: "Save configuration" })).toBeDisabled();
@@ -1262,7 +1305,7 @@ for (const { viewport, providerBatch } of [
         }
       }
       // The compact-env test starts from this file.
-      if (["existing", "responsive"].includes(providerBatch)) expect(await readFile(filePath, "utf8")).toBe(INTEGRATIONS_AFTER_TOKEN_FLOW);
+      if (providerBatch === "responsive") expect(await readFile(filePath, "utf8")).toBe(INTEGRATIONS_AFTER_TOKEN_FLOW);
       if (["account-readers", "sales-readers", "path-readers", "public-resources"].includes(providerBatch)) {
         await page.reload();
         const restoredProviders = providerBatch === "public-resources" ? [
@@ -1298,7 +1341,9 @@ for (const { viewport, providerBatch } of [
         const save = panel.getByRole("button", { name: "Save configuration", exact: true });
         const usage = panel.getByRole("combobox", { name: "Mapbox usage", exact: true });
         const publicKey = panel.getByRole("textbox", { name: "Public browser token reference", exact: true });
-        await usage.press("Enter"); await openMenu(page).getByRole("option", { name: "Browser maps only", exact: true }).click();
+        await usage.press("Enter");
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "Browser maps only", exact: true }).click();
         await expect(panel.getByRole("textbox", { name: "Backend access token reference", exact: true })).toHaveCount(0);
         await publicKey.fill(""); await save.click(); await expect(panel.locator(".v-input--error")).toHaveCount(1);
         await publicKey.fill("env:MAPBOX_BROWSER_ONLY"); await save.click(); await expect(save).toBeDisabled();
@@ -1313,13 +1358,16 @@ for (const { viewport, providerBatch } of [
         await expandPanel(setup);
         await expect(panel.getByText(/No backend token, account verification or OAuth callback is needed/)).toBeVisible();
         await expect(panel.getByText(/Mapbox GL JS integration, import its CSS/)).toBeVisible();
-        await usage.press("Enter"); await openMenu(page).getByRole("option", { name: "Backend geocoding and optional browser maps", exact: true }).click();
+        await usage.press("Enter");
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "Backend geocoding and optional browser maps", exact: true }).click();
         await expect(panel.getByRole("textbox", { name: "Backend access token reference", exact: true })).toBeVisible();
         await save.click(); await expect(panel.locator(".v-input--error")).toHaveCount(1);
       }
       if (providerBatch === "mailgun") {
         const save = panel.getByRole("button", { name: "Save configuration", exact: true });
         await panel.getByRole("combobox", { name: "API region", exact: true }).press("Enter");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "European Union (api.eu.mailgun.net)", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         await page.reload();
@@ -1336,6 +1384,7 @@ for (const { viewport, providerBatch } of [
         await connection.getByRole("button", { name: "Connect account", exact: true }).click();
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
       }
@@ -1437,8 +1486,10 @@ for (const { viewport, providerBatch } of [
         const region = panel.getByRole("combobox", { name: "Space region", exact: true });
         await region.press("Enter");
         for (const title of ["European Union (EU)", "United States (US)", "Canada (CA)", "Australia / APAC (AP)", "China (CN)"]) {
+          await checkOtherWidths();
           await expect(openMenu(page).getByRole("option", { name: title, exact: true })).toBeVisible();
         }
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Canada (CA)", exact: true }).click();
         const save = panel.getByRole("button", { name: "Save configuration" });
         await save.click(); await expect(save).toBeDisabled();
@@ -1456,6 +1507,7 @@ for (const { viewport, providerBatch } of [
         await connection.getByRole("button", { name: "Connect account", exact: true }).click();
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
       }
@@ -1476,9 +1528,11 @@ for (const { viewport, providerBatch } of [
           await panel.getByText(selected, { exact: true }).click();
           if (id === "storyblok") {
             for (const title of ["European Union (EU)", "United States (US)", "Canada (CA)", "Australia / APAC (AP)", "China (CN)"]) {
+              await checkOtherWidths();
               await expect(openMenu(page).getByRole("option", { name: title, exact: true })).toBeVisible();
             }
           }
+          await checkOtherWidths();
           await openMenu(page).getByRole("option", { name: alternate, exact: true }).click();
           await panel.getByRole("button", { name: "Save configuration" }).click();
           await expect(panel.getByRole("button", { name: "Save configuration" })).toBeDisabled();
@@ -1567,13 +1621,16 @@ for (const { viewport, providerBatch } of [
         expect(file.extensions).toEqual(saved.extensions);
         await panel.getByText("United States (US1)", { exact: true }).click();
         for (const title of ["United States (US1)", "Ireland (IE1)", "Australia (AU1)"]) {
+          await checkOtherWidths();
           await expect(openMenu(page).getByRole("option", { name: title, exact: true })).toBeVisible();
         }
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Ireland (IE1)", exact: true }).click();
         await save.click();
         await expect(save).toBeDisabled();
         expect(JSON.parse(await readFile(filePath, "utf8")).integrations.twilio.settings.region).toBe("ie1");
         await panel.getByText("Ireland (IE1)", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Australia (AU1)", exact: true }).click();
         await save.click();
         await expect(save).toBeDisabled();
@@ -1595,6 +1652,7 @@ for (const { viewport, providerBatch } of [
         await connection.getByRole("button", { name: "Connect account", exact: true }).click();
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
       }
@@ -1626,8 +1684,10 @@ for (const { viewport, providerBatch } of [
         expect(file.extensions).toEqual(saved.extensions);
         await panel.getByText("Europe (eu.i.posthog.com)", { exact: true }).click();
         for (const title of ["Europe (eu.i.posthog.com)", "United States (us.i.posthog.com)"]) {
+          await checkOtherWidths();
           await expect(openMenu(page).getByRole("option", { name: title, exact: true })).toBeVisible();
         }
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "United States (us.i.posthog.com)", exact: true }).click();
         await save.click();
         await expect(save).toBeDisabled();
@@ -1883,7 +1943,9 @@ for (const { viewport, providerBatch } of [
           authentication: { method: "api-key", secretRef: "env:WIX_KEY" }, settings: { accountId: "01234567-89ab-cdef-0123-456789abcdef", siteId: "12345678-9abc-def0-1234-56789abcdef0", selectableSiteIds: "01234567-89ab-cdef-0123-456789abcdef" } });
         expect(file.registrations.wix).toBeUndefined();
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await expect(openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true })).toHaveCount(0);
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Website inventory");
         await save.click(); await expect(save).toBeDisabled();
@@ -1915,6 +1977,7 @@ for (const { viewport, providerBatch } of [
         await expect(panel.getByText(/Read bookings with.*direct confirmation skips availability checks/)).toBeVisible();
         await expect(panel.getByText(/To create shipments or update tracking, grant Manage Orders.*Wix may send shipping emails/)).toBeVisible();
         await panel.getByText("Assistant access", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "One shared account", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         const beforeConnection = JSON.parse(await readFile(filePath, "utf8"));
@@ -1934,6 +1997,7 @@ for (const { viewport, providerBatch } of [
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.screenshot({ path: `/tmp/wix-package-proof/connection-${viewport.name}.png` });
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         expect(JSON.parse(await readFile(filePath, "utf8"))).toEqual(beforeConnection);
@@ -1948,10 +2012,13 @@ for (const { viewport, providerBatch } of [
         await expect(panel.getByRole("textbox", { name: "Client ID", exact: true })).toHaveCount(0);
         await save.click(); await expect(panel.locator(".v-input--error")).not.toHaveCount(0);
         const read = async () => JSON.parse(await readFile(filePath, "utf8"));
-        await model.fill("Big Pickle"); await expect(openMenu(page).getByRole("option")).toHaveCount(0);
+        await model.fill("Big Pickle");
+        await checkOtherWidths();
+        await expect(openMenu(page).getByRole("option")).toHaveCount(0);
         await model.press("Escape");
         const chooseModel = async (search: string, name: RegExp) => {
           await model.fill(search);
+          await checkOtherWidths();
           await openMenu(page).getByRole("option", { name }).click();
         };
         await chooseModel("GLM-4.7-Flash (zai)", /^GLM-4.7-Flash \(zai\)/);
@@ -1966,6 +2033,7 @@ for (const { viewport, providerBatch } of [
         await expect(key).toHaveValue(""); // A different provider cannot inherit this key.
         await chooseModel("GLM-4.7-Flash (zai)", /^GLM-4.7-Flash \(zai\)/);
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await key.fill("account:personal-ai"); await save.click(); await expect(save).toBeDisabled();
         expect((await read()).integrations.ai.accountMode).toBe("per-user");
@@ -1976,7 +2044,9 @@ for (const { viewport, providerBatch } of [
         await expect(key).toHaveCount(0); await save.click(); await expect(save).toBeDisabled();
         expect((await read()).integrations.ai.authentication).toEqual({ method: "none" });
         expect((await read()).integrations.ai.settings.model).toBe("opencode/mimo-v2.5-free");
-        await model.fill("grok-code"); await expect(openMenu(page).getByRole("option")).toHaveCount(0);
+        await model.fill("grok-code");
+        await checkOtherWidths();
+        await expect(openMenu(page).getByRole("option")).toHaveCount(0);
         await model.press("Escape"); await model.blur();
         expect((await read()).integrations.ai.settings.model).toBe("opencode/mimo-v2.5-free");
         await panel.getByRole("button", { name: "Set up AI", exact: true }).click();
@@ -2011,6 +2081,7 @@ for (const { viewport, providerBatch } of [
         const choose = async (label: string, current: string, next: string) => {
           const field = panel.locator(".v-input").filter({ has: page.getByRole("combobox", { name: label, exact: true }) });
           await field.getByText(current, { exact: true }).click({ timeout: 10000 });
+          await checkOtherWidths();
           await openMenu(page).getByRole("option", { name: next, exact: true }).click();
         };
         await choose("Filter findings by policy hits", "Blocking policy hits (BLOCK)", "Blocking or audit policy hits (AUDIT)");
@@ -2052,7 +2123,9 @@ for (const { viewport, providerBatch } of [
         const choose = async (label: string, current: string, next: string) => {
           const field = panel.locator(".v-input").filter({ has: page.getByRole("combobox", { name: label, exact: true }) });
           await field.getByText(current, { exact: true }).click({ timeout: 10000 });
+          await checkOtherWidths();
           for (const option of ["Ask each time", "Always allow", "Never allow"]) await expect(openMenu(page).getByRole("option", { name: option, exact: true })).toBeVisible();
+          await checkOtherWidths();
           await openMenu(page).getByRole("option", { name: next, exact: true }).click();
           await expect(page.getByRole("listbox")).toHaveCount(0);
         };
@@ -2082,6 +2155,7 @@ for (const { viewport, providerBatch } of [
           expect(await field.locator(".v-field").evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(48);
         }
         await panel.getByText("App in your Shopify organization", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Existing Admin API access token", exact: true }).click();
         const token = panel.getByRole("textbox", { name: "Admin API access token reference", exact: true });
         await token.fill("raw-secret"); await save.click(); await expect(panel.getByText("Use a reference such as env:VARIABLE_NAME.", { exact: true })).toBeVisible();
@@ -2105,8 +2179,11 @@ for (const { viewport, providerBatch } of [
         await expect(panel.getByRole("button", { name: "Permissions", exact: true })).toHaveCount(0);
         await expect(panel.getByRole("combobox", { name: "Account used by the application", exact: true })).toHaveValue("Each app user's own account");
         await panel.getByText("Each app user's own account", { exact: true }).click();
+        await checkOtherWidths();
         await expect(openMenu(page).getByRole("option", { name: "One shared account", exact: true })).toHaveCount(0);
+        await checkOtherWidths();
         await expect(openMenu(page).getByRole("option", { name: "Assistant access", exact: true })).toHaveCount(0);
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await save.click(); await expect(panel.locator(".v-input--error")).toHaveCount(1);
         expect(JSON.parse(await readFile(filePath, "utf8")).integrations.workday).toBeUndefined();
@@ -2173,7 +2250,9 @@ for (const { viewport, providerBatch } of [
         await secret.fill("env:GEMINI_ENTERPRISE_SECRET"); await callback.fill("https://app.example.test/callback"); await save.click();
         await expect(panel.locator(".v-input--error").getByText("Use a reference such as env:VARIABLE_NAME.", { exact: true })).toBeVisible();
         await callback.fill("env:GEMINI_ENTERPRISE_CALLBACK");
-        await panel.getByText("Global", { exact: true }).click(); await openMenu(page).getByRole("option", { name: "European Union", exact: true }).click();
+        await panel.getByText("Global", { exact: true }).click();
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "European Union", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         let file = JSON.parse(await readFile(filePath, "utf8"));
         expect(file.integrations["gemini-enterprise"].settings).toEqual({ projectId: "my-gcp-project", location: "eu", engineId: "company_search-1" });
@@ -2181,9 +2260,13 @@ for (const { viewport, providerBatch } of [
         expect(file.registrations["gemini-enterprise"]).toEqual({ source: "own", clientId: "fixture-google-client", clientSecretRef: "env:GEMINI_ENTERPRISE_SECRET", callbackUrlRef: "env:GEMINI_ENTERPRISE_CALLBACK" });
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Company search");
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await expect(openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true })).toHaveCount(0);
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
-        await panel.getByText("European Union", { exact: true }).click(); await openMenu(page).getByRole("option", { name: "United States", exact: true }).click();
+        await panel.getByText("European Union", { exact: true }).click();
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "United States", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         await page.reload(); if (viewport.name !== "expanded") await showProject.click();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Company search", { exact: true }).click();
@@ -2239,6 +2322,7 @@ for (const { viewport, providerBatch } of [
         await panel.getByRole("checkbox", { name: "Keep access between visits", exact: true }).uncheck();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Inventory databases");
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         await page.reload(); if (viewport.name !== "expanded") await showProject.click();
@@ -2255,7 +2339,9 @@ for (const { viewport, providerBatch } of [
         await expandPanel(permissions);
         const offline = panel.getByRole("checkbox", { name: "Keep access between visits (required)", exact: true });
         await expect(offline).toBeChecked(); await expect(offline).toBeDisabled();
-        await panel.getByText("Each app user's own account", { exact: true }).click(); await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
+        await panel.getByText("Each app user's own account", { exact: true }).click();
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         file = JSON.parse(await readFile(filePath, "utf8")); expect(file.integrations.snowflake.accountMode).toBe("assistant");
         expect(file.integrations.snowflake.settings.role).toBeUndefined(); expect(file.integrations.snowflake.scopes).toEqual(["refresh_token"]);
@@ -2267,6 +2353,7 @@ for (const { viewport, providerBatch } of [
         await expect(panel.getByRole("link", { name: "Provider setup guide", exact: true })).toHaveAttribute("href", "https://docs.snowflake.com/en/user-guide/oauth-custom");
         await dismissFeedbackIfShown(page);
         await panel.getByRole("combobox", { name: "Account used by the application", exact: true }).press("Enter");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "One shared account", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         await dismissFeedbackIfShown(page);
@@ -2280,6 +2367,7 @@ for (const { viewport, providerBatch } of [
         await page.evaluate(() => window.dispatchEvent(new Event("focus")));
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
       }
@@ -2322,11 +2410,13 @@ for (const { viewport, providerBatch } of [
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         for (const label of optional) await panel.getByRole("checkbox", { name: label, exact: true }).uncheck();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("My creator account");
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         await page.reload(); if (viewport.name !== "expanded") await showProject.click();
@@ -2339,7 +2429,9 @@ for (const { viewport, providerBatch } of [
         expect(file.integrations.tiktok.scopes).toEqual(["user.info.basic"]);
         expect(file.extensions).toEqual(saved.extensions); expect(file.integrations["google-calendar"].displayName).toBe("After CLI update");
         await panel.getByRole("checkbox", { name: "Read published video metadata", exact: true }).check();
-        await panel.getByText("Each app user's own account", { exact: true }).click(); await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
+        await panel.getByText("Each app user's own account", { exact: true }).click();
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         file = JSON.parse(await readFile(filePath, "utf8")); expect(file.integrations.tiktok.accountMode).toBe("assistant");
         expect(file.integrations.tiktok.scopes).toEqual(["user.info.basic", "video.list"]);
@@ -2383,6 +2475,7 @@ for (const { viewport, providerBatch } of [
         await panel.getByRole("checkbox", { name: "Publish posts", exact: true }).check();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("My LinkedIn profile");
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         await page.reload(); if (viewport.name !== "expanded") await showProject.click();
@@ -2397,7 +2490,9 @@ for (const { viewport, providerBatch } of [
         expect(file.extensions).toEqual(saved.extensions); expect(file.integrations["google-calendar"].displayName).toBe("After CLI update");
         await panel.getByRole("checkbox", { name: "Read primary email address", exact: true }).uncheck();
         await panel.getByRole("checkbox", { name: "Publish posts", exact: true }).uncheck();
-        await panel.getByText("Each app user's own account", { exact: true }).click(); await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
+        await panel.getByText("Each app user's own account", { exact: true }).click();
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         file = JSON.parse(await readFile(filePath, "utf8")); expect(file.integrations.linkedin.accountMode).toBe("assistant");
         expect(file.integrations.linkedin.scopes).toEqual(["openid", "profile"]);
@@ -2441,7 +2536,9 @@ for (const { viewport, providerBatch } of [
           authentication: { method: "oauth2", registrationRef: "google-ads" } });
         expect(file.registrations["google-ads"]).toEqual({ source: "own", clientId: "fixture-ads.apps.googleusercontent.com", clientSecretRef: "env:ADS_SECRET", callbackUrlRef: "env:ADS_CALLBACK" });
         await manager.fill("");
-        await panel.getByText("One shared account", { exact: true }).click(); await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
+        await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Ads reports");
         await save.click(); await expect(save).toBeDisabled();
         file = JSON.parse(await readFile(filePath, "utf8"));
@@ -2456,7 +2553,9 @@ for (const { viewport, providerBatch } of [
         await expandPanel(permissions);
         await expect(panel.getByRole("checkbox", { name: "Access Google Ads accounts", exact: true })).toBeChecked();
         await manager.fill("0987654321");
-        await panel.getByText("Each app user's own account", { exact: true }).click(); await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
+        await panel.getByText("Each app user's own account", { exact: true }).click();
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         await page.reload(); if (viewport.name !== "expanded") await showProject.click();
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Ads reports", { exact: true }).click();
@@ -2496,12 +2595,16 @@ for (const { viewport, providerBatch } of [
         expect(file.integrations.salesforce).toEqual({ provider: "salesforce", displayName: "Salesforce", accountMode: "shared", scopes: ["api", "refresh_token"],
           settings: { environment: "production", accountUrl: "https://fixture.develop.my.salesforce.com/" }, authentication: { method: "oauth2", registrationRef: "salesforce" } });
         expect(file.registrations.salesforce).toEqual({ source: "own", clientId: "fixture-salesforce-client", clientSecretRef: "env:SALESFORCE_SECRET", callbackUrlRef: "env:SALESFORCE_CALLBACK" });
-        await panel.getByText("Production", { exact: true }).click(); await openMenu(page).getByRole("option", { name: "Sandbox", exact: true }).click();
+        await panel.getByText("Production", { exact: true }).click();
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "Sandbox", exact: true }).click();
         await save.click();
         await expect(panel.getByText("Enter a lowercase HTTPS My Domain URL matching the selected environment, without a path, query or port.", { exact: true })).toBeVisible();
         expect(JSON.parse(await readFile(filePath, "utf8")).integrations.salesforce.settings.environment).toBe("production");
         await account.fill("https://fixture--uat.sandbox.my.salesforce.com");
-        await panel.getByText("One shared account", { exact: true }).click(); await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
+        await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Sandbox CRM");
         const permissions = panel.getByRole("button", { name: "Permissions", exact: true });
         await expandPanel(permissions);
@@ -2523,9 +2626,13 @@ for (const { viewport, providerBatch } of [
         await expect(owner.locator("..")).toContainText("Each app user's own account");
         await expandPanel(permissions);
         await expect(api).toBeChecked(); await expect(refresh).not.toBeChecked();
-        await panel.getByText("Sandbox", { exact: true }).click(); await openMenu(page).getByRole("option", { name: "Production", exact: true }).click();
+        await panel.getByText("Sandbox", { exact: true }).click();
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "Production", exact: true }).click();
         await account.fill("https://fixture.my.salesforce.com"); await refresh.check();
-        await panel.getByText("Each app user's own account", { exact: true }).click(); await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
+        await panel.getByText("Each app user's own account", { exact: true }).click();
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         file = JSON.parse(await readFile(filePath, "utf8"));
         expect(file.integrations.salesforce.accountMode).toBe("assistant");
@@ -2565,6 +2672,7 @@ for (const { viewport, providerBatch } of [
           authentication: { method: "service-account", secretRef: "env:FIREBASE_SERVICE_ACCOUNT" } });
         expect(file.registrations["firebase-cloud-messaging"]).toBeUndefined();
         await panel.getByText("Server or native only", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Include web push", exact: true }).click();
         await save.click(); await expect(panel.locator(".v-input--error")).toHaveCount(3);
         await apiKey.fill("raw-invalid-key"); await appId.fill("1:123:ios:not-web"); await vapid.fill("private-vapid-value");
@@ -2574,17 +2682,21 @@ for (const { viewport, providerBatch } of [
         file = JSON.parse(await readFile(filePath, "utf8"));
         expect(file.integrations["firebase-cloud-messaging"].settings).toEqual({ projectId: "target-project", clientMode: "web", apiKey: publicKey, appId: webId, vapidKey: publicVapid });
         await panel.getByText("Include web push", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Server or native only", exact: true }).click();
         await expect(apiKey).toHaveCount(0); await expect(appId).toHaveCount(0); await expect(vapid).toHaveCount(0);
         await save.click(); await expect(save).toBeDisabled();
         file = JSON.parse(await readFile(filePath, "utf8"));
         expect(file.integrations["firebase-cloud-messaging"].settings).toEqual({ projectId: "target-project", clientMode: "server" });
         await panel.getByText("Server or native only", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Include web push", exact: true }).click();
         await expect(apiKey).toHaveValue(""); await expect(appId).toHaveValue(""); await expect(vapid).toHaveValue("");
         await apiKey.fill(publicKey); await appId.fill(webId); await vapid.fill(publicVapid);
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await expect(openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true })).toHaveCount(0);
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("App notifications");
         await save.click(); await expect(save).toBeDisabled();
@@ -2629,7 +2741,9 @@ for (const { viewport, providerBatch } of [
           settings: { host: "semantic-layer.au.dbt.com", environmentId: "9007199254740993" }, authentication: { method: "api-key", secretRef: "env:DBT_SERVICE_TOKEN" } });
         expect(file.registrations["dbt-semantic-layer"]).toBeUndefined();
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await expect(openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true })).toHaveCount(0);
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Warehouse metadata");
         await host.fill("team.semantic-layer.us1.dbt.com"); await save.click(); await expect(save).toBeDisabled();
@@ -2675,6 +2789,7 @@ for (const { viewport, providerBatch } of [
         await secret.fill("env:FABRIC_SECRET"); await callback.fill("https://literal.example.test/callback"); await save.click();
         await expect(panel.locator(".v-input--error").getByText("Use a reference such as env:VARIABLE_NAME.", { exact: true })).toBeVisible();
         await callback.fill("env:FABRIC_CALLBACK"); await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         const permissions = panel.getByRole("button", { name: "Permissions", exact: true });
         await expandPanel(permissions);
@@ -2685,7 +2800,9 @@ for (const { viewport, providerBatch } of [
         expect(user.integrations["microsoft-fabric"].scopes).toEqual(["https://analysis.windows.net/powerbi/api/GraphQLApi.Execute.All", "offline_access"]);
         expect(user.integrations["microsoft-fabric"].accountMode).toBe("per-user");
         expect(user.registrations["microsoft-fabric"].callbackUrlRef).toBe("env:FABRIC_CALLBACK");
-        await panel.getByText("User consent", { exact: true }).click(); await openMenu(page).getByRole("option", { name: "Service account", exact: true }).click();
+        await panel.getByText("User consent", { exact: true }).click();
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "Service account", exact: true }).click();
         await expect(callback).toHaveCount(0); await expect(account).toHaveValue("One shared account");
         await expect(panel.getByRole("checkbox")).toHaveCount(1);
         const servicePermission = panel.getByRole("checkbox", { name: "Use the service account's Fabric permissions", exact: true });
@@ -2705,7 +2822,9 @@ for (const { viewport, providerBatch } of [
         await expect(flow).toHaveValue("Service account"); await expect(callback).toHaveCount(0);
         await expect(tenant).toHaveValue(clientId); await expect(client).toHaveValue(tenantId); await expect(endpoint).toHaveValue(graphqlEndpoint);
         await expandPanel(permissions); await expect(servicePermission).toBeChecked();
-        await panel.getByText("Service account", { exact: true }).click(); await openMenu(page).getByRole("option", { name: "User consent", exact: true }).click();
+        await panel.getByText("Service account", { exact: true }).click();
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "User consent", exact: true }).click();
         await expect(callback).toHaveValue(""); await expect(servicePermission).toHaveCount(0);
         await expect(panel.getByRole("checkbox", { checked: true })).toHaveCount(0);
         await callback.fill("env:FABRIC_NEW_CALLBACK");
@@ -2743,6 +2862,7 @@ for (const { viewport, providerBatch } of [
         await expect(panel.locator(".v-input--error").getByText("Use a reference such as env:VARIABLE_NAME.", { exact: true })).toBeVisible();
         await callback.fill("env:DATABRICKS_CALLBACK");
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         const permissions = panel.getByRole("button", { name: "Permissions", exact: true });
         await expandPanel(permissions);
@@ -2753,6 +2873,7 @@ for (const { viewport, providerBatch } of [
         expect(user.integrations.databricks.accountMode).toBe("per-user");
         expect(user.registrations.databricks).toEqual({ source: "own", clientId: "assigned-user-client", clientSecretRef: "env:DATABRICKS_SECRET", callbackUrlRef: "env:DATABRICKS_CALLBACK" });
         await panel.getByText("User consent", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Service account", exact: true }).click();
         await expect(callback).toHaveCount(0); await expect(account).toHaveValue("One shared account");
         await client.fill("assigned-service-principal"); await workspace.fill("https://adb-123456789.7.azuredatabricks.net");
@@ -2773,6 +2894,7 @@ for (const { viewport, providerBatch } of [
         await expect(workspace).toHaveValue("https://adb-123456789.7.azuredatabricks.net");
         await expandPanel(permissions); await expect(jobs).toBeChecked();
         await panel.getByText("Service account", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "User consent", exact: true }).click();
         await expect(callback).toHaveValue(""); await expect(jobs).toHaveCount(0);
         await save.click(); await expect(panel.locator(".v-input--error")).toHaveCount(1);
@@ -2821,6 +2943,7 @@ for (const { viewport, providerBatch } of [
         expect(initial.integrations.lightspeed.scopes).toEqual(["retailer:read", "outlets:read", "registers:read", "payment_types:read", "products:read", "products:read:price_books", "inventory:read", "customers:read", "sales:read", "fulfillments:read", "promotions:read", "gift_cards:read", "store_credits:read", "suppliers:read", "taxes:read", "users:read"]);
         expect(initial.registrations.lightspeed).toEqual({ source: "own", clientId: "assigned-lightspeed-client", clientSecretRef: "env:LIGHTSPEED_SECRET", callbackUrlRef: "env:LIGHTSPEED_CALLBACK" });
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Retail connection");
         await prefix.fill("next-store");
@@ -2846,6 +2969,7 @@ for (const { viewport, providerBatch } of [
         await expect(panel.getByText(/Select inventory:read to read stock and sales:read/)).toBeVisible();
         await expect(panel.getByText(/Customer\/product edits, stock adjustments, sale\/payment writes/)).toBeVisible();
         await owner.press("Enter");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "One shared account", exact: true }).click();
         await save.click();
         const connection = panel.getByRole("region", { name: "Application connection" });
@@ -2932,6 +3056,7 @@ for (const { viewport, providerBatch } of [
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Data assistant");
         for (const [value, title] of [["eu", "Europe (eu.hex.tech)"], ["hipaa", "HIPAA (hc.hex.tech)"], ["standard", "Standard (app.hex.tech)"]]) {
           await endpoint.focus(); await endpoint.press("ArrowDown");
+          await checkOtherWidths();
           await openMenu(page).getByRole("option", { name: title, exact: true }).click();
           await save.click(); await expect(save).toBeDisabled();
           expect(JSON.parse(await readFile(filePath, "utf8")).integrations.hex.settings).toEqual({ endpoint: value });
@@ -2993,6 +3118,7 @@ for (const { viewport, providerBatch } of [
         await expect(region).toHaveValue("United States");
         await region.focus();
         await region.press("ArrowDown");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "European Union", exact: true }).click();
         const permissions = panel.getByRole("button", { name: "Permissions", exact: true });
         await expandPanel(permissions);
@@ -3076,6 +3202,7 @@ for (const { viewport, providerBatch } of [
         await connection.getByRole("button", { name: "Connect account", exact: true }).click();
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         await branch.fill("");
@@ -3123,6 +3250,7 @@ for (const { viewport, providerBatch } of [
         await expect(client).toHaveValue("assigned-sanity-client");
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         const setup = panel.getByRole("button", { name: "Set up Sanity", exact: true });
@@ -3171,6 +3299,7 @@ for (const { viewport, providerBatch } of [
         await expect(client).toHaveValue("assigned-sentry-client");
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         const setup = panel.getByRole("button", { name: "Set up Sentry", exact: true });
@@ -3188,6 +3317,7 @@ for (const { viewport, providerBatch } of [
           if (provider.id === "sanity") {
             await expect(panel.getByRole("textbox", { name: "Client ID", exact: true })).toBeVisible();
             await panel.getByRole("combobox", { name: "Authentication", exact: true }).press("Enter");
+            await checkOtherWidths();
             await openMenu(page).getByRole("option", { name: "API key", exact: true }).click();
             await expect(panel.getByRole("textbox", { name: "Client ID", exact: true })).toHaveCount(0);
             await expect(panel.getByRole("button", { name: "Register client and connect", exact: true })).toHaveCount(0);
@@ -3198,9 +3328,13 @@ for (const { viewport, providerBatch } of [
           await expect(account).toHaveValue("Assistant access");
           await account.focus();
           await account.press("ArrowDown");
+          await checkOtherWidths();
           await expect(openMenu(page).getByRole("option", { name: "Assistant access", exact: true })).toBeVisible();
+          await checkOtherWidths();
           await expect(openMenu(page).getByRole("option", { name: "One shared account", exact: true })).toHaveCount(0);
+          await checkOtherWidths();
           await expect(openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true })).toHaveCount(0);
+          await checkOtherWidths();
           await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
           const server = panel.getByRole("textbox", { name: "Server URL", exact: true });
           if (provider.id === "n8n") {
@@ -3281,6 +3415,7 @@ for (const { viewport, providerBatch } of [
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         const file = JSON.parse(await readFile(filePath, "utf8"));
@@ -3327,8 +3462,10 @@ for (const { viewport, providerBatch } of [
         await organization.fill("");
         await panel.getByText("Europe (.eu)", { exact: true }).click();
         for (const label of ["United States (.com)", "Europe (.eu)", "India (.in)", "Australia (.com.au)", "Japan (.jp)", "Canada (.ca)", "China (.com.cn)", "Saudi Arabia (.sa)"]) {
+          await checkOtherWidths();
           await expect(openMenu(page).getByRole("option", { name: label, exact: true })).toHaveCount(1);
         }
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Saudi Arabia (.sa)", exact: true }).click();
         const permissions = panel.getByRole("button", { name: "Permissions", exact: true });
         await expandPanel(permissions);
@@ -3343,6 +3480,7 @@ for (const { viewport, providerBatch } of [
         expect(initial.registrations["zoho-books"]).toEqual({ source: "own", clientId: "1000.assigned-books-client", clientSecretRef: "env:BOOKS_SECRET", callbackUrlRef: "env:BOOKS_CALLBACK" });
         await organization.fill("10234695");
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Personal accounting");
         await panel.getByRole("checkbox", { name: "Read invoices", exact: true }).uncheck();
@@ -3384,10 +3522,13 @@ for (const { viewport, providerBatch } of [
         await callback.fill("env:ZOHO_CALLBACK");
         await panel.getByText("United States (.com)", { exact: true }).click();
         for (const label of ["United States (.com)", "Europe (.eu)", "India (.in)", "Australia (.com.au)", "Japan (.jp)", "Canada (.ca)", "China (.com.cn)"]) {
+          await checkOtherWidths();
           await expect(openMenu(page).getByRole("option", { name: label, exact: true })).toHaveCount(1);
         }
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Canada (.ca)", exact: true }).click();
         await panel.getByText("Production", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Sandbox", exact: true }).click();
         const permissions = panel.getByRole("button", { name: "Permissions", exact: true });
         await expandPanel(permissions);
@@ -3401,6 +3542,7 @@ for (const { viewport, providerBatch } of [
         expect(initial.integrations["zoho-crm"].settings).toEqual({ region: "ca", environment: "sandbox" });
         expect(initial.registrations["zoho-crm"]).toEqual({ source: "own", clientId: "1000.assigned-client", clientSecretRef: "env:ZOHO_SECRET", callbackUrlRef: "env:ZOHO_CALLBACK" });
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Personal CRM");
         await panel.getByRole("checkbox", { name: "Read leads", exact: true }).uncheck();
@@ -3413,7 +3555,9 @@ for (const { viewport, providerBatch } of [
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("Personal CRM", { exact: true }).click();
         await expect(client).toHaveValue("1000.assigned-client"); await expect(secret).toHaveValue("env:ZOHO_SECRET"); await expect(callback).toHaveValue("env:ZOHO_CALLBACK");
         await expect(region).toHaveValue("Canada (.ca)"); await expect(environment).toHaveValue("Sandbox"); await expect(owner).toHaveValue("Each app user's own account");
-        await panel.getByText("Sandbox", { exact: true }).click(); await openMenu(page).getByRole("option", { name: "Developer", exact: true }).click();
+        await panel.getByText("Sandbox", { exact: true }).click();
+        await checkOtherWidths();
+        await openMenu(page).getByRole("option", { name: "Developer", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled(); file = JSON.parse(await readFile(filePath, "utf8"));
         expect(file.integrations["zoho-crm"].settings).toEqual({ region: "ca", environment: "developer" });
         await expandPanel(permissions);
@@ -3450,6 +3594,7 @@ for (const { viewport, providerBatch } of [
         expect(initial.integrations.wave.scopes).toEqual(["user:read", "business:read", "customer:read", "invoice:read"]);
         expect(initial.registrations.wave).toEqual({ source: "own", clientId: "assigned-wave-client", clientSecretRef: "env:WAVE_SECRET", callbackUrlRef: "env:WAVE_CALLBACK" });
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Personal accounting");
         await panel.getByRole("checkbox", { name: "Read customers", exact: true }).uncheck();
@@ -3481,6 +3626,7 @@ for (const { viewport, providerBatch } of [
         await expect(panel.getByText("Each user connects in your application's own account screen.", { exact: true })).toBeVisible();
         await dismissFeedbackIfShown(page);
         await owner.press("Enter");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "One shared account", exact: true }).click();
         await save.click();
         await expect(save).toBeDisabled();
@@ -3496,6 +3642,7 @@ for (const { viewport, providerBatch } of [
         await connection.getByRole("button", { name: "Reconnect", exact: true }).click();
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
       }
@@ -3518,7 +3665,9 @@ for (const { viewport, providerBatch } of [
         expect(file.integrations.granola).toEqual({ provider: "granola", displayName: "Granola", accountMode: "shared", scopes: [], authentication: { method: "api-key", secretRef: "env:GRANOLA_KEY" } });
         expect(file.registrations.granola).toBeUndefined();
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await expect(openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true })).toHaveCount(0);
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Meeting research");
         await save.click(); await expect(save).toBeDisabled();
@@ -3534,6 +3683,7 @@ for (const { viewport, providerBatch } of [
         await expect(panel.getByRole("link", { name: "Provider setup guide", exact: true })).toHaveAttribute("href", "https://docs.granola.ai/help-center/sharing/integrations/granola-api");
         await expect(panel.getByText(/Enter env:GRANOLA_API_KEY in API key reference/)).toBeVisible();
         await panel.getByRole("combobox", { name: "Authentication", exact: true }).press("Enter");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "OAuth", exact: true }).click();
         await panel.getByRole("textbox", { name: "Suggested callback URL", exact: true }).fill("https://app.example/integrations/granola/callback");
         await panel.getByRole("button", { name: "Register client and connect", exact: true }).click();
@@ -3573,11 +3723,13 @@ for (const { viewport, providerBatch } of [
         await expect(panel.getByText(/saved connection alone does not let the coding chat edit an issue/)).toBeVisible();
         expect(JSON.parse(await readFile(filePath, "utf8")).integrations.linear.scopes).toContain("write");
         await panel.getByRole("combobox", { name: "Authentication", exact: true }).press("Enter");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "OAuth", exact: true }).click();
         await panel.getByRole("textbox", { name: "Client ID", exact: true }).fill("linear-project-client");
         await panel.getByRole("textbox", { name: "Client secret reference", exact: true }).fill("env:HUBSPOT_SECRET");
         await panel.getByRole("textbox", { name: "Callback URL reference", exact: true }).fill("env:HUBSPOT_CALLBACK");
         await panel.getByRole("combobox", { name: "Account used by the application", exact: true }).press("Enter");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         const file = JSON.parse(await readFile(filePath, "utf8"));
@@ -3591,6 +3743,7 @@ for (const { viewport, providerBatch } of [
         await expect(panel.getByText(/Your app owns tool approval and must check isError/)).toBeVisible();
         await expect(panel.getByText("Configuration matches integrations.json. Account access is verified by your application when a user connects.", { exact: true })).toBeVisible();
         await panel.getByRole("combobox", { name: "Account used by the application", exact: true }).press("Enter");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "One shared account", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         const connection = panel.getByRole("region", { name: "Application connection" });
@@ -3621,11 +3774,13 @@ for (const { viewport, providerBatch } of [
         await expect(panel.getByText(/Use internal property, pipeline and stage IDs/)).toBeVisible();
         expect(JSON.parse(await readFile(filePath, "utf8")).integrations.hubspot.scopes).toContain("crm.objects.deals.write");
         await panel.getByRole("combobox", { name: "Authentication", exact: true }).press("Enter");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "OAuth", exact: true }).click();
         await panel.getByRole("textbox", { name: "Client ID", exact: true }).fill("hubspot-project-client");
         await panel.getByRole("textbox", { name: "Client secret reference", exact: true }).fill("env:HUBSPOT_SECRET");
         await panel.getByRole("textbox", { name: "Callback URL reference", exact: true }).fill("env:HUBSPOT_CALLBACK");
         await panel.getByRole("combobox", { name: "Account used by the application", exact: true }).press("Enter");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         const file = JSON.parse(await readFile(filePath, "utf8"));
@@ -3639,6 +3794,7 @@ for (const { viewport, providerBatch } of [
         await expect(panel.getByText(/HubSpot installation normally grants account-level CRM access/)).toBeVisible();
         await expect(panel.getByText("Configuration matches integrations.json. Account access is verified by your application when a user connects.", { exact: true })).toBeVisible();
         await panel.getByRole("combobox", { name: "Account used by the application", exact: true }).press("Enter");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "One shared account", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         const connection = panel.getByRole("region", { name: "Application connection" });
@@ -3666,7 +3822,9 @@ for (const { viewport, providerBatch } of [
         expect(file.integrations.heygen).toEqual({ provider: "heygen", displayName: "HeyGen", accountMode: "shared", scopes: [], authentication: { method: "api-key", secretRef: "env:HEYGEN_KEY" } });
         expect(file.registrations.heygen).toBeUndefined();
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await expect(openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true })).toHaveCount(0);
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Video creation");
         await save.click(); await expect(save).toBeDisabled();
@@ -3682,6 +3840,7 @@ for (const { viewport, providerBatch } of [
         await expect(panel.getByRole("link", { name: "Provider setup guide", exact: true })).toHaveAttribute("href", "https://developers.heygen.com/docs/api-key");
         await expect(panel.getByText(/Enter env:HEYGEN_API_KEY in API key reference/)).toBeVisible();
         await panel.getByRole("combobox", { name: "Authentication", exact: true }).press("Enter");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "OAuth", exact: true }).click();
         await panel.getByRole("textbox", { name: "Suggested callback URL", exact: true }).fill("https://app.example/integrations/heygen/callback");
         await panel.getByRole("button", { name: "Register client and connect", exact: true }).click();
@@ -3722,6 +3881,7 @@ for (const { viewport, providerBatch } of [
         await connection.getByRole("button", { name: "Reconnect", exact: true }).click();
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         await page.reload(); if (viewport.name !== "expanded") await showProject.click();
@@ -3755,6 +3915,7 @@ for (const { viewport, providerBatch } of [
         await connection.getByRole("button", { name: "Reconnect", exact: true }).click();
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         await page.reload(); if (viewport.name !== "expanded") await showProject.click();
@@ -3802,13 +3963,16 @@ for (const { viewport, providerBatch } of [
         await connection.getByRole("button", { name: "Reconnect", exact: true }).click();
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         let file = JSON.parse(await readFile(filePath, "utf8"));
         expect(file.integrations["x-twitter"]).toEqual({ provider: "x-twitter", displayName: "X (Twitter)", accountMode: "shared", scopes: [], authentication: { method: "api-key", secretRef: "env:X_APP_BEARER_TOKEN" } });
         expect(file.registrations["x-twitter"]).toBeUndefined();
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await expect(openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true })).toHaveCount(0);
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Public social research");
         await save.click(); await expect(save).toBeDisabled();
@@ -3862,11 +4026,14 @@ for (const { viewport, providerBatch } of [
         await connection.getByRole("button", { name: "Verify again", exact: true }).click();
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
         expect(JSON.parse(await readFile(filePath, "utf8")).integrations.semrush.settings).toEqual({ v3ApiKeyRef: "env:SEMRUSH_V3_KEY" });
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await expect(openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true })).toHaveCount(0);
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Assistant access", exact: true }).click();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Marketing research");
         await save.click(); await expect(save).toBeDisabled();
@@ -3911,6 +4078,7 @@ for (const { viewport, providerBatch } of [
         expect(initial.registrations.xero).toEqual({ source: "own", clientId: "assigned-xero-client", clientSecretRef: "env:XERO_SECRET", callbackUrlRef: "env:XERO_CALLBACK", tokenEndpointAuthMethod: "client_secret_basic" });
         expect(initial.integrations.xero.scopes).toEqual(["offline_access", "accounting.settings.read", "accounting.contacts.read", "accounting.invoices.read"]);
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Personal accounts");
         await panel.getByRole("checkbox", { name: "Read invoices and bills", exact: true }).uncheck();
@@ -3957,15 +4125,18 @@ for (const { viewport, providerBatch } of [
         await panel.getByRole("textbox", { name: "Database", exact: true }).fill("dev");
         await workgroup.fill("analytics");
         await panel.getByText("N. Virginia (us-east-1)", { exact: true }).click();
+        await checkOtherWidths();
         await expect(openMenu(page).getByRole("option", { name: "N. Virginia (us-east-1)", exact: true })).toBeVisible();
         await region.press("o");
         await region.press("s");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Osaka (ap-northeast-3)", exact: true }).click();
         await save.click(); await expect(save).toBeDisabled();
         let file = JSON.parse(await readFile(filePath, "utf8"));
         expect(file.integrations["amazon-redshift"].settings).toEqual({ deploymentType: "serverless", region: "ap-northeast-3", database: "dev", workgroup: "analytics", accessKeyIdRef: "env:AWS_ACCESS_KEY_ID" });
         expect(file.extensions).toEqual(saved.extensions);
         await panel.getByText("Serverless", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Provisioned cluster", exact: true }).click();
         await expect(workgroup).toHaveCount(0); await expect(cluster).toHaveValue("");
         await save.click();
@@ -3980,6 +4151,7 @@ for (const { viewport, providerBatch } of [
         await user.fill(""); await save.click(); await expect(save).toBeDisabled();
         expect(JSON.parse(await readFile(filePath, "utf8")).integrations["amazon-redshift"].settings.databaseUser).toBeUndefined();
         await panel.getByText("Provisioned cluster", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Serverless", exact: true }).click();
         await expect(workgroup).toHaveValue(""); await expect(cluster).toHaveCount(0); await expect(user).toHaveCount(0);
         await workgroup.fill("restored-group"); await save.click(); await expect(save).toBeDisabled();
@@ -4006,6 +4178,7 @@ for (const { viewport, providerBatch } of [
         await connection.getByRole("button", { name: "Reconnect", exact: true }).click();
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
       }
@@ -4024,6 +4197,7 @@ for (const { viewport, providerBatch } of [
         await signing.fill("env:SLACK_SIGNING_SECRET");
         await panel.getByRole("textbox", { name: "Display name", exact: true }).fill("Team Slack");
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         const permissions = panel.getByRole("button", { name: "Permissions", exact: true });
         await expandPanel(permissions);
@@ -4036,6 +4210,7 @@ for (const { viewport, providerBatch } of [
         await history.uncheck();
         await profile.check();
         await panel.getByText("Connected user", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Installed bot", exact: true }).click();
         await expect(panel.getByRole("checkbox")).toHaveCount(49);
         await expect(profile).toHaveCount(0);
@@ -4061,6 +4236,7 @@ for (const { viewport, providerBatch } of [
         await expect(join).toBeChecked();
         await expect(history).not.toBeChecked();
         await panel.getByText("Installed bot", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Connected user", exact: true }).click();
         await expect(panel.getByRole("checkbox")).toHaveCount(52);
         await expect(profile).not.toBeChecked();
@@ -4080,6 +4256,7 @@ for (const { viewport, providerBatch } of [
         await expect(panel.getByRole("region", { name: "Application connection" }).getByRole("button", { name: "Connect account", exact: true })).toHaveCount(0);
         await dismissFeedbackIfShown(page);
         await owner.press("Enter");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "One shared account", exact: true }).click();
         await save.click();
         await expect(save).toBeDisabled();
@@ -4094,6 +4271,7 @@ for (const { viewport, providerBatch } of [
         await page.evaluate(() => window.dispatchEvent(new Event("focus")));
         await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
       }
@@ -4119,6 +4297,7 @@ for (const { viewport, providerBatch } of [
         await expect(panel.locator(".v-input--error")).toHaveCount(1);
         await callback.fill("env:TWITCH_CALLBACK");
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         await displayName.fill("Stream account");
         const permissions = panel.getByRole("button", { name: "Permissions", exact: true });
@@ -4164,6 +4343,7 @@ for (const { viewport, providerBatch } of [
         await expect(panel.getByText("Each user connects in your application's own account screen.", { exact: true })).toBeVisible();
         await dismissFeedbackIfShown(page);
         await owner.press("Enter");
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "One shared account", exact: true }).click();
         await save.click();
         await expect(save).toBeDisabled();
@@ -4179,6 +4359,7 @@ for (const { viewport, providerBatch } of [
         await connection.getByRole("button", { name: "Reconnect", exact: true }).click();
         await connection.getByRole("button", { name: "Cancel connection", exact: true }).click();
         await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
       }
@@ -4211,6 +4392,7 @@ for (const { viewport, providerBatch } of [
           settings: { httpUrl: "https://warehouse.example:8443/query/", username: "reader" }
         });
         await panel.getByText("Username and password", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "No credentials", exact: true }).click();
         await expect(username).toHaveCount(0);
         await expect(password).toHaveCount(0);
@@ -4228,6 +4410,7 @@ for (const { viewport, providerBatch } of [
         await expect(endpoint).toHaveValue("https://warehouse.example:8443/query/");
         await expect(password).toHaveCount(0);
         await panel.getByText("No credentials", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Username and password", exact: true }).click();
         await expect(username).toHaveValue("");
         await expect(password).toHaveValue("");
@@ -4362,6 +4545,7 @@ for (const { viewport, providerBatch } of [
             await expect(connection.getByText("Connected", { exact: true })).toBeVisible();
             await expect(connection.getByRole("link", { name: "Continue with provider" })).toHaveCount(0);
             await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+            await checkOtherWidths();
             await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
             await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
             expect(JSON.parse(await readFile(filePath, "utf8"))).toEqual(file);
@@ -4562,6 +4746,7 @@ for (const { viewport, providerBatch } of [
             await page.evaluate(() => window.dispatchEvent(new Event("focus")));
             await expect(connection.getByText("Connected account: business@example.test", { exact: true })).toBeVisible();
             await connection.getByRole("button", { name: "Disconnect", exact: true }).click();
+            await checkOtherWidths();
             await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
             await expect(connection.getByText("Not connected", { exact: true })).toBeVisible();
           }
@@ -4661,6 +4846,7 @@ for (const { viewport, providerBatch } of [
           await secret.fill(`env:${id.toUpperCase().replaceAll("-", "_")}_SECRET`);
           await callback.fill(`env:${id.toUpperCase().replaceAll("-", "_")}_CALLBACK`);
           await panel.getByText("One shared account", { exact: true }).click();
+          await checkOtherWidths();
           await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
           await panel.getByRole("textbox", { name: "Display name", exact: true }).fill(`${name} files`);
           const permissions = panel.getByRole("button", { name: "Permissions", exact: true });
@@ -4694,6 +4880,7 @@ for (const { viewport, providerBatch } of [
         }
       }
       expect(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+      await openAtOtherWidths();
       if (providerBatch === "compact-env") {
         // The Env writes below leave feedback that times out on the page's own timers (see waitForFeedbackToClear).
         await page.clock.install();
@@ -4765,6 +4952,7 @@ for (const { viewport, providerBatch } of [
         await openCompactDashboardSection(page, "Integrations");
         await panel.getByRole("list", { name: "Configured integrations" }).getByText("After CLI update", { exact: true }).click();
         await panel.getByText("One shared account", { exact: true }).click();
+        await checkOtherWidths();
         await openMenu(page).getByRole("option", { name: "Each app user's own account", exact: true }).click();
         const personalRequest = panel.getByRole("button", { name: "Prepare app user connection request", exact: true });
         await expect(personalRequest).toBeDisabled();
@@ -4857,6 +5045,7 @@ for (const { viewport, providerBatch } of [
         await accounts.getByText("Gmail", { exact: true }).click();
         await expect(accountLabel).toBeVisible();
         await panel.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await checkOtherWidths();
         await page.getByRole("button", { name: "Disconnect account", exact: true }).click();
         await expect(accountLabel).toHaveCount(0);
         await accounts.getByText("Support mailbox", { exact: true }).click();
