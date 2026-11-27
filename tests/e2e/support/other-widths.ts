@@ -11,9 +11,9 @@ type Viewport = (typeof viewports)[number];
 
 /**
  * Every control a person could not use at the current width: each control shown in `root` (a selector), or in the
- * menu or dialog open over the page, that once scrolled to lies outside the screen or under another element at its
- * centre (its own label, or another part of its own field, counts as itself; feedback that times out does not cover
- * it), and a root that scrolls sideways. A control that takes no pointer now (disabled) is not one a person can use
+ * topmost menu or dialog open over the page (what it covers waits until it closes), that once scrolled to lies outside
+ * the screen or under another element at its centre (its own label, or another part of its own field, counts as
+ * itself; feedback that times out does not cover it), and a root that scrolls sideways. A control that takes no pointer now (disabled) is not one a person can use
  * at any width. Empty when everything shown is usable at this width.
  */
 async function unusableControls(page: Page, root: string): Promise<string[]> {
@@ -30,7 +30,7 @@ async function unusableControls(page: Page, root: string): Promise<string[]> {
       ? `${element.tagName.toLowerCase()}${element.getAttribute("role") ? `[role=${element.getAttribute("role")}]` : ""} "${(element.getAttribute("aria-label") || element.textContent || "").trim().replace(/\s+/gu, " ").slice(0, 60)}"`
       : "nothing";
     const controls = 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex="0"], [role="button"], [role="checkbox"], [role="combobox"], [role="link"], [role="option"], [role="switch"], [role="tab"]';
-    for (const scope of overlays.length > 0 ? overlays : [container!]) {
+    for (const scope of overlays.length > 0 ? overlays.slice(-1) : [container!]) {
       for (const control of scope.querySelectorAll<HTMLElement>(controls)) {
         if (control.getBoundingClientRect().width === 0 || control.getBoundingClientRect().height === 0) continue;
         if (!control.checkVisibility({ visibilityProperty: true })) continue;
