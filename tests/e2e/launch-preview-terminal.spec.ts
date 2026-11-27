@@ -31,6 +31,31 @@ import {
   mockProjectGateReady
 } from "./support/base-shell-mocks";
 import { touchTarget } from "./support/touch-target";
+import { atOtherWidths, expectUsable } from "./support/other-widths";
+
+// A behaviour that ran in full at several widths runs once, at the narrowest of them, and checks at each of its other
+// widths only what the width changes (./support/other-widths): once at each layout state where it acted, the controls
+// it used and the region it worked in are usable in that width's own layout, every assertion that reads the layout runs
+// there too, and the page opens afresh at that width through that width's own navigation. Its widths keep the sizes
+// they had. A behaviour of a few seconds whose merge cost about as much as its other widths' runs (a fresh load and a
+// visit per state at each of them) keeps its per-width tests.
+function widthsOf(...sizes: Array<[number, number]>) {
+  return sizes.map(([width, height]) => ({ name: `${width}px`, width, height }));
+}
+type Width = ReturnType<typeof widthsOf>[number];
+
+// The session area (the chat column and the project side; the side a narrow screen does not show is display: none),
+// the project bar above it (pane toggles and the preview toolbar), and the settings of the shown session.
+const SESSION_AREA = ".studio-ai-sessions";
+const PROJECT_BAR = ".studio-home-shell-project-controls";
+const SHOWN_SETTINGS = ".studio-ai-session-runtime:not([style*='display: none']) .project-settings";
+
+// expectUsable passes for a root that is not shown at all (it has no usable controls to check), so the root must be
+// shown, and only one: a selector that also matched a hidden session's copy would check that copy instead.
+async function expectUsableIn(page: Page, root: string, width: string) {
+  await expect(page.locator(root), `${root} at ${width}`).toBeVisible();
+  await expectUsable(page, root, width);
+}
 
 const SESSION_ID = "session-renderer";
 const TARGET_APP_URL = "http://127.0.0.1:4103/home";
@@ -39,92 +64,127 @@ const TEST_ASSISTANT_CATALOG_REVISION = `sha256:${"a".repeat(64)}`;
 // A Preview start names itself (`newLaunchStartId`), so its held or lost answer is followed to that start.
 const LAUNCH_START_ID = /^start_[a-f0-9]{32}$/u;
 
-for (const width of [390, 768, 1280]) {
-  for (const kind of ["web", "terminal", "finite", "none"]) {
-    test(`@starter-requirements ${kind} setup at ${width}px`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 900 });
-      await mockLaunchTerminalSocket(page);
-      const targets = kind === "none" ? [] : [{
-        id: "app",
-        label: "Run project",
-        default: true,
-        available: false,
-        mode: kind === "finite" ? "finite" : "interactive",
-        presentation: kind === "finite" ? null : { kind },
-        downloads: [],
-        disabledReason: "Object storage requires OBJECT_STORE_TOKEN."
-      }];
-      await mockLaunchSession(page, { initialLaunchStatus: idleLaunchStatusPayload(targets) });
-      let configured = false;
-      await page.route("**/vibe64/onboarding?*", (route) => fulfillJson(route, {
-        ok: true, available: true, inspection: { state: "ready", diagnostics: [] }, templates: [],
-        environmentSetup: { missingKeys: configured ? [] : ["OBJECT_STORE_TOKEN"], warning: "" }
-      }));
+// Runs at 390px. The setup card shows on the first load, so each other width opens the page first through its own
+// navigation (the Env link in the screen, the card's controls usable); the opened card is checked there in place.
+for (const kind of ["web", "terminal", "finite", "none"]) {
+  test(`@starter-requirements ${kind} setup`, async ({ page }) => {
+    const [width, ...otherWidths] = widthsOf([390, 900], [768, 900], [1280, 900]);
+    await mockLaunchTerminalSocket(page);
+    const targets = kind === "none" ? [] : [{
+      id: "app",
+      label: "Run project",
+      default: true,
+      available: false,
+      mode: kind === "finite" ? "finite" : "interactive",
+      presentation: kind === "finite" ? null : { kind },
+      downloads: [],
+      disabledReason: "Object storage requires OBJECT_STORE_TOKEN."
+    }];
+    await mockLaunchSession(page, { initialLaunchStatus: idleLaunchStatusPayload(targets) });
+    let configured = false;
+    await page.route("**/vibe64/onboarding?*", (route) => fulfillJson(route, {
+      ok: true, available: true, inspection: { state: "ready", diagnostics: [] }, templates: [],
+      environmentSetup: { missingKeys: configured ? [] : ["OBJECT_STORE_TOKEN"], warning: "" }
+    }));
+    const heading = page.getByRole("heading", { name: "Set up your project's environment" });
+    const env = page.getByRole("link", { name: "Open Env", exact: true });
+    const requiredConfiguration = page.getByText("Required configuration", { exact: true });
+    const recheck = page.getByRole("button", { name: "Recheck setup", exact: true });
+    const open = async (at: Width) => {
+      await page.setViewportSize(at);
       await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
-      if (width <= 960) {
+      if (at.width <= 960) {
         await page.getByRole("button", { name: "Show project", exact: true }).click();
       }
-      await expect(page.getByRole("heading", { name: "Set up your project's environment" })).toBeVisible();
-      const env = page.getByRole("link", { name: "Open Env", exact: true });
+      await expect(heading).toBeVisible();
       await expect(env).toHaveAttribute("href", `${DASHBOARD_PATH}/env`);
       await expect(env).toBeInViewport();
-      await page.getByText("Required configuration", { exact: true }).click();
+    };
+    for (const other of otherWidths) {
+      await open(other);
+      await requiredConfiguration.click({ trial: true });
+      await recheck.click({ trial: true });
+      await expectUsableIn(page, SESSION_AREA, other.name);
+    }
+    await open(width);
+    await requiredConfiguration.click();
+    await expect(page.getByText("OBJECT_STORE_TOKEN", { exact: true })).toBeVisible();
+    if (kind === "none") {
+      await expect(page.getByText("No runnable output is declared. You can continue working in the conversation.", { exact: true })).toBeVisible();
+    }
+    await atOtherWidths(page, otherWidths, async (other) => {
+      await expect(heading).toBeVisible();
       await expect(page.getByText("OBJECT_STORE_TOKEN", { exact: true })).toBeVisible();
       if (kind === "none") {
         await expect(page.getByText("No runnable output is declared. You can continue working in the conversation.", { exact: true })).toBeVisible();
       }
-      configured = true;
-      await page.getByRole("button", { name: "Recheck setup", exact: true }).click();
-      await expect(env).toHaveCount(0);
-      if (kind !== "web") {
-        await expect(page.getByPlaceholder("Preview URL unavailable")).toHaveCount(0);
-      }
+      await recheck.click({ trial: true });
+      await expectUsableIn(page, SESSION_AREA, other.name);
     });
-  }
-}
-
-for (const width of [390, 1440]) {
-  test(`@update-icon failed Update retains Rebase until success at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 844 });
-    await mockLaunchTerminalSocket(page);
-    await mockLaunchSession(page);
-    let behind = true;
-    let attempts = 0;
-    await page.route("**/sessions/*/work", (route) => fulfillJson(route, {
-      checkedAt: new Date().toISOString(),
-      ok: true,
-      unsaved: true,
-      updateAvailable: behind,
-      updateOperation: behind ? {
-        code: "vibe64_session_update_conflict",
-        error: "The document conflicts with the latest saved version.",
-        operationId: "failed-update",
-        status: "failed"
-      } : null
-    }));
-    await page.route("**/sessions/*/updates/apply", async (route) => {
-      attempts += 1;
-      behind = attempts < 2;
-      await fulfillJson(route, behind
-        ? { ok: false, code: "vibe64_session_update_conflict", error: "The document still conflicts." }
-        : { ok: true, status: "updated" });
-    });
-    await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
-    const rebase = page.getByRole("button", { name: "Update session", exact: true });
-    const save = page.getByRole("button", { name: "Review selected session changes", exact: true });
-    await expect(rebase).toBeEnabled();
-    await expect(save).toHaveCount(0);
-    await page.reload();
-    await expect(rebase).toBeEnabled();
-    await rebase.click();
-    await expect.poll(() => attempts).toBe(1);
-    await expect(rebase).toBeEnabled();
-    await rebase.click();
-    await expect.poll(() => attempts).toBe(2);
-    await expect(save).toBeEnabled();
-    await expect(rebase).toHaveCount(0);
+    configured = true;
+    await recheck.click();
+    await expect(env).toHaveCount(0);
+    if (kind !== "web") {
+      await expect(page.getByPlaceholder("Preview URL unavailable")).toHaveCount(0);
+    }
   });
 }
+
+// The first load is at 1440px; the behaviour then runs at 390px from the reload it always made, and before each Update
+// and at its end checks the session's controls at 1440px in place.
+test("@update-icon failed Update retains Rebase until success", async ({ page }) => {
+  const [width, wide] = widthsOf([390, 844], [1440, 844]);
+  await page.setViewportSize(wide);
+  await mockLaunchTerminalSocket(page);
+  await mockLaunchSession(page);
+  let behind = true;
+  let attempts = 0;
+  await page.route("**/sessions/*/work", (route) => fulfillJson(route, {
+    checkedAt: new Date().toISOString(),
+    ok: true,
+    unsaved: true,
+    updateAvailable: behind,
+    updateOperation: behind ? {
+      code: "vibe64_session_update_conflict",
+      error: "The document conflicts with the latest saved version.",
+      operationId: "failed-update",
+      status: "failed"
+    } : null
+  }));
+  await page.route("**/sessions/*/updates/apply", async (route) => {
+    attempts += 1;
+    behind = attempts < 2;
+    await fulfillJson(route, behind
+      ? { ok: false, code: "vibe64_session_update_conflict", error: "The document still conflicts." }
+      : { ok: true, status: "updated" });
+  });
+  await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
+  const rebase = page.getByRole("button", { name: "Update session", exact: true });
+  const save = page.getByRole("button", { name: "Review selected session changes", exact: true });
+  await expect(rebase).toBeEnabled();
+  await expect(save).toHaveCount(0);
+  await rebase.click({ trial: true });
+  await expectUsableIn(page, SESSION_AREA, wide.name);
+  await page.setViewportSize(width);
+  await page.reload();
+  await expect(rebase).toBeEnabled();
+  await expect(save).toHaveCount(0);
+  const checkWide = (control: typeof rebase) => atOtherWidths(page, [wide], async (other) => {
+    await expect(control).toBeEnabled();
+    await control.click({ trial: true });
+    await expectUsableIn(page, SESSION_AREA, other.name);
+  });
+  await checkWide(rebase);
+  await rebase.click();
+  await expect.poll(() => attempts).toBe(1);
+  await expect(rebase).toBeEnabled();
+  await checkWide(rebase);
+  await rebase.click();
+  await expect.poll(() => attempts).toBe(2);
+  await expect(save).toBeEnabled();
+  await expect(rebase).toHaveCount(0);
+  await checkWide(save);
+});
 
 // On 24 Nov 2026 a hosted Update session from main showed its connected repositories' progress, then "Request
 // failed with status 504." about a minute in, while the Update went on at the server: it ran inside its request, which
@@ -224,80 +284,97 @@ for (const answer of ["started", "lost to the edge"]) {
   });
 }
 
-for (const width of [390, 1440]) {
-  for (const first of ["HTTP", "realtime"]) {
-    test(`@rebase-discovery ${first} shows Rebase before work inspection at ${width}px`, async ({ page }, testInfo) => {
-      await page.setViewportSize({ width, height: 844 });
-      await mockLaunchTerminalSocket(page);
-      const sessions = ["Alpha", "Beta", "Gamma"].map((sessionName, index) => sessionPayload({
-        sessionId: index ? `session-${sessionName}` : SESSION_ID, sessionName
-      }));
-      const targetId = sessions[1].sessionId;
-      await mockLaunchSession(page, {
-        session: sessions[0], sessionList: sessions
+// Runs at 390px. While the work inspection is held, and on a fresh load at the end, Update is checked at 1440px.
+for (const first of ["HTTP", "realtime"]) {
+  test(`@rebase-discovery ${first} shows Rebase before work inspection`, async ({ page }, testInfo) => {
+    const [width, wide] = widthsOf([390, 844], [1440, 844]);
+    await page.setViewportSize(width);
+    await mockLaunchTerminalSocket(page);
+    const sessions = ["Alpha", "Beta", "Gamma"].map((sessionName, index) => sessionPayload({
+      sessionId: index ? `session-${sessionName}` : SESSION_ID, sessionName
+    }));
+    const targetId = sessions[1].sessionId;
+    await mockLaunchSession(page, {
+      session: sessions[0], sessionList: sessions
+    });
+    const checkGate = Promise.withResolvers<void>();
+    const workGate = Promise.withResolvers<void>();
+    const confirmed = {
+      ok: true, canonicalCommit: "new-version", checkedAt: "2026-09-08T10:00:00.000Z", updateAvailable: true
+    };
+    let targetChecks = 0;
+    let targetWorkReads = 0;
+    let workFinished = false;
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.route("**/sessions/*/work", async (route) => {
+      const target = route.request().url().includes(`/${targetId}/`);
+      if (target) { targetWorkReads += 1; await workGate.promise; workFinished = true; }
+      await fulfillJson(route, {
+        ok: true, canonicalCommit: target ? "new-version" : "old-version",
+        unsaved: true, changedPaths: ["app.js"], updateAvailable: target
       });
-      const checkGate = Promise.withResolvers<void>();
-      const workGate = Promise.withResolvers<void>();
-      const confirmed = {
-        ok: true, canonicalCommit: "new-version", checkedAt: "2026-09-08T10:00:00.000Z", updateAvailable: true
-      };
-      let targetChecks = 0;
-      let targetWorkReads = 0;
-      let workFinished = false;
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      await page.route("**/sessions/*/work", async (route) => {
-        const target = route.request().url().includes(`/${targetId}/`);
-        if (target) { targetWorkReads += 1; await workGate.promise; workFinished = true; }
-        await fulfillJson(route, {
-          ok: true, canonicalCommit: target ? "new-version" : "old-version",
-          unsaved: true, changedPaths: ["app.js"], updateAvailable: target
-        });
-      });
-      await page.route("**/sessions/*/updates/check", async (route) => {
-        if (route.request().url().includes(`/${targetId}/`)) {
-          targetChecks += 1;
-          await checkGate.promise;
-          await fulfillJson(route, confirmed);
-        } else {
-          await fulfillJson(route, { ok: true, canonicalCommit: "old-version", updateAvailable: false });
-        }
-      });
-      try {
-        await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
-        await page.locator(`[data-vibe64-session-id='${targetId}']:visible`).click();
-        await expect.poll(() => targetChecks).toBe(1);
-        const chat = page.locator(".studio-autopilot:visible");
-        const composer = chat.locator("textarea").last();
-        await composer.fill("Keep this draft while checking for updates.");
-        await composer.focus();
-        const notify = () => publishChatSessionChange(page, {
-          reason: "session-repository-checked", sessionId: targetId, repositoryUpdateCheck: confirmed
-        });
-        if (first === "realtime") await notify();
-        else checkGate.resolve();
-        const update = chat.getByRole("button", { name: "Update session", exact: true });
-        await expect(update).toBeEnabled({ timeout: 1500 });
-        expect(workFinished).toBe(false);
-        await expect(composer).toHaveValue("Keep this draft while checking for updates.");
-        await expect(composer).toBeFocused();
-        const reads = targetWorkReads;
-        if (first === "realtime") checkGate.resolve();
-        else await notify();
-        await expect(update).toBeEnabled();
-        await page.screenshot({ path: testInfo.outputPath("rebase-before-work.png"), animations: "disabled" });
-        expect(targetWorkReads).toBe(reads);
-        workGate.resolve();
-        await expect.poll(() => workFinished).toBe(true);
-        await expect(update).toBeEnabled();
-        await expect(page.getByText("Attention required", { exact: true })).toHaveCount(0);
-        expect(errors).toEqual([]);
-      } finally {
-        checkGate.resolve();
-        workGate.resolve();
+    });
+    await page.route("**/sessions/*/updates/check", async (route) => {
+      if (route.request().url().includes(`/${targetId}/`)) {
+        targetChecks += 1;
+        await checkGate.promise;
+        await fulfillJson(route, confirmed);
+      } else {
+        await fulfillJson(route, { ok: true, canonicalCommit: "old-version", updateAvailable: false });
       }
     });
-  }
+    try {
+      await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
+      const targetTab = page.locator(`[data-vibe64-session-id='${targetId}']:visible`);
+      await targetTab.click();
+      await expect.poll(() => targetChecks).toBe(1);
+      const chat = page.locator(".studio-autopilot:visible");
+      const composer = chat.locator("textarea").last();
+      await composer.fill("Keep this draft while checking for updates.");
+      await composer.focus();
+      const notify = () => publishChatSessionChange(page, {
+        reason: "session-repository-checked", sessionId: targetId, repositoryUpdateCheck: confirmed
+      });
+      if (first === "realtime") await notify();
+      else checkGate.resolve();
+      const update = chat.getByRole("button", { name: "Update session", exact: true });
+      await expect(update).toBeEnabled({ timeout: 1500 });
+      expect(workFinished).toBe(false);
+      await expect(composer).toHaveValue("Keep this draft while checking for updates.");
+      await expect(composer).toBeFocused();
+      const reads = targetWorkReads;
+      if (first === "realtime") checkGate.resolve();
+      else await notify();
+      await expect(update).toBeEnabled();
+      await page.screenshot({ path: testInfo.outputPath("rebase-before-work.png"), animations: "disabled" });
+      expect(targetWorkReads).toBe(reads);
+      // Still before the work inspection answers.
+      await atOtherWidths(page, [wide], async (other) => {
+        await expect(update).toBeEnabled();
+        await update.click({ trial: true });
+        await targetTab.click({ trial: true });
+        await expectUsableIn(page, SESSION_AREA, other.name);
+        await page.screenshot({ path: testInfo.outputPath(`rebase-before-work-${other.name}.png`), animations: "disabled" });
+      });
+      expect(workFinished).toBe(false);
+      workGate.resolve();
+      await expect.poll(() => workFinished).toBe(true);
+      await expect(update).toBeEnabled();
+      await expect(page.getByText("Attention required", { exact: true })).toHaveCount(0);
+      // The page opens afresh at 1440px; the target's Update shows there once its tab is chosen.
+      await page.setViewportSize(wide);
+      await page.reload();
+      await targetTab.click();
+      await expect(update).toBeEnabled();
+      await expectUsableIn(page, SESSION_AREA, wide.name);
+      await expect(page.getByText("Attention required", { exact: true })).toHaveCount(0);
+      expect(errors).toEqual([]);
+    } finally {
+      checkGate.resolve();
+      workGate.resolve();
+    }
+  });
 }
 
 for (const width of [390, 1440]) {
@@ -366,66 +443,84 @@ for (const width of [390, 1440]) {
   });
 }
 
-for (const width of [1440, 390]) {
-  for (const changeEnvironment of [false, true]) {
-    test(`@preview-preparation real preview ${changeEnvironment ? "waits for changed environment" : "starts while assistant admission is occupied"} at ${width}px`, async ({ page }, testInfo) => {
-      const previousNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
-      process.env.VIBE64_RUNTIME_NAMESPACE = "preview-preparation-browser";
-      let publishReady = async () => {};
-      const fixture = await createPreviewPreparationFixture({
-        publishSessionChanged: {
-          async outputTarget(_sessionId, event) {
-            if (event.reason === "output-target-ready") await publishReady();
-          }
+// Runs at 390px against the real preview preparation. Its waiting state and its running preview are checked at 1440px
+// in place, and the page then opens afresh at 1440px.
+for (const changeEnvironment of [false, true]) {
+  test(`@preview-preparation real preview ${changeEnvironment ? "waits for changed environment" : "starts while assistant admission is occupied"}`, async ({ page }, testInfo) => {
+    const [width, wide] = widthsOf([390, 1000], [1440, 1000]);
+    const previousNamespace = process.env.VIBE64_RUNTIME_NAMESPACE;
+    process.env.VIBE64_RUNTIME_NAMESPACE = "preview-preparation-browser";
+    let publishReady = async () => {};
+    const fixture = await createPreviewPreparationFixture({
+      publishSessionChanged: {
+        async outputTarget(_sessionId, event) {
+          if (event.reason === "output-target-ready") await publishReady();
         }
-      });
-      let release = async () => {};
-      try {
-        await fixture.prepare();
-        if (changeEnvironment) {
-          await writeFile(fixture.stackPath, (await readFile(fixture.stackPath, "utf8")).replace("`initial`", "`updated`"));
-        }
-        release = await fixture.holdAssistantLock();
-        await page.setViewportSize({ width, height: 1000 });
-        await mockLaunchTerminalSocket(page, { terminalSocketNeverSettles: true });
-        const launch = await mockLaunchSession(page);
-        publishReady = launch.publishLaunchReady;
-        let starts = 0;
-        await page.route("**/outputs?*", async (route) => {
-          await fulfillJson(route, await fixture.terminals.outputTargetStatus(fixture.sessionId));
-        });
-        await page.route("**/output-runs", async (route) => {
-          starts += 1;
-          const result = await fixture.terminals.startOutputTargetTerminal(fixture.sessionId, route.request().postDataJSON());
-          await fulfillJson(route, result, { status: result.ok === false ? 409 : 200 });
-        });
-        await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
-        if (width < 600) await page.getByRole("button", { name: "Show project" }).click();
-        if (changeEnvironment) {
-          // Preparing the changed environment waits for the held source lock
-          // instead of failing, so releasing it lets the same start finish.
-          await expect.poll(() => starts).toBe(1);
-          await expect(page.getByText("Starting preview: Preview fixture.", { exact: true })).toBeVisible();
-          await page.screenshot({ path: testInfo.outputPath("real-preparation-waiting.png") });
-          await release();
-        }
-        const preview = page.frameLocator(".vibe64-launch-controls__preview-frame");
-        await expect(preview.getByRole("heading", { name: `Preview works: ${changeEnvironment ? "updated" : "initial"}` })).toBeVisible({ timeout: 15_000 });
-        expect(starts).toBe(1);
-        await expect(page.getByText("Another assistant operation is starting. Try again in a moment.", { exact: true })).toHaveCount(0);
-        if (!changeEnvironment) {
-          expect((await fixture.runtime.store.runSessionExclusive(fixture.sessionId, "agent-write-mode", () => null)).acquired).toBe(false);
-        }
-        await page.screenshot({ path: testInfo.outputPath("real-preview-running.png") });
-      } finally {
-        await page.unrouteAll({ behavior: "wait" });
-        await release();
-        await fixture.close();
-        if (previousNamespace === undefined) delete process.env.VIBE64_RUNTIME_NAMESPACE;
-        else process.env.VIBE64_RUNTIME_NAMESPACE = previousNamespace;
       }
     });
-  }
+    let release = async () => {};
+    try {
+      await fixture.prepare();
+      if (changeEnvironment) {
+        await writeFile(fixture.stackPath, (await readFile(fixture.stackPath, "utf8")).replace("`initial`", "`updated`"));
+      }
+      release = await fixture.holdAssistantLock();
+      await page.setViewportSize(width);
+      await mockLaunchTerminalSocket(page, { terminalSocketNeverSettles: true });
+      const launch = await mockLaunchSession(page);
+      publishReady = launch.publishLaunchReady;
+      let starts = 0;
+      await page.route("**/outputs?*", async (route) => {
+        await fulfillJson(route, await fixture.terminals.outputTargetStatus(fixture.sessionId));
+      });
+      await page.route("**/output-runs", async (route) => {
+        starts += 1;
+        const result = await fixture.terminals.startOutputTargetTerminal(fixture.sessionId, route.request().postDataJSON());
+        await fulfillJson(route, result, { status: result.ok === false ? 409 : 200 });
+      });
+      await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
+      await page.getByRole("button", { name: "Show project" }).click();
+      const starting = page.getByText("Starting preview: Preview fixture.", { exact: true });
+      if (changeEnvironment) {
+        // Preparing the changed environment waits for the held source lock
+        // instead of failing, so releasing it lets the same start finish.
+        await expect.poll(() => starts).toBe(1);
+        await expect(starting).toBeVisible();
+        await page.screenshot({ path: testInfo.outputPath("real-preparation-waiting.png") });
+        await atOtherWidths(page, [wide], async (other) => {
+          await expect(starting).toBeVisible();
+          await page.screenshot({ path: testInfo.outputPath(`real-preparation-waiting-${other.name}.png`) });
+          await expectUsableIn(page, SESSION_AREA, other.name);
+        });
+        await release();
+      }
+      const preview = page.frameLocator(".vibe64-launch-controls__preview-frame");
+      const works = preview.getByRole("heading", { name: `Preview works: ${changeEnvironment ? "updated" : "initial"}` });
+      await expect(works).toBeVisible({ timeout: 15_000 });
+      expect(starts).toBe(1);
+      await expect(page.getByText("Another assistant operation is starting. Try again in a moment.", { exact: true })).toHaveCount(0);
+      if (!changeEnvironment) {
+        expect((await fixture.runtime.store.runSessionExclusive(fixture.sessionId, "agent-write-mode", () => null)).acquired).toBe(false);
+      }
+      await page.screenshot({ path: testInfo.outputPath("real-preview-running.png") });
+      await atOtherWidths(page, [wide], async (other) => {
+        await expect(works).toBeVisible();
+        await page.screenshot({ path: testInfo.outputPath(`real-preview-running-${other.name}.png`) });
+        await expectUsableIn(page, PROJECT_BAR, other.name);
+      });
+      // The page opens afresh at 1440px, where the running preview shows beside the chat with no navigation.
+      await page.setViewportSize(wide);
+      await page.reload();
+      await expect(works).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByText("Another assistant operation is starting. Try again in a moment.", { exact: true })).toHaveCount(0);
+    } finally {
+      await page.unrouteAll({ behavior: "wait" });
+      await release();
+      await fixture.close();
+      if (previousNamespace === undefined) delete process.env.VIBE64_RUNTIME_NAMESPACE;
+      else process.env.VIBE64_RUNTIME_NAMESPACE = previousNamespace;
+    }
+  });
 }
 const PERSONAL_ASSISTANT_ACCESS = Object.freeze({
   accessLabel: "Personal use",
@@ -2271,53 +2366,73 @@ test("@preview-lifecycle loads launch targets from pathless session summaries", 
   await expect(page.frameLocator(".vibe64-launch-controls__preview-frame").getByText("Preview app")).toBeVisible();
 });
 
-for (const width of [1440, 390]) {
-  for (const readinessFirst of [false, true]) {
-    test(`@preview-race readiness ${readinessFirst ? "before" : "after"} a rejected start at ${width}px`, async ({ page }, testInfo) => {
-      await page.setViewportSize({ width, height: 1000 });
-      await mockLaunchTerminalSocket(page);
-      const session = { ...sessionPayload(), revision: 1 };
-      const launch = await mockLaunchSession(page, {
-        initialLaunchStatus: idleLaunchStatusPayload(launchStatusPayload().outputTargets),
-        session
-      });
-      let releaseStart = () => {};
-      const heldStart = new Promise<void>((resolve) => { releaseStart = resolve; });
-      let startRequested = false;
-      await page.route("**/output-runs", async (route) => {
-        startRequested = true;
-        await heldStart;
-        await fulfillJson(route, {
-          code: "vibe64_agent_write_mode_busy",
-          error: "Another assistant operation is starting. Try again in a moment.",
-          ok: false,
-          retryable: true
-        }, { status: 409 });
-      });
-      const rejectedStart = page.waitForResponse((response) => response.url().endsWith("/output-runs") && response.status() === 409);
-      await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
-      if (width < 600) {
-        await page.getByRole("button", { name: "Show project" }).click();
-      }
-      await expect.poll(() => startRequested).toBe(true);
-      const failure = page.locator("strong").filter({ hasText: "Preview could not be started" });
-      if (!readinessFirst) {
-        releaseStart();
-        await expect(page.getByText("Waiting for the current workspace operation to finish. Preview will retry automatically.")).toBeVisible();
-        await expect(failure).toHaveCount(0);
-        await expect(page.getByText("Another assistant operation is starting. Try again in a moment.", { exact: true })).toHaveCount(0);
-        await page.screenshot({ path: testInfo.outputPath("start-rejected.png") });
-      }
-      await launch.publishLaunchReady();
-      await expect(page.locator(".vibe64-launch-controls__preview-frame")).toBeVisible();
-      releaseStart();
-      await rejectedStart;
-      await expect(failure).toHaveCount(0);
-      await expect(page.getByText("Another assistant operation is starting. Try again in a moment.", { exact: true })).toHaveCount(0);
-      await expect(page.locator(".vibe64-launch-controls__status-dot--running:visible")).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath("preview-recovered.png") });
+// Runs at 390px. The waiting state and the recovered preview are checked at 1440px in place, and the page then opens
+// afresh at 1440px, where the running preview shows beside the chat.
+for (const readinessFirst of [false, true]) {
+  test(`@preview-race readiness ${readinessFirst ? "before" : "after"} a rejected start`, async ({ page }, testInfo) => {
+    const [width, wide] = widthsOf([390, 1000], [1440, 1000]);
+    await page.setViewportSize(width);
+    await mockLaunchTerminalSocket(page);
+    const session = { ...sessionPayload(), revision: 1 };
+    const launch = await mockLaunchSession(page, {
+      initialLaunchStatus: idleLaunchStatusPayload(launchStatusPayload().outputTargets),
+      session
     });
-  }
+    let releaseStart = () => {};
+    const heldStart = new Promise<void>((resolve) => { releaseStart = resolve; });
+    let startRequested = false;
+    await page.route("**/output-runs", async (route) => {
+      startRequested = true;
+      await heldStart;
+      await fulfillJson(route, {
+        code: "vibe64_agent_write_mode_busy",
+        error: "Another assistant operation is starting. Try again in a moment.",
+        ok: false,
+        retryable: true
+      }, { status: 409 });
+    });
+    const rejectedStart = page.waitForResponse((response) => response.url().endsWith("/output-runs") && response.status() === 409);
+    await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
+    await page.getByRole("button", { name: "Show project" }).click();
+    await expect.poll(() => startRequested).toBe(true);
+    const failure = page.locator("strong").filter({ hasText: "Preview could not be started" });
+    const busy = page.getByText("Another assistant operation is starting. Try again in a moment.", { exact: true });
+    const frame = page.locator(".vibe64-launch-controls__preview-frame");
+    const running = page.locator(".vibe64-launch-controls__status-dot--running:visible");
+    if (!readinessFirst) {
+      releaseStart();
+      const waiting = page.getByText("Waiting for the current workspace operation to finish. Preview will retry automatically.");
+      await expect(waiting).toBeVisible();
+      await expect(failure).toHaveCount(0);
+      await expect(busy).toHaveCount(0);
+      await page.screenshot({ path: testInfo.outputPath("start-rejected.png") });
+      await atOtherWidths(page, [wide], async (other) => {
+        await expect(waiting).toBeVisible();
+        await page.screenshot({ path: testInfo.outputPath(`start-rejected-${other.name}.png`) });
+        await expectUsableIn(page, SESSION_AREA, other.name);
+      });
+    }
+    await launch.publishLaunchReady();
+    await expect(frame).toBeVisible();
+    releaseStart();
+    await rejectedStart;
+    await expect(failure).toHaveCount(0);
+    await expect(busy).toHaveCount(0);
+    await expect(running).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("preview-recovered.png") });
+    await atOtherWidths(page, [wide], async (other) => {
+      await expect(frame).toBeVisible();
+      await expect(running).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath(`preview-recovered-${other.name}.png`) });
+      await expectUsableIn(page, PROJECT_BAR, other.name);
+    });
+    await page.setViewportSize(wide);
+    await page.reload();
+    await expect(frame).toBeVisible();
+    await expect(running).toBeVisible();
+    await expect(failure).toHaveCount(0);
+    await expect(busy).toHaveCount(0);
+  });
 }
 
 function pageTime(page: Page) {
@@ -2334,62 +2449,79 @@ async function passAutoStartCooldown(page: Page, startTimes: number[]) {
   await page.clock.fastForward(1_000);
 }
 
-for (const width of [1440, 390]) {
-  test(`@preview-contention repeated busy starts recover automatically at ${width}px`, async ({ page }, testInfo) => {
-    await page.setViewportSize({ width, height: 1000 });
-    await page.addInitScript(() => {
-      (window as typeof window & { busyErrorShown?: boolean }).busyErrorShown = false;
-      new MutationObserver(() => {
-        if (document.body?.textContent?.includes("Another assistant operation is starting. Try again in a moment.")) {
-          (window as typeof window & { busyErrorShown?: boolean }).busyErrorShown = true;
-        }
-      }).observe(document, { childList: true, subtree: true, characterData: true });
-    });
-    await mockLaunchTerminalSocket(page);
-    await mockLaunchSession(page, {
-      initialLaunchStatus: idleLaunchStatusPayload(launchStatusPayload().outputTargets)
-    });
-    await page.clock.install();
-    let starts = 0;
-    const startTimes: number[] = [];
-    await page.route("**/output-runs", async (route) => {
-      startTimes.push(await pageTime(page));
-      if (++starts > 3) {
-        await route.fallback();
-        return;
+// Runs at 390px (Show project). The first waiting state and the recovered preview are checked at 1440px in place; the
+// first check takes well under the 6.5 s the next start waits for, and passAutoStartCooldown reads the page clock
+// itself, so the starts keep their timing. Once every start has been counted, the page opens afresh at 1440px, where
+// the started preview shows beside the chat.
+test("@preview-contention repeated busy starts recover automatically", async ({ page }, testInfo) => {
+  const [width, wide] = widthsOf([390, 1000], [1440, 1000]);
+  await page.setViewportSize(width);
+  await page.addInitScript(() => {
+    (window as typeof window & { busyErrorShown?: boolean }).busyErrorShown = false;
+    new MutationObserver(() => {
+      if (document.body?.textContent?.includes("Another assistant operation is starting. Try again in a moment.")) {
+        (window as typeof window & { busyErrorShown?: boolean }).busyErrorShown = true;
       }
-      await fulfillJson(route, {
-        code: "vibe64_agent_write_mode_busy",
-        error: "Another assistant operation is starting. Try again in a moment.",
-        ok: false,
-        retryable: true
-      }, { status: 409 });
-    });
-    await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
-    if (width < 600) {
-      await page.getByRole("button", { name: "Show project" }).click();
-    }
-    const waiting = page.getByText("Waiting for the current workspace operation to finish. Preview will retry automatically.");
-    await expect(waiting).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath("waiting.png") });
-    for (let retry = 1; retry <= 3; retry += 1) {
-      await passAutoStartCooldown(page, startTimes);
-      await expect.poll(() => starts).toBe(retry + 1);
-      // A start shows its own progress until its busy answer returns the page to waiting.
-      if (retry < 3) await expect(waiting).toBeVisible();
-    }
-    await expect(page.locator(".vibe64-launch-controls__preview-frame")).toBeVisible();
-    await expect(page.frameLocator(".vibe64-launch-controls__preview-frame").getByText("Preview app")).toBeVisible();
-    await expect(page.locator("strong").filter({ hasText: "Preview could not be started" })).toHaveCount(0);
-    expect(await page.evaluate(() => (window as typeof window & { busyErrorShown?: boolean }).busyErrorShown)).toBe(false);
-    await expect(page.getByText("Waiting for the current workspace operation to finish. Preview will retry automatically.")).toHaveCount(0);
-    expect(starts).toBe(4);
-    for (let index = 1; index < startTimes.length; index += 1) {
-      expect(startTimes[index] - startTimes[index - 1]).toBeGreaterThanOrEqual(6500);
-    }
-    await page.screenshot({ path: testInfo.outputPath("repeated-retry-recovered.png") });
+    }).observe(document, { childList: true, subtree: true, characterData: true });
   });
-}
+  await mockLaunchTerminalSocket(page);
+  await mockLaunchSession(page, {
+    initialLaunchStatus: idleLaunchStatusPayload(launchStatusPayload().outputTargets)
+  });
+  await page.clock.install();
+  let starts = 0;
+  const startTimes: number[] = [];
+  await page.route("**/output-runs", async (route) => {
+    startTimes.push(await pageTime(page));
+    if (++starts > 3) {
+      await route.fallback();
+      return;
+    }
+    await fulfillJson(route, {
+      code: "vibe64_agent_write_mode_busy",
+      error: "Another assistant operation is starting. Try again in a moment.",
+      ok: false,
+      retryable: true
+    }, { status: 409 });
+  });
+  await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
+  await page.getByRole("button", { name: "Show project" }).click();
+  const waiting = page.getByText("Waiting for the current workspace operation to finish. Preview will retry automatically.");
+  await expect(waiting).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("waiting.png") });
+  await atOtherWidths(page, [wide], async (other) => {
+    await expect(waiting).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`waiting-${other.name}.png`) });
+  });
+  expect(starts).toBe(1);
+  for (let retry = 1; retry <= 3; retry += 1) {
+    await passAutoStartCooldown(page, startTimes);
+    await expect.poll(() => starts).toBe(retry + 1);
+    // A start shows its own progress until its busy answer returns the page to waiting.
+    if (retry < 3) await expect(waiting).toBeVisible();
+  }
+  await expect(page.locator(".vibe64-launch-controls__preview-frame")).toBeVisible();
+  await expect(page.frameLocator(".vibe64-launch-controls__preview-frame").getByText("Preview app")).toBeVisible();
+  await expect(page.locator("strong").filter({ hasText: "Preview could not be started" })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as typeof window & { busyErrorShown?: boolean }).busyErrorShown)).toBe(false);
+  await expect(page.getByText("Waiting for the current workspace operation to finish. Preview will retry automatically.")).toHaveCount(0);
+  expect(starts).toBe(4);
+  for (let index = 1; index < startTimes.length; index += 1) {
+    expect(startTimes[index] - startTimes[index - 1]).toBeGreaterThanOrEqual(6500);
+  }
+  await page.screenshot({ path: testInfo.outputPath("repeated-retry-recovered.png") });
+  const previewApp = page.frameLocator(".vibe64-launch-controls__preview-frame").getByText("Preview app");
+  await atOtherWidths(page, [wide], async (other) => {
+    await expect(page.locator(".vibe64-launch-controls__preview-frame")).toBeVisible();
+    await expect(previewApp).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`repeated-retry-recovered-${other.name}.png`) });
+    await expectUsableIn(page, PROJECT_BAR, other.name);
+  });
+  await page.setViewportSize(wide);
+  await page.reload();
+  await expect(previewApp).toBeVisible();
+  await expect(page.locator("strong").filter({ hasText: "Preview could not be started" })).toHaveCount(0);
+});
 
 test("@preview-contention a genuine startup failure appears once and waits for an explicit retry", async ({ page }) => {
   await page.clock.install();
@@ -2966,39 +3098,38 @@ for (const viewport of [{ width: 1280, height: 577 }, { width: 960, height: 700 
   });
 }
 
-for (const width of [1440, 390]) {
-  test(`@session-switch-cache loaded session switching makes no chat or repository reloads at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await mockLaunchTerminalSocket(page);
-    const sessions = [sessionPayload({ sessionName: "Alpha" }), sessionPayload({ sessionId: `${SESSION_ID}-beta`, sessionName: "Beta" })];
-    await mockLaunchSession(page, { session: sessions[0], sessionList: sessions });
-    await page.route("**/sessions/*/updates/check", async (route) => fulfillJson(route, {
-      ok: true, checkedAt: new Date().toISOString(), relationship: "current", updateAvailable: false
-    }));
-    await page.route("**/sessions/*/work", async (route) => fulfillJson(route, {
-      ok: true, unsaved: true, operation: null, updateOperation: null,
-      destination: { mode: "managed_git", repository: "example-target-app", branch: "main" }
-    }));
-    await page.route("**/sessions/*/agent-session", async (route) => fulfillJson(route, { ok: true }));
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    const requests: string[] = [];
-    let checking = false;
-    // AI access is deliberately re-read whenever a session's chat is shown.
-    page.on("request", (request) => {
-      const path = new URL(request.url()).pathname;
-      if (checking && (/\/sessions\/session-renderer(?:-beta)?(?:\/(?:agent-session|conversation-log|work|updates\/check))?$/u.test(path) ||
-        path.endsWith("/model-routing"))) requests.push(`${request.method()} ${path}`);
-    });
-    const chat = page.locator(".studio-autopilot__chat-panel:visible");
-    const composer = chat.getByLabel("Message AI assistant");
-    const save = chat.getByRole("button", { name: "Review selected session changes", exact: true });
-    await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
-    for (const name of ["Alpha", "Beta"]) {
-      await chat.locator(".studio-ai-sessions__tab", { hasText: name }).click();
-      await composer.fill(`${name}'s retained draft`);
-      await expect(save).toBeEnabled();
-    }
+// Runs at 390px. At 1440px each session's project side is on screen as well, which is what the width changes for this
+// behaviour, so the switching itself runs again there in place: each tab is shown once at 1440px (as the 1440px run
+// showed each while writing its draft), then the same four switches make no request. The page then opens afresh at
+// 1440px.
+test("@session-switch-cache loaded session switching makes no chat or repository reloads", async ({ page }) => {
+  const [width, wide] = widthsOf([390, 900], [1440, 900]);
+  await page.setViewportSize(width);
+  await mockLaunchTerminalSocket(page);
+  const sessions = [sessionPayload({ sessionName: "Alpha" }), sessionPayload({ sessionId: `${SESSION_ID}-beta`, sessionName: "Beta" })];
+  await mockLaunchSession(page, { session: sessions[0], sessionList: sessions });
+  await page.route("**/sessions/*/updates/check", async (route) => fulfillJson(route, {
+    ok: true, checkedAt: new Date().toISOString(), relationship: "current", updateAvailable: false
+  }));
+  await page.route("**/sessions/*/work", async (route) => fulfillJson(route, {
+    ok: true, unsaved: true, operation: null, updateOperation: null,
+    destination: { mode: "managed_git", repository: "example-target-app", branch: "main" }
+  }));
+  await page.route("**/sessions/*/agent-session", async (route) => fulfillJson(route, { ok: true }));
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const requests: string[] = [];
+  let checking = false;
+  // AI access is deliberately re-read whenever a session's chat is shown.
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (checking && (/\/sessions\/session-renderer(?:-beta)?(?:\/(?:agent-session|conversation-log|work|updates\/check))?$/u.test(path) ||
+      path.endsWith("/model-routing"))) requests.push(`${request.method()} ${path}`);
+  });
+  const chat = page.locator(".studio-autopilot__chat-panel:visible");
+  const composer = chat.getByLabel("Message AI assistant");
+  const save = chat.getByRole("button", { name: "Review selected session changes", exact: true });
+  const switchWithoutReloads = async () => {
     await page.waitForLoadState("networkidle");
     checking = true;
     for (const name of ["Alpha", "Beta", "Alpha", "Beta"]) {
@@ -3008,10 +3139,30 @@ for (const width of [1440, 390]) {
       await expect(chat.getByText("Loading assistant…", { exact: true })).toHaveCount(0);
     }
     await page.waitForLoadState("networkidle");
+    checking = false;
     expect(requests).toEqual([]);
-    expect(errors).toEqual([]);
-  });
-}
+  };
+  await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
+  for (const name of ["Alpha", "Beta"]) {
+    await chat.locator(".studio-ai-sessions__tab", { hasText: name }).click();
+    await composer.fill(`${name}'s retained draft`);
+    await expect(save).toBeEnabled();
+  }
+  await switchWithoutReloads();
+  await page.setViewportSize(wide);
+  for (const name of ["Alpha", "Beta"]) {
+    await chat.locator(".studio-ai-sessions__tab", { hasText: name }).click();
+    await expect(composer).toHaveValue(`${name}'s retained draft`);
+    await expect(save).toBeEnabled();
+    await composer.click({ trial: true });
+    await expectUsableIn(page, SESSION_AREA, wide.name);
+  }
+  await switchWithoutReloads();
+  await page.reload();
+  await expect(chat.locator(".studio-ai-sessions__tab", { hasText: "Alpha" })).toBeVisible();
+  await expectUsableIn(page, SESSION_AREA, wide.name);
+  expect(errors).toEqual([]);
+});
 
 test("embedded preview stays mounted when switching selected sessions", async ({ page }) => {
   await mockLaunchTerminalSocket(page);
@@ -3156,8 +3307,15 @@ test("mobile dashboard section links keep the active project slug", async ({ pag
   expect(page.url()).not.toContain("[slug]");
 });
 
-for (const viewportWidth of [390, 960, 1600]) {
-  test(`@preview-lifecycle session creation is single-flight and visibly pending at ${viewportWidth}px`, async ({ page }) => {
+// 1600px shows the preview's own create button beside the chat and creates from it; 390 and 960px create from the
+// toolbar, so 960px merges into 390px and 1600px keeps its own run. At 960px each state the behaviour acts in is
+// checked in place (the toolbar's create usable, its pending box the size of its idle box, no sideways scroll), and
+// the page then opens afresh at 960px.
+for (const { viewportWidth, otherWidths } of [
+  { viewportWidth: 390, otherWidths: widthsOf([960, 900]) },
+  { viewportWidth: 1600, otherWidths: [] as Width[] }
+]) {
+  test(`@preview-lifecycle session creation is single-flight and visibly pending at ${[viewportWidth, ...otherWidths.map((other) => other.width)].join("px and ")}px`, async ({ page }) => {
     await page.setViewportSize({
       height: viewportWidth === 390 ? 844 : 900,
       width: viewportWidth
@@ -3181,8 +3339,22 @@ for (const viewportWidth of [390, 960, 1600]) {
     }
     const firstTrigger = viewportWidth >= 1600 ? previewCreate : toolbarCreate;
     const idleBox = await firstTrigger.boundingBox();
+    const atOthers = (check: (other: Width) => Promise<void>) => otherWidths.length > 0
+      ? atOtherWidths(page, otherWidths, check) : Promise.resolve();
+    const otherIdleBoxes = new Map<string, Awaited<ReturnType<typeof toolbarCreate.boundingBox>>>();
+    await atOthers(async (other) => {
+      await expect(toolbarCreate).toBeVisible();
+      await expect(previewCreate).toBeHidden();
+      otherIdleBoxes.set(other.name, await toolbarCreate.boundingBox());
+      await toolbarCreate.click({ trial: true });
+      await expectUsableIn(page, SESSION_AREA, other.name);
+    });
 
     await firstTrigger.click();
+    await atOthers(async (other) => {
+      await page.getByRole("dialog").locator(".vibe64-assistant-dialog__actions button").last().click({ trial: true });
+      await expectUsableIn(page, SESSION_AREA, other.name);
+    });
     const dialogCreate = await submitAssistantSessionDialog(page, {
       doubleSubmit: true
     });
@@ -3204,6 +3376,13 @@ for (const viewportWidth of [390, 960, 1600]) {
     expect(Math.abs((pendingBox?.width || 0) - (idleBox?.width || 0))).toBeLessThan(1);
     expect(Math.abs((pendingBox?.height || 0) - (idleBox?.height || 0))).toBeLessThan(1);
     await expect(page.locator(".v-progress-circular")).toHaveCount(0);
+    await atOthers(async (other) => {
+      await expect(toolbarCreate).toBeDisabled();
+      const otherPendingBox = await toolbarCreate.boundingBox();
+      const otherIdleBox = otherIdleBoxes.get(other.name);
+      expect(Math.abs((otherPendingBox?.width || 0) - (otherIdleBox?.width || 0))).toBeLessThan(1);
+      expect(Math.abs((otherPendingBox?.height || 0) - (otherIdleBox?.height || 0))).toBeLessThan(1);
+    });
 
     creation.releaseNextSessionCreation();
     await expect(toolbarCreate).toBeEnabled();
@@ -3227,6 +3406,11 @@ for (const viewportWidth of [390, 960, 1600]) {
     expect(creation.getSessionCreationRequestCount()).toBe(2);
 
     const activeToolbarCreate = page.locator("button.studio-ai-sessions__create-button");
+    await atOthers(async (other) => {
+      await expect(page.locator(".studio-ai-sessions__tab-label:visible")).toHaveText("Created 2");
+      await activeToolbarCreate.click({ trial: true });
+      await expectUsableIn(page, SESSION_AREA, other.name);
+    });
     await activeToolbarCreate.click();
     await submitAssistantSessionDialog(page);
     await expect.poll(() => creation.getSessionCreationRequestCount()).toBe(3);
@@ -3242,81 +3426,123 @@ for (const viewportWidth of [390, 960, 1600]) {
     await expect.poll(() => page.evaluate(() => (
       document.documentElement.scrollWidth <= window.innerWidth
     ))).toBe(true);
+    await atOthers(async (other) => {
+      await expect(page.locator(".studio-ai-sessions__tab-label:visible")).toHaveText(["Created 2", "Created 3"]);
+      await expect.poll(() => page.evaluate(() => (
+        document.documentElement.scrollWidth <= window.innerWidth
+      ))).toBe(true);
+      await expectUsableIn(page, SESSION_AREA, other.name);
+    });
+    // The page opens afresh at each other width: the toolbar's create, the preview's hidden, nothing scrolls sideways.
+    for (const other of otherWidths) {
+      await page.setViewportSize(other);
+      await page.reload();
+      await expect(page.locator(".studio-ai-sessions__tab:visible")).toHaveCount(2);
+      await expect(activeToolbarCreate).toBeVisible();
+      await expect(previewCreate).toBeHidden();
+      await activeToolbarCreate.click({ trial: true });
+      await expect.poll(() => page.evaluate(() => (
+        document.documentElement.scrollWidth <= window.innerWidth
+      ))).toBe(true);
+      await expectUsableIn(page, SESSION_AREA, other.name);
+    }
   });
 }
 
-for (const viewportWidth of [390, 960, 1600]) {
-  test(`@preview-lifecycle an occupied shared database exposes no session creation action at ${viewportWidth}px`, async ({ page }) => {
-    await page.setViewportSize({
-      height: viewportWidth === 390 ? 844 : 900,
-      width: viewportWidth
-    });
-    await mockLaunchTerminalSocket(page);
-    const creation = await mockLaunchSession(page, {
-      sessionList: [],
-      sharedDevelopmentDatabase: true
-    });
+// Runs at 390px. At 960 and 1600px the create actions are checked in place before and after the one session is
+// created (the preview's create shown only at 1600px), and the reload that ends the behaviour happens at every width.
+test("@preview-lifecycle an occupied shared database exposes no session creation action", async ({ page }) => {
+  const [width, ...otherWidths] = widthsOf([390, 844], [960, 900], [1600, 900]);
+  await page.setViewportSize(width);
+  await mockLaunchTerminalSocket(page);
+  const creation = await mockLaunchSession(page, {
+    sessionList: [],
+    sharedDevelopmentDatabase: true
+  });
 
-    await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
+  await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
 
-    const toolbarCreate = page.locator("button.studio-ai-sessions__create-button");
-    const previewCreate = page.locator("button.studio-ai-sessions__preview-create-button");
+  const toolbarCreate = page.locator("button.studio-ai-sessions__create-button");
+  const previewCreate = page.locator("button.studio-ai-sessions__preview-create-button");
+  const createActions = async (at: Width) => {
     await expect(toolbarCreate).toBeVisible();
-    if (viewportWidth >= 1600) {
+    if (at.width >= 1600) {
       await expect(previewCreate).toBeVisible();
+      await previewCreate.click({ trial: true });
     } else {
       await expect(previewCreate).toBeHidden();
     }
+    await toolbarCreate.click({ trial: true });
+  };
+  await createActions(width);
+  await atOtherWidths(page, otherWidths, async (other) => {
+    await createActions(other);
+    await expectUsableIn(page, SESSION_AREA, other.name);
+  });
 
-    await toolbarCreate.click();
-    await submitAssistantSessionDialog(page);
-    await expect.poll(() => creation.getSessionCreationRequestCount()).toBe(1);
+  await toolbarCreate.click();
+  await atOtherWidths(page, otherWidths, async (other) => {
+    await page.getByRole("dialog").locator(".vibe64-assistant-dialog__actions button").last().click({ trial: true });
+    await expectUsableIn(page, SESSION_AREA, other.name);
+  });
+  await submitAssistantSessionDialog(page);
+  await expect.poll(() => creation.getSessionCreationRequestCount()).toBe(1);
+  await expect(page.locator(".studio-ai-sessions__tab:visible")).toHaveCount(1);
+  await expect(page.locator(
+    ".studio-ai-sessions__tab:visible[data-vibe64-session-id='session-created-1']"
+  )).toBeFocused();
+  await expect(toolbarCreate).toHaveCount(0);
+  await expect(previewCreate).toHaveCount(0);
+  await atOtherWidths(page, otherWidths, async (other) => {
     await expect(page.locator(".studio-ai-sessions__tab:visible")).toHaveCount(1);
-    await expect(page.locator(
-      ".studio-ai-sessions__tab:visible[data-vibe64-session-id='session-created-1']"
-    )).toBeFocused();
     await expect(toolbarCreate).toHaveCount(0);
     await expect(previewCreate).toHaveCount(0);
+    await expectUsableIn(page, SESSION_AREA, other.name);
+  });
 
-    const rejected = await page.evaluate(async ({ apiPrefix }) => {
-      const response = await fetch(`${apiPrefix}/vibe64/sessions`, {
-        body: "{}",
-        headers: {
-          "content-type": "application/json"
-        },
-        method: "POST"
-      });
-      return {
-        body: await response.json(),
-        status: response.status
-      };
-    }, {
-      apiPrefix: SCOPED_API_PREFIX
+  const rejected = await page.evaluate(async ({ apiPrefix }) => {
+    const response = await fetch(`${apiPrefix}/vibe64/sessions`, {
+      body: "{}",
+      headers: {
+        "content-type": "application/json"
+      },
+      method: "POST"
     });
-    expect(rejected.status).toBe(409);
-    expect(rejected.body).toMatchObject({
-      code: "vibe64_session_creation_limit",
-      ok: false
-    });
+    return {
+      body: await response.json(),
+      status: response.status
+    };
+  }, {
+    apiPrefix: SCOPED_API_PREFIX
+  });
+  expect(rejected.status).toBe(409);
+  expect(rejected.body).toMatchObject({
+    code: "vibe64_session_creation_limit",
+    ok: false
+  });
 
-    await page.evaluate(async ({ apiPrefix }) => {
-      await fetch(`${apiPrefix}/vibe64/sessions/session-created-1/archive`, {
-        body: "{}",
-        headers: {
-          "content-type": "application/json"
-        },
-        method: "POST"
-      });
-    }, {
-      apiPrefix: SCOPED_API_PREFIX
+  await page.evaluate(async ({ apiPrefix }) => {
+    await fetch(`${apiPrefix}/vibe64/sessions/session-created-1/archive`, {
+      body: "{}",
+      headers: {
+        "content-type": "application/json"
+      },
+      method: "POST"
     });
+  }, {
+    apiPrefix: SCOPED_API_PREFIX
+  });
+  // The reload that ends the behaviour opens the page afresh at each width, with the create actions back.
+  for (const at of [width, ...otherWidths]) {
+    await page.setViewportSize(at);
     await page.reload();
-    await expect(toolbarCreate).toBeVisible();
+    await createActions(at);
     await expect.poll(() => page.evaluate(() => (
       document.documentElement.scrollWidth <= window.innerWidth
     ))).toBe(true);
-  });
-}
+    await expectUsableIn(page, SESSION_AREA, at.name);
+  }
+});
 
 for (const viewport of [{ width: 1280, height: 900 }, { width: 960, height: 900 }, { width: 390, height: 844 }]) {
   test(`source-owned Collaboration and Engineering settings recover and stay isolated at ${viewport.width}px`, async ({ page }, testInfo) => {
@@ -3661,59 +3887,58 @@ for (const source of [
   });
 }
 
-for (const viewportWidth of [390, 960, 1600]) {
-  test(`@preview-lifecycle shared database choice is unavailable with multiple sessions at ${viewportWidth}px`, async ({ page }) => {
-    await page.setViewportSize({
-      height: viewportWidth === 390 ? 844 : 900,
-      width: viewportWidth
-    });
-    await mockLaunchTerminalSocket(page);
-    await mockProjectGateReady(page);
-    await page.route(/\/api(?:\/app\/[^/]+)?\/vibe64\/settings(?:\/engineering)?(?:\?.*)?$/u, async (route) => {
-      if (new URL(route.request().url()).pathname.endsWith("/engineering")) {
-        await fulfillJson(route, { ok: true, engineering: { available: false } });
-        return;
-      }
-      await fulfillJson(route, {
-        collaboration: {
-          available: true,
-          canEdit: true,
-          choices: {},
-          experience: "comfortable",
-          explanationStyle: "concise",
-          requirements: "",
-          responseLength: "concise",
-          source: { rootKind: "session-source", sessionId: "session-a" },
-          status: "configured",
-          tone: "encouraging",
-          unavailableReason: ""
-        },
-        developmentDatabase: {
-          canChange: false,
-          disabledReason: "Close all 2 open sessions (First task, Second task) before changing the development database.",
-          managed: true,
-          openSessionCount: 2,
-          options: {
-            project: {
-              available: false,
-              disabledReason: "A shared database allows one open session, but this project has 2. Close all 2 open sessions (First task, Second task) before choosing it."
-            },
-            session: {
-              available: true
-            }
+// Every assertion here is on what the page shows when it opens, so it is set up once and opens at each width in turn
+// through that width's navigation, every assertion at every width.
+test("@preview-lifecycle shared database choice is unavailable with multiple sessions", async ({ page }) => {
+  await mockLaunchTerminalSocket(page);
+  await mockProjectGateReady(page);
+  await page.route(/\/api(?:\/app\/[^/]+)?\/vibe64\/settings(?:\/engineering)?(?:\?.*)?$/u, async (route) => {
+    if (new URL(route.request().url()).pathname.endsWith("/engineering")) {
+      await fulfillJson(route, { ok: true, engineering: { available: false } });
+      return;
+    }
+    await fulfillJson(route, {
+      collaboration: {
+        available: true,
+        canEdit: true,
+        choices: {},
+        experience: "comfortable",
+        explanationStyle: "concise",
+        requirements: "",
+        responseLength: "concise",
+        source: { rootKind: "session-source", sessionId: "session-a" },
+        status: "configured",
+        tone: "encouraging",
+        unavailableReason: ""
+      },
+      developmentDatabase: {
+        canChange: false,
+        disabledReason: "Close all 2 open sessions (First task, Second task) before changing the development database.",
+        managed: true,
+        openSessionCount: 2,
+        options: {
+          project: {
+            available: false,
+            disabledReason: "A shared database allows one open session, but this project has 2. Close all 2 open sessions (First task, Second task) before choosing it."
           },
-          scope: "session"
+          session: {
+            available: true
+          }
         },
-        ok: true,
-        promptHints: { canEdit: true, enabled: true }
-      });
+        scope: "session"
+      },
+      ok: true,
+      promptHints: { canEdit: true, enabled: true }
     });
+  });
 
+  for (const at of widthsOf([390, 844], [960, 900], [1600, 900])) {
+    await page.setViewportSize(at);
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/settings`);
     const showProject = page.getByRole("button", {
       name: "Show project"
     });
-    if (viewportWidth <= 980) {
+    if (at.width <= 980) {
       await expect(showProject).toBeVisible();
       await showProject.click();
     }
@@ -3743,115 +3968,168 @@ for (const viewportWidth of [390, 960, 1600]) {
     await expect.poll(() => page.evaluate(() => (
       document.documentElement.scrollWidth <= window.innerWidth
     ))).toBe(true);
+    await expectUsableIn(page, ".project-settings", at.name);
+  }
+});
+
+// Runs at 390px. At 960 and 1600px the database choice, the create action with no session and with two, its dialog
+// and the end are checked in place (their controls usable, no sideways scroll at the end), and Settings and the
+// Development page then open afresh at each of them through that width's own navigation.
+test("@preview-lifecycle switching to per-session databases restores the ordinary session limit", async ({ page }) => {
+  const [width, ...otherWidths] = widthsOf([390, 844], [960, 900], [1600, 900]);
+  const viewportWidth = width.width;
+  await page.setViewportSize(width);
+  await mockLaunchTerminalSocket(page);
+  const creation = await mockLaunchSession(page, {
+    sessionList: [],
+    sharedDevelopmentDatabase: true
   });
-}
-
-for (const viewportWidth of [390, 960, 1600]) {
-  test(`@preview-lifecycle switching to per-session databases restores the ordinary session limit at ${viewportWidth}px`, async ({ page }) => {
-    await page.setViewportSize({
-      height: viewportWidth === 390 ? 844 : 900,
-      width: viewportWidth
-    });
-    await mockLaunchTerminalSocket(page);
-    const creation = await mockLaunchSession(page, {
-      sessionList: [],
-      sharedDevelopmentDatabase: true
-    });
-    let databaseScope = "project";
-    const developmentDatabase = () => ({
-      canChange: true,
-      managed: true,
-      openSessionCount: 0,
-      options: {
-        project: {
-          available: true
-        },
-        session: {
-          available: true
-        }
+  let databaseScope = "project";
+  const developmentDatabase = () => ({
+    canChange: true,
+    managed: true,
+    openSessionCount: 0,
+    options: {
+      project: {
+        available: true
       },
-      scope: databaseScope
-    });
-    await page.route(/\/api(?:\/app\/[^/]+)?\/vibe64\/settings(?:\/(?:development-database|engineering))?(?:\?.*)?$/u, async (route) => {
-      const request = route.request();
-      if (new URL(request.url()).pathname.endsWith("/engineering")) {
-        await fulfillJson(route, { ok: true, engineering: { available: false } });
-        return;
+      session: {
+        available: true
       }
-      if (new URL(request.url()).pathname.endsWith("/development-database")) {
-        expect(request.method()).toBe("PUT");
-        expect(request.postDataJSON()).toEqual({
-          allowSharedDatabaseSessions: false,
-          scope: "session"
-        });
-        databaseScope = "session";
-        creation.setSharedDevelopmentDatabase(false);
-        await fulfillJson(route, {
-          ...developmentDatabase(),
-          ok: true
-        });
-        return;
-      }
-      await fulfillJson(route, {
-        collaboration: {
-          available: true,
-          canEdit: true,
-          choices: {},
-          experience: "comfortable",
-          explanationStyle: "concise",
-          requirements: "",
-          responseLength: "concise",
-          source: { rootKind: "session-source", sessionId: "session-a" },
-          status: "configured",
-          tone: "encouraging",
-          unavailableReason: ""
-        },
-        developmentDatabase: developmentDatabase(),
-        ok: true,
-        promptHints: { canEdit: true, enabled: true }
+    },
+    scope: databaseScope
+  });
+  await page.route(/\/api(?:\/app\/[^/]+)?\/vibe64\/settings(?:\/(?:development-database|engineering))?(?:\?.*)?$/u, async (route) => {
+    const request = route.request();
+    if (new URL(request.url()).pathname.endsWith("/engineering")) {
+      await fulfillJson(route, { ok: true, engineering: { available: false } });
+      return;
+    }
+    if (new URL(request.url()).pathname.endsWith("/development-database")) {
+      expect(request.method()).toBe("PUT");
+      expect(request.postDataJSON()).toEqual({
+        allowSharedDatabaseSessions: false,
+        scope: "session"
       });
+      databaseScope = "session";
+      creation.setSharedDevelopmentDatabase(false);
+      await fulfillJson(route, {
+        ...developmentDatabase(),
+        ok: true
+      });
+      return;
+    }
+    await fulfillJson(route, {
+      collaboration: {
+        available: true,
+        canEdit: true,
+        choices: {},
+        experience: "comfortable",
+        explanationStyle: "concise",
+        requirements: "",
+        responseLength: "concise",
+        source: { rootKind: "session-source", sessionId: "session-a" },
+        status: "configured",
+        tone: "encouraging",
+        unavailableReason: ""
+      },
+      developmentDatabase: developmentDatabase(),
+      ok: true,
+      promptHints: { canEdit: true, enabled: true }
     });
+  });
 
+  await page.goto(`${BASE_URL}${DASHBOARD_PATH}/settings`);
+  if (viewportWidth <= 980) {
+    const showProject = page.getByRole("button", {
+      name: "Show project"
+    });
+    await expect(showProject).toBeVisible();
+    await showProject.click();
+  }
+
+  const perSessionDatabase = page.getByRole("radio", {
+    name: "A separate database for each session"
+  });
+  await expect(perSessionDatabase).toBeEnabled();
+  await perSessionDatabase.focus();
+  await perSessionDatabase.press("Space");
+  await expect(perSessionDatabase).toBeChecked();
+  const saveDatabase = page.getByRole("button", {
+    name: "Save database choice"
+  });
+  await expect(saveDatabase).toBeEnabled();
+  await atOtherWidths(page, otherWidths, async (other) => {
+    await expect(perSessionDatabase).toBeChecked();
+    await expect(saveDatabase).toBeEnabled();
+    await expectUsableIn(page, ".project-settings", other.name);
+  });
+  await saveDatabase.focus();
+  await saveDatabase.press("Enter");
+  await expect.poll(() => databaseScope).toBe("session");
+
+  await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
+  const toolbarCreate = page.locator("button.studio-ai-sessions__create-button:visible");
+  for (let expectedCount = 1; expectedCount <= 3; expectedCount += 1) {
+    await expect(toolbarCreate).toBeEnabled();
+    // The create action at other widths: with no session (the empty layout) and with two (the most tabs it shares
+    // the toolbar with); the same dialog each time, checked once.
+    if (expectedCount !== 2) {
+      await atOtherWidths(page, otherWidths, async (other) => {
+        await expect(toolbarCreate).toBeEnabled();
+        await toolbarCreate.click({ trial: true });
+        await expectUsableIn(page, SESSION_AREA, other.name);
+      });
+    }
+    await toolbarCreate.click();
+    if (expectedCount === 1) {
+      await atOtherWidths(page, otherWidths, async (other) => {
+        await page.getByRole("dialog").locator(".vibe64-assistant-dialog__actions button").last().click({ trial: true });
+        await expectUsableIn(page, SESSION_AREA, other.name);
+      });
+    }
+    await submitAssistantSessionDialog(page);
+    await expect.poll(() => creation.getSessionCreationRequestCount()).toBe(expectedCount);
+    await expect(page.locator(".studio-ai-sessions__tab:visible")).toHaveCount(expectedCount);
+  }
+  await expect(toolbarCreate).toHaveCount(0);
+  expect(creation.getSessionCreationRequestCount()).toBe(3);
+  await expect.poll(() => page.evaluate(() => (
+    document.documentElement.scrollWidth <= window.innerWidth
+  ))).toBe(true);
+  await atOtherWidths(page, otherWidths, async (other) => {
+    await expect(page.locator(".studio-ai-sessions__tab:visible")).toHaveCount(3);
+    await expect(toolbarCreate).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => (
+      document.documentElement.scrollWidth <= window.innerWidth
+    ))).toBe(true);
+    await expectUsableIn(page, SESSION_AREA, other.name);
+  });
+  // Settings and the Development page open afresh at each other width through its own navigation.
+  for (const other of otherWidths) {
+    await page.setViewportSize(other);
     await page.goto(`${BASE_URL}${DASHBOARD_PATH}/settings`);
-    if (viewportWidth <= 980) {
+    if (other.width <= 980) {
       const showProject = page.getByRole("button", {
         name: "Show project"
       });
       await expect(showProject).toBeVisible();
       await showProject.click();
     }
-
-    const perSessionDatabase = page.getByRole("radio", {
-      name: "A separate database for each session"
-    });
     await expect(perSessionDatabase).toBeEnabled();
-    await perSessionDatabase.focus();
-    await perSessionDatabase.press("Space");
     await expect(perSessionDatabase).toBeChecked();
-    const saveDatabase = page.getByRole("button", {
-      name: "Save database choice"
-    });
-    await expect(saveDatabase).toBeEnabled();
-    await saveDatabase.focus();
-    await saveDatabase.press("Enter");
-    await expect.poll(() => databaseScope).toBe("session");
-
+    // With sessions open, Settings is the shown session's.
+    await expectUsableIn(page, SHOWN_SETTINGS, other.name);
     await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}`);
-    const toolbarCreate = page.locator("button.studio-ai-sessions__create-button:visible");
-    for (let expectedCount = 1; expectedCount <= 3; expectedCount += 1) {
-      await expect(toolbarCreate).toBeEnabled();
-      await toolbarCreate.click();
-      await submitAssistantSessionDialog(page);
-      await expect.poll(() => creation.getSessionCreationRequestCount()).toBe(expectedCount);
-      await expect(page.locator(".studio-ai-sessions__tab:visible")).toHaveCount(expectedCount);
-    }
+    await expect(page.locator(".studio-ai-sessions__tab:visible")).toHaveCount(3);
     await expect(toolbarCreate).toHaveCount(0);
-    expect(creation.getSessionCreationRequestCount()).toBe(3);
     await expect.poll(() => page.evaluate(() => (
       document.documentElement.scrollWidth <= window.innerWidth
     ))).toBe(true);
-  });
-}
+    await expectUsableIn(page, SESSION_AREA, other.name);
+  }
+  expect(creation.getSessionCreationRequestCount()).toBe(3);
+});
 
 test("session panel shows loading feedback instead of empty create state while sessions load", async ({ page }) => {
   await mockLaunchTerminalSocket(page);
@@ -3874,26 +4152,29 @@ test("session panel shows loading feedback instead of empty create state while s
   await expect(page.getByText("Create a session to start preview.")).toHaveCount(0);
 });
 
-for (const viewport of [{ width: 1280, height: 577 }, { width: 390, height: 844 }]) {
-  test(`cold Files waits for remembered-session detail at ${viewport.width}px`, async ({ page }, testInfo) => {
-    await page.setViewportSize(viewport);
-    await mockLaunchTerminalSocket(page);
-    await mockLaunchSession(page, {
-      sourceEditorFiles: { "src/App.js": "export const ready = true;\n" }
+// The behaviour is a cold load, which is what the width changes: one page loads Files once, then reloads cold at 390x844
+// and again at 1280x577, each with the session reads held.
+test("cold Files waits for remembered-session detail", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockLaunchTerminalSocket(page);
+  await mockLaunchSession(page, {
+    sourceEditorFiles: { "src/App.js": "export const ready = true;\n" }
+  });
+  await page.route(`${BASE_URL}${SCOPED_API_PREFIX}/vibe64/onboarding?sessionId=${SESSION_ID}`, async (route) => {
+    await fulfillJson(route, {
+      available: true,
+      inspection: { diagnostics: [], state: "ready", templateEligible: false },
+      ok: true,
+      source: { rootKind: "session-source", sessionId: SESSION_ID },
+      templates: []
     });
-    await page.route(`${BASE_URL}${SCOPED_API_PREFIX}/vibe64/onboarding?sessionId=${SESSION_ID}`, async (route) => {
-      await fulfillJson(route, {
-        available: true,
-        inspection: { diagnostics: [], state: "ready", templateEligible: false },
-        ok: true,
-        source: { rootKind: "session-source", sessionId: SESSION_ID },
-        templates: []
-      });
-    });
-    const filesUrl = `${BASE_URL}${DASHBOARD_PATH}/files`;
-    await page.goto(filesUrl);
-    await expect(page.getByLabel("Session source editor")).toBeVisible();
+  });
+  const filesUrl = `${BASE_URL}${DASHBOARD_PATH}/files`;
+  await page.goto(filesUrl);
+  await expect(page.getByLabel("Session source editor")).toBeVisible();
 
+  for (const viewport of widthsOf([390, 844], [1280, 577])) {
+    await page.setViewportSize(viewport);
     // The session list names the person's last opened session, so a reload reads it before the session's detail.
     const sessionsUrl = `${BASE_URL}${SCOPED_API_PREFIX}/vibe64/sessions`;
     const sessionReads = new RegExp(`^${escapeRegExp(sessionsUrl)}(?:/${SESSION_ID})?(?:\\?.*)?$`, "u");
@@ -3913,19 +4194,19 @@ for (const viewport of [{ width: 1280, height: 577 }, { width: 390, height: 844 
       const loading = page.getByText("Loading sessions.", { exact: true });
       await expect(loading).toBeAttached();
       await expect(page.getByLabel("Session source editor")).toHaveCount(0);
-      await page.screenshot({ path: testInfo.outputPath("source-tool-pending.png") });
+      await page.screenshot({ path: testInfo.outputPath(`source-tool-pending-${viewport.name}.png`) });
 
       releaseReads.resolve();
       await expect(page.getByLabel("Session source editor")).toBeVisible();
       await expect(loading).toHaveCount(0);
       await expect(page).toHaveURL(filesUrl);
-      await page.screenshot({ path: testInfo.outputPath("source-tool-ready.png") });
+      await page.screenshot({ path: testInfo.outputPath(`source-tool-ready-${viewport.name}.png`) });
     } finally {
       releaseReads.resolve();
       await page.unroute(sessionReads);
     }
-  });
-}
+  }
+});
 
 test("chat source links open the editor and editor autosaves file changes", async ({ page }) => {
   await mockLaunchTerminalSocket(page);
@@ -6013,155 +6294,197 @@ async function fulfillNdjson(route: Route, events: unknown[]) {
   });
 }
 
+// Runs at 390px. Before each control the behaviour uses (and with each dialog open) the chat is checked at 1440px in
+// place, the screenshots are taken there too, and the page then opens afresh at 1440px with the sent attachments.
 for (const engine of ["codex", "opencode"]) {
-  for (const width of [390, 1440]) {
-    test(`@shared-attachments ${engine} references, removal, sent previews and downloads at ${width}px`, async ({ page }, testInfo) => {
-      await page.setViewportSize({ width, height: 950 });
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      await mockLaunchTerminalSocket(page);
-      const base = sessionPayload();
-      const session = engine === "codex" ? base : {
-        ...base,
-        agentSession: { ...base.agentSession, providerId: "opencode", transportId: "opencode_server" },
-        assistantSelection: { agentId: "build", catalogRevision: TEST_ASSISTANT_CATALOG_REVISION, engineId: "opencode", modelId: "glm-5.3", modelProviderId: "zai-coding-plan", variantId: "high" }
-      };
-      const conversationLog: unknown[] = [];
-      const { conversation } = await mockLaunchSession(page, { session, conversationLog, realChat: true, assistantCatalog: assistantCatalogPayload({ includeOpenCode: true }) });
-      const uploads = new Map<string, AttachmentUpload>();
-      const deleted: string[] = [];
-      const messages = conversation!.state.messages;
-      let imageUnavailable = false;
-      // Chromium's same-origin `download` requests bypass page routing. Serve
-      // actual file responses so this verifies saved bytes as well as the UI.
-      const downloadServer = createHttpServer((request, response) => {
-        const url = new URL(request.url || "/", BASE_URL);
-        if (url.pathname.startsWith(`${SCOPED_API_PREFIX}/vibe64/sessions/${SESSION_ID}/agent-attachments/`)) {
-          const uploaded = uploads.get(url.pathname.split("/").at(-1) || "");
-          if (!uploaded || (imageUnavailable && url.searchParams.has("inline"))) { response.writeHead(404).end(); return; }
-          response.writeHead(200, {
-            "content-type": uploaded.contentType,
-            "content-disposition": url.searchParams.has("inline") ? "inline" : `attachment; filename="${uploaded.fileName}"`,
-            "cache-control": "no-store"
-          }).end(uploaded.bytes);
-          return;
-        }
-        const upstream = requestHttp(url, { method: request.method, headers: { ...request.headers, host: new URL(BASE_URL).host } }, (incoming) => {
-          response.writeHead(incoming.statusCode || 502, incoming.headers);
-          incoming.pipe(response);
-        });
-        upstream.on("error", () => response.writeHead(502).end());
-        request.pipe(upstream);
-      });
-      await listenOnLoopback(downloadServer);
-      try {
-      await page.route(/\/agent-attachments(?:\/[^/?]+)?(?:\?.*)?$/u, async (route) => {
-        const request = route.request();
-        const url = new URL(request.url());
-        expect(url.pathname.startsWith(`${SCOPED_API_PREFIX}/vibe64/sessions/${SESSION_ID}/agent-attachments`)).toBe(true);
-        if (request.method() === "POST") {
-          const uploaded = await readMultipartAttachment(request);
-          const id = `aaaaaaaa-aaaa-4aaa-8aaa-${String(uploads.size + 1).padStart(12, "0")}`;
-          uploads.set(id, uploaded);
-          await new Promise((resolve) => setTimeout(resolve, uploaded.fileName === "one.png" ? 700 : 150));
-          await fulfillJson(route, { ok: true, attachmentId: id, fileName: uploaded.fileName, size: uploaded.bytes.length, path: `/private/upload/${id}`, contentType: uploaded.contentType });
-        } else if (request.method() === "DELETE") {
-          deleted.push(url.pathname.split("/").at(-1) || "");
-          await fulfillJson(route, { ok: true });
-        } else {
-          await route.continue();
-        }
-      });
-      conversation!.state.deliver = (payload) => {
-        conversationLog.push({
-          turnId: "attachment-turn",
-          user: { role: "user", at: new Date().toISOString(), messageId: payload.messageId, text: payload.displayMessage || payload.message, attachments: payload.displayAttachments }
-        });
-        return { ok: true, delivered: true, messageId: payload.messageId };
-      };
-      await page.goto(`http://127.0.0.1:${(downloadServer.address() as AddressInfo).port}${DEVELOPMENT_PATH}`);
-      const composer = page.getByLabel("Message AI assistant");
-      await composer.fill("Inspect these");
-      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aFe0AAAAASUVORK5CYII=", "base64");
-      const chooser = page.waitForEvent("filechooser");
-      await page.getByRole("button", { name: "Add to message", exact: true }).click();
-      await page.getByRole("button", { name: "Attach files", exact: true }).click();
-      await (await chooser).setFiles([
-        { name: "one.png", mimeType: "image/png", buffer: png },
-        { name: "two.png", mimeType: "image/png", buffer: png },
-        { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Saved attachment") }
-      ]);
-      await expect(page.locator(".assistant-attachment-queue__item--ready")).toHaveCount(3);
-      for (const reference of ["[Image #1]", "[Image #2]", "[File #1]"]) {
-        expect(await composer.inputValue()).toContain(reference);
+  test(`@shared-attachments ${engine} references, removal, sent previews and downloads`, async ({ page }, testInfo) => {
+    const [width, wide] = widthsOf([390, 950], [1440, 950]);
+    await page.setViewportSize(width);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await mockLaunchTerminalSocket(page);
+    const base = sessionPayload();
+    const session = engine === "codex" ? base : {
+      ...base,
+      agentSession: { ...base.agentSession, providerId: "opencode", transportId: "opencode_server" },
+      assistantSelection: { agentId: "build", catalogRevision: TEST_ASSISTANT_CATALOG_REVISION, engineId: "opencode", modelId: "glm-5.3", modelProviderId: "zai-coding-plan", variantId: "high" }
+    };
+    const conversationLog: unknown[] = [];
+    const { conversation } = await mockLaunchSession(page, { session, conversationLog, realChat: true, assistantCatalog: assistantCatalogPayload({ includeOpenCode: true }) });
+    const uploads = new Map<string, AttachmentUpload>();
+    const deleted: string[] = [];
+    const messages = conversation!.state.messages;
+    let imageUnavailable = false;
+    // Chromium's same-origin `download` requests bypass page routing. Serve
+    // actual file responses so this verifies saved bytes as well as the UI.
+    const downloadServer = createHttpServer((request, response) => {
+      const url = new URL(request.url || "/", BASE_URL);
+      if (url.pathname.startsWith(`${SCOPED_API_PREFIX}/vibe64/sessions/${SESSION_ID}/agent-attachments/`)) {
+        const uploaded = uploads.get(url.pathname.split("/").at(-1) || "");
+        if (!uploaded || (imageUnavailable && url.searchParams.has("inline"))) { response.writeHead(404).end(); return; }
+        response.writeHead(200, {
+          "content-type": uploaded.contentType,
+          "content-disposition": url.searchParams.has("inline") ? "inline" : `attachment; filename="${uploaded.fileName}"`,
+          "cache-control": "no-store"
+        }).end(uploaded.bytes);
+        return;
       }
-      await expect(composer).not.toHaveValue(/\/private\/upload/u);
-      await page.screenshot({ path: testInfo.outputPath("attachment-composer.png"), animations: "disabled" });
-      await page.getByRole("button", { name: /\[Image #[12]\] one.png/u }).click();
-      const dialog = page.getByRole("dialog");
-      await expect(dialog).toBeVisible();
-      await expect.poll(() => dialog.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
-      await page.getByRole("button", { name: "Remove one.png", exact: true }).click();
-      await expect(composer).toHaveValue(/^Inspect these\s+\[Image #1\]\s+\[File #1\]\s*$/u);
-      await expect.poll(() => deleted.length).toBe(1);
-      await composer.fill("I removed the tokens myself.");
-      await expect(page.locator(".assistant-attachment-queue__item--ready")).toHaveCount(2);
-      expect(deleted).toHaveLength(1);
-      await composer.fill("Review [Image #1] and [File #1]. I edited this.");
-      await page.getByRole("button", { name: "Send message", exact: true }).click();
-      await expect.poll(() => messages.length).toBe(1);
-      expect(messages[0].message).toBe("Review [Image #1] and [File #1]. I edited this.");
-      expect(messages[0].attachmentIds).toHaveLength(2);
-      expect(JSON.stringify(messages[0])).not.toContain("/private/upload");
-      await expect(page.locator(".assistant-attachment-queue__item--ready")).toHaveCount(0);
-      expect(uploads.size).toBe(3);
-      expect(deleted).toHaveLength(1);
-      const sent = page.locator(".assistant-conversation-attachments");
-      await sent.getByRole("button", { name: /two.png/u }).click();
-      await expect.poll(() => dialog.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
-      imageUnavailable = true;
-      await sent.getByRole("button", { name: /two.png/u }).click();
-      await expect(dialog.getByText("Preview is unavailable for this file.", { exact: false })).toBeVisible();
-      await expect(dialog.getByRole("link", { name: "Download", exact: true })).toBeVisible();
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
-      imageUnavailable = false;
-      await sent.getByRole("button", { name: /notes.txt/u }).click();
-      await expect(dialog.getByText("Preview is unavailable for this file.", { exact: false })).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath("attachment-dialog.png"), animations: "disabled" });
-      const download = page.waitForEvent("download");
-      await dialog.getByRole("link", { name: "Download", exact: true }).click();
-      const downloaded = await download;
-      expect(downloaded.suggestedFilename()).toBe("notes.txt");
-      expect(await readFile((await downloaded.path())!, "utf8")).toBe("Saved attachment");
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
-      await page.reload();
-      await expect(sent.getByRole("button", { name: /\[Image #1\] two.png/u })).toBeVisible();
-      await sent.getByRole("button", { name: /two.png/u }).click();
-      await expect.poll(() => dialog.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
-      await composer.fill("Pasted screenshot");
-      await composer.evaluate((textarea, bytes) => {
-        const clipboardData = new DataTransfer();
-        clipboardData.items.add(new File([new Uint8Array(bytes)], "pasted.png", { type: "image/png" }));
-        textarea.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
-      }, [...png]);
-      await expect(composer).toHaveValue(/Pasted screenshot\s+\[Image #1\]/u);
-      await expect(page.getByRole("button", { name: /\[Image #1\] pasted.png/u })).toBeVisible();
-      await page.getByRole("button", { name: "Remove pasted.png", exact: true }).click();
-      await expect(composer).toHaveValue(/^Pasted screenshot\s*$/u);
-      expect(errors).toEqual([]);
-      } finally {
-        downloadServer.closeAllConnections();
-        await closeHttpServer(downloadServer);
+      const upstream = requestHttp(url, { method: request.method, headers: { ...request.headers, host: new URL(BASE_URL).host } }, (incoming) => {
+        response.writeHead(incoming.statusCode || 502, incoming.headers);
+        incoming.pipe(response);
+      });
+      upstream.on("error", () => response.writeHead(502).end());
+      request.pipe(upstream);
+    });
+    await listenOnLoopback(downloadServer);
+    try {
+    await page.route(/\/agent-attachments(?:\/[^/?]+)?(?:\?.*)?$/u, async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      expect(url.pathname.startsWith(`${SCOPED_API_PREFIX}/vibe64/sessions/${SESSION_ID}/agent-attachments`)).toBe(true);
+      if (request.method() === "POST") {
+        const uploaded = await readMultipartAttachment(request);
+        const id = `aaaaaaaa-aaaa-4aaa-8aaa-${String(uploads.size + 1).padStart(12, "0")}`;
+        uploads.set(id, uploaded);
+        await new Promise((resolve) => setTimeout(resolve, uploaded.fileName === "one.png" ? 700 : 150));
+        await fulfillJson(route, { ok: true, attachmentId: id, fileName: uploaded.fileName, size: uploaded.bytes.length, path: `/private/upload/${id}`, contentType: uploaded.contentType });
+      } else if (request.method() === "DELETE") {
+        deleted.push(url.pathname.split("/").at(-1) || "");
+        await fulfillJson(route, { ok: true });
+      } else {
+        await route.continue();
       }
     });
-  }
+    conversation!.state.deliver = (payload) => {
+      conversationLog.push({
+        turnId: "attachment-turn",
+        user: { role: "user", at: new Date().toISOString(), messageId: payload.messageId, text: payload.displayMessage || payload.message, attachments: payload.displayAttachments }
+      });
+      return { ok: true, delivered: true, messageId: payload.messageId };
+    };
+    await page.goto(`http://127.0.0.1:${(downloadServer.address() as AddressInfo).port}${DEVELOPMENT_PATH}`);
+    const composer = page.getByLabel("Message AI assistant");
+    await composer.fill("Inspect these");
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aFe0AAAAASUVORK5CYII=", "base64");
+    const atWide = (check: () => Promise<unknown>) => atOtherWidths(page, [wide], async (other) => {
+      await check();
+      await expectUsableIn(page, SESSION_AREA, other.name);
+    });
+    const chooser = page.waitForEvent("filechooser");
+    await atWide(() => page.getByRole("button", { name: "Add to message", exact: true }).click({ trial: true }));
+    await page.getByRole("button", { name: "Add to message", exact: true }).click();
+    await atWide(() => page.getByRole("button", { name: "Attach files", exact: true }).click({ trial: true }));
+    await page.getByRole("button", { name: "Attach files", exact: true }).click();
+    await (await chooser).setFiles([
+      { name: "one.png", mimeType: "image/png", buffer: png },
+      { name: "two.png", mimeType: "image/png", buffer: png },
+      { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Saved attachment") }
+    ]);
+    await expect(page.locator(".assistant-attachment-queue__item--ready")).toHaveCount(3);
+    for (const reference of ["[Image #1]", "[Image #2]", "[File #1]"]) {
+      expect(await composer.inputValue()).toContain(reference);
+    }
+    await expect(composer).not.toHaveValue(/\/private\/upload/u);
+    await page.screenshot({ path: testInfo.outputPath("attachment-composer.png"), animations: "disabled" });
+    await atWide(async () => {
+      await page.screenshot({ path: testInfo.outputPath(`attachment-composer-${wide.name}.png`), animations: "disabled" });
+      await page.getByRole("button", { name: /\[Image #[12]\] one.png/u }).click({ trial: true });
+      await page.getByRole("button", { name: "Remove one.png", exact: true }).click({ trial: true });
+      await page.getByRole("button", { name: "Send message", exact: true }).click({ trial: true });
+    });
+    await page.getByRole("button", { name: /\[Image #[12]\] one.png/u }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect.poll(() => dialog.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+    await atWide(async () => {
+      await expect(dialog.locator("img")).toBeVisible();
+      await dialog.getByRole("button", { name: "Close", exact: true }).click({ trial: true });
+    });
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: "Remove one.png", exact: true }).click();
+    await expect(composer).toHaveValue(/^Inspect these\s+\[Image #1\]\s+\[File #1\]\s*$/u);
+    await expect.poll(() => deleted.length).toBe(1);
+    await composer.fill("I removed the tokens myself.");
+    await expect(page.locator(".assistant-attachment-queue__item--ready")).toHaveCount(2);
+    expect(deleted).toHaveLength(1);
+    await composer.fill("Review [Image #1] and [File #1]. I edited this.");
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    await expect.poll(() => messages.length).toBe(1);
+    expect(messages[0].message).toBe("Review [Image #1] and [File #1]. I edited this.");
+    expect(messages[0].attachmentIds).toHaveLength(2);
+    expect(JSON.stringify(messages[0])).not.toContain("/private/upload");
+    await expect(page.locator(".assistant-attachment-queue__item--ready")).toHaveCount(0);
+    expect(uploads.size).toBe(3);
+    expect(deleted).toHaveLength(1);
+    const sent = page.locator(".assistant-conversation-attachments");
+    await atWide(async () => {
+      await sent.getByRole("button", { name: /two.png/u }).click({ trial: true });
+      await sent.getByRole("button", { name: /notes.txt/u }).click({ trial: true });
+    });
+    await sent.getByRole("button", { name: /two.png/u }).click();
+    await expect.poll(() => dialog.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    imageUnavailable = true;
+    await sent.getByRole("button", { name: /two.png/u }).click();
+    await expect(dialog.getByText("Preview is unavailable for this file.", { exact: false })).toBeVisible();
+    await expect(dialog.getByRole("link", { name: "Download", exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    imageUnavailable = false;
+    await sent.getByRole("button", { name: /notes.txt/u }).click();
+    await expect(dialog.getByText("Preview is unavailable for this file.", { exact: false })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("attachment-dialog.png"), animations: "disabled" });
+    await atWide(async () => {
+      await expect(dialog.getByText("Preview is unavailable for this file.", { exact: false })).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath(`attachment-dialog-${wide.name}.png`), animations: "disabled" });
+      await dialog.getByRole("link", { name: "Download", exact: true }).click({ trial: true });
+      await dialog.getByRole("button", { name: "Close", exact: true }).click({ trial: true });
+    });
+    const download = page.waitForEvent("download");
+    await dialog.getByRole("link", { name: "Download", exact: true }).click();
+    const downloaded = await download;
+    expect(downloaded.suggestedFilename()).toBe("notes.txt");
+    expect(await readFile((await downloaded.path())!, "utf8")).toBe("Saved attachment");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await page.reload();
+    await expect(sent.getByRole("button", { name: /\[Image #1\] two.png/u })).toBeVisible();
+    await sent.getByRole("button", { name: /two.png/u }).click();
+    await expect.poll(() => dialog.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(1);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await composer.fill("Pasted screenshot");
+    await composer.evaluate((textarea, bytes) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([new Uint8Array(bytes)], "pasted.png", { type: "image/png" }));
+      textarea.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+    }, [...png]);
+    await expect(composer).toHaveValue(/Pasted screenshot\s+\[Image #1\]/u);
+    await expect(page.getByRole("button", { name: /\[Image #1\] pasted.png/u })).toBeVisible();
+    await atWide(() => page.getByRole("button", { name: "Remove pasted.png", exact: true }).click({ trial: true }));
+    await page.getByRole("button", { name: "Remove pasted.png", exact: true }).click();
+    await expect(composer).toHaveValue(/^Pasted screenshot\s*$/u);
+    // The page opens afresh at 1440px, the sent attachments shown and their preview at hand.
+    await page.setViewportSize(wide);
+    await page.reload();
+    await expect(sent.getByRole("button", { name: /\[Image #1\] two.png/u })).toBeVisible();
+    await sent.getByRole("button", { name: /two.png/u }).click({ trial: true });
+    await page.getByRole("button", { name: "Add to message", exact: true }).click({ trial: true });
+    await expectUsableIn(page, SESSION_AREA, wide.name);
+    expect(errors).toEqual([]);
+    } finally {
+      downloadServer.closeAllConnections();
+      await closeHttpServer(downloadServer);
+    }
+  });
 }
 
-for (const width of [390, 768, 1280]) {
-  test(`@mobile-files file content keeps the workspace at ${width}px`, async ({ page }, testInfo) => {
+// Below 960px the file browser folds away and the file fills the editor; 1280px keeps the browser shown throughout,
+// so it keeps its own run and 768px merges into 390px. At 768px each screen the behaviour acts on is checked in place
+// (the browser folded, the file filling the editor, Download as an icon, the controls usable), and Files then opens
+// afresh at 768px with its browser folded.
+for (const { width, otherWidths } of [
+  { width: 390, otherWidths: widthsOf([768, 844]) },
+  { width: 1280, otherWidths: [] as Width[] }
+]) {
+  test(`@mobile-files file content keeps the workspace at ${[width, ...otherWidths.map((other) => other.width)].join("px and ")}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
     await mockLaunchTerminalSocket(page);
     await mockLaunchSession(page, {
@@ -6183,6 +6506,16 @@ for (const width of [390, 768, 1280]) {
     const editor = page.getByLabel("Session source editor", { exact: true });
     const browser = editor.locator(".vibe64-source-editor__sidebar");
     const content = editor.locator(".vibe64-source-editor__codemirror");
+    const editorRoot = '[aria-label="Session source editor"]';
+    const atOthers = (check: (other: Width) => Promise<void>) => otherWidths.length > 0
+      ? atOtherWidths(page, otherWidths, check) : Promise.resolve();
+    const fileFillsEditor = async () => {
+      await expect(browser).toBeHidden();
+      const bounds = await editor.boundingBox();
+      const fileBounds = await content.boundingBox();
+      expect(fileBounds.height).toBeGreaterThan(bounds.height - 65);
+      expect(fileBounds.width).toBeGreaterThan(bounds.width - 8);
+    };
     if (width < 960) {
       await expect(browser).toBeHidden();
       await expect(editor.getByLabel("Open file", { exact: true })).toBeHidden();
@@ -6193,15 +6526,29 @@ for (const width of [390, 768, 1280]) {
     await editor.getByRole("button", { name: "Code", exact: true }).click();
     await expect(content).toContainText("export const ready = true;");
     if (width < 960) {
-      await expect(browser).toBeHidden();
-      const bounds = await editor.boundingBox();
-      const fileBounds = await content.boundingBox();
-      expect(fileBounds.height).toBeGreaterThan(bounds.height - 65);
-      expect(fileBounds.width).toBeGreaterThan(bounds.width - 8);
+      await fileFillsEditor();
+      // The file filling the editor (File actions and, once its menu closes, Show files act here), then its menu open,
+      // then the browser shown (the second file and, later on the same browser, New file act there).
+      await atOthers(async (other) => {
+        await fileFillsEditor();
+        await editor.getByRole("button", { name: "File actions", exact: true }).click({ trial: true });
+        await editor.getByRole("button", { name: "Show files", exact: true }).click({ trial: true });
+        await expectUsableIn(page, editorRoot, other.name);
+      });
       await editor.getByRole("button", { name: "File actions", exact: true }).click();
       await expect(page.getByText("Download file", { exact: true })).toBeVisible();
+      await atOthers(async (other) => {
+        await expect(page.getByText("Download file", { exact: true })).toBeVisible();
+        await expectUsableIn(page, editorRoot, other.name);
+      });
       await page.keyboard.press("Escape");
       await editor.getByRole("button", { name: "Show files", exact: true }).click();
+      await atOthers(async (other) => {
+        await expect(browser).toBeVisible();
+        await browser.locator(".vibe64-source-tree__button", { hasText: "another-file-with-a-long-name.js" }).click({ trial: true });
+        await browser.getByRole("button", { name: "New file at source root", exact: true }).click({ trial: true });
+        await expectUsableIn(page, editorRoot, other.name);
+      });
       await browser.locator(".vibe64-source-tree__button", { hasText: "another-file-with-a-long-name.js" }).click();
       await editor.getByRole("button", { name: "Code", exact: true }).click();
       await expect(content).toContainText("export const another = true;");
@@ -6223,16 +6570,35 @@ for (const width of [390, 768, 1280]) {
         await expect(area.getByText(/Session runtime files|Temporary file exchange/u)).toHaveCount(0);
       }
       await page.screenshot({ path: testInfo.outputPath(`files-${name.replaceAll(" ", "-")}-${width}.png`) });
+      await atOthers(async (other) => {
+        await expect(area.getByRole("button", { name, exact: true }), "the folder's name shows the folder again").toBeVisible();
+        await expect(download).toBeVisible();
+        await expect(download.locator("svg")).toBeVisible();
+        await expect(download).toHaveText("");
+        await expect(area.getByText(/Session runtime files|Temporary file exchange/u)).toHaveCount(0);
+        await page.screenshot({ path: testInfo.outputPath(`files-${name.replaceAll(" ", "-")}-${other.width}.png`) });
+        await download.click({ trial: true });
+        await expectUsableIn(page, SESSION_AREA, other.name);
+      });
     }
     await page.getByRole("tab", { name: "Repo", exact: true }).click();
     await expect(content).toContainText(width < 960 ? "export const another = true;" : "export const ready = true;");
     if (width < 960) {
       await expect(browser).toBeHidden();
+      // The second file open with the browser folded, as the pick left it.
+      await atOthers(async () => {
+        await expect(content).toContainText("export const another = true;");
+        await expect(browser).toBeHidden();
+      });
       await editor.getByRole("button", { name: "Show files", exact: true }).click();
     }
     await browser.getByRole("button", { name: "New file at source root", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("textbox", { name: "Path", exact: true }).fill("new-file.js");
+    await atOthers(async (other) => {
+      await dialog.getByRole("button", { name: "Create", exact: true }).click({ trial: true });
+      await expectUsableIn(page, editorRoot, other.name);
+    });
     const [createRequest] = await Promise.all([
       page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname.endsWith("/source-editor/file")),
       dialog.getByRole("button", { name: "Create", exact: true }).click()
@@ -6247,6 +6613,20 @@ for (const width of [390, 768, 1280]) {
       await expect(browser).toBeHidden();
     } else {
       await expect(browser).toBeVisible();
+    }
+    await atOthers(async () => {
+      await expect(content).toBeVisible();
+      await expect(browser).toBeHidden();
+    });
+    // Files opens afresh at each other width with its browser folded away.
+    for (const other of otherWidths) {
+      await page.setViewportSize(other);
+      await page.goto(`${BASE_URL}${DASHBOARD_PATH}/files`);
+      await expect(editor).toBeVisible();
+      await expect(browser).toBeHidden();
+      await expect(editor.getByLabel("Open file", { exact: true })).toBeHidden();
+      await editor.getByRole("button", { name: "Show files", exact: true }).click({ trial: true });
+      await expectUsableIn(page, editorRoot, other.name);
     }
   });
 }
