@@ -21,6 +21,7 @@ import {
 import { GENESIS_PASSES } from "../fixtures/genesisPasses.js";
 import { suppressAiOnboarding } from "./support/suppressAiOnboarding";
 import { touchTarget } from "./support/touch-target";
+import { atOtherWidths, expectUsable } from "./support/other-widths";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 
 test.beforeEach(({ page }) => suppressAiOnboarding(page));
@@ -148,6 +149,16 @@ async function openTemporaryAiWorkspace(page: Page) {
   await page.getByRole("button", { name: /^Session actions(?::|$)/u }).click();
   await page.locator("[data-vibe64-temporary-ai-action]").click();
 }
+
+// A behaviour that ran in full at several widths runs once, at one of them, and checks at each of its other widths
+// (the shared helpers in ./support/other-widths) what that width changes. Each width keeps the test's own size.
+function widthOf(width: number, height: number) {
+  return { name: `${width}px`, width, height };
+}
+type Width = ReturnType<typeof widthOf>;
+
+// The selected session's chat: its header, conversation and composer.
+const CHAT_PANEL = ".studio-autopilot__chat-panel";
 
 test.describe("direct chat", () => {
   for (const engineId of ["codex", "claude", "opencode"]) {
@@ -805,8 +816,14 @@ test.describe("direct chat", () => {
     await expect.poll(composerHeight).toBeGreaterThan(initialHeight);
   });
 
-  for (const width of [390, 960, 1600]) {
-    hintTest(`keeps hint space stable and follows the growing composer at ${width}px`, async ({ page, hintRealtime }, testInfo) => {
+  {
+    // The behaviour runs once, at 390px, where the chat is narrowest. Its point is the geometry at each width, so at
+    // 960px (the one pane, wide) and 1600px (beside the project), in place, every state it reaches keeps that width's
+    // own geometry as at 390px: the hint row's height and its place on the composer, and the conversation's box and
+    // scroll position, the same as that width's own empty (or grown) composer.
+    const width = 390;
+    const otherWidths = [widthOf(960, 900), widthOf(1600, 900)];
+    hintTest("keeps hint space stable and follows the growing composer", async ({ page, hintRealtime }, testInfo) => {
       await page.setViewportSize({ height: 900, width });
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
@@ -863,27 +880,65 @@ test.describe("direct chat", () => {
           scrollTop: panel.querySelector(".assistant-transcript__body")!.scrollTop
         };
       });
+      type Geometry = Awaited<ReturnType<typeof geometry>>;
+      // A width the page was just moved to has its geometry once two reads in a row agree.
+      const steadyGeometry = async () => {
+        let previous = "";
+        let current!: Geometry;
+        await expect.poll(async () => {
+          current = await geometry();
+          const same = JSON.stringify(current) === previous;
+          previous = JSON.stringify(current);
+          return same;
+        }).toBe(true);
+        return current;
+      };
+      // The composer and the hint row, the controls this behaviour types into and moves through.
+      const usableAt = async (other: Width) => {
+        await expectUsable(page, `${CHAT_PANEL} .studio-autopilot__composer`, other.name);
+        await expectUsable(page, `${CHAT_PANEL} [data-assistant-composer-support]`, other.name);
+      };
+      // Each other width's own empty and grown geometry, measured there.
+      const emptyAt: Record<string, Geometry> = {};
+      const grownAt: Record<string, Geometry> = {};
+      const holdsAtOtherWidths = (expected: Record<string, Geometry>) => atOtherWidths(page, otherWidths, async (other) => {
+        await expect.poll(geometry, { message: `the geometry at ${other.name}` }).toEqual(expected[other.name]);
+      });
       await expect(composer).toBeVisible();
       await expect(hints).toHaveClass(/--hidden/);
       const conversation = sessionChat(page).locator(".assistant-transcript__body");
       await expect.poll(() => conversationDistanceFromBottom(conversation)).toBeLessThanOrEqual(48);
-      await detachConversation(conversation, 600, width === 390 ? "touch" : "wheel");
+      await detachConversation(conversation, 600, "touch");
       const empty = await geometry();
       expect(empty.hints.height).toBe(36);
       expect(empty.hints.bottom).toBe(empty.composer.top);
+      await atOtherWidths(page, otherWidths, async (other) => {
+        await expect(composer).toBeVisible();
+        const measured = emptyAt[other.name] = await steadyGeometry();
+        expect(measured.hints.height, other.name).toBe(36);
+        expect(measured.hints.bottom, other.name).toBe(measured.composer.top);
+        await usableAt(other);
+      });
 
       enableHints();
       await expect(hints).toHaveClass(/--loading/);
       await expect.poll(geometry).toEqual(empty);
+      await holdsAtOtherWidths(emptyAt);
       showSuggestions();
       await expect(hints).toHaveClass(/--ready/);
       await expect.poll(geometry).toEqual(empty);
+      await atOtherWidths(page, otherWidths, async (other) => {
+        await expect.poll(geometry, { message: `the geometry at ${other.name}` }).toEqual(emptyAt[other.name]);
+        await usableAt(other);
+      });
       const suggestion = hints.getByRole("button").first();
       await suggestion.focus();
       await expect.poll(geometry).toEqual(empty);
+      await holdsAtOtherWidths(emptyAt);
       await suggestion.press("Escape");
       await expect(hints).toHaveClass(/--hidden/);
       await expect.poll(geometry).toEqual(empty);
+      await holdsAtOtherWidths(emptyAt);
 
       await composer.fill(Array.from({ length: 35 }, (_, index) => `Line ${index + 1}: keep this draft visible.`).join("\n"));
       await expect(hints).toHaveClass(/--loading/);
@@ -897,25 +952,45 @@ test.describe("direct chat", () => {
       expect(grown.conversation.height).toBeLessThan(empty.conversation.height);
       expect(grown.scrollTop).toBe(empty.scrollTop);
       expect(await composer.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+      await atOtherWidths(page, otherWidths, async (other) => {
+        const before = emptyAt[other.name];
+        await expect.poll(async () => (await geometry()).composer.height, { message: `the composer at ${other.name}` })
+          .toBeGreaterThan(before.composer.height);
+        const measured = grownAt[other.name] = await steadyGeometry();
+        expect(measured.composer.top, other.name).toBeLessThan(before.composer.top);
+        expect(measured.hints.height, other.name).toBe(before.hints.height);
+        expect(measured.hints.bottom, other.name).toBe(measured.composer.top);
+        expect(measured.conversation.height, other.name).toBeLessThan(before.conversation.height);
+        expect(measured.scrollTop, other.name).toBe(before.scrollTop);
+        expect(await composer.evaluate((element) => element.scrollHeight > element.clientHeight), other.name).toBe(true);
+        await usableAt(other);
+      });
       await suggestion.focus();
       await suggestion.press("Escape");
       await expect(hints).toHaveClass(/--hidden/);
       await expect.poll(geometry).toEqual(grown);
       await page.screenshot({ path: testInfo.outputPath("growing-composer.png") });
+      await atOtherWidths(page, otherWidths, async (other) => {
+        await expect.poll(geometry, { message: `the geometry at ${other.name}` }).toEqual(grownAt[other.name]);
+        await page.screenshot({ path: testInfo.outputPath(`growing-composer-${other.name}.png`) });
+      });
 
       failHints = true;
       await composer.fill("");
       await expect(hints).toHaveClass(/--loading/);
       await expect.poll(geometry).toEqual(empty);
+      await holdsAtOtherWidths(emptyAt);
       await page.clock.fastForward(30_000);
       await expect(hints).toHaveClass(/--hidden/);
       await expect.poll(geometry).toEqual(empty);
+      await holdsAtOtherWidths(emptyAt);
       // The conversation owner reports the turn starting and ending.
       Object.assign(agentTurn, { active: true, id: "hint-layout-turn", state: "inProgress" });
       hintRealtime.state.session.agentSession.turn = { ...agentTurn };
       hintRealtime.publishTurn();
       await expect(hints).toHaveClass(/--assistant/);
       await expect.poll(geometry).toEqual(empty);
+      await holdsAtOtherWidths(emptyAt);
       Object.assign(agentTurn, { active: false, id: "", state: "idle" });
       hintRealtime.state.session.agentSession.turn = { ...agentTurn };
       hintRealtime.publishTurn();
@@ -923,6 +998,19 @@ test.describe("direct chat", () => {
       await page.clock.fastForward(30_000);
       await expect(hints).toHaveClass(/--hidden/);
       await expect.poll(geometry).toEqual(empty);
+      await holdsAtOtherWidths(emptyAt);
+      // Each other width's own first load: the conversation opens at its end, and the hint row its height above the
+      // composer.
+      for (const other of otherWidths) {
+        await page.setViewportSize(other);
+        await page.reload();
+        await expect(composer).toBeVisible();
+        await expect.poll(() => conversationDistanceFromBottom(conversation), { message: other.name }).toBeLessThanOrEqual(48);
+        const opened = await steadyGeometry();
+        expect(opened.hints.height, other.name).toBe(36);
+        expect(opened.hints.bottom, other.name).toBe(opened.composer.top);
+        await usableAt(other);
+      }
       expect(errors).toEqual([]);
     });
   }
