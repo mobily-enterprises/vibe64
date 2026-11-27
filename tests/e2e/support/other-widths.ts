@@ -3,6 +3,9 @@ import { viewports } from "./base-shell-data";
 
 type Viewport = (typeof viewports)[number];
 
+/** Menus, dialogs and other overlays a person works in while they are open: not tooltips or snackbars, which only inform. */
+const OPEN_OVERLAYS = ".v-overlay.v-overlay--active:not(.v-tooltip):not(.v-snackbar)";
+
 /**
  * A behaviour that used to run in full at several widths runs once, at one of them, and checks at each of the others
  * only what the width changes: its layout. These helpers move a page to another width in place, in that width's own
@@ -11,14 +14,17 @@ type Viewport = (typeof viewports)[number];
 
 /**
  * Every control a person could not use at the current width: each control shown in `root` (a selector), or in the
- * topmost menu or dialog open over the page (what it covers waits until it closes), that once scrolled to lies outside
- * the screen or under another element at its centre (its own label, or another part of its own field, counts as
- * itself; feedback that times out does not cover it), and a root that scrolls sideways. A control that takes no pointer now (disabled) is not one a person can use
- * at any width. Empty when everything shown is usable at this width.
+ * topmost menu, dialog or other overlay open over the page (the highest in Vuetify's overlay stack; what it covers
+ * waits until it closes), that once scrolled to lies outside the screen or under another element at its centre (its
+ * own label, or another part of its own field, counts as itself; feedback that times out does not cover it), and a
+ * root that scrolls sideways. A control that takes no pointer now (disabled) is not one a person can use at any width.
+ * Empty when everything shown is usable at this width.
  */
 async function unusableControls(page: Page, root: string): Promise<string[]> {
-  return page.evaluate((rootSelector) => {
-    const overlays = [...document.querySelectorAll(".v-menu.v-overlay--active > .v-overlay__content, .v-dialog.v-overlay--active > .v-overlay__content")];
+  return page.evaluate(([rootSelector, openOverlays]) => {
+    const overlays = [...document.querySelectorAll(`${openOverlays} > .v-overlay__content`)];
+    const stackLevel = (content: Element) => Number.parseInt(getComputedStyle(content.parentElement!).zIndex, 10) || 0;
+    const topmost = overlays.reduce<Element | null>((top, content) => top === null || stackLevel(content) >= stackLevel(top) ? content : top, null);
     const container = document.querySelector(rootSelector);
     if (!container && overlays.length === 0) return [`${rootSelector} is not shown`];
     const problems: string[] = [];
@@ -30,7 +36,7 @@ async function unusableControls(page: Page, root: string): Promise<string[]> {
       ? `${element.tagName.toLowerCase()}${element.getAttribute("role") ? `[role=${element.getAttribute("role")}]` : ""} "${(element.getAttribute("aria-label") || element.textContent || "").trim().replace(/\s+/gu, " ").slice(0, 60)}"`
       : "nothing";
     const controls = 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex="0"], [role="button"], [role="checkbox"], [role="combobox"], [role="link"], [role="option"], [role="switch"], [role="tab"]';
-    for (const scope of overlays.length > 0 ? overlays.slice(-1) : [container!]) {
+    for (const scope of topmost ? [topmost] : [container!]) {
       for (const control of scope.querySelectorAll<HTMLElement>(controls)) {
         if (control.getBoundingClientRect().width === 0 || control.getBoundingClientRect().height === 0) continue;
         if (!control.checkVisibility({ visibilityProperty: true })) continue;
@@ -51,10 +57,10 @@ async function unusableControls(page: Page, root: string): Promise<string[]> {
       }
     }
     return problems;
-  }, root);
+  }, [root, OPEN_OVERLAYS]);
 }
 
-/** Waits until every control shown in `root`, or in an open menu or dialog, is usable at this width. */
+/** Waits until every control shown in `root`, or in the topmost open overlay, is usable at this width. */
 async function expectUsable(page: Page, root: string, width: string) {
   await expect(async () => expect({ width, unusable: await unusableControls(page, root) }).toEqual({ width, unusable: [] }))
     .toPass({ timeout: 10_000 });
@@ -111,14 +117,14 @@ async function atOtherWidths(page: Page, widths: Viewport[], check: (width: View
  */
 async function expectUsableAtOtherWidths(page: Page, root: string, widths: Viewport[]) {
   if (widths.length === 0) return;
-  const unchanged = await page.evaluate((rootSelector) => {
-    const shown = [document.querySelector(rootSelector), ...document.querySelectorAll(".v-menu.v-overlay--active, .v-dialog.v-overlay--active")]
+  const unchanged = await page.evaluate(([rootSelector, openOverlays]) => {
+    const shown = [document.querySelector(rootSelector), ...document.querySelectorAll(openOverlays)]
       .map((element) => element?.outerHTML ?? "").join("");
     const browser = window as typeof window & { lastWidthCheck?: string };
     const same = browser.lastWidthCheck === shown;
     browser.lastWidthCheck = shown;
     return same;
-  }, root);
+  }, [root, OPEN_OVERLAYS]);
   if (!unchanged) await atOtherWidths(page, widths, (width) => expectUsable(page, root, width.name));
 }
 
