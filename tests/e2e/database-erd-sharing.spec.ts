@@ -20,6 +20,12 @@ import { assistantStatusServer, relayConversation } from "./support/assistant-st
 import { DASHBOARD_PATH, directChatSessionId, directChatSessionPayload } from "./support/base-shell-data";
 import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
 import { touchTarget } from "./support/touch-target";
+import { atOtherWidths, expectUsable } from "./support/other-widths";
+
+/** One of these tests' widths, 1000 px high, as the other-widths helpers take it. */
+function at(width: number) {
+  return { name: `${width}px`, width, height: 1000 };
+}
 
 // Real database service, shared artifact operations, event provider and sockets.
 // Only the schema/SQL data and unrelated Studio shell are controlled fixtures.
@@ -176,17 +182,27 @@ async function openDiagram(page: Page, url: string, { waitForReady = true, view 
   await routeApiEndpoint(page, `/vibe64/sessions/${sessionId}/message-suggestions`, (route) => fulfillJson(route, { ok: true, suggestions: [] }));
   await routeApiEndpoint(page, `/vibe64/sessions/${sessionId}/renewal`, (route) => fulfillJson(route, { ok: true, renewal: null }));
   await routeApiEndpoint(page, "/vibe64/settings", (route) => fulfillJson(route, { ok: true, promptHints: { enabled: false, canEdit: true } }));
+  await showDiagram(page, url, { waitForReady, view, sessionId });
+}
+
+/** Opens the session's Database at the page's width, as a person arriving there does, in the view asked for. */
+async function showDiagram(page: Page, url: string, { waitForReady = true, view = "ERD", sessionId = directChatSessionId } = {}) {
   // The session query opens that session's Database directly.
   await page.goto(`${url}${DASHBOARD_PATH}/database?sessionId=${sessionId}`);
   if (view) await page.getByRole("button", { name: view, exact: true }).click({ timeout: 15_000 });
   if (view === "Overview") {
     await expect(page.getByText("Arranging actors…")).toHaveCount(0);
-    await page.getByRole("button", { name: "Fit", exact: true }).click();
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
+    await fitOverview(page);
   }
   if (!waitForReady) return;
   await expect(page.locator('.vue-flow__node[data-id="public.customers"]')).toBeVisible();
   await expect(page.getByText("Arranging tables…", { exact: true })).toHaveCount(0);
+}
+
+/** Fits the Data overview's map to the page's width, as opening it does. */
+async function fitOverview(page: Page) {
+  await page.getByRole("button", { name: "Fit", exact: true }).click();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
 }
 
 // The overview's AI task runs on the real AI task service and conversation owner over Socket.IO; it records
@@ -1146,33 +1162,49 @@ test("@erd-dense routing worker errors leave an actionable retry and recover", a
   }
 });
 
-for (const width of [1500, 1250, 1000, 820, 390]) {
-  test(`@data-overview uses the whole project pane across sidebar breakpoints at ${width}px`, async ({ browser, baseURL }) => {
-    const server = await sharedDiagramServer(baseURL!, { schemaOverride: dataOverviewSchema(), overviewDefinition: bookingOverview() });
-    const context = await browser.newContext({ viewport: { width, height: 1000 } });
-    try {
-      const page = await context.newPage();
-      await openDiagram(page, server.url, { view: "Overview", waitForReady: false });
-      const widths = () => page.evaluate(() => {
-        const body = document.querySelector(".database-workspace__body")!.getBoundingClientRect();
-        const overview = document.querySelector(".database-overview")!.getBoundingClientRect();
-        return { body: body.width, overview: overview.width };
-      });
-      await expect.poll(async () => { const size = await widths(); return size.overview / size.body; }).toBeGreaterThan(0.98);
+// Layout checks only, so the page opens once on a narrow screen (390px) and once on a wide one (1500px, the chat
+// beside the project as a wide screen opens) and moves in place to the other widths of each kind (820px; 1250px and
+// 1000px), where it checks everything the width's own test checked. Each width starts with the copilot closed, as it
+// opens there.
+test("@data-overview uses the whole project pane across sidebar breakpoints", async ({ browser, baseURL }) => {
+  const server = await sharedDiagramServer(baseURL!, { schemaOverride: dataOverviewSchema(), overviewDefinition: bookingOverview() });
+  const context = await browser.newContext({ viewport: { width: 390, height: 1000 } });
+  try {
+    const page = await context.newPage();
+    const widths = () => page.evaluate(() => {
+      const body = document.querySelector(".database-workspace__body")!.getBoundingClientRect();
+      const overview = document.querySelector(".database-overview")!.getBoundingClientRect();
+      return { body: body.width, overview: overview.width };
+    });
+    const checkWidth = async () => {
+      const width = `${page.viewportSize()!.width}px`;
+      const fillsPane = (state: string) => expect.poll(async () => { const size = await widths(); return size.overview / size.body; },
+        { message: `the overview's share of the project pane at ${width}, ${state}` }).toBeGreaterThan(0.98);
+      await fillsPane("as opened");
       const toggle = page.getByRole("button", { name: "Collapse chat", exact: true });
       if (await toggle.isVisible()) {
         await toggle.click();
-        await expect.poll(async () => { const size = await widths(); return size.overview / size.body; }).toBeGreaterThan(0.98);
+        await fillsPane("the chat collapsed");
         await page.getByRole("button", { name: "Show chat", exact: true }).click();
-        await expect.poll(async () => { const size = await widths(); return size.overview / size.body; }).toBeGreaterThan(0.98);
+        await fillsPane("the chat shown again");
       }
       if ((await widths()).body <= 1180) {
-        await page.getByRole("button", { name: "Copilot", exact: true }).click();
-        await expect.poll(async () => { const size = await widths(); return size.overview / size.body; }).toBeGreaterThan(0.98);
+        const copilot = page.getByRole("button", { name: "Copilot", exact: true });
+        await copilot.click();
+        await fillsPane("the copilot open");
+        await copilot.click();
+        await expect(copilot).toHaveAttribute("aria-expanded", "false");
       }
-    } finally { await context.close(); await server.close(); }
-  });
-}
+    };
+    await openDiagram(page, server.url, { view: "Overview", waitForReady: false });
+    await checkWidth();
+    await atOtherWidths(page, [at(820)], checkWidth);
+    await page.setViewportSize(at(1500));
+    await showDiagram(page, server.url, { view: "Overview", waitForReady: false });
+    await checkWidth();
+    await atOtherWidths(page, [at(1250), at(1000)], checkWidth);
+  } finally { await context.close(); await server.close(); }
+});
 
 test("@data-overview defaults to Overview without SQL and keeps the AI-selected centre through expansion", async ({ browser, baseURL }) => {
   const server = await sharedDiagramServer(baseURL!, { schemaOverride: dataOverviewSchema(), overviewDefinition: { ...bookingOverview(), rings: [["public.contacts"], ["public.bookings", "public.dogs"]] } });
@@ -1368,8 +1400,13 @@ test("@data-overview main connections reduce clutter while all connections and p
 });
 
 
-for (const width of [390, 768, 1600]) {
-  test(`@data-overview compact controls leave the diagram prominent at ${width}px`, async ({ browser, baseURL }, testInfo) => {
+// The behaviour runs at 390px, and 768px checks in place what the width changes: framed by that width's Fit (as
+// opening frames it), the header, title, map and camera as the detail opens and closes, the ERD controls' height, the
+// page not scrolling sideways, the detail's canvas share, and the options panel and its select usable before they are
+// used. 768px opens as 390px does (the project's pane alone), so it needs no load of its own. 1600px keeps its own test:
+// its first load shows the chat beside the project and it goes on to full screen, a branch no other width takes.
+for (const { width, otherWidths } of [{ width: 390, otherWidths: [768] }, { width: 1600, otherWidths: [] as number[] }]) {
+  test(`@data-overview compact controls leave the diagram prominent at ${[width, ...otherWidths].join("px and ")}px`, async ({ browser, baseURL }, testInfo) => {
     const server = await sharedDiagramServer(baseURL!, { schemaOverride: dataOverviewSchema(), overviewDefinition: bookingOverview() });
     const context = await browser.newContext({ viewport: { width, height: 1000 } });
     try {
@@ -1381,71 +1418,86 @@ for (const width of [390, 768, 1600]) {
       // Review for the ungrouped tables, Fit and Overview options.
       await expect(overviewToolbar.getByRole("button")).toHaveCount(3);
       await expect(overviewToolbar.getByRole("button", { name: /^Review \d+ ungrouped tables$/u })).toBeVisible();
-      const headerBefore = await overviewToolbar.boundingBox();
       const map = page.locator(".database-overview__map");
-      const mapBefore = await map.boundingBox();
       const camera = map.locator(".vue-flow__transformationpane");
-      const cameraBefore = await camera.getAttribute("style");
-      const titleBefore = await overviewToolbar.locator("strong").boundingBox();
-      await page.getByRole("button", { name: "Explore Bookings", exact: true }).click();
-      await expect(overviewToolbar).toBeVisible();
-      await expect(overviewToolbar.locator("strong")).toHaveText("Bookings");
-      const headerAfter = (await overviewToolbar.boundingBox())!;
-      // Up to 700px the labelled Data overview control takes its own header row under the title
-      // (Program: database/diagram-exploration); the header grows by that row and the map below gives it up.
-      const grown = headerAfter.height - headerBefore!.height;
-      if (width <= 700) {
-        const back = (await overviewToolbar.getByRole("button", { name: "Data overview", exact: true }).boundingBox())!;
-        expect(back.y).toBeGreaterThanOrEqual(titleBefore!.y + titleBefore!.height);
-        expect(grown).toBeGreaterThanOrEqual(back.height);
-      } else expect(grown).toBe(0);
-      expect({ ...headerAfter, height: headerBefore!.height }).toEqual(headerBefore);
-      expect((await overviewToolbar.locator("strong").boundingBox())!.y).toBe(titleBefore!.y);
-      expect(await map.boundingBox()).toEqual({ ...mapBefore!, y: mapBefore!.y + grown, height: mapBefore!.height - grown });
-      await expect(camera).toHaveAttribute("style", cameraBefore!);
-      const details = page.getByRole("region", { name: "ERD for Bookings" });
-      const toolbar = page.getByLabel("ERD controls");
-      await expect(overviewToolbar.getByLabel("ERD controls")).toBeVisible();
-      await expect(toolbar.getByRole("button")).toHaveCount(2);
-      expect((await toolbar.boundingBox())!.height).toBeLessThan(70);
-      await expect(details.getByLabel("ERD controls")).toHaveCount(0);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      if (width === 390) {
-        for (const button of await overviewToolbar.getByRole("button").all()) {
-          const box = await touchTarget(button);
-          expect(box.width).toBeGreaterThanOrEqual(48);
-          expect(box.height).toBeGreaterThanOrEqual(48);
-        }
-      }
-      await expect(details.locator(".database-erd__filters")).toHaveCount(0);
-      const detailBox = (await details.boundingBox())!;
-      const canvasBox = (await details.locator(".database-erd__canvas").boundingBox())!;
-      expect(canvasBox.height / detailBox.height).toBeGreaterThan(0.7);
-      await toolbar.getByRole("button", { name: "Diagram options", exact: true }).click();
-      const options = page.locator(".database-erd__options");
-      await expect(options.getByRole("button", { name: "Reset positions", exact: true })).toBeVisible();
-      await expect(options.getByRole("button", { name: "Saved views", exact: true })).toBeVisible();
-      await expect(options.getByRole("button", { name: "Edit table groups", exact: true })).toBeVisible();
-      await options.locator(".v-select").click({ timeout: 5000 });
-      await expect(openMenu(page).getByRole("option", { name: "All tables with relationships", exact: true })).toBeVisible();
-      await expect(openMenu(page).getByRole("option", { name: "Related tables", exact: true })).toHaveCount(0);
-      await openMenu(page).getByRole("option", { name: "All tables", exact: true }).click();
-      await diagramAction(page, "All columns");
-      await expect(details.locator('[data-id="public.checklists"]')).toContainText("notes");
-      await page.screenshot({ path: testInfo.outputPath(`simplified-${width}.png`) });
-      if (width === 1600) {
-        await diagramAction(page, "Full screen");
-        await expect.poll(() => toolbar.evaluate(element => document.fullscreenElement?.contains(element))).toBe(true);
-        await expect(toolbar.getByRole("combobox", { name: "Find table or column", exact: true })).toBeVisible();
-        await diagramAction(page, "Exit full screen");
+      // Explores Bookings and returns at `shown` px; `first` is the behaviour's own run, which also checks what no
+      // width changes.
+      const exploreBookings = async (shown: number, first: boolean) => {
+        const headerBefore = await overviewToolbar.boundingBox();
+        const mapBefore = await map.boundingBox();
+        const cameraBefore = await camera.getAttribute("style");
+        const titleBefore = await overviewToolbar.locator("strong").boundingBox();
+        await page.getByRole("button", { name: "Explore Bookings", exact: true }).click();
+        await expect(overviewToolbar).toBeVisible();
+        await expect(overviewToolbar.locator("strong")).toHaveText("Bookings");
+        const headerAfter = (await overviewToolbar.boundingBox())!;
+        // Up to 700px the labelled Data overview control takes its own header row under the title
+        // (Program: database/diagram-exploration); the header grows by that row and the map below gives it up.
+        const grown = headerAfter.height - headerBefore!.height;
+        if (shown <= 700) {
+          const back = (await overviewToolbar.getByRole("button", { name: "Data overview", exact: true }).boundingBox())!;
+          expect(back.y).toBeGreaterThanOrEqual(titleBefore!.y + titleBefore!.height);
+          expect(grown).toBeGreaterThanOrEqual(back.height);
+        } else expect(grown, `the header's growth at ${shown}px`).toBe(0);
+        expect({ ...headerAfter, height: headerBefore!.height }).toEqual(headerBefore);
+        expect((await overviewToolbar.locator("strong").boundingBox())!.y).toBe(titleBefore!.y);
+        expect(await map.boundingBox()).toEqual({ ...mapBefore!, y: mapBefore!.y + grown, height: mapBefore!.height - grown });
+        await expect(camera).toHaveAttribute("style", cameraBefore!);
+        const details = page.getByRole("region", { name: "ERD for Bookings" });
+        const toolbar = page.getByLabel("ERD controls");
         await expect(overviewToolbar.getByLabel("ERD controls")).toBeVisible();
+        if (first) await expect(toolbar.getByRole("button")).toHaveCount(2);
+        expect((await toolbar.boundingBox())!.height).toBeLessThan(70);
+        if (first) await expect(details.getByLabel("ERD controls")).toHaveCount(0);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        if (shown === 390) {
+          for (const button of await overviewToolbar.getByRole("button").all()) {
+            const box = await touchTarget(button);
+            expect(box.width).toBeGreaterThanOrEqual(48);
+            expect(box.height).toBeGreaterThanOrEqual(48);
+          }
+        }
+        if (first) await expect(details.locator(".database-erd__filters")).toHaveCount(0);
+        const detailBox = (await details.boundingBox())!;
+        const canvasBox = (await details.locator(".database-erd__canvas").boundingBox())!;
+        expect(canvasBox.height / detailBox.height).toBeGreaterThan(0.7);
+        await toolbar.getByRole("button", { name: "Diagram options", exact: true }).click();
+        const options = page.locator(".database-erd__options");
+        if (first) {
+          await expect(options.getByRole("button", { name: "Reset positions", exact: true })).toBeVisible();
+          await expect(options.getByRole("button", { name: "Saved views", exact: true })).toBeVisible();
+          await expect(options.getByRole("button", { name: "Edit table groups", exact: true })).toBeVisible();
+        } else await expectUsable(page, ".database-erd__options", `${shown}px`);
+        await options.locator(".v-select").click({ timeout: 5000 });
+        if (first) {
+          await expect(openMenu(page).getByRole("option", { name: "All tables with relationships", exact: true })).toBeVisible();
+          await expect(openMenu(page).getByRole("option", { name: "Related tables", exact: true })).toHaveCount(0);
+        } else await expectUsable(page, ".database-erd__options", `${shown}px`);
+        await openMenu(page).getByRole("option", { name: "All tables", exact: true }).click();
+        await diagramAction(page, "All columns");
+        if (first) await expect(details.locator('[data-id="public.checklists"]')).toContainText("notes");
+        await page.screenshot({ path: testInfo.outputPath(`simplified-${shown}.png`) });
+        if (shown === 1600) {
+          await diagramAction(page, "Full screen");
+          await expect.poll(() => toolbar.evaluate(element => document.fullscreenElement?.contains(element))).toBe(true);
+          await expect(toolbar.getByRole("combobox", { name: "Find table or column", exact: true })).toBeVisible();
+          await diagramAction(page, "Exit full screen");
+          await expect(overviewToolbar.getByLabel("ERD controls")).toBeVisible();
+          expect(await overviewToolbar.boundingBox()).toEqual(headerBefore);
+        }
+        await page.getByRole("button", { name: "Data overview", exact: true }).click();
+        await expect(overviewToolbar).toBeVisible();
         expect(await overviewToolbar.boundingBox()).toEqual(headerBefore);
+        expect(await map.boundingBox()).toEqual(mapBefore);
+        await expect(camera).toHaveAttribute("style", cameraBefore!);
+      };
+      await exploreBookings(width, true);
+      if (otherWidths.length > 0) {
+        await atOtherWidths(page, otherWidths.map(at), async (other) => {
+          await fitOverview(page);
+          await exploreBookings(other.width, false);
+        });
       }
-      await page.getByRole("button", { name: "Data overview", exact: true }).click();
-      await expect(overviewToolbar).toBeVisible();
-      expect(await overviewToolbar.boundingBox()).toEqual(headerBefore);
-      expect(await map.boundingBox()).toEqual(mapBefore);
-      await expect(camera).toHaveAttribute("style", cameraBefore!);
       expect(errors).toEqual([]);
     } finally { await context.close().catch(() => {}); await server.close(); }
   });
