@@ -61,34 +61,43 @@ async function expectUsable(page: Page, root: string, width: string) {
 }
 
 /**
- * Moves the page to each of `widths` in place and runs `check` there, then returns it to the width it had, scrolled as
- * it was (a check scrolls to what it measures, and a long menu list draws only the options in view). A wide screen
- * shows the chat beside the project, as it opens there, so where the narrow screen had the chat put away for the
- * project, the chat's toggle is pressed without a pointer or a focus change (which would close an open menu or dialog
- * and leave the field being edited), and pressed back on the way home.
+ * Moves the page to each of `widths` in place and runs `check` there, then returns it to the width it had, in the pane
+ * and scroll it had (a check scrolls to what it measures, and a long menu list draws only the options in view).
+ * A wide screen shows the chat beside the project, as it opens there; a narrow one shows one pane, the one the page
+ * shows at home when home is narrow, else the one `narrowPane` names (the project unless told otherwise). The pane is
+ * changed only while the screen is wide, where the project stays shown either way: a narrow screen showing the other
+ * pane would hide the field being edited, which then loses its focus and what was typed into it. The chat's toggle is
+ * pressed without a pointer or a focus change, which would close an open menu or dialog.
  */
-async function atOtherWidths(page: Page, widths: Viewport[], check: (width: Viewport) => Promise<void>) {
+async function atOtherWidths(page: Page, widths: Viewport[], check: (width: Viewport) => Promise<void>,
+  { narrowPane }: { narrowPane?: "project" | "chat" } = {}) {
   const home = page.viewportSize()!;
+  const narrow = (size: { width: number }) => size.width <= 980;
+  const toggle = (name: string) => page.getByRole("button", { name, exact: true });
+  const press = async (name: string) => {
+    if (await toggle(name).count() > 0) await toggle(name).evaluate((button: HTMLElement) => button.click());
+  };
+  const homeChatShown = await toggle(narrow(home) ? "Show project" : "Collapse chat").count() > 0;
+  const narrowChatShown = narrow(home) ? homeChatShown : narrowPane === "chat";
   await page.evaluate(() => {
     const scrollable = [...document.querySelectorAll("*")]
       .filter((element) => element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth);
     (window as typeof window & { widthCheckScroll?: [Element, number, number][] }).widthCheckScroll =
       scrollable.map((element) => [element, element.scrollTop, element.scrollLeft]);
   });
-  let chatShown = false;
+  let current = home;
+  const moveTo = async (size: { width: number; height: number }, chatShownWhenWide: boolean) => {
+    if (!narrow(current) && narrow(size)) await press(narrowChatShown ? "Show chat" : "Collapse chat");
+    await page.setViewportSize(size);
+    if (narrow(current) && !narrow(size)) await press(chatShownWhenWide ? "Show chat" : "Collapse chat");
+    current = size;
+  };
   for (const width of widths) {
-    await page.setViewportSize(width);
-    if (width.width > 980 && !chatShown) {
-      const showChat = page.getByRole("button", { name: "Show chat", exact: true });
-      if (await showChat.count() > 0) {
-        await showChat.evaluate((toggle: HTMLElement) => toggle.click());
-        chatShown = true;
-      }
-    }
+    await moveTo(width, true);
     await check(width);
   }
-  await page.setViewportSize(home);
-  if (chatShown) await page.getByRole("button", { name: "Show project", exact: true }).evaluate((toggle: HTMLElement) => toggle.click());
+  await moveTo(home, homeChatShown);
+  if (!narrow(home)) await press(homeChatShown ? "Show chat" : "Collapse chat");
   await page.evaluate(() => {
     const browser = window as typeof window & { widthCheckScroll?: [Element, number, number][] };
     for (const [element, top, left] of browser.widthCheckScroll ?? []) element.scrollTo({ top, left, behavior: "instant" });
