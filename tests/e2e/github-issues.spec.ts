@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openMenu } from "./support/settled-ui";
 import { DASHBOARD_PATH, readyProjectSelectionPayload, viewports } from "./support/base-shell-data";
 import { expectNoHorizontalOverflow, showProjectPaneIfNeeded } from "./support/base-shell-assertions";
@@ -85,6 +85,14 @@ async function atEveryWidth(page: Page, root: string, check: (width: string) => 
 /** Before the behaviour acts: everything now shown in `root`, or in the menu or dialog open over it, is usable at each other width. */
 async function usableAtOtherWidths(page: Page, root: string) {
   await expectUsableAtOtherWidths(page, root, otherWidths);
+}
+
+/** With a menu open: `option` is still shown at each other width, and everything in the menu or `root` is usable there. */
+async function menuUsableAtOtherWidths(page: Page, root: string, option: Locator) {
+  await atOtherWidths(page, otherWidths, async (width) => {
+    await expect(option, width.name).toBeVisible();
+    await expectUsable(page, root, width.name);
+  });
 }
 
 /** Opens `address` at each other width through that width's navigation, as the test once started there; `ready` waits for its content. */
@@ -298,7 +306,7 @@ test("issue mention autocomplete preserves drafts and supports keyboard and poin
 
   await comment.fill("Thanks @early");
   await expect(openMenu(page).getByRole("option", { name: /@early-commenter/u })).toBeVisible();
-  await usableAtOtherWidths(page, ".issues-panel");
+  await menuUsableAtOtherWidths(page, ".issues-panel", openMenu(page).getByRole("option", { name: /@early-commenter/u }));
   await openMenu(page).getByRole("option", { name: /@early-commenter/u }).click();
   await expect(comment).toHaveValue("Thanks @early-commenter ");
   await comment.fill("Thanks @");
@@ -324,7 +332,7 @@ test("issue mention autocomplete preserves drafts and supports keyboard and poin
   await expect(comment).toHaveValue("person@tamtest-octocat.example");
   await comment.fill("@early");
   await expect(openMenu(page).getByRole("option", { name: /@early-commenter/u })).toBeVisible();
-  await usableAtOtherWidths(page, ".issues-panel");
+  await menuUsableAtOtherWidths(page, ".issues-panel", openMenu(page).getByRole("option", { name: /@early-commenter/u }));
   await comment.press("Escape");
   expect(mentionRequests).toHaveLength(1);
 
@@ -335,7 +343,7 @@ test("issue mention autocomplete preserves drafts and supports keyboard and poin
   await usableAtOtherWidths(page, ".issues-panel");
   await description.fill("Please review @tam");
   await expect(tam).toBeVisible();
-  await usableAtOtherWidths(page, ".issues-panel");
+  await menuUsableAtOtherWidths(page, ".issues-panel", tam);
   await tam.click();
   await expect(description).toHaveValue("Please review @tamtest-octocat ");
   await expect(description).toBeFocused();
@@ -493,7 +501,7 @@ test("GitHub issue filters preserve labels and page context", async ({ page }, t
   await filter.fill("help");
   const helpOption = openMenu(page).getByRole("option", { name: /help wanted/u });
   await expect(helpOption.locator(".v-chip")).toHaveCSS("background-color", "rgb(0, 134, 114)");
-  await usableAtOtherWidths(page, ".issues-panel");
+  await menuUsableAtOtherWidths(page, ".issues-panel", helpOption);
   await helpOption.click();
   await filter.press("Escape");
   await expect.poll(() => requests.at(-1)?.searchParams.getAll("labels")).toEqual(["bug", "help wanted"]);
