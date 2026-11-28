@@ -1,7 +1,7 @@
 # A planned restart of the workspace (heads-up, pause, resume)
 
 A host that runs Vibe64 for you can restart its machine for an update. It
-gives five minutes' notice first. During those minutes Vibe64 pauses the
+gives notice first, which names the restart's time. Until then Vibe64 pauses the
 work that must not be cut in half, tells every AI that is working, and after
 the restart picks up where it left off. On your own computer nothing gives
 such notice, so none of this appears.
@@ -57,7 +57,7 @@ the restart time, that everything stops then, not to start new subagents,
 tests, builds, installs or migrations, to let short commands finish and stop
 long ones at a safe point, and to write where it is and what's next before
 the minute before the restart. A chat with no running turn is left alone; a
-turn that starts during the five minutes gets the same note first. Short
+turn that starts before the restart gets the same note first. Short
 helper runs (prompt ideas, session names, Save subjects) are not told and are
 simply ended by the restart.
 
@@ -74,7 +74,7 @@ stopped ("Restarted at 07:40. This was stopped: your turn; the command
 `npm test`. Continue from your notes."). So does an AI that was told about the
 restart and ended its turn before it, as an AI does once it has written where
 it is: its chat goes on once, with the same note, as the person who sent the
-request. A turn you stopped yourself during the five minutes stays stopped;
+request. A turn you stopped yourself before the restart stays stopped;
 choose **Continue** or send a message when you want it to go on. Each chat is
 resumed once, never twice. Commands that were stopped are not rerun for you;
 the AI reruns what it needs. **Dismiss** hides the message.
@@ -98,5 +98,5 @@ happen; carry on."
 
 Colleague can explain the banner, what is paused and until when, and what was
 stopped and resumed afterwards. It cannot move, cancel or skip a planned
-restart, and it cannot run a paused operation during the five minutes: the
+restart, and it cannot run a paused operation before the restart: the
 same refusal applies to it.

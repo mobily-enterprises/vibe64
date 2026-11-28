@@ -1,8 +1,8 @@
 # Planned restarts
 
-A host that restarts the editor's machine for an update gives five minutes'
-notice through a file. The editor pauses the work a restart must not cut,
-tells every running AI turn, records what the restart stops, and afterwards
+A host that restarts the editor's machine for an update gives notice through a
+file, which names the restart's time. The editor pauses the work a restart must
+not cut, tells every running AI turn, records what the restart stops, and afterwards
 resumes the work and says what happened, so a planned restart costs nothing
 but the minutes it takes.
 
