@@ -123,20 +123,21 @@ function compositionsOf(connections) {
 /**
  * What Save would pin, given each copy's saved commit (`commits` by owner/name): the composition
  * connections (as owner/name), whether the lock would change, and each pin it would record that the
- * lock does not name yet (`pinsToRecord`, owner/name and commit).
+ * lock does not name yet (`pinsToRecord`: owner/name, the commit the lock pins now as `from`, "" when
+ * it pins none, and the copy's commit), each a change Save saves.
  * @param {{ sourceRoot: string, connections: Array<object>, commits: Record<string, string> }} input
  */
 async function planCompositionPins({ sourceRoot, connections, commits }) {
   const compositions = compositionsOf(connections);
   const previous = await readConnectionsLock(sourceRoot);
   const copies = Object.fromEntries(Object.entries(commits).map(([fullName, commit]) => [fullName, { commit }]));
+  const pinned = (repository) => previous.find(pin => pin.repository === repository)?.commit || "";
   return {
     compositions: compositions.map(composition => composition.fullName),
     changed: pinsDiffer(plannedPins({ compositions, previous, copies }), previous),
     pinsToRecord: compositions
-      .filter(({ fullName, repository }) => commits[fullName] &&
-        commits[fullName] !== previous.find(pin => pin.repository === repository)?.commit)
-      .map(({ fullName }) => ({ fullName, commit: commits[fullName] }))
+      .filter(({ fullName, repository }) => commits[fullName] && commits[fullName] !== pinned(repository))
+      .map(({ fullName, repository }) => ({ fullName, from: pinned(repository), commit: commits[fullName] }))
   };
 }
 

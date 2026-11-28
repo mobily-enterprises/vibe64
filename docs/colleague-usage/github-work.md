@@ -175,12 +175,18 @@ Screen readers hear the same reason and next step in the tab's name, and the
 **Save** is unavailable only when the session has nothing to save, and its
 hover text then says **No work to save**. Nothing to save means no changed file
 in the session or its connected copies, no commit a copy's main lacks, and no
-Composition pin behind its copy: after **Update** moves a connected copy to a
-newer commit that the project's main does not pin yet, **Save** stays available
-with no changed file, says `Save pins <repository> at <commit> in
-vibe64.connections.lock.json`, and records it (see [Save saves the copies
-first](connected-repositories.md#save-saves-the-copies-first)). The **Changes**
-page lists files only, and offers its **Save** on this same answer. A Save that
+Composition pin behind its copy. Moving such a pin is a change: after
+**Update** moves a connected copy to a newer commit that the project's main does
+not pin yet, or when a new session's copy is made at one, the session has
+**1 change** with no changed file, **Save** is red, and the tab's hover text,
+Save's review and the **Changes** page name it, `1 change: the pin of
+<repository> from <commit> to <commit> in vibe64.connections.lock.json`; Save
+records it (see [Save saves the copies
+first](connected-repositories.md#save-saves-the-copies-first)). Every count of
+the session's changes (the tab, Save's review, the **Changes** page, the archive
+warning, `vibe64-helper session status` and Colleague) includes such a pin and
+names it; none says "0 changes" while Save would move one. The **Changes** page
+lists the session's own files and offers its **Save** on this same answer. A Save that
 finds nothing left to save (another tab or the AI saved it first) shows
 **Nothing to save** as a note, never a failure.
 

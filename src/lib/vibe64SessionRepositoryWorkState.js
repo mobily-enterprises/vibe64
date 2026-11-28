@@ -1,4 +1,4 @@
-import { CONNECTIONS_LOCK_FILE } from "@local/vibe64-genesis/shared/connectedPackageTypes";
+import { sessionWorkChanges } from "@local/vibe64-terminals/shared/sessionWorkChanges";
 import { SESSION_WORK_PROBLEM_LABEL, sessionWorkProblem } from "@local/vibe64-terminals/shared/sessionWorkProblem";
 import { newerSavedText } from "@/lib/vibe64NewerSavedText.js";
 
@@ -17,16 +17,25 @@ const REPOSITORY_WORK_STATE_PRESENTATION = Object.freeze({
 });
 
 /**
- * What Save records that no changed file shows: each composition pin the project's connections lock is behind on,
- * as the server's answer for the session names it (`pinsToRecord`), such as a connected copy Update moved. "" when
- * there is none.
- * @param {{ pinsToRecord?: Array<{ fullName: string, commit: string }> } | null} workState
+ * What Save does to the connections lock, a change no changed file shows: each composition pin the lock is behind
+ * on, as the server's answer for the session names it (`pinsToRecord`), such as a connected copy Update moved, from
+ * which commit to which. "" when there is none.
+ * @param {{ pinsToRecord?: Array<{ fullName: string, from?: string, commit: string }> } | null} workState
  */
 function sessionPinsToRecordLabel(workState = null) {
+  const { pinMoves } = sessionWorkChanges(workState);
+  return pinMoves ? `Save moves ${pinMoves}` : "";
+}
+
+/**
+ * What the tab's projection of an unsaved session says beyond its count: its changed files and each pin Save would
+ * move, "" when there is no pin, since the count then says it all.
+ * @param {{ changedCount?: number, pinsToRecord?: Array<object> } | null} workState the projection
+ */
+function projectedChangesDetail(workState = null) {
   const pins = Array.isArray(workState?.pinsToRecord) ? workState.pinsToRecord : [];
-  if (!pins.length) return "";
-  const named = pins.map(pin => `${pin.fullName} at ${String(pin.commit || "").slice(0, 12)}`).join(", ");
-  return `Save pins ${named} in ${CONNECTIONS_LOCK_FILE}`;
+  const ownFileCount = Math.max(0, Number(workState?.changedCount || 0) - pins.length);
+  return sessionWorkChanges({ pinsToRecord: pins }, { ownFileCount }).detail;
 }
 
 /**
@@ -85,7 +94,8 @@ function sessionRepositoryWorkState(workState = null) {
       state: source.error ? "unavailable" : "checking"
     };
   }
-  const changedCount = Array.isArray(source.changedPaths) ? source.changedPaths.length : 0;
+  // The changes Save would save: the session's changed files, its connected copies' and each pin it would move.
+  const changedCount = sessionWorkChanges(source).count;
   // What main's newer saved versions are, for the tab to say when Update is available.
   const newer = source.updateAvailable === true && source.newerSaved ? { newerSaved: source.newerSaved } : {};
   if (source.unsaved === true) {
@@ -150,7 +160,7 @@ function repositoryWorkStateDescription(sessionItem = {}) {
   const newer = ["unsaved", "update_available"].includes(state)
     ? newerSavedText(workState?.newerSaved, { selfSessionId: sessionItem.sessionId, unsaved: state === "unsaved" }) : "";
   const reason = state === "fixing" ? workState?.repositoryAiTask?.message
-    : state === "unsaved" ? [sessionPinsToRecordLabel(workState), newer].filter(Boolean).join(" ") : newer;
+    : state === "unsaved" ? [projectedChangesDetail(workState), newer].filter(Boolean).join(". ") : newer;
   return reason ? `${label}: ${reason}` : label;
 }
 
@@ -167,10 +177,12 @@ function sessionArchiveWorkNotice(workState = null) {
   if (state === "unsaved") {
     const changedCount = Number(workState?.changedCount || 0);
     const changes = changedCount === 1 ? "1 unsaved change" : `${changedCount || "some"} unsaved changes`;
+    // A pin Save would move is named, since no file shows it.
+    const detail = projectedChangesDetail(workState);
     return {
       confirmLabel: "Archive without saving",
       kind: "unsaved",
-      message: `This session has ${changes} that the project does not have yet, such as an added starter. ${archiveOnly} To keep them, choose Cancel and use Save first.`
+      message: `This session has ${changes} that the project does not have yet${detail ? `: ${detail}.` : ", such as an added starter."} ${archiveOnly} To keep them, choose Cancel and use Save first.`
     };
   }
   return {
@@ -189,6 +201,5 @@ export {
   repositoryWorkStateProvisional,
   saveWorkReadyTitle,
   sessionArchiveWorkNotice,
-  sessionPinsToRecordLabel,
   sessionRepositoryWorkState
 };

@@ -137,15 +137,23 @@ commits again.
 
 When a Composition repository's main moved without this project pinning it (it
 was saved from another project or outside Vibe64), Update still brings the copy
-onto that main, and the session's source keeps the earlier pin. Until a Save
-records the new one, the project's main, and so Staging and Production, keep
-building the earlier commit. So the session then has work to save even with no
-changed file: its badge shows **Unsaved changes**, the badge's hover text and
-the **Save** button's say `Save pins example/library at 6e0b7a2c91d4 in
-vibe64.connections.lock.json`, and **Save** records it (step 3 below). The same
-holds when the project's main has no `vibe64.connections.lock.json` yet: Save
-stays available in each session with a Composition copy until one Save writes
-it.
+onto that main, and the session's source keeps the earlier pin. A new session's
+copy is made at that main too. Until a Save records the new commit, the
+project's main, and so Staging and Production, keep building the earlier one.
+So moving the pin is a change to save, even with no changed file: the session's
+badge counts it (**1 change**), its hover text names it, for example `1 change:
+the pin of example/library from 3f9c01d2a7b4 to 6e0b7a2c91d4 in
+vibe64.connections.lock.json`, **Save** is red, and Save's review, its hover
+text and the **Changes** page say the same; **Save** records it (step 3 below).
+With changed files too, the count takes both, for example `3 changes: 2 changed
+files and the pin of example/library from 3f9c01d2a7b4 to 6e0b7a2c91d4 in
+vibe64.connections.lock.json`. The same holds when the project's main has no
+`vibe64.connections.lock.json` yet (the pin then moves `from none`): Save stays
+available in each session with a Composition copy until one Save writes it.
+`vibe64-helper session status --json` lists each such pin under
+`repository.pinsToRecord` (`fullName`, `from`, `commit`) with a sentence in
+`repository.pinMoves`, since Git shows no file for it, and Colleague's work
+inspection counts it in `changeCount` and says it in `changes`.
 
 The session's regular check for newer saved work also watches each copy's main,
 so the session asks for an Update when any of them moves. The session's AI runs
@@ -156,11 +164,12 @@ code, and repairs a copy's conflict the same way, or leaves it and tells you; se
 ## Save saves the copies first
 
 **Save** covers the copies and the session's own repository together. The
-session badge shows **Unsaved changes** when any copy has work, or when
-`vibe64.connections.lock.json` is behind a Composition copy (see above), even
-when the session's own repository is clean. Save answers **Nothing to save**
-only when no repository has work and every pin names its copy's commit, before
-it pushes anything.
+session badge counts every change Save would save: the session's own changed
+files, each copy's, and each pin of `vibe64.connections.lock.json` behind a
+Composition copy (see above), even when the session's own repository is clean.
+Save's review says the same count. Save answers **Nothing to save** only when no
+repository has work and every pin names its copy's commit, before it pushes
+anything.
 
 1. Before pushing anything, Save checks every copy against its main, and the
    session's own repository too when it has work or this Save will pin a

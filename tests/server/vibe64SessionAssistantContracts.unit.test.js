@@ -21,7 +21,7 @@ const oversized = {
   renewal: { ...strings(["renewalId", "status"]), error: { code: long(5000), message: long(5000) } },
   versions: [{ ...strings(["commit", "author", "message"]), isMerge: false }],
   files: [{ path: long(5000), status: "M", added: 1, deleted: 2 }],
-  pinsToRecord: [strings(["fullName", "commit"])]
+  pinsToRecord: [strings(["fullName", "from", "commit"])]
 };
 oversized.sessions = [oversized];
 
@@ -51,11 +51,24 @@ test("projections copy only declared values of the declared type", () => {
   assert.equal(tools.sessionWork.transformResult({ ok: true, error: long(600) }).error.length, 512);
 });
 
-test("the work tool says which pins Save would record, as the session's answer names them", () => {
-  const pin = { fullName: "example/shop", commit: "b".repeat(40) };
-  // After Update moved a composition copy: work to save with no changed file, the pin is why.
-  assert.deepEqual(tools.sessionWork.transformResult({ ok: true, changedPaths: [], pinsToRecord: [pin], unsaved: true }).pinsToRecord, [pin]);
-  assert.equal(Object.hasOwn(tools.sessionWork.transformResult({ ok: true, pinsToRecord: [], unsaved: false }), "pinsToRecord"), false);
+test("the work tool counts a pin Save would move as a change and names it, from which commit to which", () => {
+  const pin = { fullName: "example/shop", from: "a".repeat(40), commit: "b".repeat(40) };
+  // After Update moved a composition copy: work to save with no changed file, the pin is why and is the change.
+  const pinOnly = tools.sessionWork.transformResult({ ok: true, changedPaths: [], connected: [{ name: "shop", changedPathCount: 0 }],
+    pinsToRecord: [pin], unsaved: true });
+  assert.deepEqual(pinOnly.pinsToRecord, [pin]);
+  assert.deepEqual([pinOnly.changedPathCount, pinOnly.changeCount, pinOnly.changes],
+    [0, 1, "1 change: the pin of example/shop from aaaaaaaaaaaa to bbbbbbbbbbbb in vibe64.connections.lock.json"]);
+  // The count takes every changed file Save commits, the connected copies' too.
+  const withFiles = tools.sessionWork.transformResult({ ok: true, changedPaths: ["a.js"], connected: [{ name: "shop", changedPathCount: 2 }],
+    pinsToRecord: [pin], unsaved: true });
+  assert.deepEqual([withFiles.changeCount, withFiles.changes], [4,
+    "4 changes: 3 changed files and the pin of example/shop from aaaaaaaaaaaa to bbbbbbbbbbbb in vibe64.connections.lock.json"]);
+  const saved = tools.sessionWork.transformResult({ ok: true, changedPaths: [], pinsToRecord: [], unsaved: false });
+  assert.equal(Object.hasOwn(saved, "pinsToRecord"), false);
+  assert.deepEqual([saved.changeCount, saved.changes], [0, "0 changed files"]);
+  // A result that is no work answer (a Save, an update check) says no count.
+  assert.equal(Object.hasOwn(tools.sessionWork.transformResult({ ok: true, saveCommit: "c".repeat(40) }), "changeCount"), false);
 });
 
 test("the work tools give Colleague the plain message for a session behind main, from its work or Save's refusal, and name Update, never a merge", () => {

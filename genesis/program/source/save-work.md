@@ -1,10 +1,22 @@
 # Review and publish session work
 
 The existing session repository-state projection reads the session's work
-inspection, whose `unsaved` and `updateAvailable` include its connected copies,
-so a session whose only work is in a copy shows unsaved work without inventing a
-changed-file count for its own repository. Running operations and failed/unknown
-inspections keep their existing precedence. The temporary action terminal
+inspection, whose `unsaved` and `updateAvailable` include its connected copies
+and the pins Save would move in the connections lock, so a session whose only
+work is in a copy, or is a pin, shows unsaved work. A pin move is a change:
+`sessionWorkChanges` (`@local/vibe64-terminals/shared/sessionWorkChanges`) is
+the one count of a session's changes, the session's own changed files, each
+copy's (`changedPathCount`) and each pin in `pinsToRecord`, and the one way to
+say them (`1 change: the pin of <repository> from <commit> to <commit> in
+vibe64.connections.lock.json`, `from none` before a first pin). The session
+tab's label and hover text, the archive warning, Save's title and review, the
+Changes page (`vibe64RepositoryStatusText.js`: its title, detail, empty state and
+Review changes colour), Colleague's work tool (`changeCount`, `changes`) and
+`vibe64-helper session status` (`repository.pinsToRecord` and `pinMoves`, from
+the same `planCopyPins` plan Save uses) all read it, so none says "0 changes"
+while Save would move a pin (`tests/server/sessionWorkChanges.unit.test.js`,
+`tests/client/vibe64SessionWorkChanges.vitest.js`). Running operations and
+failed/unknown inspections keep their existing precedence. The temporary action terminal
 retains viewed completed details only when status, stage or output remains.
 
 A session tab shows the projection's **All work is saved** tick in the success
@@ -106,6 +118,7 @@ Git commands.
 - `packages/vibe64-terminals/src/server/sessionWorkUpdate.js`
 - `packages/vibe64-terminals/src/server/sessionWorkUpdateRecovery.js`
 - `packages/vibe64-terminals/src/shared/sessionWorkProblem.js`
+- `packages/vibe64-terminals/src/shared/sessionWorkChanges.js`
 - `packages/vibe64-terminals/src/server/agentSessionCommand.js`
 - `packages/vibe64-terminals/src/server/agentSessionStatus.js`
 - `packages/vibe64-terminals/src/server/agentSessionCommandRun.js`
@@ -287,7 +300,9 @@ repository and branch, and rechecks a session when any of them moved; the check
 records each copy's observed main. Work inspection includes every copy
 (`inspectConnectedCopies`), and `vibe64-helper session status --json`
 (`readAgentSessionStatus`) lists them
-under `repository.connected` with `name`, `path`, `behind` and `unsaved`. Each
+under `repository.connected` with `name`, `path`, `behind` and `unsaved`, and
+each pin Save would move under `repository.pinsToRecord` (`fullName`, `from`,
+`commit`) with `repository.pinMoves`, the sentence naming them. Each
 outer assistant turn's checkpoint is also taken in every copy. The AI's managed
 `git` decides by the repository a command acts on, not its working directory
 alone (`placeGitCommand` in `codexGitCommandPlaces.js`): its working directory

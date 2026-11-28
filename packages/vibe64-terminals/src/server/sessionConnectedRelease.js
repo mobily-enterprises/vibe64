@@ -29,7 +29,7 @@ function sessionHasWorkToSave({ ownUnsaved, copiesUnsaved, pins }) {
 /**
  * What Save would pin from these copies' recorded commits: Project's plan of the connections lock.
  * @param {{ copies: object[], project: ProjectService, session: object }} input
- * @returns {Promise<{ changed: boolean, compositions: string[], pinsToRecord: Array<{ fullName: string, commit: string }> }>}
+ * @returns {Promise<{ changed: boolean, compositions: string[], pinsToRecord: Array<{ fullName: string, from: string, commit: string }> }>}
  */
 async function planCopyPins({ copies, project, session }) {
   if (!copies.length) return { changed: false, compositions: [], pinsToRecord: [] };
@@ -41,8 +41,8 @@ async function planCopyPins({ copies, project, session }) {
 
 /**
  * The session's work to save, read without changing anything: its own repository's (`own`), each
- * connected copy's (`connected`), the pins Save would record (`pinsToRecord`) and the answer
- * (`unsaved`).
+ * connected copy's (`connected`), the pins Save would record (`pinsToRecord`, each a change, which
+ * sessionWorkChanges counts and names with the files) and the answer (`unsaved`).
  * @param {{ project: ProjectService, projectRecord: object, session: object }} input
  */
 async function inspectSessionWorkToSave({ project, projectRecord, session }) {
@@ -225,4 +225,4 @@ function createSessionConnectedRelease({ project, workspaceSetup }) {
   });
 }
 
-export { createSessionConnectedRelease, inspectSessionWorkToSave };
+export { createSessionConnectedRelease, inspectSessionWorkToSave, planCopyPins };

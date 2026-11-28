@@ -11,7 +11,8 @@ Archiving does not Save, and it empties the session's
 [temporary folder](sessions.md#the-sessions-temporary-folder). Work the project does not have yet, such as an added
 starter, stays only in the session archive, and archived sessions cannot restore
 source to the project. When the session has unsaved changes, the dialog says how
-many and its button reads **Archive without saving**; choose **Cancel**, then
+many (a pin Save would move in `vibe64.connections.lock.json` counts, and is
+named) and its button reads **Archive without saving**; choose **Cancel**, then
 **Save**, to keep them. When Vibe64 has not yet confirmed whether the work is
 saved, the dialog says so. A new session starts from the project's saved source,
 so it does not contain an archived session's unsaved work.
