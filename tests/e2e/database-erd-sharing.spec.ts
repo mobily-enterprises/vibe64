@@ -1164,8 +1164,8 @@ test("@erd-dense routing worker errors leave an actionable retry and recover", a
 
 // Layout checks only, so the page opens once on a narrow screen (390px) and once on a wide one (1500px, the chat
 // beside the project as a wide screen opens) and moves in place to the other widths of each kind (820px; 1250px and
-// 1000px), where it checks everything the width's own test checked. Each width starts with the copilot closed, as it
-// opens there.
+// 1000px), where it checks everything the width's own test checked, the Overview and Fit controls its opening used
+// among them. Each width starts with the copilot closed, as it opens there.
 test("@data-overview uses the whole project pane across sidebar breakpoints", async ({ browser, baseURL }) => {
   const server = await sharedDiagramServer(baseURL!, { schemaOverride: dataOverviewSchema(), overviewDefinition: bookingOverview() });
   const context = await browser.newContext({ viewport: { width: 390, height: 1000 } });
@@ -1178,6 +1178,9 @@ test("@data-overview uses the whole project pane across sidebar breakpoints", as
     });
     const checkWidth = async () => {
       const width = `${page.viewportSize()!.width}px`;
+      // Opening the overview at this width chose its view and fitted it: both controls take a click here.
+      await page.getByRole("button", { name: "Overview", exact: true }).click({ trial: true });
+      await page.getByRole("button", { name: "Fit", exact: true }).click({ trial: true });
       const fillsPane = (state: string) => expect.poll(async () => { const size = await widths(); return size.overview / size.body; },
         { message: `the overview's share of the project pane at ${width}, ${state}` }).toBeGreaterThan(0.98);
       await fillsPane("as opened");
