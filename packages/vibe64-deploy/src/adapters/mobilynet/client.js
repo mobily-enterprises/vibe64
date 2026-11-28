@@ -417,6 +417,12 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
 
   return Object.freeze({
     project,
+    /**
+     * The calling key as mobilynet names it (any key; mobilynet's whoami): `{ key: { id, name, scopes, expiresAt,
+     * provider }, project: { id, name, sandbox } | null, organisation: { id, name } }`, `project` null for an
+     * organisation's key. Never names the key's secret.
+     */
+    whoami: () => call("GET", "/v1/whoami"),
     /** mobilynet's price table in force and those scheduled, and every offered size with its price (any key). */
     readPrices: () => call("GET", "/v1/prices"),
     /**

@@ -841,6 +841,14 @@ test("keys: a project's key reaches its project alone, a revoked or expired key 
   const hosted = await refused(deployOnly.project(projectId).createHostedService({ app: "valkey-9" }, { idempotencyKey: "hosted" }));
   assert.deepEqual(hosted.details, { scope: "hosted:manage" });
   assert.equal((await deployOnly.readHostedCatalogue()).items.length, 4, "any key reads the catalogue");
+
+  // whoami names any key, as mobilynet does: its id, name and scopes, its project (null for the organisation's), never its secret.
+  const named = await deployOnly.whoami();
+  assert.deepEqual([named.key.scopes, named.project, named.organisation.id], [["services:deploy", "services:read"], { id: projectId, name: "Production", sandbox: false }, "org_standin"]);
+  assert.match(named.key.id, /^key_/u);
+  assert.equal(JSON.stringify(named).includes("mnk_"), false, "whoami never answers the key itself");
+  assert.equal((await organisation.whoami()).project, null);
+  assert.equal((await refused(refreshing.whoami())).code, "key_revoked", "a revoked key is refused there too");
 });
 
 test("leases: a second take is refused naming the holder, a renewal extends it, its expiry frees it, and another project's lease is its own", async () => {

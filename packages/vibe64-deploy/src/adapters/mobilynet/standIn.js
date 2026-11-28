@@ -24,10 +24,10 @@ import { createStandInServices } from "./standIn/services.js";
 //
 // Keys: the stand-in starts with one mobilynet project (`projectId`) and one key of it (`key`) holding the scopes the
 // engine's key holds (ENGINE_SCOPES) unless made with `scopes`; `addKey` makes others, of a project or of the
-// organisation (`projectId: null`, which reaches every project). A request without a known key answers `401
-// unauthenticated` (but `GET /v1/prices`, which needs none), a revoked one `401 key_revoked`, an expired one `401
-// key_expired`; a route needing a scope the key lacks `403 scope_missing`; another project's things `404`, as if
-// there were none.
+// organisation (`projectId: null`, which reaches every project), and `GET /v1/whoami` names any of them as mobilynet
+// does. A request without a known key answers `401 unauthenticated` (but `GET /v1/prices`, which needs none), a revoked
+// one `401 key_revoked`, an expired one `401 key_expired`; a route needing a scope the key lacks `403 scope_missing`;
+// another project's things `404`, as if there were none.
 //
 // Everything moves on only when `advance()` runs (tests call it; `autoAdvance` runs it before every request): releases
 // build, refreshes take a step, hosted services boot, links turn active. Faults, each a switch on `faults`:
@@ -156,7 +156,7 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
   const at = () => now().toISOString();
   /** @type {Map<string, any>} each mobilynet project of the organisation */
   const projects = new Map();
-  /** @type {Map<string, { token: string, projectId: string | null, scopes: Set<string>, state: string }>} each key, by its token */
+  /** @type {Map<string, { id: string, token: string, name: string, projectId: string | null, scopes: Set<string>, state: string }>} each key, by its token */
   const keys = new Map();
   /** @type {Map<string, any>} each lease, by id */
   const leases = new Map();
@@ -268,8 +268,9 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
    * @param {{ projectId?: string | null, scopes?: ReadonlyArray<string> }} [key]
    */
   function addKey({ projectId = null, scopes: held = ENGINE_SCOPES } = {}) {
-    const token = `mnk_standin_${nextId("key").slice(4)}`;
-    keys.set(token, { token, projectId, scopes: new Set(held), state: "active" });
+    const id = nextId("key");
+    const token = `mnk_standin_${id.slice(4)}`;
+    keys.set(token, { id, token, name: `Stand-in key ${id.slice(5)}`, projectId, scopes: new Set(held), state: "active" });
     return token;
   }
 
@@ -342,11 +343,22 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
     return { caller: found };
   }
 
+  /** The calling key as mobilynet's whoami names it (any key): its id, name and scopes, its project and organisation. */
+  function whoamiOf(caller) {
+    const project = caller.projectId ? projects.get(caller.projectId) : null;
+    return {
+      key: { id: caller.id, name: caller.name, scopes: [...caller.scopes].sort(), expiresAt: null, provider: null },
+      project: project ? { id: project.id, name: project.name, sandbox: false } : null,
+      organisation: { id: "org_standin", name: "Stand-in organisation" }
+    };
+  }
+
   /** One request, answered `{ status, body }`. */
   function answerOf({ method, path, params, body, idempotencyKey, contentSha256, release, authorization }) {
     if (method === "GET" && path === "/v1/prices") return answer(200, prices.answer());
     const { caller, refusal } = callerOf(authorization);
     if (refusal) return refusal;
+    if (method === "GET" && path === "/v1/whoami") return answer(200, whoamiOf(caller));
     const lacking = missingScope(method, path, body, caller.scopes);
     if (lacking) return world.scopeRefusal(caller, lacking);
     const previous = previousTagNames(body, params);
