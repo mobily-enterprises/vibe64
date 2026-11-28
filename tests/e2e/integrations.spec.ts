@@ -10,7 +10,7 @@ import { mockIntegrationShellReads } from "./support/integration-shell-mocks";
 import { DASHBOARD_PATH, directChatSessionId, viewports } from "./support/base-shell-data";
 import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
 import { INTEGRATIONS_AFTER_CALENDAR_FLOW, INTEGRATIONS_AFTER_TOKEN_FLOW } from "./support/integration-calendar-flow";
-import { expectUsable, expectUsableAtOtherWidths, viewportsNamed } from "./support/other-widths";
+import { atOtherWidths, expectUsable, expectUsableAtOtherWidths, viewportsNamed } from "./support/other-widths";
 
 // On a compact screen the Dashboard's sections are a "Dashboard section" select.
 async function openCompactDashboardSection(page: Page, name: string) {
@@ -984,6 +984,10 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         await panel.getByRole("button", { name: "Save configuration" }).click();
         await expect(panel.getByRole("textbox", { name: "Display name", exact: true })).toHaveValue("Unsaved form draft");
         expect(JSON.parse(await readFile(filePath, "utf8")).integrations["google-calendar"].displayName).toBe("CLI update");
+        // The notice is outside the panel, so the panel's sweeps do not reach it: its Dismiss is tried at each other width.
+        if (otherWidths.length > 0) {
+          await atOtherWidths(page, otherWidths, () => page.getByRole("button", { name: "Dismiss", exact: true }).click({ trial: true }));
+        }
         await page.getByRole("button", { name: "Dismiss", exact: true }).click();
         await panel.getByRole("button", { name: "Discard", exact: true }).click();
         await checkOtherWidths();
@@ -2056,8 +2060,14 @@ for (const { viewport, providerBatch, otherWidths = [] } of [
         expect((await read()).integrations.ai.settings.model).toBe("opencode/mimo-v2.5-free");
         await panel.getByRole("button", { name: "Set up AI", exact: true }).click();
         await expect(panel.getByRole("link", { name: "Open Env", exact: true })).toBeVisible();
-        expect(await model.locator("xpath=ancestor::*[contains(@class,'v-field')][1]").evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(48);
+        const modelFieldHeight = () => model.locator("xpath=ancestor::*[contains(@class,'v-field')][1]").evaluate((element) => element.getBoundingClientRect().height);
+        expect(await modelFieldHeight()).toBeGreaterThanOrEqual(48);
         await page.screenshot({ path: `/tmp/vibe64-integrations-dev/ai-${viewport.name}.png`, fullPage: true });
+        // The model field's height is the width's own layout: measured at each other width too.
+        await atOtherWidths(page, otherWidths, async (width) => {
+          expect(await modelFieldHeight(), `the model field at ${width.name}`).toBeGreaterThanOrEqual(48);
+          await page.screenshot({ path: `/tmp/vibe64-integrations-dev/ai-${width.name}.png`, fullPage: true });
+        });
       }
       if (providerBatch === "wiz") {
         await addIntegration(panel, "Wiz");
