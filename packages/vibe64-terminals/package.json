@@ -28,6 +28,7 @@
     "./shared/launchPreviewProtocol": "./src/shared/launchPreviewProtocol.js",
     "./shared/assistantWorkPlan": "./src/shared/assistantWorkPlan.js",
     "./shared/sessionWorkProblem": "./src/shared/sessionWorkProblem.js",
+    "./shared/sessionWorkChanges": "./src/shared/sessionWorkChanges.js",
     "./shared/turnInterruptionText": "./src/shared/turnInterruptionText.js",
     "./server/turnInterruptions": "./src/server/turnInterruptions.js",
     "./server/retainedConversationHelper": "./src/server/retainedConversationHelper.js",

@@ -11,8 +11,10 @@ import {
 } from "@local/vibe64-runtime/server/workspaceSetupState";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { runVibe64Command } from "@local/vibe64-execution/server";
+import { sessionWorkChanges } from "../shared/sessionWorkChanges.js";
 import { sessionWorkProblem } from "../shared/sessionWorkProblem.js";
 import { inspectConnectedCopies } from "./sessionConnectedCopies.js";
+import { planCopyPins } from "./sessionConnectedRelease.js";
 import { SESSION_SAVE_TASK_ID, SESSION_UPDATE_TASK_ID } from "./sessionWorkTasks.js";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -94,6 +96,13 @@ async function readAgentSessionStatus({ descriptor, project, projectRecord, sess
       ...(!Array.isArray(proofs) ? { inEffect: false, reason: proofs.error || "Vibe64 could not check it." } : {})
     };
   });
+  // Each pin Save would move in the connections lock, Save's own plan from the copies' commits: a change to save that
+  // Git shows in no file, named from which commit to which as the session's tab names it.
+  const planned = await planCopyPins({ copies, project, session }).catch((error) => ({ error: toText(error?.message) }));
+  const { pinMoves, pins } = sessionWorkChanges(planned);
+  const pinsToSave = planned.error
+    ? { pinMoves: `Vibe64 could not read which pins Save would move: ${planned.error}` }
+    : pins.length ? { pinsToRecord: pins, pinMoves: `Save moves ${pinMoves}: a change to save, though no file shows it.` } : {};
   return {
     ok: true,
     sessionId,
@@ -102,7 +111,8 @@ async function readAgentSessionStatus({ descriptor, project, projectRecord, sess
     repository: {
       ...(repositoryProblem ? { needsHelp: true, ...repositoryProblem } : { needsHelp: false }),
       ...(updateFirst ? { updateFirst } : {}),
-      ...(connected.length ? { connected } : {})
+      ...(connected.length ? { connected } : {}),
+      ...pinsToSave
     },
     workspaceSetup: {
       status: state.status,

@@ -108,7 +108,7 @@
             {{ updates.payload?.historyReview ? "Review and reconcile session" : sessionUpdateLabel }}
           </v-btn>
           <v-btn
-            :color="changes.payload?.unsaved === true ? 'error' : undefined"
+            :color="repositoryUnsaved ? 'error' : undefined"
             :disabled="saveWorkBlocked"
             :loading="saving"
             prepend-icon="$commit"
@@ -172,9 +172,8 @@
             @select="selectCurrentFile"
           />
           <div v-else class="vibe64-repository-workspace__empty">
-            <strong>No unsaved file changes</strong>
-            <span>This session has no file changes waiting to be saved.</span>
-            <span v-if="pinsToRecord">{{ pinsToRecord }}.</span>
+            <strong>{{ changesEmpty.title }}</strong>
+            <span>{{ changesEmpty.detail }}</span>
           </div>
         </section>
 
@@ -243,8 +242,10 @@ import Vibe64RepositoryFileBrowser from "@/components/studio/repository/Vibe64Re
 import Vibe64RepositoryHistoryList from "@/components/studio/repository/Vibe64RepositoryHistoryList.vue";
 import Vibe64RepositoryVersionDialog from "@/components/studio/repository/Vibe64RepositoryVersionDialog.vue";
 import { useVibe64RepositoryWorkspace } from "@/composables/useVibe64RepositoryWorkspace.js";
-import { saveWorkReadyTitle, sessionPinsToRecordLabel } from "@/lib/vibe64SessionRepositoryWorkState.js";
+import { saveWorkReadyTitle } from "@/lib/vibe64SessionRepositoryWorkState.js";
 import {
+  changesEmptyState,
+  changesUnsaved,
   incomingVersions,
   summaryDetail,
   summaryTitle,
@@ -320,7 +321,8 @@ const repositoryOperationBusy = computed(() => Boolean(
   saving.value
 ));
 const saveWorkTitle = computed(() => saveWorkBlockedReason.value || saveWorkReadyTitle(dashboard.value.workState));
-const pinsToRecord = computed(() => sessionPinsToRecordLabel(dashboard.value.workState));
+// With no file of its own to list, what the session still has to save: a pin Save would move is a change.
+const changesEmpty = computed(() => changesEmptyState(dashboard.value.workState));
 
 // What the status texts read.
 function statusState() {
@@ -330,9 +332,11 @@ function statusState() {
     repositoryStatus: repositoryStatus.value,
     sessionId: sessionId.value,
     sessionUpdateLabel: sessionUpdateLabel.value,
-    updates
+    updates,
+    workState: dashboard.value.workState || null
   };
 }
+const repositoryUnsaved = computed(() => changesUnsaved(statusState()));
 const repositorySummaryTitle = computed(() => summaryTitle(statusState()));
 const repositorySummaryDetail = computed(() => summaryDetail(statusState()));
 const repositoryUpdateTitle = computed(() => updateTitle(statusState()));

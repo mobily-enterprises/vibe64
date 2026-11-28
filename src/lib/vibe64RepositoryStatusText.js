@@ -1,10 +1,12 @@
 import { repositoryUpdateRelationship } from "@local/vibe64-core/shared";
+import { sessionWorkChanges } from "@local/vibe64-terminals/shared/sessionWorkChanges";
 import { formatVersionDate } from "@/lib/vibe64RepositoryVersionLabels.js";
 import { newerSavedText } from "@/lib/vibe64NewerSavedText.js";
 
 // What the repository workspace says about a session's saved work and its updates, read from the workspace's state:
 // the session, its current changes, its update check and the project history, the newest repository status either
-// reported, and the label of the session's Update action.
+// reported, the label of the session's Update action and the session's work answer, whose pins Save would move are
+// changes no listed file shows.
 
 /**
  * @typedef {object} RepositoryStatusState
@@ -14,10 +16,35 @@ import { newerSavedText } from "@/lib/vibe64NewerSavedText.js";
  * @property {{ loading: boolean, payload: object | null }} history
  * @property {object | null} repositoryStatus
  * @property {string} sessionUpdateLabel
+ * @property {object | null} [workState] the session's work answer (changed files, connected copies, pins to record)
  */
 
+/**
+ * Whether the session has work to save: a changed file of its own, or a pin Save would move.
+ * @param {RepositoryStatusState} state
+ */
+function changesUnsaved({ changes, workState }) {
+  return changes.payload?.unsaved === true || sessionWorkChanges(workState).pins.length > 0;
+}
+
+/**
+ * The Changes page with no file of the session's own to list: nothing to save, or the changes Save would still save,
+ * each pin named from which commit to which.
+ * @param {object | null} workState the session's work answer
+ */
+function changesEmptyState(workState) {
+  const changes = sessionWorkChanges(workState, { ownFileCount: 0 });
+  if (!changes.pins.length) {
+    return { title: "No unsaved file changes", detail: "This session has no file changes waiting to be saved." };
+  }
+  return {
+    title: `${changes.label} to save`,
+    detail: changes.fileCount ? `${changes.text}.` : `No file changed: Save moves ${changes.pinMoves}.`
+  };
+}
+
 /** @param {RepositoryStatusState} state */
-function summaryTitle({ sessionId, changes, updates }) {
+function summaryTitle({ sessionId, changes, updates, workState }) {
   if (!sessionId) {
     return "Project versions";
   }
@@ -33,11 +60,11 @@ function summaryTitle({ sessionId, changes, updates }) {
   if (changes.error || !changes.payload) {
     return "Save status unavailable";
   }
-  return changes.payload?.unsaved ? "This session has unsaved work" : "This session is saved";
+  return changesUnsaved({ changes, workState }) ? "This session has unsaved work" : "This session is saved";
 }
 
 /** @param {RepositoryStatusState} state */
-function summaryDetail({ sessionId, changes, updates, repositoryStatus }) {
+function summaryDetail({ sessionId, changes, updates, repositoryStatus, workState }) {
   if (!sessionId) {
     return "Select a session to see its work. Saved project history remains available.";
   }
@@ -55,8 +82,11 @@ function summaryDetail({ sessionId, changes, updates, repositoryStatus }) {
   }
   const count = Number(changes.payload?.totalCount || 0);
   // How many newer saved versions main has, when, from whom and how many files, then Update and Save.
-  const newer = newerSavedText(repositoryStatus, { selfSessionId: sessionId, unsaved: changes.payload?.unsaved === true });
+  const newer = newerSavedText(repositoryStatus, { selfSessionId: sessionId, unsaved: changesUnsaved({ changes, workState }) });
   if (newer) return newer;
+  // A pin Save would move is a change: counted with the files and named.
+  const work = sessionWorkChanges(workState, { ownFileCount: count });
+  if (work.pins.length) return `${work.text}.`;
   if (count > 0) {
     return `${count} ${count === 1 ? "file differs" : "files differ"} from the project’s saved version.`;
   }
@@ -153,6 +183,8 @@ function updateDetail({ sessionId, changes, updates, history, repositoryStatus }
 }
 
 export {
+  changesEmptyState,
+  changesUnsaved,
   incomingVersions,
   summaryDetail,
   summaryTitle,
