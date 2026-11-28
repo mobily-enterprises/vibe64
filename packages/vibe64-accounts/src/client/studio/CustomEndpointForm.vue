@@ -51,20 +51,20 @@ function submit() {
   <v-form :disabled="disabled || busy" class="custom-endpoint" @submit.prevent="submit">
     <v-text-field
       v-model="baseUrl" label="Base URL" :placeholder="address.example" :hint="address.hint" persistent-hint
-      variant="outlined" autocomplete="off" spellcheck="false" class="mb-3"
+      variant="outlined" autocomplete="off" name="endpoint-base-url" spellcheck="false" class="mb-3"
     />
     <v-text-field
-      v-model="model" label="Model name" placeholder="qwen3.5:4b" variant="outlined" autocomplete="off" spellcheck="false"
+      v-model="model" label="Model name" placeholder="qwen3.5:4b" variant="outlined" autocomplete="off" name="endpoint-model" spellcheck="false"
       hint="Exactly as your server names it. The model must support tool calling." persistent-hint class="mb-3"
     />
     <v-text-field
       v-model.number="contextWindow" label="Context length (tokens)" type="number" :min="MINIMUM_CONTEXT" step="1024"
-      variant="outlined" :error-messages="contextValid ? [] : [`At least ${MINIMUM_CONTEXT.toLocaleString('en-US')} tokens.`]"
+      autocomplete="off" name="endpoint-context-length" variant="outlined" :error-messages="contextValid ? [] : [`At least ${MINIMUM_CONTEXT.toLocaleString('en-US')} tokens.`]"
       hint="The engine compacts the conversation before it reaches this length." persistent-hint class="mb-3"
     />
     <v-text-field
       v-model="apiKey" :label="endpoint?.keySaved ? 'Replace key (optional)' : 'Key (optional)'" :type="visible ? 'text' : 'password'"
-      :append-inner-icon="visible ? '$visibilityOff' : '$visibility'" autocomplete="off" spellcheck="false" variant="outlined"
+      :append-inner-icon="visible ? '$visibilityOff' : '$visibility'" autocomplete="new-password" spellcheck="false" variant="outlined"
       :hint="endpoint?.keySaved ? 'Leave empty to keep the saved key. Keys are never shown again.'
         : 'Only if your server asks for one. Stored privately outside your projects.'"
       persistent-hint @click:append-inner="visible = !visible"

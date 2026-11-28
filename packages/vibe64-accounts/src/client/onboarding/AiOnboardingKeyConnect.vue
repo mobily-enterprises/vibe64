@@ -56,7 +56,7 @@ async function save() {
 <template>
   <form class="aio-key" @submit.prevent="save">
     <v-text-field
-      v-model="apiKey" label="API key" type="password" autocomplete="off" variant="outlined"
+      v-model="apiKey" label="API key" type="password" autocomplete="new-password" variant="outlined"
       :error-messages="error" :disabled="saving"
     />
     <v-btn type="submit" color="primary" variant="flat" size="large" :loading="saving">Connect</v-btn>

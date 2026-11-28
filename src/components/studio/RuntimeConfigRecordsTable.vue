@@ -77,6 +77,7 @@
             <v-text-field
               :error-messages="rowError(record)"
               :hide-details="!rowError(record)"
+              :autocomplete="record.secret ? 'new-password' : 'off'"
               :model-value="draftValue(record)"
               :type="record.secret ? 'password' : 'text'"
               density="compact"

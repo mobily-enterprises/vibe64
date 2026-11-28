@@ -209,7 +209,7 @@
             >
               <v-text-field
                 v-model="apiKeyInput(account).value"
-                autocomplete="off"
+                autocomplete="new-password"
                 density="compact"
                 hide-details="auto"
                 label="OpenAI API key"

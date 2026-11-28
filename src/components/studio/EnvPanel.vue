@@ -127,14 +127,17 @@
       <section class="env-panel__add">
         <v-text-field
           v-model="newValue.key"
+          autocomplete="off"
           density="compact"
           hide-details
           label="Key"
+          name="env-key"
           spellcheck="false"
           variant="outlined"
         />
         <v-text-field
           v-model="newValue.value"
+          :autocomplete="newValue.secret ? 'new-password' : 'off'"
           :type="newValue.secret ? 'password' : 'text'"
           density="compact"
           hide-details

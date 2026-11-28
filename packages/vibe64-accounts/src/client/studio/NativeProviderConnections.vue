@@ -149,7 +149,7 @@ async function save({ remove = false, useSavedKey = false, endpoint = null, key 
           <v-text-field
             v-if="!useExistingKey"
             v-model="apiKey" :label="connectionStatus === 'connected' ? 'Replace API key' : 'API key'" :type="visible ? 'text' : 'password'"
-            :append-inner-icon="visible ? '$visibilityOff' : '$visibility'" autocomplete="off" spellcheck="false"
+            :append-inner-icon="visible ? '$visibilityOff' : '$visibility'" autocomplete="new-password" spellcheck="false"
             variant="outlined" hint="Stored privately outside your projects. Existing keys are never shown." persistent-hint
             @click:append-inner="visible = !visible"
           />

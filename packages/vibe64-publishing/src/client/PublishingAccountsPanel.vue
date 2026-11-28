@@ -142,13 +142,13 @@ const removeAccount = (id) => run(`remove:${id}`, () => props.call(`/accounts/${
             <v-btn-toggle v-if="!replacing" v-model="form.kind" class="mb-3" color="primary" density="comfortable" divided mandatory rounded="pill" variant="outlined">
               <v-btn v-for="entry in kinds" :key="entry.id" :prepend-icon="KIND_ICONS[entry.id]" :value="entry.id">{{ entry.label }}</v-btn>
             </v-btn-toggle>
-            <v-text-field v-if="!replacing" v-model="form.label" :placeholder="kind?.label" label="Name" variant="outlined" />
-            <v-text-field v-if="kind?.addressLabel && !replacing" v-model="form.address" :label="kind.addressLabel" variant="outlined" />
+            <v-text-field v-if="!replacing" v-model="form.label" autocomplete="off" :placeholder="kind?.label" label="Name" name="publishing-account-name" variant="outlined" />
+            <v-text-field v-if="kind?.addressLabel && !replacing" v-model="form.address" autocomplete="off" :label="kind.addressLabel" name="publishing-account-address" variant="outlined" />
             <v-radio-group v-if="form.kind === 'github'" v-model="form.source" density="compact" hide-details inline>
               <v-radio label="Use my GitHub CLI sign-in" value="github-cli" />
               <v-radio label="Paste a token" value="token" />
             </v-radio-group>
-            <v-text-field v-if="form.source === 'token'" v-model="form.token" autocomplete="off" :label="kind?.tokenLabel || 'Token'" type="password" variant="outlined" />
+            <v-text-field v-if="form.source === 'token'" v-model="form.token" autocomplete="new-password" :label="kind?.tokenLabel || 'Token'" type="password" variant="outlined" />
             <div class="publish-keys__add-actions">
               <v-btn rounded="pill" variant="text" @click="adding = false; replacing = ''">Cancel</v-btn>
               <v-btn :disabled="form.source === 'token' && form.token.length < 8" :loading="busy === 'add'" color="primary" rounded="pill" variant="flat" @click="addAccount">{{ replacing ? "Replace token" : "Add" }}</v-btn>
