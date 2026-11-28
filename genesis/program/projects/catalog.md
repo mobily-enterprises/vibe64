@@ -77,7 +77,9 @@ workspace.
 
 Official JSKIT starter choices are Basic app, App with no users, but a database and
 App with users.
-They include server/client/browser tests and a declared browser-tests target;
+They include server/client/browser tests and a declared `test-app` target that
+serves the production build (`jskit browser-test-server`), one app server per
+Playwright worker;
 Database adds MySQL migrations without login, while Accounts adds authentication
 and account-persistence tests. Import and Workspace setup remain separate.
 The task guide is `docs/colleague-usage/starter-apps.md`.

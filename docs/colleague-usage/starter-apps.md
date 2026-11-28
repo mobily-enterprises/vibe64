@@ -34,9 +34,11 @@ archiving the session first leaves it out.
 The coding agent can then follow the first feature request using the existing
 test commands documented in the starter's `docs/colleague-usage/testing.md`.
 
-Each starter declares **Browser test app**. Ask the coding agent to run
-`vibe64-helper playwright --target browser-tests test`; the two database starters
-select an exact browser-test database separate from the normal and integration
+Each JSKIT starter declares **Test Preview**, a test target that serves the
+app's production build, never a development server. Ask the coding agent to run
+`vibe64-helper playwright --target test-app test`: Vibe64 starts one app server
+per Playwright worker, and in the starters with a database each one gets its own
+copy of an exact browser-test database, separate from the normal and integration
 databases. The amber **Test Preview** bar identifies test configuration. Vibe64
 restores the previous target after managed tests and shows a red notice if that
 recovery fails. Basic has no database to isolate. Starters pin Playwright 1.61.1;
