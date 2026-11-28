@@ -170,7 +170,8 @@ test("after Update moves a composition copy, a session with no other work has th
   const work = await service.inspection.inspectSessionWork(SESSION_ID);
 
   assert.equal(work.unsaved, true, "the lock behind the copy is work to save, so Save is available");
-  assert.deepEqual(work.pinsToRecord, [{ fullName: "example/library", commit: newer }]);
+  // The pin moves from the commit the lock pins now to the copy's.
+  assert.deepEqual(work.pinsToRecord, [{ fullName: "example/library", from: library.base, commit: newer }]);
 
   const saved = await save();
 
@@ -277,13 +278,17 @@ test("the connections lock keeps a composition this session has no copy of, goes
     changed: false,
     pinsToRecord: []
   });
-  // A copy at a commit its pin does not name is a pin to record.
+  // A copy at a commit its pin does not name is a pin to record, from the commit the lock pins now.
   const moved = "d".repeat(40);
   assert.deepEqual(await planCompositionPins({ sourceRoot: root, connections, commits: { "example/library": moved, "example/other": otherPin.commit } }), {
     compositions: ["example/library", "example/other"],
     changed: true,
-    pinsToRecord: [{ fullName: "example/library", commit: moved }]
+    pinsToRecord: [{ fullName: "example/library", from: commit, commit: moved }]
   });
+  // One the lock does not name yet comes from no commit.
+  await writeConnectionsLock(root, [otherPin]);
+  assert.deepEqual((await planCompositionPins({ sourceRoot: root, connections, commits: { "example/library": moved } })).pinsToRecord,
+    [{ fullName: "example/library", from: "", commit: moved }]);
 
   // No composition left: the lock goes.
   assert.deepEqual(await recordCompositionPins({ sourceRoot: root, connections: [{ ...library, relationship: "dependency" }], pins: [] }), { changed: true });

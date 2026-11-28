@@ -425,6 +425,8 @@ test("session status lists this session's connected copies with whether each is 
         assert.equal(typeof runCommand, "function");
         return proofs;
       },
+      // The lock already pins the copy's commit: no pin to move.
+      async planCompositionPins() { return { compositions: ["example/library"], changed: false, pinsToRecord: [] }; },
       async projectEnvironmentStatus() { return { status: "ready", keys: [], resources: [] }; },
       async readCurrentProject() { return { projectRoot: path.join(temporaryRoot, "project"), slug: "project-1" }; },
       async runInProjectContext(_slug, operation) { return operation(); }
@@ -452,6 +454,77 @@ test("session status lists this session's connected copies with whether each is 
   proofs = [];
   assert.deepEqual((await service.sessionStatus("session-1")).repository.connected,
     [{ name: "library", path: copy, behind: 0, unsaved: true }]);
+});
+
+test("session status names each connections-lock pin Save would move, a change no changed file shows", async (t) => {
+  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-agent-status-pins-"));
+  t.after(() => rm(temporaryRoot, { recursive: true, force: true }));
+  const git = async (cwd, args) => String((await promisify(execFile)("git", args, { cwd, env: { ...process.env,
+    GIT_AUTHOR_EMAIL: "vibe64@example.test", GIT_AUTHOR_NAME: "Vibe64 Test",
+    GIT_COMMITTER_EMAIL: "vibe64@example.test", GIT_COMMITTER_NAME: "Vibe64 Test" } })).stdout).trim();
+  const sourceRoot = path.join(temporaryRoot, "sessions", "active", "session-1", "source");
+  const copy = path.join(temporaryRoot, "sessions", "active", "session-1", "connected", "library");
+  await mkdir(sourceRoot, { recursive: true });
+  await mkdir(copy, { recursive: true });
+  await git(copy, ["init", "--initial-branch=vibe64/session-1"]);
+  await writeFile(path.join(copy, "library.txt"), "initial\n");
+  await git(copy, ["add", "."]);
+  await git(copy, ["commit", "-m", "initial"]);
+  const head = await git(copy, ["rev-parse", "HEAD"]);
+  const pinned = "a".repeat(40);
+  const metadata = {
+    connected_copies: JSON.stringify({ library: { repository: "example/library", branch: "main", path: copy, baseCommit: head, canonicalCommit: head } }),
+    source_path: sourceRoot,
+    workspace_setup: JSON.stringify({ status: "succeeded", recipeHash: "earlier" })
+  };
+  const descriptor = { metadata: { source_kind: "session_clone", source_path: sourceRoot,
+    source_path_authority: "managed_session_source" }, sessionId: "session-1" };
+  let lockPins = pinned;
+  const planned = [];
+  const service = createAgentSessionCommandService({ logger: silentLogger,
+    project: {
+      async createSessionStore() {
+        return { async readSessionSourceDescriptor() { return descriptor; },
+          async readBackgroundTask() { return null; },
+          async readMetadataValue(_sessionId, name) { return metadata[name] || ""; } };
+      },
+      async createRuntime() { return { async getSession() { return descriptor; }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); } }; },
+      createRuntimeWithoutSource(options) { return this.createRuntime(options); },
+      async inspectWorkspaceSetup() { return { status: "ready", steps: [], diagnostics: [] }; },
+      async inspectConnectedAdapters() { return []; },
+      // Save's own plan of the lock, from each copy's recorded commit on its main.
+      async planCompositionPins({ session, commits }) {
+        planned.push({ sessionId: session.sessionId, commits });
+        if (lockPins === null) throw new Error("vibe64.connections.lock.json is not valid JSON.");
+        const moved = commits["example/library"] !== lockPins;
+        return { compositions: ["example/library"], changed: moved,
+          pinsToRecord: moved ? [{ fullName: "example/library", from: lockPins, commit: commits["example/library"] }] : [] };
+      },
+      async projectEnvironmentStatus() { return { status: "ready", keys: [], resources: [] }; },
+      async readCurrentProject() { return { projectRoot: path.join(temporaryRoot, "project"), slug: "project-1" }; },
+      async runInProjectContext(_slug, operation) { return operation(); }
+    }
+  });
+  await service.bindSession("session-1", { wrapperHostDir: path.join(temporaryRoot, "wrappers") });
+  // The copy is clean, so Git shows nothing, yet Save would move the project's pin of it: that is a change to save.
+  assert.deepEqual((await service.sessionStatus("session-1")).repository, {
+    needsHelp: false,
+    connected: [{ name: "library", path: copy, behind: 0, unsaved: false }],
+    pinsToRecord: [{ fullName: "example/library", from: pinned, commit: head }],
+    pinMoves: `Save moves the pin of example/library from aaaaaaaaaaaa to ${head.slice(0, 12)} in vibe64.connections.lock.json: ` +
+      "a change to save, though no file shows it."
+  });
+  assert.deepEqual(planned.at(-1), { sessionId: "session-1", commits: { "example/library": head } });
+  // A lock Save cannot read is said, and status still answers.
+  lockPins = null;
+  assert.equal((await service.sessionStatus("session-1")).repository.pinMoves,
+    "Vibe64 could not read which pins Save would move: vibe64.connections.lock.json is not valid JSON.");
+  // Once the lock pins the copy's commit there is nothing to say.
+  lockPins = head;
+  assert.deepEqual((await service.sessionStatus("session-1")).repository, {
+    needsHelp: false,
+    connected: [{ name: "library", path: copy, behind: 0, unsaved: false }]
+  });
 });
 
 test("project contract decisions are one shared predicate and keep agent status available", async (t) => {
