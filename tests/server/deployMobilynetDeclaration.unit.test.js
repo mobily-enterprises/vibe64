@@ -52,9 +52,22 @@ test("an app's mobilynet.json is built by its build block, and its start, check 
     check: "curl --fail --silent --show-error --output /dev/null --retry 30 --retry-delay 3 --retry-all-errors "
       + "--retry-max-time 100 --max-time 10 http://127.0.0.1:3000/api/health",
     logins: [{ name: "shop" }],
-    settings: { PORT: { type: "string", secret: false, required: true } },
+    // The instance facts are settings the release gives a value: mobilynet's own facts by Vibe64's names, and the
+    // login's work folder.
+    settings: {
+      PORT: { type: "string", secret: false, required: true },
+      V64_INSTANCE_ID: { type: "string", value: { mobilynet: "hostname" } },
+      V64_PRIVATE_ADDRESS: { type: "string", value: { mobilynet: "privateAddress" } },
+      V64_WORK_DIR: { type: "string", value: "/srv/shop" }
+    },
     tasks: { migrate: { command: MIGRATE_TASK } }
   });
+  // A service reached at each instance has its own address too, mobilynet's internal URL of the instance; a service's
+  // `- Setting` lines are values its release fixes.
+  const reached = appPackage({ ...SHOP, reached: "each", serviceSettings: { SHOP_MODE: "agent", SHOP_QUOTE: "it's $HOME" } }).declaration.settings;
+  assert.deepEqual(reached.V64_INSTANCE_URL, { type: "string", value: { mobilynet: "internalUrl" } });
+  assert.deepEqual([reached.SHOP_MODE, reached.SHOP_QUOTE], [{ type: "string", value: "agent" }, { type: "string", value: "it's $HOME" }]);
+  assert.equal("V64_INSTANCE_URL" in appPackage(SHOP).declaration.settings, false, "a service reached at any instance has no address of its own");
   assert.deepEqual(unsupportedRuntimes(["node26", "playwright", "python"]), ["playwright"]);
   assert.equal(healthPathProblem("/api/health"), "");
   for (const refused of ["api/health", "/health?full=1", "/a b", `/${"a".repeat(200)}`]) assert.notEqual(healthPathProblem(refused), "", refused);

@@ -46,6 +46,16 @@ function declared(entries) {
   return Object.fromEntries(Object.entries(entries).map(([name, [secret, required]]) => [name, { type: "string", secret, required }]));
 }
 
+/** The settings a release gives its login's instances a value: mobilynet's facts by Vibe64's names, and the work folder. */
+function facts(login, { each = false } = {}) {
+  return {
+    V64_INSTANCE_ID: { type: "string", value: { mobilynet: "hostname" } },
+    V64_PRIVATE_ADDRESS: { type: "string", value: { mobilynet: "privateAddress" } },
+    ...(each ? { V64_INSTANCE_URL: { type: "string", value: { mobilynet: "internalUrl" } } } : {}),
+    V64_WORK_DIR: { type: "string", value: `/srv/${login}` }
+  };
+}
+
 test("services built together are one declaration, named after the public service, with every service's packages and settings and one service script; built apart, each service is its own declaration, as before", () => {
   const settings = settingsPerService(NEEDS, ENV);
   const own = Object.fromEntries(Object.keys(PRODUCTION_OWN).map((name) => [name, [false, true]]));
@@ -84,13 +94,14 @@ test("services built together are one declaration, named after the public servic
     ...common("memobot-web"),
     requiredPackages: [...new Set([...base, ...shared])],
     services: [{ name: "web", command: "bash vibe64-app/serve-web.sh", user: "memobot-web", port: 3000, healthPath: "/api/health" }],
-    settings: declared(webStack)
+    settings: { ...declared(webStack), ...facts("memobot-web") }
   });
   assert.deepEqual(declarations.computers, {
     ...common("memobot-computers"),
     requiredPackages: [...new Set([...base, ...shared, ...MEMOBOT_COMPUTERS_PACKAGES])],
     services: [{ name: "computers", command: "bash vibe64-app/serve-computers.sh", user: "memobot-computers", port: 3000, healthPath: "/api/health" }],
-    settings: declared({ ...own, ...generated })
+    // Reached at each instance, with its `- Setting` line a value its own release fixes.
+    settings: { ...declared({ ...own, ...generated }), ...facts("memobot-computers", { each: true }), MEMOBOT_COMPUTERS_AGENT: { type: "string", value: "1" } }
   });
   // The Production Env is no part of a release: without its entries, or with others, the declarations are the same.
   assert.deepEqual(servicePackages({ app: "memobot", deployment: DEPLOYMENT, needs: APART, settings: settingsPerService(NEEDS) }).declarations, declarations);
@@ -112,7 +123,9 @@ test("services built together are one declaration, named after the public servic
     ...common("memobot-web"),
     requiredPackages: [...new Set([...base, ...shared, ...MEMOBOT_COMPUTERS_PACKAGES])],
     services: [{ name: "app", command: "bash vibe64-app/serve.sh", user: "memobot-web", port: 3000, healthPath: "/api/health" }],
-    settings: declared({ ...own, ...generated, AUTH_LOCAL_SETUP_CODE: [true, false], MEMOBOT_COMPUTERS_URL: [false, false] }),
+    // The facts of the build's login, an address of its own as one of its services is reached at each instance; no
+    // service's `- Setting` line, which differs by service.
+    settings: { ...declared({ ...own, ...generated, AUTH_LOCAL_SETUP_CODE: [true, false], MEMOBOT_COMPUTERS_URL: [false, false] }), ...facts("memobot-web", { each: true }) },
     tasks: { migrate: { command: "systemd-run --pipe --wait --collect --service-type=exec --same-dir --uid=memobot-web "
       + "--property=EnvironmentFile=/etc/mobilynet/service.env --property=LoadCredential=settings.json:/run/mobilynet/apps/memobot-web/settings.json "
       + "bash vibe64-app/migrate.sh" } }
@@ -160,7 +173,7 @@ test("a service given more settings than mobilynet takes, or one by a name mobil
   const extra = (count) => Array.from({ length: count }, (_, at) => ({ key: `COMPUTERS_${at}`, secret: false, services: ["computers"] }));
   assert.equal(problemOf(DEPLOYMENT, settingsPerService(NEEDS, extra(28))), null);
   const full = servicePackages({ app: "shop", deployment: DEPLOYMENT, needs: NEEDS, settings: settingsPerService(NEEDS, extra(28)) });
-  assert.equal(Object.keys(full.declarations.computers.settings).length, 11);
+  assert.equal(Object.keys(full.declarations.computers.settings).length, 15, "the Stack's 11 and the build's 4 facts");
   const over = problemOf(DEPLOYMENT, settingsPerService(NEEDS, extra(29)));
   assert.deepEqual(over, {
     code: "vibe64_production_too_many_settings",
