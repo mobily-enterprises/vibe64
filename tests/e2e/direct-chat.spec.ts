@@ -638,7 +638,8 @@ test.describe("direct chat", () => {
             "security-pass": { lastRun: ago(3), commitsSince: 9 },
             "ux-pass": { lastRun: null, commitsSince: 12 },
             "speed-pass": { lastRun: null, commitsSince: 12 },
-            review: { lastRun: null, commitsSince: 12 }
+            review: { lastRun: null, commitsSince: 12 },
+            "test-pass": { lastRun: null, commitsSince: 12 }
           };
           // A pass that completed also offers the changes since the commit that recorded it, as Genesis writes that run.
           const sinceLast = (title: string, commitsSince: number) => ({
