@@ -160,7 +160,7 @@ it("live notifications refresh only the matching session and show archive notice
 
 // The plan summary holds the plan's files (its status, step, revision and history), when the AI last brought it up to
 // date and how many of the session's files changed since. Every plan write announces itself (work-plan-changed), and a
-// turn's checkpoint follows the files a turn changed; routing's saves (about five a message, ten in Auto) change none of
+// turn's checkpoint, recorded or failed, follows the files a turn changed; routing's saves (about five a message, ten in Auto) change none of
 // it, and each summary read asks Git what changed.
 it("reads the plan summary again for a plan change and a turn's checkpoint, never for a routing save", () => {
   mount(active);
@@ -171,6 +171,7 @@ it("reads the plan summary again for a plan change and a turn's checkpoint, neve
   expect(mocks.realtime.matches(change("assistant-routing-changed"))).toBe(false);
   expect(mocks.realtime.matches(change("work-plan-changed", { planNotice: "Plan updated." }))).toBe(true);
   expect(mocks.realtime.matches(change("session-turn-checkpoint-updated", { turnChangedPaths: ["src/app.js"] }))).toBe(true);
+  expect(mocks.realtime.matches(change("session-turn-checkpoint-failed"))).toBe(true);
   expect(mocks.realtime.matches({ payload: { ...change("session-turn-checkpoint-updated").payload, sessionId: "other" } })).toBe(false);
 });
 

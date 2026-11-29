@@ -1248,7 +1248,11 @@ checkpoint (`session-turn-checkpoint-updated`) reads the detail and the list,
 not AI access, which each engine's turn end reads. A plan change
 (`work-plan-changed`) reaches only the session's viewers and reads nothing: a
 plan lives in the session's plans folder, which only the chat's plan view
-reads, on this reason, with the payload's `planNotice`. Routing's saves
+reads, on this reason, with the payload's `planNotice`, and on a turn's
+checkpoint (`session-turn-checkpoint-updated` or `-failed`), since its summary
+counts the session's files changed since the plan was last brought up to date;
+every plan write announces itself, a completed plan that cannot be archived
+included, and no routing save changes the plan. Routing's saves
 (`assistant-routing-changed`) reach only the viewers, no list. A main-chat save
 changes only the routing request, which its change carries with the session
 revision that holds it (the session store's `writeMetadataValue` answers that
@@ -2478,7 +2482,7 @@ indeterminate checkbox labelled Built, not yet proven, `[x]` as the checked one
 labelled Proven and `[ ]` as Not done yet. The plan owner's reads count `built`
 (`[~]` and `[x]`), `checked` (`[x]`) and `total`, which the viewer shows as N
 built · M proven of T requirements and Colleague's plan read returns. Historic
-marks remain visible. work-plan-changed events refresh open viewers; stable content
+marks remain visible. work-plan-changed events and a turn's checkpoint refresh open viewers; stable content
 containers preserve scrolling. Complete pagination uses one revision throughout;
 a changed document cannot be presented as a mixture of revisions.
 Colleague's plan-viewer navigation invokes the same local opening owner. It
