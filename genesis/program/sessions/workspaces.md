@@ -43,6 +43,7 @@ that turn without dropping either half. No saved history is rewritten.
 - `packages/vibe64-runtime/src/server/sessionRecords.js`
 - `packages/vibe64-runtime/src/server/sessionRecordFiles.js`
 - `tests/server/sessionMetadataReads.unit.test.js`
+- `tests/server/sessionUnchangedWrites.unit.test.js`
 - `packages/vibe64-runtime/src/server/agentRunStates.js`
 - `packages/vibe64-runtime/src/server/workingTurns.js`
 - `packages/vibe64-runtime/src/server/sessionCreation.js`
@@ -585,6 +586,20 @@ JSON records, through Core's atomic file writer. Concurrent readers see a
 complete previous or next value during assistant changes; a failed replacement
 or a power cut preserves the saved value. This does not make multiple
 metadata files one transaction or change their saved format.
+
+A session mutation raises the session's revision and rewrites its manifest
+once, after its operation and every mutation nested in it, only when one of
+them changed something (`sessionRecords.js`). A metadata value written as the
+one already saved, a value removed that is not there, a name given only to an
+unnamed session, a background task event its caller declines and a transcript
+transaction that saved nothing (JSKIT writes the record only when a write
+method ran; a message already saved is not written again) leave the revision,
+the manifest and the value's file as they were. OpenCode's turn monitor writes
+each completed answer again on every quarter-second poll, and each such write
+took the session's lock and rewrote its manifest (three files replaced, two
+disk syncs): a turn of six answers raised the revision 24 times a second, and
+each raise made pages comparing revisions read the session again. A mutation that gives no account of its changes still counts as
+one. Evidence: `tests/server/sessionUnchangedWrites.unit.test.js`.
 
 A session lock's owner record (`sessionLocks.js`) is published whole through
 the same writer but never synced to disk (`durable: false`), and neither is its
