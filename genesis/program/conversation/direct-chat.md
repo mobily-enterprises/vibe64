@@ -1194,7 +1194,13 @@ turn, the interrupted mark at open) saves that one segment again under the next
 generation. The index, `index-<generation>.json`, holds each segment's generation
 and one character per history turn saying which roles its messages have and
 whether it is a completed envelope, so a page chooses its turns and counts them
-without opening a segment (`listTurnFacts`). The message-id shards,
+without opening a segment (`listTurnFacts`). Each turn's facts are JSKIT's for
+the turn as `readTurn` returns it: the page roles it holds (system, user,
+assistant) and whether it holds any message, its commentary and thinking
+included. The character records every role and no rule, so an index any
+release or the upgrade wrote reads the same facts (`turnFacts`;
+`chatHistorySegmentsUpgrade.unit.test.js`, and JSKIT's storage contract in
+`sessionConversationStorage.unit.test.js`). The message-id shards,
 `ids-<bits>-<shard>.jsonl`, hold a `[messageId, turnId]` line for every message
 id in history, split by the id's hash into shards that double, rebuilt once,
 whenever they average more than 1,024 ids. The shards are kept because a message
