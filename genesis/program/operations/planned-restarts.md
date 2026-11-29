@@ -28,6 +28,7 @@ but the minutes it takes.
 - `tests/server/plannedRestart.unit.test.js`
 - `tests/server/plannedRestartResume.unit.test.js`
 - `tests/client/vibe64PlannedRestartPresentation.vitest.js`
+- `tests/client/usePlannedRestart.vitest.js`
 - `tests/client/vibe64ClientUpdateOffer.vitest.js`
 - `docs/colleague-usage/planned-restarts.md`
 
@@ -83,8 +84,12 @@ happen: every told chat hears "Vibe64: the planned restart didn't happen; carry
 on.", and owed steps start.
 
 The shell layout shows the amber banner (time, countdown, reason) while a
-notice is in force, and once afterwards a green "Restarted for an update at
-HH:MM. Nothing was lost." with what stopped, **Dismiss**, and, when JSKIT
+notice is in force. From the restart's time until the notice expires, the
+page's same one-second clock turns it to "This workspace is restarting now",
+that it will be back in a moment, and the paused controls to "Paused: this
+workspace is restarting now", with no new read. Once afterwards it shows a
+green "Restarted for an update at HH:MM. Nothing was lost." with what stopped,
+**Dismiss**, and, when JSKIT
 realtime's served client build differs from the page's, "Reload to get the
 latest version." with **Reload**. That offer is JSKIT's client update, which
 `src/error.js` routes into this banner (`src/lib/vibe64ClientUpdateOffer.js`), so

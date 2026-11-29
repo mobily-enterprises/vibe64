@@ -15,9 +15,15 @@ Every open page of the editor shows an amber banner across the top:
 > then stops, and the AI picks up where it left off afterwards.
 
 The time is in your own time zone, and the countdown moves every second. The
-reason is whatever the host gave. When the restart begins and the editor stops
-answering, the page says **Updating…** instead, alone, until the workspace is
-back.
+reason is whatever the host gave. Once the restart's time has come, the banner
+changes by itself, with no reload:
+
+> This workspace is restarting now: Platform update. It will be back in a
+> moment. Save, Update, Preview starts and deploys stay paused until then, and
+> the AI picks up where it left off.
+
+When the editor stops answering, the page says **Updating…** instead, alone,
+until the workspace is back.
 
 ## What is paused, and what still works
 
@@ -40,6 +46,9 @@ leave something half done:
 - the AI's own Git commit, push and rebase;
 - a host's own lasting operations, such as **Publish to staging** and
   **Deploy to production**.
+
+From the restart's time the paused controls say "Paused: this workspace is
+restarting now" instead.
 
 Anything paused that you try anyway is refused with the time, for example:
 "Save is paused: this workspace restarts at 07:40 UTC. Try again after the
@@ -89,10 +98,11 @@ editor cleanly and doesn't show it (see the Crashes guide).
 
 ## When the restart doesn't happen
 
-If the host cancels the restart, or its time passes and the workspace kept
-running, the banner goes, everything paused opens again, the steps that were
-waiting start, and each AI that was told hears "the planned restart didn't
-happen; carry on."
+If the host cancels the restart, or the workspace is still running when the
+notice runs out (at most 3 minutes after the restart's time, while the banner
+says it is restarting now), the banner goes, everything paused opens again, the
+steps that were waiting start, and each AI that was told hears "the planned
+restart didn't happen; carry on."
 
 ## What Colleague can do
 
