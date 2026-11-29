@@ -135,7 +135,8 @@ const INTERFACES = Object.freeze([
       field("database", "Database name", "string", false, "provider"),
       field("user", "User", "string", false, "credential", { make: "link" }),
       field("password", "Password", "string", true, "credential", { make: PASSWORD }),
-      field("sslmode", "SSL mode", "string", false, "provider")
+      field("sslmode", "SSL mode", "string", false, "provider"),
+      field("url", "URL", "string", true, "derived", { template: "postgresql://${user}:${password}@${host}:${port}/${database}?sslmode=${sslmode}" })
     ])
   }),
   Object.freeze({
@@ -149,7 +150,8 @@ const INTERFACES = Object.freeze([
       field("database", "Database name", "string", false, "provider"),
       field("user", "User", "string", false, "credential", { make: "link" }),
       field("password", "Password", "string", true, "credential", { make: PASSWORD }),
-      field("sslmode", "SSL mode", "string", false, "provider")
+      field("sslmode", "SSL mode", "string", false, "provider"),
+      field("url", "URL", "string", true, "derived", { template: "mysql://${user}:${password}@${host}:${port}/${database}" })
     ])
   }),
   Object.freeze({
@@ -162,7 +164,8 @@ const INTERFACES = Object.freeze([
       field("port", "Port", "integer", false, "mobilynet", { value: "port" }),
       field("username", "Username", "string", false, "credential", { make: "link" }),
       field("password", "Password", "string", true, "credential", { make: PASSWORD }),
-      field("db", "Database number", "integer", false, "provider")
+      field("db", "Database number", "integer", false, "provider"),
+      field("url", "URL", "string", true, "derived", { template: "redis://${username}:${password}@${host}:${port}/${db}" })
     ])
   }),
   Object.freeze({
@@ -307,7 +310,7 @@ const needSettingName = (as, name) => `${as}_${name.replace(/([a-z0-9])([A-Z])/g
 
 /** The settings a need's link gives it, in its interface's order: `{ name, field, type, secret }`. @param {{ interface: string, as: string }} need */
 function needSettings(need) {
-  return (interfaceNamed(need.interface)?.fields ?? []).map((one) => ({
+  return (interfaceNamed(need.interface)?.fields ?? []).filter((one) => one.from !== "derived").map((one) => ({
     name: needSettingName(need.as, one.name), field: one.name, type: one.type, secret: one.secret
   }));
 }
@@ -349,6 +352,7 @@ function needValues(need, connection, credential) {
   const secrets = {};
   for (const one of interfaceNamed(need.interface)?.fields ?? []) {
     const name = needSettingName(need.as, one.name);
+    if (one.from === "derived") continue;
     if (one.from !== "credential") settings[name] = connection[one.name];
     else if (one.secret) secrets[name] = credential.secret[one.name];
     else settings[name] = credential.plain[one.name];

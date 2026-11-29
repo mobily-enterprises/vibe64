@@ -1,15 +1,19 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 
-import { MAX_NEEDS, NEED_NAME, interfaceNamed, isRecord, needSettings } from "./catalogue.js";
+import { declaredNameProblem } from "../settingNames.js";
+import { MAX_NEEDS, NEED_NAME, interfaceNamed, isRecord } from "./catalogue.js";
+import { MAX_SETTINGS, settingsOf } from "./declaredSettings.js";
 
 // A mobilynet project's releases of an app in the stand-in (openApiSetups.js addProjectRelease, `POST
 // /v1/projects/{projectId}/apps/{app}/releases`, and openApiServices.js createServiceRelease, `POST
 // /v1/services/{serviceId}/releases`): a gzip tarball uploaded as the body with its MobilyNet-Content-SHA256, checked as
 // mobilynet main checks a release's (its apps package's releaseArchive.js and declaration.js, build model of 16 Nov):
 // mobilynet.json at the archive's root, a JSON object for this app, with only the fields mobilynet knows, none of those
-// the build model took out, a build block saying what it keeps, and its needs (hostedDeclaration.js needsOf: each
-// `{ interface, as }` of an interface mobilynet provides, named once, giving no setting the app declares itself). The
+// the build model took out, a build block saying what it keeps, its settings (declaredSettings.js), its needs
+// (hostedDeclaration.js needsOf, design C: each `{ interface, as, settings }` of an interface mobilynet provides, named
+// once, its `settings` naming the setting each field its link fills goes by, a setting's name the app doesn't declare
+// and no other field gives, at most 100 settings with those names) and its profile (a file of the app's folder). The
 // same bytes again answer the release they made, its version the day and the first 7 hex digits of its SHA-256. Its
 // build is `building` until the stand-in moves on, then `built`, or `failed` while `releaseBuildFails` is on; while
 // `buildsWait` is on it is first `queued`, waiting as that fault says, until the stand-in moves on with it off. A build
@@ -47,6 +51,8 @@ const FIELDS = Object.freeze([
 const TASK_NAME = /^[a-z][a-z0-9-]{0,39}$/u;
 const MAX_TASKS = 10;
 const COMMAND = /^[A-Za-z0-9_+-][A-Za-z0-9._+-]*(?:\/[A-Za-z0-9._+-]+)*(?: [A-Za-z0-9._,:=@+/-]+)*$/u;
+// A program of the app's folder with no arguments: the profile, which bash reads before each of the app's own processes.
+const PROGRAM = /^[A-Za-z0-9_+-][A-Za-z0-9._+-]*(?:\/[A-Za-z0-9._+-]+)*$/u;
 const MAX_COMMAND = 1000;
 
 /** Why a release task is refused, or "", as mobilynet says it. @param {string} name @param {unknown} task */
@@ -143,38 +149,63 @@ function setupProblem(tar, name) {
   return text.includes("\u0000") ? `${name} holds a NUL character.` : "";
 }
 
+const NAME_THE_SETTINGS = "Name the settings this link fills, such as { \"url\": \"DATABASE_URL\" }.";
+
 /**
- * A declaration's needs' errors, as mobilynet's needsOf words them.
- * @param {unknown} needs @param {unknown} settings the declaration's own settings
+ * A declaration's needs' errors, as mobilynet's needsOf words them (design C): each need's `settings` names the setting
+ * each field its link fills goes by, as many names as the settings that pass leave room for.
+ * @param {unknown} needs @param {Record<string, unknown>} settings the declaration's own settings that pass
  */
 function needsErrors(needs, settings) {
   if (needs === undefined) return {};
   if (!Array.isArray(needs) || needs.length > MAX_NEEDS) return { "declaration.needs": `A list of up to ${MAX_NEEDS} needs.` };
-  const declared = isRecord(settings) ? settings : {};
   const errors = {};
   const named = [];
+  const given = new Set();
+  let count = Object.keys(settings).length;
   needs.forEach((need, index) => {
     const at = `declaration.needs.${index}`;
     if (!isRecord(need)) {
-      errors[at] = "An object with interface and as.";
+      errors[at] = "An object with interface, as and settings.";
       return;
     }
     const unknown = Object.keys(need).find((key) => !["interface", "as", "settings"].includes(key));
+    const found = interfaceNamed(need.interface);
     if (unknown) errors[at] = `Unknown field ${unknown}.`;
-    else if (!interfaceNamed(need.interface)) errors[at] = "interface: one MobilyNet provides, such as postgresql.";
+    else if (!found) errors[at] = "interface: one MobilyNet provides, such as postgresql.";
     else if (typeof need.as !== "string" || !NEED_NAME.test(need.as)) errors[at] = "as: a capital letter, then up to 23 capital letters, digits and underscores, such as DB.";
     if (errors[at]) return;
-    const clash = needSettings(need).find((entry) => Object.hasOwn(declared, entry.name));
     if (named.includes(need.as)) {
       errors[`${at}.as`] = `Another need is already named ${need.as}.`;
-    } else if (clash) {
-      errors[`${at}.as`] = `Its link gives the setting ${clash.name}, which the app declares itself: leave ${clash.name} out of settings, or name the need otherwise.`;
-    } else {
-      named.push(need.as);
+      return;
     }
+    if (!isRecord(need.settings) || Object.keys(need.settings).length === 0) {
+      errors[`${at}.settings`] = NAME_THE_SETTINGS;
+      return;
+    }
+    const fields = found.fields.map((field) => field.name);
+    let fine = true;
+    for (const [field, name] of Object.entries(need.settings)) {
+      const why = !fields.includes(field) ? `One of ${found.title}'s fields: ${fields.join(", ")}.`
+        : declaredNameProblem(name)
+          || (Object.hasOwn(settings, name) ? `The app declares ${name} itself, so no link can give it: name the field otherwise.` : "")
+          || (given.has(name) ? `${name} is given twice: each name is one link's field.` : "");
+      if (why) {
+        errors[`${at}.settings.${field}`] = why;
+        fine = false;
+      }
+      if (typeof name === "string") given.add(name);
+    }
+    if (!fine) return;
+    count += Object.keys(need.settings).length;
+    if (count > MAX_SETTINGS) errors[`${at}.settings`] = `With the names its links give, the app would have more than ${MAX_SETTINGS} settings.`;
+    else named.push(need.as);
   });
   return errors;
 }
+
+/** Whether a text is a file of the app's folder, relative to it, with no arguments (declarationParts.js isProgram). */
+const isProgram = (text) => typeof text === "string" && text.length <= MAX_COMMAND && PROGRAM.test(text) && !text.split("/").some((part) => part === "." || part === "..");
 
 /**
  * The declaration a release's upload carries, or the field errors mobilynet main refuses it with (`archive`,
@@ -213,7 +244,11 @@ function declarationOf(archive, appName) {
   } else if (!Array.isArray(raw.build.output) || raw.build.output.length === 0) {
     errors["declaration.build.output"] = "Required: the paths the build keeps as the app's output, such as [\"dist\", \"node_modules\", \"package.json\"], or [\".\"].";
   }
-  Object.assign(errors, needsErrors(raw.needs, raw.settings), tasksErrors(raw.tasks));
+  const declared = settingsOf(raw.settings);
+  Object.assign(errors, declared.errors, needsErrors(raw.needs, declared.settings), tasksErrors(raw.tasks));
+  if (raw.profile !== undefined && raw.profile !== null && !isProgram(raw.profile)) {
+    errors["declaration.profile"] = "A file in the app's folder, relative to it, such as bin/profile: plain segments, never . or .., and no arguments.";
+  }
   if (isRecord(raw.build) && raw.build.setup !== undefined) {
     // mobilynet reads the script only once the rest of the declaration holds.
     const named = typeof raw.build.setup === "string" && SETUP_SCRIPT.test(raw.build.setup) && raw.build.setup !== DECLARATION_FILE;
