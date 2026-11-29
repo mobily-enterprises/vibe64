@@ -79,7 +79,7 @@ function createServiceTurnPublication({
       }),
       // A goal's automatic continuation follows each of its turns: the person asked in that turn to resume it, or it
       // ended at its AI account's usage limit and continues once the limit resets, or a sign-out ended it and it
-      // continues once an AI account is set.
+      // continues once an AI account is set (at once when one is set already).
       cancelGoalIfMainAiChanged(sessionId, null, { activeOnly: true }).catch((error) => {
         logOperationalEvent(logger, "warn", {
           component: "vibe64.agent_goal",

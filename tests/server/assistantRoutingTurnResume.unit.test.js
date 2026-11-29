@@ -230,6 +230,10 @@ for (const [name, error, outcome, line] of [
 ]) {
   test(`a turn ended because the AI account ${name} gets its red entry and is not resumed`, async t => {
     const h = await runningTurn(t);
+    // Signed out in AI Accounts, Vibe64 reads Senior's account as not connected. (The AI's refusal while AI Accounts
+    // shows the account connected continues once: assistantTurnAccountSet.test.js.)
+    const { engineId, modelProviderId } = h.f.assignments.senior;
+    if (outcome === "account") h.f.connections.set(`${engineId}:${modelProviderId}`, { available: false, connectionIdentity: "" });
     await h.f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "failed", providerTurnId: "turn-1", error } } }, h.f.context);
     assert.equal(h.f.sends.length, 1);
     assert.equal(h.entries()[0].outcome, outcome);

@@ -21,7 +21,7 @@ Auto shows Working, Waiting or Complete with a separate Planning, Implementation
 or Review stage. Senior continues an unfinished review of the plan or saves necessary in-scope
 rework for Junior, then reviews the plan again. The **After a plan** ticks in
 [Passes](passes.md) choose the passes, such as the [UI pass](ui-pass.md), that each new plan's Passes section starts with, and [Chat settings](chat-settings.md) chooses
-whether finished work is saved, in every chat mode. Waiting retains the stage: use its stage-specific **Continue** action when the blocker is
+whether finished work is saved, in every chat mode. Waiting retains the stage: choose **Continue** above the message box when the blocker is
 resolved, or **Retry** for an uncertain message. Stop remains respected.
 See [plans and workflow recovery](plans.md) for the full steps.
 
@@ -214,9 +214,12 @@ current sign-in for each request, so work in progress continues on the newly
 connected account. After a sign-out, a running chat's next request ends at once
 with "Claude isn't connected. Sign in to Claude, then send your message again."
 Nothing hangs; sign in again and resend. A turn the change stopped while it ran
-(its entry reads **Not resumed yet**) needs no resend: Vibe64 continues it by
-itself once an account you can use is set (see
-[Coding agent recovery](coding-agent-recovery.md)).
+needs no resend: Vibe64 continues it by itself once an account you can use is
+set, whether you set it before the turn stopped or after (an entry reading
+**Not resumed yet** waits for it; see
+[Coding agent recovery](coding-agent-recovery.md)). Meanwhile, in Main chat, the
+next step above the message box says what waits, such as **Review (deep) waits
+for an AI account**, with **Stop** to keep it from continuing.
 Switching, signing in to or disconnecting Codex finishes at once and never stops
 an answer in progress. An answer Codex is already writing finishes on the account
 it started with; messages you send after it finishes, and new conversations, use
@@ -224,7 +227,7 @@ the new account. A Codex goal that was running pauses on the previous account an
 continues on the new one by itself once that answer finishes. If Codex is no
 longer connected, the goal stays paused and a new message says **Codex (OpenAI)
 isn't connected**; sign in to Codex here, then send your message again or choose
-**Goal** → **Resume goal**.
+**Continue** above the message box.
 Sign-ins and key checks show a spinner and what is happening while they wait,
 as described in [AI onboarding](ai-onboarding.md#while-it-works).
 Main chat, temporary chats and AI tasks keep their history and resume with the newly connected account; they

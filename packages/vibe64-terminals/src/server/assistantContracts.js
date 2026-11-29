@@ -9,7 +9,7 @@ export const mainGoalPauseTool = Object.freeze({
 });
 export const ACTION_RESUME_MAIN_GOAL = "vibe64.terminals.main-goal.resume";
 export const mainGoalResumeTool = Object.freeze({
-  description: "Resume this Main conversation's paused, blocked or waiting goal only when the human explicitly asks to resume or continue the goal, including after asking you to pause it. Invoke this operation instead of merely saying the goal continues. It continues the goal exactly as the Resume goal control does, as soon as this turn ends, so end this reply briefly; automatic restart recovery continues it if the server restarts first. It is refused when there is no paused, blocked or waiting goal to resume. Do not use it because work is unfinished or without a human request to resume. The application supplies the exact current session and goal; do not supply another target.",
+  description: "Resume this Main conversation's paused, blocked or waiting goal only when the human explicitly asks to resume or continue the goal, including after asking you to pause it. Invoke this operation instead of merely saying the goal continues. It continues the goal exactly as the person's Continue above the message box does, as soon as this turn ends, so end this reply briefly; automatic restart recovery continues it if the server restarts first. It is refused when there is no paused, blocked or waiting goal to resume. Do not use it because work is unfinished or without a human request to resume. The application supplies the exact current session and goal; do not supply another target.",
   output: { mode: "replace", schema: createSchema({ status: { type: "string", required: true, enum: ["resuming"] } }) }
 });
 export const ACTION_BLOCK_MAIN_GOAL = "vibe64.terminals.main-goal.block";

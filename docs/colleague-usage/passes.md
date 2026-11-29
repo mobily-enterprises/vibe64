@@ -6,8 +6,9 @@ as **Deslop** (simpler code that does the same thing), the **UI pass**
 behavior the app should have, and each defect it finds fixed after its failing
 test) and the other passes Genesis offers: **Visual
 identity**, **Quality pass**, **Data pass**, **Security pass**, **User
-experience pass** and **Speed pass**. Genesis writes what each pass does and
-the runs it offers; Vibe64 lists them and suggests one now and then.
+experience pass**, **Speed pass** and **Test pass** (a test suite that proves
+what the app does, quickly). Genesis writes what each pass does and the runs it
+offers; Vibe64 lists them and suggests one now and then.
 
 In main chat, passes always run as part of a plan: the plan's last section,
 **Passes**, lists them, one checklist item each, and the plan is the only list.
@@ -111,9 +112,9 @@ the chat is free.
 
 **Several passes**, the last entry in the list, runs the passes you tick with
 one run for all of them. Its tick boxes, **Passes to run, in this order**, are
-in Genesis's order: **Review**, **Security pass**, **Data pass**, **Quality
-pass**, **Speed pass**, **User experience pass**, **Visual identity**, **UI
-pass** and **Deslop**. None is ticked when the list opens. Its buttons are
+in Genesis's order: **Review**, **Test pass**, **Security pass**, **Data
+pass**, **Quality pass**, **Speed pass**, **User experience pass**, **Visual
+identity**, **UI pass** and **Deslop**. None is ticked when the list opens. Its buttons are
 **Whole app**, **Since last completed** (only when every ticked pass offers it)
 and **Deep**. The list says **Tick passes and choose one run for all of them.
 They join the plan's Passes and run one after another, each in its own turn.**
@@ -137,20 +138,25 @@ at the top runs within that review.**
 
 Once the plan is at its passes:
 
-- **Continue**, which names the passes left, such as **Continue (8 passes
-  left)**, runs the plan's next pass: its first one not ticked.
 - **Run Review again**, under each done pass, unticks it and runs it now.
 - **Restart from the first pass** unticks every pass and runs the first.
 
-Each sends a short message as yours, such as **Continue the plan's passes.**
-Before Senior's review they are refused with **This plan's passes start once
-Senior has reviewed the plan.**
+While some passes are not done yet, the list says **Continue is above the
+message box.** The next step there shows the plan's passes, such as **Plan: 1
+of 9 passes done** and **Next: Security pass (the plan's changes), then 7 more
+passes.**, and its **Continue** runs the plan's next pass: its first one not
+ticked. When a pass of the plan waits (you stopped it, or it was interrupted),
+**Continue** carries on that pass instead of starting another. While a pass
+runs, the card says **Running …** and where it is among the plan's passes,
+such as **Pass 2 of 9, then 7 more passes.** See [The next step above the
+message box](plan-steps.md#the-next-step-above-the-message-box).
 
-While the plan is at its passes and some are not done yet, the line above the
-message box shows them too, whenever a pass could start (no turn or goal
-running): **This plan's passes: 1 of 9 done**, with the same **Continue (8
-passes left)**. It is the list's Continue, so either one does the same. Once
-every pass is done, the line goes.
+These, and the card's **Continue** when no pass waits, send a short message as
+yours, such as **Continue the plan's passes.** Before Senior's review they are
+refused with **This plan's passes start once
+Senior has reviewed the plan.** During a goal the list says **A pass can't
+start during a goal. Continue it above the message box, or cancel it in Goal,
+first.**
 
 ### How each pass runs
 
@@ -194,8 +200,8 @@ carries on in its next turn. Say **don't ask, pick your recommendation** in the
 chat and it is written into Progress with the time; every later step then picks
 the recommended answer and records the choice instead of waiting.
 
-**Stop** pauses the plan at that pass. **Continue** in the list, or **Resume**
-in the chat, runs it again from the plan.
+**Stop** pauses the plan at that pass. **Continue** above the message box runs
+it again from the plan.
 
 The last pass (or Senior's review, for a plan without passes or whose only
 pass is the Review it runs) is the plan's
@@ -214,14 +220,14 @@ plan](full-test-suite.md).
 - A pass the Genesis serving this project can't run holds the plan at that
   pass, skipping nothing: **User experience pass can't run:** followed by the
   reason, then **Change the plan's Passes, or put it right and choose Continue
-  in Passes.**
+  above the message box.**
 - An item whose name isn't one of Genesis's passes (Genesis changed since the
   plan was written, say) holds the plan at that item, naming Genesis's passes
   and the fix: **UX pass can't run: the plan names “UX pass”, a pass Genesis
   doesn't have. Genesis's passes are “Deslop”, “UI pass”, … and “Review”.
   Rename the plan's Passes item “UX pass: the plan's changes” to one of them,
-  then choose Continue in Passes.** Ask Senior to rename it, then select
-  **Continue**.
+  then choose Continue above the message box.** Ask Senior to rename it, then
+  choose **Continue**.
 - When Vibe64 can't tell where the plan's work started, a pass over the plan's
   changes holds the plan the same way: **Review can't run: Vibe64 can't tell
   where this plan's work started in the session's history.** Vibe64 never runs
@@ -253,8 +259,8 @@ ask in the chat and Senior changes the item.
 - **Review** and **Security pass** are always ticked and can't be unticked:
   each says **Always in a new plan's Passes.**
 - **Data pass**, **Quality pass**, **UI pass** and **Deslop** are ticked in a
-  new chat; **User experience pass**, **Speed pass** and **Visual identity** are
-  not.
+  new chat; **Test pass**, **User experience pass**, **Speed pass** and
+  **Visual identity** are not.
 - A pass whose Genesis offers a deep run over a plan's changes also has a
   **Deeply** tick, which you can tick once **After a plan** is ticked. Its item
   then reads **the plan's changes, deeply**. None is ticked in a new chat.
@@ -305,7 +311,7 @@ Each pass has an interval, from Genesis's advice on when to run it:
 | --- | --- | --- |
 | after each change | Deslop, UI pass, Review | 7 days and 20 commits |
 | once a first working version exists | Visual identity | 90 days and 30 commits |
-| every few weeks of active work | Quality pass, Data pass, Security pass, User experience pass, Speed pass | 21 days and 30 commits |
+| every few weeks of active work | Quality pass, Data pass, Security pass, User experience pass, Speed pass, Test pass | 21 days and 30 commits |
 
 A pass is suggested once both parts of its interval have passed since it
 last completed: the days, and that many commits. A pass that was never

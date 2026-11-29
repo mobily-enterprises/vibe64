@@ -108,10 +108,11 @@ the plan in a turn of its own, and once the change is saved Vibe64 continues the
 implementation in a new turn without you asking (**Plan changed. Implementation
 continues.**). If your request replaces the plan with a new one instead, the
 new plan waits for your go-ahead. Only a question for you or **Stop** pauses
-the plan; **Continue implementation** resumes it from the plan as it now is,
-including items ticked or changed meanwhile. A turn that builds another item
-starts a fresh allowance of automatic steps. The line above the message box
-says where the plan is; see [The plan's status line](plan-steps.md#the-plans-status-line).
+the plan; **Continue**, above the message box, resumes it from the plan as it
+now is, including items ticked or changed meanwhile. A turn that builds another
+item starts a fresh allowance of automatic steps. The next step above the
+message box says where the plan is; see [The next step above the message
+box](plan-steps.md#the-next-step-above-the-message-box).
 
 After implementation, Auto adds Senior's review only in one case: Junior
 implemented an involved plan and that plan is still active. That review runs
@@ -129,10 +130,11 @@ for your answer, whatever outcome the agent reported, including when the agent
 adds a short message after the questions, such as "I'll continue once you've
 answered." The composer and this wait read the same questions: the newest among
 the agent's last ten messages since your latest message. Auto never
-moves to Senior's review of the plan, continues or completes past an open question. The notice
-says **Waiting for your answer. Reply in chat to continue.** and offers no stage
-**Continue** action; reopening the session or recovery after a restart sends
-nothing. Your reply is a new request that Router routes as usual, so answering
+moves to Senior's review of the plan, continues or completes past an open question. The next
+step above the message box says what needs you, such as **Item 2 of 6, Replies
+join their thread needs you** and **It asked you something. Reply below; your
+reply goes back to it.**, and offers no **Continue**; reopening the session or
+recovery after a restart sends nothing. Your reply is a new request that Router routes as usual, so answering
 "Yes, fix them" starts implementation, which, for a plan, Senior then reviews.
 A reply to a plan's pass that asked you questions goes straight back to that
 pass instead, on Senior, without Router. So does a reply to Senior's review of a
@@ -144,8 +146,8 @@ the plan's other passes run. At Planning with an active saved plan,
 The agent's concrete explanation appears as an ordinary **Status** message in
 chat. It is evidence of the reported work, not independent verification.
 Auto waits after two consecutive turns without reported progress or eight
-automatic steps. Inspect the reason and select **Continue planning**, **Continue implementation**, or **Continue review**,
-matching the waiting stage, to continue with a fresh allowance. This does not grant permission to change the product scope.
+automatic steps. Inspect the reason and choose **Continue** above the message box to carry on the
+waiting stage with a fresh allowance. This does not grant permission to change the product scope.
 
 The steps Vibe64 sends by itself (the next **Continue implementation**, a review,
 a plan's pass, or a turn resumed after a server restart) run as you, the person
@@ -185,7 +187,7 @@ routes afresh as usual (naming **Senior** or **Junior** in it still chooses the
 role). It never joins the stopped turn; sent while that turn is still ending, it
 waits a few seconds for it to end, and if it is still ending after that, the
 message is left unsent for you to send again.
-A late successful result cannot undo Stop. Select the stage-specific **Continue** action when ready;
+A late successful result cannot undo Stop. Choose **Continue** above the message box when ready;
 this starts a fresh turn at that stage. A failed or interrupted turn, or
 one ending without a confirmed outcome, leaves **Waiting** with a concrete reason.
 
@@ -199,10 +201,11 @@ server run, opening a session never sends another turn.
 Another turn can come before an automatic step, such as Senior's review of a
 built plan: a message from another session gets its answer, or a turn is still
 running, or a question or approval is pending when the step is ready. The step
-is then not dropped. The notice says, for example, **Senior's review starts by
-itself once the current turn ends** (**Senior's review and Review pass starts
-by itself …** when the review runs the plan's Review), and the plan's line says
-**Plan: Senior review starts when this answer ends**. When that turn ends, Vibe64 decides the
+is then not dropped. The next step above the message box says, for example,
+**Next: Senior review, when this answer ends** and **It starts by itself.**
+(**Next: Senior review and Review pass, …** when the review runs the plan's
+Review), and its **Details** say **Senior's review starts by itself once the
+current turn ends**. When that turn ends, Vibe64 decides the
 step again from the conversation and plan as they are then and starts it, with
 no page open. If the server restarted first, it does so as it starts up again.
 The step waits for you instead when:
@@ -214,15 +217,25 @@ The step waits for you instead when:
   so this step waits for you: Continue takes it**);
 - the plan changed so that the step no longer fits it: send a new request.
 
+A step its AI account refuses before anything is sent (the account is signed
+out in **AI Accounts**, say, or the AI says it isn't signed in) waits for an
+account instead: the step's line gives the account's own words and then
+**Vibe64 starts this step once an AI account you can use is set in AI
+Accounts.** Once you set one there, Vibe64 decides the step again as above and
+starts it by itself, once; **Continue** still starts it at any time.
+
 Another session's messages and Vibe64's own notes are never your word on it.
 A message from another session that arrives just as the turn before the step
 ends gets its own answer first, and the step starts once that answer ends; it
 never replaces the step.
-When the step waits for you, its stage-specific **Continue** action takes it from
+When the step waits for you, **Continue** above the message box takes it from
 the conversation as it now is.
-An unsent handoff shows **Stop** beside its stage-specific **Continue** action. Stopping it preserves
+An unsent handoff shows **Stop** beside **Continue**. A step that starts by
+itself once the running answer ends shows **Don't start it** instead, which
+keeps it from starting and leaves the answer running; the message box's
+**Stop** stops the running answer and that step with it. Either preserves
 history and file changes, and lets you send a new request; nothing starts by
-itself after Stop. A delivery check remains
+itself after it. A delivery check remains
 necessary for an uncertain attempt; stopping does not prove it was never delivered.
 
 Recovery errors and controls stay above the composer; workflow explanations stay
@@ -246,7 +259,7 @@ plan's Passes start with the ticks under **After a plan** in
 [Passes](passes.md#choose-the-passes-each-new-plan-starts-with): **Review** and
 **Security pass** always; **Data pass**, **Quality pass**, [UI
 pass](ui-pass.md) and **Deslop** for new chats. **Stop** during a pass pauses
-the plan at that pass; **Continue** in Passes runs it again. Work without a plan
+the plan at that pass; **Continue** above the message box runs it again. Work without a plan
 ends after its implementation, with no Senior turn, and goes straight to
 **Save**. Nothing runs when a turn ends. Senior, Junior and Custom work the
 same way, except that only a Senior chat reviews a plan and runs its passes;
@@ -258,19 +271,18 @@ Unfinished checks continue in Senior's review of the plan; substantial necessary
 rework returns to Junior and comes back to Senior. A changed product requirement
 needs your decision. Planning-only work waits for your request to implement it.
 
-Waiting workflow controls show only the available actions above the composer.
+The next step above the composer shows only the actions available now.
 In chat history, select **Workflow details** to expand a saved outcome and its
 reason; select it again to collapse it. Restored outcomes are also collapsed.
 A separate delivery or cleanup error retains its own **Details** and recovery
 actions until resolved. Clicking a workflow action immediately shows **Starting…**,
 **Continuing…**, or **Checking…** on that button while it is submitted. Other
 workflow submissions are disabled until it settles. While the assistant answers
-a message, **Implement plan** and the **Continue** buttons stay greyed out with
-the reason beside them, **Available when this answer ends.** (or **Available
-once your message is sent.** while your message is sent), and the plan's status
-line says the same; **Check delivery** stays available. **Continue planning**,
-**Continue implementation**, and **Continue review** act on the saved workflow
-without resending its original chat message. **Check delivery** inspects the saved
+a message, **Implement plan** and **Continue** stay greyed out with the reason
+under them, **Continue is available when this answer ends.** (or **… once your
+message is sent** while your message is sent); **Check delivery** stays
+available. **Continue** acts on the saved workflow without resending its
+original chat message. **Check delivery** inspects the saved
 attempt without starting another copy. If a control cannot start or the saved
 plan has changed, Vibe64 says why in a message at the bottom of the screen and
 beside the controls. The reason beside the controls stays until you press a
@@ -279,8 +291,8 @@ new stage, state or delivery); inspect the current state before trying again.
 **Implement plan** still sends a new request, and shows a refusal the same way
 if that request cannot start.
 
-When Auto is waiting at Planning with an active saved plan, the notice offers
-**Implement plan**, **View plan** and **Stop**. These are
+When Auto is waiting at Planning with an active saved plan, the next step says
+**Plan ready** and offers **Implement plan** and **View plan**. These are
 specific alternatives, not a generic “resume” command. **View plan** opens the
 existing Current plan dialog without sending anything. To revise the saved plan,
 send the requested changes through the composer. **Implement plan** sends
@@ -289,13 +301,12 @@ it starts Junior implementation, followed by Senior's review of the plan. Your
 composer draft and attachments remain untouched. The button cannot reinterpret
 the original planning request or become another automatic planning continuation.
 
-Planning, implementation, review and delivery-recovery notices use a compact
-layout. The summary and actions share a row when space permits and wrap on narrow
+The next step is a compact card: an icon, its headline and lines, then its
+actions, which share a row when space permits and take their own row on narrow
 screens. **Details** expands the full explanation; touch controls remain easy to tap.
 
-Without an active saved plan, paused Planning offers **Continue planning**.
-Only the relevant stage's continuation appears: paused Implementation offers
-**Continue implementation** and paused Review offers **Continue review**. An
+Without an active saved plan, paused Planning, Implementation or Review offers
+**Continue**, which carries on that stage and no other. An
 uncertain delivery offers **Check delivery** instead; it does not offer implementation.
 If the selected plan changed or is no longer active, implementation is refused:
 open **View plan**, inspect the current document, and send your intended request
@@ -319,7 +330,7 @@ request and use the ordinary **Send** button (or speak a new request). Sending
 replaces that failed, unsent handoff; it does not complete that work. So does a
 request you send while a step waits for another turn to end: your request
 replaces the step, and nothing starts the step afterwards.
-The previous coding history, plan and file changes remain. The stage-specific **Continue** action still
+The previous coding history, plan and file changes remain. **Continue** above the message box still
 continues the retained stage, and **Stop** cancels it without sending new work.
 A handoff with unconfirmed delivery still requires **Retry** first.
 Colleague can explain these choices and offer to help you continue; sending new

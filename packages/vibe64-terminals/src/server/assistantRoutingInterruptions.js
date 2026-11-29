@@ -1,10 +1,10 @@
-import { VIBE64_ASSISTANT_ACCESS_ERROR_CODES } from "@local/vibe64-runtime/shared";
 import { assistantGoalIsActive } from "@local/vibe64-runtime/shared/assistantRouting";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { turnInterruptionAccountWait } from "../shared/turnInterruptionText.js";
-import { read, activeMessage, owesStep, waitsForAccount } from "./assistantRoutingRequests.js";
+import { read, activeMessage, owesStep, turnAtWork, waitsForAccount } from "./assistantRoutingRequests.js";
 import {
+  ACCOUNT_REFUSALS,
   INTERRUPTION_CAUSE,
   TURN_RESUME_BACKOFF_MS,
   interruptionLoopError,
@@ -13,6 +13,7 @@ import {
   nextTurnInterruptions,
   resumeNoteForAi,
   resumePolicy,
+  signInRefusedAgain,
   turnEnding
 } from "./turnInterruptions.js";
 
@@ -23,21 +24,12 @@ import {
 /** @typedef {import("./types.js").AssistantRoutingDecisions} AssistantRoutingDecisions */
 
 /**
- * The refusals of an AI account its person can't use now (not connected or signed out, or another person's), and the
- * engine's fence when the account changed between that check and the send: a resume so refused waits for an account.
- */
-const ACCOUNT_REFUSALS = Object.freeze([
-  VIBE64_ASSISTANT_ACCESS_ERROR_CODES.UNAVAILABLE,
-  VIBE64_ASSISTANT_ACCESS_ERROR_CODES.RESTRICTED,
-  "vibe64_assistant_connection_changed"
-]);
-
-/**
  * What follows a chat turn that an interruption ended (turnInterruptions.js): what ended it, its red entry in the
  * chat's history, and its resume once in the same conversation, now or after a short wait, or why not. A request an
  * earlier server left before its message reached the AI is sent now under the same loop rule. A turn its AI account
  * stopped (signed out, or a resume the account refused) waits for an account its person can use, and setting one
- * continues it once (continueAfterAccountSet).
+ * continues it once (continueAfterAccountSet); one signed out whose end comes once such an account is set again
+ * continues at once, the account set before its end or after it alike.
  * @param {object} dependencies
  * @param {AssistantRoutingState} dependencies.routingState
  * @param {AssistantRoutingRecords} dependencies.records
@@ -48,6 +40,8 @@ const ACCOUNT_REFUSALS = Object.freeze([
  *   dependencies.exclusiveAfterWrites The lock for what a turn leaves behind, which waits out a Save or Update.
  * @param {(context: object, state: object, error: any) => Promise<boolean>} dependencies.oweRefusedStep Leaves a
  *   resume another turn came before owed until a turn ends, instead of failed (assistantRoutingOwedSteps.js).
+ * @param {(context: object, state: object) => Promise<void>} dependencies.continueAfterAccount Starts an automatic
+ *   step its AI account refused, once an account is set, as an owed step (assistantRoutingOwedSteps.js).
  * @param {import("./types.js").ServerRun} dependencies.serverRun This editor process's run, against which a turn an
  *   earlier run sent is told apart, with how that run ended.
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger Where each interrupted turn's
@@ -61,6 +55,7 @@ function createAssistantRoutingInterruptions({
   admission,
   exclusiveAfterWrites,
   oweRefusedStep,
+  continueAfterAccount,
   serverRun,
   logger
 }) {
@@ -117,18 +112,18 @@ function createAssistantRoutingInterruptions({
    * Leaves a turn its AI account stopped waiting for an account its person can use, its prepared resume unsent: its
    * interruption is marked with that resume (waitsForAccount) and not resumed, so setting an account continues it
    * once (continueAfterAccountSet), and its red entry says so, once. `error` is the account's refusal; none after a
-   * sign-out.
+   * sign-out. `connected`: the AI refused the sign-in again although AI Accounts shows the account connected.
    */
-  async function waitForAccount(sessionId, context, state, interruption, error = "") {
+  async function waitForAccount(sessionId, context, state, interruption, error = "", { connected = false } = {}) {
     const entry = state.interruptions.at(-1);
     entry.awaitsAccount = state.followup.messageId;
     entry.resumedAt = null;
     state.status = "waiting";
     state.delivery = "pending";
     delete state.resumeAt;
-    state.error = turnInterruptionAccountWait(interruption.cause, error);
+    state.error = turnInterruptionAccountWait(interruption.cause, error, { connected });
     await records.save(context, state);
-    await records.writeNotice(context, state, interruptionNotice(interruption, "account", { error }));
+    await records.writeNotice(context, state, interruptionNotice(interruption, "account", { error, connected }));
     logOutcome(sessionId, context, interruption, "waiting_for_account", error ? { error } : {});
     await countCrashTurn(interruption, false);
   }
@@ -177,11 +172,12 @@ function createAssistantRoutingInterruptions({
   /**
    * The loop rule, then the resume: what the interruption decides for a request whose resume is prepared. The
    * loop stops it with Continue offered, in red; otherwise it is resumed now or, after a lost connection or an
-   * overloaded AI service, after the backoff.
+   * overloaded AI service, after the backoff. A sign-out it gets here goes on at once (afterInterruption decided it).
+   * @param {{ newConnection?: boolean }} [options] newConnection: it goes on on an AI account set while it ran
    * @returns {Promise<void>}
    */
-  async function decideResume(sessionId, context, state, interruption, routingOptions) {
-    const policy = resumePolicy(interruption.cause);
+  async function decideResume(sessionId, context, state, interruption, routingOptions, { newConnection = false } = {}) {
+    const policy = interruption.cause === INTERRUPTION_CAUSE.SIGN_IN ? "now" : resumePolicy(interruption.cause);
     const decision = nextTurnInterruptions(state.interruptions, interruption, Date.now());
     if (decision.repeated) return;
     state.interruptions = decision.history;
@@ -197,22 +193,26 @@ function createAssistantRoutingInterruptions({
     if (policy === "later") {
       state.status = "waiting";
       state.resumeAt = new Date(Date.now() + TURN_RESUME_BACKOFF_MS).toISOString();
-      state.error = "Vibe64 resumes this turn shortly. Choose Continue to resume it now, or Cancel to leave it.";
+      state.error = "Vibe64 resumes this turn shortly. Choose Continue to resume it now, or Stop to leave it.";
       await records.save(context, state);
       await records.writeNotice(context, state, interruptionNotice(interruption, "resuming", { resumeAt: state.resumeAt }));
       logOutcome(sessionId, context, interruption, "resume_scheduled", { resumeAt: state.resumeAt });
       scheduleResume(sessionId, state, routingOptions);
       return;
     }
-    await resumeNow(sessionId, context, state, interruption);
+    await resumeNow(sessionId, context, state, interruption, { newConnection });
   }
 
   /**
    * An ended turn the person did not complete: the chat's history gets the red entry, and the request continues in
    * the same conversation with Vibe64's note leading its follow-up (decideResume). A turn its AI account was signed
-   * out of waits, its resume prepared, for the account to be set again (waitForAccount). A turn the person stopped, or
-   * one a usage limit or the AI's own error ended, is not resumed: its entry says why. A Main chat goal's turn is the
-   * goal's own recovery's; this leaves it.
+   * out of waits, its resume prepared, for the account to be set again (waitForAccount), unless an account its person
+   * can use is set already: it then goes on at once, once, as an account set after its end would continue it. The
+   * account may have been set again while it ran (continueAfterAccountSet noted it), or the AI's refusal was its own
+   * (AI Accounts shows the account connected). Refused again right after such a continuation, with no account set
+   * while it ran, it waits (signInRefusedAgain), so it never loops. A turn the person stopped, or one a usage limit or
+   * the AI's own error ended, is not resumed: its entry says why. A Main chat goal's turn is the goal's own recovery's;
+   * this leaves it.
    * @returns {Promise<boolean>} whether the request was settled here
    */
   async function afterInterruption(sessionId, context, state, interruption, routingOptions) {
@@ -231,6 +231,9 @@ function createAssistantRoutingInterruptions({
       return false;
     }
     const signedOut = interruption.cause === INTERRUPTION_CAUSE.SIGN_IN;
+    // An AI account was set while this turn ran: the account its end met may not be the one set now.
+    const accountSet = signedOut && Boolean(state.turnId) && state.accountSetDuringTurn === state.turnId;
+    delete state.accountSetDuringTurn;
     if (!signedOut && resumePolicy(interruption.cause) === "never") {
       await records.writeNotice(context, state, interruptionNotice(interruption, neverResumedOutcome(interruption.cause)));
       logOutcome(sessionId, context, interruption, "skipped", { reason: interruption.cause });
@@ -241,12 +244,15 @@ function createAssistantRoutingInterruptions({
     const restarted = await plannedRestart().resumeNote({ sessionId });
     const resumeNote = restarted ? `[${restarted}]` : resumeNoteForAi(interruption);
     await records.prepareFollowup(context, state, state.stage ?? null, { resumeNote });
-    if (!signedOut) {
-      await decideResume(sessionId, context, state, interruption, routingOptions);
-      return true;
+    if (signedOut) {
+      const refused = await accountRefusal(context, state);
+      if (refused || !accountSet && signInRefusedAgain(state.interruptions, Date.now())) {
+        state.interruptions = nextTurnInterruptions(state.interruptions, interruption, Date.now(), { resumes: false }).history;
+        await waitForAccount(sessionId, context, state, interruption, "", { connected: !refused });
+        return true;
+      }
     }
-    state.interruptions = nextTurnInterruptions(state.interruptions, interruption, Date.now(), { resumes: false }).history;
-    await waitForAccount(sessionId, context, state, interruption);
+    await decideResume(sessionId, context, state, interruption, routingOptions, { newConnection: accountSet });
     return true;
   }
 
@@ -254,15 +260,31 @@ function createAssistantRoutingInterruptions({
    * A turn its AI account stopped (waitsForAccount), now that an AI account is set: it continues once, through the
    * resume every interrupted turn takes, as the person it ran for, under the session's lock, whatever it was doing.
    * Another event, here or on another server, then finds nothing marked; one whose account its person still can't use
-   * goes on waiting. A chat idle when the account changed has nothing marked, whatever its plan.
-   * @returns {Promise<{ resumed: true } | { waiting: true } | { skipped: true }>} what it did
+   * goes on waiting. A chat idle when the account changed has nothing marked, whatever its plan. A turn still at work
+   * is noted instead (`accountSetDuringTurn`, its turn's id): should a sign-out end it, its end, decided after this
+   * set, continues it once (afterInterruption). Under the same lock, a turn whose end was being decided as this set
+   * came is found waiting here, so neither order leaves it waiting for an account set that has passed.
+   * @returns {Promise<{ resumed: true } | { waiting: true } | { skipped: true, atWork?: true }>} what it did
    */
   async function continueAfterAccountSet(sessionId, options) {
     let result = { skipped: true };
     await exclusiveAfterWrites(sessionId, options, async context => {
       if (admission.isClosing() || routingState.running.has(records.keyFor(sessionId, context))) return;
       const state = await read(context.runtime.store, sessionId);
+      if (turnAtWork(state)) {
+        result = { skipped: true, atWork: true };
+        if (state.accountSetDuringTurn === state.turnId) return;
+        state.accountSetDuringTurn = state.turnId;
+        await records.save(context, state);
+        return;
+      }
       if (!waitsForAccount(state)) return;
+      if (state.followup.awaitsAccount) {
+        // An automatic step its account refused: decided again now, as an owed step.
+        await continueAfterAccount(context, state);
+        result = state.status === "working" ? { resumed: true } : { waiting: true };
+        return;
+      }
       const entry = state.interruptions.at(-1);
       delete entry.awaitsAccount;
       entry.resumedAt = new Date().toISOString();

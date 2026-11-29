@@ -27,6 +27,7 @@
     "./server/nativeConversationBindings": "./src/server/nativeConversationRetirement.js",
     "./shared/launchPreviewProtocol": "./src/shared/launchPreviewProtocol.js",
     "./shared/assistantWorkPlan": "./src/shared/assistantWorkPlan.js",
+    "./shared/assistantNextStep": "./src/shared/assistantNextStep.js",
     "./shared/sessionWorkProblem": "./src/shared/sessionWorkProblem.js",
     "./shared/sessionWorkChanges": "./src/shared/sessionWorkChanges.js",
     "./shared/turnInterruptionText": "./src/shared/turnInterruptionText.js",
@@ -117,9 +118,9 @@
     }
   },
   "dependencies": {
-    "@jskit-ai/jskit-catalog": "0.2.125",
-    "@jskit-ai/kernel": "0.2.36",
-    "@jskit-ai/uploads-runtime": "0.2.36",
+    "@jskit-ai/jskit-catalog": "0.2.127",
+    "@jskit-ai/kernel": "0.2.38",
+    "@jskit-ai/uploads-runtime": "0.2.38",
     "@local/vibe64-core": "0.1.0",
     "@local/vibe64-execution": "0.1.0",
     "@local/vibe64-genesis": "0.1.0",
@@ -128,8 +129,8 @@
     "@local/studio-terminal-core": "0.1.0",
     "json-rest-schema": "^1.0.16",
     "strip-ansi": "^7.2.0",
-    "@jskit-ai/assistant-core": "0.2.99",
-    "@jskit-ai/assistant-runtime": "0.2.107",
+    "@jskit-ai/assistant-core": "0.2.101",
+    "@jskit-ai/assistant-runtime": "0.2.109",
     "@local/vibe64-usage-recording": "0.1.0"
   }
 }

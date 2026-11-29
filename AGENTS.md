@@ -27,8 +27,10 @@ Read the guide's page before the work it covers:
   `https://mobily-enterprises.github.io/jskit-ai/guide/framework/material-3`
 - tests:
   `https://mobily-enterprises.github.io/jskit-ai/guide/framework/typed-features#test-files-run-in-parallel`,
-  and browser tests:
-  `https://mobily-enterprises.github.io/jskit-ai/guide/framework/ui-operations#browser-verification`
+  browser tests:
+  `https://mobily-enterprises.github.io/jskit-ai/guide/framework/ui-operations#browser-verification`,
+  and a slow or failing suite, run whole first:
+  `https://mobily-enterprises.github.io/jskit-ai/guide/framework/test-pass`
 - a new capability: the pattern library; read the narrow pattern completely
   before implementing.
 

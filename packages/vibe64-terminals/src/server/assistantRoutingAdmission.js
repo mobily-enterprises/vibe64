@@ -13,21 +13,14 @@ import {
   ASSISTANT_ROUTING_REQUEST_SCHEMA,
   STATE_KEY,
   failure,
-  followupFitsPlan,
   joinSteering,
   passesOwedStep,
   read,
-  readCancelled,
-  usesWorkPlan
+  readCancelled
 } from "./assistantRoutingRequests.js";
 import { answerWholeChecks, declineWholeChecks } from "./assistantWholeChecks.js";
+import { continuable, createAssistantRoutingContinue } from "./assistantRoutingContinue.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
-
-/** Continue's refusal of a step whose plan changed so that it no longer fits. */
-const retainedPlanChanged = () => failure(
-  "The retained plan changed. Inspect it and send a fresh request.",
-  "vibe64_assistant_routing_retained_plan_changed"
-);
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").AssistantRoutingState} AssistantRoutingState */
@@ -157,6 +150,7 @@ function createAssistantRoutingAdmission({
   logger
 }) {
   let closing = false;
+  const { continueRequest } = createAssistantRoutingContinue({ records, decisions, delivery, listPasses });
 
   /**
    * A steer joins the running turn, so while a Save or Update holds the agent-write lock it goes straight to that turn
@@ -227,6 +221,7 @@ function createAssistantRoutingAdmission({
       }
     }
   }
+
 
   async function route(sessionId, input, options) {
     if (options.purpose && options.purpose !== "junior") throw new TypeError("Generated main-chat work must declare Junior.");
@@ -302,53 +297,11 @@ function createAssistantRoutingAdmission({
         if (!routingState.allowAuto && state?.mode === "auto") {
           throw failure("Auto is available in Main chat only. Choose Senior or Junior and send a fresh request.", "vibe64_assistant_routing_auto_retry_unavailable");
         }
-        if (state?.messageId !== input.messageId || state.status !== "waiting" ||
-            !state.followup &&
-              state.delivery !== "uncertain" &&
-              !(state.delivery === "accepted" && (state.workflow || state.stage === "planning"))) {
+        if (state?.messageId !== input.messageId || !continuable(state)) {
           throw failure("There is no pending workflow to resume.", "vibe64_assistant_routing_nothing_to_resume");
         }
         if (state.awaitingAnswer) throw failure("Answer the question in chat. Your reply starts the next step.", "vibe64_assistant_routing_answer_required");
-        if (state.delivery !== "uncertain") {
-          // Continuing a plan's passes, after Stop too, runs the plan's next pass as the plan now says.
-          if (state.stage === "pass") {
-            const plan = await readWorkPlan(context);
-            const next = workPlanAtPasses(plan) ? await nextPlanPass(context, plan, listPasses) : null;
-            if (!next) throw failure("This plan has no pass left to run. Open the plan to check it.", "vibe64_assistant_routing_plan_passes_done");
-            if (next.problem) throw failure(`${next.title} can't run: ${next.problem}`, "vibe64_assistant_routing_plan_pass_blocked");
-            state.pass = { id: next.id, title: next.title, item: next.item, request: next.request };
-            state.planInvolved = true;
-            for (const field of ["outcome", "passReply", "planPassNote"]) delete state[field];
-            await records.prepareFollowup(context, state, "pass");
-          } else if (state.delivery === "accepted" || state.followup && !Array.isArray(state.followup.messages)) {
-            const plan = usesWorkPlan(state) ? await readWorkPlan(context) : null;
-            // Continue resumes an implementation from the plan as it now is; another stage needs the plan it left.
-            if (usesWorkPlan(state) && plan?.revision !== (state.followup?.planRevision || state.workPlan?.revision) &&
-                !(state.stage === "implementation" && plan?.status === "active")) throw retainedPlanChanged();
-            await records.prepareFollowup(context, state, state.stage);
-          } else if (state.followup) {
-            // The person's Continue is newer than the conversation: the step goes on from it as it is, if the plan fits.
-            const plan = usesWorkPlan(state) ? await readWorkPlan(context) : null;
-            if (!followupFitsPlan(state, plan, { continued: true })) throw retainedPlanChanged();
-            await records.refreshFollowup(context, state, plan);
-          }
-          state.stopped = false;
-          state.status = "working";
-          state.delivery = "pending";
-          state.steps = 0;
-          state.stalledTurns = 0;
-        }
-        try {
-          await decisions.admitMigratedRequest(context, state);
-          // The person's Continue sends the follow-up: it is theirs, under their request.
-          direct = await delivery.deliver(sessionId, { ...context, continuedByPerson: true }, state, Boolean(state.followup));
-        } catch (error) {
-          state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
-          state.status = "waiting";
-          state.error = error.message;
-          await records.save(context, state);
-          throw error;
-        }
+        direct = await continueRequest(sessionId, context, state);
         return;
       }
       if (!preferences) {
@@ -424,6 +377,14 @@ function createAssistantRoutingAdmission({
       if (routingState.running.has(key)) {
         throw failure("This conversation is preparing a request. Cancel it or wait before sending another.", "vibe64_assistant_routing_request_preparing");
       }
+      // The plan's Continue while one of its steps at its passes waits for Continue (a pass, or Senior's review with
+      // its Review pass) continues that request, as its own Continue does. Replacing it would save it stopped and
+      // leave its step behind: its account wait, Senior's plan review, or the step itself when the new one is refused.
+      if (passRequest?.action === "continue" && continuable(state) && !state.awaitingAnswer && !state.helper &&
+          (state.stage === "review" ? Boolean(state.reviewPass) : state.stage === "pass" && workPlanAtPasses(await readWorkPlan(context)))) {
+        direct = await continueRequest(sessionId, context, state);
+        return;
+      }
       implementing = state?.messageId !== input.messageId && state?.mode === "auto" && state.stage === "implementation" &&
         state.planInvolved === true && state.status === "waiting" && !state.stopped;
       if (state?.messageId !== input.messageId && assistantRoutingRequestCanBeReplaced(state)) {
@@ -467,7 +428,7 @@ function createAssistantRoutingAdmission({
         records.mark(input.messageId, "goal-read");
         if (explicit && assistantGoalIsActive(goal)) {
           throw failure(
-            `${explicit.name} can't start during the current goal. Open Goal and choose Resume goal to finish it, or Cancel goal to end it, then send ${explicit.name} again.`,
+            `${explicit.name} can't start during the current goal. Choose Continue above the message box to finish it, or Cancel goal to end it, then send ${explicit.name} again.`,
             `vibe64_assistant_goal_${explicit.code}_blocked`
           );
         }

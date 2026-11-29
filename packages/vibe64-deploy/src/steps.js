@@ -174,7 +174,7 @@ function labelledAs(observed, record, kind, name) {
  * @param {any} context.needs needsOfStack's needs
  * @param {any} context.record the record, its `run` this Deploy's
  * @param {any[]} context.observed the adapter's inventory now
- * @param {{ id: string, declarations: Record<string, any>, digests: Record<string, string>, settings: Record<string, any>, env: Record<string, string>, domain: string, aliases?: string[], trustedProxies: string, port: number }} context.release
+ * @param {{ id: string, declarations: Record<string, any>, digests: Record<string, string>, settings: Record<string, any>, env: Record<string, string>, domain: string, aliases?: string[], trustedProxies?: string, port: number }} context.release
  *   `digests` each service's releaseDigest, `aliases` the domain's other names
  */
 function nextStep({ plan, needs, record, observed, release }) {
@@ -642,7 +642,9 @@ async function deploy({
     const declaration = release.declarations[service.id];
     return [service.id, releaseDigest(adapter.serviceUpload(release.archive, declaration), declaration)];
   }));
-  const trustedProxies = await firstRead(adapter, () => adapter.trustedProxies(), reading);
+  // The proxies in front of each service, where the provider names them (a provider whose edge tells each app its
+  // addresses itself names none: package.js's PROXIES_SETTING).
+  const trustedProxies = typeof adapter.trustedProxies === "function" ? await firstRead(adapter, () => adapter.trustedProxies(), reading) : "";
   const full = { ...release, digests, port: adapter.servicePort, trustedProxies, migrations: migrationsOf(adapter, needs, release) };
   // Taken once the release is read, so a release refused gives up no lease it holds.
   const lease = await takeDeployLease(adapter, start, holder);

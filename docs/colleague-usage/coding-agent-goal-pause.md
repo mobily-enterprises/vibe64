@@ -10,7 +10,7 @@ Claude's local `/goal clear` command, which makes no AI request: right away when
 Claude is idle or paused the goal itself, otherwise the next time Claude starts,
 for your next message. The chat then shows **Goal cleared:**, but Vibe64 keeps
 the goal, paused, and tells Claude so with each message; ask Claude to resume or
-continue it, or choose **Resume goal**. **Cancel goal** clears the goal with the
+continue it, or choose **Continue** above the message box. **Cancel goal** clears the goal with the
 same local command. Only **Pause goal**, or Claude's own structured Pause action, makes
 a Claude goal paused. When a turn ends any other way, for example after
 **Stop** or a server restart, the goal stays active and its chip says **Goal not
@@ -21,25 +21,26 @@ shows **Goal waits: usage limit** instead: Vibe64 continues the goal by itself
 about a minute after the limit resets, also after a server restart or deploy;
 open **Goal** to see when. Out of credit, or when no reset time is known, it
 shows **Goal paused: no credit** or **Goal paused: usage limit** and waits for
-you: a server restart does not continue it. **Pause goal**, **Resume goal** and
-**Cancel goal** are offered while it waits; **Pause goal** also keeps it from
-continuing at the reset. A reply saying the work is paused does not
+you: a server restart does not continue it. **Pause goal** and **Cancel goal**
+in **Goal**, and **Continue** above the message box, are offered while it
+waits; **Pause goal** also keeps it from continuing at the reset. A reply saying the work is paused does not
 change that; choose **Pause goal**.
 If Claude's native checker reports that the goal is impossible, or ends a turn
 after repeatedly preventing it from stopping, the goal shows **blocked**, with
 the native explanation. The
 unfinished objective remains available. A server restart does not automatically
-resume that blocked goal. Resolve the reported prerequisite, then open **Goal**
-and choose **Resume goal**; use **Cancel goal** to clear it instead. These controls
+resume that blocked goal. Resolve the reported prerequisite, then choose
+**Continue** above the message box; use **Cancel goal** in **Goal** to clear it
+instead. These controls
 work on desktop and mobile. Colleague can explain the reason and recovery steps.
 Claude in Main can also report a concrete external blocker through the structured
 Block action. It retains a short reason and the objective, stops continuation,
 and shows **Goal · blocked** without repeatedly asking Claude to continue.
 Ordinary messages and reconnecting do not resume that goal. Supply the missing
-input or resolve the prerequisite, then choose **Goal** → **Resume goal**, or ask
+input or resolve the prerequisite, then choose **Continue** above the message box, or ask
 Claude in chat to resume the goal.
 Running background agents or checks are work in progress, not an external blocker.
-This works directly after **Start goal** or **Resume goal**, without a separate
+This works directly after **Start goal** or the goal's **Continue**, without a separate
 chat message, and in the steps Vibe64 sends by itself for you, such as an Auto
 workflow's next **Continue implementation** or a turn resumed after a server
 restart. Goal commands retain the same current-access checks as ordinary
@@ -56,15 +57,17 @@ not confirmation: check that the goal chip shows **Goal paused**. If it does not
 use **Pause goal**.
 
 To carry on, ask Claude in Main chat to resume or continue the goal (for
-example “Deployment is done, continue!”), or choose **Goal** → **Resume goal**.
+example “Deployment is done, continue!”), or choose **Continue** above the
+message box.
 Claude invokes the application's structured Resume action, which works on a
 paused, blocked or waiting goal and is refused when there is nothing to resume.
 The goal continues as soon as that reply ends, through the same Resume as the
-**Resume goal** control, once, as you; until then the chip still shows the
+goal's **Continue**, once, as you; until then the chip still shows the
 goal's previous state. A server restart or deploy before then continues it too.
 **Pause goal**, **Stop** or **Cancel goal** before the reply ends keep it from
 continuing. An assistant reply saying the goal continues is not confirmation:
-check that the chip shows the goal running, or choose **Resume goal**.
+check that the chip shows the goal running, or choose **Continue** above the
+message box.
 Temporary chats, AI tasks, child agents and Colleague cannot invoke Main's
 self-pause, Resume or Block actions; Colleague can explain these steps.
 Closing, archiving or renewing a session never depends on these actions: an
@@ -75,7 +78,7 @@ accepted during that handoff. If Claude does not acknowledge the response within
 30 seconds, its process is stopped and the acknowledgement timeout is reported;
 the paused or blocked goal remains saved. **Pause goal** and **Stop** remain
 available during that wait. A server restart or deploy does not resume a paused
-goal: choose **Resume goal**, or ask Claude in chat to continue it, when you
+goal: choose **Continue** above the message box, or ask Claude in chat to continue it, when you
 want work to continue.
 You can choose **Set goal** and **Start goal** while Claude is working. The goal
 uses the same conversation's steering path, and **Goal** shows it after Claude
@@ -104,7 +107,7 @@ such as `clear` is a command, not a goal condition. Cancelling this failed attem
 does not clear the previous goal or stop newer work. A genuinely uncertain send
 still needs **Retry** to check its original delivery receipt first.
 An existing unfinished goal must be cancelled before setting a different one.
-**Resume goal** continues it in the same conversation. **Cancel goal** stops the
+The goal's **Continue** continues it in the same conversation. **Cancel goal** stops the
 work and clears the goal, including a blocked goal that Claude has already
 removed from its running process. After successful cancellation, **Set goal**
 becomes available and reopening the chat does not restore the cancelled goal.
@@ -134,7 +137,7 @@ native history, and quoted command examples remain readable.
 For a Codex goal, **Pause goal** stops automatic scheduling and the current
 conversation turn while preserving the goal. To use a different model sooner,
 choose **Pause goal**, wait for the turn to stop, change the model in **Chat mode**,
-then choose **Resume goal**. The same sequence works for Claude.
+then choose **Continue** above the message box. The same sequence works for Claude.
 For a blocked Claude goal, **Pause goal** is also available: it preserves the
 objective and stops automatic goal scheduling until you explicitly resume. An
 assistant message saying it is paused does not itself change the goal state;

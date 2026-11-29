@@ -59,8 +59,8 @@ const GENESIS_PASSES = Object.freeze([
   {
     id: "speed-pass",
     title: "Speed pass",
-    description: "Makes the app and its tests fast: tests prepared once and run in parallel, screens that load only what they need, and requests that do each piece of work once, each wait measured before and after with nothing weakened.",
-    recommend: { when: "periodic", hint: "after a stretch of changes, about every few weeks of active work, and whenever tests, pages or saves feel slow" },
+    description: "Makes the app fast: screens that load only what they need, and requests, jobs and startup that do each piece of work once, each wait measured before and after with nothing weakened. The Test pass owns the tests' speed.",
+    recommend: { when: "periodic", hint: "after a stretch of changes, about every few weeks of active work, and whenever pages, saves or startup feel slow" },
     request: "Speed pass the whole app."
   },
   {
@@ -69,6 +69,13 @@ const GENESIS_PASSES = Object.freeze([
     description: "Checks the work against what the app should do: a test that would fail without each behavior, nothing weakened or skipped, and gaps between intent, code and explanation, fixing each defect after its failing test.",
     recommend: { when: "after-change", hint: "after each saved change" },
     request: "Review the whole app."
+  },
+  {
+    id: "test-pass",
+    title: "Test pass",
+    description: "Makes the test suite prove what the app does, quickly: a test that fails without each behavior, every file owning its data and reaching no outside service, preparation once per run and files in parallel, every failure named by the run, and guidance that says exactly how the suite runs.",
+    recommend: { when: "periodic", hint: "after a stretch of changes, about every few weeks of active work, and whenever tests are slow, flaky or hard to trust" },
+    request: "Test pass the whole app."
   }
 ].map((pass) => Object.freeze({
   ...pass,
@@ -97,7 +104,8 @@ const GENESIS_MASTER_PASS = Object.freeze({
   lastRun: null,
   lastPasses: null,
   unavailable: null,
-  passes: Object.freeze(["review", "security-pass", "data-pass", "quality-pass", "speed-pass", "ux-pass", "identity-pass", "ui-pass", "deslop"]),
+  passes: Object.freeze(["review", "test-pass", "security-pass", "data-pass", "quality-pass", "speed-pass", "ux-pass", "identity-pass", "ui-pass",
+    "deslop"]),
   runs: Object.freeze([Object.freeze({
     id: "whole",
     label: sized("Whole app"),

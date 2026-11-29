@@ -4,22 +4,23 @@ import { createVuetify } from "vuetify";
 import { afterEach, expect, it, vi } from "vitest";
 import { SHELL_WEB_ERROR_RUNTIME_KEY } from "@jskit-ai/shell-web/client/error";
 import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
-import RoutingNotice from "../../src/components/studio/vibe64-session/Vibe64RoutingNotice.vue";
+import NextStep from "../../src/components/studio/vibe64-session/Vibe64NextStep.vue";
 
 // Main chat's workflow actions as the person presses them above its composer: the chat's own setup, with the
-// composer's other parts stubbed, and the notice rendered from what the chat passes it. The shell's error runtime,
+// composer's other parts stubbed, and its next step rendered from what the chat passes it. The shell's error runtime,
 // which shows the snackbar, is the app's, as the shell provides it.
 const feedback = { report: vi.fn(() => ({})), dismiss: vi.fn() };
 vi.mock("@jskit-ai/assistant-core/client/conversation", () => ({
   AssistantQuestionInputs: { render: () => null }, AssistantComposerSupport: { render: () => null }
 }));
 vi.mock("../../src/composables/useVibe64MainChatPromptHints.js", () => ({ useVibe64MainChatPromptHints: () => ({}) }));
-vi.mock("../../src/composables/useVibe64Passes.js", () => ({ useVibe64Passes: () => ({ recommendation: { value: null } }) }));
+vi.mock("../../src/composables/useVibe64Passes.js", async (importOriginal) => ({ ...await importOriginal(),
+  useVibe64Passes: () => ({ recommendation: { value: null }, plan: { value: null }, planProgress: { value: { done: 0, total: 0, left: 0 } } }) }));
 vi.mock("../../src/composables/useVibe64SessionTypingPresence.js", () => ({
   useVibe64SessionTypingPresence: () => ({ blur() {}, noteInputActivity() {}, submit() {}, typingLabel: { value: "" } })
 }));
 for (const child of ["Vibe64AgentPlanUsage", "Vibe64WorkPlan", "Vibe64ChatModeControls", "Vibe64SessionAssistantMenu",
-  "Vibe64StarredMenu", "Vibe64PassesMenu", "Vibe64PassSuggestion", "Vibe64PlanPassesBar", "Vibe64AutopilotPromptTextarea",
+  "Vibe64StarredMenu", "Vibe64PassesMenu", "Vibe64PassSuggestion", "Vibe64AutopilotPromptTextarea",
   "Vibe64ConversationLog", "Vibe64ComposerDelivery", "Vibe64MainChatApprovals", "Vibe64TemporaryAiWorkspace"]) {
   vi.doMock(`../../src/components/studio/vibe64-session/${child}.vue`, () => ({ default: { render: () => null } }));
 }
@@ -43,7 +44,10 @@ async function mountChat() {
     conversationRuntime: { continueWorkflow: vi.fn() },
     sendAgentMessage: vi.fn()
   });
-  const view = { props, routingRequest: computed(() => assistantRoutingRequestForDisplay(props.session?.metadata)) };
+  // The view's other parts as an idle chat has them: no turn, nothing being sent.
+  const parts = { props, routingRequest: computed(() => assistantRoutingRequestForDisplay(props.session?.metadata)),
+    numberedQuestions: ref([]) };
+  const view = new Proxy(parts, { get: (values, key) => key in values ? values[key] : (values[key] = ref(undefined)) });
   const chat = ref();
   const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
   app = renderer.createApp({ render: () => h({ ...Chat, render: () => null }, { view, ref: chat }) });
@@ -58,9 +62,9 @@ async function mountChat() {
       props.session = { ...props.session, metadata: { ...props.session.metadata, assistant_routing_request: JSON.stringify(request) } };
       await nextTick();
     },
-    // The notice above the composer, as the chat renders it now.
-    notice: () => renderToString(createSSRApp(RoutingNotice, { request: view.routingRequest.value, mode: "senior",
-      actionError: state().routingActionError, pendingAction: state().routingActionSending }).use(createVuetify()))
+    // The next step above the composer, as the chat renders it now.
+    notice: () => renderToString(createSSRApp(NextStep, { step: state().nextStep, request: view.routingRequest.value,
+      actionError: state().routingActionError }).use(createVuetify()))
   };
 }
 
@@ -75,7 +79,7 @@ it("keeps a refused Continue implementation readable after the read that follows
   await chat.read();
   expect(chat.state().routingActionError).toBe(REFUSAL);
   const html = await chat.notice();
-  expect(html).toContain("Continue implementation");
+  expect(html).toMatch(/>\s*Continue\s*</u);
   expect(html).toMatch(new RegExp(`role="alert"[^>]*>${REFUSAL.replaceAll(".", "\\.")}</p>`, "u"));
   // A refused command also goes through the shell's action feedback, as the app's other refused commands do.
   expect(feedback.report).toHaveBeenCalledWith(expect.objectContaining({

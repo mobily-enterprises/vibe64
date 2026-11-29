@@ -11,8 +11,8 @@ while **Checking…** is shown (it ends that check). The message shows
 another chat in the session is starting its assistant. Then it leaves the chat
 and stays gone after a reload. The server also stops any work that message
 started, but never a newer request. Like **Stop**, stopping that work pauses an
-open goal; it stays paused, even across a restart, until you choose **Resume
-goal**. If the server cannot be reached, the message stays with **Couldn't
+open goal; it stays paused, even across a restart, until you choose
+**Continue** above the message box. If the server cannot be reached, the message stays with **Couldn't
 reach the server — Cancel again**; press Cancel again, or reconnect and the chat
 retries it. If the assistant had already received the message, the conversation
 still shows it with its answer.
@@ -90,7 +90,8 @@ the message, lets the running command finish (for example a long deploy or test
 run), then reads your instruction before continuing. Background agents and
 background tasks also continue. A short question such as "status?" therefore
 gets its answer once the current command completes, not immediately. This also
-applies to **Set goal** and **Resume goal** during active work. Use **Stop** when
+applies to **Set goal** during active work; a waiting goal's **Continue**, above
+the message box, is available once the answer ends. Use **Stop** when
 you want to cancel the current work. These controls work on desktop and mobile.
 
 If you send a steering message just as Claude or Codex finishes, the queue can

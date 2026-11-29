@@ -46,73 +46,43 @@ test("the chat's status line says where the plan is, or that it needs the person
   assert.equal(workPlanStatusLine(implementing, { questions: 1, request: waiting({ stopped: true }) }), "Plan: needs you (1 question)");
   assert.equal(workPlanStatusLine({ step: "pass", item: 2, items: 3, title: "Security pass" },
     { request: waiting({ stage: "pass", awaitingAnswer: true }) }), "Plan: needs you");
-  // A plan Senior planned waits for Implement plan; anything else waits for the action the chat offers, by its name, and
-  // only a stopped one is paused.
-  assert.equal(workPlanStatusLine(workPlanStep(plan(["- [ ] One thread per contact"])),
-    { request: waiting({ stage: "planning" }), action: action("Implement plan") }), "Plan: ready, Implement plan to start");
-  assert.equal(workPlanStatusLine(implementing, { request: waiting({ stage: "planning", resumeImplementation: true }),
-    action: action("Continue planning") }), "Waiting: changing the plan. Continue planning to resume");
-  assert.equal(workPlanStatusLine(implementing, { request: waiting({ stopped: true }), action: action("Continue implementation") }),
-    "Paused: item 2 of 3, Replies join their thread. Continue implementation to resume");
+  // A waiting request says what waits, and only a stopped one is paused. The action that continues it is the chat's
+  // next step's (assistantNextStep.unit.test.js), never named here.
+  assert.equal(workPlanStatusLine(implementing, { request: waiting({ stage: "planning" }) }),
+    "Waiting: changing the plan. Send a message to go on");
+  assert.equal(workPlanStatusLine(implementing, { request: waiting({ stopped: true }) }),
+    "Paused: item 2 of 3, Replies join their thread. Send a message to go on");
   assert.equal(workPlanStatusLine({ step: "completed" }, { request: waiting({}) }), "Plan: completed");
   assert.equal(workPlanStatusLine(null, { questions: 2 }), "");
 });
 
 test("a plan whose next step another turn came before says it starts by itself when that answer ends, not that it is paused", () => {
   const owed = (stage, fields = {}) => ({ status: "waiting", stage, delivery: "pending", followup: { messageId: "followup", owed: true }, ...fields });
-  const continueAction = (label) => action(label, { enabled: false, waits: "available when this answer ends" });
-  assert.equal(workPlanStatusLine({ step: "review" }, { request: owed("review"), action: continueAction("Continue review") }),
-    "Plan: Senior review starts when this answer ends");
-  assert.equal(workPlanStatusLine(workPlanStep(plan(work, passes)), { request: owed("implementation"), action: continueAction("Continue implementation") }),
+  assert.equal(workPlanStatusLine({ step: "review" }, { request: owed("review") }), "Plan: Senior review starts when this answer ends");
+  assert.equal(workPlanStatusLine(workPlanStep(plan(work, passes)), { request: owed("implementation") }),
     "Plan: item 2 of 3, Replies join their thread, starts when this answer ends");
   assert.equal(workPlanStatusLine(workPlanStep(plan(["- [x] One thread per contact"], passes)), { request: owed("pass") }),
     "Plan: pass Security (2 of 3) starts when this answer ends");
-  // Stopped, it is the person's: paused, named by its button.
-  assert.equal(workPlanStatusLine({ step: "review" }, { request: owed("review", { stopped: true }), action: action("Continue review") }),
-    "Paused: Senior review. Continue review to resume");
+  // Stopped, it is the person's: paused.
+  assert.equal(workPlanStatusLine({ step: "review" }, { request: owed("review", { stopped: true }) }), "Paused: Senior review. Send a message to go on");
 });
 
-// The routing notice's action as assistantRoutingNotice gives it.
-function action(label, fields = {}) {
-  const kind = { "Implement plan": "implement", "Check delivery": "check" }[label] || "continue";
-  return { kind, label, enabled: true, waits: "", progress: "", ...fields };
-}
-
-test("a waiting plan's line never tells the person to press an action they can't press, and names it as its button does", () => {
+test("a waiting plan's line names what waits and never an action: the chat's next step offers the one that continues it", () => {
   const implementing = workPlanStep(plan(work, passes));
   const waiting = { status: "waiting", stage: "implementation", delivery: "pending", followup: { messageId: "followup" } };
   // Seen on 25 Nov 2026: the plan's implementation paused while the assistant answered a question; the line said
-  // "Plan: paused, Continue to resume" above a greyed-out Continue implementation.
-  assert.equal(workPlanStatusLine(implementing, { request: waiting,
-    action: action("Continue implementation", { enabled: false, waits: "available when this answer ends" }) }),
-  "Waiting: item 2 of 3, Replies join their thread. Continue implementation is available when this answer ends");
-  assert.equal(workPlanStatusLine(implementing, { request: waiting,
-    action: action("Continue implementation", { enabled: false, waits: "available once your message is sent" }) }),
-  "Waiting: item 2 of 3, Replies join their thread. Continue implementation is available once your message is sent");
-  // Pressable, the line names the button exactly; pressed, it says the button's own progress.
-  assert.equal(workPlanStatusLine(implementing, { request: waiting, action: action("Continue implementation") }),
-    "Waiting: item 2 of 3, Replies join their thread. Continue implementation to resume");
-  assert.equal(workPlanStatusLine(implementing, { request: waiting, action: action("Continue implementation", { enabled: false, progress: "Continuing…" }) }),
-    "Waiting: item 2 of 3, Replies join their thread. Continuing…");
+  // "Plan: paused, Continue to resume" above a greyed-out Continue implementation. The line names no action now.
+  assert.equal(workPlanStatusLine(implementing, { request: waiting }),
+    "Waiting: item 2 of 3, Replies join their thread. Send a message to go on");
   assert.equal(workPlanStatusLine({ step: "pass", item: 2, items: 3, title: "Security pass", scope: "the plan's changes" },
-    { request: { ...waiting, stage: "pass" }, action: action("Continue the passes") }),
-  "Waiting: Security pass (the plan's changes). Continue the passes to resume");
-  assert.equal(workPlanStatusLine(implementing, { request: { ...waiting, delivery: "uncertain" }, action: action("Check delivery") }),
-    "Waiting: item 2 of 3, Replies join their thread. Check delivery to resume");
-  // A plan waiting for Implement plan says so the same way while a turn holds it.
-  assert.equal(workPlanStatusLine(workPlanStep(plan(["- [ ] One thread per contact"])), { request: { ...waiting, stage: "planning" },
-    action: action("Implement plan", { enabled: false, waits: "available when this answer ends" }) }),
-  "Plan: ready · Implement plan is available when this answer ends");
-  // With no action on offer (a stopped request with nothing to resume, say), a message moves the plan on.
+    { request: { ...waiting, stage: "pass" } }), "Waiting: Security pass (the plan's changes). Send a message to go on");
   assert.equal(workPlanStatusLine(implementing, { request: { ...waiting, stopped: true, followup: null } }),
     "Paused: item 2 of 3, Replies join their thread. Send a message to go on");
   assert.equal(workPlanStatusLine(workPlanStep(plan(["- [ ] One thread per contact"])), { request: { ...waiting, stage: "planning" } }),
     "Waiting: changing the plan. Send a message to go on");
   // Behind its work, the count follows.
-  assert.equal(workPlanStatusLine(implementing, { request: waiting, freshness: { behind: true, changed: "2 files changed since" },
-    action: action("Continue implementation", { enabled: false, waits: "available when this answer ends" }) }),
-  "Waiting: item 2 of 3, Replies join their thread. Continue implementation is available when this answer ends · " +
-    "2 files changed since the plan's last update");
+  assert.equal(workPlanStatusLine(implementing, { request: waiting, freshness: { behind: true, changed: "2 files changed since" } }),
+    "Waiting: item 2 of 3, Replies join their thread. Send a message to go on · 2 files changed since the plan's last update");
 });
 
 test("only the person's Stop pauses a plan: one that waits for Continue otherwise says Waiting, and never says whose turn runs", () => {
@@ -126,14 +96,9 @@ test("only the person's Stop pauses a plan: one that waits for Continue otherwis
   const named = "item 6 of 14, Referee green; statement sizes and memory measured before and after; browser part timed once on the test machine";
   const waiting = { status: "waiting", stage: "implementation", delivery: "pending", followup: { messageId: "followup" },
     error: "The turn ended without a confirmed workflow outcome. Resume the retained stage to finish it." };
-  const held = action("Continue implementation", { enabled: false, waits: "available when this answer ends" });
-  assert.equal(workPlanStatusLine(step, { request: waiting, busy: "turn", action: held }),
-    `Waiting: ${named}. Continue implementation is available when this answer ends`);
-  assert.equal(workPlanStatusLine(step, { request: waiting, action: action("Continue implementation") }),
-    `Waiting: ${named}. Continue implementation to resume`);
+  assert.equal(workPlanStatusLine(step, { request: waiting }), `Waiting: ${named}. Send a message to go on`);
   // The person's Stop pauses it, whatever is still ending.
-  assert.equal(workPlanStatusLine(step, { request: { ...waiting, stopped: true }, busy: "turn", action: held }),
-    `Paused: ${named}. Continue implementation is available when this answer ends`);
+  assert.equal(workPlanStatusLine(step, { request: { ...waiting, stopped: true } }), `Paused: ${named}. Send a message to go on`);
   assert.equal(workPlanStatusLine(step, { request: { ...waiting, stopped: true, followup: null } }), `Paused: ${named}. Send a message to go on`);
 });
 
@@ -148,13 +113,11 @@ test("a title its author ended with a full stop keeps one stop in every line tha
   const pass = { step: "pass", item: 2, items: 3, title: "Security pass.", scope: "the billing screens." };
   assert.equal(workPlanStatusLine(pass), "Plan: pass Security (2 of 3)");
   assert.equal(workPlanStatusLine(pass, { request: { ...owed, stage: "pass" } }), "Plan: pass Security (2 of 3) starts when this answer ends");
-  assert.equal(workPlanStatusLine(pass, { request: stopped, action: action("Continue the passes") }),
-    "Paused: Security pass (the billing screens). Continue the passes to resume");
-  assert.equal(workPlanStatusLine({ ...pass, title: "Deslop.", scope: "" }, { request: stopped, action: action("Continue the passes") }),
-    "Paused: Deslop. Continue the passes to resume");
+  assert.equal(workPlanStatusLine(pass, { request: stopped }), "Paused: Security pass (the billing screens). Send a message to go on");
+  assert.equal(workPlanStatusLine({ ...pass, title: "Deslop.", scope: "" }, { request: stopped }), "Paused: Deslop. Send a message to go on");
   // A title that ends with its own question or exclamation mark is a sentence already.
-  assert.equal(workPlanStatusLine({ ...item, title: "Why does sign-in fail?" }, { request: { ...owed, followup: { messageId: "followup" } },
-    action: action("Continue implementation") }), "Waiting: item 2 of 3, Why does sign-in fail? Continue implementation to resume");
+  assert.equal(workPlanStatusLine({ ...item, title: "Why does sign-in fail?" }, { request: { ...owed, followup: { messageId: "followup" } } }),
+    "Waiting: item 2 of 3, Why does sign-in fail? Send a message to go on");
 });
 
 test("a waiting plan names what waits: the pass and its scope, while a turn runs too", () => {
@@ -163,21 +126,12 @@ test("a waiting plan names what waits: the pass and its scope, while a turn runs
   const ui = workPlanStep(plan(["- [x] One thread per contact"], ["- [ ] UI pass: whole app", "- [ ] Deslop: whole app"]));
   assert.deepEqual(ui, { step: "pass", item: 1, items: 2, title: "UI pass", scope: "whole app" });
   const waiting = { status: "waiting", stage: "pass", delivery: "pending", followup: { messageId: "followup" } };
-  const held = action("Continue the passes", { enabled: false, waits: "available when this answer ends" });
-  assert.equal(workPlanStatusLine(ui, { request: waiting, action: held }),
-    "Waiting: UI pass (whole app). Continue the passes is available when this answer ends");
-  assert.equal(workPlanStatusLine(ui, { request: waiting, action: action("Continue the passes") }),
-    "Waiting: UI pass (whole app). Continue the passes to resume");
+  assert.equal(workPlanStatusLine(ui, { request: waiting }), "Waiting: UI pass (whole app). Send a message to go on");
   // A section pass names its section; a pass item with no scope, its title alone.
   const section = workPlanStep(plan(["- [x] One thread per contact"], ["- [ ] Security pass: this section of the app: Billing"]));
-  assert.equal(workPlanStatusLine(section, { request: waiting, action: held }),
-    "Waiting: Security pass (this section of the app: Billing). Continue the passes is available when this answer ends");
-  assert.equal(workPlanStatusLine({ step: "pass", item: 1, items: 1, title: "Visual identity", scope: "" },
-    { request: waiting, action: action("Continue the passes") }), "Waiting: Visual identity. Continue the passes to resume");
-  // While the person's message is sent, the button's own reason says when it can be pressed.
-  assert.equal(workPlanStatusLine(ui, { request: waiting,
-    action: action("Continue the passes", { enabled: false, waits: "available once your message is sent" }) }),
-  "Waiting: UI pass (whole app). Continue the passes is available once your message is sent");
+  assert.equal(workPlanStatusLine(section, { request: waiting }), "Waiting: Security pass (this section of the app: Billing). Send a message to go on");
+  assert.equal(workPlanStatusLine({ step: "pass", item: 1, items: 1, title: "Visual identity", scope: "" }, { request: waiting }),
+    "Waiting: Visual identity. Send a message to go on");
   // A plan that is not waiting keeps its own line.
   assert.equal(workPlanStatusLine(ui, { request: { status: "working", stage: "pass" } }), "Plan: pass UI (1 of 2)");
 });
@@ -225,9 +179,8 @@ test("Senior's review step holds the plan's Review while it is the plan's next p
   assert.equal(workPlanStatusLine(reviewing, { request: null }), "Plan: ready for Senior review and Review pass, ask Senior to start it");
   assert.equal(workPlanStatusLine(reviewing, { request: { status: "waiting", stage: "review", followup: { owed: true } } }),
     "Plan: Senior review and Review pass starts when this answer ends");
-  assert.equal(workPlanStatusLine(reviewing, { request: { status: "waiting", stage: "review", stopped: true },
-    action: action("Continue review") }),
-  "Paused: Senior review and Review pass. Continue review to resume");
+  assert.equal(workPlanStatusLine(reviewing, { request: { status: "waiting", stage: "review", stopped: true } }),
+    "Paused: Senior review and Review pass. Send a message to go on");
   // A Review a request already runs as its own pass, decided before Senior's review ran it, is named as that pass.
   assert.equal(workPlanStatusLine(reviewing, { request: { status: "working", stage: "pass" } }), "Plan: pass Review (1 of 2)");
 });

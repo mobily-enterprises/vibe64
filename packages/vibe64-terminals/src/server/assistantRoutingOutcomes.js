@@ -159,7 +159,7 @@ function createAssistantRoutingOutcomes({
 }) {
   // An automatic step another turn or message came before: owed, then decided again (assistantRoutingOwedSteps.js).
   const owed = createAssistantRoutingOwedSteps({ routingState, records, delivery, admission, agent, exclusiveAfterWrites });
-  const { exclusiveAtTurnEnd, oweRefusedStep, settleRefusedStep, owesStep, continueOwed, continueRecovered } = owed;
+  const { exclusiveAtTurnEnd, oweRefusedStep, settleRefusedStep, continueAfterAccount, owesStep, continueOwed, continueRecovered } = owed;
   // What follows a turn an interruption ended: its red entry, and its resume once (assistantRoutingInterruptions.js).
   const interruptions = createAssistantRoutingInterruptions({
     routingState,
@@ -169,6 +169,7 @@ function createAssistantRoutingOutcomes({
     admission,
     exclusiveAfterWrites,
     oweRefusedStep,
+    continueAfterAccount,
     serverRun,
     logger
   });
@@ -327,7 +328,7 @@ function createAssistantRoutingOutcomes({
     if (next.problem) {
       state.pass = { title: next.title, item: next.item };
       state.status = "waiting";
-      state.error = `${next.title} can't run: ${next.problem} ${next.fix || "Change the plan's Passes, or put it right and choose Continue in Passes."}`;
+      state.error = `${next.title} can't run: ${next.problem} ${next.fix || "Change the plan's Passes, or put it right and choose Continue above the message box."}`;
       await records.save(context, state);
       await records.writeNotice(context, state, { messageId: `assistant-plan-pass-blocked:${state.turnId}:${next.item}`, text: state.error });
       return null;

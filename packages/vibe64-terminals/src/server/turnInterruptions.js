@@ -13,6 +13,7 @@ import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { crashForInterruptedTurn, recordVibe64CrashResumedTurns } from "@local/vibe64-core/server/crashRecords";
 import { crashMessage } from "@local/vibe64-core/shared/crashText";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { VIBE64_ASSISTANT_ACCESS_ERROR_CODES } from "@local/vibe64-runtime/shared";
 import {
   TURN_INTERRUPTION_CAUSES as INTERRUPTION_CAUSE,
   TURN_RESUME_LOOP_LIMIT,
@@ -295,10 +296,11 @@ function neverResumedOutcome(cause) {
  * passes see it (a conversation never stores a message id twice).
  * @param {{ key: string, cause: string, at: string, detail?: string, crashMessage?: string, unknownRun?: boolean }} interruption
  * @param {string} outcome resumed, resuming, loop, stopped, account, usage-limit, not-resumed, uncertain or failed
- * @param {{ error?: string, goal?: boolean, resumeAt?: string, newConnection?: boolean }} [options] newConnection: it
- *   continued on the AI account connected now, which changed since it ran
+ * @param {{ error?: string, goal?: boolean, resumeAt?: string, newConnection?: boolean, connected?: boolean }} [options]
+ *   newConnection: it continued on the AI account connected now, which changed since it ran; connected: it waits
+ *   although AI Accounts shows its account connected, as the AI refused the sign-in again
  */
-function interruptionNotice(interruption, outcome, { error = "", goal = false, resumeAt = "", newConnection = false } = {}) {
+function interruptionNotice(interruption, outcome, { error = "", goal = false, resumeAt = "", newConnection = false, connected = false } = {}) {
   const entry = {
     cause: interruption.cause,
     at: interruption.at,
@@ -309,7 +311,8 @@ function interruptionNotice(interruption, outcome, { error = "", goal = false, r
     ...(error ? { error: String(error).slice(0, 500) } : {}),
     ...(goal ? { goal: true } : {}),
     ...(resumeAt ? { resumeAt } : {}),
-    ...(newConnection ? { newConnection: true } : {})
+    ...(newConnection ? { newConnection: true } : {}),
+    ...(connected ? { connected: true } : {})
   };
   return {
     messageId: `vibe64-turn-interrupted:${interruption.key}:${outcome}`,
@@ -362,9 +365,36 @@ function awaitsAccount(history, id) {
 }
 
 /**
+ * The refusals of an AI account its person can't use now: not connected or signed out (Claude Code's own refusal of an
+ * account that isn't signed in too, as reading Claude's goal or resolving its AI throws it), another person's, or the
+ * engine's fence when the account changed between a check and a send. A turn or goal so refused waits for an account
+ * (assistantRoutingInterruptions.js, serviceGoalAccountWait.js), and nothing that follows a turn's end needs one.
+ */
+const ACCOUNT_REFUSALS = Object.freeze([
+  VIBE64_ASSISTANT_ACCESS_ERROR_CODES.UNAVAILABLE,
+  VIBE64_ASSISTANT_ACCESS_ERROR_CODES.RESTRICTED,
+  "vibe64_assistant_connection_changed",
+  "vibe64_claude_account_required"
+]);
+
+/**
+ * Whether a sign-in refusal comes right after Vibe64 continued the work from one: the latest interruption is a sign-in
+ * that was continued (by itself, or by an AI account set) within TURN_RESUME_LOOP_WINDOW_MS. Such a refusal, with no AI
+ * account set while its turn ran, is not continued by itself again: it waits for an account, so a refusal Vibe64 can't
+ * see past (AI Accounts shows the account connected, the AI says it isn't signed in) never loops.
+ * @param {Array<{ cause: string, resumedAt?: string | null }> | undefined} history newest last
+ * @param {number} nowMs
+ */
+function signInRefusedAgain(history, nowMs) {
+  const latest = Array.isArray(history) ? history.at(-1) : null;
+  const resumed = Date.parse(latest?.resumedAt || "");
+  return latest?.cause === INTERRUPTION_CAUSE.SIGN_IN && Number.isFinite(resumed) && nowMs - resumed < TURN_RESUME_LOOP_WINDOW_MS;
+}
+
+/**
  * The loop rule. A planned stop (a release, a rollback, a restart, recorded as the server stopped in order) never
  * counts toward an unplanned loop: what ran carries on. An unplanned end (a crash, a kill, an engine or a connection
- * lost) stops what ran the third time in a row (TURN_RESUME_LOOP_LIMIT), for Continue or Resume goal. The one backstop
+ * lost) stops what ran the third time in a row (TURN_RESUME_LOOP_LIMIT), for the person's Continue. The one backstop
  * for planned stops: the tenth in a row (TURN_RESUME_PLANNED_LOOP_LIMIT), each moments after the resume before it, is
  * work that stops Vibe64 itself, and it stops too.
  * The interruptions to save come back newest last and bounded; an interruption seen before (another pass, another
@@ -392,6 +422,7 @@ function nextTurnInterruptions(history, interruption, nowMs, { resumes = true } 
 }
 
 export {
+  ACCOUNT_REFUSALS,
   INTERRUPTION_CAUSE,
   NO_SERVER_RUN,
   awaitsAccount,
@@ -405,6 +436,7 @@ export {
   nextTurnInterruptions,
   resumeNoteForAi,
   resumePolicy,
+  signInRefusedAgain,
   turnEnding,
   turnInterruptionLoopError as interruptionLoopError
 };

@@ -43,7 +43,8 @@ test("each service's declaration names its image's packages, port, health path, 
   assert.deepEqual(workers.packages, ["bash", "coreutils", "curl", "jq", "nodejs_26", "corepack", "git", "ripgrep", "xvfb"]);
   assert.deepEqual(web.needs, [{ resource: "database", kind: "postgresql", as: "V64_DATABASE" }, { resource: "files", kind: "bucket", as: "V64_FILES" }]);
   assert.deepEqual(web.needs, workers.needs);
-  assert.deepEqual(Object.keys(web.settings).sort(), ["APP_ENV", "APP_PUBLIC_URL", "HOST", "PORT", "SESSION_SECRET", "SETUP_CODE", "TRUSTED_PROXIES", "WORKERS_URL"]);
+  // TRUSTED_PROXIES, the provider's balancer, is a Deploy's to give (its adapter names it), never the release's.
+  assert.deepEqual(Object.keys(web.settings).sort(), ["APP_ENV", "APP_PUBLIC_URL", "HOST", "PORT", "SESSION_SECRET", "SETUP_CODE", "WORKERS_URL"]);
   assert.equal(web.settings.SESSION_SECRET.secret, true);
   assert.equal(Object.hasOwn(workers.settings, "SETUP_CODE"), false);
   assert.deepEqual(Object.keys(scripts).sort(), ["vibe64-app/build.sh", "vibe64-app/serve-web.sh", "vibe64-app/serve-workers.sh"]);

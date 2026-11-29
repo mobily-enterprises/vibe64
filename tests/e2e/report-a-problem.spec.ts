@@ -173,7 +173,8 @@ test("a failed AI request offers Report a problem, which reports it with its cha
       afterPlanDeep: [], autoSave: true }),
     assistant_routing_request: JSON.stringify(failed)
   } });
-  const notice = page.locator(".vibe64-routing-notice").filter({ hasText: failed.error });
+  const notice = page.getByTestId("vibe64-next-step");
+  await expect(notice).toContainText(failed.error);
   await notice.getByRole("button", { name: "Report a problem", exact: true }).click();
   const dialog = reportDialog(page);
   await expect(dialog.getByRole("checkbox", { name: "Include the messages of the chat I was in" })).toBeChecked();

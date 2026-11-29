@@ -13,7 +13,7 @@ import { NO_SERVER_RUN, interruptionNotice, nextTurnInterruptions } from "./turn
  * @param {PublishAgentSessionChanged} dependencies.publishAgentSessionChanged
  * @param {(sessionId: string, input: object) => Promise<object>} dependencies.updateAgentGoal Pauses the goal.
  * @param {(sessionId: string, input: object, options: object) => Promise<object>} dependencies.writeAgentGoal
- *   Continues it as Resume goal does.
+ *   Continues it as the next step's Continue does.
  */
 function createServiceGoalInterruptions({
   serverRun = NO_SERVER_RUN,
@@ -63,7 +63,7 @@ function createServiceGoalInterruptions({
     const counted = resumed => interruption.crashId ? serverRun.countCrashTurn(interruption.crashId, resumed) : undefined;
     if (!decision.resume) {
       // A goal the loop rule stops (the third unexpected end in a row, or the planned-stop backstop) is paused, which
-      // also ends its intent, so no later server resumes it and Resume goal continues it when the person chooses.
+      // also ends its intent, so no later server resumes it and the person's Continue carries it on.
       const paused = await updateAgentGoal(sessionId, {
         vibe64User: actor,
         action: "pause",
@@ -91,7 +91,7 @@ function createServiceGoalInterruptions({
 
   /**
    * The one continuation of an interrupted goal, a restart's or an account set's (serviceGoalAccountWait.js): its
-   * "Resumed" entry, then Resume goal's own resume as the person who set it, on the AI connection connected now, its new
+   * "Resumed" entry, then the resume the next step's Continue makes, as the person who set it, on the AI connection connected now, its new
    * intent keeping the interruptions `history` for the loop rule; a resume that could not be sent gets its red line.
    * @param {string} sessionId
    * @param {object} context

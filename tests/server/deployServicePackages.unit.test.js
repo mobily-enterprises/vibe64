@@ -33,7 +33,7 @@ const ENV = Object.freeze([
   { key: "MEMOBOT_MAX_COMPUTERS", secret: false, services: ["computers"] },
   { key: "MEMOBOT_GVISOR_PLATFORM", secret: false, services: ["computers"] }
 ]);
-const PRODUCTION_OWN = { APP_ENV: false, HOST: false, PORT: false, APP_PUBLIC_URL: false, TRUSTED_PROXIES: false };
+const PRODUCTION_OWN = { APP_ENV: false, HOST: false, PORT: false, APP_PUBLIC_URL: false };
 const GENERATED = ["AUTH_LOCAL_SESSION_SECRET", "MEMOBOT_VAULT_KEY", "AUTH_LOCAL_SECOND_FACTOR_KEY", "MEMOBOT_FILES_PASSPHRASE", "MEMOBOT_COMPUTERS_SECRET"];
 
 /** A declaration's settings from { name: [secret, required] }. */
@@ -115,31 +115,31 @@ test("services built together are one declaration, named after the public servic
 });
 
 test("a service given more settings than mobilynet takes, or one by a name its runtime sets, packages it can't take, or an Env entry Production sets itself is refused, naming the service and the fix", () => {
-  // mobilynet gives an App Service at most 49 settings and secrets in all, its links' among them: computers has 10 of
+  // mobilynet gives an App Service at most 49 settings and secrets in all, its links' among them: computers has 9 of
   // the Stack's, its V64_SERVICE (it shares web's build) and 11 from its links (database, PostgreSQL: 6; files, S3: 5),
-  // so 27 Env entries of its own fit (49, packaged, its declaration the Stack's settings of both) and 28 don't, naming
+  // so 28 Env entries of its own fit (49, packaged, its declaration the Stack's settings of both) and 29 don't, naming
   // the count.
   const extra = (count) => Array.from({ length: count }, (_, at) => ({ key: `COMPUTERS_${at}`, secret: false, services: ["computers"] }));
-  assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, extra(27))), null);
-  const full = servicePackages({ app: "shop", deployment: DEPLOYMENT, needs: NEEDS, settings: settingsPerService(NEEDS, extra(27)) });
-  assert.equal(Object.keys(full.declarations.computers.settings).length, 12);
-  const over = servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, extra(28)));
+  assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, extra(28))), null);
+  const full = servicePackages({ app: "shop", deployment: DEPLOYMENT, needs: NEEDS, settings: settingsPerService(NEEDS, extra(28)) });
+  assert.equal(Object.keys(full.declarations.computers.settings).length, 11);
+  const over = servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, extra(29)));
   assert.deepEqual(over, {
     code: "vibe64_production_too_many_settings",
     message: "mobilynet gives an App Service at most 49 settings and secrets in all, its links' among them, and service computers would "
       + "have 50: 39 of its own and 11 from its links. Remove Production Env entries it doesn't use, or give them only to the services that "
       + "use them, then deploy to production."
   });
-  assert.throws(() => servicePackages({ app: "shop", deployment: DEPLOYMENT, needs: NEEDS, settings: settingsPerService(NEEDS, extra(28)) }),
+  assert.throws(() => servicePackages({ app: "shop", deployment: DEPLOYMENT, needs: NEEDS, settings: settingsPerService(NEEDS, extra(29)) }),
     { code: "vibe64_production_too_many_settings", status: 422 });
-  // Without the database, its 6 link settings are free for Env entries: 33 fit.
+  // Without the database, its 6 link settings are free for Env entries: 34 fit.
   const bucketOnly = { ...DEPLOYMENT, resources: DEPLOYMENT.resources.filter((one) => one.resource.id === "files") };
-  assert.equal(servicePackagesProblem(bucketOnly, settingsPerService(NEEDS, extra(33))), null);
-  assert.equal(servicePackagesProblem(bucketOnly, settingsPerService(NEEDS, extra(34))).code, "vibe64_production_too_many_settings");
-  // A service built alone has no V64_SERVICE: with computers' health path its own, 28 fit.
+  assert.equal(servicePackagesProblem(bucketOnly, settingsPerService(NEEDS, extra(34))), null);
+  assert.equal(servicePackagesProblem(bucketOnly, settingsPerService(NEEDS, extra(35))).code, "vibe64_production_too_many_settings");
+  // A service built alone has no V64_SERVICE: with computers' health path its own, 29 fit.
   const alone = { ...DEPLOYMENT, services: DEPLOYMENT.services.map((one) => (one.id === "computers" ? { ...one, readyWhen: { ...one.readyWhen, path: "/api/agent" } } : one)) };
-  assert.equal(servicePackagesProblem(alone, settingsPerService(NEEDS, extra(28))), null);
-  assert.equal(servicePackagesProblem(alone, settingsPerService(NEEDS, extra(29))).code, "vibe64_production_too_many_settings");
+  assert.equal(servicePackagesProblem(alone, settingsPerService(NEEDS, extra(29))), null);
+  assert.equal(servicePackagesProblem(alone, settingsPerService(NEEDS, extra(30))).code, "vibe64_production_too_many_settings");
 
   // A name mobilynet's runtime sets on every instance, given by the Production Env or named by the Stack, each fix its own.
   const reserved = (key, services = ["web"]) => servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, [{ key, secret: true, services }]));
@@ -193,14 +193,15 @@ test("mobilynet's count is the names a service is sent with its links' fields, e
     "STRIPE_SECRET_KEY", "AUTH_GOOGLE_CLIENT_SECRET", "AUTH_GITHUB_CLIENT_SECRET", "AUTH_MICROSOFT_CLIENT_SECRET", "GOOGLE_CLIENT_SECRET",
     "MICROSOFT_CLIENT_SECRET", "GITHUB_CLIENT_SECRET", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY"];
   const plain = ["MEMOBOT_OWNERS", "AI_PREMIUM_PROVIDER", "AI_ECONOMY_PROVIDER", "AI_IMAGES_PROVIDER", "MAIL_FROM", "AUTH_GOOGLE_CLIENT_ID",
-    "AUTH_GITHUB_CLIENT_ID", "AUTH_MICROSOFT_CLIENT_ID", "GOOGLE_CLIENT_ID", "MICROSOFT_CLIENT_ID", "GITHUB_CLIENT_ID", "REDIRECT_WWW"];
+    "AUTH_GITHUB_CLIENT_ID", "AUTH_MICROSOFT_CLIENT_ID", "GOOGLE_CLIENT_ID", "MICROSOFT_CLIENT_ID", "GITHUB_CLIENT_ID", "REDIRECT_WWW",
+    "SUPPORT_EMAIL"];
   const entries = (...more) => [...secrets.map((key) => ({ key, secret: true, services: ["web"] })),
     ...plain.map((key) => ({ key, secret: false, services: ["web"] })), ...more.map((key) => ({ key, secret: true, services: ["web"] }))];
-  // What a Deploy sends web (settingValues, every entry with a value) is what the count counts: Production's own 5, its
-  // Reaches 1 and its 31 entries, 37, with its links' 11 (database 6, files 5): 48, the service's own count.
+  // What a Deploy sends web (settingValues, every entry with a value) is what the count counts: Production's own 4, its
+  // Reaches 1 and its 32 entries, 37, with its links' 11 (database 6, files 5): 48, the service's own count.
   const sent = (records) => {
     const values = settingValues({ declared: settingsPerService(NEEDS, records).web, env: Object.fromEntries(records.map((one) => [one.key, "x"])),
-      domain: "app.example.com", trustedProxies: "10.0.0.0/8", port: 3000, reached: { MEMOBOT_COMPUTERS_URL: "http://computers:3000" } });
+      domain: "app.example.com", port: 3000, reached: { MEMOBOT_COMPUTERS_URL: "http://computers:3000" } });
     return Object.keys(values.settings).length + Object.keys(values.secrets).length;
   };
   assert.equal(sent(entries()), 37);
@@ -260,6 +261,26 @@ test("Production gives a service the domain's other names as APP_REDIRECT_HOSTS,
   // Its release declares no such setting: what a release is made of is the code and the Stack alone.
   assert.equal(Object.hasOwn(stackSettingsPerService(NEEDS).web, "APP_REDIRECT_HOSTS"), false);
   assert.match(envEntryProblem({ key: "APP_REDIRECT_HOSTS" }, NEEDS), /APP_REDIRECT_HOSTS is set by Production itself/u);
+});
+
+// mobilynet tells each app the addresses its edge reaches it from (MOBILYNET_EDGE_ADDRESSES), which JSKIT believes while
+// TRUSTED_PROXIES is unset; a provider whose balancer reaches the service from its own network names it (the adapter's
+// trustedProxies), and only there is a service given TRUSTED_PROXIES.
+test("Production gives TRUSTED_PROXIES only where the provider names the proxies in front of a service; no release declares it, and no Env entry may set it", () => {
+  const declared = settingsPerService(NEEDS, []).web;
+  assert.equal(Object.hasOwn(declared, "TRUSTED_PROXIES"), false);
+  assert.equal(Object.hasOwn(stackSettingsPerService(NEEDS).web, "TRUSTED_PROXIES"), false);
+  const given = (trustedProxies) => settingValues({ declared, env: {}, domain: "app.example.com", trustedProxies, port: 3000 });
+  for (const none of [undefined, ""]) {
+    const values = given(none);
+    assert.equal(Object.hasOwn(values.settings, "TRUSTED_PROXIES"), false, JSON.stringify(none));
+    assert.equal(values.settings.APP_PUBLIC_URL, "https://app.example.com");
+  }
+  const behindBalancer = given("loopback,10.0.0.0/16");
+  assert.equal(behindBalancer.settings.TRUSTED_PROXIES, "loopback,10.0.0.0/16");
+  assert.equal(Object.hasOwn(behindBalancer.secrets, "TRUSTED_PROXIES"), false);
+  assert.notEqual(behindBalancer.hash, given(undefined).hash, "the settings' hash follows the names");
+  assert.match(envEntryProblem({ key: "TRUSTED_PROXIES" }, NEEDS), /TRUSTED_PROXIES is set by Production itself/u);
 });
 
 test("the release's service script runs the instance's service, whose script exports its settings, its resources' names, the instance facts from _mobilynet and its own settings, then serves; its migrate task's exports them and migrates", async (t) => {

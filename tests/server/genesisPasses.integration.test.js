@@ -36,9 +36,9 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   const created = new Date(Date.now() - 2 * DAY).toISOString();
   await git(["commit", "-q", "-m", "A fresh Genesis project"], { GIT_AUTHOR_DATE: created, GIT_COMMITTER_DATE: created });
 
-  // Genesis lists all nine passes, none run, each with its whole-app and deep runs and its requests since a base commit,
-  // and the Master pass; the fixture the other tests use is the same list, its sample size aside, since a run's size
-  // follows the project's own files.
+  // Genesis lists all ten passes, the Test pass among them, none run, each with its whole-app and deep runs and its
+  // requests since a base commit, and the Master pass; the fixture the other tests use is the same list, its sample size
+  // aside, since a run's size follows the project's own files.
   const shape = ({ id, title, description, recommend, request, lastRun, unavailable, runs, sinceBase }) =>
     ({ id, title, description, recommend, request, lastRun, unavailable, runs, sinceBase });
   const masterShape = ({ id, title, description, request, lastRun, lastPasses, unavailable, passes, runs }) =>
@@ -142,12 +142,12 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   // Passes that never ran come first, in Genesis's order; Later and Dismiss move on to the next.
   const order = [];
   let current = due.recommendation;
-  for (const action of ["snooze", "dismiss", "snooze", "dismiss", "snooze", "dismiss", "snooze", "dismiss", "snooze"]) {
+  for (const action of ["snooze", "dismiss", "snooze", "dismiss", "snooze", "dismiss", "snooze", "dismiss", "snooze", "dismiss"]) {
     order.push(current);
     current = (await passes.changePassRecommendation("session-1", { passId: current, action })).recommendation;
   }
-  assert.deepEqual(order, ["deslop", "ui-pass", "identity-pass", "data-pass", "security-pass", "ux-pass", "speed-pass", "review", "quality-pass"],
-    "never-run passes first, then the overdue one");
+  assert.deepEqual(order, ["deslop", "ui-pass", "identity-pass", "data-pass", "security-pass", "ux-pass", "speed-pass", "review",
+    "test-pass", "quality-pass"], "never-run passes first, then the overdue one");
   assert.equal(current, "", "every pass is snoozed or dismissed");
   clock.now += 7 * DAY;
   const later = await read();

@@ -9,7 +9,7 @@ import {
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import { workPlanStep } from "../shared/assistantWorkPlan.js";
-import { awaitsAccount } from "./turnInterruptions.js";
+import { assistantAwaitsAccount } from "../shared/assistantNextStep.js";
 
 /** @typedef {import("@local/vibe64-runtime/server/types").Vibe64SessionStore} Vibe64SessionStore */
 
@@ -254,16 +254,16 @@ async function turnLastUserMessageId(store, sessionId, state, messageId) {
 const owesStep = (state) => Boolean(state?.followup?.owed) && state.status === "waiting" && state.delivery === "pending" &&
   !state.attemptedMessageId && !state.stopped && !state.cancelled;
 
+/** Whether the saved request waits for an AI account its person can use: the next step's rule (assistantNextStep.js). */
+const waitsForAccount = assistantAwaitsAccount;
+
 /**
- * Whether the saved request is a turn its AI account stopped, waiting for an account its person can use
- * (assistantRoutingInterruptions.js): its latest interruption is marked with the resume it prepared, still unsent, and
- * the person has not stopped or cancelled it. Setting an account continues it, once; a Continue, a new message or a
- * Stop leaves nothing marked.
+ * Whether the saved request's turn is at work: sent and accepted, its end not yet decided, and not stopped. An AI
+ * account set now may come before that end (continueAfterAccountSet notes it on the request).
  * @param {object | null} state the saved routing request
  */
-const waitsForAccount = (state) => awaitsAccount(state?.interruptions, state?.followup?.messageId) &&
-  state.status === "waiting" && state.delivery === "pending" && !state.attemptedMessageId && !state.stopped &&
-  !state.cancelled && !state.followup.owed;
+const turnAtWork = (state) => state?.status === "working" && state.delivery === "accepted" && Boolean(state.turnId) &&
+  !state.stopped && !state.cancelled;
 
 /**
  * Whether `input` is another session's message while the request owes its step: not the person's word, it never
@@ -331,6 +331,7 @@ export {
   recentVisibleMessages,
   turnLastUserMessageId,
   savesAutomatically,
+  turnAtWork,
   userTurnsSince,
   usesWorkPlan,
   waitsForAccount,

@@ -612,8 +612,12 @@ Claude Code conversation does, hands its project's Env as the project's
 not inside `baseEnv`.
 
 Nor does a command take the editor's own address, `HOST` and `PORT`, or its
-`TRUSTED_PROXIES`, `SERVER_SURFACE` and `JSKIT_SERVER_SURFACE`: a project's
-server reads the same names, and its dev server would try the editor's own port.
+`TRUSTED_PROXIES`, `MOBILYNET_EDGE_ADDRESSES`, `SERVER_SURFACE` and
+`JSKIT_SERVER_SURFACE`, nor JSKIT's mark on a browser test server,
+`JSKIT_BROWSER_TEST_SERVER`: a project's
+server reads the same names, and its dev server would try the editor's own port
+(a project's JSKIT app takes the mark only with `APP_ENV=test`, and stops its
+start under any other).
 A Preview gives the application its own address.
 
 On a managed host (`execHelperPath` configured) the editor is the host's service,

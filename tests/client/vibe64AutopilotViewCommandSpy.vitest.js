@@ -11,6 +11,7 @@ import { sourceEditorLinkTarget } from "../../src/lib/vibe64SourceEditorLinks.js
 import { usesCommentaryForThinking } from "../../src/lib/vibe64ThinkingPresentation.js";
 import { conversationTurnPresentation } from "../../src/lib/vibe64ConversationPresentation.js";
 import { useVibe64ConversationVoice } from "../../src/composables/useVibe64ConversationVoice.js";
+import { readRefOrGetterValue } from "../../src/lib/vueRefOrGetterValue.js";
 import { readAutopilotViewSource } from "./helpers/autopilotViewSource.js";
 
 // The view's own file; its whole source comes from readAutopilotViewSource().
@@ -199,7 +200,7 @@ function mountMainConversationLog({ render = false, speech = { voices: [{ id: "c
 describe("Vibe64 direct session view", () => {
   it("sends implementation as new human work and uses the workflow action for stage continuation", async () => {
     const component = readAutopilotViewSource();
-    const owner = component.match(/async function sendRoutingAction\(action\) \{[\s\S]*?\n\}/u)?.[0];
+    const owner = component.match(/async function sendRoutingAction\(kind\) \{[\s\S]*?\n\}/u)?.[0];
     expect(owner).toBeTruthy();
     const routingRequest = vue.ref({ messageId: "planning-request", input: { message: "Make a plan" }, workPlan: { revision: "current-plan" } });
     const routingActionSending = vue.ref("");
@@ -210,7 +211,12 @@ describe("Vibe64 direct session view", () => {
     let finish;
     const props = { sendAgentMessage: vi.fn(() => new Promise(resolve => { finish = resolve; })),
       conversationRuntime: { continueWorkflow: vi.fn(async () => ({ ok: true })) } };
-    const action = new Function("routingRequest", "routingActionSending", "routingFeedback", "props", `${owner}\nreturn sendRoutingAction;`)(routingRequest, routingActionSending, routingFeedback, props);
+    // The plan's passes and the lost-progress Continue the chat's next step also reaches.
+    const passes = { planAction: vi.fn(async () => true), error: vue.ref("") };
+    const continueConversation = vi.fn(async () => {});
+    const action = new Function("routingRequest", "routingActionSending", "routingFeedback", "props", "passes", "continueConversation",
+      "readRefOrGetterValue", `${owner}\nreturn sendRoutingAction;`)(routingRequest, routingActionSending, routingFeedback, props, passes,
+      continueConversation, readRefOrGetterValue);
     const pending = action("implement");
     expect(routingActionSending.value).toBe("implement");
     await action("implement");
@@ -236,6 +242,30 @@ describe("Vibe64 direct session view", () => {
     props.sendAgentMessage.mockResolvedValueOnce(false);
     expect(await action("implement")).toBe(false);
     expect(routingActionError.value).toContain("did not start");
+    expect(routingActionSending.value).toBe("");
+    // Check delivery continues the waiting request, as its Continue does.
+    await action("check");
+    expect(props.conversationRuntime.continueWorkflow).toHaveBeenCalledTimes(4);
+    expect(props.conversationRuntime.continueWorkflow).toHaveBeenLastCalledWith(routingRequest.value);
+    // With nothing waiting, Continue sends nothing; a goal's Continue, the plan's next pass and lost progress need no request.
+    routingRequest.value = null;
+    expect(await action("continue")).toBe(undefined);
+    expect(props.conversationRuntime.continueWorkflow).toHaveBeenCalledTimes(4);
+    props.conversationRuntime.changeGoal = vi.fn(async () => ({ ok: true }));
+    props.conversationRuntime.goalState = vue.ref({ error: "The goal's model is no longer available." });
+    await action("goal");
+    expect(props.conversationRuntime.changeGoal).toHaveBeenCalledExactlyOnceWith("resume");
+    props.conversationRuntime.changeGoal.mockResolvedValueOnce(false);
+    expect(await action("goal")).toBe(false);
+    expect(routingActionError.value).toBe("The goal's model is no longer available.");
+    await action("passes");
+    expect(passes.planAction).toHaveBeenCalledExactlyOnceWith("continue");
+    passes.planAction.mockResolvedValueOnce(false);
+    expect(await action("passes")).toBe(false);
+    expect(routingActionError.value).toBe("The plan's passes did not continue.");
+    await action("lost");
+    expect(continueConversation).toHaveBeenCalledTimes(1);
+    expect(props.sendAgentMessage).toHaveBeenCalledTimes(2);
     expect(routingActionSending.value).toBe("");
   });
 
