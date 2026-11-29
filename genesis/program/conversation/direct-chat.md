@@ -1249,18 +1249,30 @@ not AI access, which each engine's turn end reads. A plan change
 (`work-plan-changed`) reaches only the session's viewers and reads nothing: a
 plan lives in the session's plans folder, which only the chat's plan view
 reads, on this reason, with the payload's `planNotice`. Routing's saves
-(`assistant-routing-changed`) reach only the viewers and read their detail and
-AI access, no list: the main chat shows its routing request from the session's
-metadata, and a routed delivery switches the session's assistant between saves
-without an event of its own. The message accepted (`session-agent-message-accepted`)
-and a goal change (`claude-goal`, `codex-goal`) keep the full refresh: the
-delivery's assistant switch and agent settings reach the list and AI access
-with the first, and a goal's status counts as an active run for AI access,
-renewal and the list. A typical turn (the message accepted, five routing saves,
-plan usage at its start and end, the engine's delivery, start, ten blocks and
-end, and the checkpoint) costs the viewer's page 32 reads for Claude, 24 for
-Codex and 24 for OpenCode, and another page with the project open 3, 2 and 2,
-where it cost 65/7, 37/5 and 33/4. A delivered Claude message
+(`assistant-routing-changed`) reach only the viewers, no list. A main-chat save
+changes only the routing request, which its change carries with the session
+revision that holds it (the session store's `writeMetadataValue` answers that
+revision; `assistantRoutingRecords.js`), and asks for no AI access: the main chat
+shows the request from the change (`useVibe64MountedSessionData`) until a read
+of the session at that revision or a later one holds it, so the save reads
+neither the viewers' detail nor their renewal state, nor the conversation's goal
+(`conversationGoalRealtimeShouldRefresh`). The delivery's switch of the
+session's assistant, when it changes the assistant, announces itself
+(`assistant-routing-changed` without a request) and reads the detail, renewal,
+AI access and goal. A temporary chat's saves, whose request is its
+conversation's, routing's goal operations, a chat notice and a save no revision
+orders read the detail and AI access as before; a page still running an
+earlier client reads its detail and renewal for each main-chat save. The message
+accepted (`session-agent-message-accepted`) and a goal change (`claude-goal`,
+`codex-goal`) keep the full refresh: the delivery's assistant switch and agent
+settings reach the list and AI access with the first, and a goal's status
+counts as an active run for AI access, renewal and the list. A typical turn (the
+message accepted, five routing saves, plan usage at its start and end, the
+engine's delivery, start, ten blocks and end, and the checkpoint) costs the
+viewer's page 17 reads for Claude, 9 for Codex and 9 for OpenCode, 3 more when
+its delivery switches the session's assistant, and another page with the
+project open 3, 2 and 2, where it cost 65/7, 37/5 and 33/4 and, with routing's
+saves reading the detail and access, 32, 24 and 24. A delivered Claude message
 (`claude-stream-message-delivered`, once per message) still reads the detail,
 whose renewal advice counts the turn it adds. A plan usage change
 (`codex-plan-usage` on each account rate-limit notification, which reaches

@@ -20,12 +20,15 @@ import {
   sessionWithAgentTurnRealtimeOverlay
 } from "@/lib/vibe64AgentTurnRealtimeOverlay.js";
 import {
+  latestRoutingRequestRealtimeOverlay,
   latestSessionDetailRecord,
   mountedSessionDetailLoadState,
   mountedSessionDetailRefreshReason,
   mountedSessionRealtimeShouldRefresh,
   mountedSessionRecord,
-  sessionRecordHasActiveAgentWork
+  routingRequestRealtimeOverlayFromPayload,
+  sessionRecordHasActiveAgentWork,
+  sessionWithRoutingRequestOverlay
 } from "@/lib/vibe64MountedSessionState.js";
 import {
   enrichVibe64SessionForDisplay
@@ -70,6 +73,7 @@ function useVibe64MountedSessionData({
     : computed(() => readRefOrGetterValue(projectSlugInput));
   const detailRecord = ref(null);
   const agentTurnOverlay = ref(null);
+  const routingRequestOverlay = ref(null);
   const agentConnectionStatus = ref("initializing");
   const agentConnectionError = ref("");
   const mountedActive = computed(() => readRefOrGetterValue(active) === true);
@@ -132,7 +136,7 @@ function useVibe64MountedSessionData({
   ));
   const session = computed(() => enrichVibe64SessionForDisplay(
     sessionWithAgentTurnRealtimeOverlay(
-      baseSession.value,
+      sessionWithRoutingRequestOverlay(baseSession.value, routingRequestOverlay.value),
       agentTurnOverlay.value
     )
   ));
@@ -155,6 +159,9 @@ function useVibe64MountedSessionData({
       canonicalRevision >= Number(agentTurnOverlay.value?.revision)
     ) {
       agentTurnOverlay.value = null;
+    }
+    if (canonicalRevision !== null && canonicalRevision >= Number(routingRequestOverlay.value?.revision)) {
+      routingRequestOverlay.value = null;
     }
     return true;
   }
@@ -223,6 +230,20 @@ function useVibe64MountedSessionData({
         threadId: String(overlay.agentSession?.thread?.id || ""),
         turnId: String(overlay.agentSession?.turn?.id || "")
       });
+    }
+  });
+
+  // The chat's routing request, from each main-chat routing save's change (mountedSessionRealtimeShouldRefresh).
+  useRealtimeEvent({
+    enabled: computed(() => Boolean(activeSessionId.value)),
+    event: VIBE64_SESSION_CHANGED_EVENT,
+    matches: ({ payload = {} } = {}) => vibe64SessionEventMatchesScope(payload, { projectSlug: projectSlug.value }) &&
+      Boolean(routingRequestRealtimeOverlayFromPayload(payload, activeSessionId.value)),
+    onEvent: ({ payload = {} } = {}) => {
+      routingRequestOverlay.value = latestRoutingRequestRealtimeOverlay(
+        routingRequestOverlay.value,
+        routingRequestRealtimeOverlayFromPayload(payload, activeSessionId.value)
+      );
     }
   });
 

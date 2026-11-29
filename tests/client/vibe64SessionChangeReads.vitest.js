@@ -112,7 +112,7 @@ describe("the reads a session change costs", () => {
   // A main-chat routing save changes only the request, which its change carries with the revision that holds it
   // (assistantRoutingRecords.js): the chat shows the request from the change (useVibe64MountedSessionData), and the
   // session's detail, renewal and AI access stay as they were. The delivery's switch of the session's assistant
-  // announces itself and reads the session and access; a save no revision orders (one inside another write), routing's
+  // announces itself and reads the session and access. A save no revision orders reads the session again; routing's
   // goal operations and a temporary chat's saves read as before. Project pages show nothing of any of them.
   it("a main-chat routing save costs its viewers no read, and the assistant switch reads the session and access", async () => {
     expect(await readsFor("assistant-routing-changed", ROUTING_SAVE)).toEqual({ viewer: [], projectPages: [] });

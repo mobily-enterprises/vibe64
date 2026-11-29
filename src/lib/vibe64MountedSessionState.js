@@ -154,22 +154,69 @@ function mountedSessionDetailLoadState({
   };
 }
 
+// A main-chat routing save changes only the session's routing request, which its change carries with the session
+// revision that holds it (assistantRoutingRecords.js). The chat shows the request from the change until a read of the
+// session at that revision or a later one holds it; a temporary chat's request is its conversation's, and a change no
+// revision orders cannot be placed among the session's reads.
+function routingRequestRealtimeOverlayFromPayload(payload = {}, sessionId = "") {
+  const changedSessionId = String(payload.sessionId || payload.entityId || "").trim();
+  const request = payload.assistantRoutingRequest;
+  const revision = Number(payload.revision);
+  if (!changedSessionId || changedSessionId !== String(sessionId || "").trim() || payload.reason !== "assistant-routing-changed" ||
+      payload.conversationId || !request || typeof request !== "object" || Array.isArray(request) ||
+      !Number.isSafeInteger(revision) || revision < 0) {
+    return null;
+  }
+  return { request, revision, sessionId: changedSessionId };
+}
+
+function latestRoutingRequestRealtimeOverlay(current = null, candidate = null) {
+  return candidate && (!current || candidate.revision > current.revision) ? candidate : current;
+}
+
+function sessionWithRoutingRequestOverlay(session = null, overlay = null) {
+  const revision = vibe64SessionRevision(session);
+  if (!session || !overlay || session.ok === false || session.sessionId !== overlay.sessionId ||
+      revision !== null && overlay.revision <= revision) {
+    return session;
+  }
+  return { ...session, metadata: { ...session.metadata, assistant_routing_request: JSON.stringify(overlay.request) } };
+}
+
 // The server's clientRefresh names the reads a change invalidates; a read it
 // does not mention is invalidated. `read` is the session read this caller owns.
+// A routing save the chat shows from its change reads neither the session's
+// detail nor its renewal state, which it does not change.
 function mountedSessionRealtimeShouldRefresh({ payload = {} } = {}, sessionId = "", read = "includeDetail") {
   const changedSessionId = String(payload.sessionId || payload.entityId || "").trim();
   if (!changedSessionId || changedSessionId !== String(sessionId || "").trim()) {
     return false;
   }
+  if (read === "includeDetail" && routingRequestRealtimeOverlayFromPayload(payload, sessionId)) {
+    return false;
+  }
   return payload.clientRefresh?.[read] !== false;
 }
 
+// A conversation reads its goal again when a goal changes, and when routing's goal operations change its pin or write
+// their notices, or a delivery switches the session's assistant. A routing save changes neither the goal nor its pin.
+const CONVERSATION_GOAL_REASONS = Object.freeze(["codex-goal", "claude-goal", "assistant-routing-changed"]);
+
+function conversationGoalRealtimeShouldRefresh({ payload = {} } = {}, { projectSlug = "", sessionId = "" } = {}) {
+  return payload.projectSlug === projectSlug && payload.sessionId === sessionId &&
+    CONVERSATION_GOAL_REASONS.includes(payload.reason) && !routingRequestRealtimeOverlayFromPayload(payload, sessionId);
+}
+
 export {
+  conversationGoalRealtimeShouldRefresh,
+  latestRoutingRequestRealtimeOverlay,
   latestSessionDetailRecord,
   mountedSessionDetailLoadState,
   mountedSessionDetailRefreshReason,
   mountedSessionRealtimeShouldRefresh,
   mountedSessionRecord,
+  routingRequestRealtimeOverlayFromPayload,
   sessionRecordHasActiveAgentWork,
-  sessionRecordHasDetailProjection
+  sessionRecordHasDetailProjection,
+  sessionWithRoutingRequestOverlay
 };
