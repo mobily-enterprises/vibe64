@@ -3,7 +3,7 @@
 // sees"), so a setting's name is an environment variable's, and none is a name mobilynet gives every process itself or
 // one bash holds read-only. The engine refuses each before anything changes (declaration.js servicePackagesProblem), as
 // mobilynet refuses it; the stand-in refuses it as mobilynet does, in a release (declaredNameProblem: standIn/releases.js
-// and declaredSettings.js) and in a service's settings (standIn/serviceEngine.js undeclaredErrors).
+// and declaredSettings.js) and in a service's settings (standIn/serviceEngine.js valueErrors).
 
 const SETTING_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/u;
 // What `{ "mobilynet": "<fact>" }` names, and the name mobilynet-env gives each fact in every process of every app.

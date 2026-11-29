@@ -1,5 +1,6 @@
 import { SETTING_NAME, runtimeSets, shellReadOnly } from "../settingNames.js";
 import { EDGE_ADDRESSES, INSTANCE_SIZES, REGIONS, isRecord, projectLabel, randomText } from "./catalogue.js";
+import { formatRule, keepsFormat, valueFits } from "./declaredSettings.js";
 import { INSTANCE_SETTING, composedCount } from "./environment.js";
 
 // The App Services stand-in's fields and engine (services.js), as mobilynet's machines package checks a service's
@@ -173,22 +174,39 @@ function withBrought(service, { settings, secrets, remove }) {
 }
 
 /**
- * The field errors of a replace's names the release a service runs doesn't declare (mobilynet's open settings, 19 Nov,
- * appSettings.js undeclaredProblem): each is taken as a plain setting or a secret, its value text of up to 4096
- * characters, by a setting's name (SETTING_NAME), but not one mobilynet gives every process itself (the adapter's
- * settingNames.js runtimeSets: its names one by one, and GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*) nor one bash holds
- * read-only (shellReadOnly). A link's fields, held under their needs (`DB.host`), fill the release's names and aren't
- * checked. mobilynet leaves V64_* names open, which are Vibe64's own, and MOBILYNET_* names it doesn't give. Null when
- * none is refused.
- * @param {string[]} declared the names the release declares
- * @param {{ settings: Record<string, unknown>, secrets: Record<string, unknown> }} target the settings and secrets replaced
+ * Why a value given for a setting the release declares is refused, or "" (appSettings.js withSettings' problemOf): a
+ * secret only in secrets and a plain one only in settings, of its type (text of up to 4096 characters for a string),
+ * keeping its format, with no NUL. @param {any} setting as declared @param {unknown} value @param {boolean} secret
  */
-function undeclaredErrors(declared, target) {
+function declaredProblem(setting, value, secret) {
+  if ((setting.secret === true) !== secret) return secret ? "Not a secret: give it in settings." : "A secret: give it in secrets.";
+  if (!valueFits(value, setting.type)) return `A ${setting.type}${setting.type === "string" ? " of up to 4096 characters" : ""}.`;
+  if (!keepsFormat(value, setting.format)) return `The app's rule for it: ${formatRule(setting.format)}.`;
+  return typeof value === "string" && value.includes("\u0000") ? "An environment variable can't hold a NUL character: give the value without one." : "";
+}
+
+/**
+ * The field errors of a service's settings and secrets against a release (appSettings.js withSettings, open): a value
+ * for a name the release declares as declaredProblem says, and one for a name it doesn't (mobilynet's open settings,
+ * 19 Nov, undeclaredProblem) taken as a plain setting or a secret, its value text of up to 4096 characters, by a
+ * setting's name (SETTING_NAME), but not one mobilynet gives every process itself (the adapter's settingNames.js
+ * runtimeSets: its names one by one, and GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*) nor one bash holds read-only
+ * (shellReadOnly). A link's fields, held under their needs (`DB.host`), fill the release's names and aren't checked.
+ * mobilynet leaves V64_* names open, which are Vibe64's own, and MOBILYNET_* names it doesn't give. Null when none is
+ * refused.
+ * @param {any} declaration the release's
+ * @param {{ settings: Record<string, unknown>, secrets: Record<string, unknown> }} target the settings and secrets given
+ */
+function valueErrors(declaration, target) {
+  const declared = isRecord(declaration?.settings) ? declaration.settings : {};
   const errors = {};
-  for (const field of ["settings", "secrets"]) {
-    for (const [name, value] of Object.entries(target[field]).filter(([one]) => !declared.includes(one) && !one.includes("."))) {
+  for (const [field, secret] of [["settings", false], ["secrets", true]]) {
+    for (const [name, value] of Object.entries(target[field]).filter(([one]) => !one.includes("."))) {
       const sets = runtimeSets(name);
-      if (!SETTING_NAME.test(name)) errors[`${field}.${name}`] = "A setting's name: a letter, then up to 63 letters, digits and underscores.";
+      if (Object.hasOwn(declared, name)) {
+        const why = declaredProblem(declared[name], value, secret);
+        if (why) errors[`${field}.${name}`] = why;
+      } else if (!SETTING_NAME.test(name)) errors[`${field}.${name}`] = "A setting's name: a letter, then up to 63 letters, digits and underscores.";
       else if (sets) {
         errors[`${field}.${name}`] = sets === name ? `MobilyNet sets ${name} itself in every process: name it otherwise.`
           : `MobilyNet's own names start with ${sets}, which it sets in every process: name it otherwise.`;
@@ -586,4 +604,4 @@ function createStandInServiceEngine(world, parts) {
   });
 }
 
-export { INSTANCE_SETTING, broughtOf, createStandInServiceEngine, fieldsOf, settingsMissing, settingsMissingWords, specOf, tooManySettings, undeclaredErrors, valuesOf, withBrought };
+export { INSTANCE_SETTING, broughtOf, createStandInServiceEngine, fieldsOf, settingsMissing, settingsMissingWords, specOf, tooManySettings, valueErrors, valuesOf, withBrought };

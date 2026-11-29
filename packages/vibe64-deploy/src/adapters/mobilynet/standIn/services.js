@@ -1,7 +1,7 @@
 import { INSTANCE_SIZES, isRecord, pageOf, projectLabel, tagsMatch, tagsOf, thingName } from "./catalogue.js";
 import { environmentOf, isLinkKey, ownOnReleaseNames, releaseNameProblem } from "./environment.js";
 import {
-  broughtOf, createStandInServiceEngine, fieldsOf, settingsMissing, settingsMissingWords, specOf, tooManySettings, undeclaredErrors, valuesOf, withBrought
+  broughtOf, createStandInServiceEngine, fieldsOf, settingsMissing, settingsMissingWords, specOf, tooManySettings, valueErrors, valuesOf, withBrought
 } from "./serviceEngine.js";
 import { createStandInServiceLogs } from "./serviceLogs.js";
 import { TASK_NAME } from "./releases.js";
@@ -29,9 +29,10 @@ import { TASK_NAME } from "./releases.js";
 // those its function picks: it fails `instance_never_healthy`), `noCapacity` (a count raise answers `409
 // no_capacity`), `releaseBuildFails` and `releaseTaskFails`.
 // A replace takes a name the release the service runs doesn't declare as a plain setting or a secret, text of up to
-// 4096 characters, but never one mobilynet's runtime sets (undeclaredErrors), a link's field, or a name a release
-// gives a link or fixes (releaseNameProblem), and leaves its instances at most as many names as its region says
-// (world.settingsMax), composed for the release.
+// 4096 characters, but never one mobilynet's runtime sets, a link's field, or a name a release gives a link or fixes
+// (releaseNameProblem); a value for a name it declares is of its type, in settings or secrets as declared, keeping its
+// format (valueErrors); and it leaves its instances at most as many names as its region says (world.settingsMax),
+// composed for the release.
 // STAND-IN ONLY: ids are the stand-in's own (`svc_s000123`), a connection makes no allow rule (`ruleId` null), a
 // release's settings are checked only for the required ones its declaration declares (a replace also for the names it
 // doesn't declare), and unlinking a link made ahead queues a settings refresh rather than changing its refresh ahead.
@@ -469,7 +470,7 @@ function createStandInServices(world, { releases, network }) {
     const crowded = tooManySettings(target, world.settingsMax(service.region), declaration);
     if (crowded) return invalid(crowded);
     if (service.version) {
-      const errors = undeclaredErrors(Object.keys(isRecord(declaration.settings) ? declaration.settings : {}), target);
+      const errors = valueErrors(declaration, target);
       if (errors) return invalid(errors);
     }
     const changed = changeOrRefresh(service, { kind: "settings", target });
@@ -507,8 +508,8 @@ function createStandInServices(world, { releases, network }) {
    * refused, given, and a link's field always, given or removed (`remove` may name the others, to drop the service's
    * own value of it); and while no other refresh of the service is open, the service's settings with these must fit
    * the release it moves to (`422 validation_failed` for a name it doesn't declare that isn't text or is MobilyNet's
-   * own, a value of the service's own on a name the release gives a link or fixes, past the region's limit, or
-   * `settings_missing`). Behind an open one it is checked as its build passed, as every refresh is (releaseRefusal).
+   * own, a value that doesn't fit the setting the release declares, a value of the service's own on a name the release
+   * gives a link or fixes, past the region's limit, or `settings_missing`). Behind an open one it is checked as its build passed, as every refresh is (releaseRefusal).
    */
   function checkBrought(service, release, read) {
     if (read.refusal || !read.brought) return read;
@@ -516,11 +517,10 @@ function createStandInServices(world, { releases, network }) {
     const named = releaseNamesRefused([...Object.keys(settings), ...Object.keys(secrets)], [release.declaration]) ?? releaseNamesRefused(remove, []);
     if (named) return { refusal: invalid(named) };
     if (refreshesOf(service.id).some((one) => OPEN_REFRESH.includes(one.state))) return read;
-    const otherwise = undeclaredErrors(Object.keys(isRecord(release.declaration.settings) ? release.declaration.settings : {}), { settings, secrets });
-    if (otherwise) return { refusal: invalid(otherwise) };
     const values = withBrought(service, read.brought);
-    const crowded = tooManySettings(values, world.settingsMax(service.region), release.declaration) ?? ownOnReleaseNames(release.declaration, values);
-    if (crowded) return { refusal: invalid(crowded) };
+    const refused = tooManySettings(values, world.settingsMax(service.region), release.declaration) ?? ownOnReleaseNames(release.declaration, values)
+      ?? valueErrors(release.declaration, values);
+    if (refused) return { refusal: invalid(refused) };
     const missing = settingsMissing(release.declaration, values);
     return missing.length > 0 ? { refusal: failure(422, "settings_missing", settingsMissingWords(missing), { settings: missing }) } : read;
   }
