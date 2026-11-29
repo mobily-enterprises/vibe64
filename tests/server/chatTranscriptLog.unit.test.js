@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
+import { readTranscriptLog } from "../../packages/vibe64-runtime/src/server/sessionTranscriptLog.js";
 
 const exec = promisify(execFile);
 const at = (turn, second = 0) => new Date(Date.UTC(2026, 9, 1) + turn * 60_000 + second * 1000).toISOString();
@@ -138,6 +139,26 @@ for (const [name, tail] of Object.entries(crashTails)) {
     assert.deepEqual(await messageTexts(f.createStore()), ["First question", "First answer", "Second question", "Second answer"]);
   });
 }
+
+// After a restart every open page asks for its sessions at once, and the first read of each chat parses its whole file:
+// on a 23 MB chat, 92 ms alone and 486 ms with a 390 ms stall for eight readers that each parsed it again.
+test("readers that find a chat not yet parsed share one read of it, and a changed chat is read again", async t => {
+  const { root } = await fixture(t);
+  const filePath = path.join(root, "transcript.jsonl");
+  const turns = Array.from({ length: 200 }, (_, index) => [String(index + 1).padStart(6, "0"),
+    { messages: [{ role: "user", text: text(index, 200), at: at(index), messageId: `user-${index}` }] }]);
+  await writeFile(filePath, `${JSON.stringify({ version: 2, metadata: {}, rewound: [], turns })}\n`);
+  const reads = await Promise.all(Array.from({ length: 4 }, () => readTranscriptLog(filePath)));
+  for (const read of reads) assert.equal(read.record, reads[0].record, "the four readers share one parsed chat");
+  assert.equal(reads[0].record.turns.size, 200);
+
+  const change = { turns: [["000201", { messages: [{ role: "user", text: "one more", at: at(201), messageId: "user-201" }] }]] };
+  await writeFile(filePath, `${JSON.stringify(change)}\n`, { flag: "a" });
+  const [changed, again] = await Promise.all([readTranscriptLog(filePath), readTranscriptLog(filePath)]);
+  assert.notEqual(changed.record, reads[0].record, "a changed file is read again, never answered from the earlier read");
+  assert.equal(changed.record.turns.size, 201);
+  assert.equal(again.record, changed.record);
+});
 
 test("an append that fails part-way leaves the chat as it was, and the next one succeeds", async t => {
   const f = await fixture(t);
