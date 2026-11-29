@@ -511,6 +511,37 @@ test("a value given for a setting its release declares is checked as mobilynet c
   assert.deepEqual(standIn.services.refreshes(serviceId).map((one) => one.kind), ["create", "settings"], "nothing refused is queued");
 });
 
+test("a refresh checks its settings again once its release built, as mobilynet does: values the release refuses fail it before any of its instances starts, the version before serving", async () => {
+  const { standIn, client, serviceId } = await runningShop();
+  await client.putServiceSettings(serviceId, { settings: { mode: "web", CODE: "abc" }, secrets: { sessionKey: "session-1" } });
+  settle(standIn);
+  const before = (await client.readService(serviceId)).version;
+  /** A release uploaded to the service, which nothing checks before its build: its refresh's state, last step and error. */
+  const endOf = async (settings, label) => {
+    const asked = await client.createServiceRelease(serviceId, upload({ ...SHOP, settings: { ...SHOP.settings, ...settings } }, label));
+    settle(standIn);
+    const refresh = standIn.services.refreshes(serviceId).find((one) => one.id === asked.refresh.id);
+    assert.equal((await client.readService(serviceId)).version, before, `${label}: the version before serves`);
+    assert.equal(standIn.services.instances(serviceId).some((one) => one.refreshId === refresh.id), false, `${label}: none of its instances started`);
+    return [refresh.state, refresh.steps.at(-1).step, refresh.error];
+  };
+  const refusedWith = (fieldErrors) => ["failed", "build_failed", { code: "validation_failed", message: `Check ${Object.keys(fieldErrors).join(", ")}.`, details: { fieldErrors } }];
+  assert.deepEqual(await endOf({ CODE: { type: "string", value: "fixed" } }, "fixes"),
+    refusedWith({ "settings.CODE": "The release fixes it, and the service would hold a value of its own: leave it out, or remove it with this release (`remove`)." }));
+  assert.deepEqual(await endOf({ CODE: { type: "string", format: { minLength: 8 } } }, "format"), refusedWith({ "settings.CODE": "The app's rule for it: at least 8 characters." }));
+  assert.deepEqual(await endOf({ CODE: { type: "integer" } }, "type"), refusedWith({ "settings.CODE": "A integer." }));
+  // The release's defaults count: mode, CODE and sessionKey with 47 of them are 50, past the 49 a region holds while one
+  // of its hosts runs an earlier agent.
+  standIn.faults.olderHost = true;
+  const defaults = Object.fromEntries(Array.from({ length: 47 }, (_, at) => [`D${at}`, { type: "string", default: "x" }]));
+  assert.deepEqual(await endOf(defaults, "crowded"), refusedWith({
+    settings: "At most 49 settings and secrets in all, its links' among them, as the hosts of its region take no more for an instance: these would be 50."
+  }));
+  standIn.faults.olderHost = false;
+  const [state] = await endOf({ CODE: { type: "string", format: { minLength: 3 } } }, "fits");
+  assert.equal(state, "succeeded", "values the release takes roll out");
+});
+
 const NOT_READ = "The release it is moving to isn't read yet (its refresh is queued or starting): try again once that refresh is building; its build reads the release first.";
 /** The names of an instance's or a refresh target's settings and secrets that start with `prefix`. */
 const namesFrom = (values, prefix) => [...Object.keys(values.settings ?? {}), ...Object.keys(values.secrets ?? {})].filter((name) => name.startsWith(prefix)).sort();
