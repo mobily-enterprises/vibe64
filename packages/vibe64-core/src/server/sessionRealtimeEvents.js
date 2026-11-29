@@ -39,12 +39,15 @@ const PRESENTATION_ONLY = Object.freeze({
 const ACCESS_ONLY = Object.freeze({ includeDetail: false, includeList: false });
 const NOT_LIST = Object.freeze({ includeList: false });
 const NOT_ACCESS = Object.freeze({ includeAccess: false });
-// Live presentation of a session's work: streamed text, progress, output
-// targets and a page the AI opens in its Preview. They invalidate no client
-// read.
+// Live presentation of a session's work: streamed text, each completed
+// assistant block, progress, output targets and a page the AI opens in its
+// Preview. They invalidate no client read: a block reaches the session's viewers
+// through their conversation subscription, and the turn's own state changes read
+// the session.
 const PRESENTATION_REASONS = Object.freeze([
   "ai-task-changed",
   "assistant-response-bundle",
+  "claude-stream-message",
   "codex-app-server-commentary",
   "codex-app-server-live-progress",
   "codex-app-server-message-delivered",
@@ -66,12 +69,11 @@ const PRESENTATION_REASONS = Object.freeze([
   "output-target-stopped",
   "preview-open-requested"
 ]);
-// Streamed work, including each completed Claude message (which refreshes its
-// viewers' detail), changes no session list: only the session's viewers
-// receive it, and project pages get no summary of it.
+// Streamed work, and a delivered Claude message (which refreshes its viewers'
+// detail), changes no session list: only the session's viewers receive it, and
+// project pages get no summary of it.
 const VIEWER_ONLY_REASONS = new Set([
   ...PRESENTATION_REASONS,
-  "claude-stream-message",
   "claude-stream-message-delivered"
 ]);
 const CLIENT_REFRESH_BY_REASON = new Map([
@@ -86,7 +88,6 @@ const CLIENT_REFRESH_BY_REASON = new Map([
   ...["agent-terminal-closed", "codex-app-server-blocked", "codex-app-server-failed"]
     .map((reason) => [reason, NOT_LIST]),
   ...[
-    "claude-stream-message",
     "claude-stream-message-delivered",
     "opencode-credential-failure",
     "opencode-provider-failure"

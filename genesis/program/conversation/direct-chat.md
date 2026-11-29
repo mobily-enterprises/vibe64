@@ -1232,6 +1232,16 @@ and an emitter's explicit flags win. The list, detail and AI-access readers only
 read those flags, treating an unmentioned read as invalidated, and accept events
 through the one project scope check, `vibe64SessionEventMatchesScope`, so lists
 ignore events identified as belonging to another project.
+A completed assistant block, whichever engine wrote it (`claude-stream-message`,
+`codex-app-server-terminal-assistant-message`,
+`opencode-server-assistant-message` and the other per-item reasons),
+invalidates no read: the block reaches the session's viewers through their
+conversation subscription, and the turn's own state changes read the session
+(a Claude turn's idle change reads its detail). A delivered Claude message
+(`claude-stream-message-delivered`, once per message) still reads the detail,
+whose renewal advice counts the turn it adds.
+([vibe64SessionChangeReads.vitest.js](../../../tests/client/vibe64SessionChangeReads.vitest.js)
+counts the reads each change costs a viewer and a project page.)
 A turn's checkpoint change (`session-turn-checkpoint-updated`) carries
 `turnChangedPaths`, the source paths the turn changed since the session's previous
 checkpoint, which the project summary keeps; it names none when Git cannot say
