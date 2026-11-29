@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { createServiceTurnsAfterAccountSet } from "../../packages/vibe64-terminals/src/server/serviceTurnsAfterAccountSet.js";
-import { fixture } from "../fixtures/assistantRouting.js";
+import { fixture, reportOutcome } from "../fixtures/assistantRouting.js";
 
 // 28 Nov: a turn its AI account stopped while it ran (the person switched the workspace's Claude account, and the
 // account connected partway through could not be used; or the account was signed out) waited for Continue even after
@@ -258,6 +258,64 @@ test("a continued turn refused sign-in again continues once more only when an ac
   await f.service.afterTurn("session-1", end("turn-3", "failed", SIGNED_OUT), f.context);
   assert.equal(f.sends.length, 3, "nothing changed since the last continuation, so it is not sent again by itself");
   assert.deepEqual([f.state().status, f.state().delivery], ["waiting", "pending"]);
+});
+
+// Each account refusal of an automatic step: the account not connected (signed out in AI Accounts), and Claude Code's
+// own refusal of an account that isn't signed in.
+const REFUSED_STEP = [
+  ["signed out in AI Accounts", (f) => signOut(f), /^.+\. Vibe64 starts this step once an AI account you can use is set in AI Accounts\.$/u],
+  ["refused by Claude Code's own sign-in check", (f) => {
+    const resolve = f.agent.resolveAssistantPurpose;
+    f.agent.resolveAssistantPurpose = async () => { throw claudeSignInRefusal(); };
+    return () => { f.agent.resolveAssistantPurpose = resolve; };
+  }, /^Sign in to Claude Code with your Claude account before continuing\. Vibe64 starts this step once an AI account you can use is set in AI Accounts\.$/u]
+];
+
+for (const [name, refuse, waits] of REFUSED_STEP) {
+  test(`a plan's automatic step its AI account refused (${name}) starts once, by itself, when an account is set`, async (t) => {
+    // Auto: Junior implements, and Senior's review follows by itself.
+    const f = await working(t, { mode: "auto" });
+    // The implementation turn hands the plan to Senior's review, an automatic step Senior's account refuses.
+    await reportOutcome(f, "handoff", { involved: true });
+    const restore = refuse(f);
+    f.agent.sessionState = idle;
+    await f.service.afterTurn("session-1", end("turn-1"), f.context);
+    assert.equal(f.sends.length, 1, "nothing is sent while the account can't be used");
+    assert.deepEqual([f.state().status, f.state().delivery, f.state().stage], ["waiting", "pending", "review"]);
+    assert.match(f.state().error, waits);
+
+    // An account the person can use is set: the step starts by itself, as the person it ran for.
+    if (typeof restore === "function") restore();
+    switchAccount(f);
+    const result = await f.service.continueAfterAccountSet("session-1", f.context);
+    assert.deepEqual(result, { resumed: true }, f.state().error);
+    assert.equal(f.sends.length, 2, f.state().error);
+    assert.match(f.sends[1].input.message, /Workflow stage: review/u);
+    assert.deepEqual([f.state().status, f.state().delivery, f.state().stage], ["working", "accepted", "review"]);
+    assert.equal(f.state().error, undefined);
+
+    // The same account event again, here and on another server: it starts once.
+    f.agent.sessionState = running(f.state().turnId);
+    const again = await Promise.all([
+      f.service.continueAfterAccountSet("session-1", f.context),
+      f.restart().continueAfterAccountSet("session-1", f.context)
+    ]);
+    assert.deepEqual(again.map((outcome) => outcome.skipped), [true, true]);
+    assert.equal(f.sends.length, 2);
+  });
+}
+
+test("a plan's automatic step whose message may have left is never started again by an account set", async (t) => {
+  const f = await working(t, { mode: "auto" });
+  await reportOutcome(f, "handoff", { involved: true });
+  f.agent.sessionState = idle;
+  f.failAdmission();
+  await f.service.afterTurn("session-1", end("turn-1"), f.context);
+  assert.deepEqual([f.state().status, f.state().delivery, f.state().stage], ["waiting", "uncertain", "review"]);
+  assert.doesNotMatch(f.state().error, /AI Accounts/u, "its words promise nothing");
+  switchAccount(f);
+  assert.deepEqual(await f.service.continueAfterAccountSet("session-1", f.context), { skipped: true });
+  assert.equal(f.sends.length, 2, "the step it may have sent is checked, never sent again");
 });
 
 test("a turn the person stopped stays stopped when an account is set", async (t) => {
