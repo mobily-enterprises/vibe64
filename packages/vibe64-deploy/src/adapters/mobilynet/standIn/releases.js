@@ -38,7 +38,7 @@ const UPLOAD_MAX_BYTES = 1024 * 1024 * 1024;
 const DECLARATION_FILE = "mobilynet.json";
 const FIELDS = Object.freeze([
   "name", "services", "start", "check", "settings", "logins", "rootCommands", "groups", "dataPaths", "ports",
-  "machineFeatures", "logs", "requiredPackages", "build", "backup", "layout", "needs", "tasks"
+  "machineFeatures", "logs", "requiredPackages", "build", "backup", "layout", "needs", "tasks", "profile"
 ]);
 // A release's tasks (mobilynet's release tasks, its apps package's declaration.js tasksOf, main 17340a6a): `{ <name>: {
 // command } }`, at most 10, a name as its TASK_NAME, a command as `start`'s (a path in the app's folder or a program on

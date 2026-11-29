@@ -8,18 +8,23 @@
 // throwaway build VM by the declaration's `build` block, keeps the folder as the app's read-only output and runs the app
 // as a service, as the app's own login.
 //
-// An App Service runs every service its release declares, and checks the first one's health path. So a shared build's
-// declaration has one service, `app`, whose script runs the service the instance's App Service is: the engine gives
-// each its V64_SERVICE (builds.js), and `serve.sh` runs that service's own `serve-<service>.sh`, which exports its own
-// settings and instance facts as before. Its packages are the shared ones and every service's own; a setting one of
-// its services requires and another doesn't is declared optional, and the engine checks each service's own
-// (steps.js requiredWithoutValue). The migrate task runs `migrate.sh`, which picks the service's script alike.
+// mobilynet gives every process of the app (a service, a release task, a run) its settings as its environment, through
+// its base's mobilynet-env (its docs/stages/app-environment.md, design C): the release's own settings, its defaults
+// and fixed values (releaseSettings.js), the names its needs' links fill (needs.js) and the service's. So no script of
+// the release reads or sets a setting: `serve-<service>.sh` changes to the Stack's folder and runs Serve,
+// `migrate-<service>.sh` runs Migrate, and the profile (`vibe64-app/profile`, which bash reads before each of the app's
+// own processes) makes the folder AUTH_LOCAL_STORE_DIR names, as the app's folder is read-only.
 //
-// mobilynet runs `start`, `check` and a release task as root, and the build can write any file of the output. So none
-// runs a file of the app's: start is `install`, which copies the settings mobilynet keeps for root into a file only the
-// app's login reads; check is `curl` asking the app's health path; the migrate task is `systemd-run`, which runs the
-// release's migrate script as the app's login with those settings handed over as a credential (migrateTaskOf). Each is
-// a program on the machine's PATH, outside the app's folder. The app's own code runs only as its login.
+// An App Service runs every service its release declares, and checks the first one's health path. So a shared build's
+// declaration has one service, `app`, whose script runs the service the instance's App Service is: the engine brings
+// each its V64_SERVICE and its `- Setting` lines (serviceValues.js), and `serve.sh` runs that service's own
+// `serve-<service>.sh`. Its packages are the shared ones and every service's own; a setting one of its services
+// requires and another doesn't is declared optional, and the engine checks each service's own (steps.js
+// requiredWithoutValue). The migrate task runs `migrate.sh`, which picks the service's script alike.
+//
+// mobilynet runs `check` as root, and the build can write any file of the output, so check runs no file of the app's:
+// it is `curl` asking the app's health path, a program on the machine's PATH. The release has no `start`. mobilynet
+// runs a release task, and the app's own code, only as the app's login.
 //
 // Migrate is the release's `migrate` task (mobilynet's release tasks, its docs/stages/release-tasks.md, main 17340a6a):
 // a refresh asked for it runs it once, on a temporary instance of the new release with the service's settings and
@@ -39,7 +44,7 @@ import { MACHINE_SETUP_FILE, stackSettingsPerService, withRootFile } from "../..
 import {
   LINK_FIELDS, MOBILYNET_INTERFACES, declarationNeeds, needAs, needFieldOf, resourceValues, unnamedNeedProblem
 } from "./needs.js";
-import { defaultSettings, factSettings, valueSettings, workDirOf } from "./releaseSettings.js";
+import { defaultSettings, factSettings, valueSettings } from "./releaseSettings.js";
 import { SETTING_NAME, runtimeSets, shellReadOnly } from "./settingNames.js";
 
 /**
@@ -99,9 +104,9 @@ const PYTHON_LIBRARY_LINES = Object.freeze([
   "  fi",
   "done < <(find \"$vibe64_release\" -type f \\( -name '*.so' -o -name '*.so.*' \\) -print0)"
 ]);
-// What every package needs for its own steps: bash runs the scripts, install is start, curl is check, jq reads the
-// settings in the service script.
-const BASE_PACKAGES = Object.freeze(["bash", "coreutils", "curl", "jq"]);
+// What every package needs for its own steps: bash runs the scripts and the profile, coreutils' mkdir makes the sign-in
+// folder, curl is check.
+const BASE_PACKAGES = Object.freeze(["bash", "coreutils", "curl"]);
 // A package as mobilynet's declarations name one (its packageName.js): a nixpkgs attribute, or one output of it after ^.
 // mobilynet resolves each against its base's index when it takes the release, and takes at most 200.
 const PACKAGE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}(?:\^[A-Za-z_][A-Za-z0-9_-]{0,31})?$/u;
@@ -181,11 +186,6 @@ function appHome(login) {
   return `/home/${login}`;
 }
 
-/** Where start leaves the app's settings for its login, until the next boot. @param {string} name */
-function settingsFileForLogin(name) {
-  return `/run/app-settings/${name}/settings.json`;
-}
-
 /** A word as the shell reads it back, in single quotes. @param {string} text */
 function shellWord(text) {
   return `'${String(text).replace(/'/gu, "'\\''")}'`;
@@ -206,60 +206,19 @@ function migrateScriptOf(service) {
   return `${APP_SCRIPTS_FOLDER}/migrate-${service}.sh`;
 }
 
-// The name the migrate task's settings take in its credentials' folder ($CREDENTIALS_DIRECTORY).
-const MIGRATE_SETTINGS = "settings.json";
+// The profile, which bash reads before each of the app's own processes (mobilynet's "profile"): the app's folder is
+// read-only, so sign-ins kept in files live where AUTH_LOCAL_STORE_DIR says, in the login's home.
+const PROFILE = `${APP_SCRIPTS_FOLDER}/profile`;
+const PROFILE_TEXT = [
+  "# Made by Vibe64: bash reads this before each of the app's own processes. The app's folder is read-only, so sign-ins",
+  "# kept in files live where AUTH_LOCAL_STORE_DIR says.",
+  "if [ -n \"${AUTH_LOCAL_STORE_DIR:-}\" ]; then mkdir -p -- \"$AUTH_LOCAL_STORE_DIR\"; fi",
+  ""
+].join("\n");
 // A shared build's one service and its scripts, which run the instance's service's own (dispatchScript).
 const SHARED_SERVICE = "app";
 const SHARED_SERVE_SCRIPT = `${APP_SCRIPTS_FOLDER}/serve.sh`;
 const SHARED_MIGRATE_SCRIPT = `${APP_SCRIPTS_FOLDER}/migrate.sh`;
-
-/**
- * The migrate task's command, which mobilynet runs as root in the app's folder in place of the machine's start (so no
- * start leaves the settings for the login): systemd-run runs the service's migrate script as its login, in that folder,
- * with the services' environment (mobilynet's service.env: PATH and git's settings) and the settings mobilynet gave root
- * copied by systemd into the script's own credentials' folder, readable by the login alone. It waits for the script
- * and exits as it did, its output (and how it ended) the task's instance's logs. One program and plain words, as
- * mobilynet takes a command; mobilynet stops it at its start step's 280 seconds.
- * @param {string} name the app's name @param {string} login @param {string} script
- */
-function migrateTaskOf(name, login, script) {
-  return [
-    "systemd-run --pipe --wait --collect --service-type=exec --same-dir", `--uid=${login}`,
-    "--property=EnvironmentFile=/etc/mobilynet/service.env", `--property=LoadCredential=${MIGRATE_SETTINGS}:/run/mobilynet/apps/${name}/settings.json`,
-    `bash ${script}`
-  ].join(" ");
-}
-
-/**
- * The serve script's lines that give the instance facts, read from the `_mobilynet` object mobilynet puts in each
- * instance's settings: V64_INSTANCE_ID (its hostname), V64_PRIVATE_ADDRESS, V64_WORK_DIR and, for a service reached at
- * each instance, V64_INSTANCE_URL, the address the services that reach it ask this instance at. An instance without
- * `_mobilynet` gets none of them, and a service reached at each instance stops, naming why.
- * @param {{ service: string, login: string, port: number, reached: "any" | "each" }} service
- */
-function instanceFactLines({ service, login, port, reached }) {
-  const lines = [
-    "unset V64_INSTANCE_ID V64_PRIVATE_ADDRESS V64_INSTANCE_URL V64_WORK_DIR",
-    `if jq -e '._mobilynet | type == "object"' "$settings" > /dev/null; then`,
-    `  export V64_INSTANCE_ID="$(jq -r '._mobilynet.hostname // "" | tostring' "$settings")"`,
-    `  export V64_PRIVATE_ADDRESS="$(jq -r '._mobilynet.privateAddress // "" | tostring' "$settings")"`,
-    `  export V64_WORK_DIR=${shellWord(workDirOf(login))}`
-  ];
-  if (reached !== "each") return [...lines, "fi"];
-  const url = `._mobilynet | select([.hostname, .service, .projectId] | all(type == "string" and length > 0))`
-    + ` | "http://\\(.hostname).\\(.service).\\(.projectId | gsub("_"; "-")).internal:${port}"`;
-  return [
-    ...lines,
-    `  V64_INSTANCE_URL="$(jq -r ${shellWord(url)} "$settings")"`,
-    "  if [ -n \"$V64_INSTANCE_URL\" ]; then export V64_INSTANCE_URL; else unset V64_INSTANCE_URL; fi",
-    "fi",
-    "if [ -z \"${V64_INSTANCE_URL:-}\" ]; then",
-    `  echo ${shellWord(`Service ${service} is reached at each instance, so it needs this instance's own address: its `
-      + "settings have no _mobilynet with its hostname, service and projectId, which mobilynet gives each instance.")} >&2`,
-    "  exit 1",
-    "fi"
-  ];
-}
 
 /** The lines that print a step's name and run its command. @param {string} role @param {Step | null | undefined} step */
 function stepLines(role, step) {
@@ -270,9 +229,10 @@ function stepLines(role, step) {
 /**
  * An app's package: its mobilynet.json (`declaration`) and the scripts it names (`scripts`, each by its path in the
  * release). The build runs Prepare then Build, then, for the python runtime, points the release's native modules at the
- * libraries it declares (PYTHON_LIBRARY_LINES); the service exports the app's settings (and Serve's defaults for those
- * they leave out), then runs Migrate then Serve, as the app's login on `port`. Every step is a shell command, run in
- * `workdir`. No setting has a value here.
+ * libraries it declares (PYTHON_LIBRARY_LINES); the service runs Serve, as the app's login on `port`, and the release's
+ * migrate task Migrate, each with the environment mobilynet gives it. Every step is a shell command, run in `workdir`.
+ * The declaration's settings are the Stack's (`settings`), the instance facts, the service's `- Setting` lines as
+ * values and Serve's defaults (releaseSettings.js).
  * @param {object} app
  * @param {string} app.name the app's name on the mobilynet machine
  * @param {string} app.login the login its service runs as
@@ -284,8 +244,6 @@ function stepLines(role, step) {
  * @param {{ prepare?: Step | null, build?: Step | null, migrate?: Step | null, serve: Step & { defaults?: Record<string, string> } }} app.steps
  * @param {Array<{ interface: string, as: string, settings: Record<string, string> }>} [app.needs] what the app needs a
  *   hosted service for, each naming the settings its link fills (declarationNeeds)
- * @param {string[]} [app.bindingLines] the service's lines, after the settings are exported, that set the names the
- *   app reads from those settings (mobilynetNeeds.js bindingExportLines)
  * @param {ReadonlyArray<string>} [app.packages] the Deployment's own packages (`- Packages:`), on top of the base's and
  *   the runtimes', each a name packagesProblem takes
  * @param {ReadonlyArray<string>} [app.sandboxAllowances] the Deployment's `- Sandbox allows:`, declared as the machine
@@ -297,7 +255,7 @@ function stepLines(role, step) {
  * @typedef {{ command: string, label?: string }} Step
  */
 function appPackage({
-  name, login, port, healthPath, runtimes, settings, workdir = ".", steps, needs = [], bindingLines = [], packages = [], sandboxAllowances = [],
+  name, login, port, healthPath, runtimes, settings, workdir = ".", steps, needs = [], packages = [], sandboxAllowances = [],
   buildCache = [], machineSetup = false, service = "web", reached = "any", serviceSettings = {}
 }) {
   const serveScript = serveScriptOf(service);
@@ -316,7 +274,6 @@ function appPackage({
       cache: buildCacheOf(runtimes, buildCache),
       output: ["."]
     },
-    start: `install -D --owner=${login} --mode=0400 /run/mobilynet/apps/${name}/settings.json ${settingsFileForLogin(name)}`,
     services: [{ name: service, command: `bash ${serveScript}`, user: login, port, healthPath }],
     // About 100 of the 110 seconds mobilynet gives check, asking again while the service starts.
     check: "curl --fail --silent --show-error --output /dev/null --retry 30 --retry-delay 3 --retry-all-errors "
@@ -325,7 +282,8 @@ function appPackage({
     settings: { ...given, ...defaultSettings(steps.serve.defaults ?? {}, given, needs) },
     ...(machineFeatures.length > 0 ? { machineFeatures } : {}),
     ...(needs.length > 0 ? { needs } : {}),
-    ...(migrateScript ? { tasks: { migrate: { command: migrateTaskOf(name, login, migrateScript) } } } : {})
+    ...(migrateScript ? { tasks: { migrate: { command: `bash ${migrateScript}` } } } : {}),
+    profile: PROFILE
   };
   const intoWorkdir = workdir === "." ? [] : [`cd -- ${shellWord(workdir)}`];
   const build = [
@@ -340,96 +298,28 @@ function appPackage({
     ...(pythonLibraries ? PYTHON_LIBRARY_LINES : []),
     ""
   ];
-  // What the serve script and the migrate task both do first: export the settings (those start left for this login, or
-  // the task's credential), the resources' names, the instance's facts and the service's own. The task's instance
-  // serves nothing, so it needs no address of its own.
-  const prologue = (settingsLines, facts) => [
-    "set -euo pipefail",
-    ...settingsLines,
-    "while IFS= read -r -d '' key && IFS= read -r -d '' value; do export \"$key=$value\"; done < <(",
-    "  jq -j 'to_entries[] | select(.key != \"_mobilynet\" and (.key | test(\"^[A-Za-z_][A-Za-z0-9_]*$\"))) | .key, \"\\u0000\", (.value | tostring), \"\\u0000\"' \"$settings\")",
-    // The app's folder is read-only, so sign-ins kept in files live where the setting says, in the login's home.
-    "if [ -n \"${AUTH_LOCAL_STORE_DIR:-}\" ]; then mkdir -p -- \"$AUTH_LOCAL_STORE_DIR\"; fi",
-    ...bindingLines,
-    ...instanceFactLines({ service, login, port, reached: facts }),
-    // The service's own facts of the source (its `- Setting` lines), whatever the settings say.
-    ...Object.entries(serviceSettings).map(([key, value]) => `export ${key}=${shellWord(value)}`),
-    ...Object.entries(steps.serve.defaults ?? {})
-      .map(([key, value]) => `if [ -z "\${${key}+set}" ]; then export ${key}=${shellWord(value)}; fi`),
-    ...intoWorkdir
-  ];
   const serve = [
     "#!/usr/bin/env bash",
-    `# Made by Vibe64: the app's service ${service}. It exports the settings start left for this login and the instance's `
-      + "facts, then serves; the release's migrate task migrates, once per Deploy.",
-    ...prologue([
-      `settings=${shellWord(settingsFileForLogin(name))}`,
-      `if [ ! -r "$settings" ]; then echo "No settings at $settings: the app's start step writes them." >&2; exit 1; fi`
-    ], reached),
+    `# Made by Vibe64: the app's service ${service}, with the settings mobilynet gives every process of the app as its `
+      + "environment. It serves; the release's migrate task migrates, once per Deploy.",
+    "set -euo pipefail",
+    ...intoWorkdir,
     steps.serve.command,
     ""
   ];
-  const scripts = { [BUILD_SCRIPT]: build.join("\n"), [serveScript]: serve.join("\n") };
+  const scripts = { [BUILD_SCRIPT]: build.join("\n"), [PROFILE]: PROFILE_TEXT, [serveScript]: serve.join("\n") };
   if (migrateScript) {
     scripts[migrateScript] = [
       "#!/usr/bin/env bash",
       `# Made by Vibe64: the release's migrate task for service ${service}, run once by a Deploy on a temporary instance of `
-        + "the new release, before any of its instances starts, as the app's login. It exports the settings systemd-run "
-        + "handed it, as the service does, then migrates.",
-      ...prologue([
-        `settings="\${CREDENTIALS_DIRECTORY:-}/${MIGRATE_SETTINGS}"`,
-        `if [ ! -r "$settings" ]; then echo "No settings at $settings: the release task's systemd-run hands them over." >&2; exit 1; fi`
-      ], "any"),
+        + "the new release, before any of its instances starts, as the app's login with the app's environment.",
+      "set -euo pipefail",
+      ...intoWorkdir,
       ...stepLines("Migrate", steps.migrate),
       ""
     ].join("\n");
   }
   return { declaration, scripts };
-}
-
-/** The setting mobilynet gives a need's field: `<AS>_<FIELD>`, camelCase as UPPER_SNAKE. @param {string} as @param {string} field */
-function needSetting(as, field) {
-  return `${as}_${field.replace(/([a-z0-9])([A-Z])/gu, "$1_$2").toUpperCase()}`;
-}
-
-// Which interface field each binding semantic reads, where it reads one field.
-const FIELD_OF = Object.freeze({
-  database: Object.freeze({ host: "host", port: "port", database: "database", username: "user", password: "password" }),
-  redis: Object.freeze({}),
-  bucket: Object.freeze({ bucket: "bucket", region: "region", endpoint: "endpoint", accessKeyId: "accessKeyId", secretAccessKey: "secretAccessKey" })
-});
-
-/**
- * The service script's lines that set each setting the app's bindings name from the need's settings: a field as it
- * is, a URL made of the fields (each part URL-encoded by jq), a bucket's driver as `s3`. They run after the settings
- * are exported, so a need's settings are there.
- * @param {{ resources: Array<{ id: string, kind: string, bindings: Record<string, string> }> }} needs
- */
-function bindingExportLines(needs) {
-  const lines = [];
-  for (const resource of needs.resources) {
-    const as = needAs(resource.id);
-    const field = (name) => `\${${needSetting(as, name)}-}`;
-    const group = resource.kind === "mysql" || resource.kind === "postgresql" ? "database" : resource.kind;
-    for (const [semantic, name] of Object.entries(resource.bindings)) {
-      if (FIELD_OF[group][semantic]) {
-        lines.push(`export ${name}="${field(FIELD_OF[group][semantic])}"`);
-      } else if (semantic === "driver") {
-        lines.push(`export ${name}=s3`);
-      } else if (semantic === "url" && group === "database") {
-        const scheme = resource.kind === "mysql" ? "mysql" : "postgresql";
-        const query = resource.kind === "postgresql" ? '+ (if $sslmode == "" then "" else "?sslmode=" + ($sslmode | @uri) end)' : "";
-        lines.push(`export ${name}="$(jq -rn --arg user "${field("user")}" --arg password "${field("password")}" `
-          + `--arg host "${field("host")}" --arg port "${field("port")}" --arg database "${field("database")}" `
-          + `--arg sslmode "${field("sslmode")}" ${shellWord(`"${scheme}://" + ($user | @uri) + ":" + ($password | @uri) + "@" + $host + ":" + $port + "/" + ($database | @uri) ${query}`)})"`);
-      } else if (semantic === "url" && group === "redis") {
-        lines.push(`export ${name}="$(jq -rn --arg user "${field("username")}" --arg password "${field("password")}" `
-          + `--arg host "${field("host")}" --arg port "${field("port")}" --arg db "${field("db")}" `
-          + `${shellWord('"redis://" + ($user | @uri) + ":" + ($password | @uri) + "@" + $host + ":" + $port + "/" + $db')})"`);
-      }
-    }
-  }
-  return lines;
 }
 
 /** A refusal a caller shows as it is, with its code and HTTP status. */
@@ -553,23 +443,20 @@ function servicePackagesProblem(deployment, settings = {}, { needs, settingsMax 
 }
 
 /**
- * A shared build's dispatching script: it reads the service the instance's App Service is (its V64_SERVICE, in the
- * settings file `settingsLines` name) and runs that service's own script, or stops naming why.
- * @param {string} role what it runs, for its comment @param {string[]} settingsLines @param {Record<string, string>} scripts
- *   each service's own script by its id
+ * A shared build's dispatching script: it runs the script of the service the instance's App Service is, which its
+ * V64_SERVICE names (the engine brings it), or stops naming why.
+ * @param {string} role what it runs, for its comment @param {Record<string, string>} scripts each service's own script by its id
  */
-function dispatchScript(role, settingsLines, scripts) {
+function dispatchScript(role, scripts) {
   const known = Object.keys(scripts);
   return [
     "#!/usr/bin/env bash",
     `# Made by Vibe64: the release's ${role}, shared by its services (${known.join(", ")}). It runs the script of the `
       + `service this instance's App Service is, which its ${SERVICE_SETTING} setting names.`,
     "set -euo pipefail",
-    ...settingsLines,
-    `service="$(jq -r '.${SERVICE_SETTING} // "" | tostring' "$settings")"`,
-    "case \"$service\" in",
+    `case "\${${SERVICE_SETTING}:-}" in`,
     ...Object.entries(scripts).map(([id, script]) => `  ${id}) exec bash ${script} ;;`),
-    `  *) echo "${SERVICE_SETTING} is \\"$service\\", and this release runs ${known.join(" or ")}: the deploy gives each App Service its own." >&2; exit 1 ;;`,
+    `  *) echo "${SERVICE_SETTING} is \\"\${${SERVICE_SETTING}:-}\\", and this release runs ${known.join(" or ")}: the deploy gives each App Service its own." >&2; exit 1 ;;`,
     "esac",
     ""
   ].join("\n");
@@ -617,8 +504,8 @@ function servicePackages({ app, deployment, needs, settings, settingsMax, defaul
     const steps = deployment.steps.filter((entry) => entry.role === role);
     return steps.length === 0 ? null : { command: steps.map((entry) => commandOf(entry.argv)).join(" && "), label: steps.map((entry) => entry.label).join("; ") };
   };
-  // Like Heroku and Dokku, a Node app's service runs in production mode; only the service, so Prepare keeps the
-  // devDependencies Build needs.
+  // Like Heroku and Dokku, a Node app runs in production mode unless its service is given NODE_ENV: every process of the
+  // app, never the build, so Prepare keeps the devDependencies Build needs.
   const serveDefaults = { ...defaults, ...(runtimes.includes("node26") ? { NODE_ENV: "production" } : {}) };
   const declared = stackSettingsPerService(needs);
   const leadOf = (id) => needs.services.find((one) => one.id === id)?.builtWith ?? id;
@@ -637,7 +524,6 @@ function servicePackages({ app, deployment, needs, settings, settingsMax, defaul
       settings: { ...unionSettings(services.map((service) => declared[service.id] ?? {})), ...resourceValues(needs) },
       workdir: deployment.workdir,
       needs: declarationNeeds(needs),
-      bindingLines: bindingExportLines(needs),
       packages: [...deployment.packages, ...services.flatMap((service) => service.packages)],
       sandboxAllowances: services[0].sandboxAllowances,
       buildCache: deployment.buildCache ?? [],
@@ -659,10 +545,7 @@ function servicePackages({ app, deployment, needs, settings, settingsMax, defaul
     let declaration = made[0].declaration;
     if (services.length > 1) {
       const serving = Object.fromEntries(services.map((service) => [service.id, serveScriptOf(service.id)]));
-      scripts[SHARED_SERVE_SCRIPT] = dispatchScript("service", [
-        `settings=${shellWord(settingsFileForLogin(name))}`,
-        `if [ ! -r "$settings" ]; then echo "No settings at $settings: the app's start step writes them." >&2; exit 1; fi`
-      ], serving);
+      scripts[SHARED_SERVE_SCRIPT] = dispatchScript("service", serving);
       // The build's facts, but no service's `- Setting` line: they differ by service.
       const given = { ...shared.settings, ...factSettings(name, services.some((service) => service.reached === "each")) };
       declaration = {
@@ -671,11 +554,8 @@ function servicePackages({ app, deployment, needs, settings, settingsMax, defaul
         settings: { ...given, ...defaultSettings(serveDefaults, given, shared.needs) }
       };
       if (declaration.tasks?.migrate) {
-        scripts[SHARED_MIGRATE_SCRIPT] = dispatchScript("migrate task", [
-          `settings="\${CREDENTIALS_DIRECTORY:-}/${MIGRATE_SETTINGS}"`,
-          `if [ ! -r "$settings" ]; then echo "No settings at $settings: the release task's systemd-run hands them over." >&2; exit 1; fi`
-        ], Object.fromEntries(services.map((service) => [service.id, migrateScriptOf(service.id)])));
-        declaration = { ...declaration, tasks: { ...declaration.tasks, migrate: { command: migrateTaskOf(name, name, SHARED_MIGRATE_SCRIPT) } } };
+        scripts[SHARED_MIGRATE_SCRIPT] = dispatchScript("migrate task", Object.fromEntries(services.map((service) => [service.id, migrateScriptOf(service.id)])));
+        declaration = { ...declaration, tasks: { ...declaration.tasks, migrate: { command: `bash ${SHARED_MIGRATE_SCRIPT}` } } };
       }
     }
     for (const service of services) declarations[service.id] = declaration;
@@ -704,7 +584,6 @@ export {
   commandOf,
   declarationNeeds,
   healthPathProblem,
-  instanceFactLines,
   machineFeaturesOf,
   needAs,
   needFieldOf,
@@ -717,6 +596,5 @@ export {
   shellWord,
   stepLines,
   unsupportedRuntimes,
-  unsupportedSandboxAllowances,
-  workDirOf
+  unsupportedSandboxAllowances
 };
