@@ -509,15 +509,15 @@ test("several passes share one run; Run this pass again and Restart from the fir
   assert.equal(f.sends.length, sent);
 });
 
-test("a Senior chat's agent reviews its own plan: with passes it leaves it active and they run; a plain reply that reviewed it moves on too", async (t) => {
-  for (const reported of [true, false]) {
+test("a Senior chat's agent reviews its own plan: with passes it leaves it active and they run; a handoff or a plain reply that reviewed it moves on too", async (t) => {
+  for (const reported of ["complete", "handoff", ""]) {
     const f = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true });
     await publishPlanFixture(f.context, planWith(["Review: the plan's changes"]));
     await f.service.send("session-1", request, f.context);
     assert.equal(f.helperCalls(), 0);
     await f.source.commit("Required-name validation");
     await tickItems(f, "senior");
-    if (reported) await finish(f, "complete");
+    if (reported) await finish(f, reported);
     else await f.service.afterTurn("session-1", end(f.state()), f.context);
     assert.equal(f.state().stage, "pass", `reported ${reported}`);
     assert.equal(f.sends[1].input.genesisTask, "review");

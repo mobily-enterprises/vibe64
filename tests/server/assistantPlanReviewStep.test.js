@@ -135,6 +135,55 @@ test("a Senior chat whose Senior reports its built plan finished (handoff) goes 
   assert.deepEqual(saves, [true], "and saved once, last");
 });
 
+/**
+ * A turn that builds the plan's one item and reports handoff, in a chat of this mode, then ends: its source changes,
+ * Senior writes the item built, and `beforeEnd` runs before the turn ends (the person's Stop, say).
+ */
+async function builtAndHandedOff(t, mode, { setup = async () => {}, beforeEnd = async () => {} } = {}) {
+  const saves = [];
+  const f = await fixture(t, { mode }, { readyPlan: false, source: true, onPlanCompleted: async () => {
+    saves.push(true);
+    return "Saved automatically.";
+  } });
+  await publishPlanFixture(f.context, planWith(["Review: the plan's changes", "Security pass: the plan's changes"]).replace("- [~] Required", "- [ ] Required"));
+  await setup(f);
+  await f.service.send("session-1", { messageId: "request-1", message: "Build the validation.", submissionKind: "send" }, f.context);
+  await f.source.commit("Required-name validation");
+  const { plan, revisions } = await planCommands(f);
+  await plan({ operation: "write", text: (await readWorkPlan(f.context)).text.replace("- [ ] Required", "- [~] Required"), ...await revisions() });
+  await reportOutcome(f, "handoff", { involved: true });
+  await beforeEnd(f);
+  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: "request-1", text: "Build the validation." },
+    assistant: { text: "Built." }, messages: [{ role: "assistant", text: "Built." }] }];
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  return Object.assign(f, { saves });
+}
+
+test("only a Senior chat's own handoff moves its built plan to Senior's review: Auto's Senior implementing it ends the work with its turn, saved, as before", async (t) => {
+  const f = await builtAndHandedOff(t, "auto", {
+    setup: async (f) => { f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"implementation"}' }); }
+  });
+  assert.equal(f.sends[0].selection.modelId, f.assignments.senior.modelId, "Senior implements in Auto");
+  assert.deepEqual([f.sends.length, f.state().status, f.state().stage, f.state().planReview], [1, "complete", "implementation", undefined]);
+  assert.deepEqual(f.saves, [true], "Automatically save changes saves it");
+  assert.equal((await readWorkPlan(f.context)).status, "active", "the plan waits for Senior's review");
+});
+
+test("a Senior chat's turn that hands its built plan off while a goal runs keeps the goal's own flow: no Senior's review follows", async (t) => {
+  // A goal's own requests report no outcome; this one was admitted before the session's goal started during its turn.
+  const f = await builtAndHandedOff(t, "senior", {
+    beforeEnd: (f) => { f.agent.readGoal = async () => ({ status: "available", goal: { status: "active", objective: "Finish validation" } }); }
+  });
+  assert.deepEqual([f.sends.length, f.state().status, f.state().stage, f.state().planReview], [1, "complete", "implementation", undefined]);
+  assert.equal((await readWorkPlan(f.context)).status, "active");
+});
+
+test("a Senior chat's turn the person stopped after it handed its built plan off runs nothing after it and saves nothing", async (t) => {
+  const f = await builtAndHandedOff(t, "senior", { beforeEnd: (f) => f.service.cancel("session-1", f.context) });
+  assert.deepEqual([f.sends.length, f.state().status, f.state().stopped, f.state().planReview], [1, "waiting", true, undefined]);
+  assert.deepEqual(f.saves, []);
+});
+
 /** Auto's work on the plan: Junior builds its item, checks the plan and hands off to Senior's review. */
 async function implement(f, passes, plan = planWith(passes)) {
   await publishPlanFixture(f.context, plan);
