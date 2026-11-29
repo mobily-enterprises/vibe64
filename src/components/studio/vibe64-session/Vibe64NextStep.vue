@@ -27,17 +27,19 @@
       <v-btn v-if="reportable" size="small" variant="text" data-vibe64-report-problem @click="problemReport.open({ includeChat: true })">
         Report a problem
       </v-btn>
+      <!-- Stop, pressed, says Stopping… and keeps its focus (v-pending) until the stop settles. -->
       <v-btn
         v-if="step.secondary && !pending"
+        v-pending="stoppingNow"
         size="small"
         variant="text"
         :disabled="step.secondary.kind === 'no' && !step.primary?.enabled"
         @click="emit('secondary', step.secondary.kind)"
       >
-        {{ step.secondary.label }}
+        {{ stoppingNow ? "Stopping…" : step.secondary.label }}
       </v-btn>
       <v-btn
-        v-if="step.primary"
+        v-if="step.primary && !stoppingNow"
         v-pending="pending"
         class="vibe64-next-step__primary"
         color="primary"
@@ -71,7 +73,9 @@ const props = defineProps({
   request: { type: Object, default: null },
   active: Boolean,
   // A refused action, kept beside it until the person acts again or the request moves on.
-  actionError: { type: String, default: "" }
+  actionError: { type: String, default: "" },
+  // The work's Stop is being pressed, here or beside the message box.
+  stopping: Boolean
 });
 // primary: the filled action's kind; secondary: stop, skip, no or view-plan.
 const emit = defineEmits(["primary", "secondary"]);
@@ -79,6 +83,8 @@ const feedback = useShellWebErrorRuntime();
 const problemReport = useProblemReport();
 const waitsId = `vibe64-next-step-waits-${useId()}`;
 const pending = computed(() => Boolean(props.step?.primary?.progress));
+// While its Stop goes, nothing else is offered.
+const stoppingNow = computed(() => props.stopping && props.step?.secondary?.kind === "stop");
 // A held action's reason: "Continue is available when this answer ends."
 const waits = computed(() => props.step?.primary?.waits ? `${props.step.primary.label} is ${props.step.primary.waits}.` : "");
 // A step with nothing to press and nothing more to say is one line.

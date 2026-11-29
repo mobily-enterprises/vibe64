@@ -19,6 +19,9 @@ const PROGRESS = Object.freeze({
   check: "Checking…",
   "run-checks": "Starting…"
 });
+// The secondary action that stops what runs or waits: the composer's Stop while an answer runs, else the stop of the
+// work that waits (the chat's pressNextStepSecondary); both are the server's one Stop (stopSessionWork).
+const STOP = Object.freeze({ kind: "stop", label: "Stop" });
 // The goal statuses that wait for Continue, which resumes them (the server's RESUMABLE_GOAL_STATUSES).
 const GOAL_WAITS = Object.freeze(["paused", "blocked", "usageLimited"]);
 
@@ -144,7 +147,9 @@ function nextLine(work, passes, freshness) {
  * work that waits: a waiting request (`continue`, the request's own Continue), a goal (`goal`), the plan's next pass
  * when nothing waits (`passes`), or a turn whose progress was lost (`lost`, which sends "Continue."). The secondary
  * action stops the waiting work starting by itself: Stop, or Don't start it for a step owed once the answer ends,
- * as the composer's Stop stops the answer itself.
+ * as the composer's Stop stops the answer itself. Whatever runs, and work waiting for the person's reply, has Stop
+ * too, which ends it instead of answering it; a plan's pass stopped quits its passes, and the step then says where
+ * they stopped and how many are left, with Continue to restart them there.
  * @param {object} input
  * @param {object | null} [input.request] the saved routing request
  * @param {object | null} [input.step] the open plan's step (workPlanStep)
@@ -195,7 +200,10 @@ function assistantNextStep({
   // A decision: the person's answer, Implement plan, or the full test suite's Yes and No.
   if (questions > 0 && step && step.step !== "completed" || request?.status === "waiting" && request.awaitingAnswer && own?.action?.kind !== "implement") {
     const asked = questions > 0 ? `It asked ${questions} ${questions === 1 ? "question" : "questions"}. Answer below` : "It asked you something. Reply below";
-    return facts("needs-you", "$info", `${request?.stage ? Work : "The assistant"} needs you`, `${asked}; your reply goes back to it.`);
+    // Work that waits for the reply, or to go on, has Stop, which ends it instead of answering it.
+    const waits = request?.status === "waiting" && request.awaitingAnswer && !request.stopped || own?.stop;
+    const needsYou = facts("needs-you", "$info", `${request?.stage ? Work : "The assistant"} needs you`, `${asked}; your reply goes back to it.`);
+    return { ...needsYou, secondary: waits ? STOP : null };
   }
   if (own?.action?.kind === "implement") {
     const starts = step?.step === "implementation" ? `Implement plan starts item ${step.item} of ${step.items}, ${workPlanTitleInText(step.title)}.`
@@ -222,7 +230,7 @@ function assistantNextStep({
         : "Vibe64 couldn't confirm the AI got it. Check delivery asks again without sending it twice.";
       return card("unconfirmed", "$warning", own.previousAttempt ? own.label : `Did the AI get ${work}?`, supporting, own.action);
     }
-    const stop = own.stop ? { kind: "stop", label: "Stop" } : null;
+    const stop = own.stop ? STOP : null;
     const interruption = Array.isArray(request.interruptions) ? request.interruptions.at(-1) : null;
     const at = interruption?.at && !interruption.resumedAt ? clock(interruption.at) : "";
     if (own.action && assistantAwaitsAccount(request)) {
@@ -236,6 +244,13 @@ function assistantNextStep({
     }
     if (own.action) {
       const resumeAt = Date.parse(request.resumeAt || "");
+      if (request.stopped && request.stage === "pass" && atPasses) {
+        // Stop quit the plan's passes at this one: where, how many are left with it, and Continue restarts them there.
+        const left = passes?.total ? passes.total - passes.done : 0;
+        const count = left ? `${left} ${left === 1 ? "pass" : "passes"} left. ` : "";
+        const quit = card("passes-stopped", "$pending", `Passes stopped at ${work}`, `${count}Continue restarts the passes from ${work}.`, own.action);
+        return { ...quit, next: [left ? `${passes.done} of ${passes.total} done` : "", nextLine("", passes, freshness)].filter(Boolean).join(" · ") };
+      }
       if (request.stopped) {
         const paused = "You stopped it. Continue carries it on, or send a message to do something else.";
         return card("paused", "$pending", `${Work} paused`, paused, own.action);
@@ -269,10 +284,10 @@ function assistantNextStep({
     if (step?.step === "pass" && request?.status === "working" && request.stage === "pass" && passes?.total) {
       const more = thenMore(passes);
       const place = `Pass ${step.item} of ${step.items}${more.startsWith("then") ? `, ${more}` : ", the plan's last"}.`;
-      return facts("running", "$playCircle", `Running ${workPlanWork(step)}`, place, nextLine("", passes, freshness));
+      return { ...facts("running", "$playCircle", `Running ${workPlanWork(step)}`, place, nextLine("", passes, freshness)), secondary: STOP };
     }
     const line = workPlanStatusLine(step, { request, freshness });
-    return line && step.step !== "completed" ? facts("running", "$playCircle", line, "") : null;
+    return line && step.step !== "completed" ? { ...facts("running", "$playCircle", line, ""), secondary: STOP } : null;
   }
   if (observationLost) {
     const lost = facts("lost", "$linkOff", "Vibe64 lost track of the assistant", "Continue sends “Continue.” as your message.");

@@ -166,11 +166,11 @@ test("with nothing waiting, the plan's passes left have one Continue; a goal wai
   assert.deepEqual([lost.state, lost.primary.kind, lost.primary.label], ["lost", "lost", "Continue"]);
 });
 
-test("what runs is a fact without an action, and the precedence keeps one step: decision, owed, request, goal, running, lost, passes", () => {
+test("what runs is a fact whose only action is Stop, and the precedence keeps one step: decision, owed, request, goal, running, lost, passes", () => {
   const running = next({ request: { ...request("pass", "accepted", { pass: { title: "Review" } }), status: "working" },
     step: reviewPass, passes: NONE, running: true });
   assert.deepEqual([running.state, running.headline, running.supporting, running.primary, running.secondary],
-    ["running", "Running Review (deep)", "Pass 1 of 9, then 8 more passes.", null, null]);
+    ["running", "Running Review (deep)", "Pass 1 of 9, then 8 more passes.", null, { kind: "stop", label: "Stop" }]);
   assert.equal(next({ request: { status: "working", stage: "implementation" }, step: implementing, running: true }).headline,
     "Plan: implementing item 2 of 3, Replies join their thread");
   assert.equal(next({ running: true }), null, "a plain chat's answer has the message box's own status");

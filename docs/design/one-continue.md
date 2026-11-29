@@ -183,7 +183,8 @@ strand it either.
   and **Start**. Vibe64 passes `resume: null` while the card offers Continue,
   and adds "Continue it above the message box" in the menu's slot. That needs
   no JSKIT change.
-- **The composer** keeps Send and the only Stop for a running answer.
+- **The composer** keeps Send and the Stop for a running answer. (Since 29 Nov 2026 the card's Stop for running
+  work is that same Stop, at the owner's request: "we STILL need one here".)
 - **Bubble Retry, Cancel and Edit** stay. They belong to one message.
 
 ### Mockups
@@ -295,8 +296,9 @@ passes", "then 1 more pass", "the plan's last pass").
 
 | State | Headline | Supporting line | Actions |
 |---|---|---|---|
-| Running (facts only) | Running Review (deep) | Pass 1 of 9. Then 8 more passes. | none (Stop is the composer's) |
-| Waiting for the person: questions | Review (deep) needs you | It asked 2 questions. Answer below; your reply goes back to it. | none (Send answers) |
+| Running | Running Review (deep) | Pass 1 of 9. Then 8 more passes. | Stop (the composer's own; it quits the passes) |
+| Waiting for the person: questions | Review (deep) needs you | It asked 2 questions. Answer below; your reply goes back to it. | Stop (Send answers) |
+| Passes stopped by the person | Passes stopped at Review (deep) | 7 passes left. Continue restarts the passes from Review (deep). | **Continue** |
 | Waiting for the person: step held | Review (deep) waits for you | A message came after Vibe64 chose this step. Next: Review (deep), then 8 more passes. | Stop, **Continue** |
 | Waiting for the person: plan ready | Plan ready | Implement plan starts item 1 of 6, <title>. | View plan, **Implement plan** |
 | Waiting for the person: checks | Plan finished: run the whole-project checks? | (the checks question as today) | No, **Yes, run them** |
@@ -340,7 +342,7 @@ finished.
 | Implement plan, View plan | Card |
 | Whole-project checks Yes and No | Card |
 | Stop a waiting request; the snackbar "Paused at your request." | Card **Stop**; snackbar unchanged |
-| Stop a running answer | Composer **Stop** (the only one while it runs) |
+| Stop a running answer | Composer **Stop**, and the card's **Stop**, which is the same one |
 | "available when this answer ends", "once your message is sent", the spoken-message hold; Starting…, Continuing…, Checking… | Card: held reason in the supporting line, pending label on the button |
 | A refused action stays beside its control until the person acts again or the request moves on | Card, same rule (`routingFeedback`) |
 | Details (the request's error, the previous-attempt note), Report a problem | Card |

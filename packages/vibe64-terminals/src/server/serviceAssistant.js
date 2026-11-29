@@ -82,8 +82,9 @@ function logMessageDeliveryFailed(logger, fields) {
 
 /**
  * Stop: the goal's next turn, the saved request, and the running answer. A request not yet sent (a step owed until
- * another answer ends, say) is stopped, and the answer then running is interrupted too, so one Stop ends both; with
- * reason `cancel-routing` (the next-step card's "Don't start it") only that request is stopped.
+ * another answer ends, say), or one waiting for the person's answer, has no turn of its own to interrupt: it is
+ * stopped, and the answer then running, if any, is interrupted too, so one Stop ends both; with reason
+ * `cancel-routing` (the next-step card's "Don't start it") only that request is stopped.
  */
 async function stopSessionWork({ assistantContext, assistantRouting, goals, sessionAgent }, sessionId, input, options) {
   const sessionOptions = await assistantContext.assistantSessionOptions(sessionId, options);

@@ -21,6 +21,24 @@ import { doNothing } from "@local/vibe64-core/shared/doNothing";
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 
 /**
+ * Stop's mark on the saved request: stopped and waiting for Continue, its outcome gone, and no longer waiting for the
+ * person's answer, which Stop ends instead of answering it. True when no turn of its own is left to interrupt: it was
+ * not yet sent, or its turn ended asking the person.
+ * @param {object} state the saved routing request
+ */
+function markStopped(state) {
+  const unsent = ["routing", "pending", "failed"].includes(state.delivery) && !state.attemptedMessageId;
+  const asked = state.awaitingAnswer === true;
+  state.stopped = true;
+  state.status = "waiting";
+  delete state.outcome;
+  delete state.awaitingAnswer;
+  // Its error said it was unsent, or that it waits for the person's answer: neither is so now.
+  if (unsent || asked) delete state.error;
+  return unsent || asked;
+}
+
+/**
  * Stop and Cancel: the inspection of an uncertain delivery, stopping a request's routing, cancelling
  * one message without the agent-write lock, and the cleanup that settles afterwards.
  * @param {object} dependencies
@@ -104,11 +122,7 @@ function createAssistantRoutingCancellation({
           finished = task.finished.promise;
         }
         if (!state) return false;
-        const pending = ["routing", "pending", "failed"].includes(state.delivery) && !state.attemptedMessageId;
-        state.stopped = true;
-        state.status = "waiting";
-        delete state.outcome;
-        if (pending) delete state.error;
+        const pending = markStopped(state);
         await records.save(context, state);
         if (!task && state.helper) {
           await records.releaseHelper(context, state);
@@ -154,9 +168,10 @@ function createAssistantRoutingCancellation({
   }
 
   /**
-   * Stop's routing half, true when it stopped a request not yet sent, which leaves no turn to interrupt. Stop
-   * queues for the agent-write lock as `cancel` does, except while a Save or Update holds it, now or once it takes
-   * it while Stop waits: Stop never waits for that write, and stops the request without the lock.
+   * Stop's routing half, true when it stopped a request not yet sent, or one whose turn ended asking the person, which
+   * leaves no turn of its own to interrupt (markStopped). Stop queues for the agent-write lock as `cancel` does, except
+   * while a Save or Update holds it, now or once it takes it while Stop waits: Stop never waits for that write, and
+   * stops the request without the lock.
    */
   async function stop(sessionId, routingOptions) {
     // How this Stop is applied, once: under the lock by its queued cancel, or without it.
@@ -208,11 +223,7 @@ function createAssistantRoutingCancellation({
     await store.mutateSession(sessionId, async () => {
       state = await read(store, sessionId);
       if (!state) return;
-      pending = ["routing", "pending", "failed"].includes(state.delivery) && !state.attemptedMessageId;
-      state.stopped = true;
-      state.status = "waiting";
-      delete state.outcome;
-      if (pending) delete state.error;
+      pending = markStopped(state);
       for (const messageId of assistantWorkflowMessageIds(state)) {
         routingState.stopping.add(records.cancelKey(sessionId, context, messageId));
       }
