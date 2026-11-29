@@ -5,9 +5,13 @@
 //
 // A command's processes are what its stop ends: on a host that runs each command in a systemd unit of its own, every
 // process in that unit's control group and the groups below it, which setsid, a daemon's double fork and a new parent
-// never leave; elsewhere, its process group. A process is a database server by the name of its executable
-// (/proc/<pid>/exe): never by the command's text, and never by its environment, which holds secrets. A process whose
-// executable cannot be read, another user's, is not one.
+// never leave; elsewhere, its process group, read from the runner down through each process's children, so a scan reads
+// the command's own processes and never every process on the host (29 Nov: on a test host of some 2,400 processes that
+// read outlasted a database server, which was never told). There, a process of the group that left the runner's tree (a
+// double fork without setsid) is not found; a kernel that lists no children (/proc/<pid>/task/<tid>/children) is read
+// whole, as before. A process is a database server by the name of its executable (/proc/<pid>/exe): never by the
+// command's text, and never by its environment, which holds secrets. A process whose executable cannot be read, another
+// user's, is not one.
 
 import { appendFile, readdir, readFile, readlink } from "node:fs/promises";
 import path from "node:path";
@@ -49,8 +53,35 @@ async function processGroupIds(groupId, procRoot) {
 }
 
 /**
+ * The running processes of process group `groupId` among `runnerPid` and the processes below it, found through each
+ * process's children (every task's /proc/<pid>/task/<tid>/children), or null when this kernel lists no children.
+ */
+async function descendantGroupIds(runnerPid, groupId, procRoot) {
+  const ids = [];
+  const pending = [runnerPid];
+  const seen = new Set();
+  let listed = false;
+  while (pending.length > 0) {
+    const pid = pending.pop();
+    if (seen.has(pid)) continue;
+    seen.add(pid);
+    const stat = linuxProcessStat(await readFile(path.join(procRoot, String(pid), "stat"), "utf8").catch(() => ""));
+    if (!stat || processEnded(stat)) continue;
+    if (stat.groupId === groupId) ids.push(pid);
+    for (const task of await readdir(path.join(procRoot, String(pid), "task")).catch(() => [])) {
+      const children = await readFile(path.join(procRoot, String(pid), "task", task, "children"), "utf8").catch(() => null);
+      if (children === null) continue;
+      listed = true;
+      pending.push(...children.split(/\s+/u).map(Number).filter((child) => Number.isSafeInteger(child) && child > 0));
+    }
+  }
+  return listed ? ids : null;
+}
+
+/**
  * The processes of the command whose runner is `runnerPid`: its own control group's when it has one (a group that is
- * neither this server's nor one holding it), otherwise its process group's.
+ * neither this server's nor one holding it), otherwise its process group's below the runner (descendantGroupIds), or
+ * the whole group's on a kernel that lists no children.
  * @param {number} runnerPid
  * @param {{ procRoot?: string, cgroupRoot?: string }} [roots] where /proc and the cgroup2 mount are (tests give others)
  */
@@ -62,7 +93,8 @@ async function commandProcessIds(runnerPid, { procRoot = "/proc", cgroupRoot = "
     return controlGroupProcessIds(path.join(cgroupRoot, group));
   }
   const stat = linuxProcessStat(await read(runnerPid, "stat"));
-  return stat && stat.groupId > 0 ? processGroupIds(stat.groupId, procRoot) : [];
+  if (!stat || stat.groupId <= 0) return [];
+  return await descendantGroupIds(runnerPid, stat.groupId, procRoot) ?? processGroupIds(stat.groupId, procRoot);
 }
 
 /**

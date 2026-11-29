@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, open, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import { commandDatabaseServer } from "../../packages/vibe64-terminals/src/server/agentCommandDatabaseServers.js";
@@ -71,6 +73,54 @@ test("a command's database server is found by its executable in its unit's contr
   assert.deepEqual(await commandDatabaseServer(100, roots), { executable: "mysqld", pid: 103 });
   // A runner that has gone has no processes.
   assert.equal(await commandDatabaseServer(999, roots), null);
+});
+
+// 29 Nov: on a busy test host (some 2,400 processes) a command's database server living 1.5 seconds was never told: with
+// no unit of its own, the command's processes were found by reading every process on the host, a scan that took longer
+// than the server lived. A command's scan reads its own processes: the runner and those below it, in its process group.
+test("a command without a unit of its own is scanned by its own processes alone, never by every process on the host", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-command-db-tree-"));
+  const procRoot = path.join(root, "proc");
+  const roots = { procRoot, cgroupRoot: path.join(root, "cgroup") };
+  async function proc(pid, { exe = "", stat = "", children = null } = {}) {
+    await mkdir(path.join(procRoot, String(pid), "task", String(pid)), { recursive: true });
+    await writeFile(path.join(procRoot, String(pid), "cgroup"), "0::/system.slice/vibe64-ws-editor.service\n");
+    if (exe) await symlink(exe, path.join(procRoot, String(pid), "exe"));
+    if (stat) await writeFile(path.join(procRoot, String(pid), "stat"), stat);
+    if (children !== null) await writeFile(path.join(procRoot, String(pid), "task", String(pid), "children"), children);
+  }
+  await proc("self");
+  // The runner, its shell child, and below that the server, all in the runner's process group; and a child that left
+  // the group (setsid), which the command's stop does not end.
+  await proc(100, { exe: "/usr/bin/bash", stat: statText(100, "bash", 100), children: "101 103 " });
+  await proc(101, { exe: "/usr/bin/bash", stat: statText(101, "bash", 100), children: "102 " });
+  await proc(102, { exe: "/srv/runtime-packs/mariadb/bin/mariadbd", stat: statText(102, "mariadbd", 100), children: "" });
+  await proc(103, { exe: "/usr/lib/postgresql/bin/postgres", stat: statText(103, "postgres", 103), children: "" });
+  // Another process of the host, which a read waits on until someone writes to it (its stat is a pipe).
+  await mkdir(path.join(procRoot, "200"), { recursive: true });
+  await execFileAsync("mkfifo", [path.join(procRoot, "200", "stat")]);
+  t.after(async () => {
+    // A read still waiting on the pipe gets its end, and the directory goes.
+    const writer = await open(path.join(procRoot, "200", "stat"), fsConstants.O_WRONLY | fsConstants.O_NONBLOCK).catch(() => null);
+    await writer?.close();
+    await rm(root, { force: true, recursive: true });
+  });
+
+  // A scan that reads the host's other processes waits on the pipe: after 5 seconds it is taken as having done so.
+  async function scan() {
+    const bound = new AbortController();
+    try {
+      return await Promise.race([
+        commandDatabaseServer(100, roots),
+        delay(5000, "the host's other processes were read", { signal: bound.signal })
+      ]);
+    } finally {
+      bound.abort();
+    }
+  }
+  assert.deepEqual(await scan(), { executable: "mariadbd", pid: 102 });
+  await rm(path.join(procRoot, "102"), { recursive: true });
+  assert.equal(await scan(), null, "a child that left the command's process group is not the command's");
 });
 
 /**
