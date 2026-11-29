@@ -10,15 +10,21 @@ import { mountedSessionRealtimeShouldRefresh } from "../../src/lib/vibe64Mounted
 // project open, the viewer's own included, reads the session list again when the change's summary invalidates the
 // list (useVibe64SessionData). JSKIT reads each active query again exactly when its realtime match accepts the change,
 // so these are the GETs the server answers for each change.
-async function readsFor(reason, payload = null) {
+async function publishedFor(reason, payload = null) {
   const published = [];
   await createSessionChangedPublisher({ events: { async publish(event) { published.push(event); return event; } } })("s1", {
     reason,
     payload,
     session: { sessionId: "s1", projectSlug: "alpha", revision: 5 }
   });
-  const full = published.find(({ realtime }) => realtime.event === "vibe64.session.changed")?.realtime.payload;
-  const summary = published.find(({ realtime }) => realtime.event === "vibe64.session.summary.changed")?.realtime.payload;
+  return {
+    full: published.find(({ realtime }) => realtime.event === "vibe64.session.changed")?.realtime.payload,
+    summary: published.find(({ realtime }) => realtime.event === "vibe64.session.summary.changed")?.realtime.payload
+  };
+}
+
+async function readsFor(reason, payload = null) {
+  const { full, summary } = await publishedFor(reason, payload);
   const viewer = [];
   if (mountedSessionRealtimeShouldRefresh({ payload: full }, "s1")) viewer.push("detail", "renewal");
   if (mountedSessionRealtimeShouldRefresh({ payload: full }, "s1", "includeAccess")) viewer.push("access");
@@ -41,6 +47,17 @@ describe("the reads a session change costs", () => {
       "opencode-server-assistant-message"
     ]) {
       expect(await readsFor(reason, COMPLETED_BLOCK), reason).toEqual({ viewer: [], projectPages: [] });
+    }
+  });
+
+  // Codex publishes codex-plan-usage on each account rate-limit notification, Claude claude-plan-usage on each rate
+  // limit event, and providerUsage agent-plan-usage at a turn's start and end. Only the chat's plan usage display shows
+  // usage, and it reads its own /agent-plan-usage on exactly these reasons (Vibe64AgentPlanUsage.vue,
+  // vibe64CodexPlanUsage.vitest.js); the session's detail, renewal, access, outputs and list hold none of it.
+  it("a plan usage change costs no session read on any page, and its viewers still learn of it", async () => {
+    for (const reason of ["agent-plan-usage", "claude-plan-usage", "codex-plan-usage"]) {
+      expect(await readsFor(reason), reason).toEqual({ viewer: [], projectPages: [] });
+      expect((await publishedFor(reason)).full, reason).toMatchObject({ sessionId: "s1", projectSlug: "alpha", reason });
     }
   });
 
