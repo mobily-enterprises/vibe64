@@ -5387,9 +5387,21 @@ starting or resuming) can outlast the hosted edge's minute. A repeat joins the
 running preparation; one after it ended prepares again, which a prepared
 assistant answers at once. `useVibe64MountedSessionData` sends it through
 `followHeldRequest`, repeating while it is held and after an answer that never
-came back (status 0, or a 5xx without a code), so the status never reads
-unknown for a slow start; a cancelled check stops at once, during a wait too,
-and sends no repeat. Turn recovery
+came back (status 0, or a 5xx without a code); a cancelled check stops at once,
+during a wait too, and sends no repeat. A held answer is repeated at once four
+times (a cold start usually ends within those eight seconds), then after waits
+that double from one to eight seconds (`HELD_PREPARATION_DELAYS_MS`, through
+`followHeldRequest`'s `heldDelay`): ten requests in a 45-second check, where
+repeating at once sent twenty-three. A check that times out while the server
+still said preparing reads unknown with "The assistant is still starting.",
+and the pace carries over to the automatic checks that follow (about five
+requests each). After ten automatic checks (about eleven minutes) the page
+stops checking by itself and the notice adds "Choose Retry connection to check
+again."; Retry connection, a reconnect, an account or selection change, or the
+tab shown again checks again, and a verified assistant or a new connection
+starts the pace and the count again. A preparation that never ends so costs a
+page about sixty requests in all, where it cost about 1,100 an hour for as long
+as the tab stayed visible. Turn recovery
 still calls `ensureAgentSession` directly and waits for it.
 Its explicit Learning write grant rechecks the saved learner/attempt/session
 before preparation; the Learning transport exposes this one readiness operation

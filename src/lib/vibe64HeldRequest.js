@@ -8,6 +8,10 @@ const HTTP_CLIENT_FAILURE = /\bstatus \d{3}\b/u;
 const LOST_ANSWER_DELAYS_MS = Object.freeze([1_000, 2_000, 3_000, 5_000]);
 const MAX_LOST_ANSWERS = 12;
 
+function repeatAtOnce() {
+  return 0;
+}
+
 /**
  * Waits `ms`, or until `signal` aborts (at once when it already has); either way its timer and listener are removed.
  * @param {number} ms
@@ -35,15 +39,22 @@ function delay(ms, signal = null) {
  * request each time. While the server answers that it is held (`answer[heldAs] === true`), or after an answer that
  * never came back, it sends it again as a repeat, which joins the work or reads its outcome and never starts it. A
  * refusal is passed on as it is; a failure the server did not word (`notWorded`), or Vibe64 staying unreachable
- * (`lostContact`), is said in words. When `signal` aborts during a wait, the wait ends at once and nothing is sent
- * again: the signal's reason is thrown.
+ * (`lostContact`), is said in words. A held answer is repeated at once, or after the wait `heldDelay()` names for it.
+ * When `signal` aborts during a wait, the wait ends at once and nothing is sent again: the signal's reason is thrown.
  * @template T
  * @param {(repeat: boolean) => Promise<T>} send
- * @param {{ heldAs?: string, lostContact: string, notWorded: string, signal?: AbortSignal | null,
- *   wait?: (ms: number, signal?: AbortSignal | null) => Promise<unknown> }} options
+ * @param {{ heldAs?: string, heldDelay?: () => number, lostContact: string, notWorded: string,
+ *   signal?: AbortSignal | null, wait?: (ms: number, signal?: AbortSignal | null) => Promise<unknown> }} options
  * @returns {Promise<T>}
  */
-async function followHeldRequest(send, { heldAs = "creating", lostContact, notWorded, signal = null, wait = delay }) {
+async function followHeldRequest(send, {
+  heldAs = "creating",
+  heldDelay = repeatAtOnce,
+  lostContact,
+  notWorded,
+  signal = null,
+  wait = delay
+}) {
   let lost = 0;
   let repeat = false;
   for (;;) {
@@ -64,6 +75,11 @@ async function followHeldRequest(send, { heldAs = "creating", lostContact, notWo
     }
     if (answer?.[heldAs] !== true) return answer;
     lost = 0;
+    const waitMs = heldDelay();
+    if (waitMs > 0) {
+      await wait(waitMs, signal);
+      signal?.throwIfAborted();
+    }
   }
 }
 
