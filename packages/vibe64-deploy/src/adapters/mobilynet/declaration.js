@@ -235,7 +235,8 @@ function stepLines(role, step) {
  * libraries it declares (PYTHON_LIBRARY_LINES); the service runs Serve, as the app's login on `port`, and the release's
  * migrate task Migrate, each with the environment mobilynet gives it. Every step is a shell command, run in `workdir`.
  * The declaration's settings are the Stack's (`settings`), the instance facts, the service's `- Setting` lines as
- * values and Serve's defaults (releaseSettings.js).
+ * values and Serve's defaults (releaseSettings.js). A service reached at each instance with no `port` is refused
+ * (`vibe64_production_instance_address_missing`): mobilynet would give its instances no address of their own.
  * @param {object} app
  * @param {string} app.name the app's name on the mobilynet machine
  * @param {string} app.login the login its service runs as
@@ -255,12 +256,25 @@ function stepLines(role, step) {
  *   kept with the runtimes' for the next build (buildCacheOf)
  * @param {boolean} [app.machineSetup] whether the Deployment names a machine setup script, which the declaration's
  *   build.setup then names at the archive's root (MACHINE_SETUP_FILE)
+ * @param {string} [app.service] the service's id, which names its scripts
+ * @param {"any" | "each"} [app.reached] how the services that reach it reach it: `each` instance gets V64_INSTANCE_URL
+ * @param {Record<string, string>} [app.serviceSettings] its `- Setting` lines, which the release fixes
  * @typedef {{ command: string, label?: string }} Step
  */
 function appPackage({
   name, login, port, healthPath, runtimes, settings, workdir = ".", steps, needs = [], packages = [], sandboxAllowances = [],
   buildCache = [], machineSetup = false, service = "web", reached = "any", serviceSettings = {}
 }) {
+  // mobilynet gives an instance its internal URL only from the port its release's service declares (its
+  // appEnvironment.js factsOf), so without one V64_INSTANCE_URL would be left unset and the service start with no address.
+  if (reached === "each" && !port) {
+    throw declarationError({
+      code: "vibe64_production_instance_address_missing",
+      message: `Service ${service} is reached at each instance, so its release must declare the port it listens on: mobilynet gives each `
+        + "instance its own address (V64_INSTANCE_URL) only from that port, and without one the service would start with none. Give its "
+        + "package the service's port (servicePackages gives every service SERVICE_PORT)."
+    });
+  }
   const serveScript = serveScriptOf(service);
   // Migrate runs as the release's task, once per Deploy, never as an instance starts.
   const migrateScript = steps.migrate ? migrateScriptOf(service) : null;
