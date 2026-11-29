@@ -1,21 +1,23 @@
 import assert from "node:assert/strict";
-import fsPromises, { mkdtemp, rm, utimes } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import fsPromises, { mkdtemp, readdir, rm, stat, utimes } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 
 // Every route reads its session, and each session read read every metadata value from its own file: a session with
 // many values cost that many file reads on each of the many reads a page's polls make. An unchanged session's values
 // are now read once.
 
-/** Counts the files read below `root` while `operation` runs. */
-async function fileReadsBelow(root, operation) {
+/** The names of the files read below `root` while `operation` runs, in the order they were read. */
+async function filesReadBelow(root, operation) {
   const readFile = fsPromises.readFile;
-  let reads = 0;
+  const read = [];
   fsPromises.readFile = function countedReadFile(file, ...rest) {
-    if (String(file).startsWith(root)) reads += 1;
+    if (String(file).startsWith(root)) read.push(path.basename(String(file)));
     return readFile.call(this, file, ...rest);
   };
   syncBuiltinESMExports();
@@ -25,7 +27,24 @@ async function fileReadsBelow(root, operation) {
     fsPromises.readFile = readFile;
     syncBuiltinESMExports();
   }
-  return reads;
+  return read;
+}
+
+/** Counts the files read below `root` while `operation` runs. */
+async function fileReadsBelow(root, operation) {
+  return (await filesReadBelow(root, operation)).length;
+}
+
+/** Runs `source`, an ES module, in a Node process of its own, with `args` as its arguments. */
+async function inAnotherProcess(source, ...args) {
+  await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", source, ...args]);
+}
+
+/** Gives every value's file and the folder a time a minute ago, as an open session's are between its changes. */
+async function settleValues(metadataRoot) {
+  const minuteAgo = new Date(Date.now() - 60_000);
+  for (const name of await readdir(metadataRoot)) await utimes(path.join(metadataRoot, name), minuteAgo, minuteAgo);
+  await utimes(metadataRoot, minuteAgo, minuteAgo);
 }
 
 async function sessionWithValues(t, count) {
@@ -95,4 +114,66 @@ test("each writer of a session's metadata replaces or removes its file, so the n
     const metadata = await store.readMetadata("work");
     assert.ok(wrote(metadata), `${name}: ${JSON.stringify(metadata)}`);
   }
+});
+
+test("a write to one metadata value leaves every other value's file unread by the next session read", async (t) => {
+  // An AI turn rewrites a few values (its context usage, its routing state) several times a minute, and each such
+  // write made every session read for the next two seconds read all of the session's values again.
+  const { metadataRoot, store } = await sessionWithValues(t, 4);
+  await settleValues(metadataRoot);
+  await store.readSession("work");
+  await store.writeMetadataValue("work", "value_2", "rewritten");
+  let session;
+  const read = await filesReadBelow(metadataRoot, async () => {
+    session = await store.readSession("work");
+  });
+  assert.deepEqual(read, ["value_2"]);
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(session.metadata).filter(([name]) => name.startsWith("value_"))),
+    { value_0: "value 0", value_1: "value 1", value_2: "rewritten", value_3: "value 3" }
+  );
+});
+
+test("a value another process rewrites within one timestamp step, keeping its inode, size and time, is read again", async (t) => {
+  // ext4 gives a new file the inode a replaced one has just freed, so two replacements within one timestamp step can
+  // leave a value's file with the very identity a read saw. Writing the file in place and putting its time back is
+  // that case at its worst: only a value whose file is older than the coarsest timestamp step may be reused.
+  const { metadataRoot, store } = await sessionWithValues(t, 2);
+  const file = path.join(metadataRoot, "value_0");
+  // A whole second, which Node sets exactly, and one no read can take for settled during this test.
+  const second = Math.ceil(Date.now() / 1000) + 5;
+  await utimes(file, second, second);
+  const before = await stat(file, { bigint: true });
+  assert.equal((await store.readSession("work")).metadata.value_0, "value 0");
+  await inAnotherProcess(`
+    import { utimes, writeFile } from "node:fs/promises";
+    const [file, second] = process.argv.slice(1);
+    await writeFile(file, "value X\\n");
+    await utimes(file, Number(second), Number(second));
+  `, file, String(second));
+  const after = await stat(file, { bigint: true });
+  assert.deepEqual([after.dev, after.ino, after.size, after.mtimeNs], [before.dev, before.ino, before.size, before.mtimeNs]);
+  assert.equal((await store.readSession("work")).metadata.value_0, "value X");
+});
+
+test("values another process adds, replaces or removes are what the next session read returns", async (t) => {
+  const { metadataRoot, store } = await sessionWithValues(t, 3);
+  await settleValues(metadataRoot);
+  await store.readSession("work");
+  assert.equal(await fileReadsBelow(metadataRoot, () => store.readSession("work")), 0, "the read before is reused");
+  const atomicFile = new URL("../../packages/vibe64-atomic-file/src/atomicFile.js", import.meta.url).href;
+  await inAnotherProcess(`
+    import { rm } from "node:fs/promises";
+    import path from "node:path";
+    const [folder, atomicFile] = process.argv.slice(1);
+    const { writeFileAtomic } = await import(atomicFile);
+    await rm(path.join(folder, "value_2"));
+    await writeFileAtomic(path.join(folder, "value_1"), "replaced elsewhere\\n");
+    await writeFileAtomic(path.join(folder, "value_9"), "added elsewhere\\n");
+  `, metadataRoot, atomicFile);
+  const { metadata } = await store.readSession("work");
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(metadata).filter(([name]) => name.startsWith("value_"))),
+    { value_0: "value 0", value_1: "replaced elsewhere", value_9: "added elsewhere" }
+  );
 });

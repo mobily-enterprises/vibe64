@@ -288,6 +288,8 @@ function createAssistantRoutingOutcomes({
       state.status = "waiting";
       state.error = `The work finished, but the plan could not be archived: ${error.message}. Use Plan history recovery after inspecting the saved pair.`;
       await records.save(context, state);
+      // The plan view shows the completed plan, which stays current, and whatever the archive left.
+      await publish(context.session.sessionId, { reason: "work-plan-changed" });
       return false;
     }
     await records.writeNotice(context, state, {

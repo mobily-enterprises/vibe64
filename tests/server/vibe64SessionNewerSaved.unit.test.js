@@ -30,6 +30,7 @@ async function world(t, { checkResult = {} } = {}) {
       return session && { ...session, sessionName: session.metadata.label || sessionId };
     },
     getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() { return [...sessions.keys()].map((sessionId) => ({ sessionId, status: "active" })); },
     store: {
       async listSessionConversations() { return []; },

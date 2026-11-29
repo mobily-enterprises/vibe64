@@ -61,6 +61,7 @@ function sessionWorkWorld() {
   const runtime = {
     async getSession() { return session; },
     getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() { return [session]; },
     store: {
       async listSessionConversations() { return conversations; },

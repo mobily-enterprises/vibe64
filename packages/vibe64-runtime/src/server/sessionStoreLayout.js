@@ -120,8 +120,13 @@ function normalizeManifest(manifest = {}) {
   };
 }
 
+/** Whether a session mutation's answer is that session's, which its revision marks (withRevisionMarker). */
+function answersSession(value, sessionId = "") {
+  return isPlainObject(value) && toText(value.sessionId) === sessionId;
+}
+
 function withRevisionMarker(value, manifest = {}, sessionId = "") {
-  if (!isPlainObject(value) || toText(value.sessionId) !== sessionId) {
+  if (!answersSession(value, sessionId)) {
     return value;
   }
   const normalizedManifest = normalizeManifest(manifest);
@@ -449,6 +454,7 @@ export {
   ARCHIVE_EXECUTIONS,
   agentRunFilePath,
   agentRunHistoryFilePath,
+  answersSession,
   archiveCommandError,
   artifactFilePath,
   assertSafeArtifactPath,

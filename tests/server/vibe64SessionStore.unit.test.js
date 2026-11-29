@@ -558,6 +558,38 @@ for (const writeMethod of ["writeMetadataValue", "writeMetadataValueForRenewal"]
   });
 }
 
+// A change that carries a saved value names the session revision that holds it, so a page can show the value from the
+// change and know which of its own reads already has it (assistantRoutingRecords.js). A write inside another one moves
+// the revision only when that one ends, so it names none.
+test("a metadata write answers the session revision that holds its value, and none inside another write", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const store = createStore(targetRoot);
+    await store.createSession({ sessionId: "routed", metadata: {} });
+    const before = (await store.readManifest("routed")).revision;
+    const written = await store.writeMetadataValue("routed", "assistant_routing_request", "{}");
+    assert.equal(written?.revision, before + 1);
+    assert.equal((await store.readSession("routed")).revision, written.revision);
+    let nested;
+    await store.mutateSession("routed", async () => {
+      nested = await store.writeMetadataValue("routed", "assistant_routing_request", "[]");
+    });
+    assert.equal(nested?.revision, undefined);
+  });
+});
+
+// A write that leaves the value as the session holds it raises no revision (sessionUnchangedWrites.unit.test.js), and
+// still answers the one that holds it, so the change announcing it is ordered as any other save's.
+test("a metadata write of the value the session holds already answers the revision that holds it, raising none", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const store = createStore(targetRoot);
+    await store.createSession({ sessionId: "routed", metadata: {} });
+    const written = await store.writeMetadataValue("routed", "assistant_routing_request", "{}");
+    const again = await store.writeMetadataValue("routed", "assistant_routing_request", "{}");
+    assert.equal(again?.revision, written.revision);
+    assert.equal((await store.readManifest("routed")).revision, written.revision);
+  });
+});
+
 test("session reads reuse unchanged agent-run records and reread changed ones", async () => {
   await withTemporaryRoot(async (targetRoot) => {
     const store = createStore(targetRoot);

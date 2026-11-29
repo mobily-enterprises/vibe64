@@ -158,6 +158,23 @@ it("live notifications refresh only the matching session and show archive notice
   expect(f.state().notice).toContain("Archived Reporting");
 });
 
+// The plan summary holds the plan's files (its status, step, revision and history), when the AI last brought it up to
+// date and how many of the session's files changed since. Every plan write announces itself (work-plan-changed), and a
+// turn's checkpoint, recorded or failed, follows the files a turn changed; routing's saves (about five a message, ten in Auto) change none of
+// it, and each summary read asks Git what changed.
+it("reads the plan summary again for a plan change and a turn's checkpoint, never for a routing save", () => {
+  mount(active);
+  const change = (reason, payload = {}) => ({ payload: { projectSlug: "fixture", sessionId: "one", reason, ...payload } });
+  for (let save = 0; save < 5; save += 1) {
+    expect(mocks.realtime.matches(change("assistant-routing-changed", { assistantRoutingRequest: { status: "working" } }))).toBe(false);
+  }
+  expect(mocks.realtime.matches(change("assistant-routing-changed"))).toBe(false);
+  expect(mocks.realtime.matches(change("work-plan-changed", { planNotice: "Plan updated." }))).toBe(true);
+  expect(mocks.realtime.matches(change("session-turn-checkpoint-updated", { turnChangedPaths: ["src/app.js"] }))).toBe(true);
+  expect(mocks.realtime.matches(change("session-turn-checkpoint-failed"))).toBe(true);
+  expect(mocks.realtime.matches({ payload: { ...change("session-turn-checkpoint-updated").payload, sessionId: "other" } })).toBe(false);
+});
+
 it("makes an archive current only into an empty slot and leaves a failed restore visible", async () => {
   const id = "a".repeat(64);
   const f = mount({ ...active, archiveId: id, current: null, history: [{ id, title: "Archived", archivedAt: "2026-09-29T00:00:00Z" }] });

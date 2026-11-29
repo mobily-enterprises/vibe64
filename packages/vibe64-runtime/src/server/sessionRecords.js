@@ -5,7 +5,7 @@ import {
   finishConversationOperation as finishSessionOperation,
   conversationAgentRunEvent
 } from "@jskit-ai/assistant-core/server/conversation";
-import { vibe64Error } from "@local/vibe64-core/server/core";
+import { pathExists, vibe64Error } from "@local/vibe64-core/server/core";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { writeJsonFile, writeTextFile } from "./sessionFiles.js";
@@ -36,6 +36,7 @@ import { retireAgentRunEvents } from "./agentRunHistory.js";
 import {
   agentRunFilePath,
   agentRunHistoryFilePath,
+  answersSession,
   artifactFilePath,
   backgroundTaskFilePath,
   metadataFilePath,
@@ -86,10 +87,19 @@ function createSessionRecords({
     return nextManifest;
   }
 
+  /**
+   * Runs operation under the session's mutation lock, and then raises the session's revision once, for it and every
+   * mutation nested in it, when any of them changed something. `changed`, when given, says after the operation whether
+   * it changed anything itself; the store's writers nested in it report their own changes, so an operation that writes
+   * only through them passes `() => false`. A mutation without `changed` counts as a change. An answer that is the
+   * session's names the revision that holds it either way: the raised one, or the one the session holds already.
+   */
   async function mutateSessionRecord(sessionId, operation, options = {}) {
     const {
+      changed = null,
       renewal = false
     } = options;
+    const changedSomething = () => typeof changed !== "function" || changed();
     const requestedPaths = storePaths.paths(sessionId);
     const key = requestedPaths.sessionRoot;
     const inheritedContext = state.sessionMutationContext.getStore();
@@ -97,6 +107,7 @@ function createSessionRecords({
       const participant = beginSessionOperation(inheritedContext.lease);
       try {
         return await state.sessionMutationContext.run({
+          changes: inheritedContext.changes,
           key,
           lease: inheritedContext.lease,
           participant,
@@ -104,6 +115,7 @@ function createSessionRecords({
           sessionPaths: inheritedContext.sessionPaths
         }, () => operation(inheritedContext.sessionPaths));
       } finally {
+        if (changedSomething()) inheritedContext.changes.made = true;
         finishSessionOperation(inheritedContext.lease, participant);
       }
     }
@@ -117,9 +129,11 @@ function createSessionRecords({
       await recordFiles.assertStoredLearningScope(sessionPaths);
       const lease = createSessionOperationLease();
       const participant = beginSessionOperation(lease);
+      const changes = { made: false };
       let result;
       try {
         result = await state.sessionMutationContext.run({
+          changes,
           key,
           lease,
           participant,
@@ -130,12 +144,23 @@ function createSessionRecords({
         finishSessionOperation(lease, participant);
         await lease.idle;
       }
+      if (!changedSomething() && !changes.made) {
+        return answersSession(result, sessionPaths.sessionId)
+          ? withRevisionMarker(result, await recordFiles.readManifestFromPaths(sessionPaths), sessionPaths.sessionId)
+          : result;
+      }
       const manifest = await bumpSessionRevision(sessionPaths);
       return withRevisionMarker(result, manifest, sessionPaths.sessionId);
     });
   }
 
-  async function mutateSession(sessionId, operation) {
+  /**
+   * @param {string} sessionId
+   * @param {(sessionPaths: object) => Promise<any>} operation
+   * @param {{ changed?: () => boolean }} [options] see mutateSessionRecord
+   */
+  async function mutateSession(sessionId, operation, options = {}) {
+    const { changed = null } = options;
     const requestedPaths = storePaths.paths(sessionId);
     const inheritedContext = state.sessionMutationContext.getStore();
     if (
@@ -144,6 +169,7 @@ function createSessionRecords({
       inheritedContext.renewal === true
     ) {
       return mutateSessionRecord(sessionId, operation, {
+        changed,
         renewal: true
       });
     }
@@ -153,13 +179,36 @@ function createSessionRecords({
         status: await recordFiles.readStatusFromPaths(sessionPaths)
       });
       return operation(sessionPaths);
+    }, { changed });
+  }
+
+  async function mutateSessionForRenewal(sessionId, operation, options = {}) {
+    const { changed = null } = options;
+    return mutateSessionRecord(sessionId, operation, {
+      changed,
+      renewal: true
     });
   }
 
-  async function mutateSessionForRenewal(sessionId, operation) {
-    return mutateSessionRecord(sessionId, operation, {
-      renewal: true
-    });
+  /**
+   * Writes a metadata value's file unless it holds that value already; whether it wrote.
+   */
+  async function writeMetadataFile(sessionPaths, name, value) {
+    const filePath = metadataFilePath(sessionPaths, name);
+    const text = `${toText(value)}\n`;
+    if (await readTextIfExists(filePath) === text) return false;
+    await writeTextFile(filePath, text);
+    return true;
+  }
+
+  /**
+   * Removes a metadata value's file; whether there was one.
+   */
+  async function removeMetadataFile(sessionPaths, name) {
+    const filePath = metadataFilePath(sessionPaths, name);
+    if (!await pathExists(filePath)) return false;
+    await rm(filePath, { force: true });
+    return true;
   }
 
   async function runSessionExclusiveRecord(sessionId, operationName, operation, options = {}) {
@@ -257,35 +306,44 @@ function createSessionRecords({
     }
   }
 
+  /**
+   * Answers the session revision that holds the value, so a change announcing it can name that revision; a write
+   * inside another one moves the revision only when that one ends, and answers none; a value the session holds already
+   * moves none, and answers the revision that holds it.
+   * @returns {Promise<{ sessionId: string, revision?: number }>}
+   */
   async function writeMetadataValue(sessionId, name, value) {
     assertMutableMetadataName(name);
+    let wrote = false;
     return mutateSession(sessionId, async (sessionPaths) => {
-      await writeTextFile(metadataFilePath(sessionPaths, name), `${toText(value)}\n`);
-    });
+      wrote = await writeMetadataFile(sessionPaths, name, value);
+      return { sessionId: sessionPaths.sessionId };
+    }, { changed: () => wrote });
   }
 
   async function writeMetadataValueForRenewal(sessionId, name, value) {
     assertMutableMetadataName(name);
-    return mutateSessionForRenewal(sessionId, async (sessionPaths) => {
-      await writeTextFile(metadataFilePath(sessionPaths, name), `${toText(value)}\n`);
-    });
+    let wrote = false;
+    await mutateSessionForRenewal(sessionId, async (sessionPaths) => {
+      wrote = await writeMetadataFile(sessionPaths, name, value);
+    }, { changed: () => wrote });
   }
 
   async function writeSessionLabel(sessionId, sessionLabel, options = {}) {
     const { onlyIfUnnamed = false } = options;
+    let wrote = false;
     return mutateSession(sessionId, async (sessionPaths) => {
       const sessionName = typeof sessionLabel === "string" ? sessionLabel.trim() : "";
       if (!sessionName || sessionName.length > SESSION_LABEL_MAX_LENGTH || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(sessionName)) {
         throw vibe64Error("Use a session name between 1 and 120 characters on one line.", "vibe64_session_name_invalid");
       }
-      const labelPath = metadataFilePath(sessionPaths, SESSION_LABEL_METADATA);
       if (onlyIfUnnamed) {
-        const current = toText(await readTextIfExists(labelPath));
+        const current = toText(await readTextIfExists(metadataFilePath(sessionPaths, SESSION_LABEL_METADATA)));
         if (current) return current;
       }
-      await writeTextFile(labelPath, `${sessionName}\n`);
+      wrote = await writeMetadataFile(sessionPaths, SESSION_LABEL_METADATA, sessionName);
       return sessionName;
-    });
+    }, { changed: () => wrote });
   }
 
   async function readMetadataValue(sessionId, name) {
@@ -296,11 +354,10 @@ function createSessionRecords({
 
   async function deleteMetadataValue(sessionId, name) {
     assertMutableMetadataName(name);
-    return mutateSession(sessionId, async (sessionPaths) => {
-      await rm(metadataFilePath(sessionPaths, name), {
-        force: true
-      });
-    });
+    let removed = false;
+    await mutateSession(sessionId, async (sessionPaths) => {
+      removed = await removeMetadataFile(sessionPaths, name);
+    }, { changed: () => removed });
   }
 
   async function deleteMetadataValues(sessionId, names = []) {
@@ -430,6 +487,7 @@ function createSessionRecords({
       reset = false,
       shouldWrite = writeEveryEvent
     } = options;
+    let declined = false;
     return mutateSession(sessionId, async (sessionPaths) => {
       const normalizedTaskId = assertSafeBackgroundTaskId(taskId);
       const previous = reset === true
@@ -454,6 +512,7 @@ function createSessionRecords({
         previous,
         status
       })) {
+        declined = true;
         return previous;
       }
       const record = {
@@ -489,7 +548,7 @@ function createSessionRecords({
       }
       await writeJsonFile(backgroundTaskFilePath(sessionPaths, normalizedTaskId), record);
       return record;
-    });
+    }, { changed: () => !declined });
   }
 
   async function readManifest(sessionId) {
@@ -502,6 +561,20 @@ function createSessionRecords({
 
   async function readSessionForRenewal(sessionId) {
     return archiveAccess.withReadableSessionPathsForRenewal(sessionId, recordFiles.readSessionFromPaths);
+  }
+
+  /**
+   * What a change to the session tells the pages showing it, refused as readSession is: the session's identity,
+   * manifest, revision and status, without its metadata, agent runs or background tasks.
+   */
+  async function readSessionChange(sessionId) {
+    return assertNormalSessionIsReadable(await archiveAccess.withReadableSessionPathsForRenewal(sessionId, async (sessionPaths) => {
+      const [manifest, status] = await Promise.all([
+        recordFiles.readManifestFromPaths(sessionPaths),
+        recordFiles.readStatusFromPaths(sessionPaths)
+      ]);
+      return { manifest, revision: revisionNumber(manifest.revision), sessionId: sessionPaths.sessionId, status };
+    }));
   }
 
   /**
@@ -551,6 +624,7 @@ function createSessionRecords({
     readMetadataValue,
     readSession,
     readSessionForRenewal,
+    readSessionChange,
     readSessionNativeDescriptor,
     readSessionSourceDescriptor,
     readSessionSummary,

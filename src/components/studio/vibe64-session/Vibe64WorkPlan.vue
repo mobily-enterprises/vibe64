@@ -65,10 +65,13 @@ const resource = useEndpointResource({
     }
   }
 });
+// The summary holds the plan's files, its mark and how many of the session's files changed since: every plan write
+// announces itself (work-plan-changed), and a turn's checkpoint, recorded or failed, follows the turn that changed the
+// files. Routing's saves change none of it.
 useRealtimeEvent({
   enabled, event: VIBE64_SESSION_CHANGED_EVENT,
   matches: ({ payload = {} } = {}) => payload.projectSlug === projectSlug.value && payload.sessionId === sessionId.value &&
-    ["work-plan-changed", "assistant-routing-changed"].includes(payload.reason),
+    ["work-plan-changed", "session-turn-checkpoint-updated", "session-turn-checkpoint-failed"].includes(payload.reason),
   onEvent: ({ payload = {} } = {}) => {
     if (payload.planNotice) notice.value = payload.planNotice;
     void reloadPlan();

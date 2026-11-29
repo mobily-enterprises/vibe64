@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createVibe64ConversationExecution } from "../../packages/vibe64-execution/src/server/conversationExecution.js";
 import { inspectVibe64Service, installVibe64ManagedExecutionProvider } from "../../packages/vibe64-execution/src/server/managedExecution.js";
 import { eventually } from "./eventually.js";
+import { recordChildProcessStarts } from "./childProcessStarts.js";
 
 async function fixture(t, options = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-conversation-execution-test-"));
@@ -284,6 +285,23 @@ test("a native process gets its project's Env as the project's, never the editor
   assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString()),
     { AUTH_PASS_PUBLIC_KEY: "unset", AUTH_LOCAL_STORE_DIR: ".jskit/project-auth", PROJECT_FLAG: "on" });
   assert.equal((await native.exited).code, 0);
+});
+
+// An account process (a tool-free Claude Code: an account query or a helper) runs no tool and commits nothing, so it
+// names no one in Git: its start reads no Git name and email first.
+test("an account process starts without reading a Git identity for it", { timeout: 10_000 }, async t => {
+  const f = await fixture(t, { purpose: "account" });
+  const recorded = recordChildProcessStarts();
+  t.after(() => recorded.stop());
+  const native = await f.start({ stream: true, args: ["-e", "process.stdout.write('ready')"] });
+  native.stdin.end();
+  const chunks = [];
+  for await (const chunk of native.stdout) chunks.push(chunk);
+  assert.equal(Buffer.concat(chunks).toString(), "ready");
+  assert.equal((await native.exited).code, 0);
+  recorded.stop();
+  assert.deepEqual(recorded.starts.filter(({ command }) => path.basename(command) === "git"), [],
+    JSON.stringify(recorded.starts));
 });
 
 test("the gateway drains a native process after its streaming client closes", { timeout: 10_000 }, async t => {

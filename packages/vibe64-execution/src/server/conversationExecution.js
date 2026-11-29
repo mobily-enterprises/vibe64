@@ -170,6 +170,9 @@ export function createVibe64ConversationExecution({
         cwd,
         allowedRoots: [cwd],
         envPolicy: "auth",
+        // An account process (a tool-free one: an account query or a helper) runs no tool and commits nothing, so it
+        // names no one in Git; an assistant gets its person's Git identity.
+        ...(purpose === "account" ? { gitIdentity: "none" } : {}),
         project: { runtimeConfigEnv: projectEnv },
         purpose,
         mode: "detached",

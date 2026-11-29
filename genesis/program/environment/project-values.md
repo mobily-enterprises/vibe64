@@ -234,7 +234,10 @@ introduced. Ordinary environment reads retain their environment-only result.
 Stack declarations are inspected only from a real baseline checkout or an
 explicit session source. A catalog project's metadata namespace is not
 source and is never passed to Genesis merely because no baseline checkout is
-available; Env values remain usable without one.
+available; Env values remain usable without one. A session's source is its
+clone's own root, so Genesis reads its declarations there as a directory
+(`rootMode: "directory"`) without starting Git to find the worktree; a baseline
+checkout is still found through Git.
 
 Project agents receive the managed `vibe64-helper env` command. It reads configuration
 metadata without exposing values and delegates explicit development mutations

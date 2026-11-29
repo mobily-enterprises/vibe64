@@ -82,11 +82,12 @@ async function syncMadeFolders(folder, made) {
 /**
  * An update that holds none of a file's text, for an upgrade whose files together are too big to hold: its contents
  * written to temporaryRoot now when the preparation is staged, or left unstaged for a check that publishes nothing,
- * with the digest of what was read (original: the file's text or bytes, null for none).
- * @param {{ temporaryRoot: string, stage: boolean, filePath: string, original: string | Buffer | null, contents: string | Buffer }} file
+ * with the digest of what was read (original: the file's text or bytes, null for none; or originalDigest, its digest,
+ * for a preparation that let the text go).
+ * @param {{ temporaryRoot: string, stage: boolean, filePath: string, original?: string | Buffer | null, originalDigest?: string | null, contents: string | Buffer }} file
  */
-export async function stagedUpgradeFile({ temporaryRoot, stage, filePath, original, contents }) {
-  const originalDigest = original === null ? null : sha256Hex(original);
+export async function stagedUpgradeFile({ temporaryRoot, stage, filePath, original, contents, ...read }) {
+  const originalDigest = Object.hasOwn(read, "originalDigest") ? read.originalDigest : original === null ? null : sha256Hex(original);
   if (!stage) return { filePath, originalDigest, unstaged: true };
   const replacementPath = path.join(temporaryRoot, randomUUID());
   await writeFile(replacementPath, contents, { flag: "wx", mode: 0o600 });

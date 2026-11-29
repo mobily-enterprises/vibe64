@@ -5,11 +5,16 @@ import { fileIdentity } from "./sessionFiles.js";
 import { CONVERSATION_MESSAGE_ROLES, CONVERSATION_TURN_ID_PATTERN } from "./sessionRecordRules.js";
 
 /**
- * A chat's transcript, `conversation-log/transcript.jsonl`: one JSON record per
- * line, each line ending in a newline.
+ * A chat's current file, `conversation-log/transcript.jsonl`: one JSON record per
+ * line, each line ending in a newline. It holds the chat's newest turns; the
+ * older ones are its history (sessionTranscriptHistory.js), which this file's
+ * snapshot only describes.
  *
- * - The first line is a snapshot: `{"version":2,"metadata":{...},"rewound":[...],
- *   "turns":[[turnId,{messages,metadata?}],...],"summary"?:{...}}`.
+ * - The first line is a snapshot: `{"version":3,"metadata":{...},"rewound":[...],
+ *   "turns":[[turnId,{messages,metadata?}],...],"summary"?:{...},"history"?:{...}}`,
+ *   where `turns` are the current turns and `history`, when the chat has any, is
+ *   its fixed-size header (HISTORY_FIELDS: how many turns, their ids as runs,
+ *   how many message ids, the id shards' bits and the generation of its files).
  * - Every later line is what one committed transaction changed, and nothing else:
  *   `{"turns":[[turnId,{"keep"?:n,"messages"?:[...],"metadata"?:PATCH}],...],
  *   "metadata"?:PATCH,"summary"?:{...}|null}`. A turn it names that the chat
@@ -28,13 +33,17 @@ import { CONVERSATION_MESSAGE_ROLES, CONVERSATION_TURN_ID_PATTERN } from "./sess
  * append removes them before it writes. Any other unreadable line is damage,
  * and the chat is refused rather than read without it.
  *
- * A change no line can say (a turn removed or moved, rewind markers changed),
- * and the change that takes the lines after the snapshot past 1/64 of it (or
- * past 64 KiB, for a small chat), is saved as the chat whole instead:
- * one snapshot line, published in one step over the file. Loading a chat then
- * parses its own record and at most that much more, and over many messages a
- * message still writes a bounded multiple of its own line, at 50 turns as at
- * 5,000.
+ * A change no line can say (a turn removed or moved, rewind markers or the
+ * history changed), and the change that takes the lines after the snapshot past
+ * 1/64 of it (or past 64 KiB, for a small chat), is saved as the current file
+ * whole instead: one snapshot line, published in one step over the file. The
+ * current file holds at most 64 turns (sessionTranscriptHistory.js moves older
+ * ones to history), so loading it parses a bounded record and at most 64 KiB
+ * more, at 50 turns as at 50,000.
+ *
+ * The previous release's file (version 2) held the whole chat in its snapshot;
+ * this release refuses it until the offline state upgrade has converted it, and
+ * the previous release refuses version 3.
  */
 
 const TRANSCRIPT_LOG_FILE = "transcript.jsonl";
@@ -48,9 +57,12 @@ const LEGACY_TRANSCRIPT_FILE = "transcript.json";
  * instead of opening it as an empty one and writing a second history beside it.
  */
 const MOVED_TRANSCRIPT_NOTE = `${JSON.stringify({ version: 2, movedTo: "transcript.jsonl" })}\n`;
-const TRANSCRIPT_LOG_VERSION = 2;
+const TRANSCRIPT_LOG_VERSION = 3;
+/** The previous release's transcript.jsonl, the whole chat in its snapshot, which only the offline state upgrades read and write. */
+const PREVIOUS_TRANSCRIPT_LOG_VERSION = 2;
 const NEWLINE = 0x0a;
-const SNAPSHOT_FIELDS = new Set(["version", "metadata", "rewound", "turns", "summary"]);
+const SNAPSHOT_FIELDS = new Set(["version", "metadata", "rewound", "turns", "summary", "history"]);
+const HISTORY_FIELDS = ["turns", "runs", "ids", "bits", "generation"];
 const CHANGE_FIELDS = new Set(["turns", "metadata", "summary"]);
 // The lines a chat keeps after its snapshot before it is saved whole again: the larger of these.
 const CHECKPOINT_SHARE = 64;
@@ -68,6 +80,13 @@ function damagedTranscript() {
   return vibe64Error(
     "Conversation storage is not valid JSON. Restore it before continuing.",
     "vibe64_invalid_conversation_storage"
+  );
+}
+
+function conversationUpgradeRequired() {
+  return vibe64Error(
+    "This conversation needs the offline state upgrade. Stop services and run the candidate upgrade-state command before opening it.",
+    "vibe64_conversation_upgrade_required"
   );
 }
 
@@ -95,14 +114,57 @@ function validSummary(summary) {
     (isPlainObject(summary) && typeof summary.text === "string" && typeof summary.throughTurnId === "string");
 }
 
-/** A whole chat record: metadata, rewind markers, turns and the optional compaction summary. */
+const safeCount = (value, least = 0) => Number.isSafeInteger(value) && value >= least;
+
+/**
+ * A history header: `turns` turns whose ids are the numbers of `runs` ([first, count] runs, ascending and apart),
+ * `ids` message ids in its id shards, 2^`bits` shards, and the `generation` of its newest files.
+ */
+function validHistory(history) {
+  if (history === undefined) return true;
+  if (!isPlainObject(history) || Object.keys(history).length !== HISTORY_FIELDS.length ||
+      !HISTORY_FIELDS.every((key) => Object.hasOwn(history, key)) || !safeCount(history.turns, 1) ||
+      !safeCount(history.ids) || !safeCount(history.generation, 1) || !Number.isSafeInteger(history.bits) ||
+      history.bits < 0 || history.bits > 16 || !Array.isArray(history.runs) || !history.runs.length) {
+    return false;
+  }
+  let next = 1;
+  let turns = 0;
+  for (const run of history.runs) {
+    if (!Array.isArray(run) || run.length !== 2 || !safeCount(run[0], next) || !safeCount(run[1], 1) ||
+        run[0] + run[1] > 1_000_000) {
+      return false;
+    }
+    next = run[0] + run[1] + 1;
+    turns += run[1];
+  }
+  return turns === history.turns;
+}
+
+/** Whether a history header holds the turn with this id. */
+function historyHasTurn(history, turnId) {
+  if (!history || typeof turnId !== "string" || !CONVERSATION_TURN_ID_PATTERN.test(turnId)) return false;
+  const number = Number(turnId);
+  return history.runs.some(([first, count]) => number >= first && number < first + count);
+}
+
+/** The number of a history's newest turn (0 for none): every current turn's id is above it. */
+function historyLastTurnNumber(history) {
+  if (!history) return 0;
+  const [first, count] = history.runs.at(-1);
+  return first + count - 1;
+}
+
+/** A chat record: metadata, rewind markers, current turns, the optional compaction summary and history header. */
 function validateTranscriptRecord(record) {
   if (!isPlainObject(record.metadata) || !Array.isArray(record.rewound) || !validSummary(record.summary) ||
-      record.rewound.some((turnId) => !record.turns.has(turnId))) {
+      !validHistory(record.history) ||
+      record.rewound.some((turnId) => !record.turns.has(turnId) && !historyHasTurn(record.history, turnId))) {
     throw unsupportedTranscript();
   }
+  const last = historyLastTurnNumber(record.history);
   for (const [turnId, turn] of record.turns) {
-    if (!validTurn(turnId, turn)) throw unsupportedTranscript();
+    if (!validTurn(turnId, turn) || Number(turnId) <= last) throw unsupportedTranscript();
   }
   return record;
 }
@@ -111,19 +173,22 @@ function emptyTranscriptRecord() {
   return { turns: new Map(), metadata: {}, rewound: [] };
 }
 
-function snapshotLine(record) {
+function snapshotLine(record, version = TRANSCRIPT_LOG_VERSION) {
   return `${JSON.stringify({
-    version: TRANSCRIPT_LOG_VERSION,
+    version,
     metadata: record.metadata,
     rewound: record.rewound,
     turns: [...record.turns],
-    ...(record.summary ? { summary: record.summary } : {})
+    ...(record.summary ? { summary: record.summary } : {}),
+    ...(record.history ? { history: record.history } : {})
   })}\n`;
 }
 
-function recordFromSnapshot(value) {
-  if (!isPlainObject(value) || value.version !== TRANSCRIPT_LOG_VERSION ||
-      Object.keys(value).some((key) => !SNAPSHOT_FIELDS.has(key)) || !Array.isArray(value.turns)) {
+function recordFromSnapshot(value, version) {
+  if (version === TRANSCRIPT_LOG_VERSION && value?.version === PREVIOUS_TRANSCRIPT_LOG_VERSION) throw conversationUpgradeRequired();
+  if (!isPlainObject(value) || value.version !== version ||
+      Object.keys(value).some((key) => !SNAPSHOT_FIELDS.has(key)) || !Array.isArray(value.turns) ||
+      (version === PREVIOUS_TRANSCRIPT_LOG_VERSION && value.history !== undefined)) {
     throw unsupportedTranscript();
   }
   const turns = new Map();
@@ -135,7 +200,8 @@ function recordFromSnapshot(value) {
     metadata: value.metadata,
     rewound: value.rewound,
     turns,
-    ...(value.summary !== undefined ? { summary: value.summary } : {})
+    ...(value.summary !== undefined ? { summary: value.summary } : {}),
+    ...(value.history !== undefined ? { history: value.history } : {})
   };
 }
 
@@ -265,20 +331,13 @@ function transcriptLines(buffer) {
   return { lines, ends };
 }
 
-/**
- * The chat a transcript's bytes hold: `{ record, validBytes, snapshotBytes,
- * changeBytes }`, where validBytes is how many of the bytes it is read from
- * (the rest are an unfinished append), snapshotBytes the length of its last
- * snapshot line and changeBytes the length of the lines after that one.
- * @param {Buffer} buffer
- */
-function parseTranscriptLog(buffer) {
+function parseLog(buffer, version) {
   const { lines, ends } = transcriptLines(buffer);
-  let record = recordFromSnapshot(lines[0]);
+  let record = recordFromSnapshot(lines[0], version);
   let snapshot = 0;
   for (let index = 1; index < lines.length; index += 1) {
     if (isPlainObject(lines[index]) && Object.hasOwn(lines[index], "version")) {
-      record = recordFromSnapshot(lines[index]);
+      record = recordFromSnapshot(lines[index], version);
       snapshot = index;
     } else {
       applyChange(record, lines[index]);
@@ -295,6 +354,23 @@ function parseTranscriptLog(buffer) {
 }
 
 /**
+ * The chat a current file's bytes hold: `{ record, validBytes, snapshotBytes,
+ * changeBytes }`, where validBytes is how many of the bytes it is read from
+ * (the rest are an unfinished append), snapshotBytes the length of its last
+ * snapshot line and changeBytes the length of the lines after that one. A
+ * previous release's file is refused: the offline upgrade converts it.
+ * @param {Buffer} buffer
+ */
+function parseTranscriptLog(buffer) {
+  return parseLog(buffer, TRANSCRIPT_LOG_VERSION);
+}
+
+/** parseTranscriptLog for the previous release's file (version 2, the whole chat), which only the offline upgrades read. */
+function parsePreviousTranscriptLog(buffer) {
+  return parseLog(buffer, PREVIOUS_TRANSCRIPT_LOG_VERSION);
+}
+
+/**
  * The change line from the saved record to the next one; null when nothing
  * changed, undefined when no change line can say it. Only changed turns are
  * visited past a reference comparison: a transaction copies each turn it
@@ -303,6 +379,7 @@ function parseTranscriptLog(buffer) {
  */
 function changeLine(saved, next) {
   if (next.rewound !== saved.rewound && JSON.stringify(next.rewound) !== JSON.stringify(saved.rewound)) return undefined;
+  if (next.history !== saved.history && JSON.stringify(next.history) !== JSON.stringify(saved.history)) return undefined;
   const turns = [];
   const savedOrder = saved.turns.keys();
   let added = false;
@@ -457,9 +534,15 @@ async function writeTranscriptLog(filePath, saved, next) {
   }
 }
 
-/** A transcript.jsonl's whole contents for a record, as the offline upgrade writes it. */
+/** A current file's whole contents for a record (its current turns and history header), as a whole save writes it. */
 function transcriptLogContents(record) {
   return snapshotLine(validateTranscriptRecord(record));
+}
+
+/** The previous release's transcript.jsonl for a whole chat record (version 2), which 20261124's upgrade writes. */
+function previousTranscriptLogContents(record) {
+  if (record.history) throw unsupportedTranscript();
+  return snapshotLine(validateTranscriptRecord(record), PREVIOUS_TRANSCRIPT_LOG_VERSION);
 }
 
 /**
@@ -510,13 +593,23 @@ export {
   LEGACY_TRANSCRIPT_FILE,
   MOVED_TRANSCRIPT_NOTE,
   TRANSCRIPT_LOG_FILE,
+  changedTranscript,
+  conversationUpgradeRequired,
+  damagedTranscript,
   emptyTranscriptRecord,
+  historyHasTurn,
+  historyLastTurnNumber,
   legacyTranscriptJson,
   parseLegacyTranscript,
+  parsePreviousTranscriptLog,
   parseTranscriptLog,
+  previousTranscriptLogContents,
+  publishSnapshot,
   readTranscriptLog,
   transcriptChangeLine,
   transcriptLogContents,
+  unsupportedTranscript,
+  validTurn,
   validateTranscriptRecord,
   writeTranscriptLog
 };

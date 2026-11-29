@@ -127,6 +127,7 @@ async function twoSessions(t, { first = "alpha", sessionAgent = {} } = {}) {
   };
   // The project's runtime state root, where Save records which session saved each version.
   const runtime = {
+    getSessionChange: async sessionId => sessions[sessionId],
     getSessionWithoutSource: async sessionId => sessions[sessionId],
     listSessionSummaries: async () => Object.values(sessions),
     stateRoot: path.join(root, "runtime"),

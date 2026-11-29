@@ -33,6 +33,8 @@ async function readClaudeCodeAuthStatus({
         allowedRoots: [input.cwd],
         purpose: "account",
         envPolicy: "auth",
+        // The sign-in read commits nothing, so it names no one in Git: no Git identity is read for it.
+        gitIdentity: "none",
         runtimes: ["operator-clis", "node26"],
         execution: CLAUDE_STATUS_EXECUTION
       });

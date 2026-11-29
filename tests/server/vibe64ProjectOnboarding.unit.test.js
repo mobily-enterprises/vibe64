@@ -6,7 +6,8 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { createService } from "../../packages/vibe64-project/src/server/service.js";
 import { createStudioProjectContext } from "../../packages/vibe64-core/src/server/studioProjectContext.js";
-import { addGenesisStack, applyGenesisTemplate, initializeGenesisProject, listGenesisTemplates, setGenesisCollaboration, setGenesisEngineeringProfile } from "../../packages/vibe64-genesis/src/server/index.js";
+import { addGenesisStack, applyGenesisTemplate, initializeGenesisProject, inspectGenesisEnvironment, listGenesisTemplates, setGenesisCollaboration, setGenesisEngineeringProfile } from "../../packages/vibe64-genesis/src/server/index.js";
+import { recordChildProcessStarts } from "./childProcessStarts.js";
 import { sourceMetadata, sourcePath, withTemporaryRoot, projectServiceCollaborators } from "./vibe64TestHelpers.js";
 
 const exec = promisify(execFile);
@@ -146,6 +147,36 @@ test("onboarding preserves described, incomplete and incompatible Genesis source
       });
     });
   }
+});
+
+test("a ready session's setup reads its Env declaration from the session's own source without starting Git", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const inspections = [];
+    const { root, service } = await fixture(targetRoot, {
+      async inspectEnvironment(options) {
+        const recorded = recordChildProcessStarts();
+        try {
+          const declaration = await inspectGenesisEnvironment(options);
+          inspections.push({ declaration, starts: recorded.starts });
+          return declaration;
+        } finally {
+          recorded.stop();
+        }
+      }
+    });
+    await addGenesisStack({ projectRoot: root, pieces: ["nodejs"] });
+    await writeFile(path.join(root, "genesis/blueprint.md"), "# Blueprint\n\nA command-line application for inspecting invoices.\n");
+    await writeFile(path.join(root, "application.js"), "console.log('existing application');\n");
+    await exec("git", ["add", "-A"], { cwd: root });
+    await exec("git", ["-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--quiet", "-m", "Existing application"], { cwd: root });
+    const opening = await service.readOnboarding({ sessionId });
+    assert.equal(opening.inspection.state, "ready", JSON.stringify(opening));
+    assert.deepEqual(opening.environmentSetup, { missingKeys: [], warning: "" });
+    assert.equal(inspections.length, 1);
+    // The session's source is its clone's own root: Genesis reads its Stack there, as Git would have found it.
+    assert.deepEqual(inspections[0].declaration.components, ["nodejs"]);
+    assert.deepEqual(inspections[0].starts, []);
+  });
 });
 
 test("setup that needs attention waits for Update while it failed or the session is behind, then is offered again", async () => {

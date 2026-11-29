@@ -1019,4 +1019,42 @@ describe("useVibe64ConversationLog", () => {
     });
   }
 
+  it("rereads each completed turn once, not each later revision of the idle session", async () => {
+    const scope = effectScope();
+    const turnState = (revision, id, active) => ({ sessionId: "session-1", projectSlug: "project-a", revision,
+      agentSession: { turn: { active, id } } });
+    const session = ref(turnState(7, "turn-1", true));
+    const conversation = { turns: ref([]), error: ref(""), accessDenied: ref(false),
+      snapshot: ref({ status: "working" }), loading: ref(false), reload: vi.fn(async () => null) };
+    const firstListener = realtimeMocks.events.length;
+    const showSession = async (value) => {
+      session.value = value;
+      await nextTick();
+    };
+    try {
+      scope.run(() => useVibe64ConversationLog({ session, conversation }));
+      // A completion that no realtime change reported is reread once.
+      await showSession(turnState(8, "turn-1", false));
+      expect(conversation.reload).toHaveBeenCalledTimes(1);
+      // The idle session's later writes (its metadata, a repository check, the turn's checkpoint, goal and routing
+      // follow-ups) move only its revision: the chat already holds that turn.
+      for (const revision of [9, 10, 11, 12]) await showSession(turnState(revision, "turn-1", false));
+      expect(conversation.reload).toHaveBeenCalledTimes(1);
+      // The same turn working again and completing again is a completion of its own.
+      await showSession(turnState(13, "turn-1", true));
+      await showSession(turnState(14, "turn-1", false));
+      expect(conversation.reload).toHaveBeenCalledTimes(2);
+      // A completion the realtime change reported is not reread when the session's read arrives at a later revision.
+      await showSession(turnState(15, "turn-2", true));
+      const payload = { ...turnState(16, "turn-2", false), reason: "claude-stream-turn-idle" };
+      const listener = realtimeMocks.events.slice(firstListener).find(entry => entry.matches({ payload }));
+      await listener.onEvent({ payload });
+      expect(conversation.reload).toHaveBeenCalledTimes(3);
+      await showSession(turnState(17, "turn-2", false));
+      await showSession(turnState(18, "turn-2", false));
+      expect(conversation.reload).toHaveBeenCalledTimes(3);
+      expect(httpRequest).not.toHaveBeenCalled();
+    } finally { scope.stop(); }
+  });
+
 });

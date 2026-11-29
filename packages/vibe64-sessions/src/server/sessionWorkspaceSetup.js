@@ -73,7 +73,7 @@ function createSessionWorkspaceSetup({
         operation: "updated",
         originId: normalizeText(originId),
         reason: "workspace-setup-completed",
-        session: await runtime.getSessionWithoutSource(sessionId),
+        session: await runtime.getSessionChange(sessionId),
         workspaceSetup
       });
     };
@@ -179,7 +179,7 @@ function createSessionWorkspaceSetup({
     await publishSessionChanged(sessionId, {
       operation: "updated",
       reason: "workspace-setup-started",
-      session: await runtime.getSessionWithoutSource(sessionId)
+      session: await runtime.getSessionChange(sessionId)
     });
     observeWorkspaceSetup(sessionId, setup?.completion);
   }

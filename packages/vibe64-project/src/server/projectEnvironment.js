@@ -178,7 +178,9 @@ function createProjectEnvironment({
           ...env,
           ...personEnvironment
         },
-        projectRoot: sourceRoot
+        projectRoot: sourceRoot,
+        // A session's source is its clone's own root, so Genesis reads it without asking Git where the worktree is.
+        ...(source.rootKind === "session-source" ? { rootMode: "directory" } : {})
       });
     } catch (error) {
       return {

@@ -47,10 +47,11 @@ test("a session change reaches its viewers in full and its project's pages as a 
     revision: 7,
     status: "active",
     projectSlug: "alpha",
+    clientRefresh: { includeList: false },
     reason: "claude-stream-turn-idle",
     agentSession: { turn: { active: false } },
     agentRun: { active: false }
-  }, "the summary names the session, its state and its turn activity only");
+  }, "the summary names the session, its state, the reads it invalidates and its turn activity only");
 });
 
 test("streamed work reaches only the session's viewers", async () => {
@@ -76,7 +77,8 @@ test("a session change never carries the conversation's stream or transcript", a
     session: { sessionId: "s1", projectSlug: "alpha", revision: 4 }
   });
   assert.deepEqual(published.map(({ realtime }) => realtime.payload), [{
-    sessionId: "s1", revision: 4, projectSlug: "alpha", clientRefresh: { includeAccess: false }, reason: "claude-stream-message"
+    sessionId: "s1", revision: 4, projectSlug: "alpha",
+    clientRefresh: { includeAccess: false, includeDetail: false, includeList: false }, reason: "claude-stream-message"
   }]);
 });
 

@@ -55,12 +55,13 @@ function createClaudeConversationStorage({ createError: error }) {
     const renewal = renewalSuccessor(context);
     const write = renewal ? store.writeMetadataValueForRenewal.bind(store) : store.writeMetadataValue.bind(store);
     const mutate = renewal ? store.mutateSessionForRenewal.bind(store) : store.mutateSession.bind(store);
+    // Values written as the ones already saved change nothing; the writes report their own changes.
     await mutate(context.sessionId, async () => {
       for (const [name, value] of Object.entries(values)) {
         if (value === null) await store.deleteMetadataValue(context.sessionId, name);
         else await write(context.sessionId, name, String(value));
       }
-    });
+    }, { changed: () => false });
     context.session.metadata ||= {};
     Object.assign(context.session.metadata, values);
     for (const [name, value] of Object.entries(values)) {

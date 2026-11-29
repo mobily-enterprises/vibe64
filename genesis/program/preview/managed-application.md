@@ -725,6 +725,12 @@ words, then its run or its refusal; a start the editor no longer knows reads
 "Vibe64 restarted while Preview was starting. Start it again." A start without
 a `startId` (the assistant's tool, the editor's own) waits for its run as
 before.
+A session change that names the outputs (`outputTargetsRealtimeShouldRefresh`)
+reads them again through JSKIT's realtime invalidation on the outputs resource
+(`useVibe64OutputStatus`), which never cancels a read in flight: a change that
+arrives during a read is read once after it, so a burst of changes (a target
+started, ready, its results) costs at most two reads and the server never
+answers a read the page dropped.
 A failed outputs read is shown in words (`launchStatusErrorText`), never with
 a status code, an error code or a route: "Vibe64 did not answer while Preview
 read its status." for status 0 or a 5xx without the server's code, the

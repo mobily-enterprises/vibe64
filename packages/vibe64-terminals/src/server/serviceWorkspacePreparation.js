@@ -180,13 +180,13 @@ function createServiceWorkspacePreparation({
     if (publish && setupChanged) {
       await publishSessionChanged.agentTerminal(sessionId, {
         reason: "workspace-setup-updated",
-        session: await runtime.getSessionWithoutSource(sessionId)
+        session: await runtime.getSessionChange(sessionId)
       });
       if (setup.completion) {
         const publishCompleted = async () => {
           await publishSessionChanged.agentTerminal(sessionId, {
             reason: "workspace-setup-completed",
-            session: await runtime.getSessionWithoutSource(sessionId)
+            session: await runtime.getSessionChange(sessionId)
           });
         };
         void setup.completion.then(() => inProjectContext(requestContext, publishCompleted)).catch((error) => {

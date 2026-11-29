@@ -343,7 +343,12 @@ command with the same directory and full env for 30 seconds. A change to a file
 `git config --global` writes ends that at once; a read that never finished is
 not kept. The synchronous Codex runtime-context builder, rebuilt for each Codex
 runtime it describes, shares that memo: it answers from a finished read and
-holds its caller only to read when none is current.
+holds its caller only to read when none is current. A command that commits
+nothing names no one and reads no identity (`gitIdentity: "none"`): Claude
+Code's sign-in read (`claude auth status`, `claudeRuntime.js`) and every
+account process a conversation execution starts (`purpose: "account"`, a
+tool-free Claude Code: an account query such as plan usage, or a helper), so
+a cold plan usage read starts Claude Code twice and Git not at all.
 
 The privileged command helper requires exact numeric target UID/GID values and
 uses a fixed executable path and trusted environment search path while dropping

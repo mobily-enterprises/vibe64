@@ -39,7 +39,8 @@ function harness({ turnActive = false, deliver = async () => ({ ok: true, delive
     async readMetadataValue(_sessionId, name) { return metadata.get(name) || ""; },
     async writeMetadataValue(_sessionId, name, value) { metadata.set(name, value); }
   };
-  const runtime = { store, async getSession(sessionId) { return { sessionId, metadata: Object.fromEntries(metadata) }; }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); } };
+  const runtime = { store, async getSession(sessionId) { return { sessionId, metadata: Object.fromEntries(metadata) }; }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); } };
   const sent = [];
   const sessionEvents = [];
   const projectEvents = [];

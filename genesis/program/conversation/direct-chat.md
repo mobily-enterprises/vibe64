@@ -1170,37 +1170,88 @@ in their original positions. It keeps valid calls and native history unchanged,
 rejects ambiguous identity or unsupported content, and adds no tool execution or
 model retry. Native compaction and fallback still belong to Codex.
 
-The application transcript is one `conversation-log/transcript.jsonl` file per
-main or temporary conversation (`sessionTranscriptLog.js`). JSKIT owns its
-nine-method transaction behavior; Vibe64 holds the existing session mutation
-lease and appends what each committed transaction changed as one synced line, so
-a message costs the same however long the chat is. The first line is the whole
-record (a snapshot); each later line names the turns that changed, the messages
-each keeps and gains, and patches to turn and chat metadata and the summary. A
-change no line can say (a turn removed or moved, rewind markers changed), and
-the change that would take the lines after the snapshot past 1/64 of it (64
-KiB at least), saves the chat whole instead: one snapshot line published
-in one atomic step. A load therefore parses the record and at most that share
-more, and over many messages each one writes a bounded multiple of its own line
-at any chat length. Messages, runtime metadata, tool receipts and per-turn
-attribution commit together in one save, or a failed transaction leaves the
-previous record: a
-failed append is cut off, and an append a crash left unfinished (bytes after
-the last newline, or a last line that is not JSON) is ignored by reads and cut
-off by the next save. Any earlier unreadable line refuses the chat. The
-application retains attachment references, native message versions and
-integration setup decisions; decisions remain separate application records.
-Every changed turn is validated before it is written, and the replayed record
-as a whole when it is read. Its parsed form is reused while the file's device,
-inode, size and modification time are unchanged; Vibe64's own appends prime that
-cache and any other writer invalidates it. Readers that find the same file
-identity not yet parsed (every page's first reads after a restart) share its one
-read and parse (`chatTranscriptLog.unit.test.js`), and an append refuses
-(`vibe64_conversation_storage_changed`) when the file changed after its
-transaction read it. Read transactions answer message-ID existence from an index of
-that parsed record. The bound main transcript also supplies `findSubmittedTurn`
+The application transcript of each main or temporary conversation is its
+current file, `conversation-log/transcript.jsonl` (`sessionTranscriptLog.js`),
+and its history, `conversation-log/history/` (`sessionTranscriptHistory.js`).
+JSKIT owns the transaction behavior; Vibe64 holds the existing session mutation
+lease and appends what each committed transaction changed to the current file as
+one synced line, so a message costs the same however long the chat is. The
+current file's first line is a snapshot of the newest turns, at most 64, with a
+fixed-size header describing the history (how many turns, their ids as runs, how
+many message ids, and the generation of its files); each later line names the
+turns that changed, the messages each keeps and gains, and patches to turn and
+chat metadata and the summary. A change no line can say (a turn removed or moved,
+rewind markers or the history changed), and the change that would take the lines
+after the snapshot past 1/64 of it (64 KiB at least), saves the current file
+whole instead: one snapshot line published in one atomic step. The write that
+would take the current file past 64 turns moves its oldest 48 to a history
+segment first, keeping at least 16 (about 54 messages, more than a page shows).
+
+History holds three kinds of file. A segment, `segment-<position>-<generation>.json`,
+holds 48 turns in order and is never rewritten by ordinary writes; a rare change
+to an old turn (a late receipt, a reply a background task adds to its original
+turn, the interrupted mark at open) saves that one segment again under the next
+generation. The index, `index-<generation>.json`, holds each segment's generation
+and one character per history turn saying which roles its messages have and
+whether it is a completed envelope, so a page chooses its turns and counts them
+without opening a segment (`listTurnFacts`). The message-id shards,
+`ids-<bits>-<shard>.jsonl`, hold a `[messageId, turnId]` line for every message
+id in history, split by the id's hash into shards that double, rebuilt once,
+whenever they average more than 1,024 ids. The shards are kept because a message
+id must be found absent from the whole chat, not only from its newest turns: an
+application notice's id is derived from its problem, so the same id can come back
+at any distance and is shown once per chat (`serviceAssistantPreparation.js`'s
+`noticeOnce`), OpenCode and Codex recovery notices reuse their own ids the same
+way, and admission, the Main chat message writer and Claude's delivery check an
+id's existence several times for every message sent. Each lookup reads one shard,
+about the same size at any chat length, and checks each hit against its turn, so
+a line a stopped write left, or two lines for one id, never gives a wrong answer.
+That read is the price of exact dedupe: a message in a chat with history makes
+about four more system calls than one in a chat without it (one shard's open,
+stat, read and close), the same at 200 turns as at 5,000
+(`chatTranscriptLog.unit.test.js`).
+
+The session store's transaction keeps JSKIT's own transaction over the current
+turns and reads and writes a history turn through another JSKIT transaction over
+the segment that holds it, so every turn has JSKIT's shape and rules wherever it
+is kept; segments are read once per transaction and never cached after it. A
+change to history writes its new files first, under names no published state
+uses, then publishes the current file, which is the commit: a stop before it
+leaves the chat as it was. Files that neither the new state nor the one before it
+name are then removed, so a reader still on the state before finds its files; a
+read that started two history changes ago, and finds a file its current file
+names gone, starts once more from the newest current file, and only a second
+such refusal reaches the caller (`chatHistorySegments.unit.test.js`).
+A page, a turn count, a receipt, a status and a message therefore read the
+current file, at most one segment and one shard, at 500 turns as at 12,000
+(`chatHistoryBounds.unit.test.js`). Reading every turn stays correct and reads
+the whole chat: `readConversationLog`, which delivery still uses to build a
+request's history; JSKIT's page by messages and its presentation filter, until
+they choose turns from `listTurnFacts`; JSKIT's open of a conversation, which
+marks a running turn interrupted; and its completion of a native Codex turn,
+which looks for that turn's other rows. The paths above use none of them.
+Messages, runtime metadata, tool receipts and per-turn attribution commit
+together in one save, or a failed transaction leaves the previous record: a
+failed append is cut off, and an append
+a crash left unfinished (bytes after the last newline, or a last line that is not
+JSON) is ignored by reads and cut off by the next save, as is a shard line a stop
+left unfinished. Any earlier unreadable line refuses the chat. The application
+retains attachment references, native message versions and integration setup
+decisions; decisions remain separate application records. Every changed turn is
+validated before it is written, and the replayed record as a whole when it is
+read. The current file's parsed form is reused while the file's device, inode,
+size and modification time are unchanged; the cache holds current files only, so
+what it keeps follows their newest turns, not the chats' histories. Vibe64's own
+appends prime that cache and any other writer invalidates it. Readers that find
+the same file identity not yet parsed (every page's first reads after a restart)
+share its one read and parse (`chatTranscriptLog.unit.test.js`), and an append
+refuses (`vibe64_conversation_storage_changed`) when the file changed after its
+transaction read it. Read transactions answer message-ID existence from an index
+of the current file's parsed record, and from one shard for history. The bound
+main transcript also supplies `findSubmittedTurn`
 and `readTurn`, so admission locates one conversation-log entry without reading
-the whole log; rewound turns stay hidden from both. Session reads reuse
+the whole log; rewound turns stay hidden from both, from `listTurnIds` and from
+`listTurnFacts`, and their message ids still count as sent. Session reads reuse
 unchanged agent-run records the same way.
 Conversation Undo is not exposed in the UI, HTTP routes or action catalogue.
 Historical rewind markers remain readable and are not erased by this removal.
@@ -1218,6 +1269,10 @@ record, verified by reading it back, and only after the new one is published
 replaces the old file with a note the previous release refuses to open, so that
 release, put back after an apply that stopped part way, never shows a converted
 chat empty; the next apply prepares again from what the chats then hold.
+`20261129-chat-history-segments` then gives each chat its current file and
+history, read back and compared with the whole record before anything is staged,
+history's files published before the current file; the previous release refuses
+the new current file, and this release refuses the previous one's.
 Ordinary conversation reads require the upgrades instead of
 converting old state. Nested transcript writes
 share the mutation queue; AI changeover still compares content to preserve
@@ -1232,6 +1287,61 @@ and an emitter's explicit flags win. The list, detail and AI-access readers only
 read those flags, treating an unmentioned read as invalidated, and accept events
 through the one project scope check, `vibe64SessionEventMatchesScope`, so lists
 ignore events identified as belonging to another project.
+A completed assistant block, whichever engine wrote it (`claude-stream-message`,
+`codex-app-server-terminal-assistant-message`,
+`opencode-server-assistant-message` and the other per-item reasons),
+invalidates no read: the block reaches the session's viewers through their
+conversation subscription, and the turn's end and its checkpoint read the
+session. A turn's start (`claude-stream-turn-active`,
+`codex-app-server-turn-active`, `opencode-server-turn-active`) writes only its
+agent run, which the payload carries for the viewers' detail and the list's
+turn activity, and reads only AI access, since a running turn steers. Claude
+checkpoints its turn just before it writes the run idle, so
+`claude-stream-turn-idle` is the last read of the finished turn's detail and
+renewal (and access); it reads no list, which holds no agent run. A turn's
+checkpoint (`session-turn-checkpoint-updated`) reads the detail and the list,
+not AI access, which each engine's turn end reads. A plan change
+(`work-plan-changed`) reaches only the session's viewers and reads nothing: a
+plan lives in the session's plans folder, which only the chat's plan view
+reads, on this reason, with the payload's `planNotice`, and on a turn's
+checkpoint (`session-turn-checkpoint-updated` or `-failed`), since its summary
+counts the session's files changed since the plan was last brought up to date;
+every plan write announces itself, a completed plan that cannot be archived
+included, and no routing save changes the plan. Routing's saves
+(`assistant-routing-changed`) reach only the viewers, no list. A main-chat save
+changes only the routing request, which its change carries with the session
+revision that holds it (the session store's `writeMetadataValue` answers that
+revision; `assistantRoutingRecords.js`), and asks for no AI access: the main chat
+shows the request from the change (`useVibe64MountedSessionData`) until a read
+of the session at that revision or a later one holds it, so the save reads
+neither the viewers' detail nor their renewal state, nor the conversation's goal
+(`conversationGoalRealtimeShouldRefresh`). The delivery's switch of the
+session's assistant, when it changes the assistant, announces itself
+(`assistant-routing-changed` without a request) and reads the detail, renewal,
+AI access and goal. A temporary chat's saves, whose request is its
+conversation's, routing's goal operations, a chat notice and a save no revision
+orders read the detail and AI access as before; a page still running an
+earlier client reads its detail and renewal for each main-chat save. The message
+accepted (`session-agent-message-accepted`) and a goal change (`claude-goal`,
+`codex-goal`) keep the full refresh: the delivery's assistant switch and agent
+settings reach the list and AI access with the first, and a goal's status
+counts as an active run for AI access, renewal and the list. A typical turn (the
+message accepted, five routing saves, plan usage at its start and end, the
+engine's delivery, start, ten blocks and end, and the checkpoint) costs the
+viewer's page 17 reads for Claude, 9 for Codex and 9 for OpenCode, 3 more when
+its delivery switches the session's assistant, and another page with the
+project open 3, 2 and 2, where it cost 65/7, 37/5 and 33/4 and, with routing's
+saves reading the detail and access, 32, 24 and 24. A delivered Claude message
+(`claude-stream-message-delivered`, once per message) still reads the detail,
+whose renewal advice counts the turn it adds. A plan usage change
+(`codex-plan-usage` on each account rate-limit notification, which reaches
+every session observing that account's app-server, `claude-plan-usage` on each
+rate limit event, `agent-plan-usage` at a turn's start and end) reaches only
+the session's viewers and invalidates none of these reads: the chat's plan
+usage display (`Vibe64AgentPlanUsage.vue`) reads its own usage on exactly
+those reasons, and nothing else on a page shows usage.
+([vibe64SessionChangeReads.vitest.js](../../../tests/client/vibe64SessionChangeReads.vitest.js)
+counts the reads each change costs a viewer and a project page.)
 A turn's checkpoint change (`session-turn-checkpoint-updated`) carries
 `turnChangedPaths`, the source paths the turn changed since the session's previous
 checkpoint, which the project summary keeps; it names none when Git cannot say
@@ -1263,7 +1373,18 @@ project whose runtime holds the session (`outputTargetLaunchStart.js`), a browse
 test from the project that registered the session's assistant commands
 (`agentPreviewWorkerRegistry.js`). A change without a project reaches no page. The summary is a second publication of type `entity.summary`, so
 server listeners of session changes match `entity.changed` and see each change
-once. A change never carries the conversation's live text or transcript patch
+once. Of the session a publisher passes, a change's payload names only its
+identity, revision and status, so work that publishes after it changed a
+session (each step of a save or an update, a repository check, a pull request,
+a message's admission, workspace setup) reads those alone, from the session's
+manifest and status (`runtime.getSessionChange`, refused as a whole session's
+read is), not the session's metadata, agent runs and background tasks: 0.5 ms
+and 0.5 KB against 3.8 ms and 76 KB on a session open for two months. A
+publisher whose listeners read more of the session (an engine's turn
+publisher, whose provider usage reads the session's assistant selection) still
+passes the whole session. Evidence:
+`tests/server/sessionChangeReads.unit.test.js`. A change never carries the
+conversation's live text or transcript patch
 (`conversationStream`, `conversationLogPatch`): viewers receive both through
 their conversation subscription, and a streamed delta (`assistant-stream`) is
 not published as a session change at all. A completed turn reloads the
@@ -1632,6 +1753,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-execution/src/server/engines/stdioBridge.js`
 
 - `packages/vibe64-core/src/server/sessionRealtimeEvents.js`
+- `tests/server/sessionChangeReads.unit.test.js`
 - `packages/vibe64-sessions/src/server/projectWatch.js`
 - `packages/vibe64-sessions/src/server/repositoryUpdates.js`
 - `packages/vibe64-sessions/src/shared/projectWatch.js`
@@ -2427,7 +2549,7 @@ indeterminate checkbox labelled Built, not yet proven, `[x]` as the checked one
 labelled Proven and `[ ]` as Not done yet. The plan owner's reads count `built`
 (`[~]` and `[x]`), `checked` (`[x]`) and `total`, which the viewer shows as N
 built · M proven of T requirements and Colleague's plan read returns. Historic
-marks remain visible. work-plan-changed events refresh open viewers; stable content
+marks remain visible. work-plan-changed events and a turn's checkpoint refresh open viewers; stable content
 containers preserve scrolling. Complete pagination uses one revision throughout;
 a changed document cannot be presented as a mixture of revisions.
 Colleague's plan-viewer navigation invokes the same local opening owner. It
@@ -2977,7 +3099,11 @@ copy) and the paths `git --no-optional-locks status --porcelain=v2` reports
 changed or untracked there, each with its modification time and size, at most
 1000 per repository (past that a count says "or more"). Files changed since a
 state are those HEAD's move touched, those changed now and not then or changed
-again, and those changed then and not now. The plan command's `new`, `write`,
+again, and those changed then and not now. What one commit's move to another
+touched never changes, so Git is asked for it once per repository and pair of
+commits (`headChanges` keeps the last 256 answers, never a failure), and every
+repository's move is read at once: a read after the first asks Git only for
+each repository's status. The plan command's `new`, `write`,
 `progress-write`, `reopen` and `checked` (`MARKING_OPERATIONS`), run by the AI,
 write `plans/updated.json` beside `current.json`: when (the source state's
 time, read before Git), how (`updated` or `checked`) and that source state.
@@ -4176,7 +4302,13 @@ numbered content retains its normal Markdown presentation.
 When canonical session state reports a completed turn that was not observed
 through realtime conversation delivery, the mounted conversation rereads its
 durable history. A missed notification therefore cannot leave a completed
-answer absent until the person sends another message.
+answer absent until the person sends another message. It rereads once per
+completed turn (`conversationLogCompletedTurnIdentity`: the session and turn,
+not the revision), and once more only when that turn works and completes
+again: the idle session's later writes (metadata, repository checks, the
+turn's checkpoint, goal and routing follow-ups) move its revision alone and
+reread nothing, and a completion the realtime change already reread is not
+reread when the session's own read arrives at a later revision.
 Session and terminal services share one session-event publisher. Each event
 carries its trusted project identity, allowing the host to authorize delivery
 before conversation patches reach a socket. Mutation services own completion
@@ -5365,9 +5497,21 @@ starting or resuming) can outlast the hosted edge's minute. A repeat joins the
 running preparation; one after it ended prepares again, which a prepared
 assistant answers at once. `useVibe64MountedSessionData` sends it through
 `followHeldRequest`, repeating while it is held and after an answer that never
-came back (status 0, or a 5xx without a code), so the status never reads
-unknown for a slow start; a cancelled check stops at once, during a wait too,
-and sends no repeat. Turn recovery
+came back (status 0, or a 5xx without a code); a cancelled check stops at once,
+during a wait too, and sends no repeat. A held answer is repeated at once four
+times (a cold start usually ends within those eight seconds), then after waits
+that double from one to eight seconds (`HELD_PREPARATION_DELAYS_MS`, through
+`followHeldRequest`'s `heldDelay`): ten requests in a 45-second check, where
+repeating at once sent twenty-three. A check that times out while the server
+still said preparing reads unknown with "The assistant is still starting.",
+and the pace carries over to the automatic checks that follow (about five
+requests each). After ten automatic checks (about eleven minutes) the page
+stops checking by itself and the notice adds "Choose Retry connection to check
+again."; Retry connection, a reconnect, an account or selection change, or the
+tab shown again checks again, and a verified assistant or a new connection
+starts the pace and the count again. A preparation that never ends so costs a
+page about sixty requests in all, where it cost about 1,100 an hour for as long
+as the tab stayed visible. Turn recovery
 still calls `ensureAgentSession` directly and waits for it.
 Its explicit Learning write grant rechecks the saved learner/attempt/session
 before preparation; the Learning transport exposes this one readiness operation

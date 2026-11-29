@@ -8,6 +8,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { parseStatus, planChangesSinceMark, readSourceState, sourceChangesSince } from "../../packages/vibe64-terminals/src/server/planSourceChanges.js";
 import { manageWorkPlan, readWorkPlan, readWorkPlanMark, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { recordChildProcessStarts } from "./childProcessStarts.js";
 
 const run = promisify(execFile);
 
@@ -88,6 +89,33 @@ test("the files changed since a source state: commits, new, changed again, rever
   // No earlier state, or no source, compares nothing.
   assert.equal(await sourceChangesSince(null, f.session), null);
   assert.equal(await readSourceState({ sessionId: "session-1", metadata: {} }), null);
+});
+
+test("the paths a HEAD move touched are read from Git once per repository and pair of commits", async (t) => {
+  const f = await session(t);
+  const before = await readSourceState(f.session);
+  for (const [folder, repository] of [[f.source, f.repositories.source], [f.copy, f.repositories.copy]]) {
+    await write(folder, "src/work.js", "export const work = 1;\n");
+    await repository.git("add", "-A");
+    await repository.git("commit", "--quiet", "-m", "Work");
+  }
+  const recorded = recordChildProcessStarts();
+  t.after(() => recorded.stop());
+  const expected = { files: ["connected/shared-kit/src/work.js", "src/work.js"], more: false };
+  assert.deepEqual(await sourceChangesSince(before, f.session), expected);
+  assert.deepEqual(await sourceChangesSince(before, f.session), expected);
+  const diffs = recorded.starts.filter(({ args }) => args.includes("diff"));
+  const statuses = recorded.starts.filter(({ args }) => args.includes("status"));
+  // Each read asks Git for each repository's status; what one commit's move to another touched never changes.
+  assert.equal(statuses.length, 4, JSON.stringify(recorded.starts));
+  assert.equal(diffs.length, 2, JSON.stringify(recorded.starts));
+  // A commit moved on from since is a new pair, which Git is asked for once.
+  await write(f.source, "src/more.js", "export const more = 1;\n");
+  await f.repositories.source.git("add", "-A");
+  await f.repositories.source.git("commit", "--quiet", "-m", "More");
+  assert.deepEqual((await sourceChangesSince(before, f.session)).files,
+    ["connected/shared-kit/src/work.js", "src/more.js", "src/work.js"]);
+  assert.equal(recorded.starts.filter(({ args }) => args.includes("diff")).length, 3, JSON.stringify(recorded.starts));
 });
 
 test("reading the source's state never writes its Git index", async (t) => {

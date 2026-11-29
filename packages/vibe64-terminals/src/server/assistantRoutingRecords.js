@@ -57,18 +57,33 @@ function createAssistantRoutingRecords({
       state.stopped = true;
       state.status = "waiting";
     }
-    await context.runtime.store.writeMetadataValue(sessionId, STATE_KEY, JSON.stringify(state));
-    await announce(context, state);
+    const written = await context.runtime.store.writeMetadataValue(sessionId, STATE_KEY, JSON.stringify(state));
+    await announce(context, state, written?.revision);
   }
-  function announce(context, state) {
-    return publish(context.session.sessionId, {
+  /**
+   * A save changes only the request, which its change carries. In the main chat, with the session revision that
+   * holds it, the chat shows the request from the change (useVibe64MountedSessionData), and nothing else its viewers
+   * read (the session, its renewal, AI access) changed; the delivery's switch of the session's assistant announces
+   * itself (announceSelection). A temporary chat's request is its conversation's, and a change no revision orders
+   * reads the session again.
+   * @param {number} [revision] The session revision that holds the saved request.
+   */
+  function announce(context, state, revision) {
+    const sessionId = context.session.sessionId;
+    const ordered = !context.routingConversationId && Number.isSafeInteger(revision);
+    return publish(sessionId, {
       reason: "assistant-routing-changed",
+      ...(ordered ? { session: { sessionId, revision } } : {}),
       payload: {
         assistantRoutingRequest: state,
-        clientRefresh: { includeList: false },
+        clientRefresh: ordered ? { includeAccess: false, includeList: false } : { includeList: false },
         ...(context.routingConversationId ? { conversationId: context.routingConversationId } : {})
       }
     });
+  }
+  /** The delivery's switch of the main chat's assistant: its viewers read the session and its AI access again. */
+  function announceSelection(context) {
+    return publish(context.session.sessionId, { reason: "assistant-routing-changed", payload: { clientRefresh: { includeList: false } } });
   }
   async function writeNotice(context, state, notice) {
     if (!notice) return;
@@ -242,6 +257,7 @@ function createAssistantRoutingRecords({
     isCancelling,
     save,
     announce,
+    announceSelection,
     writeNotice,
     currentGoal,
     cleanupHelper,

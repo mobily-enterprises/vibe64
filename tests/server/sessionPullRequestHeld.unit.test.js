@@ -23,6 +23,7 @@ function creatingWorld() {
   const session = { agentRuns: [], sessionId: "session-1", status: "active", metadata: {} };
   const runtime = {
     async getSessionWithoutSource() { return session; },
+    async getSessionChange() { return session; },
     store: {}
   };
   const finish = Promise.withResolvers();

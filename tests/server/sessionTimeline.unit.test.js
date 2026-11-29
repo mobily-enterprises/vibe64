@@ -162,3 +162,29 @@ test("files untouched past the retention are removed when the folder is next wri
     assert.deepEqual((await readdir(directory)).sort(), ["fresh.jsonl", "notes.txt", "recent.jsonl"]);
   });
 });
+
+test("a project's runtime folder removed while the server runs is never made again by its timeline, while a live project still gets its server's stop", async () => {
+  await withProjectRoot(async (root) => {
+    const removed = path.join(root, "projects", "removed");
+    const live = path.join(root, "projects", "live");
+    await mkdir(removed, { recursive: true });
+    await mkdir(live, { recursive: true });
+    const writer = createSessionTimelineWriter();
+    writer.record("s-removed", { kind: "turn", event: "started" }, { projectRuntimeRoot: removed });
+    writer.record("s-live", { kind: "turn", event: "started" }, { projectRuntimeRoot: live });
+    await writer.flush();
+    assert.equal((await readLines(sessionTimelinePaths(removed, "s-removed").current)).length, 1);
+    // The project goes (as a deleted project, or a test's removed folder) while the server still runs.
+    await rm(removed, { force: true, recursive: true });
+    // Two servers' stops in one process (as a restart without exiting), and a session first written after it went.
+    for (let stop = 0; stop < 2; stop += 1) {
+      assert.equal(writer.recordForActiveSessions({ kind: "server", event: "stopping", reason: "server-shutdown" }), 2);
+      await writer.flush();
+    }
+    writer.record("s-new", { kind: "turn", event: "started" }, { projectRuntimeRoot: removed });
+    await writer.flush();
+    await assert.rejects(stat(removed), { code: "ENOENT" }, "the removed project's folder stays removed");
+    assert.deepEqual((await readLines(sessionTimelinePaths(live, "s-live").current)).map(({ event }) => event),
+      ["started", "stopping", "stopping"]);
+  });
+});

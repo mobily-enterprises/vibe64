@@ -37,6 +37,7 @@ import { currentProjectActionRequestMeta, runWithProjectRequestContext } from "@
 import { ACTION_READ_CONVERSATION_CONTEXT, createSessionActions } from "../../packages/vibe64-sessions/src/server/sessionActions.js";
 import { createSessionsService as createSessionService, sendFollowed, withMainChatOperations } from "./vibe64SessionsTestHelpers.js";
 import { eventually } from "./eventually.js";
+import { recordChildProcessStarts } from "./childProcessStarts.js";
 import { createTerminalActions } from "../../packages/vibe64-terminals/src/server/terminalActions.js";
 import { mainConversationId } from "../../packages/vibe64-sessions/src/shared/conversationIdentity.js";
 import { createSessionChangedPublisher } from "../../packages/vibe64-core/src/server/sessionRealtimeEvents.js";
@@ -289,7 +290,7 @@ async function fixture(t, { scopedConversations = false } = {}) {
       return persisted.writeConversationThinkingMessage(id, message);
     }
   };
-  const runtime = { stateRoot: root, store, getSession: async () => session, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+  const runtime = { stateRoot: root, store, getSession: async () => session, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     renderPrompt: async (_id, input) => ({ prompt: `Context: ${input.request}` }) };
   const context = { sessionId: "test", session, runtime, assistantSelection: selection };
   const processes = [];
@@ -1386,6 +1387,23 @@ test("Vibe64 supplies its managed account execution policy to the shared Claude 
     }
   });
   assert.equal(status.email, "owner@example.test");
+});
+
+// Claude Code's sign-in read commits nothing, so it names no one in Git: Vibe64 starts Claude Code alone, without
+// first reading the person's Git name and email.
+test("the Claude sign-in read starts Claude Code alone, reading no Git identity for it", async (t) => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "v64-claude-status-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const command = path.join(home, "claude");
+  await writeFile(command, "#!/bin/sh\nprintf '%s' '{\"loggedIn\":true,\"email\":\"owner@example.test\"}'\n", { mode: 0o755 });
+  const recorded = recordChildProcessStarts();
+  t.after(() => recorded.stop());
+  const status = await readClaudeCodeAuthStatus({ env: { PATH: process.env.PATH, VIBE64_CLAUDE_COMMAND: command },
+    credentialHome: { home } });
+  recorded.stop();
+  assert.equal(status.email, "owner@example.test", JSON.stringify(status));
+  assert.deepEqual(recorded.starts.filter(({ command: started }) => path.basename(started) === "git"), [],
+    JSON.stringify(recorded.starts));
 });
 
 test("Claude Main follows the current workspace account after stopping its previous process and preserves history across restart", async (t) => {
@@ -2665,7 +2683,7 @@ for (const busyGoal of [false, true]) test(`main Claude terminal service uses ac
   await store.createSession({ sessionId: "test", runtimeKind: "genesis",
     metadata: { ...f.context.session.metadata, label: "BoundClaude" } });
   const runtime = { ...f.context.runtime, stateRoot: path.join(f.root, "runtime"),
-    projectContextRoot: f.root, store, getSession: id => store.readSession(id), getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    projectContextRoot: f.root, store, getSession: id => store.readSession(id), getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     listSessions: async () => [await store.readSession("test")] };
   const project = {
     ...f.providerOptions.project,

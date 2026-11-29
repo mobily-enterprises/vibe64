@@ -231,6 +231,16 @@ Selection waits up to ten seconds for brief source-lock contention, then
 rechecks the active session and assistant work before importing.
 The browser sends only the selected catalogue ID. Neither session startup nor
 inspection runs application verification or workspace preparation.
+The Preview's setup check (`Vibe64ProjectOnboarding.vue`) reads again when it
+shows, after the main chat's work and each Update outcome, after a temporary
+chat's turn, and on a project change that names no reason: an action's save
+(Env values, a starter, Project settings). A project change that names one
+(the runtime opening or closing, a GitHub refresh or issue comment, the pull
+request workflow, main chat's approvals) cannot change the source, Env or
+prepared resources the check reads, and reads nothing. Each read runs Genesis's
+inspection and its Git commands on the host, so coming back to the tab reads
+again at most once a minute
+(`tests/client/vibe64ProjectOnboardingReads.vitest.js`).
 All onboarding conversation actions start the `project-setup`
 [AI task](../conversation/ai-tasks.md) with the request's mode and entered purpose;
 the server reads the current diagnostics and builds the same request itself, and

@@ -18,7 +18,9 @@ import { currentProjectRuntimeRoot } from "./projectRequestContext.js";
 // to <sessionId>.1.jsonl, replacing the older one, and a burst larger than a
 // file keeps its newest file's worth, so a session keeps two bounded files at
 // most, in memory as on disk; files untouched for SESSION_TIMELINE_RETENTION_MS are
-// removed. Files are created for the workspace's own user only (0600 in a
+// removed. The timeline makes only its own folder, inside a project runtime
+// folder that exists: a project removed while the server runs gets no folder
+// back from a later line. Files are created for the workspace's own user only (0600 in a
 // 0700 folder), and nothing sends them anywhere: `vibe64 timeline` reads them.
 
 const SESSION_TIMELINE_DIRECTORY = "timeline";
@@ -172,7 +174,11 @@ function createSessionTimelineWriter({
     }
     try {
       if (writer.size === null) {
-        await mkdir(writer.paths.directory, { recursive: true, mode: 0o700 });
+        // Only the timeline's own folder is made, inside its project's runtime folder: a project removed while the
+        // server runs is never made again by a line (such as the server's stop), which is lost as a failed append's.
+        await mkdir(writer.paths.directory, { mode: 0o700 }).catch((error) => {
+          if (error?.code !== "EEXIST") throw error;
+        });
         writer.size = (await stat(writer.paths.current).catch(() => null))?.size || 0;
       }
       sweepWhenDue(writer.paths.directory);

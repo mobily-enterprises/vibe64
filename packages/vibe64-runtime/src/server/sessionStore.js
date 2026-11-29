@@ -29,6 +29,7 @@ import { createSessionRenewalTransitions } from "./sessionRenewalTransitions.js"
 import { createSessionStateUpgrades } from "./sessionStateUpgrades.js";
 import { createSessionTemporaryConversationRemoval } from "./sessionTemporaryConversationRemoval.js";
 import { createSessionTranscriptLogUpgrade } from "./sessionTranscriptLogUpgrade.js";
+import { createSessionHistorySegmentsUpgrade } from "./sessionHistorySegmentsUpgrade.js";
 import { createSessionAgentRunHistoryUpgrade } from "./sessionAgentRunHistoryUpgrade.js";
 
 /**
@@ -125,6 +126,10 @@ function createVibe64SessionStore(options = {}) {
     recordFiles,
     prepareSessionStateUpgrade: upgrades.prepareSessionStateUpgrade
   });
+  const historySegmentsUpgrade = createSessionHistorySegmentsUpgrade({
+    recordFiles,
+    prepareSessionStateUpgrade: upgrades.prepareSessionStateUpgrade
+  });
   const agentRunHistoryUpgrade = createSessionAgentRunHistoryUpgrade({
     prepareSessionStateUpgrade: upgrades.prepareSessionStateUpgrade
   });
@@ -147,6 +152,7 @@ function createVibe64SessionStore(options = {}) {
     prepareRenewalSessionArchive: renewalArchives.prepareRenewalSessionArchive,
     prepareAgentRunHistoryUpgrade: agentRunHistoryUpgrade.prepareAgentRunHistoryUpgrade,
     prepareAssistantRoutingStateUpgrade: upgrades.prepareAssistantRoutingStateUpgrade,
+    prepareChatHistorySegmentsUpgrade: historySegmentsUpgrade.prepareChatHistorySegmentsUpgrade,
     prepareChatTranscriptLogUpgrade: transcriptLogUpgrade.prepareChatTranscriptLogUpgrade,
     prepareConversationStorageUpgrade: upgrades.prepareConversationStorageUpgrade,
     prepareConversationMessageDataUpgrade: upgrades.prepareConversationMessageDataUpgrade,
@@ -208,6 +214,7 @@ function createVibe64SessionStore(options = {}) {
     readMetadataValue: sessionRecords.readMetadataValue,
     readSession: sessionRecords.readSession,
     readSessionForRenewal: sessionRecords.readSessionForRenewal,
+    readSessionChange: sessionRecords.readSessionChange,
     readSessionRenewalStateRecord: locks.readSessionRenewalStateRecord,
     readSessionSourceDescriptor: sessionRecords.readSessionSourceDescriptor,
     readSessionNativeDescriptor: sessionRecords.readSessionNativeDescriptor,
