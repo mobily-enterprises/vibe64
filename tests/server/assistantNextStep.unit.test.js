@@ -233,3 +233,36 @@ test("a plan's passes stopped at a pass say where and how many are left, and Con
   const held = next({ request: stopped, step: reviewPass });
   assert.deepEqual([held.headline, held.supporting, held.next], ["Passes stopped at Review (deep)", "Continue restarts the passes from Review (deep).", ""]);
 });
+
+// The owner, 29 Nov 2026: "I realise that it should start automatically but I still think we need a 'start' button
+// there -- what if the user stops it?" Senior's review as the plan's next step, with nothing running or waiting for
+// it (the request that built the plan ended, after a Junior chat or a review ended unfinished, or a new message
+// replaced it), has the plan's one Continue, the one its passes have: it starts the review.
+test("Senior's review as the plan's next step, with nothing running or waiting, has the plan's Continue, which starts it; a review the person stopped keeps its own Continue", () => {
+  const review = { step: "review" };
+  const withPass = { step: "review", pass: { title: "Review", scope: "the plan's changes", item: 1, items: 5 } };
+  const passes = { done: 0, total: 5 };
+  const started = { kind: "passes", label: "Continue", enabled: true, waits: "", progress: "" };
+  for (const [label, request] of [["no request", null], ["a request that ended", { messageId: "m", status: "complete", stage: "implementation", workflow: true }]]) {
+    const ready = next({ request, step: withPass, passes });
+    assert.deepEqual([ready.state, ready.headline, ready.supporting, ready.primary, ready.secondary],
+      ["review", "Plan: ready for Senior review and Review pass", "Continue starts it.", started, null], label);
+    // A plan without passes has its review alone.
+    const alone = next({ request, step: review, passes: { done: 0, total: 0 } });
+    assert.deepEqual([alone.headline, alone.supporting, alone.primary], ["Plan: ready for Senior review", "Continue starts it.", started], label);
+  }
+  assert.equal(next({ step: withPass, passes, busy: "turn" }).primary.waits, "available when this answer ends");
+  assert.equal(next({ step: withPass, passes, pendingAction: "passes" }).primary.progress, "Continuing…");
+  assert.equal(next({ step: withPass, passes, freshness: { behind: true, changed: "2 files changed since" } }).next,
+    "2 files changed since the plan's last update");
+  // Where Main chat doesn't run the plan's steps (a goal holds them, a lesson), nothing here starts it.
+  const elsewhere = next({ step: review });
+  assert.deepEqual([elsewhere.headline, elsewhere.primary], ["Plan: ready for Senior review, ask Senior to start it", null]);
+  // The review running, or being prepared, is a fact; the person's Stop of it keeps the review's own Continue.
+  assert.equal(next({ request: { status: "working", stage: "review" }, step: withPass, passes, running: true }).headline,
+    "Plan: Senior review and Review pass");
+  assert.equal(next({ request: { status: "working", stage: "review" }, step: withPass, passes }).primary, null);
+  const stopped = next({ request: request("review", "accepted", { followup: null, stopped: true, error: "Paused at your request." }), step: withPass, passes });
+  assert.deepEqual([stopped.state, stopped.headline, stopped.supporting, stopped.primary],
+    ["paused", "Senior review and Review pass paused", "You stopped it. Continue carries it on, or send a message to do something else.", continueAction()]);
+});

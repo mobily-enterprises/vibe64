@@ -455,9 +455,10 @@ test("every listing of a session's passes gives Genesis its connected copies' ro
 
 test("passes asked for while the plan is still being worked on join its Passes, and Senior says so without running one", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
-  await publishPlanFixture(f.context, planWith([]));
-  // Continue, Run this pass again and Restart wait for the plan's passes.
-  for (const passAction of ["continue", "restart"]) {
+  // Continue waits while an item is still open (once every item is built it starts Senior's review of the plan);
+  // Run this pass again and Restart wait for the plan's passes.
+  for (const [passAction, plan] of [["continue", planWith([]).replace("- [~] Required", "- [ ] Required")], ["restart", planWith([])]]) {
+    await publishPlanFixture(f.context, plan);
     await assert.rejects(f.service.send("session-1", { ...request, messageId: `action-${passAction}`, message: "Continue the plan's passes.", passAction }, f.context),
       { code: "vibe64_assistant_routing_plan_passes_not_yet", delivery: "not-sent" });
   }

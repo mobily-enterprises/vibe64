@@ -340,3 +340,68 @@ test("a Senior chat's review that runs the Review pass and ends without an outco
     }
   }
 });
+
+// The plan's Continue (the next step's, kind `passes`, which the person presses on "Plan: ready for Senior review"):
+// once every item outside Passes is built and nothing runs or waits, it starts Senior's review of the plan, as Vibe64
+// starts it by itself after Auto's Junior or in a Senior chat. It is the same Continue that runs the plan's next pass
+// at its passes, and it runs the review where it runs a pass: on Senior, in a Junior chat too.
+const planContinue = (f, messageId = "continue-1") => f.service.send("session-1",
+  { messageId, message: "Continue the plan's passes.", passAction: "continue", submissionKind: "send" }, f.context);
+
+/** A chat of this mode whose plan is built and whose last request ended: a question answered, nothing reported. */
+async function builtPlanAfterAQuestion(t, mode, plan) {
+  const f = await fixture(t, { mode }, { readyPlan: false, source: true });
+  await publishPlanFixture(f.context, plan);
+  f.router.respond = async () => ({ ok: true, text: '{"mode":"junior","reason":"conversation"}' });
+  await f.service.send("session-1", { messageId: "question-1", message: "What does the form check?", submissionKind: "send" }, f.context);
+  f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: "question-1", text: "What does the form check?" },
+    assistant: { text: "A blank name." }, messages: [{ role: "assistant", text: "A blank name." }] }];
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.deepEqual([f.state().status, f.sends.length], ["complete", 1], `${mode}: the request ended`);
+  return f;
+}
+
+test("the plan's Continue starts Senior's review of a built plan nothing reviews, with its Review pass, on Senior, after a Junior chat, in a Senior chat and in Auto; the plan's passes follow", async (t) => {
+  for (const mode of ["junior", "senior", "auto"]) {
+    const f = await builtPlanAfterAQuestion(t, mode, planWith(["Review: the plan's changes", "Security pass: the plan's changes"]));
+    await planContinue(f);
+    const review = f.sends[1];
+    assert.deepEqual([f.state().status, f.state().stage, f.state().reviewPass?.item], ["working", "review", "Review: the plan's changes"], mode);
+    assert.equal(review?.selection.modelId, f.assignments.senior.modelId, `${mode}: on Senior`);
+    assert.equal(review.input.displayMessage, "Continue the plan's passes.", `${mode}: the person's own Continue`);
+    assert.match(review.input.message, /Senior review of the plan with its Review pass: this one turn is the plan's review step\./u, mode);
+    assert.doesNotMatch(review.input.message, /the person's reply to your review/u, `${mode}: a Continue is no reply`);
+    assert.equal(review.input.genesisTask, "review", mode);
+    assert.equal(requestOf(review), since("Review", f.source.canonical), `${mode}: Genesis's Review request stays last`);
+    await runToEnd(f);
+    assert.deepEqual(f.sends.slice(1).map(({ input, selection }) => [input.genesisTask, selection.modelId]),
+      [["review", f.assignments.senior.modelId], ["security-pass", f.assignments.senior.modelId]], `${mode}: then the plan's passes, on Senior`);
+    assert.equal(f.state().status, "complete", mode);
+    assert.equal(await readWorkPlan(f.context), null, `${mode}: completed and archived`);
+  }
+});
+
+test("the plan's Continue starts Senior's review alone for a built plan without passes, and Senior completes it; while an item is still open it waits", async (t) => {
+  const f = await builtPlanAfterAQuestion(t, "senior", planWith([]));
+  await planContinue(f);
+  assert.deepEqual([f.state().stage, f.state().reviewPass, f.sends[1]?.input.genesisTask], ["review", undefined, undefined]);
+  assert.match(f.sends[1].input.message, /Senior review of the plan: /u);
+  await runToEnd(f);
+  assert.equal(f.sends.length, 2);
+  assert.equal(await readWorkPlan(f.context), null);
+  const open = await builtPlanAfterAQuestion(t, "senior", planWith(["Review: the plan's changes"]).replace("- [~] Required", "- [ ] Required"));
+  await assert.rejects(planContinue(open), { code: "vibe64_assistant_routing_plan_passes_not_yet", delivery: "not-sent" });
+});
+
+test("Stop during the Senior's review the plan's Continue started pauses it, and its own Continue carries on that review", async (t) => {
+  const f = await builtPlanAfterAQuestion(t, "senior", planWith(["Review: the plan's changes", "Security pass: the plan's changes"]));
+  await planContinue(f);
+  await f.service.cancel("session-1", f.context);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.deepEqual([f.state().status, f.state().stopped, f.state().stage], ["waiting", true, "review"]);
+  await f.service.send("session-1", { messageId: "continue-1", reviewAction: "retry" }, f.context);
+  assert.equal(f.sends.length, 3);
+  assert.equal(f.sends[2].input.displayMessage, "Senior reviews the plan and runs its Review pass.");
+  assert.equal(f.sends[2].selection.modelId, f.assignments.senior.modelId);
+  assert.equal(requestOf(f.sends[2]), since("Review", f.source.canonical));
+});
