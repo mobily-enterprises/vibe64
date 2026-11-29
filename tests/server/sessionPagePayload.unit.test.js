@@ -12,6 +12,12 @@
 // The preparation's output (its transcript, up to 32 KB of what its steps printed) is shown only for the session a
 // page shows, from that session's own read; the list sent every session's to every page on every list refresh, about
 // 34 KB a session. The list now carries each session's preparation without it, and a session's read keeps it.
+//
+// Other metadata records are the server's own too, and some grow with use: a team's main-chat messages waiting for
+// approval (up to 200, with their texts), which pages read from their own answer; the Preview's launch baseline (every
+// changed server-side file with a digest of its content); held and cancelled messages' delivery records; the session's
+// connected copies and their recovery; a Preview restore; and Vibe64's note for the main chat's next message. No page
+// reads them, so pages receive a session without them, and the server's reads keep them.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
@@ -222,5 +228,75 @@ test("the session list carries each session's preparation without its output, wh
     const listBytes = Buffer.byteLength(JSON.stringify(list));
     const outputBytes = Buffer.byteLength(JSON.stringify((await catalogue.inspectSession(SESSION_IDS[1])).workspaceSetup.transcript));
     assert.ok(listBytes < outputBytes, `the list of two (${listBytes} bytes) is smaller than one session's output (${outputBytes})`);
+  });
+});
+
+const AT = "2026-11-30T09:20:00.000Z";
+// Each record as its writer leaves it (mainChatApprovals.js, outputTargetMetadata.js, heldMessageRecords.js,
+// assistantRoutingRequests.js, projectRepository.js, sessionSourceRecovery.js, mainChatNote.js).
+const SERVER_ONLY_RECORDS = Object.freeze({
+  main_chat_approvals: JSON.stringify({ schemaVersion: 1, entries: Array.from({ length: 3 }, (_, index) => ({
+    id: `approval-${index}-0123456789`,
+    sender: { id: "sam", username: "sam", displayName: "Sam Lee" },
+    text: "Please make the order list sortable by delivery date, newest first.",
+    steer: false,
+    status: "approved",
+    revision: 1,
+    createdAt: AT,
+    updatedAt: AT,
+    error: ""
+  })) }),
+  output_target_restart_baseline: JSON.stringify({
+    dirtyEntries: ["server/orders/orderService.js", "server/orders/orderRoutes.js"].map((file) => `${file}\t${"d".repeat(64)}`),
+    dirtySignature: "e".repeat(64),
+    head: "f".repeat(40),
+    rules: { exclude: [], include: ["server/**"], label: "server-side files", reason: "server_source_changed", version: 1 },
+    version: 1
+  }),
+  held_agent_messages: JSON.stringify({ schemaVersion: 1, entries: [{ messageId: "message-1", status: "waiting", at: AT }] }),
+  assistant_cancelled_messages: JSON.stringify([{ messageId: "message-2", at: AT }]),
+  connected_copies: JSON.stringify({
+    "shop-lib": { repository: "example/shop-lib", branch: "main", path: "/workspace/connected/shop-lib", baseCommit: "a".repeat(40), canonicalCommit: "a".repeat(40) }
+  }),
+  connected_copies_recovery: JSON.stringify({ "shop-lib": {
+    baseCommit: "a".repeat(40),
+    branch: "main",
+    branchBundleArtifact: "recovery/connected-shop-lib.bundle",
+    dirty: true,
+    head: "b".repeat(40),
+    patchArtifact: "recovery/connected-shop-lib.patch",
+    repository: "example/shop-lib",
+    sourcePath: "/workspace/connected/shop-lib",
+    untrackedArtifact: "",
+    untrackedCount: 0
+  } }),
+  output_target_preview_restore: JSON.stringify({ testTargetId: "test-app", target: { id: "app", label: "App", outputParameters: {} } }),
+  main_chat_note: "Vibe64 updated this session to the saved version while you were working."
+});
+
+test("the session list and a session's read carry none of the metadata records only the server reads, which its reads keep", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const { catalogue, runtime } = await projectWithSessions(targetRoot, async (store, sessionId) => {
+      for (const [name, value] of Object.entries(SERVER_ONLY_RECORDS)) await store.writeMetadataValue(sessionId, name, value);
+    });
+    const list = await catalogue.listSessions({ vibe64User: null });
+    assert.equal(list.ok, true, list.error);
+    const detail = await catalogue.inspectSession(SESSION_IDS[0]);
+    assert.equal(detail.ok, true, detail.error);
+    const archived = publicSessionSummary({ sessionId: "older", status: "archived", metadata: { ...SERVER_ONLY_RECORDS, branch: "a" } });
+    const shown = [...list.sessions.map((session) => [`${session.sessionId} listed`, session.metadata]),
+      ["a session's read", detail.metadata], ["an archived summary", archived.metadata],
+      ["a session answer", publicSession({ sessionId: "main", metadata: { ...SERVER_ONLY_RECORDS, branch: "b" } }).metadata]];
+    for (const [where, metadata] of shown) {
+      assert.deepEqual(Object.keys(SERVER_ONLY_RECORDS).filter((name) => Object.hasOwn(metadata, name)), [], `${where} carries none of them`);
+    }
+    for (const session of [...list.sessions, detail]) assert.equal(session.metadata.source_kind, "session_clone", "the other metadata as before");
+
+    // Approvals, the Preview's restart check, delivery checks, connected copies and the chat's note read the store.
+    const server = (await runtime.getSessionWithoutSource(SESSION_IDS[0])).metadata;
+    for (const [name, value] of Object.entries(SERVER_ONLY_RECORDS)) {
+      assert.equal(server[name], value, `the server's read keeps ${name}`);
+      assert.equal(await runtime.store.readMetadataValue(SESSION_IDS[0], name), value);
+    }
   });
 });
