@@ -1,4 +1,4 @@
-import { runtimeSets } from "../declaration.js";
+import { SETTING_NAME, runtimeSets, shellReadOnly } from "../settingNames.js";
 import { EDGE_ADDRESSES, INSTANCE_SIZES, REGIONS, isRecord, randomText } from "./catalogue.js";
 
 // The App Services stand-in's fields and engine (services.js), as mobilynet's machines package checks a service's
@@ -175,9 +175,10 @@ function withBrought(service, { settings, secrets, remove }) {
 /**
  * The field errors of a replace's names the release a service runs doesn't declare (mobilynet's open settings, 19 Nov,
  * appSettings.js undeclaredProblem): each is taken as a plain setting or a secret, its value text of up to 4096
- * characters, but not a name mobilynet's runtime sets on every instance (the adapter's runtimeSets: PATH, HOME, LANG,
- * GIT_CONFIG_COUNT, GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*, MOBILYNET_*), nor, in this stand-in, one a need's link sets.
- * mobilynet leaves V64_* names open, which are Vibe64's own. Null when none is refused.
+ * characters, by a setting's name (SETTING_NAME), but not one mobilynet gives every process itself (the adapter's
+ * settingNames.js runtimeSets: its names one by one, and GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*), one bash holds read-only
+ * (shellReadOnly), nor, in this stand-in, one a need's link sets. mobilynet leaves V64_* names open, which are Vibe64's
+ * own, and MOBILYNET_* names it doesn't give. Null when none is refused.
  * @param {string[]} declared the names the release declares, its needs' settings among them
  * @param {string[]} linked the names a need's link sets, a refresh ahead's too
  * @param {{ settings: Record<string, unknown>, secrets: Record<string, unknown> }} target the settings and secrets replaced
@@ -188,10 +189,12 @@ function undeclaredErrors(declared, linked, target) {
     for (const [name, value] of Object.entries(target[field]).filter(([one]) => !declared.includes(one))) {
       const sets = runtimeSets(name);
       if (linked.includes(name)) errors[`${field}.${name}`] = "The app declares no such setting.";
+      else if (!SETTING_NAME.test(name)) errors[`${field}.${name}`] = "A setting's name: a letter, then up to 63 letters, digits and underscores.";
       else if (sets) {
-        errors[`${field}.${name}`] = sets === name ? `MobilyNet sets ${name} itself on every instance: name it otherwise.`
-          : `MobilyNet's own names start with ${sets}, which it sets on every instance: name it otherwise.`;
-      } else if (typeof value !== "string" || value.length > MAX_SECRET) errors[`${field}.${name}`] = `Text of up to ${MAX_SECRET} characters.`;
+        errors[`${field}.${name}`] = sets === name ? `MobilyNet sets ${name} itself in every process: name it otherwise.`
+          : `MobilyNet's own names start with ${sets}, which it sets in every process: name it otherwise.`;
+      } else if (shellReadOnly(name)) errors[`${field}.${name}`] = `bash holds ${name} read-only in every app's environment: name the setting otherwise.`;
+      else if (typeof value !== "string" || value.length > MAX_SECRET) errors[`${field}.${name}`] = `Text of up to ${MAX_SECRET} characters.`;
     }
   }
   return Object.keys(errors).length > 0 ? errors : null;

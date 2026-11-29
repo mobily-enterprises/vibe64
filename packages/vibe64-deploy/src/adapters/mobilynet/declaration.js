@@ -36,6 +36,7 @@
 
 import { SERVICE_SETTING, buildLeadsOf, serviceAppName } from "../../builds.js";
 import { MACHINE_SETUP_FILE, stackSettingsPerService, withRootFile } from "../../package.js";
+import { runtimeSets, shellReadOnly } from "./settingNames.js";
 
 /**
  * Where in the release the app's scripts go: `build.sh` (the build VM runs it), `serve-<service>.sh` (a service) and
@@ -52,13 +53,11 @@ const SERVICE_PORT = 3000;
 // an instance's app, one of them mobilynet's own, so 199 where every host runs agent 2.9.0 or later and 49 while one
 // runs an earlier agent, which takes 50. The adapter reads it (serviceSettingsMax), and the engine counts all a service
 // is given (the Stack's, its Production Env entries) with its links' (LINK_FIELDS) against it; where mobilynet doesn't
-// say, against SERVICE_SETTINGS_FALLBACK, what an earlier host holds. No setting may take a name mobilynet's runtime
-// sets on every instance (RUNTIME_NAMES, RUNTIME_PREFIXES), which an app exporting its settings would lose; mobilynet
-// refuses one the release doesn't declare, and the engine refuses each before anything changes. V64_* names are
-// Vibe64's own, which mobilynet leaves open and the engine keeps out of the Production Env (package.js envEntryProblem).
+// say, against SERVICE_SETTINGS_FALLBACK, what an earlier host holds. No setting may take a name mobilynet gives every
+// process itself or bash holds read-only (settingNames.js); mobilynet refuses each, and the engine refuses each before
+// anything changes. V64_* names are Vibe64's own, which mobilynet leaves open and the engine keeps out of the
+// Production Env (package.js envEntryProblem).
 const SERVICE_SETTINGS_FALLBACK = 49;
-const RUNTIME_NAMES = Object.freeze(["PATH", "HOME", "LANG", "GIT_CONFIG_COUNT"]);
-const RUNTIME_PREFIXES = Object.freeze(["MOBILYNET_", "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"]);
 // The Stack's runtimes by the runtime packs below; a runtime not here can't be declared.
 const STACK_RUNTIME_PACKS = Object.freeze({
   composer: "composer", cpp: "cpp", git: "git", mariadb: "mariadb", nodejs: "node26", php: "php", playwright: "playwright",
@@ -485,17 +484,10 @@ function declarationError({ code, message }) {
 }
 
 /**
- * Whether mobilynet's runtime sets a name on every instance: the prefix it starts with or the name itself, else "".
- * @param {string} name
- */
-function runtimeSets(name) {
-  return RUNTIME_PREFIXES.find((prefix) => name.startsWith(prefix)) ?? (RUNTIME_NAMES.includes(name) ? name : "");
-}
-
-/**
  * Why mobilynet can't take a package for these services, as `{ code, message }`, or null: a Deployment that isn't
  * ready, a runtime or sandbox allowance no package can declare yet, a health path check can't ask, a service's
- * packages mobilynet can't take, a setting a service would be given by a name mobilynet's runtime sets, or a service
+ * packages mobilynet can't take, a setting a service would be given by a name mobilynet gives every process itself or
+ * bash holds read-only, or a service
  * given more settings than its region holds, its Production Env entries and its links' counted with the Stack's. Each
  * names the service and the fix.
  * @param {any} deployment the Stack's Deployment section as public Vibe64 inspected it (v2)
@@ -555,14 +547,16 @@ function servicePackagesProblem(deployment, settings = {}, { settingsMax = SERVI
       };
     }
     const names = Object.keys(settings[service.id] ?? {});
-    const reserved = names.find((name) => runtimeSets(name));
+    const reserved = names.find((name) => runtimeSets(name) || shellReadOnly(name));
     if (reserved) {
       const sets = runtimeSets(reserved);
       const stack = [...(deployment.generatedSecrets ?? []), deployment.setupCode, ...(service.reaches ?? []).map((reach) => reach.setting)];
+      const why = sets
+        ? `, and mobilynet gives every process of the app ${sets === reserved ? "that name" : `every name starting ${sets}`} itself, so the app would lose it. `
+        : ", which bash holds read-only in every process of the app, so mobilynet can't set it and the app would never start. ";
       return {
         code: "vibe64_production_setting_reserved",
-        message: `Service ${service.id} would be given ${reserved}, and mobilynet sets ${sets === reserved ? "that name" : `every name starting ${sets}`} `
-          + "itself on every instance, so the app would lose it. "
+        message: `Service ${service.id} would be given ${reserved}${why}`
           + (stack.includes(reserved) ? "Name it otherwise in genesis/stack.md (the coding agent can do this), Save, then deploy to production."
             : `Save its value in the Production Env under another name and remove ${reserved}, then deploy to production.`)
       };
@@ -735,7 +729,6 @@ export {
   needSetting,
   packagesProblem,
   requiredPackagesOf,
-  runtimeSets,
   serviceAppName,
   servicePackages,
   servicePackagesProblem,
