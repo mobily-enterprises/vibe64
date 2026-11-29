@@ -75,15 +75,15 @@ test("a goal no attempt after a restart could continue stops once, saying why in
     assert.equal(recovery.results.at(-1).stopped, true, JSON.stringify({ recovery, warnings: h.warnings }));
     const intent = await h.intent();
     assert.equal(intent.active, false, "no later restart continues it by itself");
-    assert.match(intent.error, /^Goal continuation after restart failed: .+ Choose Resume goal to try again\.$/u);
+    assert.match(intent.error, /^Goal continuation after restart failed: .+ Choose Continue to try again\.$/u);
     assert.doesNotMatch(intent.error, /tries again/u);
     const entries = await goalNotices(h);
     assert.equal(entries.length, 1, JSON.stringify(entries));
     assert.match(entries[0].system.text,
-      /^Vibe64 restarted at \d\d:\d\d UTC \(it was stopped and started again\)\.\nNot resumed: .+\. Choose Resume goal to try again\.$/u);
+      /^Vibe64 restarted at \d\d:\d\d UTC \(it was stopped and started again\)\.\nNot resumed: .+\. Choose Continue to try again\.$/u);
     assert.equal(entries[0].metadata.vibe64TurnInterruption.outcome, "not-resumed");
     assert.equal(h.warnings.filter(record => record?.event === "vibe64.agent_goal.recovery_stopped").length, 1, JSON.stringify(h.warnings));
-    // Later restarts leave it alone: Resume goal continues it once the person can use the project again.
+    // Later restarts leave it alone: the person's Continue carries it on once they can use the project again.
     for (let restart = 0; restart < 2; restart += 1) {
       await h.restart();
       const later = await h.service.recoverActiveGoals({ retryDelaysMs: [] });
@@ -92,7 +92,7 @@ test("a goal no attempt after a restart could continue stops once, saying why in
     }
     assert.equal(await h.goalCommands(), commandsBefore, "nothing was sent");
     assert.equal((await goalNotices(h)).length, 1, "it is told once");
-    assert.match((await h.service.readCanonicalAgentGoal("test", h.options)).error, /Choose Resume goal to try again\.$/u,
+    assert.match((await h.service.readCanonicalAgentGoal("test", h.options)).error, /Choose Continue to try again\.$/u,
       "the goal control shows why");
   });
 });
