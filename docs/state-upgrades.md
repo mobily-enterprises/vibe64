@@ -121,12 +121,15 @@ place, and its folder after, with each folder made for it, so the backups an
 apply relies on before its first change are on the disk, not only in the page
 cache (`tests/server/stateUpgradeFiles.unit.test.js`).
 
-`20261124-chat-transcript-log` and `20261125-agent-run-history` name each
-project's sessions folder (`projectSessionRoots.js`); every other upgrade
-prepares twice, as each did before. With both pending, the agent-run upgrade
-prepares again in the apply, since the chat upgrade's apply has just written
-below the same folders; it reads agent runs alone, seconds at most. An upgrade
-that reads every chat or session names its inputs.
+`20261124-chat-transcript-log`, `20261125-agent-run-history` and
+`20261129-chat-history-segments` name each project's sessions folder
+(`projectSessionRoots.js`); every other upgrade prepares twice, as each did
+before. With them pending together, each after the first prepares again in the
+apply, since an earlier one's apply has just written below the same folders; the
+agent-run upgrade reads agent runs alone, seconds at most, and the history
+upgrade's check, which runs before the chat upgrade's apply, counts the chats
+that upgrade converts first and says its preparation is not the apply's. An
+upgrade that reads every chat or session names its inputs.
 
 ## New installations: the baseline
 
@@ -2278,6 +2281,10 @@ session state, with Vibe64 and every session process stopped. Converting a
 busy test host. Focused evidence:
 `chatTranscriptLog.unit.test.js` and `stateUpgrades.unit.test.js`.
 
+The format this upgrade writes (version 2, the whole chat in one snapshot) is
+the previous release's: `20261129-chat-history-segments` converts it next, and
+this release refuses it until then.
+
 ## Agent run history (`20261125-agent-run-history`)
 
 A session keeps one agent run per engine transport,
@@ -2351,6 +2358,90 @@ wrote it) and three smaller runs beside it, check took 178 ms and apply 431 ms
 on a test host; the long run kept 20 events.
 Focused evidence: `agentRunHistory.unit.test.js`,
 `agentRunHistoryUpgrade.unit.test.js` and `stateUpgrades.unit.test.js`.
+
+## Chat history segments (`20261129-chat-history-segments`)
+
+A chat's `transcript.jsonl` held the whole chat in its snapshot line, so every
+first read after another process wrote it (a restart, a helper's message, a
+page after a receipt) read and parsed all of it: 22 MB at 12,000 turns, for a
+turn count, a page of the newest turns, a receipt or a message alike. A chat now
+keeps its newest turns, at most 64, in `transcript.jsonl` (version 3) and the
+older ones in `conversation-log/history/` (Runtime's
+`sessionTranscriptHistory.js` owns the format):
+
+- `transcript.jsonl` is the current file, appended to as before. Its snapshot
+  adds a fixed-size `history` header: `{"turns":n,"runs":[[first,count],...],
+  "ids":n,"bits":n,"generation":n}`, the history's turn count, its turn ids as
+  runs, how many message ids its shards hold, the shards' bits and the
+  generation of its newest files. The write that would take it past 64 turns
+  moves its oldest 48 to history, keeping at least 16.
+- `segment-<position>-<generation>.json` holds 48 history turns in order,
+  `{"version":3,"turns":[[turnId,turn],...]}`. Ordinary writes never change
+  one; a change to an old turn saves its segment again under the next
+  generation.
+- `index-<generation>.json` is `{"version":3,"segments":[generation,...],
+  "facts":"..."}`: each segment's generation, and one character per history
+  turn (which roles its messages have, whether it is a completed envelope).
+- `ids-<bits>-<shard>.jsonl` holds a `[messageId, turnId]` line for every
+  message id in history, in 2^bits shards by the id's hash, doubling (rebuilt
+  once) whenever they average more than 1,024 ids. Each hit is checked against
+  its turn, so a duplicate or stale line never gives a wrong answer.
+
+A change to history writes its new files first and publishes the current file
+last, which is the commit; a stop before it leaves the chat as it was, and the
+files no state names any more are removed at the next change to history. A
+turn count, a page of the newest turns, a receipt, a status and a message read
+the same bounded bytes at 500 turns as at 12,000 (about 90 KB:
+`chatHistoryBounds.unit.test.js`). Reading every turn stays correct and reads
+the whole chat (`readConversationLog`, and JSKIT's page by messages until it
+chooses turns from `listTurnFacts`).
+
+The upgrade follows `20261125-agent-run-history`. The owner is Runtime's
+`chatTranscriptLogUpgrade.js` (`upgradeChatHistorySegments`), supplied by the
+candidate CLI; the script refuses to run without it. Through the stopped session
+store and Core's verified backup publisher, it converts each main and temporary
+chat of every project's active and closing sessions, archives and prepared
+renewal archives. Each chat's files are made from its record one at a time, and
+each is read back as this release reads it and compared with the record before
+it is staged (the turns, metadata, rewind markers and summary, the index's
+facts, and every history message id in its shard and no other line); an
+unreadable record stops it before anything changes. A chat of 64 turns or fewer
+becomes a current file alone. History's files are published first and the
+current file last, so a chat whose apply stopped between them is still the
+whole record, which this release refuses with
+`vibe64_conversation_upgrade_required` rather than reading it half converted.
+The originals are kept under `upgrades/backups/20261129-chat-history-segments/`
+until backup retention removes them.
+
+Check is read-only and reports, per project, how many chats it would convert,
+counting the chats the upgrades before it still have to convert (`transcript.json`
+that is not 20261124's note, or the per-turn layout), which an apply refuses. A
+rerun after it finished changes nothing: a current file of version 3 is
+converted already.
+
+Putting the previous release back:
+
+- After the upgrade is recorded, that release does not start (the ledger is
+  newer).
+- After an apply that stopped part way, it starts. A converted chat's
+  `transcript.jsonl` is version 3, which it refuses ("Conversation storage has
+  an unsupported or damaged format"), so it never opens a converted chat as a
+  short one. A chat not converted yet is still its own whole record, which it
+  reads and writes.
+- The next apply prepares again from what the chats hold, in a backup folder of
+  its own (`retry-2/`, ...). History files beside a whole record are what a
+  stopped apply published before that chat's current file: each must be exactly
+  what an earlier run published (its `after/` copy), and the conversion
+  replaces them or removes the ones it no longer makes. Any other file there
+  stops the upgrade before anything changes.
+
+Run it as the OS user that owns the session state, with Vibe64 and every
+session process stopped. On a 24.0 MB chat (12,437 turns, 41,664 messages) on a
+test host, check took 0.8 s (1.1 s CPU, 274 MB peak resident memory against 112
+MB before it started) and apply 2.0 s (2.6 s CPU, 311 MB peak); afterwards a
+fresh process counted the chat's turns in 8 ms and wrote a message in 11 ms.
+Focused evidence: `chatHistorySegmentsUpgrade.unit.test.js`,
+`chatHistorySegments.unit.test.js` and `stateUpgradePlan.unit.test.js`.
 
 ## Auto plan handoff (no upgrade)
 
