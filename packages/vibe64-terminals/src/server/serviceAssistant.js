@@ -315,10 +315,18 @@ function createServiceAssistant({
     return assistantRouting.cancelMessage(sessionId, { messageId: input.messageId }, options);
   }
 
+  /**
+   * Stop: the goal's next turn, the saved request, and the running answer. A request not yet sent (a step owed until
+   * another answer ends, say) is stopped, and the answer then running is interrupted too, so one Stop ends both;
+   * with reason `cancel-routing` (the next-step card's "Don't start it") only that request is stopped.
+   */
   async function interruptAgentTurn(sessionId, input = {}, options = {}) {
-    await goals.stopGoalIntent(sessionId, await assistantContext.assistantSessionOptions(sessionId, options));
-    if (await assistantRouting.stop(sessionId, options)) return { ok: true, interrupted: true, routingCancelled: true };
-    return sessionAgent.interruptTurn(sessionId, input, options);
+    const sessionOptions = await assistantContext.assistantSessionOptions(sessionId, options);
+    await goals.stopGoalIntent(sessionId, sessionOptions);
+    if (!await assistantRouting.stop(sessionId, options)) return sessionAgent.interruptTurn(sessionId, input, options);
+    const stopped = { ok: true, interrupted: true, routingCancelled: true };
+    if (input.reason === "cancel-routing" || !(await sessionAgent.sessionState(sessionId, sessionOptions))?.turn?.active) return stopped;
+    return { ...await sessionAgent.interruptTurn(sessionId, input, options), routingCancelled: true };
   }
 
   function generateSessionPromptHints(sessionId, input) {
