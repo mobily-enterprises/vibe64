@@ -4,6 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
+import { recordCodexContextUsageSignal } from "@local/vibe64-terminals/server/context-usage";
+import { createClaudeConversationStorage } from "../../packages/vibe64-terminals/src/server/claudeConversationStorage.js";
+import { writeOpenCodeSessionMetadata } from "../../packages/vibe64-terminals/src/server/openCodeConversationStorage.js";
 
 // Each session write took the session's lock, raised its revision and rewrote its manifest (session.json, two disk
 // syncs) even when it changed nothing. OpenCode's turn monitor writes each completed answer of a long turn again on
@@ -85,4 +88,30 @@ test("a nested write that changes nothing leaves the enclosing mutation's revisi
   ]));
   assert.equal((await savedRevision(store)).revision, saved.revision + 1);
   assert.equal(await store.readMetadataValue("work", "agent_context_used_tokens"), "1200");
+});
+
+test("each engine's record of values it has already saved keeps the session's revision and manifest", async (t) => {
+  const store = await sessionStore(t);
+  const context = { runtime: { store }, session: { metadata: {} }, sessionId: "work" };
+  const claudeStorage = createClaudeConversationStorage({ createError: (message) => new Error(message) });
+  await store.writeMetadataValue("work", "agent_identity_conversation_id", "thread-1");
+  // Codex reports its context usage after each model response, and again, unchanged, when it replays the thread.
+  const usage = {
+    method: "thread/tokenUsage/updated",
+    params: {
+      threadId: "thread-1",
+      tokenUsage: { last: { inputTokens: 80, totalTokens: 90 }, modelContextWindow: 100, total: { totalTokens: 120 } },
+      turnId: "turn-2"
+    }
+  };
+  assert.equal((await recordCodexContextUsageSignal(store, "work", usage, { expectedThreadId: "thread-1" })).usedTokens, 90);
+  await claudeStorage.metadata(context, { claude_conversation_id: "claude-1" });
+  await writeOpenCodeSessionMetadata(context, { opencode_conversation_id: "opencode-1" });
+  const saved = await savedRevision(store);
+  assert.equal(await recordCodexContextUsageSignal(store, "work", usage, { expectedThreadId: "thread-1" }), null);
+  await claudeStorage.metadata(context, { claude_conversation_id: "claude-1" });
+  await writeOpenCodeSessionMetadata(context, { opencode_conversation_id: "opencode-1" });
+  assert.deepEqual(await savedRevision(store), saved);
+  await writeOpenCodeSessionMetadata(context, { opencode_conversation_id: "opencode-2" });
+  assert.equal((await savedRevision(store)).revision, saved.revision + 1, "a new value raises it once");
 });
