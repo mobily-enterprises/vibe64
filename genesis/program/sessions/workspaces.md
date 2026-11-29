@@ -598,8 +598,12 @@ the manifest and the value's file as they were. OpenCode's turn monitor writes
 each completed answer again on every quarter-second poll, and each such write
 took the session's lock and rewrote its manifest (three files replaced, two
 disk syncs): a turn of six answers raised the revision 24 times a second, and
-each raise made pages comparing revisions read the session again. A mutation that gives no account of its changes still counts as
-one. Evidence: `tests/server/sessionUnchangedWrites.unit.test.js`.
+each raise made pages comparing revisions read the session again. A mutation
+that gives no account of its changes still counts as one; one whose operation
+writes only through the store's writers counts only theirs, as Codex's context
+usage report (sent again, unchanged, when Codex replays a thread) and Claude's
+and OpenCode's native metadata writes do. Evidence:
+`tests/server/sessionUnchangedWrites.unit.test.js`.
 
 A session lock's owner record (`sessionLocks.js`) is published whole through
 the same writer but never synced to disk (`durable: false`), and neither is its

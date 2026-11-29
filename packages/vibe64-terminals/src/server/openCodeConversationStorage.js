@@ -39,7 +39,8 @@ async function writeOpenCodeSessionMetadata(context = {}, values = {}) {
       write(context.sessionId, name, String(value))
     )));
   };
-  await mutate(context.sessionId, operation);
+  // Values written as the ones already saved change nothing; the writes report their own changes.
+  await mutate(context.sessionId, operation, { changed: () => false });
 }
 
 async function recordOpenCodeSessionIdentity(context, nativeId) {

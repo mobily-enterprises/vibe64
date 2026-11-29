@@ -135,7 +135,8 @@ async function recordCodexContextUsageSignal(store, sessionId = "", notification
       exact: true,
       providerId: "codex"
     };
-  });
+    // A report no newer than the saved one changes nothing; the writes report their own changes.
+  }, { changed: () => false });
 }
 
 /**
@@ -202,7 +203,8 @@ async function recordCodexContextRenewalSignal(store, sessionId = "", options = 
       duplicate: false,
       key
     };
-  });
+    // A compaction already counted changes nothing; the writes report their own changes.
+  }, { changed: () => false });
 }
 
 /**
