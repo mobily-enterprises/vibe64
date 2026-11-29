@@ -61,6 +61,8 @@ const CACHE_LIMIT = 8;
 
 // Parsed chats, reused while the file's device, inode, size and modification time are unchanged.
 const transcriptCache = new Map();
+// The read and parse under way for each file identity, which every reader that finds it unparsed meanwhile shares.
+const transcriptReads = new Map();
 
 function damagedTranscript() {
   return vibe64Error(
@@ -352,6 +354,7 @@ function remember(filePath, entry) {
  * The saved chat at filePath: `{ identity, record, validBytes, snapshotBytes, changeBytes }`
  * (parseTranscriptLog says what the sizes are). Rejects with
  * ENOENT when there is none. The record is shared: never change it in place.
+ * Concurrent readers of one unparsed file identity share its single read.
  * @param {string} filePath
  */
 async function readTranscriptLog(filePath) {
@@ -361,19 +364,30 @@ async function readTranscriptLog(filePath) {
     const identity = fileIdentity(stats);
     const cached = transcriptCache.get(filePath);
     if (cached?.identity === identity) return remember(filePath, cached);
-    // Exactly the bytes this identity names, even while another process appends.
-    const size = Number(stats.size);
-    const buffer = Buffer.allocUnsafe(size);
-    let read = 0;
-    while (read < size) {
-      const { bytesRead } = await handle.read(buffer, read, size - read, read);
-      if (!bytesRead) break;
-      read += bytesRead;
+    const key = `${filePath}\0${identity}`;
+    let reading = transcriptReads.get(key);
+    if (!reading) {
+      reading = readTranscriptBytes(handle, stats.size).then((buffer) => ({ identity, ...parseTranscriptLog(buffer) }))
+        .finally(() => transcriptReads.delete(key));
+      transcriptReads.set(key, reading);
     }
-    return remember(filePath, { identity, ...parseTranscriptLog(buffer.subarray(0, read)) });
+    return remember(filePath, await reading);
   } finally {
     await handle.close();
   }
+}
+
+/** Exactly the bytes a file's identity names, even while another process appends. */
+async function readTranscriptBytes(handle, fileSize) {
+  const size = Number(fileSize);
+  const buffer = Buffer.allocUnsafe(size);
+  let read = 0;
+  while (read < size) {
+    const { bytesRead } = await handle.read(buffer, read, size - read, read);
+    if (!bytesRead) break;
+    read += bytesRead;
+  }
+  return buffer.subarray(0, read);
 }
 
 function changedTranscript() {

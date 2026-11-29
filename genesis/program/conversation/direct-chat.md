@@ -1193,7 +1193,9 @@ integration setup decisions; decisions remain separate application records.
 Every changed turn is validated before it is written, and the replayed record
 as a whole when it is read. Its parsed form is reused while the file's device,
 inode, size and modification time are unchanged; Vibe64's own appends prime that
-cache and any other writer invalidates it, and an append refuses
+cache and any other writer invalidates it. Readers that find the same file
+identity not yet parsed (every page's first reads after a restart) share its one
+read and parse (`chatTranscriptLog.unit.test.js`), and an append refuses
 (`vibe64_conversation_storage_changed`) when the file changed after its
 transaction read it. Read transactions answer message-ID existence from an index of
 that parsed record. The bound main transcript also supplies `findSubmittedTurn`
