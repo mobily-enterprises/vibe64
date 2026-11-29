@@ -8,8 +8,8 @@ import { INSTANCE_SETTING, composedCount, ownOnReleaseNames } from "./environmen
 // step on (queued, built, then rolled), keeps a service with no refresh under way at its count, and ends a delete. An
 // instance starts with its service's settings and secrets and its own `_mobilynet` (serviceEngine.js: its instance id
 // and hostname, private address, service, service id, project id, version, the edge's addresses, its internal name and,
-// once its service has a port, its internal URL), from which its processes' names are composed for the release it
-// runs (environment.js), and which no declaration can name.
+// when the release it runs declares a port, its internal URL, as appEnvironment.js factsOf derives it), from which its
+// processes' names are composed for the release it runs (environment.js), and which no declaration can name.
 
 const SERVICE_NAME = /^[a-z](?:[a-z0-9-]{0,38}[a-z0-9])?$/u;
 const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/u;
@@ -300,6 +300,8 @@ function createStandInServiceEngine(world, parts) {
     const name = `${service.name}-${randomText({ alphabet: "base32", length: 8 })}`;
     const privateAddress = `10.65.${Math.floor(index / 250)}.${(index % 250) + 2}`;
     const internalName = `${name}.${service.name}.${projectLabel(service.projectId)}.internal`;
+    // The port of the release it runs, never its service's, which a create's refresh sets only once its task ran.
+    const port = servedOf(releaseOf(service, spec.version)?.declaration)?.port ?? null;
     const instance = {
       id,
       serviceId: service.id,
@@ -320,7 +322,7 @@ function createStandInServiceEngine(world, parts) {
         version: spec.version,
         edgeAddresses: [...EDGE_ADDRESSES],
         internalName,
-        ...(service.port ? { internalUrl: `http://${internalName}:${service.port}` } : {})
+        ...(port ? { internalUrl: `http://${internalName}:${port}` } : {})
       },
       rotation: "pending",
       health: "unknown",
