@@ -892,7 +892,7 @@ test("Review and Security pass always run after a plan; an unknown pass and Deep
   for (const [afterPlan, afterPlanDeep, message] of [
     [["security-pass", "deslop"], [], "Review and Security pass always run after a plan; they can't be unticked."],
     [["review", "data-pass"], [], "Review and Security pass always run after a plan; they can't be unticked."],
-    [["review", "security-pass", "lint-pass"], [], /^After a plan takes the passes review, security-pass, data-pass, quality-pass, speed-pass, ux-pass, identity-pass, ui-pass, deslop\.$/u],
+    [["review", "security-pass", "lint-pass"], [], /^After a plan takes the passes review, test-pass, security-pass, data-pass, quality-pass, speed-pass, ux-pass, identity-pass, ui-pass, deslop\.$/u],
     [["review", "security-pass"], ["review", "lint-pass"], /^After a plan takes the passes/u],
     ["review", [], /^After a plan takes the passes/u],
     [["review", "security-pass"], ["deslop"], "Tick After a plan for a pass before ticking Deeply."]
