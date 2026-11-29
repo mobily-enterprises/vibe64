@@ -521,8 +521,10 @@ test("a refresh checks its settings again once its release built, as mobilynet d
     const asked = await client.createServiceRelease(serviceId, upload({ ...SHOP, settings: { ...SHOP.settings, ...settings } }, label));
     settle(standIn);
     const refresh = standIn.services.refreshes(serviceId).find((one) => one.id === asked.refresh.id);
-    assert.equal((await client.readService(serviceId)).version, before, `${label}: the version before serves`);
-    assert.equal(standIn.services.instances(serviceId).some((one) => one.refreshId === refresh.id), false, `${label}: none of its instances started`);
+    if (refresh.state === "failed") {
+      assert.equal((await client.readService(serviceId)).version, before, `${label}: the version before serves`);
+      assert.equal(standIn.services.instances(serviceId).some((one) => one.refreshId === refresh.id), false, `${label}: none of its instances started`);
+    }
     return [refresh.state, refresh.steps.at(-1).step, refresh.error];
   };
   const refusedWith = (fieldErrors) => ["failed", "build_failed", { code: "validation_failed", message: `Check ${Object.keys(fieldErrors).join(", ")}.`, details: { fieldErrors } }];
@@ -540,6 +542,7 @@ test("a refresh checks its settings again once its release built, as mobilynet d
   standIn.faults.olderHost = false;
   const [state] = await endOf({ CODE: { type: "string", format: { minLength: 3 } } }, "fits");
   assert.equal(state, "succeeded", "values the release takes roll out");
+  assert.notEqual((await client.readService(serviceId)).version, before);
 });
 
 test("an instance's internal URL is the port of the release it runs at its internal name, as mobilynet derives it, so a first release's task instance has it too", async () => {
