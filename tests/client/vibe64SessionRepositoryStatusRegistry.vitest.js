@@ -165,13 +165,15 @@ describe("session repository status registry", () => {
     let active = 0;
     let maximumActive = 0;
     const calls = [];
+    const open = [];
     const queue = createVibe64SessionRepositoryStatusQueue({
       maxConcurrency: 2,
       async requestWork(sessionId) {
         calls.push(sessionId);
         active += 1;
         maximumActive = Math.max(maximumActive, active);
-        await new Promise((resolve) => setTimeout(resolve, 2));
+        // Each inspection stays open until the test ends it, so the queue keeps as many open at once as it ever will.
+        await new Promise((resolve) => open.push(resolve));
         active -= 1;
         return {
           changedPaths: [],
@@ -184,7 +186,12 @@ describe("session repository status registry", () => {
     const sessionIds = Array.from({ length: 10 }, (_, index) => `session-${index + 1}`);
     queue.enqueue(sessionIds);
     queue.enqueue(sessionIds);
-    await queue.waitForIdle();
+    const idle = queue.waitForIdle();
+    for (let ended = 0; ended < sessionIds.length; ended += 1) {
+      await vi.waitFor(() => expect(open.length).toBeGreaterThan(0));
+      open.shift()();
+    }
+    await idle;
 
     expect(maximumActive).toBe(2);
     expect(calls).toHaveLength(10);

@@ -766,8 +766,17 @@ const instanceId = "11111111-1111-4111-8111-111111111111";
 const interactionId = "22222222-2222-4222-8222-222222222222";
 const requestId = "33333333-3333-4333-8333-333333333333";
 const attemptId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+// Waits until every packet posted so far has reached the surface's port, then until Vue has applied what it changed.
+// When the loop wakes for posted port messages, Node delivers each port's waiting messages (and the microtasks each
+// handler queued) port by port, in the order the ports were made; a probe posted on a channel made after the surface's
+// therefore arrives only once the surface has handled every packet posted before it, including those it drops.
 async function portFlush() {
-  await new Promise(resolve => setTimeout(resolve, 10));
+  const probe = new MessageChannel();
+  await new Promise(resolve => {
+    probe.port1.onmessage = resolve;
+    probe.port2.postMessage("probe");
+  });
+  probe.port1.close();
   await nextTick();
 }
 // A stand-in for the Learning controller's exercise owner: eligible while its

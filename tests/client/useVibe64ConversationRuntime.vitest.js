@@ -747,15 +747,23 @@ describe("a Main chat message the server holds while its delivery waits", () => 
   }, 10_000);
 
   it("is accepted by its transcript receipt and then stops checking", async () => {
-    const f = fixture(); const runtime = f.runtime.value;
-    const checks = heldServer("held-3", [{ status: "pending", messageId: "held-3", waitingFor: "workspace-preparation" }]);
-    const sending = runtime.send({ message: "Rename the page" }, { messageId: "held-3" });
-    await vi.waitFor(() => expect(checks.length).toBeGreaterThan(0), { timeout: 5_000 });
-    f.receipt(runtime.identity, { user: { messageId: "held-3", text: "Rename the page" } });
-    expect(await sending).toEqual({ ok: true, status: "accepted", messageId: "held-3" });
-    const seen = checks.length;
-    await new Promise(resolve => setTimeout(resolve, 1_500));
-    expect(checks.length).toBeLessThanOrEqual(seen + 1);
+    // The page's own clock paces its delivery checks, so the test moves it: past the receipt to the check that ends the
+    // following, and then well past the three-second step a follower still running would check again at.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const f = fixture(); const runtime = f.runtime.value;
+      const checks = heldServer("held-3", [{ status: "pending", messageId: "held-3", waitingFor: "workspace-preparation" }]);
+      const sending = runtime.send({ message: "Rename the page" }, { messageId: "held-3" });
+      await vi.waitFor(() => expect(checks.length).toBeGreaterThan(0), { timeout: 5_000 });
+      f.receipt(runtime.identity, { user: { messageId: "held-3", text: "Rename the page" } });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(await sending).toEqual({ ok: true, status: "accepted", messageId: "held-3" });
+      const seen = checks.length;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(checks.length).toBeLessThanOrEqual(seen + 1);
+    } finally {
+      vi.useRealTimers();
+    }
   }, 10_000);
 
   it("says in plain words that delivery is unconfirmed when the editor no longer knows the held message", async () => {
