@@ -344,10 +344,13 @@ for (const failure of ["http-503", "connection-reset", "invalid-json"]) {
       }
       else {
         // Chromium may transparently retry a reused socket closed before any
-        // response. Reset mid-body so the failure reaches the application.
+        // response. Reset mid-body, once the browser has the response's headers,
+        // so the failure reaches the application.
+        const headersReceived = page.waitForResponse((answer) => answer.request().method() === "POST" &&
+          new URL(answer.url()).pathname.endsWith("/agent-session"));
         response.writeHead(200, { "content-type": "application/json" });
         response.write('{"ok":');
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await headersReceived;
         response.destroy();
       }
     });

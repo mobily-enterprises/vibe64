@@ -1906,6 +1906,7 @@ test("@erd-camera zoom saves after settling and closing the page cancels a pendi
     expect(server.saves).toHaveLength(before + 1);
     await page.close();
     // Deliberately outwait the camera debounce to catch writes from a closed view.
+    // jskit-test: fixed-wait - the window, past the camera's 600 ms save debounce, in which a closed view must send no save
     await new Promise(resolve => setTimeout(resolve, 850));
     expect(server.saves).toHaveLength(before + 1);
   } finally { await context.close(); await server.close(); }

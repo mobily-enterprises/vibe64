@@ -59,6 +59,8 @@ async function expandPanel(title: Locator) {
 async function closeMenu(page: Page, activator: Locator) {
   if (await activator.getAttribute("aria-expanded") === "true") await page.keyboard.press("Escape");
   await expect(activator).toHaveAttribute("aria-expanded", "false");
+  // The lock leaves nothing in the page to read, so the page's own timer queue orders the wait after it instead.
+  // jskit-test: fixed-wait - Vuetify's 50 ms reopen lock, unreadable from the page: a page timer as long, set after it, ends after it
   await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
 }
 
@@ -70,6 +72,7 @@ async function expectSteady<T>(read: () => T | Promise<T>, expected: T, duration
   const until = Date.now() + durationMs;
   do {
     expect(await read()).toEqual(expected);
+    // jskit-test: fixed-wait - the pause between reads of the quiet period in which read() must keep answering expected
     await new Promise((resolve) => setTimeout(resolve, 50));
   } while (Date.now() < until);
   expect(await read()).toEqual(expected);
