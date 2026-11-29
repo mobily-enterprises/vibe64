@@ -115,11 +115,27 @@ async function sessionSourceState(store, sessionId, descriptor) {
   return readSourceState({ ...descriptor, sessionId, metadata: { ...descriptor.metadata, connected_copies: copies } });
 }
 
+// What one commit's move to another touched never changes, so each repository asks Git once per pair of commits: the
+// plan view reads its count again on every plan change, and HEAD stays where the AI's last commit left it.
+const HEAD_CHANGES_KEPT = 256;
+const headChangesRead = new Map();
+
 /** The paths HEAD's move from one commit to another changed, or null when Git can't tell (a commit is gone). */
-async function headChanges(root, from, to) {
-  if (!from || !to || from === to) return [];
-  const result = await git(root, ["diff", "--name-only", "-z", "--no-renames", from, to, "--"]);
-  return result.ok ? result.stdout.split("\0").filter(Boolean) : null;
+function headChanges(root, from, to) {
+  if (!from || !to || from === to) return Promise.resolve([]);
+  const key = [root, from, to].join("\0");
+  const kept = headChangesRead.get(key);
+  if (kept) return kept;
+  const read = git(root, ["diff", "--name-only", "-z", "--no-renames", from, to, "--"])
+    .then((result) => result.ok ? result.stdout.split("\0").filter(Boolean) : null);
+  headChangesRead.set(key, read);
+  // Only an answer is kept: Git asked again may find a commit it could not read.
+  const forget = () => {
+    if (headChangesRead.get(key) === read) headChangesRead.delete(key);
+  };
+  read.then((paths) => paths === null && forget(), forget);
+  while (headChangesRead.size > HEAD_CHANGES_KEPT) headChangesRead.delete(headChangesRead.keys().next().value);
+  return read;
 }
 
 /**
@@ -136,8 +152,15 @@ async function sourceChangesSince(before, session) {
   const changed = new Set();
   let more = false;
   const roots = new Map(sourceRepositories(session).map((repository) => [repository.name, repository.root]));
-  for (const current of now.repositories) {
-    const earlier = before.repositories.find((repository) => repository.name === current.name);
+  const earlierOf = (current) => before.repositories.find((repository) => repository.name === current.name);
+  // Every repository's HEAD move is read at once.
+  const moves = await Promise.all(now.repositories.map((current) => {
+    const earlier = earlierOf(current);
+    return earlier && !current.unreadable && !earlier.unreadable
+      ? headChanges(roots.get(current.name), earlier.head, current.head) : [];
+  }));
+  for (const [index, current] of now.repositories.entries()) {
+    const earlier = earlierOf(current);
     const prefix = current.name ? `connected/${current.name}/` : "";
     if (current.unreadable || earlier?.unreadable) {
       more = true;
@@ -146,7 +169,7 @@ async function sourceChangesSince(before, session) {
     const add = (file) => changed.add(prefix + file);
     const previousFiles = earlier?.files || {};
     if (earlier) {
-      const moved = await headChanges(roots.get(current.name), earlier.head, current.head);
+      const moved = moves[index];
       if (moved === null) more = true;
       else moved.forEach(add);
     }

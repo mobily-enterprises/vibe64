@@ -2977,7 +2977,11 @@ copy) and the paths `git --no-optional-locks status --porcelain=v2` reports
 changed or untracked there, each with its modification time and size, at most
 1000 per repository (past that a count says "or more"). Files changed since a
 state are those HEAD's move touched, those changed now and not then or changed
-again, and those changed then and not now. The plan command's `new`, `write`,
+again, and those changed then and not now. What one commit's move to another
+touched never changes, so Git is asked for it once per repository and pair of
+commits (`headChanges` keeps the last 256 answers, never a failure), and every
+repository's move is read at once: a read after the first asks Git only for
+each repository's status. The plan command's `new`, `write`,
 `progress-write`, `reopen` and `checked` (`MARKING_OPERATIONS`), run by the AI,
 write `plans/updated.json` beside `current.json`: when (the source state's
 time, read before Git), how (`updated` or `checked`) and that source state.
