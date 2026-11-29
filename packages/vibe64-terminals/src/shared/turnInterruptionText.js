@@ -131,7 +131,6 @@ function turnInterruptionHeadline(entry, clock) {
  * @param {(at: string) => string} clock
  */
 function turnInterruptionOutcomeLine(entry, clock) {
-  const control = entry.goal ? "Resume goal" : "Continue";
   const at = entry.at ? clock(entry.at) : "";
   switch (entry.outcome) {
     case "resumed": return `Resumed after ${causePhrase(entry.cause)}${at && entry.cause !== "failed" ? ` at ${at}` : ""}` +
@@ -140,14 +139,14 @@ function turnInterruptionOutcomeLine(entry, clock) {
       const later = entry.resumeAt ? clock(entry.resumeAt) : "";
       return `Vibe64 resumes it${later ? ` at ${later}` : " shortly"}.`;
     }
-    case "loop": return `Not resumed: stopped: ${causeRepeatedPhrase(entry.cause)}. Choose ${control} to try again.`;
+    case "loop": return `Not resumed: stopped: ${causeRepeatedPhrase(entry.cause)}. Choose Continue to try again.`;
     case "stopped": return "Not resumed: you stopped this turn.";
     // An entry written before Vibe64 continued such a turn by itself once an account is set ("account").
-    case "sign-in": return `Not resumed: sign in to the AI account again in AI Accounts, then choose ${control}.`;
+    case "sign-in": return "Not resumed: sign in to the AI account again in AI Accounts, then choose Continue.";
     // Signed out, or refused by its AI account (error): Vibe64 continues it once an account its person can use is set.
     // Refused the sign-in again right after Vibe64 continued it, while AI Accounts shows the account connected: the same.
     case "account":
-      if (entry.connected) return `Not resumed yet: ${refusedWhileConnected("it", control)}`;
+      if (entry.connected) return `Not resumed yet: ${refusedWhileConnected("it")}`;
       return entry.error
         ? `Not resumed yet: ${trimEnd(entry.error)}. Vibe64 continues it once an AI account you can use is set in AI Accounts.`
         : "Not resumed yet: sign in to the AI account again in AI Accounts, and Vibe64 continues it.";
@@ -155,11 +154,11 @@ function turnInterruptionOutcomeLine(entry, clock) {
       ? "Not resumed now: Vibe64 continues the goal when the limit resets."
       : "Not resumed: choose Continue, or send a message, once the limit resets.";
     // With an error: why, such as a goal no attempt after a restart could continue.
-    case "not-resumed": return entry.error ? `Not resumed: ${trimEnd(entry.error)}. Choose ${control} to try again.`
-      : `Not resumed: choose ${control} to try again.`;
+    case "not-resumed": return entry.error ? `Not resumed: ${trimEnd(entry.error)}. Choose Continue to try again.`
+      : "Not resumed: choose Continue to try again.";
     case "uncertain": return "Not resumed: Vibe64 could not confirm whether the AI received the message. Choose Retry to check; it never sends a duplicate.";
     // After "Resumed after …": the resume itself could not be sent.
-    default: return `The resume could not be sent${entry.error ? `: ${trimEnd(entry.error)}` : ""}. Choose ${control} to try again.`;
+    default: return `The resume could not be sent${entry.error ? `: ${trimEnd(entry.error)}` : ""}. Choose Continue to try again.`;
   }
 }
 
@@ -182,19 +181,18 @@ function utcClock(at) {
 
 /**
  * What a turn or goal the AI refused the sign-in again waits for, while AI Accounts shows the account connected: the
- * AI's own sign-in may be stale, so signing in again there continues it, and Continue (Resume goal) tries now.
+ * AI's own sign-in may be stale, so signing in again there continues it, and the next step's Continue tries now.
  * @param {string} work what continues: "it", "this turn" or "the goal"
- * @param {string} control Continue or Resume goal
  */
-function refusedWhileConnected(work, control) {
+function refusedWhileConnected(work) {
   return "the AI still says it isn't signed in, although AI Accounts shows the account connected. Sign in to it again " +
-    `in AI Accounts, and Vibe64 continues ${work}, or choose ${control} to try again now.`;
+    `in AI Accounts, and Vibe64 continues ${work}, or choose Continue to try again now.`;
 }
 
 /**
- * The error of a request whose turn its AI account stopped, which its Continue control shows while it waits for an
- * account, or of such a goal, which its Resume goal control shows: signed out, refused with `error`, or refused the
- * sign-in again while AI Accounts shows the account connected (`connected`).
+ * The error of a request or goal whose turn its AI account stopped, which the next step shows beside its Continue
+ * while it waits for an account: signed out, refused with `error`, or refused the sign-in again while AI Accounts shows
+ * the account connected (`connected`).
  * @param {string} cause
  * @param {string} [error]
  * @param {{ goal?: boolean, connected?: boolean }} [options]
@@ -202,7 +200,7 @@ function refusedWhileConnected(work, control) {
 function turnInterruptionAccountWait(cause, error = "", { goal = false, connected = false } = {}) {
   const work = goal ? "the goal" : "this turn";
   if (connected) {
-    const text = refusedWhileConnected(work, goal ? "Resume goal" : "Continue");
+    const text = refusedWhileConnected(work);
     return text[0].toUpperCase() + text.slice(1);
   }
   return cause === TURN_INTERRUPTION_CAUSES.SIGN_IN && !error

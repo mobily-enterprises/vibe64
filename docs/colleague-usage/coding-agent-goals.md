@@ -75,7 +75,7 @@ account you can use is already set as its turn ends (you set it again while the
 goal was working), the goal continues at once, by itself. If the AI says it
 isn't signed in again straight after, although **AI Accounts** shows the account
 connected, the goal waits: sign in to that account again in **AI Accounts**, or
-choose **Goal** → **Resume goal** to try now. A failed message that was never delivered can use **Retry**. You do not need to
+choose **Continue** above the message box to try now. A failed message that was never delivered can use **Retry**. You do not need to
 cancel the goal. Access to its selected model is still required; an account change
 during a pending delivery may require cancelling that request and sending it again.
 These steps apply on desktop and mobile. Account sign-in and credential entry

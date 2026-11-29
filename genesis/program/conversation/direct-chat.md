@@ -5941,7 +5941,7 @@ and Vibe64 continues the goal.", "<refusal>. Vibe64 continues the goal once an
 AI account you can use is set in AI Accounts." or, refused again while AI
 Accounts shows the account connected, "The AI still says it isn't signed in,
 although AI Accounts shows the account connected. Sign in to it again in AI
-Accounts, and Vibe64 continues the goal, or choose Resume goal to try again
+Accounts, and Vibe64 continues the goal, or choose Continue to try again
 now.") and its red `account` entry written once. `continueTurnsAfterAccountSet` visits a waiting goal after the
 session's chats and calls `continueGoalAfterAccountSet`: under the goal settings
 lock the mark is cleared and `resumedAt` set, so a second event, pass or server

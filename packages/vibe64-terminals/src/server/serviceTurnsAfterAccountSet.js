@@ -98,7 +98,7 @@ function createServiceTurnsAfterAccountSet({
     try {
       logContinued(fields, await goals.continueGoalAfterAccountSet(sessionId));
     } catch (error) {
-      warn(error, fields, "A goal its AI account stopped could not be continued; Resume goal continues it.");
+      warn(error, fields, "A goal its AI account stopped could not be continued; the person's Continue carries it on.");
     }
   }
 

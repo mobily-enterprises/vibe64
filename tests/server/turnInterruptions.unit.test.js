@@ -111,7 +111,7 @@ test("the loop rule resumes an unplanned end twice in a row and stops the third,
   // The second unplanned end in a row is resumed too.
   const second = nextTurnInterruptions(first.history, { key: "b", at: "x", cause: "engine" }, now + 60_000);
   assert.deepEqual([second.resume, second.loop], [true, false]);
-  // The third, within the window of the second's resume, stops: Continue or Resume goal is the person's.
+  // The third, within the window of the second's resume, stops: the person's Continue carries it on.
   const loop = nextTurnInterruptions(second.history, { key: "c", at: "x", cause: "crash" }, now + 60_000 + TURN_RESUME_LOOP_WINDOW_MS - 1);
   assert.deepEqual([loop.resume, loop.loop, loop.entry.resumedAt], [false, true, null]);
   const later = nextTurnInterruptions(second.history, { key: "c", at: "x", cause: "crash" }, now + 60_000 + TURN_RESUME_LOOP_WINDOW_MS);
@@ -181,7 +181,7 @@ test("a sign-in refusal right after Vibe64 continued from one is refused again; 
     "Not resumed yet: the AI still says it isn't signed in, although AI Accounts shows the account connected. Sign in to it " +
     "again in AI Accounts, and Vibe64 continues it, or choose Continue to try again now.");
   assert.equal(waiting.data.vibe64TurnInterruption.connected, true);
-  assert.match(interruptionNotice(signIn, "account", { connected: true, goal: true }).text, /, or choose Resume goal to try again now\.$/u);
+  assert.match(interruptionNotice(signIn, "account", { connected: true, goal: true }).text, /, or choose Continue to try again now\.$/u);
   assert.equal(turnInterruptionAccountWait("sign-in", "", { connected: true }), "The AI still says it isn't signed in, although AI " +
     "Accounts shows the account connected. Sign in to it again in AI Accounts, and Vibe64 continues this turn, or choose Continue to try again now.");
   assert.equal(turnInterruptionAccountWait("sign-in"), "Sign in to the AI account again in AI Accounts, and Vibe64 continues this turn.");
@@ -223,7 +223,7 @@ test("the red entry and the AI's note say what happened, with the time in UTC on
   assert.equal(interruptionNotice({ ...interruption, crashMessage: "" }, "loop").text,
     "Vibe64 restarted at 04:18 UTC (the server stopped unexpectedly).\nNot resumed: stopped: Vibe64 stopped unexpectedly three times in a row while it ran. Choose Continue to try again.");
   assert.equal(interruptionNotice({ key: "g", cause: "update", at: interruption.at }, "loop", { goal: true }).text,
-    "Vibe64 was updated at 04:18 UTC, which stopped this turn.\nNot resumed: stopped: Vibe64 was stopped and started again 10 times in a row while it ran. Choose Resume goal to try again.");
+    "Vibe64 was updated at 04:18 UTC, which stopped this turn.\nNot resumed: stopped: Vibe64 was stopped and started again 10 times in a row while it ran. Choose Continue to try again.");
   assert.equal(interruptionNotice({ key: "o", cause: "overloaded", at: interruption.at }, "loop").text,
     "The AI service was overloaded at 04:18 UTC.\nNot resumed: stopped: the AI service was overloaded three times in a row while it ran. Choose Continue to try again.");
   // A planned stop that what ran carried on through is one informational line, not a red entry.
@@ -243,7 +243,7 @@ test("the red entry and the AI's note say what happened, with the time in UTC on
   // A goal its restart could not continue says why, and what to do.
   assert.equal(interruptionNotice({ key: "n", cause: "restart", at: interruption.at }, "not-resumed",
     { goal: true, error: "Sign in to Claude Code with your Claude account before continuing." }).text,
-  "Vibe64 restarted at 04:18 UTC (it was stopped and started again).\nNot resumed: Sign in to Claude Code with your Claude account before continuing. Choose Resume goal to try again.");
+  "Vibe64 restarted at 04:18 UTC (it was stopped and started again).\nNot resumed: Sign in to Claude Code with your Claude account before continuing. Choose Continue to try again.");
   assert.equal(interruptionNotice({ key: "n", cause: "restart", at: interruption.at }, "not-resumed").text,
     "Vibe64 restarted at 04:18 UTC (it was stopped and started again).\nNot resumed: choose Continue to try again.");
   assert.equal(interruptionNotice({ key: "e", cause: "engine", at: interruption.at, detail: "Claude stopped unexpectedly (exit 137)." }, "failed",
