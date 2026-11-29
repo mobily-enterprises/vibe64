@@ -2658,7 +2658,9 @@ Each workflow request records, at admission, the plan current then
 (generated purposes, temporary chats, lessons, Fix it, an unfinished goal)
 records none. A handoff after implementation ends the work, unless Auto's Junior
 implemented an involved plan that is still active
-(`assistantPlanCompletionFollows`): then Senior reviews the plan in its own turn,
+(`assistantPlanCompletionFollows`), or Vibe64 handed a built plan on itself
+(`reviewBuiltPlan`, below: a Senior chat's own handoff of its built plan among
+them): then Senior reviews the plan in its own turn,
 which reads the plan's changes against Plan and Progress, verifies every item
 outside Passes, runs the focused tests for what changed and no whole-project
 checks, and ends Done (every such item `- [x]`; it completes a plan without Passes items) or
@@ -2850,7 +2852,9 @@ step the message runs its next pass; before Senior's review, Continue, Run again
 (`vibe64_assistant_routing_plan_passes_not_yet`) and an added pass gets a Senior
 turn that says so and runs nothing (`planPassNote`). `planPassesView` gives the
 Passes list the open plan's passes and the state of each. Work without a plan, or
-whose plan stays active, completes after its handoff and is saved the same way.
+whose plan stays active without Senior's review (a Junior or Custom chat's, or a
+Senior chat's plan not yet built), completes after its handoff and is saved the
+same way.
 A direct implementation turn that reports complete changed only a plan, unless
 Senior completed it; one that ends without reporting is an ordinary reply. A
 direct request's first turn (`directWorkflowInstructions`, implementation
@@ -2865,8 +2869,9 @@ Work without a plan is not reviewed, deslopped or UI-passed automatically: the
 person asks for those checks from Passes or by typing the request, and they run
 in a small plan of their own. The one automatic turn after implementation is
 Senior's review of the plan, and only when an involved plan is still active
-after Auto's Junior implemented it; it runs the plan's Review pass in the same
-turn while Review is the plan's next pass, and no other pass.
+after Auto's Junior implemented it, or a Senior chat's own plan is built
+(`reviewBuiltPlan`); it runs the plan's Review pass in the same turn while
+Review is the plan's next pass, and no other pass.
 
 The next step above the composer (`assistantNextStep`) is the one place that
 decides whether something waits and what continues it, so the chat shows one
@@ -3021,13 +3026,18 @@ A turn that gets no check (the check's own included) may then move the plan on
 plan (the request implements it, or the turn changed the plan's revision), Auto
 Junior's (`assistantPlanCompletionFollows`) or a Senior chat's own, that would
 stop the plan, because it reported wait, reported nothing, asked the person or,
-in a Senior chat, reported Done short of the plan's passes, goes on with
+in a Senior chat, reported its work finished (handoff, which would end the
+work there) or Done short of the plan's passes, goes on with
 Vibe64's own `handoff` outcome (`vibe64: true`) when every item outside Passes
 is built or the check's turn left the plan, Progress and record exactly as the
-check found them (`state.planCheck` keeps them). A reported continue or handoff
-stands, as does a Done that reached the passes or completed the plan; an active
-goal keeps its own flow, and an item still open with a question waits for the
-person as before. Routing skips the wait for the person's answer for Vibe64's
+check found them (`state.planCheck` keeps them). A reported continue stands, as
+do Auto Junior's handoff, which Senior's review follows by itself, a Senior
+chat's handoff or Done that reached the passes, and a Done that completed the
+plan; an active goal keeps its own flow, a stopped turn runs nothing after it,
+and an item still open with a question waits for the person as before. So a
+Senior chat's built plan starts Senior's review by itself whatever its
+implementation turn reported, short of continue, and on every AI engine alike:
+the rule reads the request, its reported outcome and the plan, never the engine. Routing skips the wait for the person's answer for Vibe64's
 own handoff, which then runs as Junior's would: a Senior chat's plan already at
 its passes goes on to them (`planFinishedDuringRequest`); otherwise the review
 stage is Senior's review of the plan (on Senior in a Senior chat too, which

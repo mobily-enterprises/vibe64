@@ -81,7 +81,9 @@ desktop and mobile.
   plan's next pass, the same turn runs it and ticks its item too, so the plan's
   changes are reviewed once. No step of a plan runs the
   full test suite. A **Senior**
-  chat reviews its own plan. A **Junior** or **Custom** chat never completes a
+  chat reviews its own plan: once every item is built, Senior's review of it
+  starts by itself, also when Senior's turn reported the work finished. A
+  **Junior** or **Custom** chat never completes a
   plan: its work ends after its own turn, saved as usual, with the plan left
   active for Senior.
 - **Once Senior has reviewed the plan**: each other item in its **Passes**

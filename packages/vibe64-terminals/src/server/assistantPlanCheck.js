@@ -226,11 +226,12 @@ function createAssistantPlanCheck({ routingState, records, delivery }) {
 
   /**
    * A turn implementing the active plan that would stop the plan (it reported wait, reported nothing, asked the
-   * person, or, in a Senior chat, reported Done short of the plan's passes) moves the plan on instead, as Auto's
-   * Junior's handoff would, when every item outside Passes is built, or when the AI left the plan exactly as Vibe64's
-   * plan check found it: Senior's review of the plan follows, which verifies every item, ticks it, and asks the person
-   * what is left as numbered Needs you questions; a Senior chat whose plan reached its passes goes on to them. In
-   * Auto that is Junior's turn; in a Senior chat Senior's own (`planReview`). A Junior chat has no Senior turns. A
+   * person, or, in a Senior chat, reported its work finished (handoff) or Done short of the plan's passes) moves the
+   * plan on instead, as Auto's Junior's handoff would, when every item outside Passes is built, or when the AI left the
+   * plan exactly as Vibe64's plan check found it: Senior's review of the plan follows, which verifies every item, ticks
+   * it, and asks the person what is left as numbered Needs you questions; a Senior chat whose plan reached its passes
+   * goes on to them. In Auto that is Junior's turn, whose handoff moves the plan on by itself; in a Senior chat Senior's
+   * own (`planReview`), whose handoff would end the work. A Junior chat has no Senior turns. A
    * plan never waits at its last item, nor on a question about the steps Vibe64 runs. Vibe64 judges no item: the
    * marks are the AI's. The turn implements the plan when its request does (Implement plan, or an outcome naming
    * the plan) or it changed the plan.
@@ -243,8 +244,8 @@ function createAssistantPlanCheck({ routingState, records, delivery }) {
     const reported = state.outcome?.turnId === state.turnId ? state.outcome.decision : "";
     const senior = state.mode === "senior" && state.resolvedMode === "senior" && state.workflow === true && state.stage === "implementation";
     if (!involved || !senior && !assistantPlanCompletionFollows({ ...state, planInvolved: true })) return;
-    // A Done that reached the plan's passes, or completed it, moves it on as it is.
-    if (["continue", "handoff"].includes(reported) || reported === "complete" && (workPlanAtPasses(plan) || !senior)) return;
+    // A continue goes on as it is; a handoff or Done that reached the plan's passes, or Auto Junior's, moves it on by itself.
+    if (reported === "continue" || ["complete", "handoff"].includes(reported) && (workPlanAtPasses(plan) || !senior)) return;
     // Built: no item outside Passes is still - [ ] (a plan without a checklist never is).
     const built = ["review", "pass"].includes(workPlanStep(plan)?.step);
     if (!built && !ignored) return;

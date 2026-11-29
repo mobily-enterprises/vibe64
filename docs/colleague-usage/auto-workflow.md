@@ -81,8 +81,11 @@ outcomes:
   Senior discovers substantial necessary rework, Senior updates the technical
   plan and Progress within the agreed outcome and hands that work back to Junior.
   Junior finishes it, then Senior reviews the plan again. Without a plan, or when
-  Senior implemented it, the work ends with that turn: no review, Deslop or UI
-  pass runs, and [Automatically save changes](chat-settings.md) saves it.
+  Senior implemented it in Auto, the work ends with that turn: no review, Deslop
+  or UI pass runs, and [Automatically save changes](chat-settings.md) saves it.
+  In a **Senior** chat, Senior's handoff of its own built plan goes on to
+  Senior's review of it by itself instead (see [Follow a plan's
+  steps](plan-steps.md#a-plans-steps)).
 - **Wait** retains the stage for a real blocker, your required decision or an
   explicit pause. A status question or clarification is incorporated into the
   ongoing work; it does not abandon review.

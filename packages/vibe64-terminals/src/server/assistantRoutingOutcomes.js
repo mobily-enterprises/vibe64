@@ -553,8 +553,9 @@ function createAssistantRoutingOutcomes({
         nextStage = returning ? "implementation" : "review";
         if (returning && auto) state.resolvedMode = "junior";
         // Finished implementation ends the work, saved when Automatically save
-        // changes is on; only an involved plan Auto's Junior cannot complete gets
-        // Senior's turn to check and complete it.
+        // changes is on; only an involved plan Auto's Junior cannot complete, or a
+        // built one Vibe64 hands on itself (reviewBuiltPlan), gets Senior's turn to
+        // check and complete it.
         if (state.stage === "implementation" && !((assistantPlanCompletionFollows(state) || outcome.vibe64) && plan?.status === "active")) {
           state.status = "complete";
           await records.save(context, state);

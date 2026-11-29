@@ -25,7 +25,11 @@ asking in chat), it runs to the end on its own; only a question for you or
   the plan.**, and once Senior has saved the change Vibe64 continues the
   implementation in a new turn without you asking. After **Stop**, a change you
   ask for waits for **Continue** like any other paused work.
-- **Senior review**: one review of the plan's changes. Senior reads them
+- **Senior review**: one review of the plan's changes. After Junior's
+  implementation in **Auto**, and in a **Senior** chat, it starts by itself once
+  every item outside Passes is built, whatever the turn that built the last one
+  reported: finished, waiting, a question for you about the passes or Save, or
+  nothing. Senior reads them
   against Plan and Progress, checks that they make sense and do what each item
   says, verifies every item outside Passes against the code as it is now, runs
   the focused tests for what changed, fixes what it finds within the plan, each
