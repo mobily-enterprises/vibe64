@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { AT, DAY, HOST, SHOP, refusal, refused, runningShop, settle, upload, webSpec, world } from "./vibe64DeployStandInHelpers.js";
+import { AT, DAY, HOST, SHOP, needOf, refusal, refused, runningShop, settle, upload, webSpec, world } from "./vibe64DeployStandInHelpers.js";
 import { createMobilynetClient } from "../../packages/vibe64-deploy/src/adapters/mobilynet/client.js";
 import { createMobilynetAdapter } from "../../packages/vibe64-deploy/src/adapters/mobilynet/index.js";
 
@@ -31,13 +31,80 @@ test("a project's release is uploaded and checked as mobilynet checks it, and bu
   const unknownInterface = await refused(production.createRelease("shop", upload({ ...SHOP, needs: [{ interface: "mongodb", as: "DB" }] }, "3")));
   assert.deepEqual(refusal(unknownInterface), { status: 422, code: "validation_failed", fields: ["declaration.needs.0"] });
   const clash = await refused(production.createRelease("shop", upload({ ...SHOP, settings: { ...SHOP.settings, DB_HOST: { type: "string" } } }, "4")));
-  assert.deepEqual(refusal(clash), { status: 422, code: "validation_failed", fields: ["declaration.needs.0.as"] });
-  assert.match(clash.details.fieldErrors["declaration.needs.0.as"], /DB_HOST, which the app declares itself/u);
+  assert.deepEqual(clash.details.fieldErrors, { "declaration.needs.0.settings.host": "The app declares DB_HOST itself, so no link can give it: name the field otherwise." });
   const gone = await refused(production.createRelease("shop", upload({ ...SHOP, testApps: [] }, "5")));
   assert.deepEqual(refusal(gone), { status: 422, code: "validation_failed", fields: ["declaration.testApps"] });
   const mismatch = await refused(production.createRelease("shop", { archive: first.archive, sha256: "0".repeat(64) }));
   assert.deepEqual(refusal(mismatch), { status: 422, code: "validation_failed", fields: ["archive"] });
   assert.equal(standIn.releases(projectId, "shop").length, 1, "nothing refused is kept");
+});
+
+test("a release's needs, settings and profile are taken as mobilynet takes them: each need names the settings its link fills, each a field of its interface by a setting's name the app doesn't declare and no other field gives; a default or value as mobilynet allows; the profile a file of the app's folder", async () => {
+  const { production } = world();
+  let made = 10;
+  /** What mobilynet refuses of a declaration, under each field; {} once it takes it. */
+  const fieldsOf = async (declaration) => {
+    made += 1;
+    const answer = await production.createRelease("shop", upload(declaration, String(made))).then(() => null, (error) => error);
+    return answer ? answer.details.fieldErrors : {};
+  };
+  const need = (settings) => ({ ...SHOP, needs: [{ interface: "postgresql", as: "DB", ...(settings === undefined ? {} : { settings }) }] });
+  const NAME_THE_SETTINGS = "Name the settings this link fills, such as { \"url\": \"DATABASE_URL\" }.";
+  assert.deepEqual(await fieldsOf(need(undefined)), { "declaration.needs.0.settings": NAME_THE_SETTINGS }, "a need without settings");
+  assert.deepEqual(await fieldsOf(need({})), { "declaration.needs.0.settings": NAME_THE_SETTINGS });
+  assert.deepEqual(await fieldsOf(need({ uri: "DATABASE_URL" })),
+    { "declaration.needs.0.settings.uri": "One of PostgreSQL's fields: host, port, database, user, password, sslmode, url." });
+  const misnamed = {
+    _URL: "A setting's name: a letter, then up to 63 letters, digits and underscores.",
+    PATH: "MobilyNet sets PATH itself in every app's environment: name the setting otherwise.",
+    GIT_CONFIG_KEY_0: "MobilyNet sets GIT_CONFIG_KEY_0 itself in every app's environment: name the setting otherwise.",
+    UID: "bash holds UID read-only in every app's environment: name the setting otherwise.",
+    mode: "The app declares mode itself, so no link can give it: name the field otherwise."
+  };
+  for (const [name, why] of Object.entries(misnamed)) assert.deepEqual(await fieldsOf(need({ url: name })), { "declaration.needs.0.settings.url": why }, name);
+  assert.deepEqual(await fieldsOf(need({ host: "DB_HOST", port: "DB_HOST" })), { "declaration.needs.0.settings.port": "DB_HOST is given twice: each name is one link's field." });
+  assert.deepEqual(await fieldsOf({ ...SHOP, needs: [needOf("postgresql", "DB"), { interface: "redis", as: "CACHE", settings: { host: "DB_HOST" } }] }),
+    { "declaration.needs.1.settings.host": "DB_HOST is given twice: each name is one link's field." });
+  assert.deepEqual(await fieldsOf(need({ url: "DATABASE_URL" })), {}, "a need may name its derived url alone");
+  // A release holds at most 100 settings with the names its links give.
+  const many = (count) => Object.fromEntries(Array.from({ length: count }, (_, at) => [`S${at}`, { type: "string" }]));
+  assert.deepEqual(await fieldsOf({ ...SHOP, settings: many(98), needs: [{ interface: "postgresql", as: "DB", settings: { host: "DB_HOST", url: "DATABASE_URL" } }] }), {});
+  assert.deepEqual(await fieldsOf({ ...SHOP, settings: many(99), needs: [{ interface: "postgresql", as: "DB", settings: { host: "DB_HOST", url: "DATABASE_URL" } }] }),
+    { "declaration.needs.0.settings": "With the names its links give, the app would have more than 100 settings." });
+  assert.deepEqual(await fieldsOf({ ...SHOP, settings: many(101), needs: [] }),
+    { "declaration.settings": "An object of at most 100 setting names to { type, secret, required, description }." });
+
+  // A setting's name, default and value.
+  const setting = (one) => ({ ...SHOP, settings: { ...SHOP.settings, key: one } });
+  const FACTS = "region, projectId, machineId, hostname, privateAddress, internalName, internalUrl, instanceId, service";
+  const givenWrong = [
+    [{ type: "string", secret: true, default: "x" }, "default", "A secret is never in a release: its value is given by a settings call, sealed."],
+    [{ type: "string", required: true, value: "x" }, "value", "A required setting takes neither a default nor a value: the customer gives it."],
+    [{ type: "string", default: "a", value: "b" }, "value", "A default or a value, not both: a value fixes the setting, a default gives it while the customer gives none."],
+    [{ type: "string", value: { mobilynet: "nowhere" } }, "value", `{ "mobilynet": <fact> }: one of ${FACTS}.`],
+    [{ type: "integer", value: { mobilynet: "hostname" } }, "value", "One of MobilyNet's facts goes only in a string setting."],
+    [{ type: "integer", default: "3" }, "default", "An integer, or { \"mobilynet\": <fact> } on a string setting."],
+    [{ type: "string", default: "x".repeat(4097) }, "default", "A string of up to 4096 characters, or { \"mobilynet\": <fact> } on a string setting."],
+    [{ type: "string", default: "a\u0000b" }, "default", "An environment variable can't hold a NUL character: give it without one."],
+    [{ type: "text" }, "type", "Required: string, integer or boolean."],
+    [{ type: "string", wanted: true }, "wanted", "Unknown field."]
+  ];
+  for (const [one, field, why] of givenWrong) assert.deepEqual(await fieldsOf(setting(one)), { [`declaration.settings.key.${field}`]: why }, JSON.stringify(one));
+  assert.deepEqual(await fieldsOf({ ...SHOP, settings: { ...SHOP.settings, _KEY: { type: "string" } } }),
+    { "declaration.settings._KEY": "A setting's name: a letter, then up to 63 letters, digits and underscores." });
+  assert.deepEqual(await fieldsOf({ ...SHOP, settings: { ...SHOP.settings, UID: { type: "string" } } }),
+    { "declaration.settings.UID": "bash holds UID read-only in every app's environment: name the setting otherwise." });
+  assert.deepEqual(await fieldsOf({
+    ...SHOP,
+    settings: { ...SHOP.settings, V64_INSTANCE_ID: { type: "string", value: { mobilynet: "hostname" } }, V64_WORK_DIR: { type: "string", value: "/srv/shop" }, NODE_ENV: { type: "string", default: "production" } }
+  }), {}, "a fact, a fixed text and a default are taken");
+
+  // The profile: a file of the app's folder, relative to it.
+  const PROFILE = "A file in the app's folder, relative to it, such as bin/profile: plain segments, never . or .., and no arguments.";
+  for (const profile of ["../profile", "vibe64-app/./profile", "/etc/profile", "bin/profile x", 3]) {
+    assert.deepEqual(await fieldsOf({ ...SHOP, profile }), { "declaration.profile": PROFILE }, String(profile));
+  }
+  assert.deepEqual(await fieldsOf({ ...SHOP, profile: "vibe64-app/profile" }), {});
 });
 
 test("an App Service made from a release runs once its instances are healthy, each with its own _mobilynet, and its route serves once its domain is verified", async () => {
@@ -300,7 +367,7 @@ test("a link is refused as mobilynet refuses it: an app unknown, a size unknown,
   const twice = await refused(client.linkHostedService(db.id, { consumer: { service: serviceId }, need: "DB" }));
   assert.deepEqual([twice.status, twice.code, twice.details], [409, "need_linked", { need: "DB", linkId: linked.link.id }]);
 
-  const two = await runningShop(world(), { ...SHOP, needs: [{ interface: "postgresql", as: "DB" }, { interface: "postgresql", as: "AUDIT" }] });
+  const two = await runningShop(world(), { ...SHOP, needs: [needOf("postgresql", "DB"), needOf("postgresql", "AUDIT")] });
   const { hostedService: other } = await two.production.createHostedService({ app: "postgresql-18" }, { idempotencyKey: "hosted-5" });
   const several = await refused(two.client.linkHostedService(other.id, { consumer: { service: two.serviceId } }));
   assert.equal(several.details.fieldErrors.need, "Its app declares several needs of postgresql: name one of DB, AUDIT.");
@@ -336,7 +403,7 @@ test("a link is made ahead of the release the refresh in progress moves to: trie
 
   // A new release naming a new need: refused for the moment while queued; linked once it rolls, the instances it
   // started already are drained and started again, and every instance it leaves serving has the cache's settings.
-  const withCache = { ...SHOP, needs: [...SHOP.needs, { interface: "redis", as: "CACHE" }] };
+  const withCache = { ...SHOP, needs: [...SHOP.needs, needOf("redis", "CACHE")] };
   const next = await client.createServiceRelease(serviceId, upload(withCache, "2"));
   assert.equal((await refused(client.linkHostedService(cache.id, { consumer: { service: serviceId } }))).retryable, true);
   for (let step = 0; step < 20 && live(serviceId).every((one) => one.refreshId !== next.refresh.id); step += 1) standIn.advance();
@@ -355,7 +422,7 @@ test("a link made ahead joins the changes of settings queued behind its refresh,
   const { hostedService: db } = await production.createHostedService({ app: "postgresql-18" }, { idempotencyKey: "hosted-db" });
   const { hostedService: cache } = await production.createHostedService({ app: "valkey-9" }, { idempotencyKey: "hosted-cache" });
   settle(standIn);
-  const withCache = { ...SHOP, needs: [...SHOP.needs, { interface: "redis", as: "CACHE" }] };
+  const withCache = { ...SHOP, needs: [...SHOP.needs, needOf("redis", "CACHE")] };
   const next = await client.createServiceRelease(serviceId, upload(withCache, "2"));
   // A replace made before linking is taken, queued behind the release.
   await client.putServiceSettings(serviceId, { settings: { mode: "web-2" }, secrets: { sessionKey: "session-1" } }, { idempotencyKey: "settings-1" });

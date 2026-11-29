@@ -12,6 +12,23 @@ const AT = new Date("2026-11-20T09:00:00.000Z");
 const DAY = "20261120";
 const HOST = "shop.example.com";
 
+// The fields of each interface a link holds, in its order (the stand-in's catalogue.js INTERFACES, its derived url aside).
+const LINK_FIELDS = Object.freeze({
+  postgresql: ["host", "port", "database", "user", "password", "sslmode"],
+  mysql: ["host", "port", "database", "user", "password", "sslmode"],
+  redis: ["host", "port", "username", "password", "db"],
+  s3: ["endpoint", "region", "bucket", "accessKeyId", "secretAccessKey"]
+});
+
+/**
+ * A need naming the settings its link fills: each field of its interface as `<AS>_<FIELD>`, with `more` beside them
+ * (such as `{ url: "DATABASE_URL" }`). @param {string} interfaceId @param {string} as @param {Record<string, string>} [more]
+ */
+function needOf(interfaceId, as, more = {}) {
+  const named = LINK_FIELDS[interfaceId].map((field) => [field, `${as}_${field.replace(/([a-z0-9])([A-Z])/gu, "$1_$2").toUpperCase()}`]);
+  return { interface: interfaceId, as, settings: { ...Object.fromEntries(named), ...more } };
+}
+
 /** The shop's declaration: one web service on a port, its own settings, and one need of PostgreSQL. */
 const SHOP = Object.freeze({
   name: "shop",
@@ -20,7 +37,7 @@ const SHOP = Object.freeze({
     mode: { type: "string", required: true },
     sessionKey: { type: "string", secret: true }
   },
-  needs: [{ interface: "postgresql", as: "DB" }],
+  needs: [needOf("postgresql", "DB")],
   build: { command: "npm ci && npm run build", output: ["dist", "node_modules", "package.json"] }
 });
 
@@ -119,4 +136,4 @@ async function runningShop(parts = world(), declaration = SHOP) {
   return { ...parts, release, serviceId: created.service.id, created };
 }
 
-export { AT, DAY, HOST, SHOP, plainTarOf, refusal, refused, runningShop, settle, upload, webSpec, world };
+export { AT, DAY, HOST, SHOP, needOf, plainTarOf, refusal, refused, runningShop, settle, upload, webSpec, world };
