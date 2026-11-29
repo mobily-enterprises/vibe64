@@ -39,10 +39,10 @@
 // release (its docs/colleague-usage/setup-scripts.md and app-builds.md). A layer is the project's, base's, packages'
 // and script's, so a service is built on its own layer once and reuses it until one of them changes.
 
-import { SERVICE_SETTING, buildLeadsOf, serviceAppName } from "../../builds.js";
+import { SERVICE_SETTING, serviceAppName } from "../../builds.js";
 import { MACHINE_SETUP_FILE, stackSettingsPerService, withRootFile } from "../../package.js";
 import {
-  LINK_FIELDS, MOBILYNET_INTERFACES, declarationNeeds, needAs, needFieldOf, resourceValues, unnamedNeedProblem
+  MOBILYNET_INTERFACES, declarationNeeds, needAs, needFieldOf, resourceValues, unnamedNeedProblem
 } from "./needs.js";
 import { defaultSettings, factSettings, valueSettings } from "./releaseSettings.js";
 import { SETTING_NAME, runtimeSets, shellReadOnly } from "./settingNames.js";
@@ -56,17 +56,20 @@ const BUILD_SCRIPT = `${APP_SCRIPTS_FOLDER}/build.sh`;
 const DECLARATION_FILE = "mobilynet.json";
 // The port every service listens on, which a service it reaches and the load balancer ask.
 const SERVICE_PORT = 3000;
-// mobilynet's own limits: app names (logins too) of at most 32 characters (builds.js APP_NAME_MAX), and the settings of an App Service (its open
-// settings, 19 Nov 2026). An App Service holds at most as many settings and secrets in all, its links' among them, as
-// its region says now (`GET /v1/regions`, `serviceSettingsMax`): one fewer than the entries the region's hosts take for
-// an instance's app, one of them mobilynet's own, so 199 where every host runs agent 2.9.0 or later and 49 while one
-// runs an earlier agent, which takes 50. The adapter reads it (serviceSettingsMax), and the engine counts all a service
-// is given (the Stack's, its Production Env entries) with its links' (LINK_FIELDS) against it; where mobilynet doesn't
-// say, against SERVICE_SETTINGS_FALLBACK, what an earlier host holds. No setting may take a name mobilynet gives every
-// process itself or bash holds read-only (settingNames.js); mobilynet refuses each, and the engine refuses each before
-// anything changes. V64_* names are Vibe64's own, which mobilynet leaves open and the engine keeps out of the
-// Production Env (package.js envEntryProblem).
+// mobilynet's own limits: app names (logins too) of at most 32 characters (builds.js APP_NAME_MAX), and the names an App
+// Service's instances get. They get the names composed for the release they run (mobilynet's appEnvironment.js
+// composedCount): the service's own values, the release's defaults and fixed values, and the names its needs' links
+// fill, each once, at most as many as its region says now (`GET /v1/regions`, `serviceSettingsMax`): one fewer than
+// the entries the region's hosts take for an instance's app, one of them mobilynet's own, so 199 where every host runs
+// agent 2.9.0 or later and 49 while one runs an earlier agent, which takes 50. The adapter reads it
+// (serviceSettingsMax), and the engine counts those names against it before anything changes; where mobilynet doesn't
+// say, against SERVICE_SETTINGS_FALLBACK, what an earlier host holds. A release declares at most MAX_RELEASE_SETTINGS
+// settings with the names its needs fill (mobilynet's MAX_SETTINGS). No name a service is given or a release declares
+// or fills may be one mobilynet gives every process itself, bash holds read-only, or that isn't a setting's name
+// (settingNames.js); mobilynet refuses each, and the engine refuses each first. V64_* names are Vibe64's own, which
+// mobilynet leaves open and the engine keeps out of the Production Env (package.js envEntryProblem).
 const SERVICE_SETTINGS_FALLBACK = 49;
+const MAX_RELEASE_SETTINGS = 100;
 // The Stack's runtimes by the runtime packs below; a runtime not here can't be declared.
 const STACK_RUNTIME_PACKS = Object.freeze({
   composer: "composer", cpp: "cpp", git: "git", mariadb: "mariadb", nodejs: "node26", php: "php", playwright: "playwright",
@@ -343,11 +346,10 @@ function reservedWhy(name) {
 /**
  * Why mobilynet can't take a package for these services, as `{ code, message }`, or null: a Deployment that isn't
  * ready, a runtime or sandbox allowance no package can declare yet, a health path check can't ask, a service's
- * packages mobilynet can't take, a resource whose need would name no setting, a default or a setting a service would be
- * given by a name mobilynet gives every process itself or bash holds read-only (a default's also by one that isn't a
- * setting's name), or a service
- * given more settings than its region holds, its Production Env entries and its links' counted with the Stack's. Each
- * names the service and the fix.
+ * packages mobilynet can't take, a resource whose need would name no setting, a name a service would be given or a
+ * release declares or fills that mobilynet gives every process itself, bash holds read-only or that isn't a setting's
+ * name, a release declaring more than MAX_RELEASE_SETTINGS with its needs' names, or a service whose instances would
+ * get more names than its region holds (releaseSettingsProblem). Each names the service and the fix.
  * @param {any} deployment the Stack's Deployment section as public Vibe64 inspected it (v2)
  * @param {Record<string, Record<string, object>>} [settings] each service's settings (package.js settingsPerService)
  * @param {{ needs: any, settingsMax?: number, defaults?: Record<string, string> }} [options] `needs` needsOfStack's
@@ -391,14 +393,6 @@ function servicePackagesProblem(deployment, settings = {}, { needs, settingsMax 
         + "- Kept between builds: (the coding agent can do this), Save, then deploy to production."
     };
   }
-  // Every service is linked to each resource Production makes, whose link's fields mobilynet writes into its settings
-  // and secrets. A service's names are each counted once (settingsPerService's keys: a generated secret or the setup
-  // code the Env holds too is one); the setup code is counted even once the first account removed it from the Env, as
-  // a first Deploy makes and sends it.
-  const linked = (deployment.resources ?? []).reduce((sum, declared) => sum + (LINK_FIELDS[MOBILYNET_INTERFACES[declared?.resource?.kind]]?.length ?? 0), 0);
-  // A service of a shared build is given one more, its V64_SERVICE.
-  const leads = buildLeadsOf(deployment.services);
-  const shared = (id) => deployment.services.some((other) => other.id !== id && leads[other.id] === leads[id]);
   for (const service of deployment.services) {
     const allowances = unsupportedSandboxAllowances(service.sandboxAllowances);
     if (allowances.length > 0) {
@@ -428,14 +422,57 @@ function servicePackagesProblem(deployment, settings = {}, { needs, settingsMax 
             : `Save its value in the Production Env under another name and remove ${reserved}, then deploy to production.`)
       };
     }
-    const own = names.length + (shared(service.id) ? 1 : 0);
-    const count = own + linked;
+  }
+  for (const { services, declaration } of releasesOf("app", deployment, needs, defaults)) {
+    const problem = releaseSettingsProblem(services, declaration, settings, settingsMax);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+/**
+ * The names one build's release gives, checked and counted as mobilynet does: each name it declares, its needs fill or
+ * the engine brings a service of a shared build (its V64_SERVICE and its `- Setting` lines, serviceValues.js) must be
+ * a name mobilynet sets; the release declares at most MAX_RELEASE_SETTINGS with its needs' names; and each service's
+ * instances get its own names (the settings it is sent, with what it is brought), the release's defaults and values
+ * and its needs' names, each once, at most `settingsMax`.
+ */
+function releaseSettingsProblem(services, declaration, settings, settingsMax) {
+  const needNames = [...new Set((declaration.needs ?? []).flatMap((need) => Object.values(need.settings)))];
+  const declared = Object.keys(declaration.settings);
+  const broughtOf = (service) => (services.length > 1 ? [SERVICE_SETTING, ...Object.keys(service.settings ?? {})] : []);
+  for (const service of services) {
+    const misnamed = [...declared, ...needNames, ...broughtOf(service)].find((name) => reservedWhy(name));
+    if (misnamed) {
+      return {
+        code: "vibe64_production_setting_reserved",
+        message: `genesis/stack.md names ${misnamed} for the release of service ${service.id}${reservedWhy(misnamed)} `
+          + "Name it otherwise in genesis/stack.md (the coding agent can do this), Save, then deploy to production."
+      };
+    }
+  }
+  if (declared.length + needNames.length > MAX_RELEASE_SETTINGS) {
+    const ids = services.map((service) => service.id);
+    return {
+      code: "vibe64_app_package_too_many_settings",
+      message: `mobilynet takes a release of at most ${MAX_RELEASE_SETTINGS} settings, the names its needs' links fill among them, and the release `
+        + `of ${[ids.slice(0, -1).join(", "), ids.at(-1)].filter(Boolean).join(" and ")} would have ${declared.length + needNames.length}: `
+        + `${declared.length} it declares and ${needNames.length} its links fill. Give fewer Environment defaults in genesis/stack.md `
+        + "(the coding agent can do this), Save, then deploy to production."
+    };
+  }
+  const releaseGives = declared.filter((name) => Object.hasOwn(declaration.settings[name], "default") || Object.hasOwn(declaration.settings[name], "value"));
+  for (const service of services) {
+    const own = new Set([...Object.keys(settings[service.id] ?? {}), ...broughtOf(service)]);
+    const given = releaseGives.filter((name) => !own.has(name));
+    const linked = needNames.filter((name) => !own.has(name) && !given.includes(name));
+    const count = own.size + given.length + linked.length;
     if (count > settingsMax) {
       return {
         code: "vibe64_production_too_many_settings",
-        message: `mobilynet gives an App Service at most ${settingsMax} settings and secrets in all, its links' among them, `
-          + `and service ${service.id} would have ${count}: ${own} of its own and ${linked} from its links. Remove Production Env `
-          + "entries it doesn't use, or give them only to the services that use them, then deploy to production."
+        message: `mobilynet gives an App Service's instances at most ${settingsMax} settings and secrets in all, and service ${service.id} `
+          + `would have ${count}: ${own.size} of its own, ${given.length} its release gives and ${linked.length} its links fill. `
+          + "Remove Production Env entries it doesn't use, or give them only to the services that use them, then deploy to production."
       };
     }
   }
@@ -499,6 +536,21 @@ function unionSettings(each) {
 function servicePackages({ app, deployment, needs, settings, settingsMax, defaults = {} }) {
   const problem = servicePackagesProblem(deployment, settings, { needs, settingsMax, defaults });
   if (problem) throw declarationError(problem);
+  const declarations = {};
+  const scripts = {};
+  for (const release of releasesOf(app, deployment, needs, defaults)) {
+    Object.assign(scripts, release.scripts);
+    for (const service of release.services) declarations[service.id] = release.declaration;
+  }
+  return { declarations, scripts };
+}
+
+/**
+ * Each build's services, with its declaration and its scripts (servicePackages), unchecked: servicePackagesProblem
+ * checks the Deployment first.
+ * @returns {Array<{ services: any[], declaration: object, scripts: Record<string, string> }>}
+ */
+function releasesOf(app, deployment, needs, defaults) {
   const runtimes = deployment.runtimeRequirements.map((runtime) => STACK_RUNTIME_PACKS[runtime]);
   const step = (role) => {
     const steps = deployment.steps.filter((entry) => entry.role === role);
@@ -511,8 +563,7 @@ function servicePackages({ app, deployment, needs, settings, settingsMax, defaul
   const leadOf = (id) => needs.services.find((one) => one.id === id)?.builtWith ?? id;
   const builds = new Map();
   for (const service of deployment.services) builds.set(leadOf(service.id), [...(builds.get(leadOf(service.id)) ?? []), service]);
-  const declarations = {};
-  const scripts = {};
+  const releases = [];
   for (const [lead, services] of builds) {
     const name = serviceAppName(app, lead);
     const shared = {
@@ -541,7 +592,7 @@ function servicePackages({ app, deployment, needs, settings, settingsMax, defaul
       },
       serviceSettings: service.settings
     }));
-    for (const one of made) Object.assign(scripts, one.scripts);
+    const scripts = Object.assign({}, ...made.map((one) => one.scripts));
     let declaration = made[0].declaration;
     if (services.length > 1) {
       const serving = Object.fromEntries(services.map((service) => [service.id, serveScriptOf(service.id)]));
@@ -558,9 +609,9 @@ function servicePackages({ app, deployment, needs, settings, settingsMax, defaul
         declaration = { ...declaration, tasks: { ...declaration.tasks, migrate: { command: `bash ${SHARED_MIGRATE_SCRIPT}` } } };
       }
     }
-    for (const service of services) declarations[service.id] = declaration;
+    releases.push({ services, declaration, scripts });
   }
-  return { declarations, scripts };
+  return releases;
 }
 
 /**

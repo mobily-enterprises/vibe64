@@ -10,14 +10,6 @@
 
 /** mobilynet's interface for each resource kind Production runs. */
 const MOBILYNET_INTERFACES = Object.freeze({ mysql: "mysql", postgresql: "postgresql", redis: "redis", bucket: "s3" });
-/** The fields a link of each interface gives a service, each a setting `<AS>_<FIELD>` (mobilynet's interface registry). */
-const DATABASE_FIELDS = Object.freeze(["host", "port", "database", "user", "password", "sslmode"]);
-const LINK_FIELDS = Object.freeze({
-  mysql: DATABASE_FIELDS,
-  postgresql: DATABASE_FIELDS,
-  redis: Object.freeze(["host", "port", "username", "password", "db"]),
-  s3: Object.freeze(["endpoint", "region", "bucket", "accessKeyId", "secretAccessKey"])
-});
 const AS_MAX = 24;
 // The field of mobilynet's interface each binding semantic (needs.js NEED_KINDS) is filled from.
 const NEED_FIELDS = Object.freeze({
@@ -83,5 +75,5 @@ function unnamedNeedProblem(needs) {
 }
 
 export {
-  LINK_FIELDS, MOBILYNET_INTERFACES, declarationNeeds, needAs, needFieldOf, needSettingsOf, resourceValues, unnamedNeedProblem
+  MOBILYNET_INTERFACES, declarationNeeds, needAs, needFieldOf, needSettingsOf, resourceValues, unnamedNeedProblem
 };
