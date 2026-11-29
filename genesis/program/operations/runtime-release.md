@@ -41,6 +41,8 @@ so the same command works without a source checkout in the relocated runtime.
 - `tests/server/clientBuildId.integration.test.js`
 - `tooling/release/precompress-assets.mjs`
 - `server/lib/spaFallback.js`
+- `server/lib/answerCompression.js`
+- `tests/server/editorAnswerCompression.unit.test.js`
 - `tests/server/webBuildFiles.unit.test.js`
 - `tests/server/webBuildReload.browser.test.js`
 - `tooling/package-install-smoke.mjs`
@@ -105,8 +107,15 @@ quality 11) and a gzip (`.gz`, level 9) copy of each script, stylesheet, SVG,
 JSON, WebAssembly, icon and TrueType or OpenType font of at least 1 KB, each
 only when it is smaller; images and woff/woff2 fonts are compressed already.
 The server (`server/lib/spaFallback.js`) sends the copy the request's
-`Accept-Encoding` accepts, brotli first, with `Vary: Accept-Encoding`; nothing
-is compressed per request. Vite names every file it writes under `assets/` by
+`Accept-Encoding` accepts, brotli first, with `Vary: Accept-Encoding`; a build
+file is never compressed per request. Every other text answer the server holds
+whole (JSON, HTML, script or plain text) of at least 1 KB goes out gzip encoded
+to a client whose `Accept-Encoding` takes gzip, encoded on libuv's thread pool
+(`server/lib/answerCompression.js`, registered before any route in
+`server.js`); a stream, an answer already encoded, partial content and binary
+types go out as they are, and each text answer carries `Vary: Accept-Encoding`.
+A session list of 136 KB is 4 KB on the wire
+(`editorAnswerCompression.unit.test.js`). Vite names every file it writes under `assets/` by
 its content's hash, however the build splits the client, and the build has no
 `public/assets/` to copy there unhashed (`webBuildFiles.unit.test.js` checks
 both), so each file there is `public, max-age=31536000, immutable` and a browser

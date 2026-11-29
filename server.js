@@ -39,10 +39,8 @@ import {
 } from "@local/vibe64-core/server/logging";
 import { registerEditorFraming } from "@local/vibe64-core/server/editorFraming";
 import { registerSlowRequestLog } from "./server/lib/slowRequestLog.js";
-import {
-  createBrowserLifecycleMonitor,
-  registerBrowserLifecycleWebSocketRoute
-} from "./server/lib/browserLifecycle.js";
+import { registerAnswerCompression } from "./server/lib/answerCompression.js";
+import { createBrowserLifecycleMonitor, registerBrowserLifecycleWebSocketRoute } from "./server/lib/browserLifecycle.js";
 import { handleUpgradeSocketErrors } from "./server/lib/upgradeSocketErrors.js";
 import { destroyUpgradedSockets, trackUpgradedSockets } from "./server/lib/upgradedSockets.js";
 import { STOP_DRAIN_MS, endRunningCommands, killRuntimeTerminals, registerStopGate, stopAcceptingConnections } from "./server/lib/stopGate.js";
@@ -416,6 +414,8 @@ async function createServer(options = {}) {
   registerEditorFraming(app, { env: runtimeEnv });
   // Before any route, so a late answer or a request its client gave up on is logged from its arrival.
   registerSlowRequestLog(app, { logger: app.log });
+  // Before any plugin or route, so every text answer it holds whole goes out compressed to a client that accepts it.
+  registerAnswerCompression(app);
   // Before any plugin or route, so a request that arrives while the server stops runs none of them. Hooks that only
   // time or label answers may come before it.
   registerStopGate(app);
