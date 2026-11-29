@@ -66,9 +66,9 @@
     }
   },
   "dependencies": {
-    "@jskit-ai/assistant-core": "0.2.100",
-    "@jskit-ai/kernel": "0.2.37",
-    "@jskit-ai/realtime": "0.2.65",
+    "@jskit-ai/assistant-core": "0.2.101",
+    "@jskit-ai/kernel": "0.2.38",
+    "@jskit-ai/realtime": "0.2.66",
     "@local/vibe64-core": "0.1.0",
     "@local/vibe64-database-tools": "0.1.0",
     "@local/vibe64-pages": "0.1.0",
