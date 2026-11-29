@@ -286,11 +286,16 @@ function createAssistantRoutingDelivery({
     // The plan, read once for what a pass or Senior's review running one is told: whether it is the plan's last pass.
     const passPlan = pass || reviewPass ? await readWorkPlan(context) : null;
     const lastPass = (item) => Boolean(passPlan) && workPlanLastPass(passPlan.text, item);
-    // The person's reply to Senior's review of the plan that waited for them: the reply, then that review's request,
-    // and Genesis's request for the Review pass it runs last, where Genesis recognises it.
-    if (state.reviewReply && !followup && !pass && !planCheck) {
-      request = `${input.message}\n\n[Vibe64: the message above is the person's reply to your review of the plan, which waited for them. Continue that review with it.]\n\n` +
-        assistantPlanReviewMessage(reviewPass, { last: reviewPass ? lastPass(reviewPass.item) : false }) + (reviewPass ? `\n\n${reviewPass.request}` : "");
+    // Senior's review of the plan that the person's message starts: their reply to that review, which waited for them,
+    // or the plan's Continue (planReview), which adds no words of its own; then that review's request, and Genesis's
+    // request for the Review pass it runs last, where Genesis recognises it.
+    const reviewStarted = (state.reviewReply || state.planReview && state.stage === "review") && !followup && !pass && !planCheck;
+    if (reviewStarted) {
+      const reply = state.reviewReply
+        ? `${input.message}\n\n[Vibe64: the message above is the person's reply to your review of the plan, which waited for them. Continue that review with it.]\n\n`
+        : "";
+      request = reply + assistantPlanReviewMessage(reviewPass, { last: reviewPass ? lastPass(reviewPass.item) : false }) +
+        (reviewPass ? `\n\n${reviewPass.request}` : "");
     }
     // Passes the person asked for that can't start yet: Senior says so, and runs nothing.
     if (state.planPassNote && !pass && !planCheck) request = `[Vibe64: ${state.planPassNote} Tell the person so in a sentence or two; run no pass and change nothing.]\n\n${request}`;
@@ -340,7 +345,7 @@ function createAssistantRoutingDelivery({
     // plan's Review pass, whose task it renders as that pass's own turn would.
     let genesisTask = taskPurpose ? pass?.id || state.task : "";
     if (!genesisTask && state.stage === "review" &&
-        !((followup || state.reviewReply) && (state.mode === "auto" || state.planReview) && state.planInvolved)) genesisTask = "review";
+        !((followup || reviewStarted) && (state.mode === "auto" || state.planReview) && state.planInvolved)) genesisTask = "review";
     if (reviewPass) genesisTask = reviewPass.id;
     // The plan check renders no task and reports no outcome: the request settles as the turn before it would have.
     if (planCheck) genesisTask = "";

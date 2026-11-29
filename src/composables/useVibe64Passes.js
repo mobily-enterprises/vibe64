@@ -170,8 +170,8 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   }
 
   /**
-   * The open plan's Continue (the chat's next step, when nothing of the plan waits), Run this pass again and Restart
-   * from the first pass.
+   * The open plan's Continue (the chat's next step, when nothing of the plan waits: Senior's review of the plan, or its
+   * next pass), Run this pass again and Restart from the first pass.
    * @param {"continue" | "again" | "restart"} action
    * @param {{ id: string, title: string }} [pass] the pass to run again
    */

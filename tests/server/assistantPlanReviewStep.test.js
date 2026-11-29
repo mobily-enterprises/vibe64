@@ -348,9 +348,12 @@ test("a Senior chat's review that runs the Review pass and ends without an outco
 const planContinue = (f, messageId = "continue-1") => f.service.send("session-1",
   { messageId, message: "Continue the plan's passes.", passAction: "continue", submissionKind: "send" }, f.context);
 
+const customOverride = { schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex", modelProviderId: "openai",
+  modelId: "gpt-6-astra", variantId: "high", catalogRevision: `sha256:${"a".repeat(64)}` };
+
 /** A chat of this mode whose plan is built and whose last request ended: a question answered, nothing reported. */
 async function builtPlanAfterAQuestion(t, mode, plan) {
-  const f = await fixture(t, { mode }, { readyPlan: false, source: true });
+  const f = await fixture(t, mode === "custom" ? { mode, override: customOverride } : { mode }, { readyPlan: false, source: true });
   await publishPlanFixture(f.context, plan);
   f.router.respond = async () => ({ ok: true, text: '{"mode":"junior","reason":"conversation"}' });
   await f.service.send("session-1", { messageId: "question-1", message: "What does the form check?", submissionKind: "send" }, f.context);
@@ -381,7 +384,7 @@ test("the plan's Continue starts Senior's review of a built plan nothing reviews
   }
 });
 
-test("the plan's Continue starts Senior's review alone for a built plan without passes, and Senior completes it; while an item is still open it waits", async (t) => {
+test("the plan's Continue starts Senior's review alone for a built plan without passes, and Senior completes it; while an item is still open, and in a Custom chat, it waits", async (t) => {
   const f = await builtPlanAfterAQuestion(t, "senior", planWith([]));
   await planContinue(f);
   assert.deepEqual([f.state().stage, f.state().reviewPass, f.sends[1]?.input.genesisTask], ["review", undefined, undefined]);
@@ -391,6 +394,10 @@ test("the plan's Continue starts Senior's review alone for a built plan without 
   assert.equal(await readWorkPlan(f.context), null);
   const open = await builtPlanAfterAQuestion(t, "senior", planWith(["Review: the plan's changes"]).replace("- [~] Required", "- [ ] Required"));
   await assert.rejects(planContinue(open), { code: "vibe64_assistant_routing_plan_passes_not_yet", delivery: "not-sent" });
+  // A Custom chat's one model only reads a plan, so it reviews none: its Continue waits for Senior's review as before.
+  const custom = await builtPlanAfterAQuestion(t, "custom", planWith(["Review: the plan's changes"]));
+  await assert.rejects(planContinue(custom), { code: "vibe64_assistant_routing_plan_passes_not_yet", delivery: "not-sent" });
+  assert.equal(custom.sends.length, 1);
 });
 
 test("Stop during the Senior's review the plan's Continue started pauses it, and its own Continue carries on that review", async (t) => {

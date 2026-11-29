@@ -2848,9 +2848,18 @@ turn that may write Passes; a list it can't read leaves the titles out, and the
 turn goes. `applyPlanPasses` appends the items to the open plan's Passes, or
 writes a small plan of its own, titled after the request, with the notice **New
 plan for the passes you asked for: <title>.** Once the plan is at its Passes
-step the message runs its next pass; before Senior's review, Continue, Run again and Restart are refused
-(`vibe64_assistant_routing_plan_passes_not_yet`) and an added pass gets a Senior
-turn that says so and runs nothing (`planPassNote`). `planPassesView` gives the
+step the message runs its next pass. Before Senior's review, Run again and
+Restart are refused (`vibe64_assistant_routing_plan_passes_not_yet`), as is
+Continue while an item is not built, and an added pass gets a Senior turn that
+says so and runs nothing (`planPassNote`). Continue at the review step (every
+item outside Passes built, `workPlanStep`'s `review`) starts Senior's review of
+the plan instead (`reviewStart`): a review-stage request with `planReview` and
+the plan's Review pass while that is next (`planReviewPass`), on Senior in a
+Senior, Junior or Auto chat, whose message is the review's own, with no words
+of the person's added; Genesis renders the Review pass's task, or none without
+it, as for Vibe64's own review. A Custom chat's Continue stays refused there:
+its one model only reads a plan (`assistantPlanRole`), so its review could
+record nothing. `planPassesView` gives the
 Passes list the open plan's passes and the state of each. Work without a plan, or
 whose plan stays active without Senior's review (a Junior or Custom chat's, or a
 Senior chat's plan not yet built), completes after its handoff and is saved the
@@ -2890,7 +2899,7 @@ used again.", with Continue once it can); a request waiting to go on (the
 person's Stop: "… paused", "You stopped it. Continue carries it on, or send a
 message to do something else.", or at a plan's pass "Passes stopped at Review
 (deep)", "7 passes left. Continue restarts the passes from Review (deep).", "2 of
-9 done"; a `resumeAt`: "Vibe64 continues it at 13:35.";
+9 done", and at Senior's review "Senior review and Review pass paused"; a `resumeAt`: "Vibe64 continues it at 13:35.";
 otherwise "… stopped at 13:32" with the interruption's reason, or "… waits for
 you"), with Stop while it is unsent; a goal waiting for Continue
 (`assistantGoalWaits`: paused, blocked or `usageLimited`, the server's
@@ -2898,13 +2907,19 @@ you"), with Stop while it is unsent; a goal waiting for Continue
 and no action); what runs ("Running Review (deep)", "Pass 1 of 9, then 8 more
 passes." for the plan's pass, otherwise the plan's line), with Stop; the progress Vibe64
 lost track of ("Vibe64 lost track of the assistant"); the plan's passes left
-("Plan: 0 of 9 passes done", "Next: Review (deep), then 8 more passes."); and
+("Plan: 0 of 9 passes done", "Next: Review (deep), then 8 more passes."), or
+Senior's review of the plan ready with no request working or waiting ("Plan:
+ready for Senior review and Review pass", "Continue starts it.": the request
+that built the plan ended, after a Junior chat, or a new message replaced it;
+the owner, 29 Nov 2026: "I realise that it should start automatically but I
+still think we need a 'start' button there -- what if the user stops it?"); and
 the plan's line or "Plan finished". The work is named as the plan names it
 (`workPlanWork`: the item, Senior review, changing the plan, or the pass with
 its scope). Continue's kind says what it carries on: `continue`, the waiting
 request's own (`reviewAction: "retry"`); `goal` (`changeGoal("resume")`);
-`passes` (`planAction("continue")`, which admission turns into a waiting pass
-request's own Continue when one waits, in Passes below); and `lost`
+`passes` (`planAction("continue")`, which starts Senior's review at the review
+step, in the routing workflow above, and which admission turns into a waiting
+pass request's own Continue when one waits, in Passes below); and `lost`
 (`continueConversation`, which sends "Continue." as the person's message, or
 keeps a draft or attachments for review instead). The
 secondary action stops the waiting work starting by itself: Stop
@@ -2945,7 +2960,9 @@ one where the line goes on after it (`workPlanTitleInText`), as does the
 completed plan's archive notice. Senior
 review reads as such only while a request is working; with nothing running it
 (a Junior chat's built plan, say) the line says it is ready for Senior review and
-asks the person to ask Senior. The plan
+asks the person to ask Senior, as the problem report and a chat whose next step
+has no plan Continue (a goal active, or a Custom chat) show it; any other next
+step reads "Plan: ready for Senior review" with the plan's Continue. The plan
 viewer exposes that step from its summary read, which reloads on every plan
 change. While files changed since the plan's last update the line ends with
 that count ("· 12 files changed since the plan's last update"), never with the
@@ -6193,11 +6210,12 @@ routing workflow. With a plan open the list starts with **This plan's passes**,
 the state of each (`planPassesView`), and Run <title> again and Restart from the
 first pass, which send `passAction`; while passes are left it says **Continue is
 above the message box.** The plan's Continue is the next step's (kind `passes`):
-while the plan is at its passes with any left, in a chat whose plans run their
-passes (`chatRunsPlanPasses`: Main chat with a chat mode, outside lessons and
-Fix it) and with no goal active, the next step reads the list's progress
-(`planProgress`: done, total and left; **Plan: 1 of 9 passes done**, **Next:
-Security pass (the plan's changes), then 7 more passes.**) and its Continue
+while the plan is at its passes with any left, or at Senior's review of it
+outside a Custom chat, in a chat whose plans run their passes (`chatRunsPlanPasses`: Main chat with a chat
+mode, outside lessons and Fix it) and with no goal active, the next step reads
+the list's progress (`planProgress`: done, total and left; **Plan: 1 of 9 passes
+done**, **Next: Security pass (the plan's changes), then 7 more passes.**, or
+**Plan: ready for Senior review** and **Continue starts it.**) and its Continue
 calls the list's `planAction("continue")`; nothing more is stored. During a goal
 the list says **A pass can't start during a goal. Continue it above the message
 box, or cancel it in Goal, first.** A `passAction: "continue"` (the next

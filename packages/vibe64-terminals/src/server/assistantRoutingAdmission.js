@@ -1,5 +1,5 @@
 import { readWorkPlan } from "./assistantWorkPlan.js";
-import { workPlanAtPasses } from "../shared/assistantWorkPlan.js";
+import { workPlanAtPasses, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { applyPlanPasses, listSessionPasses, nextPlanPass, passesListedNote, planReviewPass, readPassRequest } from "./planPasses.js";
 import { sameVibe64AssistantSelection, vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import {
@@ -454,13 +454,19 @@ function createAssistantRoutingAdmission({
         // leave Senior to say so.
         let planPass = null;
         let planPassNote = "";
+        // The plan's Continue while its next step is Senior's review (every item outside Passes built, not yet
+        // reviewed) starts that review on Senior, as Vibe64 starts it by itself after Auto's Junior or in a Senior chat.
+        // Not in a Custom chat: its one model only reads a plan, so its review could record nothing.
+        let reviewStart = false;
         if (finishes && (passRequest || waitingPass)) {
           let current = await readWorkPlan(context);
-          if (passRequest && passRequest.action !== "add" && current && !workPlanAtPasses(current)) {
+          reviewStart = passRequest?.action === "continue" && !["custom", "fix"].includes(mode) && current?.status === "active" &&
+            !workPlanAtPasses(current) && workPlanStep(current)?.step === "review";
+          if (passRequest && passRequest.action !== "add" && current && !workPlanAtPasses(current) && !reviewStart) {
             throw failure("This plan's passes start once Senior has reviewed the plan.", "vibe64_assistant_routing_plan_passes_not_yet");
           }
           let applied = { added: [] };
-          if (passRequest) {
+          if (passRequest && !reviewStart) {
             applied = await applyPlanPasses(context, passRequest, passListing);
             current = await readWorkPlan(context);
             if (applied.notice) {
@@ -476,7 +482,7 @@ function createAssistantRoutingAdmission({
             if (waitingPass && applied.added.length) planPassNote = `Vibe64 added ${applied.added.join(", ")} to the plan's Passes for this message: each runs after this pass, in its own turn, so don't run it here.`;
           } else if (passRequest && next) {
             planPassNote = `${next.title} can't run: ${next.problem}`;
-          } else if (passRequest) {
+          } else if (passRequest && !reviewStart) {
             const listed = passesListedNote(applied);
             planPassNote = current?.status === "active" && listed ? `${listed}: they run once Senior has reviewed the plan.` : "The plan has no pass left to run.";
           }
@@ -493,12 +499,14 @@ function createAssistantRoutingAdmission({
         if (hasPlanRevision && (!plan || plan.status !== "active" || plan.revision !== input.planRevision)) {
           throw failure("The active plan changed. Read the current plan before sending your request.", "vibe64_assistant_routing_plan_changed");
         }
-        // The reply to Senior's waiting review of the active plan: that review, with the reply and its Review pass (planReviewPass).
+        // Senior's review of the active plan that this message starts, with its Review pass (planReviewPass): the reply to
+        // Auto's review that waited, with the reply, or the plan's Continue (reviewStart), on Senior.
         const reviewReply = waitingReview && mode === "auto" && finishes && !planPass && !planPassNote && !wholeChecks.runs &&
           !hasPlanRevision && plan?.status === "active";
-        const reviewPass = reviewReply ? await planReviewPass(context, plan, listPasses) : null;
+        const reviewing = reviewReply || reviewStart && plan?.status === "active";
+        const reviewPass = reviewing ? await planReviewPass(context, plan, listPasses) : null;
         let resolvedMode = mode;
-        if (explicitTask || planPass || planPassNote || wholeChecks.runs || reviewReply) resolvedMode = ["custom", "fix"].includes(mode) ? mode : "senior";
+        if (explicitTask || planPass || planPassNote || wholeChecks.runs || reviewing) resolvedMode = ["custom", "fix"].includes(mode) ? mode : "senior";
         else if (mode === "auto") resolvedMode = "";
         const review = mode === "auto" && finishes && !planPass && !planPassNote && !wholeChecks.runs;
         // A Senior, Junior or Custom chat's request is its agent's work from the
@@ -525,13 +533,15 @@ function createAssistantRoutingAdmission({
           ...(planPass ? { pass: planPass } : {}),
           ...(answering ? { passReply: true } : {}),
           ...(reviewReply ? { reviewReply: true } : {}),
+          // A review the plan's Continue started is Senior's review of the plan, in a Junior chat too.
+          ...(reviewing && !reviewReply ? { planReview: true } : {}),
           ...(reviewPass ? { reviewPass } : {}),
           ...(planPassNote ? { planPassNote } : {}),
-          reason: explicitTask || planPass || reviewReply ? "review" : planPassNote ? "conversation" : wholeChecks.runs ? "implementation" : "",
+          reason: explicitTask || planPass || reviewing ? "review" : planPassNote ? "conversation" : wholeChecks.runs ? "implementation" : "",
           afterPlan: finishes && !wholeChecks.runs
             ? { planAtAdmission: plan ? { status: plan.status, revision: plan.revision } : null }
             : null,
-          workPlan: (mode === "auto" || planPass) && !wholeChecks.runs ? plan : null,
+          workPlan: (mode === "auto" || planPass || reviewing) && !wholeChecks.runs ? plan : null,
           ...wholeChecks.fields,
           schemaVersion: ASSISTANT_ROUTING_REQUEST_SCHEMA,
           observedSelection: selection,
@@ -546,12 +556,12 @@ function createAssistantRoutingAdmission({
           delivery: resolvedMode ? "sending" : "routing",
           createdAt: new Date().toISOString(),
           review,
-          workflow: direct || Boolean(planPass) || reviewReply,
-          stage: planPass ? "pass" : reviewReply ? "review" : direct ? "implementation" : null,
+          workflow: direct || Boolean(planPass) || reviewing,
+          stage: planPass ? "pass" : reviewing ? "review" : direct ? "implementation" : null,
           steps: 0,
           stalledTurns: 0,
           steering: [],
-          planInvolved: hasPlanRevision || Boolean(planPass) || reviewReply,
+          planInvolved: hasPlanRevision || Boolean(planPass) || reviewing,
           submittedBy: context.vibe64User ? Object.fromEntries(["username", "id", "role", "email", "preferredName"]
             .filter((name) => context.vibe64User[name] !== undefined)
             .map((name) => [name, context.vibe64User[name]])) : null

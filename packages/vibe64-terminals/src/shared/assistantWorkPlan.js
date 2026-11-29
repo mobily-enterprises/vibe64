@@ -271,7 +271,8 @@ function workPlanStepLine(step, { questions, request }) {
     // A title that ends with its own question or exclamation mark is a sentence already.
     return `${held}${/[!?…]$/u.test(held) ? "" : "."} Send a message to go on`;
   }
-  // Senior's review runs in Auto and a Senior chat; anywhere else nothing runs it until the person asks Senior.
+  // Senior's review starts by itself in Auto and a Senior chat; otherwise the next step's Continue starts it
+  // (assistantNextStep), which this line, read where there is none (the problem report, a goal), asks Senior for.
   if (step.step === "review") {
     return request?.status === "working" ? `Plan: ${reviewName(step)}` : `Plan: ready for ${reviewName(step)}, ask Senior to start it`;
   }

@@ -269,7 +269,9 @@ your answer: it quits the passes, none starts by itself, and the step says
 that pass. Work without a plan
 ends after its implementation, with no Senior turn, and goes straight to
 **Save**. Nothing runs when a turn ends. Senior, Junior and Custom work the
-same way, except that only a Senior chat reviews a plan and runs its passes;
+same way, except that only a Senior chat reviews a plan and runs its passes by
+itself (in a Junior chat **Continue** above the message box starts them; a
+Custom chat's **Continue** runs a reviewed plan's passes);
 see [Choose what happens once work is finished](chat-settings.md). Colleague
 can explain automatic save and a plan's passes and, for the owner, change the
 **After a plan** ticks through the chat mode action.

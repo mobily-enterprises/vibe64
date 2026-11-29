@@ -359,15 +359,18 @@ const passes = useVibe64Passes({
 });
 const chatGoal = computed(() => readRefOrGetterValue(props.conversationRuntime?.goalState)?.goal || null);
 // The one next step above the message box: what waits or runs, and the one action that continues it (assistantNextStep).
-// It reads the saved request, the open plan's step and, where Main chat runs a plan's passes and no goal holds them,
-// how many are done; the chat's goal; whether a turn runs or its progress was lost; and what holds the chat.
+// It reads the saved request, the open plan's step and, where Main chat runs a plan's steps and no goal holds them, at
+// its passes or at Senior's review of it (outside a Custom chat, which reviews no plan), how many passes are done; the
+// chat's goal; whether a turn runs or its progress was lost; and what holds the chat.
 const nextStep = computed(() => {
   const plan = passes.plan.value;
-  const planPasses = passesAvailable.value && chatRunsPlanPasses(props.session) && plan?.atPasses && !assistantGoalIsActive(chatGoal.value)
+  const step = workPlanViewer.value?.step || null;
+  const planStep = plan?.atPasses || step?.step === "review" && routingMode.value !== "custom";
+  const planPasses = passesAvailable.value && chatRunsPlanPasses(props.session) && planStep && !assistantGoalIsActive(chatGoal.value)
     ? passes.planProgress.value : null;
   return assistantNextStep({
     request: routingRequest.value,
-    step: workPlanViewer.value?.step || null,
+    step,
     passes: planPasses,
     goal: chatGoal.value,
     goalNeedsRole: routingMode.value === "auto",
@@ -401,7 +404,7 @@ function showApprovedMessage(entry) {
 watch([() => routingRequest.value?.messageId, () => routingRequest.value?.stage, () => routingRequest.value?.status,
   () => routingRequest.value?.delivery], () => routingFeedback.success());
 /**
- * The next step's action: Implement plan, Continue (the waiting request's own, the goal's, the plan's next pass, or
+ * The next step's action: Implement plan, Continue (the waiting request's own, the goal's, the plan's next step, or
  * "Continue." after lost progress), Check delivery, or the full test suite's Yes or No.
  * @param {"implement" | "continue" | "check" | "goal" | "passes" | "lost" | "checks" | "skip-checks"} kind
  */
@@ -417,7 +420,8 @@ async function sendRoutingAction(kind) {
       result = await props.conversationRuntime.changeGoal("resume");
       if (result === false) throw new Error(readRefOrGetterValue(props.conversationRuntime.goalState)?.error || "The goal did not continue.");
     } else if (action === "passes") {
-      // The plan's next pass, when nothing waits: the server continues a waiting request of the plan instead.
+      // The plan's next step, when nothing waits (Senior's review of it, or its next pass): the server continues a waiting
+      // request of the plan instead.
       if (!await passes.planAction("continue")) throw new Error(passes.error.value || "The plan's passes did not continue.");
     } else if (action === "lost") {
       await continueConversation();

@@ -63,7 +63,7 @@ const ROUTING = { mode: "senior", afterPlan: ["review", "security-pass"], afterP
 afterEach(() => { mocks.chat = null; feedback.report.mockClear(); });
 
 /** The chat in one state, rendered once; `chat` is its setup state, for pressing what it offers. */
-async function renderChat({ request = null, plan = planAt(0), step = REVIEW_STEP, running = false, goal = null } = {}) {
+async function renderChat({ request = null, plan = planAt(0), step = REVIEW_STEP, running = false, goal = null, routing = ROUTING } = {}) {
   const { default: Chat } = await import("../../src/components/studio/vibe64-session/Vibe64AutopilotChat.vue");
   mocks.passes = { plan: ref(plan), planProgress: computed(() => {
     const listed = plan?.passes || [];
@@ -73,7 +73,7 @@ async function renderChat({ request = null, plan = planAt(0), step = REVIEW_STEP
   planAction: vi.fn(async () => true) };
   const props = reactive({
     active: true,
-    session: { sessionId: "shop-session", metadata: { assistant_routing: JSON.stringify(ROUTING),
+    session: { sessionId: "shop-session", metadata: { assistant_routing: JSON.stringify(routing),
       ...(request ? { assistant_routing_request: JSON.stringify(request) } : {}) } },
     conversationRuntime: { continueWorkflow: vi.fn(async () => ({ ok: true })), changeGoal: vi.fn(async () => ({ ok: true })),
       goalState: ref({ goal }) },
@@ -152,4 +152,39 @@ it("offers a paused goal's Continue in the same place, once", async () => {
   expect(html).toContain("Goal paused");
   await chat.sendRoutingAction(chat.nextStep.primary.kind);
   expect(props.conversationRuntime.changeGoal).toHaveBeenCalledWith("resume");
+});
+
+it("offers the plan's Continue when Senior's review of it is next and nothing runs or waits, which starts that review; a review the person stopped keeps its own", async () => {
+  // The owner, 29 Nov 2026: "I realise that it should start automatically but I still think we need a 'start' button
+  // there -- what if the user stops it?"
+  const ready = { step: "review", pass: { title: "Review", scope: "the plan's changes", item: 1, items: 9 } };
+  const built = { ...planAt(0), atPasses: false };
+  const { html, buttons, props, chat, passes } = await renderChat({ plan: built, step: ready });
+  expect(continues(buttons)).toEqual(["Continue"]);
+  expect(html).toContain("Plan: ready for Senior review and Review pass");
+  expect(html).toContain("Continue starts it.");
+  await chat.sendRoutingAction(chat.nextStep.primary.kind);
+  expect(passes.planAction).toHaveBeenCalledWith("continue");
+  expect(props.conversationRuntime.continueWorkflow).not.toHaveBeenCalled();
+  // A plan without passes has no Passes view: its review alone is next, with the same Continue.
+  const alone = await renderChat({ plan: null, step: { step: "review" } });
+  expect(continues(alone.buttons)).toEqual(["Continue"]);
+  expect(alone.html).toContain("Plan: ready for Senior review");
+  expect(alone.html).toContain("Continue starts it.");
+  // The person's Stop of that review: the review's own Continue carries it on.
+  const stoppedReview = { messageId: "plan-request", status: "waiting", stage: "review", workflow: true, delivery: "accepted",
+    resolvedMode: "senior", planReview: true, stopped: true, error: "Paused at your request.", followup: null,
+    input: { message: "Continue the plan's passes." } };
+  const stopped = await renderChat({ request: stoppedReview, plan: built, step: ready });
+  expect(continues(stopped.buttons)).toEqual(["Continue"]);
+  expect(stopped.html).toContain("Senior review and Review pass paused");
+  await stopped.chat.sendRoutingAction(stopped.chat.nextStep.primary.kind);
+  expect(stopped.props.conversationRuntime.continueWorkflow).toHaveBeenCalledOnce();
+  expect(stopped.passes.planAction).not.toHaveBeenCalled();
+  // A Custom chat reviews no plan: its line asks for Senior's, with no Continue.
+  const override = { schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex", modelProviderId: "openai",
+    modelId: "gpt-6-astra", variantId: "high", catalogRevision: `sha256:${"a".repeat(64)}` };
+  const custom = await renderChat({ plan: built, step: ready, routing: { ...ROUTING, mode: "custom", override } });
+  expect(continues(custom.buttons)).toEqual([]);
+  expect(custom.html).toContain("Plan: ready for Senior review and Review pass, ask Senior to start it");
 });

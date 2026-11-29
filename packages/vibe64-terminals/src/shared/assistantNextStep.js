@@ -143,9 +143,10 @@ function nextLine(work, passes, freshness) {
  * Continue for one waiting thing. Precedence, top wins: a decision (questions, Implement plan, the full test suite's
  * Yes or No); a step owed once the running answer ends; a delivery left unconfirmed; a request waiting for an AI
  * account; a request waiting to go on (stopped by the person, interrupted, or held); a goal waiting for Continue; what
- * runs; the progress Vibe64 lost track of; the plan's passes left; the plan's step. Continue always carries on the
- * work that waits: a waiting request (`continue`, the request's own Continue), a goal (`goal`), the plan's next pass
- * when nothing waits (`passes`), or a turn whose progress was lost (`lost`, which sends "Continue."). The secondary
+ * runs; the progress Vibe64 lost track of; the plan's passes left, or Senior's review of it ready; the plan's step.
+ * Continue always carries on the work that waits: a waiting request (`continue`, the request's own Continue), a goal
+ * (`goal`), the plan's next step when nothing waits (`passes`: Senior's review of the plan, or its next pass), or a
+ * turn whose progress was lost (`lost`, which sends "Continue."). The secondary
  * action stops the waiting work starting by itself: Stop, or Don't start it for a step owed once the answer ends,
  * as the composer's Stop stops the answer itself. Whatever runs, and work waiting for the person's reply, has Stop
  * too, which ends it instead of answering it; a plan's pass stopped quits its passes, and the step then says where
@@ -153,7 +154,8 @@ function nextLine(work, passes, freshness) {
  * @param {object} input
  * @param {object | null} [input.request] the saved routing request
  * @param {object | null} [input.step] the open plan's step (workPlanStep)
- * @param {{ done: number, total: number } | null} [input.passes] the open plan's Passes, when Main chat runs them
+ * @param {{ done: number, total: number } | null} [input.passes] the open plan's Passes, when Main chat runs the plan's
+ *   next step: Senior's review of it or its passes
  * @param {{ status: string, objective?: string, resumesAt?: number, outOfCredit?: boolean } | null} [input.goal] the
  *   chat's goal, when Continue can resume it
  * @param {boolean} [input.goalNeedsRole] the goal can't be resumed in Auto: Senior or Junior is chosen first
@@ -297,6 +299,12 @@ function assistantNextStep({
     const next = `Next: ${workPlanWork(step)}, ${thenMore(passes)}.`;
     const plan = facts("passes", "$checklist", `Plan: ${passes.done} of ${passes.total} passes done`, next, freshness?.behind ? nextLine("", passes, freshness) : "");
     return { ...plan, primary: hold("passes", "Continue", options) };
+  }
+  // Senior's review is the plan's next step and no request runs or waits (the one that built the plan ended, or a new
+  // message replaced it): the plan's Continue starts it, as it runs the next pass at the passes.
+  if (passes && step?.step === "review" && !atPasses && !["working", "waiting"].includes(request?.status)) {
+    const ready = facts("review", "$checklist", `Plan: ready for ${workPlanWork(step)}`, "Continue starts it.", freshness?.behind ? nextLine("", passes, freshness) : "");
+    return { ...ready, primary: hold("passes", "Continue", options) };
   }
   const line = workPlanStatusLine(step, { request, freshness });
   if (!line) return null;

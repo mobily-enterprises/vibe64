@@ -152,9 +152,12 @@ such as **Pass 2 of 9, then 7 more passes.** See [The next step above the
 message box](plan-steps.md#the-next-step-above-the-message-box).
 
 These, and the card's **Continue** when no pass waits, send a short message as
-yours, such as **Continue the plan's passes.** Before Senior's review they are
-refused with **This plan's passes start once
-Senior has reviewed the plan.** During a goal the list says **A pass can't
+yours, such as **Continue the plan's passes.** Before Senior's review, **Run
+again** and **Restart** are refused with **This plan's passes start once
+Senior has reviewed the plan.**, and so is **Continue** while an item is still
+being implemented; once every item is built, the card's **Continue** starts
+Senior's review of the plan instead, outside a **Custom** chat (see [The next step above the message
+box](plan-steps.md#the-next-step-above-the-message-box)). During a goal the list says **A pass can't
 start during a goal. Continue it above the message box, or cancel it in Goal,
 first.**
 

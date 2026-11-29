@@ -57,7 +57,8 @@ asking in chat), it runs to the end on its own; only a question for you or
   test suite?**; see [The full test suite](full-test-suite.md).
 
 **Continue**, above the message box, resumes a paused or waiting plan from the
-plan as it now is, including after items changed while it waited.
+plan as it now is, including after items changed while it waited, and starts
+Senior's review of a built plan that nothing is reviewing.
 
 ### The next step above the message box
 
@@ -73,7 +74,7 @@ go on. It is the only **Continue** in the chat: the Passes list and the
 | **Plan: implementing item 2 of 6, Replies join their thread** | none | Item 2 is the first one not built yet |
 | **Plan: Senior review** | none | Every item is built, not every one proven yet, and Senior is reviewing it |
 | **Plan: Senior review and Review pass** | none | The same, and the review runs the plan's Review pass in that turn: one step, until the items and the Review item are ticked |
-| **Plan: ready for Senior review, ask Senior to start it** | none | Every item is built and nothing is reviewing it, as after a Junior chat: choose Senior or Auto and ask for the plan's review (**Plan: ready for Senior review and Review pass, …** when the review will run the Review pass too) |
+| **Plan: ready for Senior review** and **Continue starts it.** | **Continue** | Every item is built and nothing runs or waits for the plan's review: after a Junior chat, or when the request that built the plan ended or a new message replaced it. **Continue** starts Senior's review on your **Senior** model, in a Junior chat too, and the plan's passes follow it (**Plan: ready for Senior review and Review pass** when the review runs the Review pass too). During a goal, and in a **Custom** chat, which only reads a plan, the card says **Plan: ready for Senior review, ask Senior to start it** and offers nothing |
 | **Next: Senior review, when this answer ends** and **It starts by itself.** | **Don't start it** | Another answer came before the plan's next step (here Senior's review; also an item or a pass): it starts by itself once that answer ends (see [Auto workflow](auto-workflow.md)). **Don't start it** keeps it from starting; the message box's **Stop** stops the running answer and this step with it |
 | **Running Review (deep)** and **Pass 1 of 9, then 8 more passes.** | **Stop** | A pass of the plan runs. **Stop** is the message box's own: it stops the pass and quits the passes, so none starts by itself. Any other running step (an item, Senior review) has **Stop** the same way |
 | **Passes stopped at Review (deep)** and **7 passes left. Continue restarts the passes from Review (deep).** | **Continue** | You stopped the plan's passes at that pass; **Continue** restarts them from it |
