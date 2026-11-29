@@ -4453,7 +4453,9 @@ Continue until Senior or Junior is chosen); Pause and
 Cancel remain available for an existing goal; the wrapper gates them by the
 binding's `stopPending`, so a sending or unconfirmed chat message never disables
 them, while Set keeps the binding's `pending` and the next step holds the goal's
-Continue while a message is sent. An unavailable goal observation
+Continue while a message is sent, never while an answer runs (a goal command
+interrupts no turn, so a goal paused mid-answer continues at once). An
+unavailable goal observation
 never marks a saved goal complete or unlocks Auto. The retained goal binding and
 allowance resource separate viewers, and a late goal response cannot update
 another viewer's controls. Message-goal retries retain their original UUID and

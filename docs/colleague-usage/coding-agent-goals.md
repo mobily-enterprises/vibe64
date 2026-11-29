@@ -14,8 +14,10 @@ in the next step above the message box: **Goal paused**, **Goal blocked**,
 objective and **Continue**, which starts its next turn (**Continue starts its
 next turn.**). When Vibe64 continues it by itself once the limit resets, the
 card says when, such as **Vibe64 continues it at 13:35.**, and **Continue**
-only tries sooner. While an answer runs, **Continue** stays greyed out with
-**Continue is available when this answer ends.** under it. The **Goal** menu
+only tries sooner. **Continue** works while an answer is still running (a goal
+paused mid-answer can be continued at once); while your message is being sent
+it stays greyed out with **Continue is available once your message is sent.**
+under it. The **Goal** menu
 has no resume of its own: beside its other controls it says **Continue it
 above the message box.** In **Auto** the card says **Choose Senior or Junior to
 continue it.** and offers no **Continue**, and the menu says **Choose Senior or

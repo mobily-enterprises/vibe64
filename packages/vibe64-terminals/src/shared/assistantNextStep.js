@@ -258,7 +258,8 @@ function assistantNextStep({
     const shown = objective.length > 140 ? `${objective.slice(0, 140).trimEnd()}…` : objective;
     return {
       ...facts("goal", "$autorenew", headline, supporting, shown ? `Goal: ${shown}` : ""),
-      primary: goalNeedsRole ? null : hold("goal", "Continue", options)
+      // A goal command: it goes while an answer runs, as the Goal menu's own resume did, and waits only for a message sent.
+      primary: goalNeedsRole ? null : hold("goal", "Continue", { ...options, holds: options.busy !== "turn" })
     };
   }
   if (running) {
