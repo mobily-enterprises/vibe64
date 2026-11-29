@@ -112,6 +112,7 @@ function harness(t, projects = { alpha: 3 }, { connected = null } = {}) {
     async listSessionSummaries() { return this.listSessions(); },
     async getSession(sessionId) { return structuredClone(current().sessions.get(sessionId)); },
     getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); },
     store: {
       async readSessionRenewalStateRecord() { return ""; },
       async mutateSession(sessionId, operation) { return operation(); },

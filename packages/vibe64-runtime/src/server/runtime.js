@@ -242,6 +242,19 @@ class Vibe64SessionRuntime {
     return this.sessionViewWithoutSource(await this.store.readSession(sessionId));
   }
 
+  /**
+   * What a session change's realtime payload names (the session's identity, revision and status, as its view gives
+   * them), refused as getSessionWithoutSource is, without reading its metadata, agent runs or background tasks.
+   */
+  async getSessionChange(sessionId) {
+    const session = assertUsableSession(await this.store.readSessionChange(sessionId));
+    return {
+      revision: Number(session.revision) || 1,
+      sessionId: toText(session.sessionId),
+      status: toText(session.status) || VIBE64_SESSION_STATUS.ACTIVE
+    };
+  }
+
   async getSessionForRenewal(sessionId, retiredOptions) {
     refuseInspectSourceOption("getSessionForRenewal", retiredOptions);
     return this.sessionViewForRenewal(await this.store.readSessionForRenewal(sessionId));

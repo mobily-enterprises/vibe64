@@ -41,6 +41,9 @@ that turn without dropping either half. No saved history is rewritten.
 - `packages/vibe64-runtime/src/server/sessionRuntimeRenewal.js`
 - `packages/vibe64-runtime/src/server/sessionStore.js`
 - `packages/vibe64-runtime/src/server/sessionRecords.js`
+- `packages/vibe64-runtime/src/server/sessionRecordFiles.js`
+- `tests/server/sessionMetadataReads.unit.test.js`
+- `tests/server/sessionUnchangedWrites.unit.test.js`
 - `packages/vibe64-runtime/src/server/agentRunStates.js`
 - `packages/vibe64-runtime/src/server/workingTurns.js`
 - `packages/vibe64-runtime/src/server/sessionCreation.js`
@@ -396,6 +399,20 @@ list and session read, it made each refresh carry it (1.8 MB for a list of two
 such sessions). The server's readers keep reading it from the store's session.
 Evidence: `tests/server/sessionPagePayload.unit.test.js`.
 
+Each session read reuses the metadata values it read before while each value's
+file keeps its identity (device, inode, size and modification time): every
+writer, in the server or in another process, replaces a value by renaming a new
+file over it or removes it, so a write makes the next read read back that one
+file, not every value (93 on a session open for two months, 1.7 MB with its
+changeover record), which an AI turn's frequent writes made every read do for
+two seconds. A value whose file changed within the last two seconds is read on
+each read until it settles: a timestamp step can be that coarse, and ext4 gives
+a new file the inode a replaced one just freed, so two replacements within one
+step can leave the identity a read saw. While the metadata folder is unchanged
+since a read that found it settled, one stat of the folder stands in for every
+value (`sessionRecordFiles.js`). Evidence:
+`tests/server/sessionMetadataReads.unit.test.js`.
+
 Session listing projects saved agent-run activity and its session revision into
 `agentActivity`; unreadable activity remains unknown. The store remembers each
 session's answer by its `agent-runs` folder (`readAgentRunActivity`) and reads
@@ -569,6 +586,24 @@ JSON records, through Core's atomic file writer. Concurrent readers see a
 complete previous or next value during assistant changes; a failed replacement
 or a power cut preserves the saved value. This does not make multiple
 metadata files one transaction or change their saved format.
+
+A session mutation raises the session's revision and rewrites its manifest
+once, after its operation and every mutation nested in it, only when one of
+them changed something (`sessionRecords.js`). A metadata value written as the
+one already saved, a value removed that is not there, a name given only to an
+unnamed session, a background task event its caller declines and a transcript
+transaction that saved nothing (JSKIT writes the record only when a write
+method ran; a message already saved is not written again) leave the revision,
+the manifest and the value's file as they were. OpenCode's turn monitor writes
+each completed answer again on every quarter-second poll, and each such write
+took the session's lock and rewrote its manifest (three files replaced, two
+disk syncs): a turn of six answers raised the revision 24 times a second, and
+each raise made pages comparing revisions read the session again. A mutation
+that gives no account of its changes still counts as one; one whose operation
+writes only through the store's writers counts only theirs, as Codex's context
+usage report (sent again, unchanged, when Codex replays a thread) and Claude's
+and OpenCode's native metadata writes do. Evidence:
+`tests/server/sessionUnchangedWrites.unit.test.js`.
 
 A session lock's owner record (`sessionLocks.js`) is published whole through
 the same writer but never synced to disk (`durable: false`), and neither is its

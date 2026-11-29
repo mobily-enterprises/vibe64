@@ -290,7 +290,7 @@ async function fixture(t, { scopedConversations = false } = {}) {
       return persisted.writeConversationThinkingMessage(id, message);
     }
   };
-  const runtime = { stateRoot: root, store, getSession: async () => session, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+  const runtime = { stateRoot: root, store, getSession: async () => session, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     renderPrompt: async (_id, input) => ({ prompt: `Context: ${input.request}` }) };
   const context = { sessionId: "test", session, runtime, assistantSelection: selection };
   const processes = [];
@@ -2683,7 +2683,7 @@ for (const busyGoal of [false, true]) test(`main Claude terminal service uses ac
   await store.createSession({ sessionId: "test", runtimeKind: "genesis",
     metadata: { ...f.context.session.metadata, label: "BoundClaude" } });
   const runtime = { ...f.context.runtime, stateRoot: path.join(f.root, "runtime"),
-    projectContextRoot: f.root, store, getSession: id => store.readSession(id), getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    projectContextRoot: f.root, store, getSession: id => store.readSession(id), getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     listSessions: async () => [await store.readSession("test")] };
   const project = {
     ...f.providerOptions.project,

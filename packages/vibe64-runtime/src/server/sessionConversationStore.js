@@ -9,6 +9,7 @@ import {
   createConversationTranscript
 } from "@jskit-ai/assistant-core/server/conversation";
 import { isMissingPathError, isPlainObject, vibe64Error } from "@local/vibe64-core/server/core";
+import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { parseIntegrationSetupRequest } from "../shared/integrationSetupRequest.js";
 import {
   VIBE64_ASSISTANT_ENGINE_ID_SET,
@@ -372,7 +373,7 @@ function createSessionConversationStore({
    * share, the chat saved whole) commits messages, native receipts and runtime
    * metadata together.
    */
-  function conversationRecordTransaction(sessionPaths, callback, write = false, newTurnMetadata = null) {
+  function conversationRecordTransaction(sessionPaths, callback, write = false, newTurnMetadata = null, onWrite = doNothing) {
     let loaded;
     const storage = createConversationStorage({
       async readRecord() {
@@ -380,6 +381,7 @@ function createSessionConversationStore({
         return loaded.record;
       },
       async writeRecord(_scope, next) {
+        onWrite();
         // Transactions cannot change rewind markers; keep the saved ones. The
         // message index JSKIT keeps on the record stays with it for the next one.
         await writeTranscriptLog(path.join(sessionPaths.conversationLogRoot, TRANSCRIPT_LOG_FILE), loaded.saved, {
@@ -541,16 +543,32 @@ function createSessionConversationStore({
     }));
   }
 
+  /**
+   * A transcript transaction under the session's lock when it may write. JSKIT writes the record only when the
+   * transaction changed it, so one that changed nothing (a turn monitor saving an answer already saved, on every
+   * poll) leaves the session's revision and manifest as they were; a store write nested in it counts on its own.
+   */
   function withConversationTransaction(scope, callback, write) {
     const sessionId = typeof scope === "string" ? scope : scope.sessionId;
-    const operation = write ? sessionRecords.mutateSession : archiveAccess.withReadableSessionPaths;
-    return operation(sessionId, (paths) => {
+    let wrote = false;
+    const recordWritten = () => {
+      wrote = true;
+    };
+    const operation = (paths) => {
       const scopedPaths = typeof scope === "string" ? paths : recordFiles.conversationPaths(paths, scope.conversationId);
-      const run = () => conversationRecordTransaction(scopedPaths, callback, write, typeof scope === "string" ? null : scope.turnMetadata);
+      const run = () => conversationRecordTransaction(
+        scopedPaths,
+        callback,
+        write,
+        typeof scope === "string" ? null : scope.turnMetadata,
+        recordWritten
+      );
       // Nested session mutations can have concurrent participants. Serialize
       // transcript writes within that lease as well as between root mutations.
       return write ? enqueueSessionMutation(scopedPaths.conversationLogRoot, run) : run();
-    });
+    };
+    if (!write) return archiveAccess.withReadableSessionPaths(sessionId, operation);
+    return sessionRecords.mutateSession(sessionId, operation, { changed: () => wrote });
   }
 
   /** A read-only transcript transaction for JSKIT's conversation transcript. */

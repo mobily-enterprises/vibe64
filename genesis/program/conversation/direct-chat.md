@@ -1318,7 +1318,18 @@ project whose runtime holds the session (`outputTargetLaunchStart.js`), a browse
 test from the project that registered the session's assistant commands
 (`agentPreviewWorkerRegistry.js`). A change without a project reaches no page. The summary is a second publication of type `entity.summary`, so
 server listeners of session changes match `entity.changed` and see each change
-once. A change never carries the conversation's live text or transcript patch
+once. Of the session a publisher passes, a change's payload names only its
+identity, revision and status, so work that publishes after it changed a
+session (each step of a save or an update, a repository check, a pull request,
+a message's admission, workspace setup) reads those alone, from the session's
+manifest and status (`runtime.getSessionChange`, refused as a whole session's
+read is), not the session's metadata, agent runs and background tasks: 0.5 ms
+and 0.5 KB against 3.8 ms and 76 KB on a session open for two months. A
+publisher whose listeners read more of the session (an engine's turn
+publisher, whose provider usage reads the session's assistant selection) still
+passes the whole session. Evidence:
+`tests/server/sessionChangeReads.unit.test.js`. A change never carries the
+conversation's live text or transcript patch
 (`conversationStream`, `conversationLogPatch`): viewers receive both through
 their conversation subscription, and a streamed delta (`assistant-stream`) is
 not published as a session change at all. A completed turn reloads the
@@ -1687,6 +1698,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-execution/src/server/engines/stdioBridge.js`
 
 - `packages/vibe64-core/src/server/sessionRealtimeEvents.js`
+- `tests/server/sessionChangeReads.unit.test.js`
 - `packages/vibe64-sessions/src/server/projectWatch.js`
 - `packages/vibe64-sessions/src/server/repositoryUpdates.js`
 - `packages/vibe64-sessions/src/shared/projectWatch.js`

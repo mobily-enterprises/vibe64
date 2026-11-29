@@ -86,6 +86,7 @@ async function goalHarness(t, { root: sharedRoot = "", plannedRestart = false } 
   }
   const runtime = { stateRoot: path.join(root, "runtime"), projectContextRoot: root, store,
     getSession: id => store.readSession(id), getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); },
     listSessions: async () => [await store.readSession("test")],
     renderPrompt: async (_id, input) => ({ prompt: `Context: ${input.request}` }) };
   const project = {

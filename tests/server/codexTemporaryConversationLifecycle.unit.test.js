@@ -612,7 +612,7 @@ test("helper work consumes the caller runtime and session without an implicit pr
         explicitRuntimeSessionLookups += 1;
         return session;
       },
-      getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+      getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
       projectContextRoot,
       stateRoot: projectRuntimeRoot
     };
@@ -691,7 +691,7 @@ test("source explanations preserve one pre-resolved profile through the terminal
       async getSession(sessionId) {
         return store.readSession(sessionId);
       },
-      getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+      getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
       projectContextRoot,
       stateRoot: projectRuntimeRoot,
       store
@@ -854,7 +854,7 @@ for (const startFails of [false, true]) {
         async getSession(sessionId) {
           return store.readSession(sessionId);
         },
-        getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+        getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
         projectContextRoot,
         stateRoot: projectRuntimeRoot,
         store
@@ -1114,7 +1114,7 @@ test("terminal renewal callbacks run inside the agent-write lock and hidden seed
         normalReads += 1;
         return session;
       },
-      getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+      getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
       async getSessionForRenewal() {
         renewalReads += 1;
         return {
@@ -1635,7 +1635,7 @@ async function managedProjectScopedSessionFixture(temporaryRoot, slug, sessionId
     async getSession() {
       return store.readSession(sessionId);
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async renderPrompt(_sessionId, { request } = {}) {
       return { prompt: String(request || "Continue.") };
     },
@@ -1855,7 +1855,7 @@ async function withConversationController(operation, {
         async getSession() {
           return session;
         },
-        getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+        getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
         projectContextRoot,
         store: {
           paths() { return {}; },
@@ -2097,7 +2097,7 @@ async function withAgentMessageController(operation, {
     async getSession(sessionId) {
       return store.readSession(sessionId);
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async renderPrompt(_sessionId, { request, task } = {}) {
       captures.renderPrompts.push({ request, task });
       return {
@@ -5557,7 +5557,7 @@ test("a changed session environment retires the previous provider for the same r
           async getSession() {
             return session;
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
           projectContextRoot,
           stateRoot: projectRuntimeRoot
         };
@@ -5679,7 +5679,7 @@ test("Codex sessions retain one shared runtime and concurrent final closes stop 
           async getSession(sessionId) {
             return sessions.get(sessionId);
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
           projectContextRoot,
           stateRoot: projectRuntimeRoot
         };
@@ -5776,7 +5776,7 @@ test("an active chat keeps one composed session context while authored turns sta
     async getSession(sessionId) {
       return store.readSession(sessionId);
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async renderPrompt(_sessionId, { request } = {}) {
       return {
         prompt: String(request || "Continue.")
@@ -6103,7 +6103,7 @@ test("closing a session without recorded Codex ownership leaves the shared runti
           async getSession() {
             return currentSession;
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
           projectContextRoot,
           stateRoot: projectRuntimeRoot
         };
@@ -8095,7 +8095,7 @@ test("server shutdown serializes with an owned runtime before metadata is publis
           async getSession() {
             return session;
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
           projectContextRoot: temporaryRoot,
           stateRoot: projectRuntimeRoot
         };
@@ -8250,7 +8250,7 @@ test("server shutdown proves exit of the exact owned detached runtime", async (t
           async getSession() {
             return session;
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
           projectContextRoot: temporaryRoot,
           stateRoot: projectRuntimeRoot
         };
@@ -8943,7 +8943,7 @@ test("hidden renewal successor shutdown requires its exact explicit cleanup cont
         error.code = "vibe64_session_renewal_private";
         throw error;
       },
-      getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
+      getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
     };
     project.createRuntime = () => hiddenRuntime;
     project.createRuntimeWithoutSource = project.createRuntime;

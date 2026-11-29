@@ -37,14 +37,38 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
 
 const agentRunFileCache = createParsedFileCache(256);
-// Each session's metadata values, by its metadata folder, reused while the folder is unchanged: every writer publishes
-// a value by rename or removes it, and either changes the folder's modification time, so one stat of the folder
-// stands in for reading every value on each session read. A folder changed within the last two seconds is read again
-// the next time, since a change within the same timestamp step (as coarse as two seconds on some filesystems) can leave
-// that time as it was.
+// Each session's metadata values, by its metadata folder. Every writer, in this process or another, publishes a value
+// by renaming a new file over it or removes it, so a value is read again only when its file's identity (device, inode,
+// size, modification time) changed, and a write reads back one file, not every value. A value's file changed within
+// the last two seconds is read on each read until it settles: a timestamp step is as coarse as two seconds on some
+// filesystems, and ext4 gives a new file the inode a replaced one has just freed, so two replacements within one step
+// can leave the very identity a read saw. A folder unchanged since a read that found it settled has had nothing added,
+// replaced or removed, so one stat of the folder stands in for every value.
 const metadataFolderCache = new Map();
 const METADATA_FOLDER_CACHE_LIMIT = 512;
-const METADATA_FOLDER_SETTLED_NS = 2_000_000_000n;
+const METADATA_SETTLED_NS = 2_000_000_000n;
+
+async function statIfExists(filePath) {
+  try {
+    return await stat(filePath, { bigint: true });
+  } catch (error) {
+    if (isMissingPathError(error)) return null;
+    throw error;
+  }
+}
+
+/**
+ * One metadata value, as `{ text, identity }`: the value read before when its file has that identity still, else
+ * read now. `identity` is set only for a value whose file had settled before `settledBefore`, so only those are reused.
+ */
+async function readMetadataValueFile(filePath, previous, settledBefore) {
+  const stats = await statIfExists(filePath);
+  const identity = stats ? fileIdentity(stats) : "";
+  if (identity && previous?.identity === identity) return previous;
+  const text = toText(await readTextIfExists(filePath));
+  return stats && stats.mtimeNs < settledBefore ? { identity, text } : { identity: "", text };
+}
+
 // Whether a session has an active agent run, by its runs folder, for the
 // session list's every refresh. A run write here forgets its folder's answer
 // and a change from elsewhere changes the folder, so only then are runs reread.
@@ -81,30 +105,27 @@ function createSessionRecordFiles({ state, storePaths }) {
    */
   async function readUnboundMetadataFromPaths(sessionPaths) {
     const folderPath = sessionPaths.metadataRoot;
-    const folder = folderPath ? await stat(folderPath, { bigint: true }).catch((error) => {
-      if (isMissingPathError(error)) return null;
-      throw error;
-    }) : null;
+    const folder = folderPath ? await statIfExists(folderPath) : null;
     const identity = folder ? `${folder.dev}:${folder.ino}:${folder.mtimeNs}:${folder.ctimeNs}` : "";
     const cached = metadataFolderCache.get(folderPath);
-    if (identity && cached?.identity === identity) return { ...cached.metadata };
-    const settled = Boolean(folder) && folder.mtimeNs < BigInt(Date.now()) * 1_000_000n - METADATA_FOLDER_SETTLED_NS;
+    if (identity && cached?.identity === identity && cached.metadata) return { ...cached.metadata };
+    const settledBefore = BigInt(Date.now()) * 1_000_000n - METADATA_SETTLED_NS;
     const names = sortedFileNames(
       await readDirectoryEntries(folderPath),
       (name) => METADATA_NAME_PATTERN.test(name)
     );
+    const values = new Map();
     const metadataEntries = await Promise.all(
       names.map(async (name) => {
-        return [
-          name,
-          toText(await readTextIfExists(metadataFilePath(sessionPaths, name)))
-        ];
+        const value = await readMetadataValueFile(metadataFilePath(sessionPaths, name), cached?.values.get(name), settledBefore);
+        if (value.identity) values.set(name, value);
+        return [name, value.text];
       })
     );
     const metadata = Object.fromEntries(metadataEntries);
     metadataFolderCache.delete(folderPath);
-    if (settled) {
-      metadataFolderCache.set(folderPath, { identity, metadata });
+    if (folder) {
+      metadataFolderCache.set(folderPath, { identity, metadata: folder.mtimeNs < settledBefore ? metadata : null, values });
       if (metadataFolderCache.size > METADATA_FOLDER_CACHE_LIMIT) {
         metadataFolderCache.delete(metadataFolderCache.keys().next().value);
       }

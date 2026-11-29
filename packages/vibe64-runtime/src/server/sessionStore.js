@@ -208,6 +208,7 @@ function createVibe64SessionStore(options = {}) {
     readMetadataValue: sessionRecords.readMetadataValue,
     readSession: sessionRecords.readSession,
     readSessionForRenewal: sessionRecords.readSessionForRenewal,
+    readSessionChange: sessionRecords.readSessionChange,
     readSessionRenewalStateRecord: locks.readSessionRenewalStateRecord,
     readSessionSourceDescriptor: sessionRecords.readSessionSourceDescriptor,
     readSessionNativeDescriptor: sessionRecords.readSessionNativeDescriptor,
