@@ -50,9 +50,10 @@ const session = useEndpointResource({
     paths.api(VIBE64_SESSIONS_API_SUFFIX, { surface: VIBE64_SURFACE_ID, params: { slug: project.value } }), sessionId.value)),
   queryKey: computed(() => [...vibe64SessionQueryKey(VIBE64_SURFACE_ID, ROUTE_VISIBILITY_PUBLIC, project.value), sessionId.value, "project-message"]),
   queryOptions: { refetchOnMount: false, refetchOnWindowFocus: false },
+  // A reconnect reads it through the editor's query recovery (vibe64LiveQueryRecovery.js).
   realtime: {
-    events: [VIBE64_SESSION_SUMMARY_CHANGED_EVENT, "connect"],
-    // Its own session's rename (or a change that names no reason), never another session's; a reconnect names none.
+    event: VIBE64_SESSION_SUMMARY_CHANGED_EVENT,
+    // Its own session's rename (or a change that names no reason), never another session's.
     matches: ({ payload = {} } = {}) =>
       (!payload.projectSlug || payload.projectSlug === project.value) && (!payload.sessionId || payload.sessionId === sessionId.value) &&
       (!payload.reason || payload.reason === "session-renamed")

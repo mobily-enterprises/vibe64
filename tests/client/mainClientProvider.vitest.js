@@ -44,6 +44,7 @@ describe("MainClientProvider realtime integration", () => {
     const registeredComponents = new Map();
     const realtime = createRealtimeDouble();
     const invalidateQueries = vi.fn(async () => null);
+    const refetchQueries = vi.fn(async () => null);
     const runtime = createCapabilityRuntime({
       providers: [MainClientProvider],
       inputs: {
@@ -52,7 +53,7 @@ describe("MainClientProvider realtime integration", () => {
             registeredComponents.set(id, component);
           }
         },
-        "client.query": { invalidateQueries },
+        "client.query": { invalidateQueries, refetchQueries },
         "client.realtime": realtime
       }
     });
@@ -61,15 +62,23 @@ describe("MainClientProvider realtime integration", () => {
     expect(registeredComponents.size).toBe(5);
     await realtime.emit("connect");
 
+    // Every Vibe64 query is marked stale, and the ones on screen are read again in the same tick.
     expect(invalidateQueries).toHaveBeenCalledTimes(1);
     const [{ predicate, refetchType }] = invalidateQueries.mock.calls[0];
-    expect(refetchType).toBe("active");
+    expect(refetchType).toBe("none");
     expect(predicate({ queryKey: ["vibe64", "project", "beepollen", "sessions"] })).toBe(true);
     expect(predicate({ queryKey: ["other", "project", "beepollen"] })).toBe(false);
+    expect(refetchQueries).toHaveBeenCalledTimes(1);
+    const [{ predicate: refetched, type }, options] = refetchQueries.mock.calls[0];
+    expect(type).toBe("active");
+    expect(options).toBeUndefined();
+    expect(refetched({ queryKey: ["vibe64", "project", "beepollen", "sessions"] })).toBe(true);
+    expect(refetched({ queryKey: ["other", "project", "beepollen"] })).toBe(false);
 
     await runtime.shutdown();
     await realtime.emit("connect");
     expect(invalidateQueries).toHaveBeenCalledTimes(1);
+    expect(refetchQueries).toHaveBeenCalledTimes(1);
   });
 
   it("recognises Vibe64 live queries by their key", () => {
@@ -80,15 +89,18 @@ describe("MainClientProvider realtime integration", () => {
   it("attaches directly to the realtime capability and returns an explicit detach function", () => {
     const realtime = createRealtimeDouble();
     const invalidateQueries = vi.fn();
+    const refetchQueries = vi.fn();
     const detach = attachVibe64RealtimeQueryRecovery({
-      queryClient: { invalidateQueries },
+      queryClient: { invalidateQueries, refetchQueries },
       realtime
     });
 
     realtime.emit("connect");
     expect(invalidateQueries).toHaveBeenCalledTimes(1);
+    expect(refetchQueries).toHaveBeenCalledTimes(1);
     detach();
     realtime.emit("connect");
     expect(invalidateQueries).toHaveBeenCalledTimes(1);
+    expect(refetchQueries).toHaveBeenCalledTimes(1);
   });
 });

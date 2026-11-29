@@ -1,9 +1,8 @@
-import { computed, onScopeDispose, ref } from "vue";
+import { computed, ref } from "vue";
 import { useQueryClient } from "@tanstack/vue-query";
 import { ROUTE_VISIBILITY_PUBLIC } from "@jskit-ai/kernel/shared/support/visibility";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
 import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
-import { useRealtimeSocket } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import { crashBugReport } from "@local/vibe64-core/shared/crashText";
 import { writeClipboardText } from "@/lib/clipboard.js";
 import {
@@ -58,7 +57,8 @@ function useVibe64CrashActions() {
 
 /**
  * The crashes nobody has acknowledged yet, for the banner on every page. It is read again whenever the realtime
- * connection comes back, as it does after the restart that follows a crash, and when the tab is focused again.
+ * connection comes back, as it does after the restart that follows a crash, through the editor's query recovery
+ * (vibe64LiveQueryRecovery.js), and when the tab is focused again.
  */
 function useVibe64CrashSummary() {
   const resource = useEndpointResource({
@@ -69,11 +69,6 @@ function useVibe64CrashSummary() {
     // A banner that cannot load stays away rather than adding a recovery notice to every page.
     requestRecovery: false
   });
-  const socket = useRealtimeSocket();
-  const reconnected = () => void resource.reload();
-  socket.on("connect", reconnected);
-  onScopeDispose(() => socket.off("connect", reconnected));
-
   const { acknowledge, acknowledging, actionError, copiedId, copyReport } = useVibe64CrashActions();
   const summary = computed(() => (resource.data.value?.ok === true ? resource.data.value : null));
   const latest = computed(() => summary.value?.latest || null);

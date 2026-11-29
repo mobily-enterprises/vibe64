@@ -1,7 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ROUTE_VISIBILITY_PUBLIC } from "@jskit-ai/kernel/shared/support/visibility";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
-import { useRealtimeSocket } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import { STUDIO_PLANNED_RESTART_ENDPOINT } from "@/lib/studioGateApi.js";
 import { clientUpdateOffer, dismissClientUpdateOffer, hostClientUpdateOffer } from "@/lib/vibe64ClientUpdateOffer.js";
 import { editorReconnect } from "@/lib/vibe64EditorReconnect.js";
@@ -9,7 +8,7 @@ import { plannedRestartPausedLabel } from "@/lib/vibe64PlannedRestartPresentatio
 import { VIBE64_SURFACE_ID } from "@/lib/vibe64RequestConfig.js";
 
 // A notice gives five minutes' warning: a read every 20 seconds shows it in time, and the realtime connection's return
-// after the restart reads it again at once.
+// after the restart reads it again at once, through the editor's query recovery (vibe64LiveQueryRecovery.js).
 const POLL_MS = 20_000;
 // The restart this browser was already shown, so its banner after the restart shows once.
 const SHOWN_KEY = "vibe64.plannedRestart.shown";
@@ -45,9 +44,6 @@ function usePlannedRestartWatch() {
     // A check that cannot load shows nothing rather than a recovery notice on every page.
     requestRecovery: false
   });
-  const socket = useRealtimeSocket();
-  const reconnected = () => void resource.reload();
-  socket.on("connect", reconnected);
   const endHosting = hostClientUpdateOffer();
   // Unreachable now is "Updating…" in a moment, or answered (and the banner back) at once.
   shared.updating.value = editorReconnect.unreachable();
@@ -69,7 +65,6 @@ function usePlannedRestartWatch() {
     tick();
   }, { immediate: true });
   onScopeDispose(() => {
-    socket.off("connect", reconnected);
     stopTicking();
     endHosting();
     stopFollowingEditor();
