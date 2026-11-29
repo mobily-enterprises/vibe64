@@ -109,13 +109,18 @@ only when it is smaller; images and woff/woff2 fonts are compressed already.
 The server (`server/lib/spaFallback.js`) sends the copy the request's
 `Accept-Encoding` accepts, brotli first, with `Vary: Accept-Encoding`; a build
 file is never compressed per request. Every other text answer the server holds
-whole (JSON, HTML, script or plain text) of at least 1 KB goes out gzip encoded
-to a client whose `Accept-Encoding` takes gzip, encoded on libuv's thread pool
+whole (JSON, script or plain text) of at least 1 KB goes out gzip encoded to a
+client whose `Accept-Encoding` takes gzip, encoded on libuv's thread pool
 (`server/lib/answerCompression.js`, registered before any route in
 `server.js`); a stream, an answer already encoded, partial content and binary
-types go out as they are, and each text answer carries `Vary: Accept-Encoding`.
-A session list of 136 KB is 4 KB on the wire
-(`editorAnswerCompression.unit.test.js`). Vite names every file it writes under `assets/` by
+types go out as they are, and each text answer it may encode carries
+`Vary: Accept-Encoding`. An HTML page goes out as it is too: JSKIT's kernel
+writes the app's environment tag into every page in an `onSend` hook that its
+runtime registers after this one and that reads the payload as text, so a page
+encoded first would reach the browser as gzip bytes rewritten as UTF-8, which
+it cannot decode (`net::ERR_CONTENT_DECODING_FAILED`, a page that never loads).
+A session list of 136 KB is 4 KB on the wire, and the build's page arrives
+whole with its environment tag (`editorAnswerCompression.unit.test.js`). Vite names every file it writes under `assets/` by
 its content's hash, however the build splits the client, and the build has no
 `public/assets/` to copy there unhashed (`webBuildFiles.unit.test.js` checks
 both), so each file there is `public, max-age=31536000, immutable` and a browser

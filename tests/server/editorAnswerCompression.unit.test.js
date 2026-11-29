@@ -1,7 +1,8 @@
 // The editor's JSON answers went out uncompressed: a project page's session list for a session open for months was
 // 136 KB as sent (1.8 MB before the engines' delivery record left it), and 4.5 KB once compressed, re-read on every
 // change by every open page. The editor's server now compresses each text answer of a kilobyte or more for a client
-// that accepts it. Streams, already encoded answers, partial content and binary types go out as they are.
+// that accepts it. Streams, already encoded answers, partial content, binary types and HTML pages, which JSKIT's
+// kernel rewrites after the editor's own hooks, go out as they are.
 import assert from "node:assert/strict";
 import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
