@@ -461,6 +461,35 @@ test("a release whose fixed names or need names meet a value the service holds a
   assert.deepEqual([one.environment.REGION, "DB_URL" in one.environment], ["us", false], "the release's value; no url before the link");
 });
 
+test("a setting's format is taken as mobilynet takes it: on a string setting, { minLength, characters } one or both, each in range, and a default or value keeps to it", async () => {
+  const { production } = world();
+  let made = 40;
+  /** What mobilynet refuses of the shop's declaration with this setting `key`, under each field; {} once it takes it. */
+  const fieldsOf = async (key) => {
+    made += 1;
+    const answer = await production.createRelease("shop", upload({ ...SHOP, settings: { ...SHOP.settings, key } }, String(made))).then(() => null, (error) => error);
+    return answer ? answer.details.fieldErrors : {};
+  };
+  const SHAPE = "On a string setting: { minLength, characters }, one or both.";
+  const CHARACTERS = "Up to 200 printable ASCII characters, a - between two a range, such as A-Za-z0-9.";
+  for (const [one, field, why] of [
+    [{ type: "integer", format: { minLength: 2 } }, "format", SHAPE],
+    [{ type: "string", format: {} }, "format", SHAPE],
+    [{ type: "string", format: "A-Z" }, "format", SHAPE],
+    [{ type: "string", format: { pattern: "^[A-Z]+$" } }, "format", SHAPE],
+    [{ type: "string", format: { minLength: 0 } }, "format.minLength", "A whole number from 1 to 4096."],
+    [{ type: "string", format: { minLength: 4097 } }, "format.minLength", "A whole number from 1 to 4096."],
+    [{ type: "string", format: { characters: "z-a" } }, "format.characters", CHARACTERS],
+    [{ type: "string", format: { characters: "a b" } }, "format.characters", CHARACTERS],
+    [{ type: "string", format: { characters: "x".repeat(201) } }, "format.characters", CHARACTERS],
+    [{ type: "string", format: { minLength: 4, characters: "a-f0-9" }, default: "abc" }, "default", "The app's rule for it: at least 4 characters, each one of a-f0-9."],
+    [{ type: "string", format: { characters: "a-f0-9" }, value: "abcg" }, "value", "The app's rule for it: each one of a-f0-9."]
+  ]) assert.deepEqual(await fieldsOf(one), { [`declaration.settings.key.${field}`]: why }, JSON.stringify(one));
+  // A - first or last is itself; a fact is mobilynet's, which no format checks.
+  assert.deepEqual(await fieldsOf({ type: "string", format: { minLength: 4, characters: "-a-f0-9" }, default: "ab-12" }), {});
+  assert.deepEqual(await fieldsOf({ type: "string", format: { minLength: 40 }, value: { mobilynet: "hostname" } }), {});
+});
+
 const NOT_READ = "The release it is moving to isn't read yet (its refresh is queued or starting): try again once that refresh is building; its build reads the release first.";
 /** The names of an instance's or a refresh target's settings and secrets that start with `prefix`. */
 const namesFrom = (values, prefix) => [...Object.keys(values.settings ?? {}), ...Object.keys(values.secrets ?? {})].filter((name) => name.startsWith(prefix)).sort();
