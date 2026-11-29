@@ -414,7 +414,7 @@ async function createServer(options = {}) {
   registerEditorFraming(app, { env: runtimeEnv });
   // Before any route, so a late answer or a request its client gave up on is logged from its arrival.
   registerSlowRequestLog(app, { logger: app.log });
-  // Before any plugin or route, so every text answer it holds whole goes out compressed to a client that accepts it.
+  // Before any plugin or route, so each text answer it holds whole, pages aside, goes out compressed to a client.
   registerAnswerCompression(app);
   // Before any plugin or route, so a request that arrives while the server stops runs none of them. Hooks that only
   // time or label answers may come before it.

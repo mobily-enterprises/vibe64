@@ -5,6 +5,10 @@ const compress = promisify(gzip);
 // Below this an answer gains too little for the encoding's own cost and header.
 const MIN_COMPRESSED_BYTES = 1024;
 const TEXT_TYPE = /^(?:text\/|application\/(?:[\w.+-]+\+)?(?:json|javascript|xml))/iu;
+// JSKIT's kernel writes the app's environment into every HTML page in an onSend hook of its own
+// (registerAppEnvironmentPage), which createInstalledRuntime registers after this one and which reads the payload as
+// text: a page encoded here would leave as its gzip bytes rewritten as UTF-8, which no browser can decode.
+const PAGE_TYPE = /^text\/html\b/iu;
 
 /** Whether the request's Accept-Encoding takes gzip (or `*`) at a quality above zero. */
 function acceptsGzip(header = "") {
@@ -21,17 +25,19 @@ function acceptsGzip(header = "") {
 }
 
 /**
- * Every text answer the server holds whole (JSON, HTML, script, plain text) of a kilobyte or more goes out gzip
- * encoded to a client that accepts it, encoded on libuv's thread pool rather than the event loop. A stream (a file,
- * an event stream, a Preview's forwarded answer), an answer already encoded, partial content and binary types go out
- * as they are. The build's own files are compressed when it is built (tooling/release/precompress-assets.mjs).
+ * Every text answer the server holds whole (JSON, script, plain text) of a kilobyte or more goes out gzip encoded to
+ * a client that accepts it, encoded on libuv's thread pool rather than the event loop. A stream (a file, an event
+ * stream, a Preview's forwarded answer), an answer already encoded, partial content, binary types and HTML pages,
+ * which JSKIT rewrites after this hook, go out as they are. The build's own files are compressed when it is built
+ * (tooling/release/precompress-assets.mjs).
  * @param {import("fastify").FastifyInstance} fastify
  */
 function registerAnswerCompression(fastify) {
   fastify.addHook("onSend", async (request, reply, payload) => {
     if (typeof payload !== "string" && !Buffer.isBuffer(payload)) return payload;
     if (reply.statusCode === 206 || reply.getHeader("content-encoding")) return payload;
-    if (!TEXT_TYPE.test(String(reply.getHeader("content-type") || ""))) return payload;
+    const type = String(reply.getHeader("content-type") || "");
+    if (!TEXT_TYPE.test(type) || PAGE_TYPE.test(type)) return payload;
     // A cache between the two keeps one answer per encoding.
     const vary = String(reply.getHeader("vary") || "");
     if (!/(?:^|,)\s*(?:accept-encoding|\*)\s*(?:,|$)/iu.test(vary)) reply.header("vary", vary ? `${vary}, Accept-Encoding` : "Accept-Encoding");

@@ -1,7 +1,8 @@
 // The editor's JSON answers went out uncompressed: a project page's session list for a session open for months was
 // 136 KB as sent (1.8 MB before the engines' delivery record left it), and 4.5 KB once compressed, re-read on every
 // change by every open page. The editor's server now compresses each text answer of a kilobyte or more for a client
-// that accepts it. Streams, already encoded answers, partial content and binary types go out as they are.
+// that accepts it. Streams, already encoded answers, partial content, binary types and HTML pages, which JSKIT's
+// kernel rewrites after the editor's own hooks, go out as they are.
 import assert from "node:assert/strict";
 import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,6 +19,12 @@ process.env[VIBE64_RUNTIME_NAMESPACE_ENV] = "editor-answer-compression";
 const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const LIST = { ok: true, sessions: Array.from({ length: 40 }, (_, index) => ({ sessionId: `session-${index}`, metadata: { branch: `feature-${index}`, title: "A session the project page lists" } })) };
 const ACCEPTS = { "accept-encoding": "gzip, deflate, br, zstd" };
+// The build's page as Vite writes it, well over a kilobyte: its head preloads each of the client's chunks.
+const PAGE = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><title>Vibe64</title>${
+  Array.from({ length: 60 }, (_, index) => `<link rel="modulepreload" crossorigin href="/assets/chunk-${index}-a1b2c3d4.js">`).join("")
+}</head><body><div id="app"></div></body></html>`;
+// The tag JSKIT's kernel writes into every HTML page the server sends (registerAppEnvironmentPage), naming APP_ENV.
+const APP_ENVIRONMENT_META = /<meta name="jskit-app-environment" content="[a-z]+">/u;
 
 /** The editor's server on an app root of its own, with routes standing for each kind of answer. */
 async function startEditor(t) {
@@ -30,7 +37,7 @@ async function startEditor(t) {
   }
   await symlink(path.join(sourceRoot, "node_modules"), path.join(appRoot, "node_modules"));
   await mkdir(path.join(appRoot, "dist"));
-  await writeFile(path.join(appRoot, "dist/index.html"), "<!doctype html><html><head><title>Vibe64</title></head><body></body></html>");
+  await writeFile(path.join(appRoot, "dist/index.html"), PAGE);
   const app = await createServer({
     appRoot,
     runtimeProfile: { authRequired: false, local: false, mode: "composed", projectCatalogEnabled: true, singleTargetRoot: "" },
@@ -74,4 +81,21 @@ test("the editor compresses a large JSON answer for a client that accepts it, an
   assert.equal(encoded.rawPayload.toString(), "already encoded", "an encoded answer is not encoded again");
   const head = await app.inject({ method: "HEAD", url: "/api/compression-proof/list", headers: ACCEPTS });
   assert.equal(head.statusCode, 200);
+});
+
+// A page went out gzip encoded and then had JSKIT's environment tag written into the encoded bytes read as text, so
+// a browser could not decode it (net::ERR_CONTENT_DECODING_FAILED) and never finished loading the editor.
+test("a page the editor sends a browser that accepts gzip decodes whole, with the app's environment named in it", async (t) => {
+  const app = await startEditor(t);
+
+  const page = await app.inject({ method: "GET", url: "/app/project/example-target-app/dashboard/env", headers: ACCEPTS });
+  assert.equal(page.statusCode, 200);
+  assert.match(String(page.headers["content-type"]), /^text\/html/u);
+  let html = "";
+  assert.doesNotThrow(() => {
+    html = page.headers["content-encoding"] === "gzip" ? gunzipSync(page.rawPayload).toString() : page.rawPayload.toString();
+  }, `the page decodes as its Content-Encoding (${page.headers["content-encoding"] ?? "none"}) says`);
+  assert.match(html, APP_ENVIRONMENT_META, "the page names the app's environment");
+  assert.equal(html.replace(APP_ENVIRONMENT_META, ""), PAGE, "the page is the build's, with only that tag added");
+  assert.equal(Number(page.headers["content-length"]), page.rawPayload.length);
 });
