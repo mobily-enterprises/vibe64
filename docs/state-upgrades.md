@@ -2441,7 +2441,8 @@ test host, check took 0.8 s (1.1 s CPU, 274 MB peak resident memory against 112
 MB before it started) and apply 2.0 s (2.6 s CPU, 311 MB peak); afterwards a
 fresh process counted the chat's turns in 8 ms and wrote a message in 11 ms.
 Focused evidence: `chatHistorySegmentsUpgrade.unit.test.js`,
-`chatHistorySegments.unit.test.js` and `stateUpgradePlan.unit.test.js`.
+`chatHistorySegments.unit.test.js`, `stateUpgradePlan.unit.test.js` and
+`stateUpgrades.unit.test.js`.
 
 ## Auto plan handoff (no upgrade)
 
