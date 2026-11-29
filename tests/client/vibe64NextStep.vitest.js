@@ -15,7 +15,9 @@ afterEach(() => { app?.unmount(); feedback.report.mockReset(); });
 function mount(request) {
   const props = ref({ request, step: assistantNextStep({ request, mode: "auto" }), active: true });
   const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
-  app = renderer.createApp({ render: () => h({ ...NextStep, render: () => null }, props.value) });
+  // One component for the whole test: a new one per render would mount a new card each time the props change.
+  const component = { ...NextStep, render: () => null };
+  app = renderer.createApp({ render: () => h(component, props.value) });
   app.provide(ssrContextKey, { modules: new Set() });
   app.mount({});
   return { props };
