@@ -34,6 +34,7 @@ import {
 import {
   HISTORY_DIRECTORY,
   createChatHistory,
+  readOnceMoreIfHistoryMoved,
   turnFact,
   turnFacts,
   writeConversationRecord
@@ -116,6 +117,31 @@ function normalizeConversationTurnMetadata(value = null) {
         .filter(([, version]) => typeof version === "string" && /^[a-f0-9]{64}$/u.test(version)))
     } : {})
   };
+}
+
+/**
+ * The chat's saved current file (`conversation-log/transcript.jsonl`, see
+ * sessionTranscriptLog.js) as `{ saved, record }`: saved is what the next
+ * append starts from, null while the chat has no transcript yet. Its older
+ * turns are its history (sessionTranscriptHistory.js), which the record's
+ * header describes. A chat still in a previous release's shape is refused
+ * until the offline upgrade has converted it; reading never converts it.
+ */
+async function readConversationRecord(sessionPaths) {
+  try {
+    const saved = await readTranscriptLog(path.join(sessionPaths.conversationLogRoot, TRANSCRIPT_LOG_FILE));
+    return { saved, record: saved.record };
+  } catch (error) {
+    if (!isMissingPathError(error)) throw error;
+  }
+  const entries = await readDirectoryEntries(sessionPaths.conversationLogRoot);
+  if (entries.some((entry) => CONVERSATION_TURN_ID_PATTERN.test(entry.name) ||
+    [LEGACY_TRANSCRIPT_FILE, "rewound.json", "message-ids.json"].includes(entry.name))) {
+    throw conversationUpgradeRequired();
+  }
+  // History without the current file that names it is damage, never an empty chat.
+  if (entries.some((entry) => entry.name === HISTORY_DIRECTORY)) throw unsupportedTranscript();
+  return { saved: null, record: emptyTranscriptRecord() };
 }
 
 /**
@@ -351,31 +377,6 @@ function createSessionConversationStore({
   }
 
   /**
-   * The chat's saved current file (`conversation-log/transcript.jsonl`, see
-   * sessionTranscriptLog.js) as `{ saved, record }`: saved is what the next
-   * append starts from, null while the chat has no transcript yet. Its older
-   * turns are its history (sessionTranscriptHistory.js), which the record's
-   * header describes. A chat still in a previous release's shape is refused
-   * until the offline upgrade has converted it; reading never converts it.
-   */
-  async function readConversationRecord(sessionPaths) {
-    try {
-      const saved = await readTranscriptLog(path.join(sessionPaths.conversationLogRoot, TRANSCRIPT_LOG_FILE));
-      return { saved, record: saved.record };
-    } catch (error) {
-      if (!isMissingPathError(error)) throw error;
-    }
-    const entries = await readDirectoryEntries(sessionPaths.conversationLogRoot);
-    if (entries.some((entry) => CONVERSATION_TURN_ID_PATTERN.test(entry.name) ||
-      [LEGACY_TRANSCRIPT_FILE, "rewound.json", "message-ids.json"].includes(entry.name))) {
-      throw conversationUpgradeRequired();
-    }
-    // History without the current file that names it is damage, never an empty chat.
-    if (entries.some((entry) => entry.name === HISTORY_DIRECTORY)) throw unsupportedTranscript();
-    return { saved: null, record: emptyTranscriptRecord() };
-  }
-
-  /**
    * The session lease owns cross-process exclusion; JSKIT owns the transaction,
    * over the current turns. History turns are read and written through JSKIT's
    * own transaction over the segment that holds them (createChatHistory), so
@@ -384,6 +385,11 @@ function createSessionConversationStore({
    * commits messages, native receipts and runtime metadata together.
    */
   function conversationRecordTransaction(sessionPaths, callback, write = false, newTurnMetadata = null) {
+    if (write) return recordTransaction(sessionPaths, callback, true, newTurnMetadata);
+    return readOnceMoreIfHistoryMoved(() => recordTransaction(sessionPaths, callback, false, newTurnMetadata));
+  }
+
+  function recordTransaction(sessionPaths, callback, write, newTurnMetadata) {
     let loaded;
     let history;
     let summary;
@@ -560,7 +566,7 @@ function createSessionConversationStore({
   }
 
   async function readFirstUserMessage(sessionId) {
-    return archiveAccess.withReadableSessionPaths(sessionId, async (paths) => {
+    return archiveAccess.withReadableSessionPaths(sessionId, (paths) => readOnceMoreIfHistoryMoved(async () => {
       const { record, saved } = await readConversationRecord(paths);
       const first = await createChatHistory(paths.conversationLogRoot, record, saved?.identity || "").firstUserMessage();
       if (first) return first;
@@ -569,7 +575,7 @@ function createSessionConversationStore({
         if (user) return user;
       }
       return null;
-    });
+    }));
   }
 
   async function readSessionConversation(sessionId, conversationId) {

@@ -1218,7 +1218,10 @@ is kept; segments are read once per transaction and never cached after it. A
 change to history writes its new files first, under names no published state
 uses, then publishes the current file, which is the commit: a stop before it
 leaves the chat as it was. Files that neither the new state nor the one before it
-name are then removed, so a reader still on the state before finds its files.
+name are then removed, so a reader still on the state before finds its files; a
+read that started two history changes ago, and finds a file its current file
+names gone, starts once more from the newest current file, and only a second
+such refusal reaches the caller (`chatHistorySegments.unit.test.js`).
 A page, a turn count, a receipt, a status and a message therefore read the
 current file, at most one segment and one shard, at 500 turns as at 12,000
 (`chatHistoryBounds.unit.test.js`). Reading every turn stays correct and reads

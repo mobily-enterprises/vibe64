@@ -542,6 +542,24 @@ function createChatHistory(logRoot, record, identity = "") {
 }
 
 /**
+ * A read starts from one current file and opens the history files it names only when it needs them. A writer removes
+ * the files that neither its new state nor the one before name, so a read that started two history changes ago can
+ * find one gone, refused as changed (createChatHistory's historyFile). It starts once more from the newest current
+ * file, whose files are there; a second such refusal reaches the caller, as before.
+ * @template T
+ * @param {() => Promise<T>} read
+ * @returns {Promise<T>}
+ */
+async function readOnceMoreIfHistoryMoved(read) {
+  try {
+    return await read();
+  } catch (error) {
+    if (error?.code !== changedTranscript().code) throw error;
+    return read();
+  }
+}
+
+/**
  * Saves a transaction's record: an append or a whole current file as sessionTranscriptLog.js saves it, unless the
  * record outgrows the current file or the transaction changed history, when history's new files are written first
  * and the current file is published over them (see the top of this file). Callers hold the session's mutation lease.
@@ -609,6 +627,7 @@ export {
   checkConversationFiles,
   conversationFiles,
   createChatHistory,
+  readOnceMoreIfHistoryMoved,
   turnFact,
   turnFacts,
   writeConversationRecord
