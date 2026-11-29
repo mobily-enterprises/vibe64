@@ -3224,7 +3224,18 @@ test("Main OpenCode browser facade keeps original action authority and live nati
       }
     }
   });
-  const sessions = createSessionService({ actions, project: f.project, terminals: f.service });
+  // A held delivery's end, as Vibe64 logs it once its delivery check can read the outcome.
+  const deliveryEnds = [];
+  const heard = (fields) => {
+    if (fields?.event === "vibe64.agent_message.send_timing") deliveryEnds.shift()?.resolve(fields);
+  };
+  const logger = { ...silentLogger, info: heard, warn: heard, child: () => logger };
+  const deliveryEnd = () => {
+    const ended = Promise.withResolvers();
+    deliveryEnds.push(ended);
+    return ended.promise;
+  };
+  const sessions = createSessionService({ actions, logger, project: f.project, terminals: f.service });
   actions.register({ contributorId: "test.main-opencode-sessions", domain: "vibe64-sessions",
     actions: createSessionActions({ sessions: withMainChatOperations(sessions) }).map(definition => ({
       channels: ["api", "automation", "internal"], surfaces: ["app"], ...definition
@@ -3254,17 +3265,26 @@ test("Main OpenCode browser facade keeps original action authority and live nati
   });
   try {
     const input = { messageId: "main-opencode-browser-send", text: "Read the actual source" };
+    const ended = deliveryEnd();
     const sent = await facade.send(input);
     nativeStart.resolve();
+    // Its delivery outlasted the held answer: the send says the message is held and what it waits for, and its
+    // delivery check follows it to its receipt.
     assert.equal(sent.ok, true, JSON.stringify(sent));
-    assert.equal(sent.delivered, true);
+    assert.deepEqual([sent.delivered, sent.status, sent.messageId], [false, "queued", input.messageId], JSON.stringify(sent));
+    assert.equal(typeof sent.waitingFor, "string", JSON.stringify(sent));
     await streamed.promise;
+    assert.equal((await ended).messageId, input.messageId);
+    assert.equal((await facade.inspectDelivery({ messageId: input.messageId })).status, "accepted");
     assert.equal((await facade.read()).status, "working");
     assert.equal(f.processStarts.length, 1);
-    assert.equal((await facade.send(input)).delivered, true);
+    const duplicate = await facade.send(input);
+    assert.equal(duplicate.delivered, true, JSON.stringify(duplicate));
     assert.equal(f.promptCalls.length, 1, "the original receipt prevents duplicate native dispatch");
+    // Neither answer exposes the native turn; the held answer's status is the product's own (queued).
     for (const field of ["session", "turnId", "threadId", "nativeIdentity", "nativeResult", "status", "workdir"]) {
-      assert.equal(Object.hasOwn(sent, field), false, `Product acceptance must not expose ${field}`);
+      assert.equal(Object.hasOwn(duplicate, field), false, `Product acceptance must not expose ${field}`);
+      if (field !== "status") assert.equal(Object.hasOwn(sent, field), false, `A held answer must not expose ${field}`);
     }
     assert.ok(events.every(event => event.conversationId === id &&
       !Object.hasOwn(event, "session") && !Object.hasOwn(event, "nativeResult")));
