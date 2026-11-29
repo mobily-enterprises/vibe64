@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as contracts from "../../packages/vibe64-sessions/src/server/assistantContracts.js";
+import { AFTER_PLAN_PASS_ORDER } from "../../packages/vibe64-runtime/src/shared/assistantFinishing.js";
 
 const long = (length) => "x".repeat(length);
 const strings = (keys, length = 5000) => Object.fromEntries(keys.map((key) => [key, long(length)]));
@@ -44,6 +45,14 @@ for (const [name, tool] of Object.entries(tools)) {
     assert.equal(output.ok, false);
   });
 }
+
+// Colleague changes a chat's After a plan ticks from what this description says, so it names the passes in the order
+// the server takes and refuses them in (29 Nov: Genesis 1.10.34 added the Test pass after the Review, and the
+// description still listed nine).
+test("Colleague's selection tool names the passes after a plan in the order the server takes them", () => {
+  assert.match(contracts.ASSISTANT_TOOL_DESCRIPTIONS.updateAssistantSelection,
+    new RegExp(`in the order ${AFTER_PLAN_PASS_ORDER.join(", ")};`, "u"));
+});
 
 test("projections copy only declared values of the declared type", () => {
   const output = tools.repositoryHistory.transformResult({ ok: true, code: 7, hasMore: "yes", nextCursor: "c" });
