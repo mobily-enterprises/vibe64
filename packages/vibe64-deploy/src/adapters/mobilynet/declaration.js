@@ -240,6 +240,25 @@ function workDirOf(login) {
 }
 
 /**
+ * The instance facts a release gives as settings with a value: mobilynet's own facts by Vibe64's names (V64_INSTANCE_ID
+ * its hostname, V64_PRIVATE_ADDRESS, and for a build with a service reached at each instance V64_INSTANCE_URL, the
+ * address the services that reach it ask this instance at) and its login's work folder.
+ * @param {string} login @param {boolean} reachedEach
+ */
+function factSettings(login, reachedEach) {
+  const fact = (name) => ({ type: "string", value: { mobilynet: name } });
+  return {
+    V64_INSTANCE_ID: fact("hostname"),
+    V64_PRIVATE_ADDRESS: fact("privateAddress"),
+    ...(reachedEach ? { V64_INSTANCE_URL: fact("internalUrl") } : {}),
+    V64_WORK_DIR: { type: "string", value: workDirOf(login) }
+  };
+}
+
+/** A service's `- Setting` lines as the settings its release fixes. @param {Record<string, string>} serviceSettings */
+const valueSettings = (serviceSettings) => Object.fromEntries(Object.entries(serviceSettings).map(([name, value]) => [name, { type: "string", value }]));
+
+/**
  * The serve script's lines that give the instance facts, read from the `_mobilynet` object mobilynet puts in each
  * instance's settings: V64_INSTANCE_ID (its hostname), V64_PRIVATE_ADDRESS, V64_WORK_DIR and, for a service reached at
  * each instance, V64_INSTANCE_URL, the address the services that reach it ask this instance at. An instance without
@@ -330,7 +349,7 @@ function appPackage({
     check: "curl --fail --silent --show-error --output /dev/null --retry 30 --retry-delay 3 --retry-all-errors "
       + `--retry-max-time 100 --max-time 10 http://127.0.0.1:${port}${healthPath}`,
     logins: [{ name: login }],
-    settings,
+    settings: { ...settings, ...factSettings(login, reached === "each"), ...valueSettings(serviceSettings) },
     ...(machineFeatures.length > 0 ? { machineFeatures } : {}),
     ...(needs.length > 0 ? { needs } : {}),
     ...(migrateScript ? { tasks: { migrate: { command: migrateTaskOf(name, login, migrateScript) } } } : {})
@@ -652,7 +671,12 @@ function servicePackages({ app, deployment, needs, settings, settingsMax, defaul
         `settings=${shellWord(settingsFileForLogin(name))}`,
         `if [ ! -r "$settings" ]; then echo "No settings at $settings: the app's start step writes them." >&2; exit 1; fi`
       ], serving);
-      declaration = { ...declaration, services: [{ ...declaration.services[0], name: SHARED_SERVICE, command: `bash ${SHARED_SERVE_SCRIPT}` }] };
+      // The build's facts, but no service's `- Setting` line: they differ by service.
+      declaration = {
+        ...declaration,
+        services: [{ ...declaration.services[0], name: SHARED_SERVICE, command: `bash ${SHARED_SERVE_SCRIPT}` }],
+        settings: { ...shared.settings, ...factSettings(name, services.some((service) => service.reached === "each")) }
+      };
       if (declaration.tasks?.migrate) {
         scripts[SHARED_MIGRATE_SCRIPT] = dispatchScript("migrate task", [
           `settings="\${CREDENTIALS_DIRECTORY:-}/${MIGRATE_SETTINGS}"`,
