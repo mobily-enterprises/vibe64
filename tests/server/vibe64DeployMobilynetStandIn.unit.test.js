@@ -103,7 +103,7 @@ test("a release's needs, settings and profile are taken as mobilynet takes them:
 
   // The profile: a file of the app's folder, relative to it.
   const PROFILE = "A file in the app's folder, relative to it, such as bin/profile: plain segments, never . or .., and no arguments.";
-  for (const profile of ["../profile", "vibe64-app/./profile", "/etc/profile", "bin/profile x", 3]) {
+  for (const profile of ["../profile", "vibe64-app/./profile", "/bin/profile", "bin/profile x", 3]) {
     assert.deepEqual(await fieldsOf({ ...SHOP, profile }), { "declaration.profile": PROFILE }, String(profile));
   }
   assert.deepEqual(await fieldsOf({ ...SHOP, profile: "vibe64-app/profile" }), {});

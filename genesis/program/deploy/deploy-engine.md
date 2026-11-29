@@ -115,7 +115,8 @@ it (A signed release, below).
 ## The package
 
 The saved commit is packed once (`packArchive`), with the shared build script
-`vibe64-app/build.sh` and one `vibe64-app/serve-<service>.sh` per service; a
+`vibe64-app/build.sh`, the profile `vibe64-app/profile`, and one
+`vibe64-app/serve-<service>.sh` (and `migrate-<service>.sh`) per service; a
 commit that already has Vibe64's own files is refused.
 
 Services built from one source build once. Every service builds from the one
@@ -137,11 +138,11 @@ so mobilynet never shares a build between apps). A shared build's declaration
 takes every service's packages and settings (a setting is secret where any
 service's is, required only where every service requires it, and the engine
 still checks each service's own) and declares one service, `app`, whose
-command `vibe64-app/serve.sh` runs the instance's own serve script by its
-`V64_SERVICE` setting, which the engine gives each App Service of a shared
-build (its own settings, `settingValues`' `own`), and one migrate task alike
-(`vibe64-app/migrate.sh`); an unknown or missing `V64_SERVICE` stops the
-instance, naming it. What stays each service's own is its App Service's:
+command `vibe64-app/serve.sh` runs the instance's own serve script by
+`$V64_SERVICE`, which the engine brings each App Service of a shared build with
+its `- Setting` lines (its own settings, `settingValues`' `own`, from
+`serviceValues.js`), and one migrate task alike (`vibe64-app/migrate.sh`); an
+unknown or missing `V64_SERVICE` stops the instance, naming it. What stays each service's own is its App Service's:
 exposure, reach, size, count, settings and connections. Services whose health
 paths or sandbox allowances differ are separate builds, each its own app, as
 before. Each declaration requires the base's packages, the runtime's, the
@@ -153,37 +154,63 @@ need for every resource, and the settings the Stack names for that service
 (`stackSettingsPerService`; a shared build's, those of all its services), with their types and required flags: Production's
 own and the generated secrets every service, the setup code the public one, and
 each Reaches setting the service that reaches. A Production Env entry is never
-declared. Each service is given its declared settings and each Production Env
+declared. Beside them the release gives some settings itself
+(`releaseSettings.js`): the Stack's Environment defaults and, for Node, `NODE_ENV`
+(`production`), each a setting with a `default`, which a value the service is
+given overrides; the instance facts, each with a `value`:
+`V64_INSTANCE_ID` (`{ "mobilynet": "hostname" }`), `V64_PRIVATE_ADDRESS`
+(`privateAddress`), `V64_INSTANCE_URL` (`internalUrl`, for a build with a
+service reached at each instance) and `V64_WORK_DIR` (`/srv/<login>`); and, in a
+build of one service, its `- Setting` lines as values. Each need names the
+settings its link fills (`needs.js` `declarationNeeds`): the resource's bindings,
+each semantic the field of its name (`needFieldOf`; a database's `username` is
+its `user`, its `url` the interface's derived `url`, which mobilynet makes from
+the other fields, each part percent-encoded). A bucket's `driver` is no field of
+a link, so the release fixes it at `s3`. A resource whose bindings name no field
+a link fills (a bucket bound by its driver alone) is refused before anything is
+made (`vibe64_app_package_need_unnamed`), as mobilynet refuses a need naming no
+setting. Each service is given its declared settings and each Production Env
 entry the services it names (the public one when it names none;
 `settingsPerService`); mobilynet takes an entry no release declares in a
 settings replace, as a plain setting or a secret (decided 19 Nov). mobilynet's
-limits are the adapter's own (`declaration.js`): an App Service holds at most
-as many settings and secrets in all, its links' among them, as its region says
-now (`GET /v1/regions`, `serviceSettingsMax`: 199 where every host of the
-region runs agent 2.9.0 or later, 49 while one runs an earlier agent). The
-adapter reads it at each ask (`serviceSettingsMax()`; 49,
-`SERVICE_SETTINGS_FALLBACK`, where mobilynet doesn't say), and the editor
-passes it to `servicePackagesProblem` and `servicePackages` as `settingsMax`
-(49 when not given). Each link gives a database's 6 fields, Redis's or a
-bucket's 5, which mobilynet writes into the service's own settings and
-secrets. No setting may take a name mobilynet's runtime sets on every instance
-(`PATH`, `HOME`, `LANG`, `GIT_CONFIG_COUNT` and any starting `GIT_CONFIG_KEY_`,
-`GIT_CONFIG_VALUE_` or `MOBILYNET_`, `runtimeSets`), which an app exporting its
-settings would lose. The engine counts the names a Deploy sends a service, each
-once (a generated secret or the setup code the Production Env holds too is
-one), with its links' fields and, in a shared build, its `V64_SERVICE`: a
-production web holding 48 matched it on 19 Nov, and its next Deploy's 50 fit a
-region that holds 199.
+limits are the adapter's own (`declaration.js`). mobilynet gives every process
+of an app (a service, a release task, a run) the names composed for the release
+it runs as its environment, through its base's `mobilynet-env` (its
+docs/stages/app-environment.md, design C): the service's own values, the
+release's defaults (where the service gives none) and values, and the names its
+needs' links fill, each once. An App Service's instances get at most as many as
+its region says now (`GET /v1/regions`, `serviceSettingsMax`: 199 where every
+host of the region runs agent 2.9.0 or later, 49 while one runs an earlier
+agent). The adapter reads it at each ask (`serviceSettingsMax()`; 49,
+`SERVICE_SETTINGS_FALLBACK`, where mobilynet doesn't say), and the editor passes
+it to `servicePackagesProblem` and `servicePackages` as `settingsMax` (49 when
+not given). The engine counts what mobilynet composes, from the release it makes
+(`releaseSettingsProblem`): the names a Deploy sends a service, each once (a
+generated secret or the setup code the Production Env holds too is one), with
+what it brings a service of a shared build (`V64_SERVICE` and its `- Setting`
+lines); the release's defaults and values the service doesn't give itself; and
+the names its needs fill. A link's fields no need names reach no one, so they
+no longer count. A release declares at most 100 settings with its needs' names
+(`vibe64_app_package_too_many_settings`). No name a service is given, a release
+declares or a need fills may be one mobilynet gives every process itself
+(`PATH`, `HOME`, `LANG`, `GIT_CONFIG_COUNT`, `CREDENTIALS_DIRECTORY`, the
+`MOBILYNET_` names it sets and any starting `GIT_CONFIG_KEY_` or
+`GIT_CONFIG_VALUE_`, `runtimeSets`), one bash holds read-only (`UID`, `EUID`,
+`PPID`, `SHELLOPTS`, `BASHOPTS`, `BASH_VERSINFO`, `shellReadOnly`), or one that
+isn't a setting's name (a letter, then up to 63 letters, digits and
+underscores), each in `settingNames.js`.
 An Env entry that holds no value (a secret not set, `valuePresent: false`) is
 given to no service, so it is neither sent, counted nor checked against
 mobilynet's names. It may count one name it doesn't send, the setup code once
 the first account removed it from the Env, since a first Deploy makes and
 sends it.
-`servicePackagesProblem` refuses either before anything
+`servicePackagesProblem` refuses each before anything
 is made, naming the service, the setting or the count, and the fix
 (`vibe64_production_setting_reserved`: another name in the Production Env, or
 in genesis/stack.md where the Stack names it; `vibe64_production_too_many_settings`),
-which the editor's Plan shows. `V64_*` names are Vibe64's own: mobilynet leaves
+which the editor's Plan shows. It reads the needs (`{ needs }`, `needsOfStack`'s)
+and the Environment defaults (`{ defaults }`), and throws a TypeError naming the
+fix when called without the needs. `V64_*` names are Vibe64's own: mobilynet leaves
 them open, and `envEntryProblem` keeps them out of the Production Env. So a release is made
 of the code and the Stack alone (`releaseDigest`), and adding, changing or
 removing a Production Env entry is a settings change of the release a service
@@ -254,50 +281,36 @@ another folder with the build gone, and needs mobilynet's packages and a folder
 of pinned wheels (`tests/fixtures/python-native-wheels.txt`), skipping without
 them.
 
-Each serve script exports the settings mobilynet gave the instance, the
-resources' bound names, the instance facts, the service's own Setting lines,
-then Serve's defaults, and serves; no serve script migrates. The instance facts come from the
-`_mobilynet` object mobilynet puts in each instance's settings:
-`V64_INSTANCE_ID` (its hostname), `V64_PRIVATE_ADDRESS`, `V64_WORK_DIR` and,
-for a service reached at each instance, `V64_INSTANCE_URL`. An instance without
-`_mobilynet` gets none, and a service reached at each instance then stops,
-naming why. mobilynet leaves an app's settings to its `start` step, as root, in
-`/run/mobilynet/apps/<app>/settings.json`; `start` copies them for the
-service's login to `/run/app-settings/<app>/settings.json` (mode `0400`), which
-the serve script reads.
+No script of a release reads or sets a setting: each process already has them
+as its environment. Each serve script changes to the Stack's folder and runs
+Serve (`set -euo pipefail`, the `cd`, the command), and no serve script
+migrates. The release's profile (`"profile": "vibe64-app/profile"`), which bash
+reads before each of the app's own processes, makes the folder
+`AUTH_LOCAL_STORE_DIR` names, as the app's folder is read-only. A release has no
+`start`. `check` is `curl` asking the health path, as root, a program on the
+machine's PATH, so no root step runs a file of the app's.
 
 Migrate is each release's `migrate` task, mobilynet's release task (its
 `docs/stages/release-tasks.md`, main `17340a6a`): the declaration's
-`tasks.migrate` is `{ command }` alone, and a refresh asked for it runs it once,
-after its build passed and before any instance starts, on a temporary instance
-of the new release with the service's settings and links, in place of that
-machine's `start`, as root, in the app's folder, stopped at the start step's
-280 seconds. So that no root step runs a file of the app's, the command is
-`systemd-run --pipe --wait --collect --service-type=exec --same-dir
---uid=<login> --property=EnvironmentFile=/etc/mobilynet/service.env
---property=LoadCredential=settings.json:/run/mobilynet/apps/<app>/settings.json
-bash vibe64-app/migrate-<service>.sh`: systemd runs the release's migrate
-script as the service's login, with the services' environment and the root-only
-settings copied into the script's own credentials folder
-(`$CREDENTIALS_DIRECTORY/settings.json`), waits for it, and exits as it did,
-its output (and systemd's line saying how it ended) the task's instance's logs.
-The script exports the same settings and facts as the serve script (an instance
-that serves nothing needs no address of its own, so a service reached at each
-instance migrates without one), then migrates in the work folder. An app with
-no Migrate step has no task. Because no serve script migrates, an instance of
-any version can start on a database a later release migrated; on 23 Nov an
-instance of the version before restarted with new settings, migrated as it
-started, and knex refused a database holding migrations its code lacked, which
-failed that service's settings and the Deploy. Since then a release brings its
-service's settings (4), so no instance of the version before restarts for a
-Deploy's settings at all.
+`tasks.migrate` is `{ command }` alone, `bash vibe64-app/migrate-<service>.sh`
+(`migrate.sh` in a shared build), and a refresh asked for it runs it once, after
+its build passed and before any instance starts, on a temporary instance of the
+new release, as the app's login with the app's environment (the new release's
+names, its links' among them), within the start step's 280 seconds, its output
+the task's instance's logs. The script changes to the Stack's folder and runs
+Migrate. An app with no Migrate step has no task. Because no serve script
+migrates, an instance of any version can start on a database a later release
+migrated; on 23 Nov an instance of the version before restarted with new
+settings, migrated as it started, and knex refused a database holding
+migrations its code lacked, which failed that service's settings and the Deploy.
+Since then a release brings its service's settings (4), so no instance of the
+version before restarts for a Deploy's settings at all.
 
 `V64_WORK_DIR` is `/srv/<login>`, the work area mobilynet makes for each
 declared login on the machine's data disk (owned by the login, mounted without
 `noexec`, gone with the instance), not a declared `work: true` data path:
-mobilynet makes every data path root's and `start` is one command, which could
-not also give the login a folder. This is the decided choice; no owner field on
-mobilynet's data paths is needed.
+mobilynet makes every data path root's. This is the decided choice; no owner
+field on mobilynet's data paths is needed.
 
 ## The image
 
@@ -306,8 +319,9 @@ built at the provider by its own build service from the service's upload, with
 no Vibe64 credential in the build. `imagePackages()` is the container twin of
 mobilynet's `servicePackages()`: the same archive and build script, and a serve
 script per service that reads every setting from the container's environment
-(each resource's fields as `V64_<RESOURCE>_<FIELD>`, the names mobilynet's needs
-give, mapped to the app's bound names the same way), takes the instance facts
+(each resource's fields as `V64_<RESOURCE>_<FIELD>`, which the image's own
+script maps to the app's bound names, `image.js` `bindingExportLines`, a URL
+built with jq, which the image's packages add), takes the instance facts
 the runtime gives (a service reached at each instance stops without
 `V64_INSTANCE_URL`), then migrates and serves on port 3000. Its declaration per
 service names the image's packages (the same nixpkgs attribute names mobilynet
@@ -1044,9 +1058,9 @@ backups (`backupsOf`, from `readHostedBackups`,
 window its app's backups reach (`from`, `to`, null while it reaches the newest
 point, `latest`), their failure while it lasts, and its machine's disk backups,
 each with when it was taken and until when it can be restored, newest first.
-`bindingField(kind, semantic)` (`declaration.js`) names the link field each
-binding of a resource is given, or null for a URL made of several (the
-password with them) and a bucket's `driver`. The stand-in answers a fresh
+`needFieldOf(kind, semantic)` (`needs.js`) names the link field each binding of
+a resource is given (a database's or Redis's URL its derived `url`), or null for
+a bucket's `driver`, which the release fixes. The stand-in answers a fresh
 hosted service's backups as on with nothing restorable yet, and as a test sets
 them (`hosted.setBackups`).
 

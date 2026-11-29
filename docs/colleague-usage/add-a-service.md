@@ -144,8 +144,9 @@ are one app at mobilynet, named after the public service, such as
 others take the same version, with nothing built again. Each service keeps
 its own App Service: its address, size, instance count, settings and Serve
 command. Each instance starts its own service's Serve command, which its
-`V64_SERVICE` setting names. That setting counts toward mobilynet's settings
-limit for the service, so it has one Production Env entry less of room.
+`V64_SERVICE` setting names. The Deploy gives each service that setting and
+its own `- Setting` lines, which count toward mobilynet's settings limit for
+the service, so it has that many Production Env entries less of room.
 
 Services whose Ready check paths differ, or whose sandbox allowances differ,
 can't share a build: mobilynet keeps one health check and one set of machine

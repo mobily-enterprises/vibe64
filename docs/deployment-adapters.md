@@ -118,8 +118,10 @@ again.
 9. **The move to one app, as the host shows it.** The Plan item of a service
    made again carries `changes` (`app`) and a `note` in words; a host's
    Production card shows the verb and changes but not the note yet. A host
-   that counts settings against mobilynet's limit itself counts `V64_SERVICE`
-   for each service of a shared build, as `servicePackagesProblem` does.
+   that counts settings against mobilynet's limit itself counts, for each
+   service of a shared build, `V64_SERVICE` and its `- Setting` lines, which
+   the engine brings it, with the release's defaults and values and the names
+   its needs fill, as `servicePackagesProblem` does (mobilynet's design C).
    `rebuildFromLabels` refuses two things labelled as one item, which the old
    and the new App Service are while a move waits to delete the old one; a
    record rebuilt on another machine (4) in that window needs the old one

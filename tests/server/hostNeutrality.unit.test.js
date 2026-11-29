@@ -20,12 +20,6 @@ const OTHER_SOFTWARE_LOCATIONS = new Set([
   "/opt/hostedtoolcache",
   // Database and Ruby packages' own install and data folders.
   "/usr/lib/postgresql", "/var/lib/postgres", "/var/lib/pgsql", "/var/lib/mysql", "/opt/mariadb", "/var/lib/gems",
-  // The machine the deploy engine deploys an application to at mobilynet, never the person's computer: where mobilynet
-  // leaves each app's settings for its start step (root, tmpfs), and the folder that step copies them to for the
-  // service's login, as mobilynet's catalogue apps keep a /run folder of their own (packages/vibe64-deploy's
-  // adapters/mobilynet/declaration.js). And that machine's service environment (/etc/mobilynet/service.env: PATH and
-  // git's settings), which the migrate task hands the script it runs as the service's login.
-  "/run/mobilynet", "/run/app-settings", "/etc/mobilynet",
   // The example application's own tool folder, which its machine setup script installs into on the machines a
   // Production build makes (docs/colleague-usage/deployment-machine-setup.md and deployMachineSetup's fixture).
   "/opt/shop-tools"

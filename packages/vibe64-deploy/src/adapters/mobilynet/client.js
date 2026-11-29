@@ -601,8 +601,9 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
     listHostedLinks: (hostedServiceId) => listAll(`${hostedPath(hostedServiceId)}/links`),
     /**
      * Links a hosted service to a consumer, an App Service of its project (`hosted:manage` and `services:manage`):
-     * `{ link, connection }`, `connection` with the secret fields shown this once. The consumer's need of the interface
-     * gets its settings (`<AS>_<FIELD>`) through a settings refresh; `need` names one when it declares several.
+     * `{ link, connection }`, `connection` with the secret fields shown this once. The consumer holds the link's fields
+     * under its need (`DB.host`), which fill the names its release's need names (design C), through a settings refresh;
+     * `need` names one when it declares several.
      * @param {string} hostedServiceId
      * @param {{ consumer: { service: string }, need?: string }} link
      * @param {{ idempotencyKey?: string }} [context]

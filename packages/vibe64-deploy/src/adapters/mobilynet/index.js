@@ -212,8 +212,8 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
     inventory,
     ...createPrebuiltCalls({ client, calls }),
     /**
-     * How many settings and secrets an App Service of the region holds now, its links' among them, which a service's
-     * settings are counted against (declaration.js servicePackagesProblem): the region's `serviceSettingsMax`, 199
+     * How many names an App Service's instances of the region get now, composed for the release they run, which a
+     * service's settings are counted against (declaration.js servicePackagesProblem): the region's `serviceSettingsMax`, 199
      * where every host of the region runs agent 2.9.0 or later and 49 while one runs an earlier agent; where mobilynet
      * doesn't say, SERVICE_SETTINGS_FALLBACK, what such a host holds.
      */
