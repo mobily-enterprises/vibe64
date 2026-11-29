@@ -4386,7 +4386,9 @@ before the engine's next Send is detectable. Corrections preserve those original
 fingerprints; existing answers acquire one before their first correction. One
 `assistant_changeover` metadata record tracks each engine's received content
 fingerprints. Edits to older bubbles therefore remain detectable across any
-number of switches and server restarts.
+number of switches and server restarts. Only the server reads that record:
+pages and the assistant's tools receive a session without it
+(`genesis/program/sessions/workspaces.md`).
 
 While delivering a changeover request, that record freezes its message id,
 prompt, attachments and history snapshot. Each adapter records the native

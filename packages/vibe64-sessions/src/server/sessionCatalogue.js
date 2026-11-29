@@ -10,7 +10,7 @@ import { sessionsOccupyingPolicySlots } from "./sessionPolicySlots.js";
 import { presenceActor } from "./sessionPresence.js";
 import { sessionContextUsageFromMetadata, sessionRenewalAdvisory } from "./sessionRenewalAdvisory.js";
 import { readSessionRenewalState, SESSION_RENEWAL_STATUS } from "./sessionRenewalState.js";
-import { publicSession, sessionResult } from "./sessionResults.js";
+import { publicSession, publicSessionSummary, sessionResult } from "./sessionResults.js";
 import { normalizeObject, normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -187,7 +187,7 @@ function createSessionCatalogue({
         sessions: sessions.map((session, index) => {
           const activity = activityReads[index];
           return {
-            ...session,
+            ...publicSessionSummary(session),
             agentActivity: {
               active: activity.status === "fulfilled" ? activity.value.active : null,
               revision: session.revision
@@ -213,7 +213,7 @@ function createSessionCatalogue({
       const sessions = summaries.filter((session) => !session.unavailable).sort((left, right) => (
         normalizeText(right.archivedAt).localeCompare(normalizeText(left.archivedAt)) ||
         normalizeText(right.sessionId).localeCompare(normalizeText(left.sessionId))
-      ));
+      )).map(publicSessionSummary);
       const unavailableSessions = summaries.filter((session) => session.unavailable);
       const limit = Number(input.sessionLimit || 0);
       if (!limit) return { ok: true, unavailableSessions, sessions };

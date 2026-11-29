@@ -385,6 +385,17 @@ the runs' fields without their events, which no page reads. The
 earlier releases grew. Evidence: `tests/server/agentRunHistory.unit.test.js`
 and `tests/server/agentRunHistoryUpgrade.unit.test.js`.
 
+Pages and the assistant's tools also receive a session's metadata without the
+values only the server reads (`sessionResults.js`): the session list and the
+archived list through `publicSessionSummary`, a session's own read and every
+answer built from a session through `publicSession`. The one such value is
+`assistant_changeover`, the record of what each AI engine has received of the
+conversation, which holds a fingerprint for every message and so grows with the
+conversation, past a megabyte for a session open for months; sent with every
+list and session read, it made each refresh carry it (1.8 MB for a list of two
+such sessions). The server's readers keep reading it from the store's session.
+Evidence: `tests/server/sessionPagePayload.unit.test.js`.
+
 Session listing projects saved agent-run activity and its session revision into
 `agentActivity`; unreadable activity remains unknown. The store remembers each
 session's answer by its `agent-runs` folder (`readAgentRunActivity`) and reads

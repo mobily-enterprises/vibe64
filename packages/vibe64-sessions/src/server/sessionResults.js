@@ -1,4 +1,4 @@
-import { vibe64Error } from "@local/vibe64-core/server/core";
+import { isPlainObject, vibe64Error } from "@local/vibe64-core/server/core";
 import { vibe64Result } from "@local/vibe64-core/server/serverResponses";
 
 /**
@@ -18,13 +18,30 @@ function publicAgentRun(run = {}) {
   return shown;
 }
 
+// Session metadata only the server reads, from the store, never a page: assistant_changeover is the record of what
+// each AI engine has received of the conversation (packages/vibe64-terminals/src/server/mainConversationContext.js),
+// a fingerprint for every message, so it grows with the conversation, past a megabyte for a session open for months.
+const SERVER_ONLY_METADATA = new Set(["assistant_changeover"]);
+
 /**
- * A session as pages and the assistant's tools receive it, without its runs' events, so a page's open or reload
- * carries what it shows.
+ * A listed session as pages and the assistant's tools receive it: its metadata without the values only the server
+ * reads, so every list refresh carries what pages show.
+ */
+function publicSessionSummary(session = {}) {
+  if (!isPlainObject(session.metadata)) return session;
+  return {
+    ...session,
+    metadata: Object.fromEntries(Object.entries(session.metadata).filter(([name]) => !SERVER_ONLY_METADATA.has(name)))
+  };
+}
+
+/**
+ * A session as pages and the assistant's tools receive it, without its runs' events or the metadata only the
+ * server reads, so a page's open or reload carries what it shows.
  */
 function publicSession(session = {}, extra = {}) {
   return {
-    ...session,
+    ...publicSessionSummary(session),
     ...(Array.isArray(session.agentRuns) ? { agentRuns: session.agentRuns.map(publicAgentRun) } : {}),
     ...extra,
     ok: true
@@ -56,4 +73,4 @@ async function runningRepositoryAiTask(runtime, sessionId, aiTaskId = "") {
   return running ? { message: `${running.task.title} is still running. Wait for it to finish first.`, title: running.task.title } : null;
 }
 
-export { publicSession, refuseDuringRepositoryAiTask, runningRepositoryAiTask, sessionResult };
+export { publicSession, publicSessionSummary, refuseDuringRepositoryAiTask, runningRepositoryAiTask, sessionResult };
