@@ -813,8 +813,11 @@ what it wrote, then why it ended and where such work runs
 processes are read every 5 seconds (`agentCommandDatabaseServers.js`): its own
 systemd unit's control group and the groups below it where a host gives each
 command one, which setsid and a daemon's fork never leave, and otherwise its
-process group, which is what its stop ends. The runner writes its process ID
-for that. The first process whose executable (`/proc/<pid>/exe`) is `mariadbd`,
+process group, which is what its stop ends, read from the runner down through
+each process's children (`/proc/<pid>/task/<tid>/children`), so a scan costs
+the command's own processes, never the host's whole process table; a process
+of the group that left the runner's tree is not found there, and a kernel that
+lists no children is read whole. The runner writes its process ID for that. The first process whose executable (`/proc/<pid>/exe`) is `mariadbd`,
 `mysqld` or `postgres` is told once: in the command's output at once, and to
 the main chat as Vibe64's note (the command services' `noteAgent`, with
 `nextTurn`), which steers a running turn and otherwise leads its next message. Neither the command's text nor any process's
