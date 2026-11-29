@@ -3515,6 +3515,11 @@ socket errors still permit replacement. The shared control owner logs the failed
 probe without tokens, and a later healthy probe uses the same identity. This
 prevents a slow health check from invalidating inherited child-agent controls;
 it does not itself refresh native descendants after a genuine replacement.
+Each control request, the probes included, connects anew and closes its
+connection with the answer (`agentControlSocketPaths.unit.test.js`): it reaches
+whatever listens on the socket path now, never a replaced listener's kept
+connection, and leaves no connection holding the server's process up once its
+work has ended.
 
 The provider records the environment bound to each thread. Listener replacement
 or a valid stale-generation request
