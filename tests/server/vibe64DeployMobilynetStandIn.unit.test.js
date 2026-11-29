@@ -490,6 +490,27 @@ test("a setting's format is taken as mobilynet takes it: on a string setting, { 
   assert.deepEqual(await fieldsOf({ type: "string", format: { minLength: 40 }, value: { mobilynet: "hostname" } }), {});
 });
 
+test("a value given for a setting its release declares is checked as mobilynet checks it, in a settings replace and in what a release brings: a secret only in secrets, of its type, keeping its format, with no NUL", async () => {
+  const declaration = { ...SHOP, settings: { ...SHOP.settings, token: { type: "string", format: { minLength: 8, characters: "A-Z0-9" } }, retries: { type: "integer" } } };
+  const { standIn, client, serviceId, release } = await runningShop(world(), declaration);
+  const given = (settings, secrets = {}) => client.putServiceSettings(serviceId, { settings: { mode: "web", ...settings }, secrets: { sessionKey: "session-1", ...secrets } });
+  const wrong = await refused(given({ token: "ABC", retries: "3", sessionKey: "s" }, { mode: "web" }));
+  assert.deepEqual(wrong.details.fieldErrors, {
+    "settings.token": "The app's rule for it: at least 8 characters, each one of A-Z0-9.",
+    "settings.retries": "A integer.",
+    "settings.sessionKey": "A secret: give it in secrets.",
+    "secrets.mode": "Not a secret: give it in settings."
+  });
+  assert.deepEqual((await refused(given({ mode: 3 }))).details.fieldErrors, { "settings.mode": "A string of up to 4096 characters." });
+  assert.deepEqual((await refused(given({ mode: "w\u0000b" }))).details.fieldErrors,
+    { "settings.mode": "An environment variable can't hold a NUL character: give the value without one." });
+  assert.equal((await given({ token: "ABCD1234", retries: 3 })).refresh.kind, "settings");
+  settle(standIn);
+  const brought = await refused(client.releaseServiceVersion(serviceId, { version: release.version, settings: { token: "abcd1234" } }));
+  assert.deepEqual(brought.details.fieldErrors, { "settings.token": "The app's rule for it: at least 8 characters, each one of A-Z0-9." });
+  assert.deepEqual(standIn.services.refreshes(serviceId).map((one) => one.kind), ["create", "settings"], "nothing refused is queued");
+});
+
 const NOT_READ = "The release it is moving to isn't read yet (its refresh is queued or starting): try again once that refresh is building; its build reads the release first.";
 /** The names of an instance's or a refresh target's settings and secrets that start with `prefix`. */
 const namesFrom = (values, prefix) => [...Object.keys(values.settings ?? {}), ...Object.keys(values.secrets ?? {})].filter((name) => name.startsWith(prefix)).sort();
