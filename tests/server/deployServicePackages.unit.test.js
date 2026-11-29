@@ -235,8 +235,13 @@ test("a service given more settings than mobilynet takes, or one by a name mobil
   assert.match(reserved("GIT_CONFIG_KEY_0", ["computers"]).message,
     /^Service computers would be given GIT_CONFIG_KEY_0, and mobilynet gives every process of the app every name starting GIT_CONFIG_KEY_ itself/u);
   assert.match(reserved("UID").message, /^Service web would be given UID, which bash holds read-only in every process of the app, so mobilynet can't set it and the app would never start\. Save its value in the Production Env under another name and remove UID/u);
+  // An Env entry by a name that isn't a setting's at mobilynet, which its settings replace would refuse.
+  assert.equal(reserved("_PRIVATE").message, "Service web would be given _PRIVATE, which isn't a setting's name at mobilynet: a letter, then up to 63 "
+    + "letters, digits and underscores. Save its value in the Production Env under another name and remove _PRIVATE, then deploy to production.");
+  assert.equal(reserved(`A${"B".repeat(64)}`)?.code, "vibe64_production_setting_reserved", "65 characters");
+  assert.equal(reserved(`A${"B".repeat(63)}`), null, "64 characters");
   // mobilynet's own control plane reads settings named MOBILYNET_…, so mobilynet reserves its names one by one, never as a prefix.
-  for (const key of ["PATHS", "HOMEPAGE", "GIT_CONFIG", "MOBILYNETX", "MOBILYNET_TOKEN", "MOBILYNET_API_URL", "UIDS"]) assert.equal(reserved(key), null, key);
+  for (const key of ["PATHS", "HOMEPAGE", "GIT_CONFIG", "MOBILYNETX", "MOBILYNET_TOKEN", "MOBILYNET_API_URL", "UIDS", "lower_case"]) assert.equal(reserved(key), null, key);
   const homeSecret = { ...DEPLOYMENT, generatedSecrets: [...DEPLOYMENT.generatedSecrets, "HOME"] };
   const { needs: homeNeeds } = needsOfStack(homeSecret, { preferredAlternative, resourceKindIsDatabase });
   assert.equal(problemOf(homeSecret, settingsPerService(homeNeeds), { needs: homeNeeds }).message, "Service web would be given HOME, and mobilynet gives "
