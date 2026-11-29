@@ -8,6 +8,10 @@
 // keeps of what it prepared (its recipe's digest, the tree's commits and digests, each step's digests, the managed
 // resources' identity), which only the next preparation reads, to skip what it finds already prepared. No page reads
 // it: pages receive the preparation's status, step, diagnostic and output, and the server's own reads keep the record.
+//
+// The preparation's output (its transcript, up to 32 KB of what its steps printed) is shown only for the session a
+// page shows, from that session's own read; the list sent every session's to every page on every list refresh, about
+// 34 KB a session. The list now carries each session's preparation without it, and a session's read keeps it.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
@@ -172,8 +176,51 @@ test("pages receive workspace preparation without its record of what it prepared
 test("every page answer built from a session and an archived summary leave the preparation record out", () => {
   const setup = { status: "succeeded", transcript: "done", ...Object.fromEntries(PREPARED_RECORD.map((name) => [name, `${name} value`])) };
   const session = { sessionId: "main", metadata: { branch: "main" }, agentRuns: [], workspaceSetup: setup };
-  for (const [where, answer] of [["a session answer", publicSession(session)], ["a listed summary", publicSessionSummary(session)]]) {
-    assert.deepEqual(Object.keys(answer.workspaceSetup).sort(), ["status", "transcript"], where);
-  }
+  assert.deepEqual(Object.keys(publicSession(session).workspaceSetup).sort(), ["status", "transcript"], "a session answer");
+  assert.deepEqual(Object.keys(publicSessionSummary(session).workspaceSetup), ["status"], "a listed summary carries no output");
   assert.deepEqual(Object.keys(session.workspaceSetup).sort(), ["preparedSteps", "preparedTree", "recipeHash", "resourceIdentity", "status", "transcript"], "the server's own session is unchanged");
+});
+
+/** What a JSKIT app's preparation prints (install, migrations, a build), longer than the 32 KB its record keeps. */
+function preparationOutput() {
+  const migrations = Array.from({ length: 400 }, (_, index) => `Batch 1 run: migration 2026${String(index).padStart(4, "0")}_orders.js`);
+  const assets = Array.from({ length: 400 }, (_, index) => `dist/assets/page-${index}.js    ${index + 3}.12 kB │ gzip: ${index + 1}.41 kB`);
+  return ["$ npm ci", "added 1432 packages, and audited 1433 packages in 41s", ...migrations, "$ npm run build", ...assets].join("\n");
+}
+
+test("the session list carries each session's preparation without its output, which a session's own read keeps", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const output = preparationOutput();
+    const failed = {
+      status: "failed",
+      currentLabel: "Build the app",
+      diagnostic: "Build the app exited with code 1.",
+      resourceAdmissionId: "0f8fad5b-d9cb-469f-a165-70867728950e",
+      runtimes: ["nodejs"],
+      startedAt: "2026-11-30T09:01:00.000Z",
+      finishedAt: "2026-11-30T09:03:00.000Z",
+      updatedAt: "2026-11-30T09:03:00.000Z",
+      transcript: output
+    };
+    const { catalogue } = await projectWithSessions(targetRoot, (store, sessionId) => (
+      writeWorkspaceSetupState(store, sessionId, sessionId === SESSION_IDS[0] ? failed : preparedWorkspace(output))
+    ));
+    const list = await catalogue.listSessions({ vibe64User: null });
+    assert.equal(list.ok, true, list.error);
+    for (const sessionId of SESSION_IDS) {
+      const detail = await catalogue.inspectSession(sessionId);
+      assert.equal(detail.ok, true, detail.error);
+      assert.ok(detail.workspaceSetup.transcript.length > 30_000, `${sessionId}'s own read carries its output`);
+      assert.ok(output.endsWith(detail.workspaceSetup.transcript.split("\n").at(-1)), "the output's latest lines");
+      const { transcript, ...shown } = detail.workspaceSetup;
+      void transcript;
+      const listed = list.sessions.find((session) => session.sessionId === sessionId);
+      assert.deepEqual(listed.workspaceSetup, shown, `${sessionId} is listed with everything else its read shows of it`);
+    }
+    const failedEntry = list.sessions.find((session) => session.sessionId === SESSION_IDS[0]).workspaceSetup;
+    assert.deepEqual([failedEntry.status, failedEntry.diagnostic, failedEntry.runtimes], ["failed", failed.diagnostic, ["nodejs"]]);
+    const listBytes = Buffer.byteLength(JSON.stringify(list));
+    const outputBytes = Buffer.byteLength(JSON.stringify((await catalogue.inspectSession(SESSION_IDS[1])).workspaceSetup.transcript));
+    assert.ok(listBytes < outputBytes, `the list of two (${listBytes} bytes) is smaller than one session's output (${outputBytes})`);
+  });
 });
