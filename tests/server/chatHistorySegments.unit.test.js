@@ -64,13 +64,6 @@ async function addTurns(store, scope, count, prefix = "turn") {
   });
 }
 
-const FACT_ROLES = ["system", "user", "assistant", "commentary", "thinking"];
-const factsOf = (turn) => {
-  const roles = FACT_ROLES.filter((role) => turn.messages.some((message) => message.role === role));
-  return { turnId: turn.turnId, roles, hasMessages: roles.length > 0,
-    completedEnvelope: turn.metadata?.runtime?.origin === "application" && turn.metadata.runtime.completedEnvelope === true };
-};
-
 test("a chat with history reads and writes as one whole record does: every transaction matches JSKIT's own storage", async (t) => {
   const f = await fixture(t);
   let record = { turns: new Map(), metadata: {} };
@@ -134,7 +127,8 @@ test("a chat with history reads and writes as one whole record does: every trans
         found: await Promise.all(probes.map((id) => tx.findMessageTurnId(id))),
         sent: await Promise.all(probes.map((id) => tx.hasMessage(id))),
         ...(whole ? { after: await tx.readTurnsAfter(turnIds[Math.floor(turnIds.length / 3)] || "") } : {}),
-        ...(whole && tx.listTurnFacts ? { facts: await tx.listTurnFacts() } : {})
+        // JSKIT's own storage lists each turn's page facts too, so its answer is the one the chat must give.
+        ...(whole ? { facts: await tx.listTurnFacts() } : {})
       };
     });
   }
@@ -153,7 +147,6 @@ test("a chat with history reads and writes as one whole record does: every trans
     const touchedIds = operations.map((operation) => operation.id).filter((id) => id && id !== "next");
     const whole = step % 60 === 59;
     const expected = await view(reference, touchedIds, probes, whole);
-    if (whole) expected.facts = expected.turns.map(factsOf);
     assert.deepEqual(await view(f.store.conversationStorage, touchedIds, probes, whole), expected, `Step ${step} reads as the whole record.`);
   }
   assert.ok(failures > 0, "Some transactions rolled back.");
@@ -164,7 +157,6 @@ test("a chat with history reads and writes as one whole record does: every trans
   await changedElsewhere(f.transcript);
   const restarted = f.createStore();
   const expected = await view(reference, [], [`m-1`, `m-${serial}`, "never-sent"], true);
-  expected.facts = expected.turns.map(factsOf);
   assert.deepEqual(await view(restarted.conversationStorage, [], [`m-1`, `m-${serial}`, "never-sent"], true), expected);
   // Only the files the newest state and the one before it name are kept.
   const names = await readdir(f.history);

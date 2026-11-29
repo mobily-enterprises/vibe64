@@ -3,6 +3,7 @@ import { mkdir, open, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createConversationStorage } from "@jskit-ai/assistant-core/server/conversation";
+import { CONVERSATION_LOG_PAGE_ROLES } from "@jskit-ai/assistant-core/shared/conversation";
 import { syncDirectory, writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { isMissingPathError, isPlainObject } from "@local/vibe64-core/server/core";
 import { fileIdentity } from "./sessionFiles.js";
@@ -32,7 +33,8 @@ import {
  *   under the next generation.
  * - `index-<generation>.json` is `{"version":3,"segments":[generation,...],"facts":"..."}`: each segment's
  *   generation, and one character per history turn saying which roles its messages have and whether it is a
- *   completed envelope (turnFact), which is all a page needs to find its turns without opening a segment.
+ *   completed envelope (turnFact), which is all a page needs to find its turns without opening a segment: the page
+ *   facts JSKIT chooses by are read from it (turnFacts), so the character holds every role and never a rule.
  * - `ids-<bits>-<shard>.jsonl` holds `[messageId, turnId]` lines for every message id in history, in 2^bits shards by
  *   the id's hash. A message's own dedupe needs them: an application notice's id is derived from its problem
  *   (serviceAssistantPreparation.js's noticeOnce shows it once per chat), so the same id can come back at any
@@ -76,11 +78,20 @@ function turnFact(turn) {
   return FACT_ALPHABET[code];
 }
 
-/** A turn's facts as a page reads them, from its fact character. */
+/**
+ * A turn's page facts from its fact character, as JSKIT reads them from the turn readTurn returns
+ * (assistant-core's conversationTurnFacts): the page roles it holds, in their order, and whether it holds any message,
+ * its commentary and thinking included.
+ */
 function turnFacts(turnId, fact) {
   const code = FACT_ALPHABET.indexOf(fact);
-  const roles = FACT_ROLES.filter((_role, bit) => code & (1 << bit));
-  return { turnId, roles, hasMessages: roles.length > 0, completedEnvelope: Boolean(code & FACT_ENVELOPE) };
+  const holds = (role) => Boolean(code & (1 << FACT_ROLES.indexOf(role)));
+  return {
+    turnId,
+    roles: CONVERSATION_LOG_PAGE_ROLES.filter(holds),
+    hasMessages: FACT_ROLES.some(holds),
+    completedEnvelope: Boolean(code & FACT_ENVELOPE)
+  };
 }
 
 /** The history's turn ids, oldest first. */
