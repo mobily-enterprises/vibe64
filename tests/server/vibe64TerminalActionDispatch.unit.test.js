@@ -180,7 +180,10 @@ test("terminal and output HTTP operations share validated actions and fresh auth
 
 test("Colleague reads a Main goal and closes a project on request, but never changes a goal", () => {
   const definitions = new Map(createTerminalActions({ terminals: {} }).map(definition => [definition.id, definition]));
-  for (const [operation, pattern] of [["agent-goal.read", /changes nothing.*Goal control/su], ["project-runtime.close", /when the person asks.*kept/su]]) {
+  // Reading changes nothing, and Colleague sends the person to the controls that do (the Goal menu, or Continue above
+  // the message box for a waiting goal).
+  const goalRead = /Reading changes nothing\..*You cannot set, pause, resume or cancel a goal: tell the person which control to use.*Continue above the message box/su;
+  for (const [operation, pattern] of [["agent-goal.read", goalRead], ["project-runtime.close", /when the person asks.*kept/su]]) {
     const { assistant } = definitions.get(`vibe64.terminals.${operation}`).extensions;
     assert.equal(assistant.exclude, undefined, operation);
     assert.match(assistant.description, pattern, operation);

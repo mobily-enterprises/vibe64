@@ -5080,7 +5080,7 @@ test("the passes after a plan always keep Review and Security pass: the server r
     [["security-pass", "deslop"], [], /Review and Security pass always run after a plan; they can't be unticked\./u],
     [["review", "deslop"], [], /Review and Security pass always run after a plan/u],
     [[], [], /Review and Security pass always run after a plan/u],
-    [["review", "security-pass", "lint-pass"], [], /After a plan takes the passes review, security-pass, data-pass, quality-pass/u],
+    [["review", "security-pass", "lint-pass"], [], /After a plan takes the passes review, test-pass, security-pass, data-pass, quality-pass/u],
     [["review", "security-pass"], ["deslop"], /Tick After a plan for a pass before ticking Deeply\./u]
   ]) {
     const refused = await update({ mode: "auto", afterPlan, afterPlanDeep });
