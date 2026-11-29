@@ -76,7 +76,8 @@ test("a session change never carries the conversation's stream or transcript", a
     session: { sessionId: "s1", projectSlug: "alpha", revision: 4 }
   });
   assert.deepEqual(published.map(({ realtime }) => realtime.payload), [{
-    sessionId: "s1", revision: 4, projectSlug: "alpha", clientRefresh: { includeAccess: false }, reason: "claude-stream-message"
+    sessionId: "s1", revision: 4, projectSlug: "alpha",
+    clientRefresh: { includeAccess: false, includeDetail: false, includeList: false }, reason: "claude-stream-message"
   }]);
 });
 

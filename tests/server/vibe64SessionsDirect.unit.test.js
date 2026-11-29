@@ -564,7 +564,8 @@ test("session publications name the client reads each change invalidates", async
   assert.deepEqual(await refreshFor("codex-app-server-turn-idle", { clientRefresh: { includeOutputs: true } }),
     { includeDetail: false, includeList: false, includeOutputs: true });
   assert.deepEqual(await refreshFor("agent-terminal-closed"), { includeList: false });
-  assert.deepEqual(await refreshFor("claude-stream-message"), { includeAccess: false });
+  assert.deepEqual(await refreshFor("claude-stream-message"),
+    { includeAccess: false, includeDetail: false, includeList: false });
   assert.deepEqual(await refreshFor("opencode-server-progress", { clientRefresh: { includeList: true } }),
     { includeAccess: false, includeDetail: false, includeList: true });
 });
