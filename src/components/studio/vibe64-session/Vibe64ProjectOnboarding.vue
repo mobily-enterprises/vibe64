@@ -154,12 +154,20 @@ const resource = useEndpointResource({
   readQuery: computed(() => ({ sessionId: props.sessionId })),
   // Choosing Preview marks it stale (useVibe64AppPage.js), so a Preview that never left re-reads too.
   queryKey: computed(() => vibe64ProjectSetupQueryKey(projectSlug.value, props.sessionId)),
-  queryOptions: { refetchOnMount: "always", refetchOnWindowFocus: true },
+  // Each read runs Genesis's inspection and its Git commands on the host. Coming back to the tab reads again, for a
+  // change Vibe64 could not announce, at most once a minute; every announced change still reads at once.
+  queryOptions: {
+    refetchOnMount: "always",
+    refetchOnWindowFocus: (query) => Date.now() - query.state.dataUpdatedAt >= 60_000
+  },
   realtime: {
     events: [VIBE64_PROJECT_CHANGED_EVENT, VIBE64_SESSION_CHANGED_EVENT],
+    // A project change that names a reason opens or closes the runtime, or follows GitHub, the pull request workflow
+    // or main chat's approvals: none changes the source, Env or prepared resources the check reads. An action's
+    // save (Env values, a starter, Project settings) names none.
     matches: ({ event, payload = {} } = {}) => vibe64SessionEventMatchesScope(payload, { projectSlug: projectSlug.value }) &&
-      (event === VIBE64_PROJECT_CHANGED_EVENT ||
-        (payload.sessionId === props.sessionId && SETUP_RECHECK_REASONS.includes(payload.reason)))
+      (event === VIBE64_PROJECT_CHANGED_EVENT ? !payload.reason
+        : payload.sessionId === props.sessionId && SETUP_RECHECK_REASONS.includes(payload.reason))
   },
   refreshOnPull: true,
   fallbackLoadError: "Project setup could not be read."
