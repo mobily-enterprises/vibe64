@@ -23,21 +23,34 @@ function publicAgentRun(run = {}) {
 // a fingerprint for every message, so it grows with the conversation, past a megabyte for a session open for months.
 const SERVER_ONLY_METADATA = new Set(["assistant_changeover"]);
 
+// Workspace preparation's record of what a successful run prepared, which only the next preparation reads, to skip the
+// steps it finds already prepared (packages/vibe64-runtime/src/server/workspaceSetupState.js): its recipe's digest, the
+// session's and each connected copy's commit and changes, each step's digests and the managed resources' identity.
+// Pages show the preparation's status, step, diagnostic and output.
+const SERVER_ONLY_WORKSPACE_SETUP = new Set(["preparedSteps", "preparedTree", "recipeHash", "resourceIdentity"]);
+
+/** The entries of `record` whose names `hidden` does not hold. */
+function withoutNames(record, hidden) {
+  return Object.fromEntries(Object.entries(record).filter(([name]) => !hidden.has(name)));
+}
+
 /**
- * A listed session as pages and the assistant's tools receive it: its metadata without the values only the server
- * reads, so every list refresh carries what pages show.
+ * A listed session as pages and the assistant's tools receive it: its metadata and workspace preparation without the
+ * values only the server reads, so every list refresh carries what pages show.
  */
 function publicSessionSummary(session = {}) {
-  if (!isPlainObject(session.metadata)) return session;
   return {
     ...session,
-    metadata: Object.fromEntries(Object.entries(session.metadata).filter(([name]) => !SERVER_ONLY_METADATA.has(name)))
+    ...(isPlainObject(session.metadata) ? { metadata: withoutNames(session.metadata, SERVER_ONLY_METADATA) } : {}),
+    ...(isPlainObject(session.workspaceSetup)
+      ? { workspaceSetup: withoutNames(session.workspaceSetup, SERVER_ONLY_WORKSPACE_SETUP) }
+      : {})
   };
 }
 
 /**
- * A session as pages and the assistant's tools receive it, without its runs' events or the metadata only the
- * server reads, so a page's open or reload carries what it shows.
+ * A session as pages and the assistant's tools receive it, without its runs' events or the metadata and workspace
+ * preparation only the server reads, so a page's open or reload carries what it shows.
  */
 function publicSession(session = {}, extra = {}) {
   return {

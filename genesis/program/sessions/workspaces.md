@@ -397,6 +397,9 @@ conversation, which holds a fingerprint for every message and so grows with the
 conversation, past a megabyte for a session open for months; sent with every
 list and session read, it made each refresh carry it (1.8 MB for a list of two
 such sessions). The server's readers keep reading it from the store's session.
+The same answers carry a session's workspace preparation without its record of
+what it prepared, which only the next preparation reads
+(`genesis/program/execution/workspace-setup.md`).
 Evidence: `tests/server/sessionPagePayload.unit.test.js`.
 
 Each session read reuses the metadata values it read before while each value's

@@ -228,6 +228,13 @@ them (`20261113-workspace-prepared-steps`). Each step answers only for its own
 inputs, so a step that depends on another step's result names that step's
 inputs too.
 
+Only preparation reads these records. Pages and the assistant's tools receive a
+session's `workspaceSetup` without `preparedTree`, `preparedSteps`, `recipeHash`
+and `resourceIdentity` (`sessionResults.js`, in the session list, the archived
+list, a session's read and every answer built from a session), and the server's
+own session reads keep them. Evidence:
+`tests/server/sessionPagePayload.unit.test.js`.
+
 Update waits inside its admission for a preparation already running, reporting
 the running step as Update progress, so that run never records the updated source
 as the one it prepared; Cancel ends the wait and leaves the session unchanged, and
