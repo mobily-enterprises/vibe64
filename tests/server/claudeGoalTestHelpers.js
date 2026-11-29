@@ -109,6 +109,8 @@ async function goalHarness(t, { root: sharedRoot = "", plannedRestart = false } 
   const limitPath = path.join(root, "next-goal-limit.json");
   // While this file exists, Claude's account status is the one it holds (another account, or signed out).
   const accountPath = path.join(root, "claude-account.json");
+  // Written once the harness has read a goal active: a goal Claude compacts later in its turn compacts then, once.
+  const goalReadPath = path.join(root, "goal-read");
   // Claude's sign-in, which JSKIT watches (by its metadata) to read the account's status again: a sign-in rewrites
   // it and a sign-out removes it, as Claude Code does. Until it changes, a status read in this process holds.
   const credentialsPath = path.join(root, "config", ".credentials.json");
@@ -233,9 +235,13 @@ createInterface({ input: process.stdin }).on('line', async line => {
     }
     // Later in a long turn Claude compacts its context, as its history saves it:
     // the boundary, a summary timestamped before it, and the goal re-attached
-    // with a sentinel that no /goal command follows.
+    // with a sentinel that no /goal command follows. Later is once the harness
+    // has read the goal active (goalReadPath), never a fixed wait.
     if (condition.includes('compacted')) {
-      setTimeout(() => {
+      const compacting = setInterval(() => {
+        if (!existsSync(${JSON.stringify(goalReadPath)})) return;
+        clearInterval(compacting);
+        rmSync(${JSON.stringify(goalReadPath)});
         const boundary = { type: 'system', subtype: 'compact_boundary', uuid: frame.uuid + '-boundary', parentUuid: null,
           logicalParentUuid: frame.uuid, timestamp: new Date().toISOString(), compactMetadata: { trigger: 'auto' } };
         record(boundary);
@@ -244,7 +250,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
           message: { role: 'user', content: 'This session is being continued from a previous conversation.' } });
         record({ ...marker, uuid: frame.uuid + '-reattached', parentUuid: frame.uuid + '-summary', timestamp: new Date(Date.now() + 50).toISOString() });
         report();
-      }, 1000);
+      }, 10);
       return;
     }
     if (condition.startsWith('Between turns')) {
@@ -428,6 +434,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
       }
       const read = await service.readCanonicalAgentGoal("test", options);
       assert.equal(read.goal.status, "active");
+      await writeFile(goalReadPath, "");
       if (finishes) await waitFor(async () => !await turnActive(), "the goal's turn ends with its report");
       else assert.equal(await turnActive(), true, "Claude is still working on the goal");
       return read;
