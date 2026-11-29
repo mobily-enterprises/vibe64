@@ -4192,7 +4192,13 @@ numbered content retains its normal Markdown presentation.
 When canonical session state reports a completed turn that was not observed
 through realtime conversation delivery, the mounted conversation rereads its
 durable history. A missed notification therefore cannot leave a completed
-answer absent until the person sends another message.
+answer absent until the person sends another message. It rereads once per
+completed turn (`conversationLogCompletedTurnIdentity`: the session and turn,
+not the revision), and once more only when that turn works and completes
+again: the idle session's later writes (metadata, repository checks, the
+turn's checkpoint, goal and routing follow-ups) move its revision alone and
+reread nothing, and a completion the realtime change already reread is not
+reread when the session's own read arrives at a later revision.
 Session and terminal services share one session-event publisher. Each event
 carries its trusted project identity, allowing the host to authorize delivery
 before conversation patches reach a socket. Mutation services own completion
