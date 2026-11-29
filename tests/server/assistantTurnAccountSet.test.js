@@ -26,6 +26,16 @@ const switchAccount = (f, change) => {
   f.connections.set(`${engineId}:${modelProviderId}`, { connectionIdentity: "replacement-account", ...change });
 };
 
+/** Senior's account signed out in AI Accounts: Vibe64 reads it as not connected. */
+const signOut = (f) => {
+  const { engineId, modelProviderId } = f.assignments.senior;
+  f.connections.set(`${engineId}:${modelProviderId}`, { available: false, connectionIdentity: "" });
+};
+
+/** Claude Code's own refusal of an account that isn't signed in, as reading its goal or resolving its AI throws it. */
+const claudeSignInRefusal = () => Object.assign(new Error("Sign in to Claude Code with your Claude account before continuing."),
+  { code: "vibe64_claude_account_required" });
+
 /** A request sent and running as turn-1: `mode` is the chat's, `routerSays` Auto's classification. */
 async function working(t, { mode = "senior", message = "Execute the plan", routerSays, allowAuto = true } = {}) {
   const f = await fixture(t, { mode }, { allowAuto });
@@ -45,13 +55,17 @@ const STOPPED_BY_THE_ACCOUNT = [
     routerSays: { mode: "senior", reason: "conversation" } }, "sign-out"]
 ];
 
-/** The account stops the running turn: switched to one that can't be used yet, or signed out. */
+/**
+ * The account stops the running turn: switched to one that can't be used yet, or signed out in AI Accounts (Vibe64
+ * reads it as not connected, and Claude Code refuses the turn's next request).
+ */
 async function stopByTheAccount(f, how) {
   f.agent.sessionState = idle;
   if (how === "switch") {
     switchAccount(f, { available: false });
     await f.service.afterTurn("session-1", end("turn-1", "interrupted", ACCOUNT_CHANGED), f.context);
   } else {
+    signOut(f);
     await f.service.afterTurn("session-1", end("turn-1", "failed", SIGNED_OUT), f.context);
   }
 }
@@ -123,6 +137,129 @@ test("an account the person still can't use leaves the turn waiting, saying what
   assert.equal(f.state().status, "working");
 });
 
+// 29 Nov: a Deep plan's Senior pass was running when the person changed the AI login in AI Accounts. The sign-out
+// ended the turn, and its end was decided only after the new account was set: the account set found nothing waiting,
+// the turn then waited for an account set that had already happened, and the red entry's "Vibe64 continues it" never
+// came true. Whichever comes first, the account set or the turn's end, the turn continues once on the account now set.
+const SET_WHILE_IT_RAN = STOPPED_BY_THE_ACCOUNT.filter(([, , how]) => how === "switch").map(([name, start]) => [name, start]);
+
+for (const [name, start] of SET_WHILE_IT_RAN) {
+  test(`${name} signed out and given an account again while it ran continues once when its end comes after, with no Continue`, async (t) => {
+    const f = await working(t, start);
+    signOut(f);
+    // An account the person can use is set while the turn still runs: nothing waits yet, so nothing is sent.
+    switchAccount(f);
+    assert.equal((await f.service.continueAfterAccountSet("session-1", f.context)).skipped, true);
+    assert.equal(f.sends.length, 1);
+    // The turn's end, refused by the sign-out, is decided after that.
+    f.agent.sessionState = idle;
+    await f.service.afterTurn("session-1", end("turn-1", "failed", SIGNED_OUT), f.context);
+    assert.equal(f.sends.length, 2, f.state().error);
+    assert.equal(f.sends[1].input.displayMessage, RESUME);
+    assert.match(f.sends[1].input.message, /\[Vibe64 note: your previous turn was interrupted\. The AI account needs signing in again/u);
+    assert.deepEqual([f.state().status, f.state().delivery, f.state().turnId], ["working", "accepted", "turn-2"]);
+    assert.ok(noticeTexts(f).some((text) =>
+      /\nResumed after the AI account was signed out at .*, with the AI account connected now\.$/u.test(text)), noticeTexts(f).join("\n---\n"));
+    assert.ok(!noticeTexts(f).some((text) => /Not resumed yet/u.test(text)), "it never says it waits for an account set that came already");
+    // The same account event again finds it sent.
+    f.agent.sessionState = running("turn-2");
+    assert.equal((await f.service.continueAfterAccountSet("session-1", f.context)).skipped, true);
+    assert.equal(f.sends.length, 2);
+  });
+}
+
+test("a turn signed out while it ran whose end comes while it is still signed out waits, and the account set after continues it once", async (t) => {
+  const f = await working(t);
+  signOut(f);
+  f.agent.sessionState = idle;
+  await f.service.afterTurn("session-1", end("turn-1", "failed", SIGNED_OUT), f.context);
+  assert.equal(f.sends.length, 1, "nothing is sent while the account is signed out");
+  assert.equal(f.state().error, "Sign in to the AI account again in AI Accounts, and Vibe64 continues this turn.");
+  switchAccount(f);
+  assert.deepEqual(await f.service.continueAfterAccountSet("session-1", f.context), { resumed: true });
+  assert.equal(f.sends.length, 2, f.state().error);
+});
+
+test("a turn whose end comes while its goal can't be read (the account signed out) is still decided: it waits, and an account set continues it once", async (t) => {
+  // Claude's goal can't be read while it is signed out: reading it, the turn's end used to fail and leave the request
+  // at work, which no account set ever continued ("Automatic review needs attention").
+  const f = await working(t);
+  signOut(f);
+  f.agent.readGoal = async () => { throw claudeSignInRefusal(); };
+  f.agent.sessionState = idle;
+  await f.service.afterTurn("session-1", end("turn-1", "failed", SIGNED_OUT), f.context);
+  assert.deepEqual([f.state().status, f.state().delivery], ["waiting", "pending"]);
+  assert.equal(f.sends.length, 1);
+  assert.ok(noticeTexts(f).some((text) => /\nNot resumed yet: sign in to the AI account again in AI Accounts, and Vibe64 continues it\.$/u.test(text)),
+    noticeTexts(f).join("\n---\n"));
+  f.agent.readGoal = async () => ({ goal: null });
+  switchAccount(f);
+  assert.deepEqual(await f.service.continueAfterAccountSet("session-1", f.context), { resumed: true });
+  assert.equal(f.sends.length, 2, f.state().error);
+});
+
+test("Claude Code's own refusal of an account that isn't signed in leaves a turn waiting for an account, which continues it once", async (t) => {
+  const f = await working(t);
+  // AI Accounts' connection check and Claude Code's own sign-in disagree: resolving the AI refuses it as not signed in.
+  const resolve = f.agent.resolveAssistantPurpose;
+  f.agent.resolveAssistantPurpose = async () => { throw claudeSignInRefusal(); };
+  f.agent.sessionState = idle;
+  await f.service.afterTurn("session-1", end("turn-1", "interrupted", ACCOUNT_CHANGED), f.context);
+  assert.equal(f.sends.length, 1);
+  assert.equal(f.state().error,
+    "Sign in to Claude Code with your Claude account before continuing. Vibe64 continues this turn once an AI account you can use is set in AI Accounts.");
+  f.agent.resolveAssistantPurpose = resolve;
+  switchAccount(f);
+  assert.deepEqual(await f.service.continueAfterAccountSet("session-1", f.context), { resumed: true });
+  assert.equal(f.sends.length, 2, f.state().error);
+});
+
+test("a turn the AI says isn't signed in while AI Accounts shows its account connected continues once, then waits, saying so, and never loops", async (t) => {
+  const f = await working(t);
+  f.agent.sessionState = idle;
+  // Nothing changed in AI Accounts: the AI's refusal may be its own process's, which a fresh turn does not share.
+  await f.service.afterTurn("session-1", end("turn-1", "failed", SIGNED_OUT), f.context);
+  assert.equal(f.sends.length, 2, f.state().error);
+  assert.ok(noticeTexts(f).some((text) => /\nResumed after the AI account was signed out at \d\d:\d\d UTC\.$/u.test(text)),
+    noticeTexts(f).join("\n---\n"));
+  // Refused again on the same account, with no account set since: it waits for one, and says why.
+  await f.service.afterTurn("session-1", end("turn-2", "failed", SIGNED_OUT), f.context);
+  assert.equal(f.sends.length, 2, "a second refusal in a row is not resumed by itself");
+  assert.deepEqual([f.state().status, f.state().delivery], ["waiting", "pending"]);
+  assert.equal(f.state().error, "The AI still says it isn't signed in, although AI Accounts shows the account connected. " +
+    "Sign in to it again in AI Accounts, and Vibe64 continues this turn, or choose Continue to try again now.");
+  assert.ok(noticeTexts(f).some((text) => text.endsWith("\nNot resumed yet: the AI still says it isn't signed in, although AI " +
+    "Accounts shows the account connected. Sign in to it again in AI Accounts, and Vibe64 continues it, or choose Continue to try again now.")),
+  noticeTexts(f).join("\n---\n"));
+  // Signing in again continues it, once.
+  switchAccount(f);
+  assert.deepEqual(await f.service.continueAfterAccountSet("session-1", f.context), { resumed: true });
+  assert.equal(f.sends.length, 3, f.state().error);
+});
+
+test("a continued turn refused sign-in again continues once more only when an account was set again while it ran", async (t) => {
+  const f = await working(t);
+  // turn-1: signed out and given an account again while it ran, then refused: continued as turn-2.
+  signOut(f);
+  switchAccount(f);
+  await f.service.continueAfterAccountSet("session-1", f.context);
+  f.agent.sessionState = idle;
+  await f.service.afterTurn("session-1", end("turn-1", "failed", SIGNED_OUT), f.context);
+  assert.equal(f.sends.length, 2, f.state().error);
+  // turn-2: the same again, so it is continued again, as turn-3.
+  f.agent.sessionState = running("turn-2");
+  signOut(f);
+  switchAccount(f, { connectionIdentity: "third-account" });
+  await f.service.continueAfterAccountSet("session-1", f.context);
+  f.agent.sessionState = idle;
+  await f.service.afterTurn("session-1", end("turn-2", "failed", SIGNED_OUT), f.context);
+  assert.equal(f.sends.length, 3, f.state().error);
+  // turn-3: refused with no account set while it ran: it waits for one instead of looping.
+  await f.service.afterTurn("session-1", end("turn-3", "failed", SIGNED_OUT), f.context);
+  assert.equal(f.sends.length, 3, "nothing changed since the last continuation, so it is not sent again by itself");
+  assert.deepEqual([f.state().status, f.state().delivery], ["waiting", "pending"]);
+});
+
 test("a turn the person stopped stays stopped when an account is set", async (t) => {
   const f = await working(t);
   await stopByTheAccount(f, "switch");
@@ -180,7 +317,7 @@ test("a turn the loop rule stopped, or one whose resume may have reached the AI,
   assert.equal(unsure.sends.length, sent);
 });
 
-test("an AI account set reaches every open session's chats whose turn waits for an account, as the person it ran for, and every goal that waits, and no other", async (t) => {
+test("an AI account set reaches every open session's chats whose turn waits for an account or is at work, as the person it ran for, and every goal that waits, and no other", async (t) => {
   const f = await working(t);
   await stopByTheAccount(f, "switch");
   const marked = { assistant_routing_request: JSON.stringify({ ...f.state(), submittedBy: { id: "7", username: "member" } }) };
@@ -190,17 +327,23 @@ test("an AI account set reaches every open session's chats whose turn waits for 
       ...(mark ? { awaitsAccount: id } : {}) }] });
   // Waiting for Continue, as a chat idle when the account changed is: nothing marked.
   const unmarked = { assistant_routing_request: JSON.stringify({ ...f.state(), interruptions: [] }) };
+  // A turn still at work: should an account have stopped it, its end comes after this set, which it must not miss.
+  const atWork = (fields = {}) => ({ assistant_routing_request: JSON.stringify({ ...f.state(), status: "working", delivery: "accepted",
+    turnId: "turn-9", interruptions: [], submittedBy: { id: "7", username: "member" }, ...fields }) });
   const sessions = {
     "session-1": { metadata: marked, chats: [
       { conversationId: "chat-marked", routingMetadata: marked },
       { conversationId: "chat-unmarked", routingMetadata: unmarked },
       { conversationId: "chat-ai-task", task: { id: "task-1" }, routingMetadata: marked },
-      { conversationId: "chat-closing", state: "closing", routingMetadata: marked }
+      { conversationId: "chat-closing", state: "closing", routingMetadata: marked },
+      { conversationId: "chat-at-work", routingMetadata: atWork() },
+      { conversationId: "chat-stopped-at-work", routingMetadata: atWork({ stopped: true }) }
     ] },
     "session-2": { metadata: { ...unmarked, assistant_goal_intent: goal("goal-2") }, chats: [] },
     // Its Main chat fails to continue; the next session still goes on.
     "session-3": { metadata: { ...marked, assistant_goal_intent: goal("goal-3", { active: false }) }, chats: [] },
-    "session-4": { metadata: { ...marked, assistant_goal_intent: goal("goal-4", { mark: false }) }, chats: [] }
+    "session-4": { metadata: { ...marked, assistant_goal_intent: goal("goal-4", { mark: false }) }, chats: [] },
+    "session-5": { metadata: atWork(), chats: [] }
   };
   const calls = [];
   const continued = (chat) => async (sessionId, options) => {
@@ -236,8 +379,10 @@ test("an AI account set reaches every open session's chats whose turn waits for 
   assert.deepEqual(calls, [
     ["session-1", "main", member],
     ["session-1", "chat-marked", member],
+    ["session-1", "chat-at-work", member],
     ["session-2", "goal"],
     ["session-3", "main", member],
-    ["session-4", "main", member]
+    ["session-4", "main", member],
+    ["session-5", "main", member]
   ]);
 });

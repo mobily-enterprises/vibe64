@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { assistantRoutingNotice } from "@local/vibe64-runtime/shared/assistantRoutingNotice";
+import { assistantNextStep } from "@local/vibe64-terminals/shared/assistantNextStep";
 
 // Loaded so that, without the module, each test fails on its own check rather than the file failing to load.
 const wholeChecks = await import("@local/vibe64-runtime/shared/assistantWholeChecks").catch(() => ({}));
@@ -85,13 +85,13 @@ test("a finished plan is completed, archived and saved as before, and then Vibe6
   assert.ok(archived >= 0 && archived < notices.indexOf("Saved automatically."), notices.join("\n"));
   assert.equal(notices.filter((text) => text === QUESTION).length, 1, "asked once");
   // Above the message box: the question, with Yes and No.
-  const notice = assistantRoutingNotice(f.state(), { mode: "auto" });
-  assert.deepEqual([notice.shown, notice.label, notice.needsAction, notice.stop], [true, WHOLE_CHECKS_QUESTION, true, false]);
+  const step = assistantNextStep({ request: f.state(), mode: "auto" });
+  assert.deepEqual([step.state, step.headline, step.secondary], ["checks", WHOLE_CHECKS_QUESTION, { kind: "no", label: "No" }]);
   assert.deepEqual([WHOLE_CHECKS_QUESTION, WHOLE_CHECKS_YES_MESSAGE], [QUESTION, "Run the full test suite."]);
-  assert.deepEqual(notice.action, { kind: "checks", label: "Yes", enabled: true, waits: "", progress: "" });
-  assert.deepEqual(assistantRoutingNotice(f.state(), { busy: "turn" }).action,
+  assert.deepEqual(step.primary, { kind: "checks", label: "Yes", enabled: true, waits: "", progress: "" });
+  assert.deepEqual(assistantNextStep({ request: f.state(), busy: "turn" }).primary,
     { kind: "checks", label: "Yes", enabled: false, waits: "available when this answer ends", progress: "" });
-  assert.deepEqual(assistantRoutingNotice(f.state(), { pendingAction: "run-checks" }).action,
+  assert.deepEqual(assistantNextStep({ request: f.state(), pendingAction: "run-checks" }).primary,
     { kind: "checks", label: "Yes", enabled: false, waits: "", progress: "Starting…" });
 });
 
@@ -132,7 +132,7 @@ test("Yes runs one Senior turn that runs the whole-project checks once; what it 
     ["yes-1", "implementation", true, "senior", "implementation", false, null]);
   assert.equal(running.workPlan, null, "no plan rides on it");
   assert.deepEqual(running.wholeChecks, { status: "run", plan: "Required-field validation" });
-  assert.equal(assistantRoutingNotice(running).shown, false, "the question is answered");
+  assert.notEqual(assistantNextStep({ request: running })?.state, "checks", "the question is answered");
   // A turn that runs out of room carries on, never running them again from the start.
   await finish(f, "continue", { involved: false });
   assert.equal(f.sends.length, 4);
@@ -164,7 +164,7 @@ test("No runs nothing: Vibe64 notes it and never asks again for the plan", async
   assert.deepEqual([f.state().messageId, f.state().status, f.state().wholeChecks],
     [asked.messageId, "complete", { status: "declined", plan: "Required-field validation" }]);
   assert.equal(noticeTexts(f).at(-1), DECLINED);
-  assert.equal(assistantRoutingNotice(f.state()).shown, false, "the question is gone");
+  assert.ok(!assistantNextStep({ request: f.state() })?.primary, "the question is gone");
   await assert.rejects(f.service.send("session-1", no(asked), f.context), notAsked);
   await assert.rejects(f.service.send("session-1", yes("yes-1"), f.context), notAsked);
   assert.equal(f.sends.length, 2, "and a later Yes runs nothing");
@@ -180,7 +180,7 @@ test("a message typed instead of Yes or No ends the question; its turn hears wha
   assert.match(WHOLE_CHECKS_OFFERED_NOTE, /When it asks for it \("yes, run it", say\), run each entry of the project's Verification once and fix what it finds/u);
   assert.doesNotMatch(WHOLE_CHECKS_OFFERED_NOTE, PLAN_WORDS);
   assert.deepEqual(f.state().wholeChecks, { status: "offered", plan: "Required-field validation" });
-  assert.equal(assistantRoutingNotice(f.state()).action?.kind, undefined, "no Yes or No any more");
+  assert.ok(!assistantNextStep({ request: f.state() })?.primary, "no Yes or No any more");
   await assert.rejects(f.service.send("session-1", yes("yes-1"), f.context), notAsked);
   assert.equal(f.sends.length, 3);
 });

@@ -812,8 +812,9 @@ active continuation intent marked `resumeRequested`, with the person as actor
 continuation) and the observed native goal, and answers `resuming`. After that Main turn ends,
 `resumeGoalAfterTurn`
 ([serviceGoalChatContinuation.js](../../../packages/vibe64-terminals/src/server/serviceGoalChatContinuation.js))
-claims the mark under the goal settings lock and runs the Resume goal control's
-own canonical Resume as that actor, once, on the current AI connection. Like a
+claims the mark under the goal settings lock and runs the canonical Resume that
+the goal's Continue above the message box runs, as that actor, once, on the
+current AI connection. Like a
 restart's continuation (`continuesIntentId` in `writeAgentGoal`), it waits up to
 a minute for the session write lock that the turn's other follow-up work (routing
 review, workspace setup) holds, and is withdrawn inside the lock unless its intent
@@ -845,8 +846,8 @@ A goal that cannot continue after restart, including when its actor can no
 longer be resolved, records `vibe64.agent_goal.recovery_failed` with its project,
 session and the username that set the goal, besides the visible goal error.
 Recovery continues a goal on the AI connection its selection has now
-(`followConnection` in `writeAgentGoal`), as Resume goal and Main chat's messages
-do, and holds the rest of that recovery to it: an account changed or reconnected
+(`followConnection` in `writeAgentGoal`), as the goal's Continue and Main chat's
+messages do, and holds the rest of that recovery to it: an account changed or reconnected
 since the goal ran is told in its entry ("with the AI account connected now"),
 and one its actor cannot use fails the pass.
 Recovery is one pass over the open projects' sessions, repeated after 30 seconds,
@@ -856,11 +857,11 @@ sends nothing twice: it skips intent this server already continued, and a
 continuation that may have been dispatched keeps that server's intent. The
 visible error says when another attempt follows, and the continuation's new
 intent clears it. The last pass stops a goal it could not continue, unless the
-server before still runs it: its intent ends with the error and "Choose Resume
-goal to try again.", Main chat's history gets its red `not-resumed` entry with that
+server before still runs it: its intent ends with the error and "Choose
+Continue to try again.", Main chat's history gets its red `not-resumed` entry with that
 reason (`stopUnrecoverableGoal`), and `vibe64.agent_goal.recovery_stopped` is
-logged once, so no later restart retries it unseen; Resume goal or the person's
-next message continues it.
+logged once, so no later restart retries it unseen; the goal's Continue above
+the message box or the person's next message continues it.
 Main OpenCode's common driver consumes the original shared runtime directly.
 Its native-state read selects the existing target/thread, reads the existing PTY
 snapshot, then projects the same native turn map. Vibe64 supplies current context,
@@ -1554,6 +1555,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/assistantRouting.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingRequests.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingAdmission.js`
+- `packages/vibe64-terminals/src/server/assistantRoutingContinue.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingDecisions.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingDelivery.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingCancellation.js`
@@ -1597,12 +1599,13 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `tests/server/assistantPlanWholeChecks.test.js`
 - `packages/vibe64-terminals/src/server/assistantWholeChecks.js`
 - `tests/server/planStatusLine.unit.test.js`
+- `tests/server/assistantNextStep.unit.test.js`
 - `tests/server/afterPlanPassesUpgrade.unit.test.js`
 - `tests/server/passesInPlansUpgrade.unit.test.js`
 - `tests/client/vibe64WorkPlan.vitest.js`
 - `tests/server/vibe64PromptHintsApi.unit.test.js`
 - `packages/vibe64-runtime/src/shared/assistantRouting.js`
-- `packages/vibe64-runtime/src/shared/assistantRoutingNotice.js`
+- `packages/vibe64-terminals/src/shared/assistantNextStep.js`
 - `packages/vibe64-runtime/src/shared/assistantWholeChecks.js`
 - `packages/vibe64-runtime/src/shared/assistantWorkflowUpgrade.js`
 - `packages/vibe64-runtime/src/shared/assistantExplicitTask.js`
@@ -1807,7 +1810,9 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `src/components/studio/vibe64-session/Vibe64AutopilotActivity.vue`
 - `src/components/studio/vibe64-session/Vibe64AutopilotChat.vue`
 - `src/components/studio/vibe64-session/Vibe64AutopilotDialogs.vue`
-- `src/components/studio/vibe64-session/Vibe64RoutingNotice.vue`
+- `src/components/studio/vibe64-session/Vibe64NextStep.vue`
+- `tests/client/vibe64NextStep.vitest.js`
+- `tests/client/vibe64OneContinue.vitest.js`
 - `src/components/studio/vibe64-session/Vibe64ConversationLog.vue`
 - `src/lib/vibe64ConversationPresentation.js`
 - `src/composables/useVibe64ConversationVoice.js`
@@ -1828,7 +1833,6 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `src/composables/useVibe64Passes.js`
 - `src/components/studio/vibe64-session/Vibe64PassesMenu.vue`
 - `src/components/studio/vibe64-session/Vibe64PassSuggestion.vue`
-- `src/components/studio/vibe64-session/Vibe64PlanPassesBar.vue`
 - `tests/server/projectPasses.unit.test.js`
 - `tests/client/vibe64Passes.vitest.js`
 
@@ -2210,18 +2214,24 @@ the current mode is unavailable. Its menu shows the actor's effective destinatio
 and explains unavailable choices; a team member outside their own lesson is told
 that main chat runs on the owner's AI.
 Routing progress stays on the message bubble, without a duplicate composer banner.
-Main chat uses the routing notice component: planning, implementation, review and
-delivery-recovery notices share a compact wrapping row, with expandable details,
-small JSKIT buttons and a 44px coarse-pointer summary. Its workflow action
-(Implement plan, a stage's Continue, or Check delivery) follows the shared
-disabled-says-why pattern: held by other chat work, it stays greyed out with its
-reason beside it ("Available when this answer ends.", tied by
+Main chat shows one next step above the composer (`Vibe64NextStep.vue`, built
+from the pure `assistantNextStep` in `packages/vibe64-terminals/src/shared/assistantNextStep.js`):
+a tonal card with an icon, a title-small headline, body-small supporting lines,
+a "Next: …" line at a plan's passes, a closed Details (the request's status
+label and error) and Report a problem when the request has an error, with small
+JSKIT buttons that take their own row on a phone and a 48px coarse-pointer
+summary. It has at most one filled action (Implement plan, Continue, Check
+delivery, or the full test suite's Yes), which follows the shared
+disabled-says-why pattern: held by other chat work, it stays greyed out with
+its reason under it ("Continue is available when this answer ends.", tied by
 `aria-describedby`), while Check delivery, which only reads the saved attempt,
-stays available. A refused workflow action (a Continue, Implement plan, Check
-delivery, or the finished plan's Yes or No) goes through the shell's action
-feedback to the snackbar and stays beside its control until the person acts
-again or the saved request's id, stage, status or delivery changes; a read that
-brings back the same request changes nothing. Errors and review
+stays available. A refused action (a Continue, Implement plan, Check delivery,
+or the finished plan's Yes or No) goes through the shell's action feedback to
+the snackbar and stays beside its control until the person acts again or the
+saved request's id, stage, status or delivery changes; a read that brings back
+the same request changes nothing. While it offers an action, Main chat's
+prompt hints are neither requested nor shown (`held` in
+`useVibe64MainChatPromptHints`). Errors and review
 recovery actions remain visible, while a newly interrupted or skipped coding review
 uses the shell's brief notification. Restoring a chat does not replay old notices.
 Discussion and planning complete without reporting a skipped implementation review.
@@ -2387,8 +2397,8 @@ them; writes and publications retain the selected conversation scope. New messag
 survive later routing requests and reload. The original browser
 routing projection can show an older saved outcome without rewriting its history,
 and suppresses its projected copy once the canonical notice is loaded. The
-composer notice keeps actionable errors and recovery controls but no explanation
-paragraph. System messages do not enter Router's visible assistant/user context.
+next step above the composer keeps actionable errors and recovery controls but
+no explanation paragraph. System messages do not enter Router's visible assistant/user context.
 The history link opens the SAME scoped plan viewer, without source navigation or
 an AI request.
 
@@ -2439,7 +2449,7 @@ checklist and evidence; the viewer switches to Current plan. The server rejects
 an occupied current slot, including competing restores, and active work or
 pending review. Neither control starts AI. Other lifecycle and execution
 requests use chat. Task instructions are maintained in `docs/colleague-usage/plans.md`, and a
-plan's steps and status line in `docs/colleague-usage/plan-steps.md`.
+plan's steps and the next step above the message box in `docs/colleague-usage/plan-steps.md`.
 
 Discussion is read-only. Beginning a Senior turn never modifies or invalidates a
 plan. Junior preserves delivered work and records actual evidence in Progress
@@ -2729,12 +2739,12 @@ written, `Run the <title> on <scope>.`, so no wording holds the plan; the plan
 command checks titles, never scopes. A pass the Genesis serving
 the project can't run, or the plan's changes without a base, holds the request
 waiting at that pass with **<title> can't run: <reason> Change the plan's
-Passes, or put it right and choose Continue in Passes.** and a notice, skipping
+Passes, or put it right and choose Continue above the message box.** and a notice, skipping
 nothing; an item that names a pass Genesis doesn't have says what Genesis has
 and the fix instead (`resolvePlanPass`'s `fix`): **<title> can't run: the plan
 names “<title>”, a pass Genesis doesn't have. Genesis's passes are “Deslop”,
 “UI pass”, … and “Review”. Rename the plan's Passes item “<item>” to one of
-them, then choose Continue in Passes.**; a whole-app run is never the fallback.
+them, then choose Continue above the message box.**; a whole-app run is never the fallback.
 The request holds only the pass it runs (`state.pass`: id, title, item and Genesis's request; `assistantPlanPass`),
 never a list. Each pass is its own Senior turn (a Custom chat's on its own model)
 with `genesisTask` set to the pass id, announced by **<title> started: the plan's
@@ -2788,9 +2798,10 @@ whole-suite run passed with the person's OK, so a plan's pass turn never takes
 its `PASS RECORD` step and those passes wait for the answer. After the lock, once the
 save notes are written, routing writes `assistantWholeChecksQuestionNotice` (**Run the full test suite?**).
 While `assistantAsksWholeChecks` holds (complete, asked, not
-stopped), `assistantRoutingNotice` gives the composer notice the same label
-(`WHOLE_CHECKS_QUESTION`) and the action kind `checks` (Yes), held while
-an answer runs; `Vibe64RoutingNotice` adds No. Yes sends
+stopped), `assistantNextStep` gives the next step the same headline
+(`WHOLE_CHECKS_QUESTION`), "The plan is finished. Yes runs the whole suite
+once.", the action kind `checks` (Yes), held while an answer runs, and the
+secondary No, greyed out while Yes is. Yes sends
 `WHOLE_CHECKS_YES_MESSAGE` (**Run the full test suite.**) as a new message with `wholeChecks: "run"`:
 admission makes it a direct implementation-stage request on Senior (a Custom
 chat's own agent) with no Router, review, plan or after-plan record, and
@@ -2854,39 +2865,74 @@ Senior's review of the plan, and only when an involved plan is still active
 after Auto's Junior implemented it; it runs the plan's Review pass in the same
 turn while Review is the plan's next pass, and no other pass.
 
-While a plan is open, the chat shows one status line above the composer
-(`workPlanStatusLine`), read from the plan itself: the plan summary's `step`
+The next step above the composer (`assistantNextStep`) is the one place that
+decides whether something waits and what continues it, so the chat shows one
+Continue for one waiting thing, always that word, also when Vibe64 resumes the
+work by itself shortly. Precedence, top wins: a decision (the person's answer
+to the questions the chat shows or a request awaiting their answer, "… needs
+you" with no action; Implement plan, "Plan ready" with View plan; the full test
+suite's Yes and No); a step owed once the running answer ends ("Next: Senior
+review, when this answer ends", "It starts by itself.", with Don't start it); a
+delivery left unconfirmed ("Did the AI get …?", Check delivery); a request
+waiting for an AI account (`assistantAwaitsAccount`: "… waits for an AI
+account", "It continues by itself once an AI account you can use is set in AI
+Accounts.", with Stop while the account can't be used, the chat's own Go to AI
+Accounts being the way there, and "… stopped at 13:32", "The AI account can be
+used again.", with Continue once it can); a request waiting to go on (the
+person's Stop: "… paused", "You stopped it. Continue carries it on, or send a
+message to do something else."; a `resumeAt`: "Vibe64 continues it at 13:35.";
+otherwise "… stopped at 13:32" with the interruption's reason, or "… waits for
+you"), with Stop while it is unsent; a goal waiting for Continue
+(`assistantGoalWaits`: paused, blocked or `usageLimited`, the server's
+`RESUMABLE_GOAL_STATUSES`; in Auto "Choose Senior or Junior to continue it."
+and no action); what runs ("Running Review (deep)", "Pass 1 of 9, then 8 more
+passes." for the plan's pass, otherwise the plan's line); the progress Vibe64
+lost track of ("Vibe64 lost track of the assistant"); the plan's passes left
+("Plan: 0 of 9 passes done", "Next: Review (deep), then 8 more passes."); and
+the plan's line or "Plan finished". The work is named as the plan names it
+(`workPlanWork`: the item, Senior review, changing the plan, or the pass with
+its scope). Continue's kind says what it carries on: `continue`, the waiting
+request's own (`reviewAction: "retry"`); `goal` (`changeGoal("resume")`);
+`passes` (`planAction("continue")`, which admission turns into a waiting pass
+request's own Continue when one waits, in Passes below); and `lost`
+(`continueConversation`, which sends "Continue." as the person's message, or
+keeps a draft or attachments for review instead). The
+secondary action stops the waiting work starting by itself: Stop
+(`skip-review`), or Don't start it (`cancel-routing`, which stops only the
+owed request) for a step owed once the answer ends. The composer's Stop stops
+that answer and the owed request with it (`interruptAgentTurn` in
+`serviceAssistant.js`). A pressed
+action shows "Continuing…", "Starting…" or "Checking…"; a held one says when it
+becomes available ("Continue is available when this answer ends.", "… once
+your message is sent", "… once your spoken message is sent").
+
+The plan's line (`workPlanStatusLine`), which the next step and the problem
+report read, comes from the plan itself: the plan summary's `step`
 (`workPlanStep`: implementing the first item not built, Senior review, with
 the plan's Review pass while that is its next pass ("Plan: Senior review and
 Review pass", one step, until the items and the Review item are ticked; a
 request already running that Review as its own pass reads as that pass), the
-next pass and its place among the plan's passes, or completed), unless the chat's
-routing request waits for the person's answer or shows questions (needs you,
-with their number), waits for Implement plan, or otherwise waits for Continue. A waiting
-line names the one workflow action the routing notice offers
-(`assistantRoutingNotice`, which both read so they cannot disagree) by its exact
-label. Only a stopped request (the person's Stop) reads as paused; any other
-waits ("Waiting: …"), with its reason in the notice's Details. Either line first
-says what waits: the item ("Paused: item 2 of 6, Replies join their thread"),
-Senior review, changing the plan, or the pass with its Passes item's scope (the
-step's `scope`: "Waiting: UI pass (whole app)"). It never says whose turn runs
-meanwhile: a message the person sends replaces a waiting request, or joins the
-running turn as a steer, so a turn running beside one is not a request of
-theirs. A title its author ended with a full stop keeps one where the line goes
-on after it (`workPlanTitleInText`), as does the completed plan's archive
-notice. Then the action: "Continue implementation to resume"
-(or "Plan: ready, Implement plan to start") only while that button can be
-pressed; while an answer, a message being sent or a spoken message holds it,
-"Continue implementation is available when this answer ends" (or "once your
-message is sent"); once pressed, the button's own progress ("Continuing…"); and
-with no action on offer, "Send a message to go on". Senior
+next pass and its place among the plan's passes, or completed), unless the
+chat's routing request waits for the person's answer or shows questions (needs
+you, with their number), or otherwise waits. Only a stopped request (the
+person's Stop) reads as paused; any other waits ("Waiting: …"). Either line
+first says what waits: the item ("Paused: item 2 of 6, Replies join their
+thread"), Senior review, changing the plan, or the pass with its Passes item's
+scope (the step's `scope`: "Waiting: UI pass (whole app)"), then "Send a
+message to go on": it never names an action, which the next step shows. It
+never says whose turn runs meanwhile: a message the person sends replaces a
+waiting request, or joins the running turn as a steer, so a turn running beside
+one is not a request of theirs. A title its author ended with a full stop keeps
+one where the line goes on after it (`workPlanTitleInText`), as does the
+completed plan's archive notice. Senior
 review reads as such only while a request is working; with nothing running it
 (a Junior chat's built plan, say) the line says it is ready for Senior review and
 asks the person to ask Senior. The plan
 viewer exposes that step from its summary read, which reloads on every plan
 change. While files changed since the plan's last update the line ends with
 that count ("· 12 files changed since the plan's last update"), never with the
-minutes, so the live status is not read out again as the clock moves.
+minutes, so the live status is not read out again as the clock moves; at the
+plan's passes the next step's "Next: …" line carries the count instead.
 
 How current an active plan is rests on facts only (`planSourceChanges`): a
 source state is each repository's HEAD (the session's source and each connected
@@ -3034,7 +3080,7 @@ and save are separate choices. Real blockers wait; accepted steering invalidates
 and retains the running role; once the steered turn reports again and succeeds, it
 advances, completes and saves as an unsteered turn would. Stop prevents late work. Failed/interrupted turns,
 missing outcomes, changed plans and missing final-explanation proof remain waiting.
-Two no-progress turns or eight automatic steps wait for inspection. An explicit stage-specific Continue action resets that allowance. Planning never admits implementation itself.
+Two no-progress turns or eight automatic steps wait for inspection. The person's Continue of the waiting stage resets that allowance. Planning never admits implementation itself.
 
 The same durable follow-up owner captures fresh message identity, full original
 request, accepted steering, involved plan and recent visible messages. Ordinary
@@ -3043,10 +3089,10 @@ helper cleanup remain authoritative. Delivery has routing/pending/sending/uncert
 accepted/failed states; workflow stage is never encoded into delivery. Saved receipts
 win over interrupted transport errors. Retry only inspects the same receipt.
 A restart never re-sends a message that may have gone out (uncertain delivery keeps Check delivery); a next step
-it left unsent, owed or with its scheduling cut off, is decided at recovery (Owed automatic steps, below). Continue
-planning, Continue
-implementation and Continue review name the retained stage and use the existing
-retry/Stop actions; uncertain delivery keeps Check delivery. Explanations remain
+it left unsent, owed or with its scheduling cut off, is decided at recovery (Owed automatic steps, below). The
+next step's Continue carries on the retained stage, which its headline names (the
+button is Continue for every stage), and uses the existing retry/Stop actions;
+uncertain delivery keeps Check delivery. Explanations remain
 persisted Status messages. Existing and projected outcome messages render collapsed under Workflow details,
 without rewriting saved history. When the current error is that saved outcome
 explanation, the composer shows only actions. Separate delivery or cleanup
@@ -3347,11 +3393,16 @@ is tight. On narrow screens the chat uses the full available width and keeps
 the controls on one row with tighter
 horizontal padding and icon widths.
 Recovery guidance appears inside Settings,
-with an attention badge on its button. Continue uses ordinary message delivery;
-an existing draft or attachments are kept for review instead of being sent.
+with an attention badge on its button; when Vibe64 lost track of a turn's
+progress, the next step's Continue uses ordinary message delivery ("Continue."), and an existing draft or attachments are kept
+for review instead of being sent.
 The goal popover shows a bounded objective preview beside the existing status
-and Pause/Resume/Cancel controls. The supplied control owns Codex's command buttons
-and explanations; the application adds its routing notice and full-goal view.
+and Pause/Cancel controls: `Vibe64AgentPlanUsage` gives the control no
+`resume`, so it offers no resume of its own, and adds "Continue it above the message
+box." for a waiting goal (`assistantGoalWaits`; in Auto, "Choose Senior or
+Junior before starting or resuming a goal." instead). The supplied control owns
+Codex's command buttons and explanations; the application adds those lines and
+the full-goal view.
 View full goal opens the exact instruction in a
 scrollable dialog with a fixed Close action. Preview truncation affects only
 presentation; goal updates still identify the complete original objective.
@@ -3361,8 +3412,9 @@ clock; a paused, blocked, usage-limited or budget-limited goal's chip names that
 state in a few words (for example **Goal paused**), and its details keep the
 elapsed time. A goal waiting at its AI account's usage limit that the server
 will continue at the reset carries `resumesAt` (epoch seconds) in its goal read
-and reads **Goal waits: usage limit**, its details naming that time and that
-Resume only tries sooner. Without `resumesAt` it reads **Goal paused: usage
+and reads **Goal waits: usage limit**, its details naming that time; the next
+step above the composer says **Vibe64 continues it at 13:35.**, and its
+Continue only tries sooner. Without `resumesAt` it reads **Goal paused: usage
 limit**, out of credit **Goal paused: no credit**; its details give the reset
 time when the engine reports one and what to do.
 The application omits goal controls for
@@ -4400,10 +4452,15 @@ Failed handoffs remain retryable, and read-only terminals cannot attach files.
 Goal reads and pause/cancel controls likewise target the saved goal's connection
 independently of the last visible chat selection; starting or resuming still
 checks the effective destination's access. In Auto, the goal menu explains the
-explicit-mode requirement before submission and omits Start/Resume; Pause and
+explicit-mode requirement before submission and omits Start (it never offers
+Resume: a waiting goal continues from the next step, which in Auto offers no
+Continue until Senior or Junior is chosen); Pause and
 Cancel remain available for an existing goal; the wrapper gates them by the
 binding's `stopPending`, so a sending or unconfirmed chat message never disables
-them, while Set and Resume keep the binding's `pending`. An unavailable goal observation
+them, while Set keeps the binding's `pending` and the next step holds the goal's
+Continue while a message is sent, never while an answer runs (a goal command
+interrupts no turn, so a goal paused mid-answer continues at once). An
+unavailable goal observation
 never marks a saved goal complete or unlocks Auto. The retained goal binding and
 allowance resource separate viewers, and a late goal response cannot update
 another viewer's controls. Message-goal retries retain their original UUID and
@@ -5227,14 +5284,18 @@ the person's own still replaces it.
 The person's Continue of a waiting follow-up also records the conversation as it is now before delivering: their
 Continue is newer than anything the chat holds; it still refuses a plan the step no longer fits, letting an
 implementation go on from the active plan as it now is. Stop and Cancel end an owed step; a new request the person
-sends replaces it like any unsent handoff, and nothing starts the step afterwards.
+sends replaces it like any unsent handoff, and nothing starts the step afterwards. The composer's Stop ends the owed
+step and interrupts the answer running before it, so one Stop ends both; the next step's Don't start it
+(`cancel-routing` in `interruptAgentTurn`) ends only the owed step and leaves that answer running.
 
 The turn end itself is never lost to a busy lock: in Main chat, `exclusiveAtTurnEnd` queues again for the session's
 lock after the usual wait, until it runs or routing closes, as `exclusiveAfterWrites` already did behind a Save or
-Update, so no page has to reconcile the session for the request's next step to start. The chat's plan line reads
-"Plan: Senior review starts when this answer ends" (or the item or pass; "Senior review and Review pass" for a
-review that runs the plan's Review, as the owed notice names it too) for an owed step that is not stopped.
-Focused evidence: `assistantPlanReviewOvertaken.test.js`, `planStatusLine.unit.test.js`.
+Update, so no page has to reconcile the session for the request's next step to start. The chat's next step reads
+"Next: Senior review, when this answer ends" and "It starts by itself." (or the item or pass; "Senior review and
+Review pass" for a review that runs the plan's Review, as the owed notice, in its Details, names it too) for an owed
+step that is not stopped, and the plan's line "Plan: Senior review starts when this answer ends".
+Focused evidence: `assistantPlanReviewOvertaken.test.js`, `planStatusLine.unit.test.js`,
+`assistantNextStep.unit.test.js`.
 
 ## Source-less learning uses the same native Main owners
 
@@ -5688,8 +5749,26 @@ setting one continues it, once. Two ends mark it: a sign-out (`turnEnding`'s
 sign-in), whose resume is prepared and not sent; and a resume of any other
 interruption that the account refuses, which `resumeNow` checks before it writes
 "Resumed" (routing's `resolve`, as the person it ran for: an account not
-connected or signed out, or another person's), or that the engine's fence
-refuses because the account changed again before the send. `waitForAccount`
+connected or signed out, Claude Code's own "sign in" refusal
+(`vibe64_claude_account_required`), or another person's; the list is
+`ACCOUNT_REFUSALS` in
+[assistantRoutingRequests.js](../../../packages/vibe64-terminals/src/server/assistantRoutingRequests.js)),
+or that the engine's fence refuses because the account changed again before the
+send. A sign-out's end first asks the account the same way: when an account its
+person can use is set already it goes on at once, once, through `decideResume`
+(for a sign-in, "now"), as an account set after its end would continue it. That
+covers an account set again while the turn ran, which the account-set sweep
+notes on a request whose turn is at work (`accountSetDuringTurn`, the turn's id;
+the entry then ends "with the AI account connected now"), and an AI that refused
+its own sign-in while AI Accounts shows the account connected. A sign-in refusal
+right after such a continuation (`signInRefusedAgain`: the latest interruption a
+sign-in continued within `TURN_RESUME_LOOP_WINDOW_MS`), with no account set
+while its turn ran, waits instead, its entry and error saying "the AI still says
+it isn't signed in, although AI Accounts shows the account connected. Sign in to
+it again in AI Accounts, and Vibe64 continues it, or choose Continue to try
+again now." (`connected`), so it never loops. Deciding a turn's end never needs
+the account: while it can't be used, Claude's goal can't be read, and routing's
+`currentGoal` takes the goal's pin for it. `waitForAccount`
 marks the request's latest interruption with its prepared resume's message id
 (`awaitsAccount`), clears that interruption's `resumedAt` (it was not resumed,
 so the loop rule counts it only once it is), leaves the request waiting with its
@@ -5708,16 +5787,19 @@ connected; never GitHub, a sign-out or a removal) starts
 ([serviceTurnsAfterAccountSet.js](../../../packages/vibe64-terminals/src/server/serviceTurnsAfterAccountSet.js)),
 tracked as shutdown work: every open session's Main chat and temporary chat
 (never an AI task's) whose saved request waits for an account is told, as its
-sender, to `continueAfterAccountSet`. Under the session's lock routing reads the
+sender, to `continueAfterAccountSet`, and so is every such chat whose turn is at
+work (`turnAtWork`: working, accepted, with its turn, not stopped or cancelled),
+which routing notes as above. Under the session's lock routing reads the
 request again; one still marked loses its mark, takes `resumedAt` now and goes
 through `resumeNow` with the entry "Resumed after …, with the AI account
 connected now.", the same resume whatever the request was doing, a plan's step
 or a plain request; one whose account its person still can't use is marked
 again, its entry unchanged. A second event, a second pass or another server
-finds the request sent and does nothing. A Main chat goal is marked on its own
-interruption record instead (`goalWaitsForAccount`, below); a sign-out that ends a
-turn after its account was already set again waits for the next account set or
-Continue.
+finds the request sent and does nothing. Because the sweep takes the same lock
+for a turn at work, a turn whose end was being decided as the account was set is
+found waiting there, whichever came first. A Main chat goal is marked on its own
+interruption record instead (`goalWaitsForAccount`, below), and its sign-out's
+end asks the account the same way.
 
 Each decision writes one system message in the chat's history, its id
 `vibe64-turn-interrupted:<interruption>:<outcome>` so a second writer adds
@@ -5851,18 +5933,23 @@ A goal whose turn its AI account stopped waits for an account the same way
 ([serviceGoalAccountWait.js](../../../packages/vibe64-terminals/src/server/serviceGoalAccountWait.js)):
 a sign-out that ends a Main turn while the goal's intent still continues
 (`waitGoalForAccountAfterTurn`, after each Main turn; Claude's goal can't be read
-while it is signed out, so the intent decides), the last restart pass whose
-continuation the account refused (none connected, or another person's) instead of
-stopping it, and a Codex account change, which pauses a running goal natively on
+while it is signed out, so the intent decides; marked quietly first, then the
+account is asked as the goal's person, and one that person can use continues it
+at once through `continueGoalAfterAccountSet`, unless `signInRefusedAgain`), the
+last restart pass whose continuation the account refused (`ACCOUNT_REFUSALS`)
+instead of stopping it, and a Codex account change, which pauses a running goal natively on
 the runtime that keeps its turn; once that runtime stopped, JSKIT calls the
 Terminals `continueGoalAfterAccountChange(sessionId, { threadId })`, which marks
 that thread's goal and continues it at once through the same continuation. The
 mark is the goal intent's latest `interruptions` entry carrying `awaitsAccount`
 set to the intent's id (`awaitsAccount` in turnInterruptions.js reads both kinds),
 with the goal's error saying why ("Sign in to the AI account again in AI Accounts,
-and Vibe64 continues the goal." or "<refusal>. Vibe64 continues the goal once an
-AI account you can use is set in AI Accounts.") and its red `account` entry
-written once. `continueTurnsAfterAccountSet` visits a waiting goal after the
+and Vibe64 continues the goal.", "<refusal>. Vibe64 continues the goal once an
+AI account you can use is set in AI Accounts." or, refused again while AI
+Accounts shows the account connected, "The AI still says it isn't signed in,
+although AI Accounts shows the account connected. Sign in to it again in AI
+Accounts, and Vibe64 continues the goal, or choose Continue to try again
+now.") and its red `account` entry written once. `continueTurnsAfterAccountSet` visits a waiting goal after the
 session's chats and calls `continueGoalAfterAccountSet`: under the goal settings
 lock the mark is cleared and `resumedAt` set, so a second event, pass or server
 finds nothing. A goal an earlier server ran (a restart found it waiting, or left
@@ -6071,15 +6158,22 @@ completed (only when every ticked pass offers it) and Deep; a run sends
 **Run Security pass, Data pass and Deslop deeply.** (`seriesMessage` in
 `useVibe64Passes.js`), and the passes join the plan as described with the
 routing workflow. With a plan open the list starts with **This plan's passes**,
-the state of each (`planPassesView`) and Continue, Run <title> again and Restart
-from the first pass, which send `passAction`. Continue names the passes left
-(**Continue (8 passes left)**, `planContinueLabel`), counted from that read
-(`planProgress`: done, total and left), and nothing more is stored. While the
-plan is at its passes with any left, in a chat whose plans run their passes
-(`chatRunsPlanPasses`: Main chat with a chat mode, outside lessons and Fix it),
-`Vibe64PlanPassesBar` shows them above the composer whenever a pass could start
-(no turn or goal running): **This plan's passes: 1 of 9 done** and the same
-Continue, which calls the list's own `planAction("continue")`. Several passes is never suggested.
+the state of each (`planPassesView`), and Run <title> again and Restart from the
+first pass, which send `passAction`; while passes are left it says **Continue is
+above the message box.** The plan's Continue is the next step's (kind `passes`):
+while the plan is at its passes with any left, in a chat whose plans run their
+passes (`chatRunsPlanPasses`: Main chat with a chat mode, outside lessons and
+Fix it) and with no goal active, the next step reads the list's progress
+(`planProgress`: done, total and left; **Plan: 1 of 9 passes done**, **Next:
+Security pass (the plan's changes), then 7 more passes.**) and its Continue
+calls the list's `planAction("continue")`; nothing more is stored. During a goal
+the list says **A pass can't start during a goal. Continue it above the message
+box, or cancel it in Goal, first.** A `passAction: "continue"` (the next
+step's, or Colleague's) that arrives while a resumable request of the plan's
+passes, or Senior's review with its Review pass, waits continues that request as
+its own Continue does (`continueRequest` in `assistantRoutingContinue.js`, which both take): the
+same messageId, its account wait and Senior's plan-review message kept, rather
+than saving it stopped and starting a new request. Several passes is never suggested.
 The session's `passes` read adds the commits on the session's source since each
 `lastRun` (`git rev-list --count`), and the list shows `Last completed: <date>` or
 `Never completed`. A run's button sends that run's
@@ -6101,7 +6195,7 @@ due, one that never completed comes first, then the most overdue for its interva
 with Genesis's order breaking ties; it is suggested above the composer while the
 chat is idle, has no draft and no goal, and while no open plan has passes left
 (`recommendation` is null then, whatever the read picked): those are the plan's
-next step, shown by the plan's passes bar instead. The project's `settings/pass-suggestions.json`
+next step, shown by the next step above the composer instead. The project's `settings/pass-suggestions.json`
 holds only the suggestion's state: Later snoozes it for seven days, and Dismiss
 hides it until a `lastRun` later than the dismissal. The suggestion offers the
 pass's runs as the list does and never starts one itself. Besides a run's

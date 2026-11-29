@@ -19,12 +19,15 @@ rejection does not mean earlier commands in the turn were undone, and Vibe64
 does not automatically replay the whole turn.
 
 If observation is lost, wait for the reported stop to finish before using
-**Send** or **Resume**. Reconnecting alone does not resend the interrupted
+**Send** or **Continue**: in Main chat the next step above the message box then
+says **Vibe64 lost track of the assistant**, and its **Continue** sends
+**Continue.** as your message (a draft in the message box is kept for you to
+send instead). Reconnecting alone does not resend the interrupted
 instruction or resume its goal. A failed stop remains visible until it can be
 verified; inspect the session status before retrying.
 After cleanup is confirmed, a connection check can reconnect an idle conversation
 without sending another message. Continuing an interrupted goal still requires
-explicit **Resume**.
+an explicit **Continue** above the message box.
 
 Main chat and Colleague can share the same Codex service. If recovery has to stop
 that service, other conversations using it may be interrupted too. Review each

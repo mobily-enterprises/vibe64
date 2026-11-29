@@ -47,7 +47,10 @@ the second line reads **Resumed after Vibe64 restarted at 12:18.** (or after the
 engine stopping, the lost connection). After
 a lost connection or an overloaded AI service it waits about 30 seconds first,
 and the chat says **Vibe64 resumes this turn shortly**: choose **Continue** to
-resume it now or **Cancel** to leave it. A message that may have reached the AI
+resume it now or **Cancel** to leave it. In Main chat, the next step above the
+message box says what stopped and when Vibe64 continues it, such as **Vibe64
+continues it at 13:35.**, with **Continue** to resume it now and **Stop** to
+leave it. A message that may have reached the AI
 is never sent twice: when Vibe64 cannot confirm it arrived, the entry says so and
 **Retry** checks its receipt.
 
@@ -66,16 +69,30 @@ you can't use yet), the entry reads **Not resumed yet:** and says what to do in
 **AI Accounts**: once an account you can use is set there, Vibe64 continues the
 turn by itself, once, whatever it was doing (a plan's step, a request or a
 temporary chat), and the entry after it reads **Resumed after …, with the AI
-account connected now.** A Main chat goal the account stopped continues the same
-way (see [Coding agent goals](coding-agent-goals.md)). A chat that was idle when
+account connected now.** It does not matter which comes first: when you set the
+account again while the turn is still running, the turn continues by itself as
+soon as it stops, and no **Not resumed yet** entry appears. When the AI says it
+isn't signed in although **AI Accounts** shows the account connected, Vibe64
+continues the turn once by itself; if the AI refuses again straight away, the
+entry reads **Not resumed yet: the AI still says it isn't signed in, although AI
+Accounts shows the account connected.** Sign in to that account again in **AI
+Accounts** (Vibe64 then continues the turn), or choose **Continue** to try now.
+It is never resumed over and over. In Main chat, the next step above the message
+box says meanwhile what waits, such as **Review (deep) waits for an AI account**
+and **It continues by itself once an AI account you can use is set in AI
+Accounts.**, with **Stop** to keep it from continuing (the chat's own **Go to AI
+Accounts** takes you there). If the account can be used again but the turn
+hasn't continued, the card says **Review (deep) stopped at 13:32** and **The AI
+account can be used again.**, with **Continue**. A Main chat goal the account
+stopped continues the same way (see [Coding agent goals](coding-agent-goals.md)). A chat that was idle when
 the account changed is not continued, even with a plan waiting, and neither is a
 turn you stopped or a goal you paused, stopped or cancelled.
 When Vibe64 cannot resume a chat's turn at all after a restart
 (for example because the person who sent it can no longer use the project), it
 tries again a few times over about 12 minutes and then stops: the entry reads
 **Not resumed:** with the reason, then **Choose Continue to try again.**, and
-later restarts leave it alone until someone chooses **Continue** or sends a new
-message. At a usage limit, choose **Continue** or send a message once the
+later restarts leave it alone until someone chooses **Continue** (in Main chat,
+above the message box) or sends a new message. At a usage limit, choose **Continue** or send a message once the
 limit resets. A goal resumes the same way, under the same rule (see
 [Coding agent goals](coding-agent-goals.md)). In Main chat a Codex turn may also
 read **Codex was interrupted by a Vibe64 restart before it could finish**; the
@@ -174,7 +191,7 @@ ended without anyone stopping it, and its subagents' running commands were
 cancelled. The message names the recorded cause: **process/thread limit
 reached** means the server refused Claude more processes or threads, while a
 signal or exit code is reported otherwise. The saved conversation is retained.
-Send a message, or **Resume goal** for a goal, to continue; repeated stops with a
+Send a message, or choose **Continue** above the message box for a goal, to continue; repeated stops with a
 limit cause require the workspace operator. Colleague can explain the reported
 cause; changing limits is an operator task.
 Unconfirmed cleanup blocks replacement work, including after failed startup.

@@ -10,7 +10,7 @@
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
 import { openProjectRuntimeRecords } from "./serviceSessionAccess.js";
-import { waitsForAccount } from "./assistantRoutingRequests.js";
+import { turnAtWork, waitsForAccount } from "./assistantRoutingRequests.js";
 import { goalWaitsForAccount } from "./serviceGoalAccountWait.js";
 
 /**
@@ -19,9 +19,11 @@ import { goalWaitsForAccount } from "./serviceGoalAccountWait.js";
  * for an account (waitsForAccount) is told to continue, as the person it ran for, through the resume every interrupted
  * turn takes (assistantRoutingInterruptions.js continueAfterAccountSet), whatever it was doing, and so is a Main chat
  * goal that waits (goalWaitsForAccount), through the goal's own resume as the person who set it
- * (serviceGoalAccountWait.js). The saved records rule out every other chat and goal without taking a lock; under the
- * lock each checks again, so each continues once however many events, passes or servers reach it. A temporary chat
- * that holds an AI task is its task's, and is never marked.
+ * (serviceGoalAccountWait.js). A chat whose turn is still at work (turnAtWork) is visited too: under its lock routing
+ * notes the set on it, so a sign-out that ends that turn after this set continues it at once, and a turn whose end was
+ * being decided as the set came is found waiting there. The saved records rule out every other chat and goal without
+ * taking a lock; under the lock each checks again, so each continues once however many events, passes or servers reach
+ * it. A temporary chat that holds an AI task is its task's, and is never marked.
  * @param {object} dependencies
  * @param {ServiceState} dependencies.state
  * @param {RuntimeLogger} dependencies.logger
@@ -79,7 +81,7 @@ function createServiceTurnsAfterAccountSet({
       chats.push({ conversationId: record.conversationId, request: assistantRoutingRequestForDisplay(record.routingMetadata) });
     }
     for (const { conversationId, request } of chats) {
-      if (!waitsForAccount(request)) continue;
+      if (!waitsForAccount(request) && !turnAtWork(request)) continue;
       const fields = { projectSlug, sessionId, ...(conversationId ? { conversationId } : {}) };
       try {
         const options = await actorOptions(request);
@@ -96,7 +98,7 @@ function createServiceTurnsAfterAccountSet({
     try {
       logContinued(fields, await goals.continueGoalAfterAccountSet(sessionId));
     } catch (error) {
-      warn(error, fields, "A goal its AI account stopped could not be continued; Resume goal continues it.");
+      warn(error, fields, "A goal its AI account stopped could not be continued; the person's Continue carries it on.");
     }
   }
 

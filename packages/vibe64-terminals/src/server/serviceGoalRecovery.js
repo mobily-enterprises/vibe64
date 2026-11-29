@@ -48,7 +48,7 @@ function createServiceGoalRecovery({
    * intent, never history repair; a goal this server already continued is skipped.
    * The last pass stops a goal it could not continue: its intent ends, so no
    * later restart tries it again unseen, and its error and red entry say why and
-   * that Resume goal continues it. One its AI account refused instead waits for an
+   * that the person's Continue carries it on. One its AI account refused instead waits for an
    * account its person can use, which continues it once it is set. A goal the server
    * before still runs is left to it.
    * @param {boolean} retrying Whether another pass follows a failure.
@@ -94,7 +94,7 @@ function createServiceGoalRecovery({
                   ...latest,
                   ...(stops ? { active: false } : {}),
                   error: `Goal continuation after restart failed: ${reason}` +
-                    (stops ? " Choose Resume goal to try again." : retrying ? " Vibe64 tries again shortly." : "")
+                    (stops ? " Choose Continue to try again." : retrying ? " Vibe64 tries again shortly." : "")
                 };
               });
             }
@@ -112,7 +112,7 @@ function createServiceGoalRecovery({
               event: "vibe64.agent_goal.recovery_stopped",
               component: "vibe64.agent_goal",
               code: error.code
-            }, "A goal no attempt after the restart could continue was stopped; Resume goal continues it.");
+            }, "A goal no attempt after the restart could continue was stopped; the person's Continue carries it on.");
           }
         }
       }

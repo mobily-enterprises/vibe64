@@ -48,13 +48,7 @@ const titleList = (titles) => titles.length < 2 ? titles.join("") : `${titles.sl
 const seriesMessage = (titles, runId) => `Run ${titleList(titles)} ${SERIES_WORDS[runId]}.`;
 
 /**
- * The open plan's Continue, naming the passes it has left: "Continue (8 passes left)".
- * @param {number} left
- */
-const planContinueLabel = (left) => `Continue (${left} ${left === 1 ? "pass" : "passes"} left)`;
-
-/**
- * Whether a chat's plans run their passes, so it shows the plan's passes with Continue: Main chat
+ * Whether a chat's plans run their passes, so it shows the plan's passes and continues them: Main chat
  * with a chat mode, outside lessons and Fix it with AI, which run each pass as its own turn, as does
  * a chat with no mode yet.
  * @param {{ purpose?: string, metadata?: object } | null} session
@@ -176,7 +170,8 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   }
 
   /**
-   * The open plan's Continue, Run this pass again and Restart from the first pass.
+   * The open plan's Continue (the chat's next step, when nothing of the plan waits), Run this pass again and Restart
+   * from the first pass.
    * @param {"continue" | "again" | "restart"} action
    * @param {{ id: string, title: string }} [pass] the pass to run again
    */
@@ -230,4 +225,4 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   };
 }
 
-export { chatRunsPlanPasses, planContinueLabel, runKey, seriesMessage, useVibe64Passes };
+export { chatRunsPlanPasses, runKey, seriesMessage, useVibe64Passes };

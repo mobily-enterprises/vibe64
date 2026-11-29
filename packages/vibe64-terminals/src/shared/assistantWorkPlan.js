@@ -198,31 +198,23 @@ function workPlanFreshness(current, now = Date.now()) {
 }
 
 /**
- * The chat's one line saying where an open plan is: its step, unless the chat's
- * request is waiting: for the person's answer (or questions the chat shows), for
- * another turn to end before its next step starts by itself, for Implement plan
- * before a planned plan starts, or for Continue. A stopped request (the person's
- * Stop) pauses the plan ("Paused: …"); one that waits for Continue for any other
- * reason, which the notice's Details give, says "Waiting: …". Either says what waits (the item,
- * Senior review, or the pass with its scope, such as "Paused: UI pass (whole
- * app)") and names the workflow action the chat offers (`action`, the notice's
- * own) by its exact label: what to press when it can be pressed, when it
- * becomes available while other work holds it, or that it is starting; with no
- * action, a message moves it on. It never says whose turn runs meanwhile: a
- * message the person sends replaces a waiting request, or joins the running turn
- * as a steer, so the turn running beside one is not a request of theirs. A plan
- * behind its work says so: how many files changed since its last update.
+ * One line saying where an open plan is: its step, unless the chat's request is waiting: for the person's answer (or
+ * questions the chat shows), for another turn to end before its next step starts by itself, or to go on. A stopped
+ * request (the person's Stop) pauses the plan ("Paused: …"); one that waits for any other reason says "Waiting: …".
+ * Either says what waits (the item, Senior review, or the pass with its scope, such as "Paused: UI pass (whole app)").
+ * The action that continues it is never named here: the chat's next step (assistantNextStep) shows the one that does,
+ * and a waiting request it offers none for goes on with a message. It never says whose turn runs meanwhile: a message
+ * the person sends replaces a waiting request, or joins the running turn as a steer, so the turn running beside one
+ * is not a request of theirs. A plan behind its work says so: how many files changed since its last update. The chat's
+ * next step and the problem report read it.
  * @param {ReturnType<typeof workPlanStep>} step
  * @param {{ questions?: number, request?: { status?: string, stage?: string | null, awaitingAnswer?: boolean,
- *   resumeImplementation?: boolean, stopped?: boolean, followup?: { owed?: boolean } } | null,
- *   freshness?: ReturnType<typeof workPlanFreshness>,
- *   action?: { kind: string, label: string, enabled: boolean, waits: string, progress: string } | null }} [state]
- *   questions: the questions the chat offers answers for; freshness: the plan's; action: the workflow action the
- *   chat's notice offers for the request (assistantRoutingNotice's, which says when other work holds it), null when it
- *   offers none
+ *   stopped?: boolean, followup?: { owed?: boolean } } | null,
+ *   freshness?: ReturnType<typeof workPlanFreshness> }} [state]
+ *   questions: the questions the chat offers answers for; freshness: the plan's
  */
-function workPlanStatusLine(step, { questions = 0, request = null, freshness = null, action = null } = {}) {
-  const line = workPlanStepLine(step, { questions, request, action });
+function workPlanStatusLine(step, { questions = 0, request = null, freshness = null } = {}) {
+  const line = workPlanStepLine(step, { questions, request });
   if (!line || step.step === "completed" || !freshness?.behind) return line;
   // No minutes here: the line is a live status, read out again whenever it changes.
   return `${line} · ${freshness.changed.replace(/ since$/u, " since the plan's last update")}`;
@@ -244,19 +236,24 @@ const passName = (step) => workPlanTitleInText(step.title).replace(/ pass$/u, ""
 /** Senior's review as the line names it: with the Review pass it runs, "Senior review and Review pass", one step. */
 const reviewName = (step) => step.pass ? `Senior review and ${workPlanTitleInText(step.pass.title)} pass` : "Senior review";
 
-/** What a paused or waiting plan holds: the plan's change, the item, Senior's review, or the pass with its scope. */
-function waitingWork(step, request) {
-  if (request.stage === "planning") return "changing the plan";
+/**
+ * What a plan's step does, in words: the plan's change while a request changes it, the item, Senior's review, or the
+ * pass with its scope ("Security (whole app)").
+ * @param {ReturnType<typeof workPlanStep>} step
+ * @param {{ stage?: string | null } | null} [request]
+ */
+function workPlanWork(step, request = null) {
+  if (request?.stage === "planning") return "changing the plan";
   if (step.step === "review") return reviewName(step);
   const title = workPlanTitleInText(step.title);
   if (step.step === "pass") return step.scope ? `${title} (${workPlanTitleInText(step.scope)})` : title;
   return `item ${step.item} of ${step.items}, ${title}`;
 }
 
-function workPlanStepLine(step, { questions, request, action }) {
+function workPlanStepLine(step, { questions, request }) {
   if (!step) return "";
   // A Review a request already runs as its own pass (one decided before Senior's review ran it) is named as that pass.
-  if (step.step === "review" && step.pass && request?.stage === "pass") return workPlanStepLine({ step: "pass", ...step.pass }, { questions, request, action });
+  if (step.step === "review" && step.pass && request?.stage === "pass") return workPlanStepLine({ step: "pass", ...step.pass }, { questions, request });
   if (step.step === "completed") return "Plan: completed";
   const waiting = request?.status === "waiting";
   if (waiting && request.awaitingAnswer || questions > 0) {
@@ -269,20 +266,10 @@ function workPlanStepLine(step, { questions, request, action }) {
     return `Plan: item ${step.item} of ${step.items}, ${workPlanTitleInText(step.title)}, starts when this answer ends`;
   }
   if (waiting) {
-    const ready = request.stage === "planning" && !request.resumeImplementation && step.step === "implementation" &&
-      action?.kind === "implement";
-    if (ready) {
-      if (action.enabled) return `Plan: ready, ${action.label} to start`;
-      return `Plan: ready · ${action.progress || `${action.label} is ${action.waits}`}`;
-    }
-    let next = "Send a message to go on";
-    if (action?.enabled) next = `${action.label} to resume`;
-    else if (action?.progress) next = action.progress;
-    else if (action) next = `${action.label} is ${action.waits}`;
-    // A stopped request (the person's Stop) is paused; any other waits, with the reason in the notice's Details.
-    const held = `${request.stopped ? "Paused" : "Waiting"}: ${waitingWork(step, request)}`;
+    // A stopped request (the person's Stop) is paused; any other waits.
+    const held = `${request.stopped ? "Paused" : "Waiting"}: ${workPlanWork(step, request)}`;
     // A title that ends with its own question or exclamation mark is a sentence already.
-    return `${held}${/[!?…]$/u.test(held) ? "" : "."} ${next}`;
+    return `${held}${/[!?…]$/u.test(held) ? "" : "."} Send a message to go on`;
   }
   // Senior's review runs in Auto and a Senior chat; anywhere else nothing runs it until the person asks Senior.
   if (step.step === "review") {
@@ -301,6 +288,7 @@ export {
   workPlanStatusLine,
   workPlanStep,
   workPlanTitleInText,
+  workPlanWork,
   workPlanPassItems,
   workPlanScope,
   withWorkPlanPasses,

@@ -5,7 +5,7 @@ import { goalHarness } from "./claudeGoalTestHelpers.js";
 
 // A goal whose turn its AI account stopped is marked, on the goal's own interruption record, as stopped by the account,
 // and setting an account its person can use continues it once, through the same sweep that continues every turn so
-// marked (serviceTurnsAfterAccountSet.js), as Resume goal would. A goal its person stopped or paused never is.
+// marked (serviceTurnsAfterAccountSet.js), as the person's Continue would. A goal its person stopped or paused never is.
 
 const goalNotices = async h => (await h.store.readConversationLog("test"))
   .filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:goal:"));
@@ -49,6 +49,42 @@ test("a Claude goal whose turn a sign-out ended continues once, by itself, when 
     // jskit-test: fixed-wait - the window in which a later account set, finding nothing marked, must send no second goal command
     await delay(300);
     assert.equal(await h.goalCommands(), commandsBefore + 1, "it continues once");
+  });
+});
+
+test("a Claude goal whose turn the AI ends as signed out while AI Accounts shows its account connected continues once at once, then waits saying so, never looping", { timeout: 60_000 }, async t => {
+  const h = await goalHarness(t);
+  await h.inProject(async () => {
+    await h.startRunningGoal("All checks pass");
+    const commandsBefore = await h.goalCommands();
+    // Claude says it isn't signed in, although its account is connected: as when the account was set again before
+    // the goal's turn ended, an account its person can use is set already, and the goal goes on at once.
+    await h.refuseSignIn();
+    await h.waitFor(async () => await h.goalCommands() === commandsBefore + 1, async () => `the goal continues at once: ${JSON.stringify({
+      intent: await h.intent(), notices: await goalNotices(h), warnings: h.warnings })}`);
+    await h.waitFor(() => h.turnActive(), "Claude works on the goal again");
+    const [resumed] = await goalNotices(h);
+    assert.match(resumed.system.text, /^The AI account needs signing in again at \d\d:\d\d UTC: Invalid API key · Please run \/login\.\n/u);
+    assert.match(resumed.system.text, /\nResumed after the AI account was signed out at \d\d:\d\d UTC, with the AI account connected now\.$/u);
+    assert.equal((await goalNotices(h)).some(turn => turn.metadata.vibe64TurnInterruption.outcome === "account"), false,
+      "it never said it waits");
+    // Refused again straight away, with no account set meanwhile: it waits, saying what AI Accounts shows.
+    await h.refuseSignIn();
+    await h.waitFor(async () => (await goalNotices(h)).some(turn => turn.metadata.vibe64TurnInterruption.outcome === "account"),
+      async () => `the goal waits: ${JSON.stringify({ intent: await h.intent(), warnings: h.warnings })}`);
+    const waiting = (await goalNotices(h)).find(turn => turn.metadata.vibe64TurnInterruption.outcome === "account");
+    assert.match(waiting.system.text, /\nNot resumed yet: the AI still says it isn't signed in, although AI Accounts shows the account connected\. Sign in to it again in AI Accounts, and Vibe64 continues it, or choose Continue to try again now\.$/u);
+    assert.equal((await h.intent()).error, "The AI still says it isn't signed in, although AI Accounts shows the account connected. " +
+      "Sign in to it again in AI Accounts, and Vibe64 continues the goal, or choose Continue to try again now.");
+    // jskit-test: fixed-wait - the window in which a goal refused the sign-in again must not be continued by itself
+    await delay(300);
+    assert.equal(await h.goalCommands(), commandsBefore + 1, "it is not continued again by itself");
+    // The person signs in again in AI Accounts: it continues once.
+    await h.setAccount(OWNER);
+    await h.service.continueTurnsAfterAccountSet();
+    await h.waitFor(async () => await h.goalCommands() === commandsBefore + 2, async () => `the goal continues: ${JSON.stringify({
+      intent: await h.intent(), warnings: h.warnings })}`);
+    assert.equal((await h.service.readCanonicalAgentGoal("test", h.options)).error, undefined, "the wait no longer shows");
   });
 });
 

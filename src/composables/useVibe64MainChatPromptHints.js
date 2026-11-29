@@ -12,8 +12,9 @@ import {
  * @param {object} options
  * @param {import("vue").Ref<{ count: number, hasUnresolved: boolean, uploading: boolean }>} options.composerAttachmentState The composer's attachments.
  * @param {(text: string) => boolean} options.onSelect Puts a chosen hint in the composer.
+ * @param {import("vue").Ref<boolean>} [options.held] The chat's next step asks for an action: no hint is asked for or shown.
  */
-function useVibe64MainChatPromptHints(view, { composerAttachmentState, onSelect }) {
+function useVibe64MainChatPromptHints(view, { composerAttachmentState, onSelect, held = null }) {
   const {
     agentActive, assistantAccessScopeKey, assistantCanUsePurpose, assistantPurposes, chatTurns, composerDraft,
     composerPlaceholder, composerSending, interrupting, previewAttachmentState, props, repositoryOperationActive,
@@ -23,6 +24,7 @@ function useVibe64MainChatPromptHints(view, { composerAttachmentState, onSelect 
   const promptHintsBlankConversation = computed(() => chatTurns.value.length < 1);
   const promptHintsCanRequest = computed(() => Boolean(
     props.active &&
+    !held?.value &&
     props.conversationRuntime?.canSubmit.value &&
     !props.conversationLog?.loading &&
     !props.conversationLog?.error &&

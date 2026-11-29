@@ -98,7 +98,7 @@ test("a goal carries on through every planned restart, however close together, e
   });
 });
 
-test("a goal whose server ends unexpectedly is continued twice in a row, and the third time stops, paused, in red, for Resume goal", { timeout: 90_000 }, async t => {
+test("a goal whose server ends unexpectedly is continued twice in a row, and the third time stops, paused, in red, for Continue", { timeout: 90_000 }, async t => {
   const h = await goalHarness(t);
   const notices = async () => (await h.store.readConversationLog("test"))
     .filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:goal:"));
@@ -122,7 +122,7 @@ test("a goal whose server ends unexpectedly is continued twice in a row, and the
           /^Vibe64 restarted at (\d\d:\d\d) UTC \(the server stopped unexpectedly\)\.\nResumed after Vibe64 restarted at \1 UTC\.$/u);
       }
       assert.match(loop.system.text,
-        /\nNot resumed: stopped: Vibe64 stopped unexpectedly three times in a row while it ran\. Choose Resume goal to try again\.$/u);
+        /\nNot resumed: stopped: Vibe64 stopped unexpectedly three times in a row while it ran\. Choose Continue to try again\.$/u);
       assert.equal(loop.metadata.vibe64TurnInterruption.outcome, "loop");
       assert.equal(await h.goalCommands(), commandsBefore + 2, "the goal is not continued a third time");
       assert.equal((await h.service.readCanonicalAgentGoal("test", h.options)).goal.status, "paused");

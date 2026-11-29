@@ -205,7 +205,7 @@ function createServiceGoalLimitReset({
         sessionId,
         code: error?.code,
         error: error?.message
-      }, "A goal at its usage limit could not be scheduled to continue once the limit resets; it waits for Resume goal.");
+      }, "A goal at its usage limit could not be scheduled to continue once the limit resets; it waits for the person's Continue.");
       return null;
     }
   }
