@@ -264,8 +264,8 @@ function settingsPerService(needs, envRecords = []) {
  * name without a value is left out, never blanked. The proxies in front of the service (`trustedProxies`, where the
  * provider names them) are given as TRUSTED_PROXIES, and the domain's other names (`aliases`, the public service's
  * alone) as APP_REDIRECT_HOSTS, comma-separated: no release declares either, and without a value there is no such
- * setting. The engine's own (`own`: a shared build's service's V64_SERVICE, builds.js) are given as they are, which no
- * release declares either.
+ * setting. The engine's own (`own`: a shared build's service's V64_SERVICE and `- Setting` lines, serviceValues.js)
+ * are given as they are, which no release declares either.
  * @param {object} options
  * @param {Record<string, { secret: boolean, required: boolean }>} options.declared the service's settings (settingsPerService)
  * @param {Record<string, string>} options.env the Production Env's values by name

@@ -9,7 +9,9 @@ const unmadeReach = (service, record, byId) => service.reaches.find((reach) => !
 /**
  * The values a service is given, with each of its Reaches settings the reached service's private address: its own
  * (`internalUrl`) where the provider reports one, else `http://<internalName>:<port>`; null while one has no address.
- * A service that shares its build (builds.js) is given its id as V64_SERVICE, which its release's service script reads.
+ * A service that shares its build (builds.js) is given its id as V64_SERVICE, which its release's service script reads,
+ * and its `- Setting` lines, which a release built for one service fixes but a shared one can't, as they differ by
+ * service.
  * @param {any} service the need's service @param {any} context the run's context (`needs` its needs)
  * @param {Map<string, any>} byId
  */
@@ -24,7 +26,7 @@ function valuesOf(service, { record, release, needs }, byId) {
   return settingValues({
     declared: release.settings[service.id], env: release.env, domain: release.domain, aliases: service.exposure === "public" ? release.aliases ?? [] : [],
     trustedProxies: release.trustedProxies, port: release.port, reached,
-    ...(needs && sharesBuild(needs, service.id) ? { own: { [SERVICE_SETTING]: service.id } } : {})
+    ...(needs && sharesBuild(needs, service.id) ? { own: { ...service.settings, [SERVICE_SETTING]: service.id } } : {})
   });
 }
 
