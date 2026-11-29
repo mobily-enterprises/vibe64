@@ -52,6 +52,7 @@ import {
   __testables as previewListeningTestables,
   pruneStalePreviewSockets
 } from "../../packages/vibe64-terminals/src/server/launchPreviewListening.js";
+import { portBelowEphemeralRange } from "../fixtures/portBelowEphemeralRange.js";
 
 const { PREVIEW_PROXY_PORT_END_ENV, PREVIEW_PROXY_PORT_START_ENV } = __testables;
 const { previewTokenCookieName, proxiedLocation } = previewHeaderTestables;
@@ -266,7 +267,9 @@ test("launch preview proxy never revalidates transformed HTML with upstream vali
 });
 
 test("launch preview proxy uses the configured local port range", async () => {
-  const port = await unusedLocalPort();
+  // The registry binds the port after the test chose it: from below the ephemeral range, where no other process's
+  // listen(0) or outgoing connection is given it meanwhile.
+  const port = await portBelowEphemeralRange();
   await withTargetServer(async (target) => {
     const registry = createLaunchPreviewProxyRegistry({
       env: {
@@ -2564,18 +2567,6 @@ function previewWebSocketHref(previewHref = "", {
     ? appendPreviewTokenQueryParam(search, targetToken)
     : search;
   return previewUrl.toString();
-}
-
-function unusedLocalPort() {
-  const server = createServer();
-  return new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.off("error", reject);
-      const port = server.address().port;
-      server.close(() => resolve(port));
-    });
-  });
 }
 
 function previewCookiePair(setCookieHeader = "", cookieName = "") {
