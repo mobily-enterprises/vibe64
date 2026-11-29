@@ -46,6 +46,9 @@ function declared(entries) {
   return Object.fromEntries(Object.entries(entries).map(([name, [secret, required]]) => [name, { type: "string", secret, required }]));
 }
 
+// A Node app runs in production mode unless its service is given NODE_ENV, like Heroku's and Dokku's.
+const NODE_DEFAULT = Object.freeze({ NODE_ENV: { type: "string", default: "production" } });
+
 /** The settings a release gives its login's instances a value: mobilynet's facts by Vibe64's names, and the work folder. */
 function facts(login, { each = false } = {}) {
   return {
@@ -94,14 +97,14 @@ test("services built together are one declaration, named after the public servic
     ...common("memobot-web"),
     requiredPackages: [...new Set([...base, ...shared])],
     services: [{ name: "web", command: "bash vibe64-app/serve-web.sh", user: "memobot-web", port: 3000, healthPath: "/api/health" }],
-    settings: { ...declared(webStack), ...facts("memobot-web") }
+    settings: { ...declared(webStack), ...NODE_DEFAULT, ...facts("memobot-web") }
   });
   assert.deepEqual(declarations.computers, {
     ...common("memobot-computers"),
     requiredPackages: [...new Set([...base, ...shared, ...MEMOBOT_COMPUTERS_PACKAGES])],
     services: [{ name: "computers", command: "bash vibe64-app/serve-computers.sh", user: "memobot-computers", port: 3000, healthPath: "/api/health" }],
     // Reached at each instance, with its `- Setting` line a value its own release fixes.
-    settings: { ...declared({ ...own, ...generated }), ...facts("memobot-computers", { each: true }), MEMOBOT_COMPUTERS_AGENT: { type: "string", value: "1" } }
+    settings: { ...declared({ ...own, ...generated }), ...NODE_DEFAULT, ...facts("memobot-computers", { each: true }), MEMOBOT_COMPUTERS_AGENT: { type: "string", value: "1" } }
   });
   // The Production Env is no part of a release: without its entries, or with others, the declarations are the same.
   assert.deepEqual(servicePackages({ app: "memobot", deployment: DEPLOYMENT, needs: APART, settings: settingsPerService(NEEDS) }).declarations, declarations);
@@ -125,7 +128,7 @@ test("services built together are one declaration, named after the public servic
     services: [{ name: "app", command: "bash vibe64-app/serve.sh", user: "memobot-web", port: 3000, healthPath: "/api/health" }],
     // The facts of the build's login, an address of its own as one of its services is reached at each instance; no
     // service's `- Setting` line, which differs by service.
-    settings: { ...declared({ ...own, ...generated, AUTH_LOCAL_SETUP_CODE: [true, false], MEMOBOT_COMPUTERS_URL: [false, false] }), ...facts("memobot-web", { each: true }) },
+    settings: { ...declared({ ...own, ...generated, AUTH_LOCAL_SETUP_CODE: [true, false], MEMOBOT_COMPUTERS_URL: [false, false] }), ...NODE_DEFAULT, ...facts("memobot-web", { each: true }) },
     tasks: { migrate: { command: "systemd-run --pipe --wait --collect --service-type=exec --same-dir --uid=memobot-web "
       + "--property=EnvironmentFile=/etc/mobilynet/service.env --property=LoadCredential=settings.json:/run/mobilynet/apps/memobot-web/settings.json "
       + "bash vibe64-app/migrate.sh" } }
@@ -165,6 +168,35 @@ test("a bucket's driver is a setting its release fixes at s3, a database's url i
   assert.throws(() => servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS)), /servicePackagesProblem reads the needs \(needsOfStack\)/u);
 });
 
+test("the Stack's Environment defaults are settings with a default, Node's NODE_ENV over its own, none for a name the release declares, fixes or a link fills, and one by a name mobilynet refuses is refused, naming the fix", () => {
+  const defaults = { LOG_LEVEL: "info", NODE_ENV: "development", DB_HOST: "localhost", MEMOBOT_COMPUTERS_AGENT: "0", PORT: "8080", AUTH_LOCAL_SESSION_SECRET: "x" };
+  const settings = settingsPerService(NEEDS);
+  const apart = servicePackages({ app: "memobot", deployment: DEPLOYMENT, needs: APART, settings, defaults }).declarations;
+  assert.deepEqual([apart.web.settings.LOG_LEVEL, apart.web.settings.NODE_ENV], [{ type: "string", default: "info" }, { type: "string", default: "production" }]);
+  assert.equal("DB_HOST" in apart.web.settings, false, "the database's link fills DB_HOST");
+  assert.deepEqual([apart.web.settings.PORT, apart.web.settings.AUTH_LOCAL_SESSION_SECRET], [
+    { type: "string", secret: false, required: true }, { type: "string", secret: true, required: true }
+  ], "Production gives what the Stack declares");
+  assert.deepEqual(apart.computers.settings.MEMOBOT_COMPUTERS_AGENT, { type: "string", value: "1" }, "its - Setting line fixes it");
+  // Built together, no service's - Setting line is declared, so the default stands where a service isn't given one.
+  const together = servicePackages({ app: "memobot", deployment: DEPLOYMENT, needs: NEEDS, settings, defaults }).declarations.web;
+  assert.deepEqual(together.settings.MEMOBOT_COMPUTERS_AGENT, { type: "string", default: "0" });
+  assert.deepEqual(together.settings.LOG_LEVEL, { type: "string", default: "info" });
+
+  // A default by a name mobilynet gives every process, bash holds read-only, or that isn't a setting's name.
+  const refused = (name) => problemOf(DEPLOYMENT, settings, { defaults: { [name]: "x" } });
+  assert.deepEqual(refused("PATH"), {
+    code: "vibe64_production_setting_reserved",
+    message: "genesis/stack.md's Environment gives PATH a default, and mobilynet gives every process of the app that name itself, so the app would lose it. "
+      + "Name it otherwise in genesis/stack.md (the coding agent can do this), Save, then deploy to production."
+  });
+  assert.match(refused("UID").message, /^genesis\/stack\.md's Environment gives UID a default, which bash holds read-only in every process of the app/u);
+  assert.match(refused("_PRIVATE").message, /^genesis\/stack\.md's Environment gives _PRIVATE a default, which isn't a setting's name at mobilynet: a letter, then up to 63 letters, digits and underscores\. Name it otherwise/u);
+  assert.equal(refused("LOG_LEVEL"), null);
+  assert.throws(() => servicePackages({ app: "memobot", deployment: DEPLOYMENT, needs: NEEDS, settings, defaults: { HOME: "/tmp" } }),
+    { code: "vibe64_production_setting_reserved", status: 422 });
+});
+
 test("a service given more settings than mobilynet takes, or one by a name mobilynet gives every process or bash holds read-only, packages it can't take, or an Env entry Production sets itself is refused, naming the service and the fix", () => {
   // mobilynet gives an App Service at most 49 settings and secrets in all, its links' among them: computers has 9 of
   // the Stack's, its V64_SERVICE (it shares web's build) and 11 from its links (database, PostgreSQL: 6; files, S3: 5),
@@ -173,7 +205,7 @@ test("a service given more settings than mobilynet takes, or one by a name mobil
   const extra = (count) => Array.from({ length: count }, (_, at) => ({ key: `COMPUTERS_${at}`, secret: false, services: ["computers"] }));
   assert.equal(problemOf(DEPLOYMENT, settingsPerService(NEEDS, extra(28))), null);
   const full = servicePackages({ app: "shop", deployment: DEPLOYMENT, needs: NEEDS, settings: settingsPerService(NEEDS, extra(28)) });
-  assert.equal(Object.keys(full.declarations.computers.settings).length, 15, "the Stack's 11 and the build's 4 facts");
+  assert.equal(Object.keys(full.declarations.computers.settings).length, 16, "the Stack's 11, Node's NODE_ENV and the build's 4 facts");
   const over = problemOf(DEPLOYMENT, settingsPerService(NEEDS, extra(29)));
   assert.deepEqual(over, {
     code: "vibe64_production_too_many_settings",

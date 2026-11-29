@@ -56,6 +56,9 @@ test("an app's mobilynet.json is built by its build block, and its start, check 
     // login's work folder.
     settings: {
       PORT: { type: "string", secret: false, required: true },
+      // Serve's defaults, the value while the service is given none.
+      NODE_ENV: { type: "string", default: "production" },
+      LOG_LEVEL: { type: "string", default: "info" },
       V64_INSTANCE_ID: { type: "string", value: { mobilynet: "hostname" } },
       V64_PRIVATE_ADDRESS: { type: "string", value: { mobilynet: "privateAddress" } },
       V64_WORK_DIR: { type: "string", value: "/srv/shop" }
@@ -68,6 +71,17 @@ test("an app's mobilynet.json is built by its build block, and its start, check 
   assert.deepEqual(reached.V64_INSTANCE_URL, { type: "string", value: { mobilynet: "internalUrl" } });
   assert.deepEqual([reached.SHOP_MODE, reached.SHOP_QUOTE], [{ type: "string", value: "agent" }, { type: "string", value: "it's $HOME" }]);
   assert.equal("V64_INSTANCE_URL" in appPackage(SHOP).declaration.settings, false, "a service reached at any instance has no address of its own");
+  // A default never stands for a name the release declares, fixes or a need's link fills: each name has one writer.
+  const crowded = appPackage({
+    ...SHOP,
+    serviceSettings: { SHOP_MODE: "agent" },
+    needs: [{ interface: "postgresql", as: "V64_DATABASE", settings: { host: "DB_HOST" } }],
+    steps: { ...SHOP.steps, serve: { ...SHOP.steps.serve, defaults: { PORT: "1", SHOP_MODE: "web", V64_WORK_DIR: "/tmp", DB_HOST: "localhost", LOG_LEVEL: "debug" } } }
+  }).declaration.settings;
+  assert.deepEqual([crowded.PORT, crowded.SHOP_MODE, crowded.V64_WORK_DIR, crowded.LOG_LEVEL], [
+    { type: "string", secret: false, required: true }, { type: "string", value: "agent" }, { type: "string", value: "/srv/shop" }, { type: "string", default: "debug" }
+  ]);
+  assert.equal("DB_HOST" in crowded, false, "a need's name is its link's alone");
   assert.deepEqual(unsupportedRuntimes(["node26", "playwright", "python"]), ["playwright"]);
   assert.equal(healthPathProblem("/api/health"), "");
   for (const refused of ["api/health", "/health?full=1", "/a b", `/${"a".repeat(200)}`]) assert.notEqual(healthPathProblem(refused), "", refused);
