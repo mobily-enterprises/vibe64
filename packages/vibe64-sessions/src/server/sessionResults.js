@@ -18,10 +18,31 @@ function publicAgentRun(run = {}) {
   return shown;
 }
 
-// Session metadata only the server reads, from the store, never a page: assistant_changeover is the record of what
-// each AI engine has received of the conversation (packages/vibe64-terminals/src/server/mainConversationContext.js),
-// a fingerprint for every message, so it grows with the conversation, past a megabyte for a session open for months.
-const SERVER_ONLY_METADATA = new Set(["assistant_changeover"]);
+// Session metadata only the server reads, from the store, never a page. Each grows with use or holds a record of its
+// own; the server's readers are named beside it.
+const SERVER_ONLY_METADATA = new Set([
+  // What each AI engine has received of the conversation, a fingerprint for every message, so it grows with the
+  // conversation, past a megabyte for a session open for months (vibe64-terminals' mainConversationContext.js).
+  "assistant_changeover",
+  // A team's main-chat messages waiting for the owner, up to 200 with their texts: pages read them from their own
+  // answer, GET .../main-chat-approvals (mainChatApprovals.js).
+  "main_chat_approvals",
+  // The Preview's launch baseline, every changed server-side file with a digest of its content, which only the
+  // restart check reads (vibe64-terminals' launchRestart.js and outputTargetMetadata.js).
+  "output_target_restart_baseline",
+  // A browser test's restore of the person's Preview after a restart (outputTargetMetadata.js).
+  "output_target_preview_restore",
+  // Delivery records of held and cancelled messages, up to 50 each, read by the delivery checks (heldMessageRecords.js,
+  // vibe64-terminals' assistantRoutingRequests.js).
+  "held_agent_messages",
+  "assistant_cancelled_messages",
+  // The session's connected copies and what recovery saved of them, read by Save, Update, recovery and session status
+  // (vibe64-core's projectRepository.js, vibe64-runtime's sessionSourceRecovery.js).
+  "connected_copies",
+  "connected_copies_recovery",
+  // Vibe64's note for the main chat's next message, which the send reads (vibe64-terminals' mainChatNote.js).
+  "main_chat_note"
+]);
 
 // Workspace preparation's record of what a successful run prepared, which only the next preparation reads, to skip the
 // steps it finds already prepared (packages/vibe64-runtime/src/server/workspaceSetupState.js): its recipe's digest, the

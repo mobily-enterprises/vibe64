@@ -1624,7 +1624,9 @@ error when it ends. Approving again meanwhile joins that delivery; an edit
 while it is sending is still refused.
 
 `GET /sessions/:id/main-chat-approvals` returns the entries with the viewer's
-role, `practice` and the owner's name. In a member's lesson (`practice`) the
+role, `practice` and the owner's name; pages read them only there, and the
+session list and a session's read leave the metadata record out
+(`genesis/program/sessions/workspaces.md`). In a member's lesson (`practice`) the
 composer sends directly and names the team AI it runs on. Edit, withdraw (sender), approve and decline (owner)
 are human-only actions without assistant tools. Every change publishes a
 session change with a `main-chat-approval-*` reason and a project change;

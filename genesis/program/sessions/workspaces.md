@@ -391,12 +391,19 @@ and `tests/server/agentRunHistoryUpgrade.unit.test.js`.
 Pages and the assistant's tools also receive a session's metadata without the
 values only the server reads (`sessionResults.js`): the session list and the
 archived list through `publicSessionSummary`, a session's own read and every
-answer built from a session through `publicSession`. The one such value is
+answer built from a session through `publicSession`. The largest is
 `assistant_changeover`, the record of what each AI engine has received of the
 conversation, which holds a fingerprint for every message and so grows with the
 conversation, past a megabyte for a session open for months; sent with every
 list and session read, it made each refresh carry it (1.8 MB for a list of two
-such sessions). The server's readers keep reading it from the store's session.
+such sessions). The others are records that grow with use: a team's
+`main_chat_approvals` (up to 200 messages with their texts, which pages read
+from their own answer), the Preview's `output_target_restart_baseline` (every
+changed server-side file with a digest of its content) and
+`output_target_preview_restore`, the delivery records `held_agent_messages` and
+`assistant_cancelled_messages`, `connected_copies` and
+`connected_copies_recovery`, and `main_chat_note`. The server's readers keep
+reading them from the store's session.
 The same answers carry a session's workspace preparation without its record of
 what it prepared, which only the next preparation reads, and the lists carry it
 without its output, which a page shows only from the session's own read
