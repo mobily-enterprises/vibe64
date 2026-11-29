@@ -141,9 +141,11 @@ test("a first Deploy of two services uploads their one release once, builds it o
   const web = standIn.services.service(first.record.items["service.web"].id);
   const computers = standIn.services.service(first.record.items["service.computers"].id);
   assert.deepEqual([web.app, computers.app, web.version === computers.version], ["memobot-web", "memobot-web", true]);
-  // Each App Service keeps its own: exposure, settings (V64_SERVICE naming its service), the reached address.
+  // Each App Service keeps its own: exposure, settings (V64_SERVICE naming its service, and its - Setting lines, which
+  // its shared release can't fix as they differ by service), the reached address.
   assert.deepEqual([web.exposure, computers.exposure], ["public", "internal"]);
   assert.deepEqual([web.settings.V64_SERVICE, computers.settings.V64_SERVICE], ["web", "computers"]);
+  assert.deepEqual([web.settings.MEMOBOT_COMPUTERS_AGENT, computers.settings.MEMOBOT_COMPUTERS_AGENT], [undefined, "1"]);
   assert.deepEqual([web.settings.MEMOBOT_MAX_COMPUTERS, computers.settings.MEMOBOT_MAX_COMPUTERS], [undefined, "4"]);
   assert.equal(web.settings.MEMOBOT_COMPUTERS_URL, `http://${computers.internalName}:3000`);
 
