@@ -97,8 +97,9 @@ function useVibe64SessionData() {
       refetchOnWindowFocus: false
     },
     requestRecoveryLabel: "Vibe64 sessions",
+    // A reconnect reads it through the editor's query recovery (vibe64LiveQueryRecovery.js).
     realtime: {
-      events: [VIBE64_SESSION_SUMMARY_CHANGED_EVENT, VIBE64_PROJECT_CHANGED_EVENT, "connect"],
+      events: [VIBE64_SESSION_SUMMARY_CHANGED_EVENT, VIBE64_PROJECT_CHANGED_EVENT],
       matches: (event) => sessionListRealtimeShouldRefresh(event, projectSlug.value)
     }
   });

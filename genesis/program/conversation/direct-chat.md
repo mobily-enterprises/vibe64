@@ -1232,6 +1232,61 @@ and an emitter's explicit flags win. The list, detail and AI-access readers only
 read those flags, treating an unmentioned read as invalidated, and accept events
 through the one project scope check, `vibe64SessionEventMatchesScope`, so lists
 ignore events identified as belonging to another project.
+A completed assistant block, whichever engine wrote it (`claude-stream-message`,
+`codex-app-server-terminal-assistant-message`,
+`opencode-server-assistant-message` and the other per-item reasons),
+invalidates no read: the block reaches the session's viewers through their
+conversation subscription, and the turn's end and its checkpoint read the
+session. A turn's start (`claude-stream-turn-active`,
+`codex-app-server-turn-active`, `opencode-server-turn-active`) writes only its
+agent run, which the payload carries for the viewers' detail and the list's
+turn activity, and reads only AI access, since a running turn steers. Claude
+checkpoints its turn just before it writes the run idle, so
+`claude-stream-turn-idle` is the last read of the finished turn's detail and
+renewal (and access); it reads no list, which holds no agent run. A turn's
+checkpoint (`session-turn-checkpoint-updated`) reads the detail and the list,
+not AI access, which each engine's turn end reads. A plan change
+(`work-plan-changed`) reaches only the session's viewers and reads nothing: a
+plan lives in the session's plans folder, which only the chat's plan view
+reads, on this reason, with the payload's `planNotice`, and on a turn's
+checkpoint (`session-turn-checkpoint-updated` or `-failed`), since its summary
+counts the session's files changed since the plan was last brought up to date;
+every plan write announces itself, a completed plan that cannot be archived
+included, and no routing save changes the plan. Routing's saves
+(`assistant-routing-changed`) reach only the viewers, no list. A main-chat save
+changes only the routing request, which its change carries with the session
+revision that holds it (the session store's `writeMetadataValue` answers that
+revision; `assistantRoutingRecords.js`), and asks for no AI access: the main chat
+shows the request from the change (`useVibe64MountedSessionData`) until a read
+of the session at that revision or a later one holds it, so the save reads
+neither the viewers' detail nor their renewal state, nor the conversation's goal
+(`conversationGoalRealtimeShouldRefresh`). The delivery's switch of the
+session's assistant, when it changes the assistant, announces itself
+(`assistant-routing-changed` without a request) and reads the detail, renewal,
+AI access and goal. A temporary chat's saves, whose request is its
+conversation's, routing's goal operations, a chat notice and a save no revision
+orders read the detail and AI access as before; a page still running an
+earlier client reads its detail and renewal for each main-chat save. The message
+accepted (`session-agent-message-accepted`) and a goal change (`claude-goal`,
+`codex-goal`) keep the full refresh: the delivery's assistant switch and agent
+settings reach the list and AI access with the first, and a goal's status
+counts as an active run for AI access, renewal and the list. A typical turn (the
+message accepted, five routing saves, plan usage at its start and end, the
+engine's delivery, start, ten blocks and end, and the checkpoint) costs the
+viewer's page 17 reads for Claude, 9 for Codex and 9 for OpenCode, 3 more when
+its delivery switches the session's assistant, and another page with the
+project open 3, 2 and 2, where it cost 65/7, 37/5 and 33/4 and, with routing's
+saves reading the detail and access, 32, 24 and 24. A delivered Claude message
+(`claude-stream-message-delivered`, once per message) still reads the detail,
+whose renewal advice counts the turn it adds. A plan usage change
+(`codex-plan-usage` on each account rate-limit notification, which reaches
+every session observing that account's app-server, `claude-plan-usage` on each
+rate limit event, `agent-plan-usage` at a turn's start and end) reaches only
+the session's viewers and invalidates none of these reads: the chat's plan
+usage display (`Vibe64AgentPlanUsage.vue`) reads its own usage on exactly
+those reasons, and nothing else on a page shows usage.
+([vibe64SessionChangeReads.vitest.js](../../../tests/client/vibe64SessionChangeReads.vitest.js)
+counts the reads each change costs a viewer and a project page.)
 A turn's checkpoint change (`session-turn-checkpoint-updated`) carries
 `turnChangedPaths`, the source paths the turn changed since the session's previous
 checkpoint, which the project summary keeps; it names none when Git cannot say
@@ -2427,7 +2482,7 @@ indeterminate checkbox labelled Built, not yet proven, `[x]` as the checked one
 labelled Proven and `[ ]` as Not done yet. The plan owner's reads count `built`
 (`[~]` and `[x]`), `checked` (`[x]`) and `total`, which the viewer shows as N
 built · M proven of T requirements and Colleague's plan read returns. Historic
-marks remain visible. work-plan-changed events refresh open viewers; stable content
+marks remain visible. work-plan-changed events and a turn's checkpoint refresh open viewers; stable content
 containers preserve scrolling. Complete pagination uses one revision throughout;
 a changed document cannot be presented as a mixture of revisions.
 Colleague's plan-viewer navigation invokes the same local opening owner. It
@@ -4180,7 +4235,13 @@ numbered content retains its normal Markdown presentation.
 When canonical session state reports a completed turn that was not observed
 through realtime conversation delivery, the mounted conversation rereads its
 durable history. A missed notification therefore cannot leave a completed
-answer absent until the person sends another message.
+answer absent until the person sends another message. It rereads once per
+completed turn (`conversationLogCompletedTurnIdentity`: the session and turn,
+not the revision), and once more only when that turn works and completes
+again: the idle session's later writes (metadata, repository checks, the
+turn's checkpoint, goal and routing follow-ups) move its revision alone and
+reread nothing, and a completion the realtime change already reread is not
+reread when the session's own read arrives at a later revision.
 Session and terminal services share one session-event publisher. Each event
 carries its trusted project identity, allowing the host to authorize delivery
 before conversation patches reach a socket. Mutation services own completion
@@ -5369,9 +5430,21 @@ starting or resuming) can outlast the hosted edge's minute. A repeat joins the
 running preparation; one after it ended prepares again, which a prepared
 assistant answers at once. `useVibe64MountedSessionData` sends it through
 `followHeldRequest`, repeating while it is held and after an answer that never
-came back (status 0, or a 5xx without a code), so the status never reads
-unknown for a slow start; a cancelled check stops at once, during a wait too,
-and sends no repeat. Turn recovery
+came back (status 0, or a 5xx without a code); a cancelled check stops at once,
+during a wait too, and sends no repeat. A held answer is repeated at once four
+times (a cold start usually ends within those eight seconds), then after waits
+that double from one to eight seconds (`HELD_PREPARATION_DELAYS_MS`, through
+`followHeldRequest`'s `heldDelay`): ten requests in a 45-second check, where
+repeating at once sent twenty-three. A check that times out while the server
+still said preparing reads unknown with "The assistant is still starting.",
+and the pace carries over to the automatic checks that follow (about five
+requests each). After ten automatic checks (about eleven minutes) the page
+stops checking by itself and the notice adds "Choose Retry connection to check
+again."; Retry connection, a reconnect, an account or selection change, or the
+tab shown again checks again, and a verified assistant or a new connection
+starts the pace and the count again. A preparation that never ends so costs a
+page about sixty requests in all, where it cost about 1,100 an hour for as long
+as the tab stayed visible. Turn recovery
 still calls `ensureAgentSession` directly and waits for it.
 Its explicit Learning write grant rechecks the saved learner/attempt/session
 before preparation; the Learning transport exposes this one readiness operation

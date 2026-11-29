@@ -20,12 +20,15 @@ import {
   sessionWithAgentTurnRealtimeOverlay
 } from "@/lib/vibe64AgentTurnRealtimeOverlay.js";
 import {
+  latestRoutingRequestRealtimeOverlay,
   latestSessionDetailRecord,
   mountedSessionDetailLoadState,
   mountedSessionDetailRefreshReason,
   mountedSessionRealtimeShouldRefresh,
   mountedSessionRecord,
-  sessionRecordHasActiveAgentWork
+  routingRequestRealtimeOverlayFromPayload,
+  sessionRecordHasActiveAgentWork,
+  sessionWithRoutingRequestOverlay
 } from "@/lib/vibe64MountedSessionState.js";
 import {
   enrichVibe64SessionForDisplay
@@ -50,6 +53,15 @@ import {
   readRefOrGetterValue
 } from "@/lib/vueRefOrGetterValue.js";
 
+// A preparation the server still holds (it answers within two seconds that it is preparing) is repeated at once for
+// its first answers, which a cold start usually ends within, then after waits that double to eight seconds. The pace
+// carries over to the checks that follow a timeout, so a preparation that never ends costs about five requests a check.
+const HELD_PREPARATION_DELAYS_MS = Object.freeze([0, 0, 0, 0, 1_000, 2_000, 4_000, 8_000]);
+// Automatic checks after a failed one, about eleven minutes of them for a preparation that never ends. The person's
+// Retry connection, a reconnect, an account or selection change, or the tab shown again checks again.
+const MAX_AUTOMATIC_CHECK_RETRIES = 10;
+const STILL_STARTING = "The assistant is still starting.";
+
 function useVibe64MountedSessionData({
   active = false,
   projectSlug: projectSlugInput,
@@ -61,6 +73,7 @@ function useVibe64MountedSessionData({
     : computed(() => readRefOrGetterValue(projectSlugInput));
   const detailRecord = ref(null);
   const agentTurnOverlay = ref(null);
+  const routingRequestOverlay = ref(null);
   const agentConnectionStatus = ref("initializing");
   const agentConnectionError = ref("");
   const mountedActive = computed(() => readRefOrGetterValue(active) === true);
@@ -123,7 +136,7 @@ function useVibe64MountedSessionData({
   ));
   const session = computed(() => enrichVibe64SessionForDisplay(
     sessionWithAgentTurnRealtimeOverlay(
-      baseSession.value,
+      sessionWithRoutingRequestOverlay(baseSession.value, routingRequestOverlay.value),
       agentTurnOverlay.value
     )
   ));
@@ -146,6 +159,9 @@ function useVibe64MountedSessionData({
       canonicalRevision >= Number(agentTurnOverlay.value?.revision)
     ) {
       agentTurnOverlay.value = null;
+    }
+    if (canonicalRevision !== null && canonicalRevision >= Number(routingRequestOverlay.value?.revision)) {
+      routingRequestOverlay.value = null;
     }
     return true;
   }
@@ -217,12 +233,28 @@ function useVibe64MountedSessionData({
     }
   });
 
+  // The chat's routing request, from each main-chat routing save's change (mountedSessionRealtimeShouldRefresh).
+  useRealtimeEvent({
+    enabled: computed(() => Boolean(activeSessionId.value)),
+    event: VIBE64_SESSION_CHANGED_EVENT,
+    matches: ({ payload = {} } = {}) => vibe64SessionEventMatchesScope(payload, { projectSlug: projectSlug.value }) &&
+      Boolean(routingRequestRealtimeOverlayFromPayload(payload, activeSessionId.value)),
+    onEvent: ({ payload = {} } = {}) => {
+      routingRequestOverlay.value = latestRoutingRequestRealtimeOverlay(
+        routingRequestOverlay.value,
+        routingRequestRealtimeOverlayFromPayload(payload, activeSessionId.value)
+      );
+    }
+  });
+
   const realtimeSocket = useRealtimeSocket();
   let connectionGeneration = realtimeSocket.connected ? 1 : 0;
   let reconciliationInFlight = null;
   let reconciliationController = null;
   let reconciliationRetryTimer = null;
   let reconciliationRetryDelay = 1_000;
+  let automaticCheckRetries = 0;
+  let heldPreparationAnswers = 0;
   let disposed = false;
 
   function clearReconciliationRetry() {
@@ -230,11 +262,24 @@ function useVibe64MountedSessionData({
     reconciliationRetryTimer = null;
   }
 
+  // A verified assistant or a new connection starts the pace and the automatic checks again.
+  function resetReconciliationPace() {
+    reconciliationRetryDelay = 1_000;
+    automaticCheckRetries = 0;
+    heldPreparationAnswers = 0;
+  }
+
   function scheduleReconciliationRetry() {
     clearReconciliationRetry();
     if (disposed || !realtimeSocket.connected || globalThis.document?.hidden) {
       return;
     }
+    if (automaticCheckRetries >= MAX_AUTOMATIC_CHECK_RETRIES) {
+      // The notice keeps the last check's reason and says how to check again.
+      agentConnectionError.value = `${agentConnectionError.value} Choose Retry connection to check again.`.trim();
+      return;
+    }
+    automaticCheckRetries += 1;
     reconciliationRetryTimer = setTimeout(() => {
       reconciliationRetryTimer = null;
       if (!globalThis.document?.hidden) {
@@ -262,8 +307,10 @@ function useVibe64MountedSessionData({
     const currentConnection = () => (
       !disposed && realtimeSocket.connected && generation === connectionGeneration
     );
+    // Whether the server's last answer said the assistant is still preparing: a check that times out then says so.
+    let stillPreparing = false;
     const timeout = setTimeout(() => {
-      controller.abort(new Error("Assistant status check timed out."));
+      controller.abort(new Error(stillPreparing ? STILL_STARTING : "Assistant status check timed out."));
     }, 45_000);
     const cancelled = new Promise((_resolve, reject) => {
       controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true });
@@ -308,17 +355,22 @@ function useVibe64MountedSessionData({
         "/agent-session"
       );
       // A cold assistant can outlast the hosted edge's minute: the server answers that it is preparing, and the same
-      // request is repeated, also after an answer that never came back, until the assistant is ready. A cancelled
-      // check stops repeating, at once during a wait.
-      const result = await followHeldRequest(() => {
+      // request is repeated, at a slowing pace (HELD_PREPARATION_DELAYS_MS), also after an answer that never came
+      // back, until the assistant is ready. A cancelled check stops repeating, at once during a wait.
+      const result = await followHeldRequest(async () => {
         if (controller.signal.aborted) throw new Error("The assistant check was cancelled.");
-        return getHttpWebClient().request(preparePath, {
+        const answer = await getHttpWebClient().request(preparePath, {
           body: {},
           method: "POST",
           signal: controller.signal
         });
+        stillPreparing = answer?.preparing === true;
+        return answer;
       }, {
         heldAs: "preparing",
+        heldDelay: () => HELD_PREPARATION_DELAYS_MS[
+          Math.min(heldPreparationAnswers++, HELD_PREPARATION_DELAYS_MS.length - 1)
+        ],
         lostContact: "Vibe64 could not be reached to start the assistant. Please retry.",
         notWorded: "The assistant could not be started. Please retry.",
         signal: controller.signal
@@ -331,7 +383,7 @@ function useVibe64MountedSessionData({
       if (currentConnection() && !controller.signal.aborted) {
         agentConnectionStatus.value = "connected";
         agentConnectionError.value = "";
-        reconciliationRetryDelay = 1_000;
+        resetReconciliationPace();
         // Provider verification has succeeded. A failed display refresh must
         // not turn that success into an unknown provider status.
         if (recoveringActiveAgentWork) {
@@ -388,7 +440,7 @@ function useVibe64MountedSessionData({
 
   const reconcileAfterConnectionChange = (reason) => {
     connectionGeneration += 1;
-    reconciliationRetryDelay = 1_000;
+    resetReconciliationPace();
     reconciliationController?.abort();
     void reconcileMountedAgentSession(reason);
   };

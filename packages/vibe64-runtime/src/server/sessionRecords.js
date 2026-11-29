@@ -257,10 +257,16 @@ function createSessionRecords({
     }
   }
 
+  /**
+   * Answers the session revision that holds the value, so a change announcing it can name that revision; a write
+   * inside another one moves the revision only when that one ends, and answers none.
+   * @returns {Promise<{ sessionId: string, revision?: number }>}
+   */
   async function writeMetadataValue(sessionId, name, value) {
     assertMutableMetadataName(name);
     return mutateSession(sessionId, async (sessionPaths) => {
       await writeTextFile(metadataFilePath(sessionPaths, name), `${toText(value)}\n`);
+      return { sessionId: sessionPaths.sessionId };
     });
   }
 

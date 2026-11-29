@@ -358,10 +358,15 @@ for (const final of ["missing", "archive-failure", "obsolete"]) test(`${final} c
     await rm(path.join(path.dirname(workPlanPath(f.context)), "archive"), { recursive: true });
     await writeFile(path.join(path.dirname(workPlanPath(f.context)), "archive"), "blocked");
   }
+  const published = f.events.length;
   await f.service.afterTurn("session-1", final === "obsolete" ? end({ turnId: "old-turn" }) : end(terminal), f.context);
   assert.notEqual(f.state().status, "complete"); assert.equal((await readWorkPlan(f.context)).status, "completed");
   if (final !== "archive-failure") assert.equal((await planHistory(f.context)).length, 0);
-  else assert.match(f.state().error, /could not be archived/);
+  else {
+    assert.match(f.state().error, /could not be archived/);
+    // The plan view reads the plan only on its own changes (Vibe64WorkPlan.vue): a completed plan left unarchived is one.
+    assert.equal(f.events.slice(published).filter((event) => event.reason === "work-plan-changed").length, 1);
+  }
 });
 
 test("the bound plan helper returns workflow identity without a plan and forwards an outcome through the existing owner", async t => {

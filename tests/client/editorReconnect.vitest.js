@@ -355,7 +355,8 @@ describe("the page through an editor restart", () => {
       disconnect: vi.fn()
     };
     const invalidateQueries = vi.fn(async () => null);
-    const detach = attachVibe64RealtimeQueryRecovery({ queryClient: { invalidateQueries }, realtime: { socket } });
+    const refetchQueries = vi.fn(async () => null);
+    const detach = attachVibe64RealtimeQueryRecovery({ queryClient: { invalidateQueries, refetchQueries }, realtime: { socket } });
 
     editor.set("refused");
     const read = client.request("/api/sessions/status");
@@ -367,6 +368,7 @@ describe("the page through an editor restart", () => {
 
     expect(socket.connect).toHaveBeenCalledTimes(1);
     expect(invalidateQueries).toHaveBeenCalledTimes(1);
+    expect(refetchQueries).toHaveBeenCalledTimes(1);
     detach();
   });
 });

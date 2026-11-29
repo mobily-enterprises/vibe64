@@ -56,6 +56,13 @@ A slow or failed details refresh keeps its own loading/error notice and does not
 turn a verified assistant connection into a connection failure. Hidden idle chats
 refresh their details without starting a provider until you select them.
 
+An assistant that takes long to start (after a machine restart, say) is checked
+less often as the wait goes on. A check that ends while it is still starting
+says **The assistant is still starting.** and Vibe64 checks again by itself for
+about ten minutes; then the notice adds **Choose Retry connection to check
+again.** and Vibe64 waits for you. **Retry connection**, reconnecting, or
+showing the tab again checks again; your draft is kept.
+
 If an OpenCode readiness check times out, wait for **Retry connection** to become
 available and try it again. That timeout leaves the shared server and other chats
 running; it does not mean your submitted work stopped. Inspect the retained reply

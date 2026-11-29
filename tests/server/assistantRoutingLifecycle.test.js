@@ -419,7 +419,8 @@ test("successful direct and automatic sends never publish uncertain delivery", a
     const f = await fixture(t, { mode });
     await f.service.send("session-1", request, f.context);
     if (mode === "auto") await f.service.afterTurn("session-1", completion(), f.context);
-    const states = f.events.map((event) => event.payload.assistantRoutingRequest);
+    // Every request the send published; its switch of the session's assistant announces no request.
+    const states = f.events.map((event) => event.payload.assistantRoutingRequest).filter(Boolean);
     assert.equal(states.some((state) => state.delivery.includes("uncertain")), false);
     const sending = states.find((state) => state.delivery === "sending" && state.attemptedMessageId);
     assert.equal(sending.attemptedMessageId, request.messageId);

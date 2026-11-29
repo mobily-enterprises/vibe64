@@ -110,7 +110,8 @@ function conversationLogRealtimeShouldRefresh({ payload = {} } = {}, sessionId =
   return !reason || CONVERSATION_LOG_REALTIME_REASONS.has(reason);
 }
 
-function conversationLogCompletedTurnKey(session = {}) {
+// The turn a canonical session record reports completed, with the revision that reported it, or null.
+function completedConversationTurn(session = {}) {
   const source = isRecord(session) ? session : {};
   const turn = isRecord(source.agentSession?.turn) ? source.agentSession.turn : {};
   const sessionId = String(source.sessionId || "").trim();
@@ -123,9 +124,21 @@ function conversationLogCompletedTurnKey(session = {}) {
     !Number.isSafeInteger(revision) ||
     revision < 0
   ) {
-    return "";
+    return null;
   }
-  return `${sessionId}|${revision}|${turnId}`;
+  return { revision, sessionId, turnId };
+}
+
+function conversationLogCompletedTurnKey(session = {}) {
+  const completed = completedConversationTurn(session);
+  return completed ? `${completed.sessionId}|${completed.revision}|${completed.turnId}` : "";
+}
+
+// Which turn a session reports completed, whatever its revision: an idle session's later writes move the revision
+// alone, and the chat already holds that turn.
+function conversationLogCompletedTurnIdentity(session = {}) {
+  const completed = completedConversationTurn(session);
+  return completed ? `${completed.sessionId}|${completed.turnId}` : "";
 }
 
 /**
@@ -319,16 +332,17 @@ function useVibe64ConversationLog({
       conversationLogRealtimeShouldRefresh(context, sessionId.value) &&
       vibe64SessionEventMatchesScope(context?.payload, { projectSlug: projectSlug.value }),
     onEvent: ({ payload = {} } = {}) => {
-      realtimeCompletionKey = conversationLogCompletedTurnKey(payload) || realtimeCompletionKey;
+      realtimeCompletionKey = conversationLogCompletedTurnIdentity(payload) || realtimeCompletionKey;
       return payload.reason === "session-assistant-selection-updated"
         ? conversation.reload({ resubscribe: true }) : conversation.reload();
     } });
   // A session's first detailed record (one with its agent session), here at mount or arriving after it, starts the
   // watch: the supplied binding's own state already holds a turn completed by then, unless it still shows that turn
-  // working, a completion it missed. After it, each newly completed turn reloads.
+  // working, a completion it missed. After it, each newly completed turn reloads once (a turn that works again and
+  // completes again, once more), and a later revision of the same idle session reloads nothing.
   let startedSessionId = "";
   const detailedSessionId = computed(() => sessionRecordHasDetailProjection(currentSession.value) ? sessionId.value : "");
-  const completedTurnKey = computed(() => conversationLogCompletedTurnKey(currentSession.value));
+  const completedTurnKey = computed(() => conversationLogCompletedTurnIdentity(currentSession.value));
   watch([detailedSessionId, completedTurnKey], ([detailed, key]) => {
     if (!detailed) return;
     if (detailed !== startedSessionId) {

@@ -362,11 +362,15 @@ function createAssistantRoutingDelivery({
     state.status = "working";
     state.delivery = "sending";
     await records.save(context, state);
+    const switched = !sameVibe64AssistantSelection(vibe64AssistantSelectionFromMetadata(context.session.metadata), selection);
     selectedContext.session.metadata = {
       ...context.session.metadata,
       [VIBE64_ASSISTANT_SELECTION_METADATA]: serializeVibe64AssistantSelection(selection)
     };
     await store.writeMetadataValue(sessionId, VIBE64_ASSISTANT_SELECTION_METADATA, serializeVibe64AssistantSelection(selection));
+    // The main chat's routing saves read nothing of the session (assistantRoutingRecords.js): its switch of assistant is
+    // the one change to what its viewers read.
+    if (switched && !context.routingConversationId) await records.announceSelection(context);
     records.mark(state.messageId, "selection-saved");
     const { onPromptSending = doNothing } = context;
     const automatic = followup && context.continuedByPerson !== true;

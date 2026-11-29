@@ -1037,6 +1037,63 @@ describe("useVibe64MountedSessionData", () => {
       expect(controller.agentConnectionStatus.value).toBe("connected");
     });
 
+    // After a machine restart every session on every page prepares its assistant at once. The server holds each
+    // request two seconds and answers that it is still preparing; one that never ends must cost a page a bounded,
+    // slowly paced number of requests, and the person must still see that the assistant is not ready.
+    function preparingUntil(readyAtMs = Infinity) {
+      const startedAt = Date.now();
+      httpMocks.request.mockImplementation((_path, { signal } = {}) => new Promise((resolve, reject) => {
+        const elapsed = Date.now() - startedAt;
+        const answer = setTimeout(() => resolve(Date.now() - startedAt >= readyAtMs ? { ok: true }
+          : { ok: true, preparing: true, sessionId: "session-a", waitingFor: "preparing" }),
+        Math.max(0, Math.min(2_000, readyAtMs - elapsed)));
+        signal?.addEventListener("abort", () => {
+          clearTimeout(answer);
+          reject(signal.reason);
+        }, { once: true });
+      }));
+    }
+
+    it("follows a preparation that never ends with a bounded number of requests, then says it is still starting", async () => {
+      preparingUntil();
+      const controller = mountAssistant();
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      const followed = httpMocks.request.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      expect(httpMocks.request).toHaveBeenCalledTimes(followed);
+      expect(followed).toBeLessThanOrEqual(70);
+      expect(controller.agentConnectionStatus.value).toBe("unknown");
+      expect(controller.agentConnectionError.value).toBe(
+        "The assistant is still starting. Choose Retry connection to check again."
+      );
+      // The person's Retry connection checks again.
+      httpMocks.request.mockReset();
+      httpMocks.request.mockResolvedValue({ ok: true });
+      await controller.retryAgentConnection();
+      expect(controller.agentConnectionStatus.value).toBe("connected");
+      expect(controller.agentConnectionError.value).toBe("");
+    });
+
+    it("repeats a held preparation at the server's pace at first, then less often", async () => {
+      preparingUntil();
+      mountAssistant();
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(httpMocks.request).toHaveBeenCalledTimes(5);
+      await vi.advanceTimersByTimeAsync(36_000);
+      // The 45-second check: ten requests, where repeating at once sent twenty-three.
+      expect(httpMocks.request).toHaveBeenCalledTimes(10);
+    });
+
+    it("still connects a slow preparation that ends while the page waits to repeat", async () => {
+      preparingUntil(34_000);
+      const controller = mountAssistant();
+      await vi.advanceTimersByTimeAsync(33_000);
+      expect(controller.agentConnectionStatus.value).toBe("initializing");
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(controller.agentConnectionStatus.value).toBe("connected");
+      expect(controller.agentConnectionError.value).toBe("");
+    });
+
     it("aborts selected-view verification on disposal and ignores its late result", async () => {
       const display = Promise.withResolvers();
       const verification = Promise.withResolvers();

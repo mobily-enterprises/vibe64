@@ -182,7 +182,18 @@ meanwhile, so a planned restart's countdown and **Updating…** never show
 together. While it is unreachable, a GET
 of `/api/health` watches for that answer. Once the editor answers, a realtime
 socket that lost it reconnects at once and the live queries refetch
-(`packages/main/src/client/vibe64RealtimeQueries.js`).
+(`packages/main/src/client/vibe64RealtimeQueries.js`). That refetch is the
+page's one read of each Vibe64 query on screen after a reconnect
+(`invalidateVibe64LiveQueries`): it starts in the connect itself, before the
+page's own connect handlers, cancelling only a read that began before the
+connection returned. The shell's planned restart and crash banners, the
+session list and a project message's session name have no connect read of
+their own, and a session host that needs the fresh detail (a hidden session
+judging active work) joins the recovery's read. A project page with one
+visited session sends 5 requests on a reconnect (the banners, the list, the
+session's detail and its assistant check), and with three 7, where it sent 9
+and 13, a third of them cancelled after the editor had started answering
+(`tests/client/vibe64ReconnectReads.vitest.js`).
 `tests/client/editorReconnect.vitest.js` drives a 5 s and a 30 s gap.
 
 Task-oriented Colleague usage guides under `docs/colleague-usage/` ship with the

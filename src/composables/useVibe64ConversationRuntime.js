@@ -15,6 +15,7 @@ import { agentTurnControlPayloadFromContext, VIBE64_SESSION_CHANGED_EVENT, vibe6
 import { VIBE64_CONNECTIONS_CHANGED_EVENT } from "@/lib/studioGateApi.js";
 import { vibe64ApiError } from "@/lib/vibe64ApiResponses.js";
 import { isArchivedVibe64Session } from "@/lib/vibe64SessionViewModel.js";
+import { conversationGoalRealtimeShouldRefresh } from "@/lib/vibe64MountedSessionState.js";
 import { scopedDevelopmentApiUrl } from "@/lib/studioUrls.js";
 import { followHeldMessage, messageAnswerHeld, messageAnswerLost, recoverRestoredMessages } from "@/lib/vibe64HeldMessage.js";
 
@@ -47,8 +48,7 @@ function createConversationApplication(conversation, { identity, viewer, summary
   useRealtimeEvent({
     enabled: active, event: VIBE64_SESSION_CHANGED_EVENT,
     matches: ({ payload = {} } = {}) => vibe64SessionEventMatchesScope(payload, identity) &&
-      payload.projectSlug === identity.projectSlug &&
-      payload.sessionId === identity.sessionId && ["codex-goal", "claude-goal", "assistant-routing-changed"].includes(payload.reason),
+      conversationGoalRealtimeShouldRefresh({ payload }, identity),
     onEvent: refreshGoal
   });
   for (const event of [VIBE64_ACCOUNTS_CHANGED_EVENT, VIBE64_CONNECTIONS_CHANGED_EVENT]) {

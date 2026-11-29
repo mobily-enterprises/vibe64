@@ -39,12 +39,15 @@ const PRESENTATION_ONLY = Object.freeze({
 const ACCESS_ONLY = Object.freeze({ includeDetail: false, includeList: false });
 const NOT_LIST = Object.freeze({ includeList: false });
 const NOT_ACCESS = Object.freeze({ includeAccess: false });
-// Live presentation of a session's work: streamed text, progress, output
-// targets and a page the AI opens in its Preview. They invalidate no client
-// read.
+// Live presentation of a session's work: streamed text, each completed
+// assistant block, progress, output targets and a page the AI opens in its
+// Preview. They invalidate no client read: a block reaches the session's viewers
+// through their conversation subscription, and the turn's end and its checkpoint
+// read the session.
 const PRESENTATION_REASONS = Object.freeze([
   "ai-task-changed",
   "assistant-response-bundle",
+  "claude-stream-message",
   "codex-app-server-commentary",
   "codex-app-server-live-progress",
   "codex-app-server-message-delivered",
@@ -64,32 +67,55 @@ const PRESENTATION_REASONS = Object.freeze([
   "output-target-ready",
   "output-target-started",
   "output-target-stopped",
-  "preview-open-requested"
+  "preview-open-requested",
+  // A plan lives in the session's plans folder, which only the chat's plan view
+  // reads, on this reason and with the payload's notice. The session record
+  // changes at most by after_plan_base, which no page reads.
+  "work-plan-changed"
 ]);
-// Streamed work, including each completed Claude message (which refreshes its
-// viewers' detail), changes no session list: only the session's viewers
-// receive it, and project pages get no summary of it.
+// A plan's usage changed (Codex's account notifications, Claude's rate limit
+// events, a turn's start and end): only the chat's plan usage display shows it,
+// and it reads its own usage on these reasons. No session read or list holds it.
+const PLAN_USAGE_REASONS = Object.freeze(["agent-plan-usage", "claude-plan-usage", "codex-plan-usage"]);
+// Streamed work, plan usage, a delivered Claude message (which refreshes its
+// viewers' detail) and routing's saves change nothing a project page shows: only
+// the session's viewers receive them, and project pages get no summary of them.
+// The main chat shows its routing request from the session's metadata, which its
+// viewers' detail reads; a routed delivery switches the session's assistant
+// between routing's saves without an event of its own, and AI access follows the
+// selected assistant, so routing's saves read access too.
 const VIEWER_ONLY_REASONS = new Set([
   ...PRESENTATION_REASONS,
-  "claude-stream-message",
+  ...PLAN_USAGE_REASONS,
+  "assistant-routing-changed",
   "claude-stream-message-delivered"
 ]);
 const CLIENT_REFRESH_BY_REASON = new Map([
-  ...PRESENTATION_REASONS.map((reason) => [reason, PRESENTATION_ONLY]),
+  ...[...PRESENTATION_REASONS, ...PLAN_USAGE_REASONS].map((reason) => [reason, PRESENTATION_ONLY]),
   ["session-repository-check-failed", PRESENTATION_ONLY],
+  // A turn's start writes only its agent run, which the payload carries for the
+  // viewers' detail and the project pages' list; a running turn steers, so AI
+  // access is read again.
   ...[
+    "claude-stream-turn-active",
     "codex-app-server-turn-active",
     "codex-app-server-turn-idle",
     "opencode-server-turn-active",
     "opencode-server-turn-idle"
   ].map((reason) => [reason, ACCESS_ONLY]),
-  ...["agent-terminal-closed", "codex-app-server-blocked", "codex-app-server-failed"]
+  // Claude checkpoints its turn just before it writes the run idle, so its end is
+  // the last read of the finished turn's detail and renewal; the list holds no
+  // agent run and follows the summary's turn activity.
+  ...["agent-terminal-closed", "assistant-routing-changed", "claude-stream-turn-idle", "codex-app-server-blocked",
+    "codex-app-server-failed"]
     .map((reason) => [reason, NOT_LIST]),
+  // A turn's checkpoint records its commit as a background task, which AI access
+  // does not read; each engine's turn end reads access itself.
   ...[
-    "claude-stream-message",
     "claude-stream-message-delivered",
     "opencode-credential-failure",
-    "opencode-provider-failure"
+    "opencode-provider-failure",
+    "session-turn-checkpoint-updated"
   ].map((reason) => [reason, NOT_ACCESS])
 ]);
 

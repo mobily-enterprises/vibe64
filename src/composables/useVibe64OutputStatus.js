@@ -3,7 +3,6 @@ import { isRecord } from "@jskit-ai/kernel/shared/support/normalize";
 import { ROUTE_VISIBILITY_PUBLIC } from "@jskit-ai/kernel/shared/support/visibility";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
 import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
-import { useRealtimeEvent } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import { usePaths } from "@jskit-ai/shell-web/client/navigation/usePaths";
 import {
   VIBE64_SESSION_CHANGED_EVENT,
@@ -34,7 +33,7 @@ import { launchPreviewFromStatus } from "@/lib/vibe64LaunchPreview.js";
 /**
  * The selected session's outputs status: whether it can be loaded, the loaded
  * targets, runs, results and Preview, and its refreshes. It refetches when the
- * session changes elsewhere or its source operations resume.
+ * session changes elsewhere (a burst of changes at most twice, cancelling no read) or its source operations resume.
  * `localLaunchStarting()` says whether this tab is starting an output itself,
  * so the tab's own start notice does not refetch.
  * @param {{
@@ -103,7 +102,15 @@ function useVibe64OutputStatus({
     )),
     refreshOnPull: true,
     requestRecovery: false,
-    realtime: null
+    // A change that names the outputs reads them through JSKIT's realtime invalidation, which never cancels a read in
+    // flight: a change during a read is read once after it, so a burst of changes costs at most two reads.
+    realtime: {
+      event: VIBE64_SESSION_CHANGED_EVENT,
+      matches: (context) => outputTargetsRealtimeShouldRefresh({
+        localLaunchStarting: localLaunchStarting(),
+        payload: context?.payload || {}
+      }, sessionId.value)
+    }
   });
 
   const status = computed(() => outputTargetsResource.data.value || {});
@@ -234,16 +241,6 @@ function useVibe64OutputStatus({
   }, {
     flush: "sync",
     immediate: true
-  });
-
-  useRealtimeEvent({
-    enabled: canLoadOutputs,
-    event: VIBE64_SESSION_CHANGED_EVENT,
-    matches: (context) => outputTargetsRealtimeShouldRefresh({
-      localLaunchStarting: localLaunchStarting(),
-      payload: context?.payload || {}
-    }, sessionId.value),
-    onEvent: () => refresh()
   });
 
   watch(() => [
