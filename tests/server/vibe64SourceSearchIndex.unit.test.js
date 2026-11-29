@@ -154,7 +154,8 @@ test("failed refreshes stop reporting progress and explicit refresh retries them
   // The gateway refuses the missing working directory; background failures are
   // retained even when an accompanying query also cannot start.
   await index.search(f.context, { query: "needle", limit: 120 }).catch(() => {});
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  // The refresh that search started fails while the directory is away.
+  await index.idle();
   await rename(`${f.context.sourceRoot}.away`, f.context.sourceRoot);
   const failed = await index.search(f.context, { query: "needle", limit: 120 });
   assert.equal(failed.index.state, "error");

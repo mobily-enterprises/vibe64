@@ -5942,8 +5942,7 @@ test("switching threads never interrupts a running turn, and only the visible th
   const develop = await f.service.wait(developContext);
   assert.equal(develop.status, "ready", develop.error);
   assert.deepEqual(develop.messages.map(message => message.text), ["Long question", "Long answer"]);
-  // Once it settled, the hidden Develop thread released its handle: returning opens a new one.
-  await new Promise(resolve => setTimeout(resolve, 50));
+  // Once it settled, the hidden Develop thread released its handle (the wait above follows it): returning opens a new one.
   learning.develop();
   await f.send("Back to work", "develop-2");
   assert.equal((await f.service.wait(f.context)).status, "ready");
@@ -6035,8 +6034,8 @@ test("a hidden thread releases its handle even after the login that opened it ha
   stream.write({ content: "Long answer" });
   stream.write({}, "stop");
   stream.finish();
+  // The hidden Develop thread's wait follows its turn and then its handle's release.
   await f.service.wait({ ...fresh, colleague: { threadKey: "NDI" } }).catch(() => null);
-  await new Promise(resolve => setTimeout(resolve, 50));
   learning.develop();
   await sendWith(f, fresh, "Back to work", "develop-2");
   await f.service.wait(fresh);
