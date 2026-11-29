@@ -161,7 +161,11 @@ given overrides; the instance facts, each with a `value`:
 `V64_INSTANCE_ID` (`{ "mobilynet": "hostname" }`), `V64_PRIVATE_ADDRESS`
 (`privateAddress`), `V64_INSTANCE_URL` (`internalUrl`, for a build with a
 service reached at each instance) and `V64_WORK_DIR` (`/srv/<login>`); and, in a
-build of one service, its `- Setting` lines as values. Each need names the
+build of one service, its `- Setting` lines as values. mobilynet gives an
+instance its `internalUrl` only from the port its release's service declares,
+so `appPackage` refuses a service reached at each instance with no port
+(`vibe64_production_instance_address_missing`, naming the port) rather than
+let it start with no address; `servicePackages` gives every service port 3000. Each need names the
 settings its link fills (`needs.js` `declarationNeeds`): the resource's bindings,
 each semantic the field of its name (`needFieldOf`; a database's `username` is
 its `user`, its `url` the interface's derived `url`, which mobilynet makes from
@@ -917,7 +921,15 @@ each read), the calls the steps make, and, from its region in `GET
 /v1/regions` (any key), how many settings and secrets an App Service there
 holds now (`serviceSettingsMax()`). The stand-in's regions say 199 each, and 49 for a
 region with a host while its `olderHost` fault is on, which its settings
-replace enforces too. mobilynet calls the engine's labels **tags**: a create or
+replace enforces too. Like mobilynet, the stand-in checks an App Service's
+values against the release it runs or moves to at a settings replace, at what a
+release brings and again once a refresh's release built (a refusal then fails
+the refresh `validation_failed` before any of its instances starts): the count,
+a value of the service's own on a name the release fixes or a link fills, and
+each value against its declared setting (a secret only in secrets, of its type,
+keeping the setting's `format`, which a release's intake checks too, with no
+NUL). An instance's `internalUrl` is the port of the release it runs at its
+internal name, as mobilynet's `factsOf` derives it. mobilynet calls the engine's labels **tags**: a create or
 a change of an App Service or a hosted service sends them as `tags`, the
 inventory reads each thing's `tags` as its labels, and a list asks for
 `tag=name:value`. mobilynet refuses their previous name, `labels` in a body or
