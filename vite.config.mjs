@@ -150,7 +150,9 @@ export default defineConfig({
     }),
     VueRouter({
       routesFolder: "src/pages",
-      dts: "src/typed-router.d.ts",
+      // vue-router writes its route types on every dev or build scan. They stay outside src, which the browser tests'
+      // frontend build reads: a file written there while it builds keeps that build from being reused.
+      dts: "types/typed-router.d.ts",
       // nestedChildren deprecated: JSKIT now relies on native index/... nesting instead of route rewrites.
       // beforeWriteFiles: reparentNestedChildrenToIndexOwners
     }),

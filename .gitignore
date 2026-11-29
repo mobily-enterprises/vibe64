@@ -1,6 +1,6 @@
 node_modules/
 dist/
-src/typed-router.d.ts
+types/typed-router.d.ts
 coverage/
 __pycache__/
 test-results/
