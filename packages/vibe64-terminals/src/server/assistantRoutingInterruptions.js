@@ -2,8 +2,9 @@ import { assistantGoalIsActive } from "@local/vibe64-runtime/shared/assistantRou
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { turnInterruptionAccountWait } from "../shared/turnInterruptionText.js";
-import { ACCOUNT_REFUSALS, read, activeMessage, owesStep, turnAtWork, waitsForAccount } from "./assistantRoutingRequests.js";
+import { read, activeMessage, owesStep, turnAtWork, waitsForAccount } from "./assistantRoutingRequests.js";
 import {
+  ACCOUNT_REFUSALS,
   INTERRUPTION_CAUSE,
   TURN_RESUME_BACKOFF_MS,
   interruptionLoopError,

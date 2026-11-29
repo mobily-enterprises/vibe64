@@ -5732,7 +5732,8 @@ again, its entry unchanged. A second event, a second pass or another server
 finds the request sent and does nothing. Because the sweep takes the same lock
 for a turn at work, a turn whose end was being decided as the account was set is
 found waiting there, whichever came first. A Main chat goal is marked on its own
-interruption record instead (`goalWaitsForAccount`, below).
+interruption record instead (`goalWaitsForAccount`, below), and its sign-out's
+end asks the account the same way.
 
 Each decision writes one system message in the chat's history, its id
 `vibe64-turn-interrupted:<interruption>:<outcome>` so a second writer adds
@@ -5866,18 +5867,23 @@ A goal whose turn its AI account stopped waits for an account the same way
 ([serviceGoalAccountWait.js](../../../packages/vibe64-terminals/src/server/serviceGoalAccountWait.js)):
 a sign-out that ends a Main turn while the goal's intent still continues
 (`waitGoalForAccountAfterTurn`, after each Main turn; Claude's goal can't be read
-while it is signed out, so the intent decides), the last restart pass whose
-continuation the account refused (none connected, or another person's) instead of
-stopping it, and a Codex account change, which pauses a running goal natively on
+while it is signed out, so the intent decides; marked quietly first, then the
+account is asked as the goal's person, and one that person can use continues it
+at once through `continueGoalAfterAccountSet`, unless `signInRefusedAgain`), the
+last restart pass whose continuation the account refused (`ACCOUNT_REFUSALS`)
+instead of stopping it, and a Codex account change, which pauses a running goal natively on
 the runtime that keeps its turn; once that runtime stopped, JSKIT calls the
 Terminals `continueGoalAfterAccountChange(sessionId, { threadId })`, which marks
 that thread's goal and continues it at once through the same continuation. The
 mark is the goal intent's latest `interruptions` entry carrying `awaitsAccount`
 set to the intent's id (`awaitsAccount` in turnInterruptions.js reads both kinds),
 with the goal's error saying why ("Sign in to the AI account again in AI Accounts,
-and Vibe64 continues the goal." or "<refusal>. Vibe64 continues the goal once an
-AI account you can use is set in AI Accounts.") and its red `account` entry
-written once. `continueTurnsAfterAccountSet` visits a waiting goal after the
+and Vibe64 continues the goal.", "<refusal>. Vibe64 continues the goal once an
+AI account you can use is set in AI Accounts." or, refused again while AI
+Accounts shows the account connected, "The AI still says it isn't signed in,
+although AI Accounts shows the account connected. Sign in to it again in AI
+Accounts, and Vibe64 continues the goal, or choose Resume goal to try again
+now.") and its red `account` entry written once. `continueTurnsAfterAccountSet` visits a waiting goal after the
 session's chats and calls `continueGoalAfterAccountSet`: under the goal settings
 lock the mark is cleared and `resumedAt` set, so a second event, pass or server
 finds nothing. A goal an earlier server ran (a restart found it waiting, or left

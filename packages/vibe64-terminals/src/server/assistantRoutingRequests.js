@@ -1,9 +1,5 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
-import {
-  VIBE64_ASSISTANT_ACCESS_ERROR_CODES,
-  VIBE64_ASSISTANT_SELECTION_METADATA,
-  serializeVibe64AssistantSelection
-} from "@local/vibe64-runtime/shared";
+import { VIBE64_ASSISTANT_SELECTION_METADATA, serializeVibe64AssistantSelection } from "@local/vibe64-runtime/shared";
 import {
   assistantRoutingFromMetadata,
   assistantRoutingGoalFromMetadata,
@@ -18,18 +14,6 @@ import { awaitsAccount } from "./turnInterruptions.js";
 /** @typedef {import("@local/vibe64-runtime/server/types").Vibe64SessionStore} Vibe64SessionStore */
 
 const STATE_KEY = "assistant_routing_request";
-/**
- * The refusals of an AI account its person can't use now: not connected or signed out (Claude Code's own refusal of an
- * account that isn't signed in too, as reading Claude's goal or resolving its AI throws it), another person's, or the
- * engine's fence when the account changed between a check and a send. A turn so refused waits for an account
- * (assistantRoutingInterruptions.js), and nothing that follows a turn's end needs one to decide it.
- */
-const ACCOUNT_REFUSALS = Object.freeze([
-  VIBE64_ASSISTANT_ACCESS_ERROR_CODES.UNAVAILABLE,
-  VIBE64_ASSISTANT_ACCESS_ERROR_CODES.RESTRICTED,
-  "vibe64_assistant_connection_changed",
-  "vibe64_claude_account_required"
-]);
 // Since 20261123-passes-in-plans: a plan's passes live in the plan, the request holds only the running pass.
 const ASSISTANT_ROUTING_REQUEST_SCHEMA = 7;
 // Messages the person cancelled in this chat, newest last and bounded. A send
@@ -330,7 +314,6 @@ function withSelection(context, selection) {
 }
 
 export {
-  ACCOUNT_REFUSALS,
   ASSISTANT_ROUTING_REQUEST_SCHEMA,
   CANCELLED_KEY,
   MAX_CANCELLED_MESSAGES,

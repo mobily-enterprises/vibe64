@@ -6,13 +6,17 @@
 
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { sessionIsClosing } from "@local/vibe64-runtime/server/sessionLifecycle";
-import { VIBE64_ASSISTANT_ACCESS_ERROR_CODES } from "@local/vibe64-runtime/shared";
 import { assistantRoutingGoalFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
 import { turnInterruptionAccountWait } from "../shared/turnInterruptionText.js";
-import { INTERRUPTION_CAUSE, awaitsAccount, interruptionNotice, nextTurnInterruptions, turnEnding } from "./turnInterruptions.js";
-
-// An AI account its person can't use now: none connected, or another person's.
-const ACCOUNT_REFUSALS = Object.freeze([VIBE64_ASSISTANT_ACCESS_ERROR_CODES.UNAVAILABLE, VIBE64_ASSISTANT_ACCESS_ERROR_CODES.RESTRICTED]);
+import {
+  ACCOUNT_REFUSALS,
+  INTERRUPTION_CAUSE,
+  awaitsAccount,
+  interruptionNotice,
+  nextTurnInterruptions,
+  signInRefusedAgain,
+  turnEnding
+} from "./turnInterruptions.js";
 // The goal states setting an account continues: Claude's between turns (its checker still armed), and the pause a
 // Codex account change made (JSKIT pauses the goal on the runtime still running its turn).
 const CONTINUED_STATUSES = Object.freeze(["active", "paused"]);
@@ -30,8 +34,8 @@ const goalWaitsForAccount = intent => Boolean(intent?.active) && !intent.pending
  * refused marks the goal's own interruption record (awaitsAccount, naming its intent) instead of ending it for Resume
  * goal, and the sweep that follows every AI account set (serviceTurnsAfterAccountSet.js) continues it once, through
  * the goal's one resume (resumeGoal in serviceGoalInterruptions.js), as the person who set it. An account change that
- * leaves an account its person can use continues it at once. The person's Pause, Stop or Cancel ends its intent, and
- * with it the wait.
+ * leaves an account its person can use continues it at once, and so does a sign-out whose end finds one set already.
+ * The person's Pause, Stop or Cancel ends its intent, and with it the wait.
  * @param {object} dependencies
  * @param {ServiceState} dependencies.state
  * @param {RuntimeLogger} dependencies.logger
@@ -69,29 +73,33 @@ function createServiceGoalAccountWait({
 
   /**
    * Marks the goal's latest interruption with its intent, its resume unsent, and the goal control says why; with
-   * `notice`, its red entry says it waits, once (an account change that may continue at once marks it quietly first).
+   * `notice`, its red entry says it waits, once (an account change or sign-out that may continue at once marks it
+   * quietly first).
    * @param {string} sessionId
    * @param {object} context
    * @param {{ id: string }} intent the goal intent the account stopped
    * @param {{ key: string, cause: string, at: string, detail?: string }} interruption
-   * @param {{ error?: string, notice?: boolean }} [options] error: the account's refusal; none after a sign-out
+   * @param {{ error?: string, notice?: boolean, connected?: boolean, stillWaiting?: boolean }} [options] error: the
+   *   account's refusal; none after a sign-out. connected: the AI refused the sign-in again although AI Accounts shows
+   *   the account connected. stillWaiting: only while the quiet mark is still there (an account set may have claimed it)
    * @returns {Promise<boolean>} whether it was marked: the same intent still continues, with no command unconfirmed
    */
-  async function markForAccount(sessionId, context, intent, interruption, { error = "", notice = true } = {}) {
+  async function markForAccount(sessionId, context, intent, interruption, { error = "", notice = true, connected = false, stillWaiting = false } = {}) {
     let marked = false;
     await changeGoalIntent(sessionId, context, latest => {
-      if (!latest?.active || latest.id !== intent.id || latest.pending) return null;
+      if (!latest?.active || latest.id !== intent.id || latest.pending || stillWaiting && !goalWaitsForAccount(latest)) return null;
       const { history } = nextTurnInterruptions(latest.interruptions, interruption, Date.now(), { resumes: false });
       const detail = interruption.detail ? { detail: String(interruption.detail).slice(0, 500) } : {};
       marked = true;
       return {
         ...latest,
         interruptions: [...history.slice(0, -1), { ...history.at(-1), ...detail, resumedAt: null, awaitsAccount: latest.id }],
-        error: turnInterruptionAccountWait(interruption.cause, error, { goal: true })
+        error: turnInterruptionAccountWait(interruption.cause, error, { goal: true, connected })
       };
     });
     if (marked && notice) {
-      await goalInterruptions.writeGoalInterruptionNotice(sessionId, context, interruptionNotice(interruption, "account", { goal: true, error }));
+      const waiting = interruptionNotice(interruption, "account", { goal: true, error, connected });
+      await goalInterruptions.writeGoalInterruptionNotice(sessionId, context, waiting);
       const fields = { cause: interruption.cause, ...(error ? { error } : {}) };
       log(sessionId, "waiting_for_account", fields, "A goal its AI account stopped waits for an account its person can use.");
     }
@@ -99,11 +107,25 @@ function createServiceGoalAccountWait({
   }
 
   /**
-   * After a Main turn: a goal whose turn a sign-out ended (turnEnding's sign-in) waits for an account. Its intent,
-   * still continuing, is the goal's: Claude's goal can't be read while it is signed out.
+   * The goal's person, still allowed in the project, and the context its continuation runs in: as that person, on the
+   * goal's AI.
+   */
+  async function asGoalActor(context, intent) {
+    const actor = await state.assistantRuntime.authorizeProjectMessage(intent.actor, sessionAccess.projectRuntimeContext().projectSlug);
+    const pin = assistantRoutingGoalFromMetadata(context.session.metadata);
+    return { actor, asActor: { ...context, vibe64User: actor, assistantSelection: pin?.selection || intent.selection } };
+  }
+
+  /**
+   * After a Main turn: a goal whose turn a sign-out ended (turnEnding's sign-in) waits for an account, unless an account
+   * its person can use is set already: it then goes on at once, once, as an account set after its end would continue
+   * it (the account was set again before the end came, or the AI refused a sign-in AI Accounts shows connected).
+   * Refused again straight after such a continuation (signInRefusedAgain), it waits, saying so, and never loops. It is
+   * marked before the account is asked, so an account set in between finds it marked. Its intent, still continuing, is
+   * the goal's: Claude's goal can't be read while it is signed out.
    * @param {string} sessionId
    * @param {object} payload the ended turn's publication, with its agent run
-   * @returns {Promise<boolean>} whether it now waits
+   * @returns {Promise<boolean>} whether it now waits or goes on
    */
   async function afterTurn(sessionId, payload) {
     try {
@@ -113,7 +135,17 @@ function createServiceGoalAccountWait({
       const intent = readGoalIntent(context.session);
       if (!intent?.active || intent.pending || !intent.native) return false;
       const interruption = { key: `goal:${intent.id}:${ending.cause}`, ...ending, at: new Date().toISOString() };
-      return await markForAccount(sessionId, context, intent, interruption);
+      const again = signInRefusedAgain(intent.interruptions, Date.now());
+      if (!await markForAccount(sessionId, context, intent, interruption, { notice: false })) return false;
+      const refused = await asGoalActor(context, intent)
+        .then(({ asActor }) => sessionAgent.requireAssistantAccess(sessionId, asActor))
+        .then(() => false, () => true);
+      if (refused || again) {
+        await markForAccount(sessionId, context, intent, interruption, { connected: !refused, stillWaiting: true });
+        return true;
+      }
+      await continueAfterAccountSet(sessionId);
+      return true;
     } catch (error) {
       const fields = { code: error?.code, error: error?.message };
       log(
@@ -168,9 +200,7 @@ function createServiceGoalAccountWait({
     try {
       // A goal an earlier server ran continues as a restart continues it, once that server's run is verified stopped.
       if (intent.daemonId !== goalRuntimeId) return await recoverSessionGoal(sessionId);
-      const actor = await state.assistantRuntime.authorizeProjectMessage(intent.actor, sessionAccess.projectRuntimeContext().projectSlug);
-      const pin = assistantRoutingGoalFromMetadata(context.session.metadata);
-      const asActor = { ...context, vibe64User: actor, assistantSelection: pin?.selection || intent.selection };
+      const { actor, asActor } = await asGoalActor(context, intent);
       await sessionAgent.requireAssistantAccess(sessionId, asActor);
       const observed = await readCanonicalAgentGoal(sessionId, { vibe64User: actor });
       if (!CONTINUED_STATUSES.includes(observed.goal?.status)) return { sessionId, skipped: true, reason: `goal-${observed.goal?.status || "none"}` };

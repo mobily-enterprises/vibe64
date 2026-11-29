@@ -13,6 +13,7 @@ import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { crashForInterruptedTurn, recordVibe64CrashResumedTurns } from "@local/vibe64-core/server/crashRecords";
 import { crashMessage } from "@local/vibe64-core/shared/crashText";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { VIBE64_ASSISTANT_ACCESS_ERROR_CODES } from "@local/vibe64-runtime/shared";
 import {
   TURN_INTERRUPTION_CAUSES as INTERRUPTION_CAUSE,
   TURN_RESUME_LOOP_LIMIT,
@@ -364,6 +365,19 @@ function awaitsAccount(history, id) {
 }
 
 /**
+ * The refusals of an AI account its person can't use now: not connected or signed out (Claude Code's own refusal of an
+ * account that isn't signed in too, as reading Claude's goal or resolving its AI throws it), another person's, or the
+ * engine's fence when the account changed between a check and a send. A turn or goal so refused waits for an account
+ * (assistantRoutingInterruptions.js, serviceGoalAccountWait.js), and nothing that follows a turn's end needs one.
+ */
+const ACCOUNT_REFUSALS = Object.freeze([
+  VIBE64_ASSISTANT_ACCESS_ERROR_CODES.UNAVAILABLE,
+  VIBE64_ASSISTANT_ACCESS_ERROR_CODES.RESTRICTED,
+  "vibe64_assistant_connection_changed",
+  "vibe64_claude_account_required"
+]);
+
+/**
  * Whether a sign-in refusal comes right after Vibe64 continued the work from one: the latest interruption is a sign-in
  * that was continued (by itself, or by an AI account set) within TURN_RESUME_LOOP_WINDOW_MS. Such a refusal, with no AI
  * account set while its turn ran, is not continued by itself again: it waits for an account, so a refusal Vibe64 can't
@@ -408,6 +422,7 @@ function nextTurnInterruptions(history, interruption, nowMs, { resumes = true } 
 }
 
 export {
+  ACCOUNT_REFUSALS,
   INTERRUPTION_CAUSE,
   NO_SERVER_RUN,
   awaitsAccount,

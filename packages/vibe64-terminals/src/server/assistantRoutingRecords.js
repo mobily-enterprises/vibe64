@@ -15,7 +15,8 @@ import {
   ASSISTANT_SENIOR_VERIFICATION_MESSAGE,
   assistantPlanReviewMessage
 } from "@local/vibe64-runtime/shared/assistantFinishing";
-import { ACCOUNT_REFUSALS, STATE_KEY, failure, usesWorkPlan, followupConversation } from "./assistantRoutingRequests.js";
+import { STATE_KEY, failure, usesWorkPlan, followupConversation } from "./assistantRoutingRequests.js";
+import { ACCOUNT_REFUSALS } from "./turnInterruptions.js";
 import { planReviewPass } from "./planPasses.js";
 import { ASSISTANT_PLAN_CHANGE_MESSAGE, ASSISTANT_PLAN_HANDOFF_MESSAGE } from "./assistantPlanHandoff.js";
 import { ASSISTANT_ACT_HANDOFF_MESSAGE } from "./assistantActHandoff.js";
