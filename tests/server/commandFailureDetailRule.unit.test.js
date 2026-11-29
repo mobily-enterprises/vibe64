@@ -10,7 +10,7 @@ import {
   commandFailureOutput
 } from "../../packages/vibe64-core/src/server/commandFailureDetail.js";
 
-// A failed command's error says why it failed. Since FINAL3 every managed browser run of whs2's test-data target
+// A failed command's error says why it failed. Once every managed browser run of a project's test-data target
 // failed with "Application preview identity command failed." while the command had printed its reason (its protocol
 // answer's code and error) and exited 1: the identity command's runner dropped both, so neither the person nor the AI
 // could see it. This reads every shipped source and refuses that shape: a `runCommand({ mode: "capture", ... })`
