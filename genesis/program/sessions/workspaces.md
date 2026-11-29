@@ -41,6 +41,8 @@ that turn without dropping either half. No saved history is rewritten.
 - `packages/vibe64-runtime/src/server/sessionRuntimeRenewal.js`
 - `packages/vibe64-runtime/src/server/sessionStore.js`
 - `packages/vibe64-runtime/src/server/sessionRecords.js`
+- `packages/vibe64-runtime/src/server/sessionRecordFiles.js`
+- `tests/server/sessionMetadataReads.unit.test.js`
 - `packages/vibe64-runtime/src/server/agentRunStates.js`
 - `packages/vibe64-runtime/src/server/workingTurns.js`
 - `packages/vibe64-runtime/src/server/sessionCreation.js`
@@ -395,6 +397,20 @@ conversation, past a megabyte for a session open for months; sent with every
 list and session read, it made each refresh carry it (1.8 MB for a list of two
 such sessions). The server's readers keep reading it from the store's session.
 Evidence: `tests/server/sessionPagePayload.unit.test.js`.
+
+Each session read reuses the metadata values it read before while each value's
+file keeps its identity (device, inode, size and modification time): every
+writer, in the server or in another process, replaces a value by renaming a new
+file over it or removes it, so a write makes the next read read back that one
+file, not every value (93 on a session open for two months, 1.7 MB with its
+changeover record), which an AI turn's frequent writes made every read do for
+two seconds. A value whose file changed within the last two seconds is read on
+each read until it settles: a timestamp step can be that coarse, and ext4 gives
+a new file the inode a replaced one just freed, so two replacements within one
+step can leave the identity a read saw. While the metadata folder is unchanged
+since a read that found it settled, one stat of the folder stands in for every
+value (`sessionRecordFiles.js`). Evidence:
+`tests/server/sessionMetadataReads.unit.test.js`.
 
 Session listing projects saved agent-run activity and its session revision into
 `agentActivity`; unreadable activity remains unknown. The store remembers each
