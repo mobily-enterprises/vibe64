@@ -85,6 +85,19 @@ async function markHistoricalConversationRewound(store, sessionId, turnIds) {
 }
 
 /**
+ * Gives a session's main chat a whole record, saved as a chat that grew to it holds it, for fixtures too large to
+ * build one message at a time.
+ * @param {object} store
+ * @param {string} sessionId
+ * @param {{ turns: Map<string, object>, metadata: object, rewound: string[], summary?: object }} record
+ */
+async function seedConversationRecord(store, sessionId, record) {
+  const root = store.paths(sessionId).conversationLogRoot;
+  await mkdir(root, { recursive: true });
+  await writeFile(path.join(root, "transcript.jsonl"), transcriptLogContents(record));
+}
+
+/**
  * Converts the previous release's transcript.json chats as deployment's ordered
  * upgrades do after 20261002-session-conversations: 20261124-chat-transcript-log.
  * @param {string} systemRoot
@@ -139,6 +152,7 @@ function projectServiceCollaborators() {
 
 export {
   markHistoricalConversationRewound,
+  seedConversationRecord,
   upgradeChatTranscripts,
   managedSessionSourceRoot,
   projectRuntimeRoot,
