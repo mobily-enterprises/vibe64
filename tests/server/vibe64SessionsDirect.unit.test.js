@@ -204,7 +204,7 @@ function sessionCreationPolicyHarness({
     async getSession(sessionId) {
       return openSessions.find((session) => session.sessionId === sessionId) || null;
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() {
       return openSessions
         .filter((session) => ["active", "blocked", "renewal_quiesced"].includes(session.status))
@@ -362,7 +362,7 @@ test("typing presence trusts the authenticated request user, never accepts a dra
       async createRuntime() {
         return {
           getSession() { throw new Error("Typing must not load full session or agent state"); },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
           store: { async readStatus() { return "active"; } }
         };
       },
@@ -436,7 +436,7 @@ test("temporary typing presence requires a saved chat in the requested session",
       async createRuntime() {
         return {
           getSession() { throw new Error("Typing must not load full session or agent state"); },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
           store: {
             async readStatus() { return "active"; },
             async readSessionConversation(sessionId, conversationId) {
@@ -624,7 +624,7 @@ test("session detail exposes renewal advice from the current thread and durable 
           async getSession() {
             return session;
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
           async readConversationLogPage() {
             return { pagination: { totalTurnCount: 57 }, turns: [] };
           }
@@ -656,7 +656,7 @@ test("archived session detail reads retained history without starting a native p
   const service = createService({
     project: { async createRuntime() { return {
       async getSession() { return session; },
-      getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+      getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
       async readConversationLogPage() { return { pagination: { totalTurnCount: 1 }, turns: [] }; }
     }; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
     terminals: { async agentSessionState() { assert.fail("Archived source and native history may be gone."); } }
@@ -735,6 +735,11 @@ test("assistant messages use the plain message contract", async () => {
       assert.equal(sessionId, session.sessionId);
       sessionReads.push("getSessionWithoutSource");
       return session;
+    },
+    async getSessionChange(sessionId) {
+      assert.equal(sessionId, session.sessionId);
+      sessionReads.push("getSessionChange");
+      return session;
     }
   };
   const service = createService({
@@ -792,12 +797,13 @@ test("assistant messages use the plain message contract", async () => {
   assert.deepEqual(runtimeCreations, ["createRuntimeWithoutSource"]);
   assert.equal(calls[0][2].runtime, runtime);
   assert.equal(Object.hasOwn(calls[0][2], "session"), false);
-  assert.deepEqual(sessionReads, ["getSessionWithoutSource"]);
+  // The message's publication reads only what a session change names.
+  assert.deepEqual(sessionReads, ["getSessionChange"]);
 });
 
 test("a lesson-sent assistant message reaches the terminal owner as turn metadata", async () => {
   const calls = [];
-  const runtime = { async getSession() { return { sessionId: "session-1" }; }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); } };
+  const runtime = { async getSession() { return { sessionId: "session-1" }; }, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); } };
   const service = createService({
     project: { async createRuntime() { return runtime; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
     async publishSessionChanged() {},
@@ -809,7 +815,7 @@ test("a lesson-sent assistant message reaches the terminal owner as turn metadat
 
 test("a message whose project cannot open again is visibly not sent and never reaches the assistant", async () => {
   const calls = [];
-  const runtime = { async getSessionWithoutSource() { return { sessionId: "session-1" }; } };
+  const runtime = { async getSessionWithoutSource() { return { sessionId: "session-1" }; }, async getSessionChange() { return { sessionId: "session-1" }; } };
   const service = createService({
     project: { async createRuntimeWithoutSource() { return runtime; } },
     terminals: {
@@ -946,7 +952,7 @@ test("failed assistant delivery is published as failed, not accepted", async () 
           async getSession() {
             return session;
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
         };
       },
       createRuntimeWithoutSource(options) { return this.createRuntime(options); }
@@ -983,7 +989,7 @@ test("session work inspection includes the durable native Save operation", async
           async getSession() {
             return { sessionId: "session-1", status: "active" };
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
           store: {
             async listSessionConversations() { return []; },
             async readBackgroundTask(sessionId, taskId) {
@@ -1022,7 +1028,7 @@ test("session work inspection names a repository AI task while it runs, with the
       async createRuntime() {
         return {
           async getSession() { return { sessionId: "session-1", status: "active" }; },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
           store: {
             async listSessionConversations() { return conversations; },
             async readBackgroundTask(_sessionId, taskId) {
@@ -1057,7 +1063,7 @@ test("overlapping work reads share one inspection only for the same project and 
           async getSession(sessionId) {
             return { sessionId, metadata: { canonical_commit: canonicalCommit }, status: "active" };
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
           store: { async listSessionConversations() { return []; }, async readBackgroundTask() { return null; } }
         };
       },
@@ -1120,7 +1126,7 @@ test("session work inspection returns operations read after repository inspectio
           async getSession() {
             return { sessionId: "session-1", status: "active" };
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
           store: {
             async listSessionConversations() { return []; },
             async readBackgroundTask(_sessionId, taskId) {
@@ -1181,7 +1187,7 @@ test("work inspection reconciles an interrupted published Save exactly once", as
     async getSession() {
       return { sessionId: "session-1", status: "active" };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     store: {
       async listSessionConversations() { return []; },
       async readBackgroundTask(_sessionId, taskId) {
@@ -1250,7 +1256,7 @@ test("unknown Save publication survives failed recovery and service restart with
   let saves = 0;
   const runtime = {
     async getSession() { return { sessionId: "session-1", status: "active", metadata: { ...metadata } }; },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     store: {
       async listSessionConversations() { return []; },
       async readBackgroundTask(_id, key) { return key === "save-work" ? task : null; },
@@ -1322,7 +1328,7 @@ test("work inspection recovers an interrupted prepared Update and advances its b
     async getSession() {
       return { sessionId: "session-1", status: "active" };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     store: {
       async listSessionConversations() { return []; },
       async readBackgroundTask(_sessionId, taskId) {
@@ -1404,7 +1410,7 @@ test("work inspection observes a live Save without mistaking it for an interrupt
     async getSession() {
       return { sessionId: "session-1", status: "active" };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() {
       return [{ sessionId: "session-1", status: "active" }];
     },
@@ -1490,7 +1496,7 @@ test("members can Save and create pull requests independently of AI access", asy
     async getSession() {
       return { agentRuns: [], sessionId: "session-1", status: "active" };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() { return []; },
     store: {
       async listSessionConversations() { return []; },
@@ -1562,7 +1568,7 @@ test("Save authority races become a ready update requirement rather than an AI f
     async getSession() {
       return { sessionId: "session-1", status: "active" };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     store: {
       async listSessionConversations() { return []; },
       async readBackgroundTask() { return null; },
@@ -1622,7 +1628,7 @@ test("a started Save that finds nothing to save records a note, not a failure th
     async getSession() {
       return { sessionId: "session-1", status: "active" };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     store: {
       async listSessionConversations() { return []; },
       async readBackgroundTask() { return null; },
@@ -1674,7 +1680,7 @@ test("native Save persists bounded progress and advances the session base only a
     async getSession(sessionId) {
       return sessions.get(sessionId);
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() {
       return [...sessions.values()];
     },
@@ -1795,7 +1801,7 @@ for (const namingFallback of [false, true]) {
         getSession(id) {
           return store.readSession(id);
         },
-        getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+        getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
         async listSessionSummaries() {
           return [await store.readSession(sessionId)];
         },
@@ -1866,7 +1872,7 @@ test("a successful Save keeps mirror maintenance failure as a visible retryable 
     async getSession() {
       return { agentRuns: [], sessionId: "session-1", status: "active" };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() {
       return [{ agentRuns: [], sessionId: "session-1", status: "active" }];
     },
@@ -1952,7 +1958,7 @@ test("a Save while the main chat's AI works tells it what was saved and which fi
     async getSession() {
       return { agentRuns: [], sessionId: "session-1", status: "active" };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() {
       return [{ agentRuns: [], sessionId: "session-1", status: "active" }];
     },
@@ -2014,7 +2020,7 @@ test("a reconciled Save supersedes an older failed session update", async () => 
     async getSession() {
       return { agentRuns: [], sessionId: "session-1", status: "active" };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() {
       return [{ agentRuns: [], sessionId: "session-1", status: "active" }];
     },
@@ -2093,7 +2099,7 @@ test("work inspection repairs a failed update superseded by a later reconciled S
     async getSession() {
       return { agentRuns: [], sessionId: "session-1", status: "active" };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     store: {
       async listSessionConversations() { return []; },
       async readBackgroundTask(_sessionId, taskId) {
@@ -2156,7 +2162,7 @@ function failedUpdateInspection(evidence) {
     async getSession() {
       return { agentRuns: [], sessionId: "session-1", status: "active" };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     store: {
       async listSessionConversations() { return []; },
       async readBackgroundTask(_sessionId, taskId) {
@@ -2238,7 +2244,7 @@ test("an interrupted Save of connected copies alone records no commit of the ses
   let saveTask = { id: "save-work", operationId: "save-1", status: "running" };
   const runtime = {
     async getSession() { return { sessionId: "session-1", status: "active" }; },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     store: {
       async listSessionConversations() { return []; },
       async readBackgroundTask(_sessionId, taskId) {
@@ -2298,7 +2304,7 @@ test("a copy's Update conflict fails Update once the session's own update is rec
   const session = { agentRuns: [], metadata: {}, sessionId: "session-1", status: "active" };
   const runtime = {
     async getSession() { return session; },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() { return [session]; },
     store: {
       async listSessionConversations() { return []; },
@@ -2409,7 +2415,7 @@ test("Update starts fresh and automatically prepares the updated workspace", asy
     async getSession() {
       return session;
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() {
       return [session];
     },
@@ -2603,7 +2609,7 @@ test("a cancelled Update keeps the conflicts it was resuming, and a Cancel befor
   const session = { agentRuns: [], metadata: {}, sessionId: "session-1", status: "active" };
   const runtime = {
     async getSession() { return session; },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     store: {
       async listSessionConversations() { return []; },
       async readBackgroundTask(_sessionId, taskId) { return tasks.get(taskId) || null; },
@@ -2682,7 +2688,7 @@ for (const { code, details, kept } of [
     const session = { agentRuns: [], metadata: {}, sessionId: "session-1", status: "active" };
     const runtime = {
       async getSession() { return session; },
-      getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+      getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
       store: {
         async listSessionConversations() { return []; },
         async readBackgroundTask(_sessionId, taskId) { return tasks.get(taskId) || null; },
@@ -2743,7 +2749,7 @@ test("one exact update check is shared, cached, and invalidates every sibling se
     async getSession(sessionId) {
       return sessions.get(sessionId);
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() {
       return [...sessions.values()];
     },
@@ -2980,7 +2986,7 @@ test("repository history returns the last successful update check from session s
               sessionId: "session-1"
             };
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
         };
       },
       createRuntimeWithoutSource(options) { return this.createRuntime(options); }
@@ -3047,7 +3053,7 @@ test("repository history does not reuse an update check from an older canonical 
               sessionId: "session-1"
             };
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
         };
       },
       createRuntimeWithoutSource(options) { return this.createRuntime(options); }
@@ -3083,7 +3089,7 @@ test("repository history does not reuse an old behind check without incoming ver
               sessionId: "session-1"
             };
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
         };
       },
       createRuntimeWithoutSource(options) { return this.createRuntime(options); }
@@ -3112,7 +3118,7 @@ test("native Save returns the repository owner's refusal before touching Git", a
               status: "active"
             };
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
           store: { async listSessionConversations() { return []; }, async readBackgroundTask() { return null; } }
         };
       },
@@ -3154,7 +3160,7 @@ test("an early assistant message waits for workspace preparation and is sent onc
               status: "active"
             };
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
         };
       },
       createRuntimeWithoutSource(options) { return this.createRuntime(options); }
@@ -3194,7 +3200,7 @@ test("live workspace preparation prevents retry and archive races", async () => 
               status: "active"
             };
           },
-          getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
+          getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }
         };
       },
       createRuntimeWithoutSource(options) { return this.createRuntime(options); }
@@ -3234,7 +3240,7 @@ test("archiving retains main and temporary routing cleanup records", async () =>
     let closed = false;
     const service = createService({ project: { createRuntime: async () => ({ store: lock.store,
       getSession: async () => session,
-      getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, markSessionClosing: async () => { closed = true; } }), createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
+      getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, markSessionClosing: async () => { closed = true; } }), createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
       terminals: {},
       setupRunner: { isRunning: () => false, wait: () => null } });
     const result = await service.archiveSession("session-1", {});
@@ -3253,7 +3259,7 @@ test("archive cancels exact pending routing outside its lock and retains deliver
     const session = { sessionId: "session-1", status: "active", sourceReady: true, metadata: temporary ? {} : metadata };
     const calls = [];
     if (temporary) lock.store.listSessionConversations = async () => [{ conversationId: "chat", routingMetadata: metadata }];
-    const runtime = { store: lock.store, getSession: async () => session, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    const runtime = { store: lock.store, getSession: async () => session, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
       markSessionClosing: async () => { calls.push("closing"); return session; },
       archiveSession: async () => { calls.push("archive"); return { ...session, status: "archived" }; } };
     const cancel = async (id, input, options) => {
@@ -3285,7 +3291,7 @@ test("archive cancellation failures retain the session and a reload retries clea
     metadata: { assistant_routing_request: JSON.stringify(route) } };
   let cleanupFailed = true;
   let archived = false;
-  const runtime = { store: lock.store, getSession: async () => session, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+  const runtime = { store: lock.store, getSession: async () => session, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     markSessionClosing: async () => session,
     archiveSession: async () => { archived = true; return { ...session, status: "archived" }; } };
   const options = { project: { createRuntime: async () => runtime, createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
@@ -3313,7 +3319,7 @@ test("archive preserves pin and renewal guards before cancelling routing and rej
     let preparing = false;
     if (guard === "pinned") lock.store.assertSessionNotPinned = async () => { throw new Error("Unpin this session first."); };
     if (guard === "renewal") lock.store.listSessionsForRenewal = async () => [{ status: "renewal_pending", metadata: { renewed_from: "session-1" } }];
-    const service = createService({ project: { createRuntime: async () => ({ store: lock.store, getSession: async () => session, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    const service = createService({ project: { createRuntime: async () => ({ store: lock.store, getSession: async () => session, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
       markSessionClosing: async () => { assert.fail("must not close"); } }), createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
       terminals: { async cancelAssistantRoutingForSelection() {
         cancelled++;
@@ -3357,7 +3363,7 @@ test("an active Save keeps archiving out of its agent-write window", async () =>
     async getSession() {
       return { ...session };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async markSessionClosing() {
       calls.push("closing");
     },
@@ -3433,7 +3439,7 @@ test("active archiving keeps Save out of its agent-write window", async () => {
     async getSession() {
       return { sessionId: "session-1", sourceReady: true, status: "active" };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async markSessionClosing() {
       calls.push("closing");
     },
@@ -3497,7 +3503,7 @@ test("failed archiving cleanup releases the agent-write lock for retry", async (
     async getSession() {
       return { sessionId: "session-1", sourceReady: true, status: "active" };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async markSessionClosing() {
       calls.push("closing");
     },
@@ -3565,7 +3571,7 @@ test("concurrent archiving has one cleanup owner", async () => {
     async getSession() {
       return { sessionId: "session-1", sourceReady: true, status: "active" };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async markSessionClosing() {},
     store: lock.store
   };
@@ -3622,7 +3628,7 @@ test("archiving a session releases its managed resources after terminals stop", 
     async getSession() {
       return session;
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async markSessionClosing() {
       calls.push("closing");
     }
@@ -3668,7 +3674,7 @@ function archivingWorld() {
     },
     async clearSessionClosing() {},
     async getSession() { return session; },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async markSessionClosing() { calls.push("closing"); }
   };
   const service = createService({
@@ -3740,7 +3746,7 @@ test("archiving a source-creation failure does not release resources that were n
     async getSession() {
       return session;
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async markSessionClosing() {
       calls.push("closing");
     }
@@ -3994,7 +4000,7 @@ test("assistant selection can recover from an unavailable current choice before 
     async getSession() {
       return session;
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     store: {
       ...lock.store,
       async writeMetadataValue(...args) {
@@ -4058,7 +4064,7 @@ test("assistant selection checks destination access and prepares routing before 
         ? { ...current, agentId: "build", engineId: "opencode", modelProviderId: "deepseek", modelId: "deepseek-chat" }
         : { ...current, modelProviderId: target, modelId: target === "deepseek" ? "deepseek-flash" : "glm-5.3" };
       const session = { sessionId: "session-1", projectSlug: "project-a", status: "active", metadata: { assistant_selection: JSON.stringify(current) } };
-      const runtime = { async getSession() { return session; }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
+      const runtime = { async getSession() { return session; }, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
         async writeMetadataValue(_id, name, value) { operations.push("write"); session.metadata[name] = value; }
       } };
       const service = createService({
@@ -4676,7 +4682,7 @@ test("new sessions publish running workspace preparation and its eventual result
     async getSession() {
       return { ...session };
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() {
       return sessionCreationInputs.length > 0 ? [{ ...session }] : [];
     },
@@ -4767,7 +4773,7 @@ test("an applied starter prepares the session workspace once and publishes its p
   const completion = new Promise((resolve) => { finishSetup = resolve; });
   const session = () => ({ sessionId: "session-1", status: "active", workspaceSetup: { status } });
   const service = createService({
-    project: { async createRuntime() { return { async getSession() { return session(); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); } }; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
+    project: { async createRuntime() { return { async getSession() { return session(); }, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); } }; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
     publishSessionChanged: async (...args) => { publications.push(args); },
     terminals: {},
     setupRunner: {
@@ -4808,7 +4814,7 @@ test("an applied starter announces new unsaved session work before and without p
   const publications = [];
   const service = createService({
     project: { async createRuntime() {
-      return { async getSession() { return { sessionId: "session-1", status: "active", workspaceSetup: {} }; }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); } };
+      return { async getSession() { return { sessionId: "session-1", status: "active", workspaceSetup: {} }; }, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); } };
     }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
     publishSessionChanged: async (...args) => { publications.push(args); },
     terminals: {},
@@ -4835,7 +4841,7 @@ test("workspace preparation explicitly reruns succeeded recipes and retains retr
     async getSession() {
       return session();
     },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     store: { async listSessionConversations() { return []; } }
   };
   const service = createService({
@@ -5005,7 +5011,7 @@ test("integration setup skip needs no AI access and still validates the saved re
       text: 'Configure mail.\n\n```vibe64-integration\n{"integrationId":"mail"}\n```'
     });
     const events = [];
-    const runtime = { store, async getSession(sessionId) { return { sessionId, status: "active" }; }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); } };
+    const runtime = { store, async getSession(sessionId) { return { sessionId, status: "active" }; }, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); } };
     const sessions = createService({
       project: { async createRuntime() { return runtime; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
       terminals: { async requireAssistantAccess() { throw new Error("AI is unavailable."); } },
@@ -5053,7 +5059,7 @@ function selectionHarness(metadata = {}) {
     modelId: "big-pickle", modelProviderId: "opencode", schema: "vibe64.assistant-selection.v1", variantId: "" };
   const session = { sessionId: "session-1", projectSlug: "project-a", status: "active", metadata: {
     assistant_selection: JSON.stringify(current), assistant_routing: juniorRouting(), ...metadata } };
-  const runtime = { async getSession() { return session; }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
+  const runtime = { async getSession() { return session; }, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
     async writeMetadataValue(_id, name, value) { session.metadata[name] = value; } } };
   const service = createService({ project: { async createRuntime() { return runtime; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } }, terminals: {} });
   const update = (assistantRouting) => service.updateAssistantSelection(session.sessionId, { assistantRouting, vibe64User: ownerUser });
@@ -5101,7 +5107,7 @@ test("a team member can't change main chat's mode, passes after a plan or model 
     assistant_selection: JSON.stringify({ schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex",
       modelProviderId: "openai", modelId: "gpt-6-astra", variantId: "", catalogRevision: `sha256:${"a".repeat(64)}` }) } };
   let runtimes = 0;
-  const runtime = { async getSession() { return session; }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
+  const runtime = { async getSession() { return session; }, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
     async writeMetadataValue(_id, name, value) { session.metadata[name] = value; } } };
   const service = createService({ project: { async createRuntime() { runtimes += 1; return runtime; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } }, terminals: {
     async readAgentGoal() { return { status: "available", goal: null }; } } });
@@ -5128,7 +5134,7 @@ test("Auto preferences can be saved without changing an unfinished goal when obs
     assistant_selection: JSON.stringify({ schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex",
       modelProviderId: "openai", modelId: "gpt-6-astra", variantId: "", catalogRevision: `sha256:${"a".repeat(64)}` })
   } };
-  const runtime = { async getSession() { return session; }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
+  const runtime = { async getSession() { return session; }, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
     async writeMetadataValue(_id, name, value) { session.metadata[name] = value; } } };
   let observed = { status: "unavailable", goal: null };
   const service = createService({ project: { async createRuntime() { return runtime; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } },
@@ -5168,7 +5174,7 @@ test("named chat modes rebind only an unfinished goal, through authorized access
         ...(failure === "no-goal" ? {} : { assistant_routing_goal: JSON.stringify({ status: "active" }) })
       } };
       const original = { ...session.metadata };
-      const runtime = { async getSession() { return session; }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
+      const runtime = { async getSession() { return session; }, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
         async writeMetadataValue(_id, name, value) { operations.push("write"); session.metadata[name] = value; }
       } };
       const service = createService({ project: { async createRuntime() { return runtime; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } }, terminals: {
@@ -5218,7 +5224,7 @@ test("a chat mode change sees the live session's unfinished goal once, like a mo
     assistant_selection: JSON.stringify(current),
     assistant_routing: JSON.stringify({ mode: "custom", ...defaultSteps, override: current })
   } };
-  const runtime = { async getSession() { return session; }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
+  const runtime = { async getSession() { return session; }, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
     async writeMetadataValue(_id, name, value) { operations.push("write"); session.metadata[name] = value; } } };
   const service = createService({ project: { async createRuntime() { return runtime; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } }, terminals: {
     async agentSessionState() { operations.push("state"); return { turn: { active: false }, goal: { status: "active" } }; },
@@ -5266,7 +5272,7 @@ test("credit exhaustion permits an authorized assistant change without replaying
         ...(failure === "helper-cleanup" ? { helper: { conversationId: "retained-helper", scope: {} } } : {}) };
       const session = { sessionId: "session-1", projectSlug: "project-a", status: "active", metadata: {
         assistant_selection: JSON.stringify(current), assistant_routing_request: JSON.stringify(original) } };
-      const runtime = { stateRoot: "/unused-selection-fixture", async getSession() { return session; }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
+      const runtime = { stateRoot: "/unused-selection-fixture", async getSession() { return session; }, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
         async readMetadataValue(_id, name) { return session.metadata[name]; },
         async writeMetadataValue(_id, name, value) { session.metadata[name] = value; } } };
       const routing = createAssistantRouting({ agent: { async deleteEphemeralConversation() { return { ok: false }; } }, logger: silentLogger,
@@ -5478,7 +5484,7 @@ test("a Custom chat's after-plan choice saves only that choice, after a catalogu
     assistant_selection: JSON.stringify(custom), assistant_routing_request: JSON.stringify(handoff),
     assistant_routing: JSON.stringify({ mode: "custom", ...customSteps, override: custom })
   } };
-  const runtime = { async getSession() { return session; }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
+  const runtime = { async getSession() { return session; }, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
     async writeMetadataValue(_id, name, value) { session.metadata[name] = value; }
   } };
   const refused = (name) => async () => { throw new Error(`A switch must not ${name}.`); };
@@ -5519,7 +5525,7 @@ test("paused goals save next-turn settings without clearing, resuming or replaci
       if (failure === "stale-pin") session.metadata.assistant_routing_goal = JSON.stringify({ ...pinned, status: "active", objective: "Old objective" });
       const original = { ...session.metadata };
       const calls = [];
-      const runtime = { async getSession() { return session; }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
+      const runtime = { async getSession() { return session; }, getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); }, store: { ...lock.store,
         async writeMetadataValue(_id, name, value) { calls.push(name); session.metadata[name] = value; }
       } };
       const service = createService({ project: { async createRuntime() { return runtime; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } }, terminals: {
@@ -5638,7 +5644,7 @@ test("automatic save after a completed plan runs ordinary Save once and reports 
     metadata: { assistant_routing: JSON.stringify(preferences) } });
   const runtime = {
     async getSession() { return session(); },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() { return [session()]; },
     store: {
       async listSessionConversations() { return []; },
@@ -5695,7 +5701,7 @@ test("automatic save runs the ordinary Update when Save needs it, then saves, an
   const tasks = new Map();
   const runtime = {
     async getSession() { return session; },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() { return [session]; },
     store: {
       async listSessionConversations() { return []; },
@@ -5773,7 +5779,7 @@ test("the session's AI saves with the Save automatic save runs, to the destinati
     metadata: { assistant_routing: JSON.stringify({ mode: "auto", ...defaultSteps }) } });
   const runtime = {
     async getSession() { return session(); },
-    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); }, getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
     async listSessionSummaries() { return [session()]; },
     store: {
       async listSessionConversations() { return []; },

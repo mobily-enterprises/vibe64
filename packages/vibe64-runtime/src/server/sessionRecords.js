@@ -551,6 +551,20 @@ function createSessionRecords({
   }
 
   /**
+   * What a change to the session tells the pages showing it, refused as readSession is: the session's identity,
+   * manifest, revision and status, without its metadata, agent runs or background tasks.
+   */
+  async function readSessionChange(sessionId) {
+    return assertNormalSessionIsReadable(await archiveAccess.withReadableSessionPathsForRenewal(sessionId, async (sessionPaths) => {
+      const [manifest, status] = await Promise.all([
+        recordFiles.readManifestFromPaths(sessionPaths),
+        recordFiles.readStatusFromPaths(sessionPaths)
+      ]);
+      return { manifest, revision: revisionNumber(manifest.revision), sessionId: sessionPaths.sessionId, status };
+    }));
+  }
+
+  /**
    * The session's manifest, status and metadata, without its agent runs and
    * background tasks, wherever renewal may have left it.
    */
@@ -597,6 +611,7 @@ function createSessionRecords({
     readMetadataValue,
     readSession,
     readSessionForRenewal,
+    readSessionChange,
     readSessionNativeDescriptor,
     readSessionSourceDescriptor,
     readSessionSummary,

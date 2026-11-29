@@ -357,7 +357,7 @@ function createSessionWork({
               operation: "updated",
               originId: normalizeText(input.originId),
               reason: "session-save-started",
-              session: await runtime.getSessionWithoutSource(sessionId)
+              session: await runtime.getSessionChange(sessionId)
             });
             onStarted(startedTask);
           },
@@ -379,7 +379,7 @@ function createSessionWork({
               operation: "updated",
               originId: normalizeText(input.originId),
               reason: "session-save-progress",
-              session: await runtime.getSessionWithoutSource(sessionId)
+              session: await runtime.getSessionChange(sessionId)
             });
           },
           runtime,
@@ -429,7 +429,7 @@ function createSessionWork({
           operation: "updated",
           originId: normalizeText(input.originId),
           reason: "session-save-completed",
-          session: await runtime.getSessionWithoutSource(sessionId)
+          session: await runtime.getSessionChange(sessionId)
         });
         if (result.saveCommit) {
           await repositoryUpdates.publishCanonicalChanged(runtime, sessionId, result.saveCommit, {
@@ -477,7 +477,7 @@ function createSessionWork({
           operation: "updated",
           originId: normalizeText(input.originId),
           reason: updateRequired ? "session-save-update-required" : nothingToSave ? "session-save-completed" : "session-save-failed",
-          session: await runtime.getSessionWithoutSource(sessionId),
+          session: await runtime.getSessionChange(sessionId),
           task
         });
         throw error;
@@ -555,7 +555,7 @@ function createSessionWork({
               operation: "updated",
               originId: normalizeText(input.originId),
               reason: "session-update-started",
-              session: await runtime.getSessionWithoutSource(sessionId)
+              session: await runtime.getSessionChange(sessionId)
             });
             onStarted(startedTask);
           },
@@ -574,7 +574,7 @@ function createSessionWork({
               operation: "updated",
               originId: normalizeText(input.originId),
               reason: "session-update-progress",
-              session: await runtime.getSessionWithoutSource(sessionId)
+              session: await runtime.getSessionChange(sessionId)
             });
           },
           runtime,
@@ -632,7 +632,7 @@ function createSessionWork({
           operation: "updated",
           originId: normalizeText(input.originId),
           reason: "session-update-completed",
-          session: await runtime.getSessionWithoutSource(sessionId)
+          session: await runtime.getSessionChange(sessionId)
         });
         return {
           ...result,
@@ -673,7 +673,7 @@ function createSessionWork({
           operation: "updated",
           originId: normalizeText(input.originId),
           reason: "session-update-failed",
-          session: await runtime.getSessionWithoutSource(sessionId),
+          session: await runtime.getSessionChange(sessionId),
           task
         });
         throw error;

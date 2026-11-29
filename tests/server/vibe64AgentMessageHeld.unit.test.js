@@ -54,6 +54,7 @@ function messageWorld({ preparing = true, deliver = async (input) => ({ ok: true
   const runtime = {
     async getSession() { return session; },
     getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); },
     store: {
       mutateSession(_sessionId, operation) {
         const run = queue.then(() => operation());

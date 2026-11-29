@@ -188,7 +188,7 @@ async function sessionService(f, {
     repositoryMode: "github",
     slug: "project"
   };
-  const runtime = { getSessionWithoutSource: async () => f.session, store: f.store };
+  const runtime = { getSessionChange: async () => f.session, getSessionWithoutSource: async () => f.session, store: f.store };
   // The connections lock as Project keeps it, over the session source's own connection list.
   const connections = async () => (await readConnectedProjects(f.session.sourcePath)).repositories
     .map(connection => ({ ...connection, fullName: githubRepositoryFullName(connection.repository) }));

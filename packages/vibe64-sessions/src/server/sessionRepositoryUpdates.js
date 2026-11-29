@@ -209,7 +209,7 @@ function createSessionRepositoryUpdates({
           originId: normalizeText(input.originId),
           reason: "session-repository-checked",
           payload: { repositoryUpdateCheck: updateCheck },
-          session: await runtime.getSessionWithoutSource(sessionId)
+          session: await runtime.getSessionChange(sessionId)
         });
         if (previousCanonicalCommit && previousCanonicalCommit !== result.canonicalCommit) {
           await publishCanonicalChanged(runtime, sessionId, result.canonicalCommit, {

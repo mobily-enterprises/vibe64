@@ -48,7 +48,7 @@ function createSessionPullRequests({ logger, project, publishSessionChanged, ter
           operation: "updated",
           originId: normalizeText(input.originId),
           reason: "session-pull-request",
-          session: await runtime.getSessionWithoutSource(sessionId)
+          session: await runtime.getSessionChange(sessionId)
         });
       }
     }, "The pull request could not be confirmed. Retry to check GitHub and continue.");

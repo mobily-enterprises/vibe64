@@ -157,7 +157,7 @@ function createSessionMessages({
         reason: accepted
           ? "session-agent-message-accepted"
           : "session-agent-message-failed",
-        session: await runtime.getSessionWithoutSource(sessionId)
+        session: await runtime.getSessionChange(sessionId)
       });
       return {
         ...result,
