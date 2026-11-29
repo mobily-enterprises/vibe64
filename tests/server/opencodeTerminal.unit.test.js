@@ -3194,9 +3194,13 @@ test("Main OpenCode browser facade keeps original action authority and live nati
   const response = { pending: true, text: "Service progress" };
   const privatePublication = Promise.withResolvers();
   const deniedPublication = Promise.withResolvers();
+  // 29 Nov: on a busy test host the first native start outlasted the send's held answer (two seconds), and the send
+  // answered that its message was held. The start waits here until the send has answered, as it can on any host.
+  const nativeStart = Promise.withResolvers();
   const f = await mainOpenCodeServiceFixture(t, {
     actions,
     assistantResponses: [response],
+    serverStartGate: () => nativeStart.promise,
     onSessionChanged(_id, event) {
       if (event.reason === "assistant-stream" &&
           event.payload.conversationStream.messages.some(message => message.text === "Private progress")) {
@@ -3251,6 +3255,7 @@ test("Main OpenCode browser facade keeps original action authority and live nati
   try {
     const input = { messageId: "main-opencode-browser-send", text: "Read the actual source" };
     const sent = await facade.send(input);
+    nativeStart.resolve();
     assert.equal(sent.ok, true, JSON.stringify(sent));
     assert.equal(sent.delivered, true);
     await streamed.promise;
@@ -3297,6 +3302,7 @@ test("Main OpenCode browser facade keeps original action authority and live nati
     assert.equal(metadata.opencode_conversation_id, f.promptCalls[0].id);
     assert.equal(JSON.parse(metadata.assistant_changeover).engines.opencode.pending, undefined);
   } finally {
+    nativeStart.resolve();
     access.allowed = true;
     release();
   }
