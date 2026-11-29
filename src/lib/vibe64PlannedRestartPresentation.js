@@ -49,14 +49,37 @@ function plannedRestartPausedLabel(active, nowMs) {
     : "Paused: this workspace is restarting now";
 }
 
+// How much of a stopped command the banner shows; the AI's resume note in that session's chat has all of it.
+const COMMAND_SHOWN_MAX = 60;
+
+/**
+ * A stopped command as a short piece of code: whole when it fits, else cut at its last space within COMMAND_SHOWN_MAX
+ * (without one, after its last character that is not part of a word), with an ellipsis, so no word is cut.
+ * @param {string} command
+ */
+function plannedRestartCommandText(command) {
+  const text = String(command || "").replace(/\s+/gu, " ").trim();
+  if (text.length <= COMMAND_SHOWN_MAX) return `\`${text}\``;
+  const head = text.slice(0, COMMAND_SHOWN_MAX + 1);
+  const space = head.lastIndexOf(" ");
+  const end = space > 0 ? space : head.search(/\W\w*$/u) + 1;
+  return `\`${head.slice(0, end > 0 ? end : COMMAND_SHOWN_MAX).trimEnd()}…\``;
+}
+
 /**
  * The calm message once after the restart: when, that nothing was lost, the AI that picked up where it left off, what
- * else the restart stopped, and, when the update changed the page's code, that Reload gets it.
- * @param {{ restartedAt: string, sessions: number, stopped: Array<{ label: string, sessionName: string }> }} restarted
+ * else the restart stopped, each named after its session, and, when the update changed the page's code, that Reload
+ * gets it.
+ * @param {{ restartedAt: string, sessions: number,
+ *   stopped: Array<{ label: string, command?: string, sessionName: string }> }} restarted a stopped command's label is
+ *   "the command" and its `command` the command itself
  * @param {{ updated?: boolean }} [options] `updated`: the server serves another client build than the page runs
  */
 function plannedRestartAfterText(restarted, { updated = false } = {}) {
-  const stopped = restarted.stopped.map(({ label, sessionName }) => (sessionName ? `${label} (${sessionName})` : label));
+  const stopped = restarted.stopped.map(({ label, command, sessionName }) => {
+    const what = command === undefined ? label : `${label} ${plannedRestartCommandText(command)}`;
+    return sessionName ? `in the session “${sessionName}”, ${what}` : what;
+  });
   const resumed = restarted.sessions === 1 ? "The AI that was working picked up where it left off."
     : restarted.sessions > 1 ? `The AI in the ${restarted.sessions} sessions that were working picked up where it left off.` : "";
   return [
