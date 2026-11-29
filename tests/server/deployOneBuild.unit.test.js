@@ -36,11 +36,14 @@ const ENV = {
   STRIPE_SECRET_KEY: "sk_test_1", MEMOBOT_MAX_COMPUTERS: "4"
 };
 
-/** The two-service Stack (web public in gVisor, computers internal and reached at each instance, with packages of its own). */
-function stackOf() {
+/**
+ * The two-service Stack (web public in gVisor, computers internal and reached at each instance, with packages of its own),
+ * its lines changed by `edit`.
+ */
+function stackOf(edit = (lines) => lines) {
   const deployment = vibe64DeploymentInspection({
     environment: { stackHash: "sha256:stack", resources: MEMOBOT_RESOURCES },
-    section: { status: "ready", stackHash: "sha256:stack", lines: [...MEMOBOT_DEPLOYMENT_LINES], components: [], source: "project" }
+    section: { status: "ready", stackHash: "sha256:stack", lines: edit([...MEMOBOT_DEPLOYMENT_LINES]), components: [], source: "project" }
   });
   return { deployment, needs: needsOfStack(deployment, { preferredAlternative, resourceKindIsDatabase }).needs };
 }
@@ -49,8 +52,8 @@ function stackOf() {
  * The same Stack as the engine before one build per Deployment build packed it: each service its own build and its own
  * app at mobilynet (its needs say each service is built alone).
  */
-function perServiceStackOf() {
-  const { deployment, needs } = stackOf();
+function perServiceStackOf(edit) {
+  const { deployment, needs } = stackOf(edit);
   return { deployment, needs: { ...needs, services: needs.services.map((service) => ({ ...service, builtWith: service.id })) } };
 }
 
@@ -254,4 +257,33 @@ test("a move to one app cut short once the new App Service is made, before its r
   }
   const after = await run({ stack: stackOf(), record: finished.record, commit: "c2" });
   assert.deepEqual(after.plan.items.map((item) => item.verb), ["kept", "kept", "kept", "kept"]);
+});
+
+test("a service moved into or out of a shared build switches its `- Setting` lines: its own beside V64_SERVICE while it shares, its release's once apart, which removes them from the service; neither move loses one", async () => {
+  const { standIn, run, record } = setup();
+  // web, the build's lead, keeps its App Service through both moves, so its `- Setting` line changes writer in place.
+  const withLine = (lines) => lines.flatMap((line) => (line === "- Reaches: `computers` as `MEMOBOT_COMPUTERS_URL`" ? [line, "- Setting `MEMOBOT_WEB_MODE`: `pages`"] : [line]));
+  const first = await run({ stack: stackOf(withLine), record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const web = first.record.items["service.web"].id;
+  const serving = () => standIn.services.instances(web).filter((one) => !one.removedReason);
+  const writes = (instance) => [instance.settings.MEMOBOT_WEB_MODE, instance.settings.V64_SERVICE, instance.environment.MEMOBOT_WEB_MODE];
+  assert.ok(serving().length > 0 && serving().every((one) => JSON.stringify(writes(one)) === JSON.stringify(["pages", "web", "pages"])), "shared: its own, with V64_SERVICE");
+
+  // Out of the shared build: web's own release fixes the line, so the release that brings it removes the service's values.
+  let at = standIn.requests().length;
+  const apart = await run({ stack: perServiceStackOf(withLine), record: first.record, commit: "c2" });
+  assert.equal(apart.outcome, "live", apart.message);
+  assert.equal(apart.record.items["service.web"].id, web, "the same App Service");
+  let [handed] = handedOf(standIn.requests().slice(at)).filter((request) => request.path === `/v1/services/${web}/releases`);
+  assert.deepEqual([handed.body.remove, "MEMOBOT_WEB_MODE" in handed.body.settings], [["MEMOBOT_WEB_MODE", "V64_SERVICE"], false]);
+  assert.ok(serving().length > 0 && serving().every((one) => JSON.stringify(writes(one)) === JSON.stringify([undefined, undefined, "pages"])), "apart: its release's");
+
+  // Into it again: the line is web's own again, brought with its release, and nothing is removed.
+  at = standIn.requests().length;
+  const shared = await run({ stack: stackOf(withLine), record: apart.record, commit: "c3" });
+  assert.equal(shared.outcome, "live", shared.message);
+  [handed] = handedOf(standIn.requests().slice(at)).filter((request) => request.path === `/v1/services/${web}/releases`);
+  assert.deepEqual([handed.body.remove ?? [], handed.body.settings.MEMOBOT_WEB_MODE, handed.body.settings.V64_SERVICE], [[], "pages", "web"]);
+  assert.ok(serving().length > 0 && serving().every((one) => JSON.stringify(writes(one)) === JSON.stringify(["pages", "web", "pages"])), "shared again: its own");
 });
