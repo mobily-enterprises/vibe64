@@ -139,6 +139,7 @@ async function controllerHarness({
       return session;
     },
     getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    getSessionChange(sessionId) { return this.getSession(sessionId); },
     async renderPrompt(_sessionId, input = {}) {
       renderPromptCalls.push(input);
       return { prompt: `GENESIS ${input.task}: ${input.request}` };
