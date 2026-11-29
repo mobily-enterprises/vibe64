@@ -33,9 +33,10 @@ import { TASK_NAME } from "./releases.js";
 // (releaseNameProblem); a value for a name it declares is of its type, in settings or secrets as declared, keeping its
 // format (valueErrors); and it leaves its instances at most as many names as its region says (world.settingsMax),
 // composed for the release.
-// STAND-IN ONLY: ids are the stand-in's own (`svc_s000123`), a connection makes no allow rule (`ruleId` null), a
-// release's settings are checked only for the required ones its declaration declares (a replace also for the names it
-// doesn't declare), and unlinking a link made ahead queues a settings refresh rather than changing its refresh ahead.
+// A refresh's values are checked again against its release once it built (serviceEngine.js releaseRefusal).
+// STAND-IN ONLY: ids are the stand-in's own (`svc_s000123`), a connection makes no allow rule (`ruleId` null), no
+// value is held to mobilynet's bytes for all of a service's settings, and unlinking a link made ahead queues a settings
+// refresh rather than changing its refresh ahead.
 
 const APP_NAME = /^[a-z][a-z0-9-]{0,40}$/u;
 const OPEN_REFRESH = Object.freeze(["queued", "building", "rolling", "aborting"]);

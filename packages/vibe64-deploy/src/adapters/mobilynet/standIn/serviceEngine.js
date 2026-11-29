@@ -1,7 +1,7 @@
 import { SETTING_NAME, runtimeSets, shellReadOnly } from "../settingNames.js";
 import { EDGE_ADDRESSES, INSTANCE_SIZES, REGIONS, isRecord, projectLabel, randomText } from "./catalogue.js";
 import { formatRule, keepsFormat, valueFits } from "./declaredSettings.js";
-import { INSTANCE_SETTING, composedCount } from "./environment.js";
+import { INSTANCE_SETTING, composedCount, ownOnReleaseNames } from "./environment.js";
 
 // The App Services stand-in's fields and engine (services.js), as mobilynet's machines package checks a service's
 // fields (serviceFields.js) and moves a service (serviceEngine.js): each `advance()` takes every service's refresh one
@@ -240,11 +240,18 @@ function settingsMissing(declaration, { settings, secrets }) {
 const settingsMissingWords = (names) => `The app needs ${names.join(", ")}: give each in settings, or a secret one in secrets.`;
 
 /**
- * Whether a release's declaration takes a service's values (serviceEngine.js releaseRefusal): a public service's app
- * declares a port, and every required setting is given. Null when it takes them.
+ * Whether a release's declaration takes a service's values, as its refresh's build passed (serviceEngine.js
+ * releaseRefusal, which runs serviceFields.js checkSettings): a public service's app declares a port; its instances get
+ * at most `most` names, none a value of the service's own on a name the release gives a link or fixes, each value fits
+ * the release (valueErrors), and every required setting is given. Null when it takes them; else `validation_failed`
+ * with the field errors, or `settings_missing`.
+ * @param {any} service @param {any} declaration @param {{ settings: Record<string, unknown>, secrets: Record<string, unknown> }} values
+ * @param {number} most how many an App Service of its region holds now (the stand-in's settingsMax)
  */
-function releaseRefusal(service, declaration, values) {
+function releaseRefusal(service, declaration, values, most) {
   if (service.exposure === "public" && !servedOf(declaration)) return { code: "port_missing", message: "The app declares no service with a port for the load balancer." };
+  const fieldErrors = tooManySettings(values, most, declaration) ?? ownOnReleaseNames(declaration, values) ?? valueErrors(declaration, values);
+  if (fieldErrors) return { code: "validation_failed", message: `Check ${Object.keys(fieldErrors).join(", ")}.`, details: { fieldErrors } };
   const missing = settingsMissing(declaration, values);
   return missing.length > 0 ? { code: "settings_missing", message: settingsMissingWords(missing), details: { settings: missing } } : null;
 }
@@ -489,7 +496,7 @@ function createStandInServiceEngine(world, parts) {
       failRefresh(service, refresh, { code: "app_build_failed", message, details: { buildId: release.buildId } }, "build_failed");
       return;
     }
-    const refused = releaseRefusal(service, release.declaration, specOf(service, refresh));
+    const refused = releaseRefusal(service, release.declaration, specOf(service, refresh), world.settingsMax(service.region));
     if (refused) {
       failRefresh(service, refresh, refused, "build_failed");
       return;
