@@ -594,7 +594,10 @@ one already saved, a value removed that is not there, a name given only to an
 unnamed session, a background task event its caller declines and a transcript
 transaction that saved nothing (JSKIT writes the record only when a write
 method ran; a message already saved is not written again) leave the revision,
-the manifest and the value's file as they were. OpenCode's turn monitor writes
+the manifest and the value's file as they were; a transaction that changed only
+an older turn kept in the chat's history, or a summary through one, saves after
+JSKIT's own write and counts as a change (`sessionConversationStore.js`,
+`chatHistorySegments.unit.test.js`). OpenCode's turn monitor writes
 each completed answer again on every quarter-second poll, and each such write
 took the session's lock and rewrote its manifest (three files replaced, two
 disk syncs): a turn of six answers raised the revision 24 times a second, and
