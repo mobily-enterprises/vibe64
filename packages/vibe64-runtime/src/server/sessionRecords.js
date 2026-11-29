@@ -36,6 +36,7 @@ import { retireAgentRunEvents } from "./agentRunHistory.js";
 import {
   agentRunFilePath,
   agentRunHistoryFilePath,
+  answersSession,
   artifactFilePath,
   backgroundTaskFilePath,
   metadataFilePath,
@@ -90,7 +91,8 @@ function createSessionRecords({
    * Runs operation under the session's mutation lock, and then raises the session's revision once, for it and every
    * mutation nested in it, when any of them changed something. `changed`, when given, says after the operation whether
    * it changed anything itself; the store's writers nested in it report their own changes, so an operation that writes
-   * only through them passes `() => false`. A mutation without `changed` counts as a change.
+   * only through them passes `() => false`. A mutation without `changed` counts as a change. An answer that is the
+   * session's names the revision that holds it either way: the raised one, or the one the session holds already.
    */
   async function mutateSessionRecord(sessionId, operation, options = {}) {
     const {
@@ -142,7 +144,11 @@ function createSessionRecords({
         finishSessionOperation(lease, participant);
         await lease.idle;
       }
-      if (!changedSomething() && !changes.made) return result;
+      if (!changedSomething() && !changes.made) {
+        return answersSession(result, sessionPaths.sessionId)
+          ? withRevisionMarker(result, await recordFiles.readManifestFromPaths(sessionPaths), sessionPaths.sessionId)
+          : result;
+      }
       const manifest = await bumpSessionRevision(sessionPaths);
       return withRevisionMarker(result, manifest, sessionPaths.sessionId);
     });
@@ -302,8 +308,8 @@ function createSessionRecords({
 
   /**
    * Answers the session revision that holds the value, so a change announcing it can name that revision; a write
-   * inside another one moves the revision only when that one ends, and a value the session holds already moves none:
-   * both answer none.
+   * inside another one moves the revision only when that one ends, and answers none; a value the session holds already
+   * moves none, and answers the revision that holds it.
    * @returns {Promise<{ sessionId: string, revision?: number }>}
    */
   async function writeMetadataValue(sessionId, name, value) {

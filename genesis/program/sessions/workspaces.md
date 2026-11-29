@@ -602,8 +602,13 @@ each raise made pages comparing revisions read the session again. A mutation
 that gives no account of its changes still counts as one; one whose operation
 writes only through the store's writers counts only theirs, as Codex's context
 usage report (sent again, unchanged, when Codex replays a thread) and Claude's
-and OpenCode's native metadata writes do. Evidence:
-`tests/server/sessionUnchangedWrites.unit.test.js`.
+and OpenCode's native metadata writes do. A mutation's answer that is the
+session's names the revision that holds it either way, the raised one or the
+one the session holds already, so a metadata write of the value already saved
+answers the revision a change announcing it names, as any other write does
+(`writeMetadataValue`). Evidence:
+`tests/server/sessionUnchangedWrites.unit.test.js` and
+`tests/server/vibe64SessionStore.unit.test.js`.
 
 A session lock's owner record (`sessionLocks.js`) is published whole through
 the same writer but never synced to disk (`durable: false`), and neither is its
