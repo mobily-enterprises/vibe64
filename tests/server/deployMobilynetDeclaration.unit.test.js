@@ -84,6 +84,19 @@ test("an app's mobilynet.json is built by its build block, has no start, its che
   for (const refused of ["api/health", "/health?full=1", "/a b", `/${"a".repeat(200)}`]) assert.notEqual(healthPathProblem(refused), "", refused);
 });
 
+test("a service reached at each instance is refused a package without a port, naming it: mobilynet gives an instance its own address only from its release's port", () => {
+  const ADDRESS_WORDS = "Service web is reached at each instance, so its release must declare the port it listens on: mobilynet gives each "
+    + "instance its own address (V64_INSTANCE_URL) only from that port, and without one the service would start with none. Give its "
+    + "package the service's port (servicePackages gives every service SERVICE_PORT).";
+  for (const port of [undefined, null, 0]) {
+    assert.throws(() => appPackage({ ...SHOP, port, reached: "each" }), (error) => {
+      assert.deepEqual([error.code, error.status, error.message], ["vibe64_production_instance_address_missing", 422, ADDRESS_WORDS]);
+      return true;
+    }, String(port));
+  }
+  assert.equal(appPackage({ ...SHOP, reached: "each" }).declaration.services[0].port, 3000, "with its port it is taken");
+});
+
 test("a Deployment's own packages go on top of the base's and the runtime's, and its sandbox allowances become the machine features they need", () => {
   const { declaration } = appPackage({
     ...SHOP,
