@@ -3,13 +3,19 @@
 // Only the server reads it, from the store. The session list and a session's own read sent it to every page on every
 // refresh: one list of two such sessions was 1.8 MB, all but 0.1 MB of it this record. Pages and the assistant's
 // tools now receive every other metadata value as before, and the server's own session reads still carry it.
+//
+// Workspace preparation's state goes to pages as each session's workspaceSetup, with the record a successful run
+// keeps of what it prepared (its recipe's digest, the tree's commits and digests, each step's digests, the managed
+// resources' identity), which only the next preparation reads, to skip what it finds already prepared. No page reads
+// it: pages receive the preparation's status, step, diagnostic and output, and the server's own reads keep the record.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
 
 import { Vibe64SessionRuntime } from "@local/vibe64-runtime/server/runtime";
+import { writeWorkspaceSetupState } from "@local/vibe64-runtime/server/workspaceSetupState";
 import { createSessionCatalogue } from "../../packages/vibe64-sessions/src/server/sessionCatalogue.js";
-import { publicSession } from "../../packages/vibe64-sessions/src/server/sessionResults.js";
+import { publicSession, publicSessionSummary } from "../../packages/vibe64-sessions/src/server/sessionResults.js";
 import { projectRuntimeRoot, sourceMetadata, sourcePath, withTemporaryRoot } from "./vibe64TestHelpers.js";
 
 const CHANGEOVER = "assistant_changeover";
@@ -32,18 +38,18 @@ function changeoverRecord(messages) {
   });
 }
 
-async function projectWithLongSessions(targetRoot) {
+/** A project of SESSION_IDS, each session given its records by `prepare(store, sessionId)`. */
+async function projectWithSessions(targetRoot, prepare) {
   const runtime = new Vibe64SessionRuntime({
     inspectSourceByDefault: false,
     projectContextRoot: targetRoot,
     projectRuntimeRoot: projectRuntimeRoot(targetRoot),
     promptEnvironment: {}
   });
-  const record = changeoverRecord(2000);
   for (const sessionId of SESSION_IDS) {
     await runtime.store.createSession({ metadata: sourceMetadata(targetRoot, sessionId), runtimeKind: "genesis", sessionId });
     await mkdir(sourcePath(targetRoot, sessionId), { recursive: true });
-    await runtime.store.writeMetadataValue(sessionId, CHANGEOVER, record);
+    await prepare(runtime.store, sessionId);
   }
   const catalogue = createSessionCatalogue({
     project: {
@@ -54,7 +60,36 @@ async function projectWithLongSessions(targetRoot) {
     sessionPresence: { close() {} },
     terminals: { agentSessionState: async () => ({ ok: true, turn: { active: false } }) }
   });
-  return { catalogue, record, runtime };
+  return { catalogue, runtime };
+}
+
+async function projectWithLongSessions(targetRoot) {
+  const record = changeoverRecord(2000);
+  const project = await projectWithSessions(targetRoot, (store, sessionId) => store.writeMetadataValue(sessionId, CHANGEOVER, record));
+  return { ...project, record };
+}
+
+const PREPARED_RECORD = ["preparedSteps", "preparedTree", "recipeHash", "resourceIdentity"];
+const digest = (digit) => `sha256:${String(digit).repeat(64)}`;
+
+/** Workspace preparation as a successful run leaves it: its output, and its record of what it prepared. */
+function preparedWorkspace(output) {
+  return {
+    status: "succeeded",
+    startedAt: "2026-11-30T09:01:00.000Z",
+    finishedAt: "2026-11-30T09:03:00.000Z",
+    updatedAt: "2026-11-30T09:03:00.000Z",
+    transcript: output,
+    recipeHash: digest(1),
+    resourceIdentity: "a".repeat(64),
+    preparedSteps: [{ step: digest(2), inputs: digest(3) }, { step: digest(4), inputs: digest(5) }],
+    preparedTree: {
+      recipeHash: digest(1),
+      commit: "b".repeat(40),
+      changes: digest(6),
+      connected: [{ name: "shop-lib", commit: "c".repeat(40), changes: digest(7) }]
+    }
+  };
 }
 
 test("the session list and a session's read carry no engine delivery record, which the server's reads keep", async () => {
@@ -107,4 +142,38 @@ test("the archived list leaves the record out of any archived summary that holds
     assert.equal(archived.ok, true, archived.error);
     assert.deepEqual(archived.sessions.map(({ sessionId, metadata }) => [sessionId, metadata]), [["newer", { branch: "b" }], ["older", { branch: "a" }]]);
   }
+});
+
+test("pages receive workspace preparation without its record of what it prepared, which the server's reads keep", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const { catalogue, runtime } = await projectWithSessions(targetRoot, (store, sessionId) => (
+      writeWorkspaceSetupState(store, sessionId, preparedWorkspace("added 1432 packages in 41s"))
+    ));
+    const list = await catalogue.listSessions({ vibe64User: null });
+    assert.equal(list.ok, true, list.error);
+    const detail = await catalogue.inspectSession(SESSION_IDS[0]);
+    assert.equal(detail.ok, true, detail.error);
+    const shown = [...list.sessions.map((session) => [`${session.sessionId} listed`, session.workspaceSetup]), ["a session's read", detail.workspaceSetup]];
+    assert.equal(shown.length, SESSION_IDS.length + 1);
+    for (const [where, setup] of shown) {
+      assert.deepEqual(PREPARED_RECORD.filter((name) => Object.hasOwn(setup, name)), [], `${where} carries none of the record`);
+      assert.equal(setup.status, "succeeded", `${where} carries its status`);
+      assert.equal(setup.finishedAt, "2026-11-30T09:03:00.000Z", `${where} carries when it ended`);
+    }
+    assert.equal(detail.workspaceSetup.transcript, "added 1432 packages in 41s", "a session's read carries its output");
+
+    // Workspace preparation and session status read the store's session, which keeps it.
+    const server = (await runtime.getSessionWithoutSource(SESSION_IDS[0])).workspaceSetup;
+    assert.deepEqual(PREPARED_RECORD.filter((name) => !Object.hasOwn(server, name)), [], "the server's read keeps the record");
+    assert.deepEqual(server.preparedTree.connected.map(({ name }) => name), ["shop-lib"]);
+  });
+});
+
+test("every page answer built from a session and an archived summary leave the preparation record out", () => {
+  const setup = { status: "succeeded", transcript: "done", ...Object.fromEntries(PREPARED_RECORD.map((name) => [name, `${name} value`])) };
+  const session = { sessionId: "main", metadata: { branch: "main" }, agentRuns: [], workspaceSetup: setup };
+  for (const [where, answer] of [["a session answer", publicSession(session)], ["a listed summary", publicSessionSummary(session)]]) {
+    assert.deepEqual(Object.keys(answer.workspaceSetup).sort(), ["status", "transcript"], where);
+  }
+  assert.deepEqual(Object.keys(session.workspaceSetup).sort(), ["preparedSteps", "preparedTree", "recipeHash", "resourceIdentity", "status", "transcript"], "the server's own session is unchanged");
 });
