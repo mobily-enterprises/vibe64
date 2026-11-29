@@ -8,8 +8,8 @@ import test from "node:test";
 
 import {
   appPackage,
-  bindingField,
   healthPathProblem,
+  needFieldOf,
   machineFeaturesOf,
   packagesProblem,
   unsupportedRuntimes,
@@ -238,16 +238,16 @@ test("the release's migrate task runs its script as the service's login with the
   assert.equal(appPackage({ ...SHOP, steps: { ...SHOP.steps, migrate: null } }).declaration.tasks, undefined);
 });
 
-test("each binding reads the link field it is given, and a URL or a bucket's driver none, so an owner sees which field fills which name", () => {
+test("each binding names the field of mobilynet's interface it is filled from, a URL the derived url, and a bucket's driver none, so an owner sees which field fills which name", () => {
   assert.deepEqual(
-    ["host", "port", "database", "username", "password", "url", "sslmode"].map((semantic) => bindingField("postgresql", semantic)),
-    ["host", "port", "database", "user", "password", null, null]
+    ["host", "port", "database", "username", "password", "url", "sslmode"].map((semantic) => needFieldOf("postgresql", semantic)),
+    ["host", "port", "database", "user", "password", "url", null]
   );
-  assert.equal(bindingField("mysql", "username"), "user");
+  assert.equal(needFieldOf("mysql", "username"), "user");
   assert.deepEqual(
-    ["bucket", "region", "endpoint", "accessKeyId", "secretAccessKey", "driver"].map((semantic) => bindingField("bucket", semantic)),
+    ["bucket", "region", "endpoint", "accessKeyId", "secretAccessKey", "driver"].map((semantic) => needFieldOf("bucket", semantic)),
     ["bucket", "region", "endpoint", "accessKeyId", "secretAccessKey", null]
   );
-  assert.equal(bindingField("redis", "url"), null);
-  assert.equal(bindingField("mongodb", "host"), null, "a kind Production doesn't make has no fields");
+  assert.equal(needFieldOf("redis", "url"), "url");
+  assert.equal(needFieldOf("mongodb", "host"), null, "a kind Production doesn't make has no fields");
 });

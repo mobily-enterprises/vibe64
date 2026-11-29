@@ -36,6 +36,11 @@ const ENV = Object.freeze([
 const PRODUCTION_OWN = { APP_ENV: false, HOST: false, PORT: false, APP_PUBLIC_URL: false };
 const GENERATED = ["AUTH_LOCAL_SESSION_SECRET", "MEMOBOT_VAULT_KEY", "AUTH_LOCAL_SECOND_FACTOR_KEY", "MEMOBOT_FILES_PASSPHRASE", "MEMOBOT_COMPUTERS_SECRET"];
 
+/** servicePackagesProblem with the needs it reads (each need's named fields), NEEDS unless given. */
+function problemOf(deployment, settings, options = {}) {
+  return servicePackagesProblem(deployment, settings, { needs: NEEDS, ...options });
+}
+
 /** A declaration's settings from { name: [secret, required] }. */
 function declared(entries) {
   return Object.fromEntries(Object.entries(entries).map(([name, [secret, required]]) => [name, { type: "string", secret, required }]));
@@ -65,7 +70,12 @@ test("services built together are one declaration, named after the public servic
       + "--retry-max-time 100 --max-time 10 http://127.0.0.1:3000/api/health",
     logins: [{ name }],
     machineFeatures: ["userns"],
-    needs: [{ interface: "postgresql", as: "V64_DATABASE" }, { interface: "s3", as: "V64_FILES" }],
+    // Each need names the settings its link fills, each binding the field of its name: a database's username is its user.
+    needs: [
+      { interface: "postgresql", as: "V64_DATABASE", settings: { host: "DB_HOST", port: "DB_PORT", database: "DB_NAME", user: "DB_USER", password: "DB_PASSWORD" } },
+      { interface: "s3", as: "V64_FILES", settings: { bucket: "MEMOBOT_FILES_BUCKET", region: "MEMOBOT_FILES_REGION", endpoint: "MEMOBOT_FILES_ENDPOINT",
+        accessKeyId: "MEMOBOT_FILES_KEY_ID", secretAccessKey: "MEMOBOT_FILES_SECRET" } }
+    ],
     tasks: { migrate: { command: `systemd-run --pipe --wait --collect --service-type=exec --same-dir --uid=${name} `
       + `--property=EnvironmentFile=/etc/mobilynet/service.env --property=LoadCredential=settings.json:/run/mobilynet/apps/${name}/settings.json `
       + `bash vibe64-app/migrate-${name.replace("memobot-", "")}.sh` } }
@@ -114,16 +124,44 @@ test("services built together are one declaration, named after the public servic
     .map((one) => one.name))], ["a-very-long-project-name-for-web"]);
 });
 
+test("a bucket's driver is a setting its release fixes at s3, a database's url its link's derived url, and a resource whose bindings name no field of its link is refused, naming it", () => {
+  const bound = (bindings) => ({ ...NEEDS, resources: NEEDS.resources.map((one) => (one.id === "files" ? { ...one, bindings } : one)) });
+  const files = { bucket: "MEMOBOT_FILES_BUCKET", accessKeyId: "MEMOBOT_FILES_KEY_ID", secretAccessKey: "MEMOBOT_FILES_SECRET", driver: "MEMOBOT_FILES_DRIVER" };
+  const withDriver = bound(files);
+  const { declarations } = servicePackages({ app: "memobot", deployment: DEPLOYMENT, needs: withDriver, settings: settingsPerService(withDriver) });
+  assert.deepEqual(declarations.web.needs[1], {
+    interface: "s3", as: "V64_FILES", settings: { bucket: "MEMOBOT_FILES_BUCKET", accessKeyId: "MEMOBOT_FILES_KEY_ID", secretAccessKey: "MEMOBOT_FILES_SECRET" }
+  });
+  assert.deepEqual(declarations.web.settings.MEMOBOT_FILES_DRIVER, { type: "string", value: "s3" });
+  // A database's url is the url mobilynet derives from its link's fields, each part percent-encoded.
+  const withUrl = { ...NEEDS, resources: NEEDS.resources.map((one) => (one.id === "database" ? { ...one, bindings: { url: "DATABASE_URL", password: "DB_PASSWORD" } } : one)) };
+  assert.deepEqual(servicePackages({ app: "memobot", deployment: DEPLOYMENT, needs: withUrl, settings: settingsPerService(withUrl) }).declarations.web.needs[0],
+    { interface: "postgresql", as: "V64_DATABASE", settings: { url: "DATABASE_URL", password: "DB_PASSWORD" } });
+  // A bucket bound by its driver alone names no field of its link, which gives a need nothing, so mobilynet refuses it.
+  const driverOnly = bound({ driver: "MEMOBOT_FILES_DRIVER" });
+  const refused = problemOf(DEPLOYMENT, settingsPerService(driverOnly), { needs: driverOnly });
+  assert.deepEqual(refused, {
+    code: "vibe64_app_package_need_unnamed",
+    message: "Resource files names no setting its mobilynet link fills: its bindings in genesis/stack.md give only MEMOBOT_FILES_DRIVER, which its "
+      + "release fixes at s3. Bind it at least one of bucket, region, endpoint, accessKeyId or secretAccessKey (the coding agent can do this), Save, "
+      + "then deploy to production."
+  });
+  assert.throws(() => servicePackages({ app: "memobot", deployment: DEPLOYMENT, needs: driverOnly, settings: settingsPerService(driverOnly) }),
+    { code: "vibe64_app_package_need_unnamed", status: 422 });
+  // The needs are what the refusals and the count read: a call without them is a mistake, said at once.
+  assert.throws(() => servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS)), /servicePackagesProblem reads the needs \(needsOfStack\)/u);
+});
+
 test("a service given more settings than mobilynet takes, or one by a name mobilynet gives every process or bash holds read-only, packages it can't take, or an Env entry Production sets itself is refused, naming the service and the fix", () => {
   // mobilynet gives an App Service at most 49 settings and secrets in all, its links' among them: computers has 9 of
   // the Stack's, its V64_SERVICE (it shares web's build) and 11 from its links (database, PostgreSQL: 6; files, S3: 5),
   // so 28 Env entries of its own fit (49, packaged, its declaration the Stack's settings of both) and 29 don't, naming
   // the count.
   const extra = (count) => Array.from({ length: count }, (_, at) => ({ key: `COMPUTERS_${at}`, secret: false, services: ["computers"] }));
-  assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, extra(28))), null);
+  assert.equal(problemOf(DEPLOYMENT, settingsPerService(NEEDS, extra(28))), null);
   const full = servicePackages({ app: "shop", deployment: DEPLOYMENT, needs: NEEDS, settings: settingsPerService(NEEDS, extra(28)) });
   assert.equal(Object.keys(full.declarations.computers.settings).length, 11);
-  const over = servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, extra(29)));
+  const over = problemOf(DEPLOYMENT, settingsPerService(NEEDS, extra(29)));
   assert.deepEqual(over, {
     code: "vibe64_production_too_many_settings",
     message: "mobilynet gives an App Service at most 49 settings and secrets in all, its links' among them, and service computers would "
@@ -134,16 +172,16 @@ test("a service given more settings than mobilynet takes, or one by a name mobil
     { code: "vibe64_production_too_many_settings", status: 422 });
   // Without the database, its 6 link settings are free for Env entries: 34 fit.
   const bucketOnly = { ...DEPLOYMENT, resources: DEPLOYMENT.resources.filter((one) => one.resource.id === "files") };
-  assert.equal(servicePackagesProblem(bucketOnly, settingsPerService(NEEDS, extra(34))), null);
-  assert.equal(servicePackagesProblem(bucketOnly, settingsPerService(NEEDS, extra(35))).code, "vibe64_production_too_many_settings");
+  assert.equal(problemOf(bucketOnly, settingsPerService(NEEDS, extra(34))), null);
+  assert.equal(problemOf(bucketOnly, settingsPerService(NEEDS, extra(35))).code, "vibe64_production_too_many_settings");
   // A service built alone has no V64_SERVICE: with computers' health path its own, 29 fit.
   const alone = { ...DEPLOYMENT, services: DEPLOYMENT.services.map((one) => (one.id === "computers" ? { ...one, readyWhen: { ...one.readyWhen, path: "/api/agent" } } : one)) };
-  assert.equal(servicePackagesProblem(alone, settingsPerService(NEEDS, extra(29))), null);
-  assert.equal(servicePackagesProblem(alone, settingsPerService(NEEDS, extra(30))).code, "vibe64_production_too_many_settings");
+  assert.equal(problemOf(alone, settingsPerService(NEEDS, extra(29))), null);
+  assert.equal(problemOf(alone, settingsPerService(NEEDS, extra(30))).code, "vibe64_production_too_many_settings");
 
   // A name mobilynet gives every process of the app itself (its settingNames.js RUNTIME_NAMES and RUNTIME_PREFIXES), or
   // one bash holds read-only, which mobilynet can't set: given by the Production Env or named by the Stack, each fix its own.
-  const reserved = (key, services = ["web"]) => servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, [{ key, secret: true, services }]));
+  const reserved = (key, services = ["web"]) => problemOf(DEPLOYMENT, settingsPerService(NEEDS, [{ key, secret: true, services }]));
   const mobilynetGives = ["PATH", "HOME", "LANG", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "CREDENTIALS_DIRECTORY",
     "MOBILYNET_HOST_SESSION", "MOBILYNET_APP", "MOBILYNET_APP_VERSION", "MOBILYNET_APP_DIR", "MOBILYNET_APP_RUN", "MOBILYNET_APP_USES",
     "MOBILYNET_EDGE_ADDRESSES", "MOBILYNET_REGION", "MOBILYNET_PROJECT_ID", "MOBILYNET_MACHINE_ID", "MOBILYNET_HOSTNAME", "MOBILYNET_PRIVATE_ADDRESS",
@@ -160,20 +198,20 @@ test("a service given more settings than mobilynet takes, or one by a name mobil
   for (const key of ["PATHS", "HOMEPAGE", "GIT_CONFIG", "MOBILYNETX", "MOBILYNET_TOKEN", "MOBILYNET_API_URL", "UIDS"]) assert.equal(reserved(key), null, key);
   const homeSecret = { ...DEPLOYMENT, generatedSecrets: [...DEPLOYMENT.generatedSecrets, "HOME"] };
   const { needs: homeNeeds } = needsOfStack(homeSecret, { preferredAlternative, resourceKindIsDatabase });
-  assert.equal(servicePackagesProblem(homeSecret, settingsPerService(homeNeeds)).message, "Service web would be given HOME, and mobilynet gives "
+  assert.equal(problemOf(homeSecret, settingsPerService(homeNeeds), { needs: homeNeeds }).message, "Service web would be given HOME, and mobilynet gives "
     + "every process of the app that name itself, so the app would lose it. Name it otherwise in genesis/stack.md (the coding agent can do this), "
     + "Save, then deploy to production.");
 
   // Packages: the shared and a service's own together count against the 200, naming the service.
   const many = Array.from({ length: 200 - 87 - 10 + 1 }, (_, at) => `extra${at}`);
   const crowded = { ...DEPLOYMENT, services: DEPLOYMENT.services.map((service) => (service.id === "computers" ? { ...service, packages: [...service.packages, ...many] } : service)) };
-  const packages = servicePackagesProblem(crowded, settingsPerService(NEEDS));
+  const packages = problemOf(crowded, settingsPerService(NEEDS));
   assert.equal(packages.code, "vibe64_app_package_packages_invalid");
   assert.match(packages.message, /for service computers can't be declared: With those every app and its runtimes need, that is 201 packages/u);
-  assert.equal(servicePackagesProblem({ ...crowded, services: [DEPLOYMENT.services[0]] }, {}), null, "web alone stays within 200");
-  const unsupported = servicePackagesProblem({ ...DEPLOYMENT, runtimeRequirements: ["nodejs", "playwright"] }, {});
+  assert.equal(problemOf({ ...crowded, services: [DEPLOYMENT.services[0]] }, {}), null, "web alone stays within 200");
+  const unsupported = problemOf({ ...DEPLOYMENT, runtimeRequirements: ["nodejs", "playwright"] }, {});
   assert.equal(unsupported.code, "vibe64_app_package_runtime_unsupported");
-  assert.equal(servicePackagesProblem({ status: "blocked", diagnostics: [{ message: "No." }] }, {}).code, "vibe64_app_package_deployment_unready");
+  assert.equal(problemOf({ status: "blocked", diagnostics: [{ message: "No." }] }, {}).code, "vibe64_app_package_deployment_unready");
 
   // An Env entry the Stack's resources or services set, or Production's own, or one for a service there isn't.
   for (const key of ["DB_HOST", "MEMOBOT_FILES_BUCKET", "MEMOBOT_COMPUTERS_AGENT", "MEMOBOT_COMPUTERS_URL", "PORT", "V64_WORK_DIR"]) {
@@ -215,33 +253,33 @@ test("mobilynet's count is the names a service is sent with its links' fields, e
   assert.equal(sent(entries()), 37);
   assert.equal(Object.keys(settingsPerService(NEEDS, entries()).web).length, 37, "each generated secret and the setup code once, though the Env holds them too");
   // web shares its build with computers, so it is sent its V64_SERVICE too: 49 is taken, 50 isn't.
-  assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, entries())), null, "48 and V64_SERVICE are taken");
-  assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, entries("STRIPE_WEBHOOK_SECRET"))).code, "vibe64_production_too_many_settings",
+  assert.equal(problemOf(DEPLOYMENT, settingsPerService(NEEDS, entries())), null, "48 and V64_SERVICE are taken");
+  assert.equal(problemOf(DEPLOYMENT, settingsPerService(NEEDS, entries("STRIPE_WEBHOOK_SECRET"))).code, "vibe64_production_too_many_settings",
     "50 is refused");
   // Its next Deploy sends both new entries, 51: one of them by a name mobilynet gives every process itself is refused
   // first, and the 51 under another name are refused by the count. MOBILYNET_API_KEY is no such name: mobilynet
   // reserves its own one by one.
-  assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, entries("STRIPE_WEBHOOK_SECRET", "MOBILYNET_REGION"))).code,
+  assert.equal(problemOf(DEPLOYMENT, settingsPerService(NEEDS, entries("STRIPE_WEBHOOK_SECRET", "MOBILYNET_REGION"))).code,
     "vibe64_production_setting_reserved");
-  assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, entries("STRIPE_WEBHOOK_SECRET", "MOBILYNET_API_KEY"))).code,
+  assert.equal(problemOf(DEPLOYMENT, settingsPerService(NEEDS, entries("STRIPE_WEBHOOK_SECRET", "MOBILYNET_API_KEY"))).code,
     "vibe64_production_too_many_settings");
   const next = entries("STRIPE_WEBHOOK_SECRET", "MEMOBOT_MOBILYNET_API_KEY");
   assert.equal(sent(next), 39);
-  assert.match(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, next)).message,
+  assert.match(problemOf(DEPLOYMENT, settingsPerService(NEEDS, next)).message,
     /^mobilynet gives an App Service at most 49 settings and secrets in all, its links' among them, and service web would have 51: 40 of its own and 11 from its links\./u);
   // 49 is what a region holds while one of its hosts runs an agent before 2.9.0, and the count's figure where mobilynet
   // doesn't say. A region whose hosts all run 2.9.0 or later holds 199 (the adapter's serviceSettingsMax), which takes
   // the 51, packaged; past 199 it refuses, naming 199, the service and the count.
   const region = { settingsMax: 199 };
-  assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, next), region), null, "51 is taken where the region holds 199");
-  assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, next), { settingsMax: 49 }).code, "vibe64_production_too_many_settings");
+  assert.equal(problemOf(DEPLOYMENT, settingsPerService(NEEDS, next), region), null, "51 is taken where the region holds 199");
+  assert.equal(problemOf(DEPLOYMENT, settingsPerService(NEEDS, next), { settingsMax: 49 }).code, "vibe64_production_too_many_settings");
   const packaged = servicePackages({ app: "shop", deployment: DEPLOYMENT, needs: NEEDS, settings: settingsPerService(NEEDS, next), settingsMax: 199 });
   assert.equal(packaged.declarations.web.name, "shop-web");
   assert.throws(() => servicePackages({ app: "shop", deployment: DEPLOYMENT, needs: NEEDS, settings: settingsPerService(NEEDS, next) }),
     { code: "vibe64_production_too_many_settings", status: 422 });
   const plenty = (count) => [...next, ...Array.from({ length: count }, (_, at) => ({ key: `WEB_${at}`, secret: false, services: ["web"] }))];
-  assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, plenty(148)), region), null, "199 is taken");
-  const past = servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, plenty(149)), region);
+  assert.equal(problemOf(DEPLOYMENT, settingsPerService(NEEDS, plenty(148)), region), null, "199 is taken");
+  const past = problemOf(DEPLOYMENT, settingsPerService(NEEDS, plenty(149)), region);
   assert.equal(past.code, "vibe64_production_too_many_settings");
   assert.match(past.message, /^mobilynet gives an App Service at most 199 settings and secrets in all, its links' among them, and service web would have 200: 189 of its own and 11 from its links\. Remove Production Env entries it doesn't use/u);
 
@@ -250,8 +288,8 @@ test("mobilynet's count is the names a service is sent with its links' fields, e
   const unset = (key) => ({ key, secret: true, services: ["web"], valuePresent: false });
   const saved = [...entries(), unset("STRIPE_WEBHOOK_SECRET"), unset("MOBILYNET_API_KEY")];
   assert.equal(Object.keys(settingsPerService(NEEDS, saved).web).length, 37);
-  assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, saved)), null);
-  assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, [...entries(), unset("STRIPE_WEBHOOK_SECRET")])), null);
+  assert.equal(problemOf(DEPLOYMENT, settingsPerService(NEEDS, saved)), null);
+  assert.equal(problemOf(DEPLOYMENT, settingsPerService(NEEDS, [...entries(), unset("STRIPE_WEBHOOK_SECRET")])), null);
   // An entry with no value by a name Production sets itself is still refused.
   assert.throws(() => settingsPerService(NEEDS, [{ key: "PORT", secret: false, valuePresent: false }]), { code: "vibe64_production_env_invalid" });
 });

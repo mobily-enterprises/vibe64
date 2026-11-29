@@ -101,8 +101,13 @@ test("the commit is packed once with Vibe64's scripts, each service's upload add
     && error.status === 422 && /^The packed app is 0\.0 MiB; Production takes at most 0\.0 MiB\. Keep built files/u.test(error.message));
 });
 
-test("each resource is a need by its interface, and the service sets the app's bound names from the need's settings", async () => {
-  assert.deepEqual(declarationNeeds(NEEDS), [{ interface: "mysql", as: "V64_DATABASE" }, { interface: "s3", as: "V64_UPLOADS" }]);
+test("each resource is a need by its interface naming the settings its link fills, and a container's serve script sets the app's bound names from the provider's", async () => {
+  // At mobilynet each need names the settings its link fills: a URL is its derived url, a bucket's driver no field of it.
+  assert.deepEqual(declarationNeeds(NEEDS), [
+    { interface: "mysql", as: "V64_DATABASE", settings: { host: "DB_HOST", port: "DB_PORT", database: "DB_NAME", user: "DB_USER", password: "DB_PASSWORD", url: "DATABASE_URL" } },
+    { interface: "s3", as: "V64_UPLOADS", settings: { bucket: "STORAGE_BUCKET", region: "STORAGE_REGION", endpoint: "STORAGE_ENDPOINT", accessKeyId: "STORAGE_KEY_ID", secretAccessKey: "STORAGE_SECRET" } }
+  ]);
+  // In a container the provider gives each field as V64_<RESOURCE>_<FIELD>, which the image's serve script maps.
   const { stdout } = await exec("bash", ["-c", `set -euo pipefail\n${bindingExportLines(NEEDS).join("\n")}\nenv | grep -E '^(DB_|DATABASE_URL|STORAGE_)' | sort`], {
     env: {
       PATH: process.env.PATH,

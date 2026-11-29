@@ -210,7 +210,8 @@ test("Kept between builds names folders of the build's home, each once, joins th
 test("a Deployment keeping more folders than a mobilynet build keeps with its runtime's is refused before anything is made, naming the fix", () => {
   const ten = Array.from({ length: 10 }, (_, at) => `\`~/cache${at}\``).join(" ");
   const node = inspect(["- Runtimes: `nodejs`", `- Kept between builds: ${ten}`, "- Serve `Start`: `node` `server.js`", READY]);
-  assert.deepEqual(servicePackagesProblem(node, {}), {
+  const needsOf = (deployment) => needsOfStack(deployment, { preferredAlternative, resourceKindIsDatabase }).needs;
+  assert.deepEqual(servicePackagesProblem(node, {}, { needs: needsOf(node) }), {
     code: "vibe64_app_package_build_cache_invalid",
     message: "A mobilynet build keeps at most 10 folders between builds, its runtimes' among them (~/.npm), and the Deployment would keep 11. "
       + "Name fewer in genesis/stack.md's - Kept between builds: (the coding agent can do this), Save, then deploy to production."
@@ -218,11 +219,11 @@ test("a Deployment keeping more folders than a mobilynet build keeps with its ru
   // The runtime's own folder named again is kept once.
   const nine = Array.from({ length: 9 }, (_, at) => `\`~/cache${at}\``).join(" ");
   const again = inspect(["- Runtimes: `nodejs`", `- Kept between builds: \`~/.npm\` ${nine}`, "- Serve `Start`: `node` `server.js`", READY]);
-  assert.equal(servicePackagesProblem(again, {}), null);
+  assert.equal(servicePackagesProblem(again, {}, { needs: needsOf(again) }), null);
   const { needs } = needsOfStack(again, { preferredAlternative, resourceKindIsDatabase });
   assert.deepEqual(servicePackages({ app: "shop", deployment: again, needs, settings: settingsPerService(needs) }).declarations.web.build.cache,
     ["~/.npm", ...Array.from({ length: 9 }, (_, at) => `~/cache${at}`)]);
   // A python app has no runtime folder: its ten are kept.
   const python = inspect(["- Runtimes: `python`", `- Kept between builds: ${ten}`, "- Serve `Start`: `python` `-m` `shop`", READY]);
-  assert.equal(servicePackagesProblem(python, {}), null);
+  assert.equal(servicePackagesProblem(python, {}, { needs: needsOf(python) }), null);
 });
