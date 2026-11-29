@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 // TanStack Query decides on import whether it runs in a browser, so the page exists before anything else loads.
 vi.hoisted(() => {
@@ -43,7 +43,12 @@ const { useVibe64MountedSessionData } = await import("../../src/composables/useV
 const { useVibe64SessionData } = await import("../../src/composables/useVibe64SessionData.js");
 
 let unmount = () => {};
-afterEach(() => unmount());
+// The page's timers and the editor's answers run on a fake clock, which `settle` moves.
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => {
+  unmount();
+  vi.useRealTimers();
+});
 
 const SESSIONS = "/api/vibe64/sessions";
 const idle = { turn: { active: false, id: "turn-1", state: "idle" } };
@@ -143,7 +148,10 @@ function mountPage(sessions) {
   };
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+// 300 ms of the fake clock, past the editor's slowest answer here (250 ms), in no time: every read the page sends in
+// that time, also one sent a tick or an answer later, is in the count. The planned restart's 20-second poll always
+// keeps a timer, so the clock moves a set time rather than until no timer is left.
+const settle = () => vi.advanceTimersByTimeAsync(300);
 
 function countReads(reads) {
   const counts = {};

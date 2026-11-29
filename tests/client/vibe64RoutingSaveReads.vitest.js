@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 // TanStack Query decides on import whether it runs in a browser, so the page exists before anything else loads.
 vi.hoisted(() => {
@@ -20,7 +20,12 @@ const { VIBE64_SESSION_CHANGED_EVENT } = await import("../../src/lib/vibe64Sessi
 const { useVibe64MountedSessionData } = await import("../../src/composables/useVibe64MountedSessionData.js");
 
 let unmount = () => {};
-afterEach(() => unmount());
+// The page's timers run on a fake clock, which `settle` moves.
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => {
+  unmount();
+  vi.useRealTimers();
+});
 
 const SESSIONS = "/api/vibe64/sessions";
 const routed = (delivery, status = "working") => ({ messageId: "m1", status, delivery, stage: "implementation" });
@@ -80,7 +85,9 @@ function mountSession(answer) {
 
 const session = (revision, request) => ({ sessionId: "s1", projectSlug: "alpha", status: "active", revision,
   metadata: { assistant_routing_request: JSON.stringify(request) }, agentSession: { turn: { active: false, id: "turn-0" } } });
-const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+// Every timer the page has set runs, on the fake clock and in no time: a read the change causes, at once or later, is in
+// the count.
+const settle = () => vi.runAllTimersAsync();
 
 // A main-chat message makes about five routing saves (ten in Auto), each of which read the session's detail and
 // renewal state again on every page viewing it. The chat now shows each saved request from its change.
