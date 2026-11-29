@@ -3086,9 +3086,10 @@ for (const viewport of [{ width: 360, phone: true }, { width: 1280, phone: false
           await expect(card.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
           await expect(page.getByText(/passes left|Continue the passes/u)).toHaveCount(0);
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-          // Every action is a 48dp target on a touch screen.
+          // Every action is a 48dp target on a touch screen: JSKIT's own around each small button, and Details'.
           if (viewport.phone) {
-            for (const button of await card.getByRole("button").all()) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+            for (const button of await card.getByRole("button").all()) expect((await touchTarget(button)).height).toBeGreaterThanOrEqual(48);
+            expect((await card.locator("summary").boundingBox())!.height).toBeGreaterThanOrEqual(48);
           }
           await page.screenshot({ path: info.outputPath(`one-continue-owner-${viewport.width}-${theme}.png`), animations: "disabled" });
           await card.screenshot({ path: info.outputPath(`one-continue-card-${viewport.width}-${theme}.png`), animations: "disabled" });

@@ -156,10 +156,9 @@ summary {
   text-decoration: underline;
 }
 
-/* A touch screen's targets are 48dp. */
+/* A touch screen's targets are 48dp: the buttons' are JSKIT's own (a small button keeps it), and Details is given its. */
 @media (pointer: coarse) {
-  summary,
-  .vibe64-next-step__actions .v-btn {
+  summary {
     min-height: 48px;
   }
 }
