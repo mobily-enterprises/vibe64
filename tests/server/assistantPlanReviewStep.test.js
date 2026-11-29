@@ -108,6 +108,33 @@ test("a Senior chat's review of its own built plan runs its Review pass in the s
   assert.equal(await readWorkPlan(f.context), null);
 });
 
+// Seen live on 29 Nov 2026: a Senior chat whose plan has five passes; Senior built every item and reported its
+// implementation finished (handoff), the natural report. Senior's review of the plan follows by itself, as it does
+// when Senior reports wait or nothing, and nothing is saved before the review and the plan's passes.
+test("a Senior chat whose Senior reports its built plan finished (handoff) goes on to Senior's review with the Review pass, then the plan's passes, and saves once, last", async (t) => {
+  const saves = [];
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true, onPlanCompleted: async () => {
+    saves.push(true);
+    return "Saved automatically.";
+  } });
+  const passes = ["Review", "Security pass", "Data pass", "Quality pass", "Deslop"].map((title) => `${title}: the plan's changes`);
+  await publishPlanFixture(f.context, planWith(passes).replace("- [~] Required", "- [ ] Required"));
+  await f.service.send("session-1", { messageId: "request-1", message: "Build the validation.", submissionKind: "send" }, f.context);
+  await f.source.commit("Required-name validation");
+  const { plan, revisions } = await planCommands(f);
+  await plan({ operation: "write", text: (await readWorkPlan(f.context)).text.replace("- [ ] Required", "- [~] Required"), ...await revisions() });
+  await finish(f, "handoff");
+  assert.deepEqual([f.state().status, f.state().stage, f.state().planReview, f.state().reviewPass?.item],
+    ["working", "review", true, "Review: the plan's changes"], "Senior's review of the plan follows, with its Review pass");
+  assert.equal(f.sends[1]?.input.displayMessage, "Senior reviews the plan and runs its Review pass.");
+  assert.equal(f.sends[1].selection.modelId, f.assignments.senior.modelId);
+  assert.deepEqual(saves, [], "nothing is saved before the review and the passes");
+  await runToEnd(f);
+  assert.deepEqual(turns(f), ["implementation", "Senior review + Review", "security-pass", "data-pass", "quality-pass", "deslop"]);
+  assert.equal(await readWorkPlan(f.context), null, "the plan is completed and archived after its last pass");
+  assert.deepEqual(saves, [true], "and saved once, last");
+});
+
 /** Auto's work on the plan: Junior builds its item, checks the plan and hands off to Senior's review. */
 async function implement(f, passes, plan = planWith(passes)) {
   await publishPlanFixture(f.context, plan);
