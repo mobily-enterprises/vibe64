@@ -214,6 +214,58 @@ for (const resume of ["retry", "Continue in Passes"]) test(`Stop pauses the plan
   assert.deepEqual([f.state().stage, f.state().status, Boolean(f.state().stopped)], ["pass", "working", false]);
 });
 
+// The owner's screen of 29 Nov: a plan's step its AI account stopped waited for an account, and the plan's Continue
+// replaced that request with a new one, saving it stopped (a Stop the person never made): refused while the account
+// still couldn't be used, it left the step behind; and Senior's review with its Review pass became the Review alone.
+const ACCOUNT_CHANGED = "The signed-in Claude account changed.";
+/** The account behind Senior's connection: another one, which `change` may make unusable (`{ available: false }`). */
+const switchAccount = (f, change) => {
+  const { engineId, modelProviderId } = f.assignments.senior;
+  f.connections.set(`${engineId}:${modelProviderId}`, { connectionIdentity: "replacement-account", ...change });
+};
+/** The running turn's AI account is switched to one that can't be used: its request waits for an account. */
+async function stopByTheAccount(f) {
+  const stopped = f.state();
+  switchAccount(f, { available: false });
+  await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "interrupted", error: ACCOUNT_CHANGED,
+    providerTurnId: stopped.turnId } } }, f.context);
+  assert.deepEqual([f.state().messageId, f.state().status, f.state().delivery, Boolean(f.state().stopped)],
+    [stopped.messageId, "waiting", "pending", false], "the request waits for an account");
+  return stopped;
+}
+/** Continue in Passes, as the Passes list and Colleague send it: a new message with passAction continue. */
+const continuePasses = (f, messageId) => f.service.send("session-1", { messageId, message: "Continue the plan's passes.", passAction: "continue",
+  submissionKind: "send" }, f.context);
+const requestState = (f) => [f.state().messageId, f.state().stage, f.state().status, Boolean(f.state().stopped)];
+
+test("the plan's Continue while its pass waits for an AI account continues that request, never replacing it: refused while the account can't be used, it still waits; once it can, the pass runs in the same request", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+  await implementAndReview(f, ["Security pass: whole app", "Deslop: whole app"]);
+  const waiting = await stopByTheAccount(f);
+  const sent = f.sends.length;
+  await assert.rejects(continuePasses(f, "continue-1"), { delivery: "not-sent" });
+  assert.equal(f.sends.length, sent, "nothing is sent while the account can't be used");
+  assert.deepEqual(requestState(f), [waiting.messageId, "pass", "waiting", false], "the pass's request still waits, never stopped");
+  switchAccount(f);
+  await continuePasses(f, "continue-2");
+  assert.equal(f.sends.length, sent + 1);
+  assert.equal(f.sends.at(-1).input.genesisTask, "security-pass");
+  assert.equal(requestOf(f.sends.at(-1)), "Security pass the whole app.");
+  assert.deepEqual(requestState(f), [waiting.messageId, "pass", "working", false], "the same request runs the pass");
+});
+
+test("the plan's Continue while Senior's review with its Review pass waits continues that review, with its plan-review message, never the Review pass alone", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+  await implement(f, ["Review: the plan's changes", "Security pass: whole app"]);
+  assert.match(f.sends.at(-1).input.message, /Senior review of the plan with its Review pass: /u);
+  const waiting = await stopByTheAccount(f);
+  switchAccount(f);
+  await continuePasses(f, "continue-1");
+  assert.match(f.sends.at(-1).input.message, /Senior review of the plan with its Review pass: /u, "Senior's review of the plan goes on");
+  assert.equal(f.sends.at(-1).selection.modelId, f.assignments.senior.modelId);
+  assert.deepEqual([...requestState(f), f.state().reviewPass?.item], [waiting.messageId, "review", "working", false, "Review: the plan's changes"]);
+});
+
 test("a retry after Stop runs the plan's next pass as the plan now says: a pass ticked meanwhile does not run again", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
   await implementAndReview(f, ["Security pass: whole app", "Deslop: whole app"]);
