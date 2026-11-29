@@ -1,317 +1,9 @@
 # Blueprint
 
-People declare connected repositories, such as libraries and assembled source,
-in the project's `vibe64.connections.json`, using Project settings or source editing, and can add
-repositories later. Stack describes technology and generic source treatment;
-it never contains repository identities or a starting connection list.
-Connections may use different package types from the app: each entry can
-choose an ecosystem type (npm, Composer, pip, Bundler, Go modules, Cargo, Maven,
-Gradle or NuGet) or custom treatment, or inherit the one default declared by the
-project's Stack. For every type but custom, Vibe64 itself makes a dependency
-connection take effect in the session, with no project command; custom
-treatment belongs to project scripts.
-The connection file travels with project source. Configuration requires
-the owner's connected account to have write access to the listed repositories.
-Configuration changes alone do not publish or merge work.
-
-Every session works in its own copy of each listed repository, kept beside its
-source. Workspace preparation makes the missing copies, gives the project's
-declared development commands a local map of them, runs ordinary setup
-followed by connected preparation and verification, preserving authored files
-and the copies' work on failure. For each typed dependency it puts the session's
-copy in place of the published package (for npm, every installed copy becomes
-exactly what npm would publish from it, kept in step on save while the session
-runs) and proves it is in effect; a connection that is not in effect blocks
-preparation with the reason, never falling back silently, and session status
-shows each copy's state. A connection nothing in the session installs blocks
-neither preparation nor Preview: preparation, session status and Connected
-repositories say it is connected, but nothing here installs it, so remove it
-or install it. Nothing Vibe64 generates for it is committed, so a
-saved commit, and everything built from one, uses published packages. Update brings every copy onto
-its repository's main with the session's own repository; a copy that conflicts
-stays as it was and its conflict is reviewed and repaired like the session's own,
-and an interrupted Update recovers the copy it was applying. Save pushes each copy that has work straight to its main first,
-then the session's own repository, and refuses before pushing anything while any
-of them is behind its main. Save pins each composition copy's saved commit in
-the project's tracked connections lock, in the same commit as the session's own
-work, so the project's main names exactly what it was saved with; dependencies
-reach Staging and Production only as published versions, which Save adopts in the
-project's manifest and lock. A Save stopped after a copy pushed says so and is
-retried by saving again. The unsaved badge, the check for newer saved work,
-turn checkpoints, archive recovery and renewal cover the copies too. A session
-that cannot Save because its main has moved on is told so plainly, the same way
-on the page, in Save's answer and to its AI: how many newer saved versions, when,
-which session saved them (only as Save recorded it) and how many files, with
-Update, then Save, as the fix and never a merge.
-
-Applications in Preview can request the person's microphone and play audio
-through the browser's ordinary permission controls, on HTTPS or localhost.
-Local Preview preserves the editor's loopback hostname through application login
-and live connections.
-The coding agent’s managed browser retains its page and login between tool
-commands, until its session, Preview or browser lifecycle ends.
-Managed browser navigation uses the current launch access without exposing its
-token, and managed browser-test setup includes Git for repository fixtures.
-Managed test suites restore Preview's prior running or stopped state.
-Cross-project agent coordination appears in chat with visible sent receipts and
-distinct incoming/outgoing bubbles with outside robot avatars, readable Markdown
-and expandable long messages. Requested answers are sent back to the originating
-project rather than only reported to the person. Agents coordinate within existing authorization
-and bring new permission decisions to the person without circular requests.
+## The editor
 
 Vibe64 is the visual, managed shell around Genesis for people building software
 with an AI coding agent.
-
-Declared development commands select explicit language toolchains supplied by
-the host. Missing tooling remains a preparation error; a successful toolchain
-check is separate from proving the application's connected-source resolution.
-
-Main chat, temporary chat and AI task history load ten real messages at a time. A request and its answer count
-separately; reasoning and progress stay visible without consuming that allowance.
-
-When creating a temporary chat, people can explicitly include up to forty recent
-visible Main messages as bounded text context. The copy is fixed at creation,
-excludes hidden reasoning and internal instructions, and reports any size-based
-omission. Main and the new conversation continue independently while sharing the
-same session source; later messages do not flow between them.
-
-Sending to Codex reuses the project's environment when current resources and
-Env files are ready. Missing or changed preparation is completed before delivery;
-current account, workspace and delivery checks remain required.
-Codex, Claude and OpenCode share a lightweight project-format check before
-refreshing their project guidance, avoiding a full application inventory merely
-to determine compatibility.
-Operators can investigate slow assistant delivery through content-free timings
-shared across these engines, distinguishing preparation, native acknowledgement,
-receipt storage and the first response.
-Each session also keeps a private, bounded timeline of what happened to it, read
-with `vibe64 timeline` on the machine that runs it: turns started, steered,
-ended, cancelled or stopped with who asked and why, conversations opened and
-closed, Claude Code processes started, stopped and exited, browser tabs
-connecting, disconnecting with their reason and reconnecting, server-side
-request failures and the server stopping. It holds ids, states, reasons and
-codes only, never message text, and nothing sends it off the machine.
-
-Learning does not belong to a project. A yellow learner plate with a black L,
-present on every signed-in page, opens the Learning environment above the
-current page: Courses (course cards and progress, course pages, the catalogue
-and the owner's custom-course form) and the open lesson. Closing it
-returns to exactly where the person was; reopening it returns to the same lesson,
-step and scroll position, and resuming the lesson in another browser opens its
-last-read step. Minimising it keeps that
-place while the full application and Colleague stay usable. On a phone Learning
-is a full-screen sheet.
-A lesson is a short sequence of steps that a person can read without AI: text,
-diagrams that play their animation on request, and optional lesson notes. A step
-can show the real place in the application it talks about, ringing the control
-with a caption. Each step is checked in one of four ways: an automatic check of
-the learner's own work in their practice project, a multiple-choice question
-compared on the server, the learner's own Done, or no check for reading. A lesson
-is complete when every required step has passed in the attempt in progress; a
-restart or redo starts again with fresh results.
-The learner's own result that completes it opens a Lesson finished screen; Finish
-archives the attempt (its record, practice project and teacher conversation) and
-offers the next lesson or the courses.
-Colleague is the teacher. Teach me minimises Learning and opens Colleague,
-whose header button opens the current step in a dialog, and Colleague explains the step in its own
-words, by text or voice, opens and highlights real screens and replays diagrams.
-Colleague never judges: only automatic checks, the answer comparison and the
-learner's own Done change a step's status, and Colleague never reveals the correct
-choice. Colleague keeps short private notes about how each person learns, which
-that person can read, edit and clear in Learning and nobody else can read; notes
-never affect results.
-Lessons started in the earlier teacher-conversation format stay readable in
-history and can be ended, but cannot continue; their completions keep counting.
-A lesson that needs an application gives the learner a practice project: a
-project of theirs with its ordinary chat, Preview and Dashboard and full access
-during and after the lesson. Practice projects live in the learner's own
-learning space, completely apart from normal projects, by the same mechanism on
-both hosts: they never appear among projects, and nobody else can open one, the
-workspace owner included. A lesson is either in progress or not; while it is in
-progress the learner is in the learning space only and opens no normal project.
-Learning lists the learner's practice projects; each can be archived (the same
-archive as normal projects, without rebuildable dependencies) or deleted with
-one click, which ends its lesson attempt and keeps the learner's progress.
-Continuing a lesson reuses its practice project while it exists.
-Public Vibe64 owns this shared learning experience. Text lessons work without
-a host or a speech service; optional speech uses the existing voice integration.
-Lesson authors retain the original coding-agent and reviewed Git workflows,
-and an isolated draft-lesson store a host can use.
-
-Teaching authors validate local topic content and produce reproducible lesson
-bundles through the Vibe64 command; draft lessons stay labelled as drafts.
-Official catalogue courses are installed and updated from Courses; other content
-is installed by the operator from an exact pinned local source. A started lesson
-keeps the exact content it was started with. A learner who starts another
-release keeps passes for an unchanged lesson, even when other lessons or their
-order change; changed lesson content must be passed again. A learner can
-explicitly end a saved attempt and ask Colleague to continue its original pin in
-a fresh exercise, even after release disablement, without taking over a
-different active lesson. Disabling a release blocks new starts while existing
-attempts continue.
-
-Colleague is a separate conversation for discussing ideas and operating Vibe64
-across projects. It knows the selected project and session, can open their views
-and ask coding agents for help through the same operations the UI uses. It has
-no repository tools or engineering role. Its continuing conversation remains
-available before a session exists or when a session cannot open. Each signed-in
-person keeps their own Colleague history and model choice.
-For a confirmed stopped native Claude conversation retained from before the
-shared-runtime move, an operator correction preserves its original thread and
-written discussion. Uncertain history or account ownership requires inspection;
-the correction never resends an old request or grants a different account access.
-The current text
-conversation supports a host's global voice controls and configured display name.
-Chat message timestamps include the calendar date and local time, so people can
-distinguish messages from different days in Main and Colleague.
-Colleague displays reply text incrementally and a voice host can speak readable
-phrases before completion; only the completed answer enters saved history.
-Before a tool-based answer, Colleague gives one brief, natural progress sentence
-as the first check or action starts. A voice host can speak it before the final
-answer, so the person hears useful feedback during the wait. It describes intent,
-not completion, and further tool steps do not repeat it. This temporary update
-is replaced by the answer and is not added to saved history.
-The chat's Operations view projects recent durable application receipts as
-executing, completed, failed or unknown and links a receipt to its exact saved
-project/session/conversation target. Opening that target never repeats the
-action. A verified failure can prepare a cautious retry request for the person to
-review and send; an unknown outcome can only prepare an inspection request until
-the real state is known. Internal catalogue lookup steps and private tool data
-stay out of this presentation.
-If its model addresses an application tool through the wrong native channel,
-Colleague requests a correction before accepting the answer. Repeated mistakes
-show a specific request error and keep the person's message for retry, rather than
-reporting that project lookup or other application tools are unavailable.
-If no usable Colleague model is available for the first request, no model request is
-sent. Colleague keeps the draft, explains the missing AI connection/routing
-prerequisite and offers **Set up your AI**, the guided AI setup. Setup and provider consent remain the
-person's actions; they return and explicitly send the retained draft afterward.
-Colleague can explain how to use the application from task guides shipped with
-that release. It finds and reads only relevant topics, adapts instructions to
-the person's actual view and permissions, and offers to perform supported tasks.
-How-to questions and offers make no changes. An accepted offer or direct request
-uses the normal operations and confirmations; provider consent, secret entry and
-browser permission remain the person's actions. Guides give no repository access.
-On request, Colleague can open the exact session's existing Plan and history
-dialog, with Current plan or History selected, and waits for the browser to
-confirm its display. Opening reads the plan and starts no coding work or plan
-change. Missing plans, access failures and changed sessions are reported.
-Until a send commits a model, each read rechecks whether a usable Colleague model
-exists, without sending an AI request. Stopping or steering clears unfinished text.
-Colleague can browse open and archived sessions beyond the first page, while
-reporting unavailable records separately and keeping historical sessions inactive.
-Changing that name keeps the conversation and model choice. People can ask it
-to watch Main, temporary or AI task conversations for completed responses even while a
-goal continues, finished work or
-explicit problems. Code observes the conversations; only relevant changes wake
-Colleague. It can also watch a host's workspace conversation without a project, using that
-host's current permissions and the same code-driven notifications. Watching does
-not prevent the person from continuing their conversation with Colleague.
-A compact watch-count control opens watch and assignment details when needed;
-these lists never consume space below the chat.
-People can also delegate bounded implementation assignments: Colleague retains
-the original request, follows up within a turn allowance, arranges review
-in the same session and brings back evidence when the work is ready for their
-testing. Explicitly linked assignments can exchange relevant questions and
-answers across projects and sessions, while keeping their separate worktrees,
-targets and allowances. Questions requiring a product decision return to the person.
-Colleague also manages the named existing app accounts used by Preview through
-Managed app access, preserving the selected source and its normal Save workflow.
-Configuring a name does not create an account or sign the browser in. Colleague
-can also explain development Env setup from variable names, presence and ownership
-without receiving stored values, apply values supplied by the person, and remove
-explicitly requested user overrides. It preserves other entries and opens Env
-for secret entry or stored-value inspection. Host-owned values remain protected.
-An Env change does not restart the app or prove it runs. Colleague can list a
-session's configured integration slots and search the editor's available services.
-It receives metadata, not saved settings or credentials, and distinguishes
-configuration from working connections. It can save requested Development slot
-and registration changes against the current revision, preserving other slots,
-fields and application extensions. Credential values stay behind references;
-provider validation still applies. Configuration removal is distinct from
-disconnecting, registering a provider client, session Save and publication.
-Through an application's declared
-development setup command it can check connections, start requested connection
-or verification work, cancel pending consent and disconnect an app connection.
-The person completes browser consent in Integrations. Colleague can open the exact
-development integration, or a Staging integration when the host supplies that
-view without requiring a development session. It knows which slot and environment are actually shown,
-including whether the displayed configuration has unsaved changes. Missing slots
-or failed loads are reported instead of claiming the requested integration opened.
-Reopening the same slot refreshes its connection status through the existing
-application command. Its configuration and connection controls are brought into
-view after loading, without moving keyboard focus. On compact screens, opening
-a project view reveals it; opening a coding conversation reveals chat. Colleague distinguishes hidden
-project views from the chat currently shown.
-Existing owner-only payment
-and advertising controls retain their account, environment, review and explicit
-confirmation requirements; development source may still address a real provider
-account. Colleague can report a session's database identity, schema counts and
-current query activity, refresh its schema snapshot, and request cancellation of
-one exact query. It can open Overview, ERD or Data, and distinguishes a loading or
-unavailable database from a loaded view. It can open an exact, fully qualified
-table in Data and report the actual selected table. First visits use the normal
-read; returning to a table preserves its mounted draft and results. Missing tables
-and running queries prevent selection. This does not prove a query succeeded.
-View selection survives navigation and
-reload through the URL. Switching between its three views preserves the mounted
-SQL draft; leaving or reloading the workspace does not preserve an unsaved draft. It receives no SQL, rows or credentials. A cancellation receipt
-is not proof that execution has stopped or changes were undone; engineering work
-still goes to coding conversations.
-
-Colleague can inspect Models without an open project, search role
-choices, preview their effect for the owner and collaborators, and save explicitly
-requested changes through the normal owner and revision checks. It distinguishes
-these future workflow choices from running agents, session chat modes and its own
-model. The owner can also ask for saved regular Z.AI setup facts without exposing
-a key or changing settings. Saved facts do not prove current paid-model access.
-Account connection and credential entry remain in AI Accounts. Complete
-product-operation coverage remains in progress.
-Regular Z.AI connection failures explain temporary overload or insufficient
-balance when reported by the provider, while preserving any existing saved key.
-
-Colleague opens one written conversation with optional speech controls from its
-header avatar, without Talk/Text tabs. Opening starts neither recording nor sound.
-Tap Talk for hands-free or hold for push-to-talk. Minimize retains audio and marks
-the header avatar, including active listening; its adjacent Stop voice button ends
-audio. X or Escape stops voice while preserving the typed draft and saved history.
-Messages scroll while the header and composer remain available. Model selection,
-Stop and Send/Steer share the composer toolbar. Colleague gives brief replies and
-expands when asked. The face and voice tools start visible as a small
-fixed overlay at the upper right. The larger face has both smaller voice buttons,
-with transparent space around it so text scrolls behind the face itself.
-The anonymous icon expands it and the small minus button hides it; there is no size menu.
-Hiding the artwork never replaces the conversation or rearranges composer buttons.
-Review/recovery and a stop control for hidden active recording remain reachable.
-Mobile uses the same controls in a full-screen frame.
-A project's Main agent retains its original coding chat, with voice controls
-beneath its face rather than beside Send. The same optional host artwork and voice controls appear in its
-existing coding chat; the retained target uses the original caption dialog when
-that view is absent. Tab from a nonempty message focuses Send/Steer; Enter sends it.
-
-Colleague and the project's Main agent share one voice window. Push-to-talk and
-hands-free work for both, including listening while an answer speaks. Voice uses
-the selected conversation's ordinary model, tools and permissions, with no extra
-interpretation call. Both use their ordinary transcript when present; Main's
-fallback shows recognized words and answers as captions. Microphone and
-spoken-reply choices are independent. A recording keeps
-its original destination and identity; the typed draft stays separate. Review keeps
-words until Send or Discard. Holding the Colleague avatar starts a reviewed recording.
-
-The voice window belongs to the application rather than the selected chat screen.
-Minimizing and navigation preserve its target. An explicit target change releases
-the previous audio and requires unfinished words to be completed or discarded.
-Stop speaking stops audio; Stop agent work stops the target's work. Installed male
-and female voices can be selected through the Voice settings cog for future spoken
-replies without changing the
-reasoning model. Access loss or leaving the application releases the microphone.
-
-Maintainers can develop Vibe64 inside another editor's preview. The development
-preview runs a complete editor with its own runtime state and an independent
-copy of a bundled, dependency-free Node example. The example has complete
-Genesis guidance, needs no database or external services, and preserves edits
-across preview restarts. Frontend changes update through the development server;
-server changes take effect after restarting Preview.
 
 The initial document shows a calm, branded loading screen as soon as it arrives,
 before the editor's styles and JavaScript: the Vibe64 logo and name, a slim
@@ -321,6 +13,15 @@ not started after about ten seconds, and explains a failed download or
 initialization, with the reload, instead of leaving a blank page or a loading
 message that never ends after failure. The editor itself downloads in few files,
 so a slow link waits on its bytes more than on round trips.
+
+Dashboard sections use a compact navigation selector on small screens while
+keeping the active form mounted across viewport changes. Resizing does not
+discard its unsaved values, validation feedback or loaded results.
+Full-screen mobile terminals expose an Exit full screen control that restores
+page navigation without stopping the process. Full screen reopens that view;
+collapsible task output retains its Collapse control.
+
+## Projects and sessions
 
 People can open or create a project, work in isolated sessions, and have a
 direct conversation with the agent while seeing the source, changes, running
@@ -811,6 +512,849 @@ implements the active plan and records unresolved decisions for the user. Direct
 Steering stays with the currently working assistant. Stop ends the turn: the
 next message is a new request, routed afresh, and never joins the stopped turn.
 
+Renewing a session keeps its current AI by default, while letting the person
+choose any other connected assistant application, provider, model, and thinking
+option for the fresh session. Vibe64 validates that choice when renewal starts
+and records it with the handover, so recovery and retries create the successor
+with the same choice. If the old model cannot prepare the draft, the person can
+complete the canonical handover template instead. Once the approved handover is
+accepted as the first turn in that fresh assistant conversation, renewal
+completes even if the model cannot answer it.
+The new session and its handover remain available for the person to repair an
+expired login, quota, or provider problem and continue. Renewal stops only when
+Vibe64 cannot establish the fresh conversation, its handover, or its saved
+source safely.
+When a completed renewal selects its confirmed fresh session, its link follows
+that session even when background refresh selects it first. Reloading or
+bookmarking the updated link keeps the new conversation. Other chat and project-view choices
+stay in the link; ordinary session-tab selection keeps its existing behavior.
+Failed renewals always offer an explicit Retry, including after reopening the
+dialog. Save or Update prerequisites can be corrected in the old session;
+Retry checks the current conditions before continuing the saved renewal.
+Archiving cannot remove the original session while renewal still reserves a
+private replacement; the original session and its Retry action remain available.
+Renewal takes its source identity from the project's configured authority and
+verified Git commit, or the server-resolved PR authority bound to that session.
+Renewal preserves a PR session's destination. Arbitrary legacy session metadata
+does not redefine authority.
+Retries keep the saved handover without asking the AI to write it again. If the
+source or conversation changed, the existing text returns for review with
+current source details before the person confirms continuation.
+
+A pin beside Save keeps one project session as the server-selected source while
+people browse other tabs. It protects that session from archive/renewal and its
+project from explicit or idle close, until explicitly unpinned. Pins survive
+reloads and daemon restarts, do not publish source, and preserve source checks.
+Saved-plan approval shows Implement plan, View plan and Stop; plan revisions are
+ordinary composer messages. Submitted workflow actions immediately show their
+pending label and withhold other actions until submission settles.
+
+## Connected repositories
+
+People declare connected repositories, such as libraries and assembled source,
+in the project's `vibe64.connections.json`, using Project settings or source editing, and can add
+repositories later. Stack describes technology and generic source treatment;
+it never contains repository identities or a starting connection list.
+Connections may use different package types from the app: each entry can
+choose an ecosystem type (npm, Composer, pip, Bundler, Go modules, Cargo, Maven,
+Gradle or NuGet) or custom treatment, or inherit the one default declared by the
+project's Stack. For every type but custom, Vibe64 itself makes a dependency
+connection take effect in the session, with no project command; custom
+treatment belongs to project scripts.
+The connection file travels with project source. Configuration requires
+the owner's connected account to have write access to the listed repositories.
+Configuration changes alone do not publish or merge work.
+
+Every session works in its own copy of each listed repository, kept beside its
+source. Workspace preparation makes the missing copies, gives the project's
+declared development commands a local map of them, runs ordinary setup
+followed by connected preparation and verification, preserving authored files
+and the copies' work on failure. For each typed dependency it puts the session's
+copy in place of the published package (for npm, every installed copy becomes
+exactly what npm would publish from it, kept in step on save while the session
+runs) and proves it is in effect; a connection that is not in effect blocks
+preparation with the reason, never falling back silently, and session status
+shows each copy's state. A connection nothing in the session installs blocks
+neither preparation nor Preview: preparation, session status and Connected
+repositories say it is connected, but nothing here installs it, so remove it
+or install it. Nothing Vibe64 generates for it is committed, so a
+saved commit, and everything built from one, uses published packages. Update brings every copy onto
+its repository's main with the session's own repository; a copy that conflicts
+stays as it was and its conflict is reviewed and repaired like the session's own,
+and an interrupted Update recovers the copy it was applying. Save pushes each copy that has work straight to its main first,
+then the session's own repository, and refuses before pushing anything while any
+of them is behind its main. Save pins each composition copy's saved commit in
+the project's tracked connections lock, in the same commit as the session's own
+work, so the project's main names exactly what it was saved with; dependencies
+reach Staging and Production only as published versions, which Save adopts in the
+project's manifest and lock. A Save stopped after a copy pushed says so and is
+retried by saving again. The unsaved badge, the check for newer saved work,
+turn checkpoints, archive recovery and renewal cover the copies too. A session
+that cannot Save because its main has moved on is told so plainly, the same way
+on the page, in Save's answer and to its AI: how many newer saved versions, when,
+which session saved them (only as Save recorded it) and how many files, with
+Update, then Save, as the fix and never a merge.
+
+## Saving and source control
+
+File Save writes the session file. The chat and Changes actions instead open a
+compact Save changes review with the changed-file count, View diff and exact
+destination. Local and Vibe64-only projects offer Save; GitHub offers Create
+draft PR and Commit & push.
+The Save control uses a floppy disk, combined with a translucent Git commit
+symbol for GitHub destinations. Its hover hint includes the save operation and
+repository/branch; ordinary sessions no longer repeat that line above the chat.
+Update uses a branch-sync icon; Create/View PR uses a distinct pull-request icon.
+The server rejects an outdated destination
+review. Working files, recovery checkpoints, project versions, database rows,
+conversation history and publishing to staging have separate effects.
+
+Every project has exactly one source authority. For a GitHub-connected project,
+the configured GitHub branch is authoritative. For a Vibe64-only catalogue
+project, Vibe64's own repository is authoritative. For a standalone local
+project, the folder the person opened is authoritative and Save records the
+session's work there as an ordinary local commit. A PR session has an explicit
+GitHub branch authority of its own; publishing its work does not change the
+project authority or notify sessions that track a different branch. Catalogue
+session creation offers a visible Work on choice: the project branch, Create a
+new branch, or Use an existing branch. New branches have a name and a source
+branch; an existing name is rejected before submission. The default remains
+the project branch, and database scope still determines session limits.
+Explicit branch destinations survive renewal and archive indexing. Choosing a
+branch for a new session does not switch another session's files or database.
+GitHub project owners can require PR publication in the Vibe64 workflow. This
+does not retarget existing sessions or replace GitHub's own branch protection.
+The Save dialog follows that choice: Commit & push is primary when direct
+publication is allowed; Create draft PR is primary when a PR is required.
+Sessions already attached to a PR keep Commit & push as their primary action.
+If GitHub rejects a push because a PR is required, the failure preserves the
+work, shows GitHub's reason and offers Create draft PR. Other push failures
+keep their own explanation. Local and Vibe64 Git projects keep their Save flow.
+
+Standalone projects expose Fetch, Pull, Push, Switch branch, New branch and
+per-branch remote settings. Branch changes require a clean original folder and
+no unfinished Git operation. Existing sessions retain their branch binding;
+switch the folder back before accepting their work. Branch changes never push.
+Their project header keeps the new-session + beside the project name and one
+compact Git dropdown. A badge signals incoming/outgoing commits or a failed
+check. The dropdown contains sync status, Fetch, Pull/Push with commit counts,
+remote destinations, the last check time and settings. Small screens show an
+accessible Git icon so the + stays visible. Session limits, creation permissions
+and Git review/confirmation remain unchanged.
+The original folder's checked-out branch and native Git configuration determine
+separate pull and push destinations; Vibe64 never assumes origin or main.
+Fetch reports incoming and outgoing commits without changing working files.
+Pull updates a clean local baseline, with an explicit merge when histories
+have diverged. Push separately publishes saved local commits without force.
+Terminal Git remains available. If it rewrites the baseline, a person can
+review and reconcile an existing session's changes onto the new history,
+keeping its conversation and recoverable work. A catalogue project's source
+authority and its Save and Update workflow remain unchanged.
+
+The muted repository action remains clickable to request fresh status from
+the server. It shows “Checking…” while waiting, then reflects the latest Save
+or Update state without invoking either action. Repeated clicks cannot start
+overlapping checks; archived sessions, suspended source access and repository
+operations still block the control.
+
+All catalogue editing happens in isolated session checkouts. A catalogue
+project's container is never an application checkout and is never used as a source or
+cache. Vibe64 may keep a disposable local mirror of GitHub history solely to
+speed transfers, but sessions still clone from GitHub, every successful Save is
+verified there before the mirror is refreshed, and a missing or stale mirror
+can never change correctness. Vibe64-only projects use their Vibe64 repository
+directly and do not retain another project-level checkout. A new catalogue project
+is not ready until its authority contains its initial Genesis foundation and
+can create a session.
+
+Vibe64 preserves the exact output of managed Git commands so file discovery,
+binary content, and verification checks see the same data as ordinary Git.
+Managed Git and GitHub commands share a thirty-second execution budget with
+their credential lookup. A slow command is not reported as a disconnected
+assistant. Vibe64 waits for execution cleanup before returning its result,
+distinguishes connection failures from timeouts, and never automatically repeats
+a write whose result is unknown.
+When such work fails, the assistant identifies the affected action, confirmed
+completed work, what remains undone or unconfirmed, and the next safe step.
+It distinguishes an action that was never attempted from one whose effects
+need checking, and does not present an unproven cause as a diagnosis.
+It manages project access, credentials, development environments, application processes, previews,
+browser identities, and attachments without putting private machine state into
+the project. Chat attachments have readable image or file references for every
+supported assistant. People can open attached images, download files, and return
+to sent attachments throughout the conversation and its archive. Selecting several
+files shows the whole queue immediately and uploads them in order without manual
+retries for ordinary contention. Brief assistant preparation keeps uploads pending;
+typing and cancelling queued files remain available. Removing a
+queued upload removes its unchanged reference; editing the message alone does
+not remove a file. The running OpenCode terminal accepts files from a picker,
+drag-and-drop or the clipboard. It inserts retained file references and leaves
+sending the prompt to the person using the terminal.
+It shows clear status and failures and lets people retry or ask the
+agent for help. When a provider reports exhausted quota or another account
+failure, completed project work remains available and the conversation gives a
+direct route to the relevant account recovery. Non-urgent background checks
+favor useful freshness over constant polling: hidden views stop checks that
+serve only that view, returning
+to a view refreshes it promptly, and repeated failures slow recovery checks.
+Open sessions that choose the same coding-assistant application
+share one running assistant service, and that service stops when its final
+session is archived. Suggestions and focused helpers use their own Quick helper or
+Explain & check destination in independent scopes; cleanup ends their native work without
+rebinding or stopping the working chat. A helper may use another orchestrator.
+Suggestions and tool-free helper conversations can run alongside preview and
+foreground work. Only operations that change shared source or prepare its
+environment require the source lock. A ready preview replaces any stale error
+from an overlapping start request.
+People can inspect and explicitly restart the application while the assistant
+is working; automatic startup waits until that work is idle. Targets can declare
+named text parameters with defaults. Preview options presents those fields,
+validates required values, and applies them only on Run or Save and restart.
+People can remember values for that project and target in the current browser.
+Selecting an application identity returns the assistant's browser to managed
+Preview if it has navigated elsewhere, without requiring a manual browser reset.
+Identity selection within Preview preserves the current page.
+Assistant browser tools consistently identify the managed Preview address for
+navigation, keeping direct application addresses in diagnostics. A missing
+Preview address is reported as unavailable.
+Saved development Env values are available to coding agents, their managed
+browser, and browser test commands. Newly started processes read current values;
+each managed shell command reads current project Env even when the conversation
+started before those values were added. Tool help remains available before browser
+test dependencies or their matching runtime are prepared, without launching a browser.
+Credentials need not be copied into chat or source to inspect an authorized site.
+Agents read the exact contracts Vibe64 owns, such as its Stack sections and the
+Preview identity protocol, with `vibe64-helper spec`, so they never reconstruct
+them from Vibe64's own source.
+Agents have a single known session-summary command for current resource readiness,
+setup commands and managed tool entry points without secret values. Browser-suite
+readiness distinguishes dependency preparation from exact runtime support before
+any browser starts. An unprepared managed database reports preparation and its
+recovery step instead of attempting a connection with unproven credentials.
+Agents can run a browser suite against a project's declared test Preview target.
+Vibe64 starts that target, waits for readiness, uses its application identity,
+and restores the previous Preview when the test command finishes. The project
+owns disposable test data and suppression of external effects. Competing target
+changes are refused while the suite owns Preview, and cleanup failures remain
+visible. The same commands and instructions apply to every assistant.
+Related checks share one suite startup and one restoration for the whole command.
+Cancellation waits for the command and its children to stop before restoring Preview.
+Agents can inspect the current run and cancel its exact ID; repeated cancellation
+joins the same cleanup. Failed cleanup or restoration retains ownership for an
+explicit retry. These controls introduce no background polling or restart loop.
+Shared guidance keeps ordinary browser preparation incremental and separates
+fresh-database proofs from routine checks.
+When the host records a process/thread denial during a failed browser command,
+the caller sees the resource diagnostic and incident reference for investigation
+before retrying.
+If another assistant operation briefly blocks automatic preview startup, Preview
+waits and retries without raising an error. Other startup failures appear once
+with a retry action.
+A prepared preview can start while another assistant operation holds the session
+lock. Vibe64 checks the current setup recipe and environment first; preparation
+that changes files or resources still requires the lock.
+Project-understanding warnings do not replace the application preview. People
+can read a persistent warning, recheck setup, and keep using the preview's URL,
+reload, and navigation controls. Starting an application still requires valid
+launch settings.
+Setup help opens a Project setup AI task even while the main assistant
+is working. This applies to setup warnings, inspection failures, starting through
+conversation and adopting an existing project. The request includes the reported
+problem or project purpose and preserves the main conversation and its draft.
+Starter installation still waits for active source work to finish.
+Importing an authenticated web application includes a conversation about Preview
+identity. The agent asks which existing development accounts represent admin and
+other needed roles, and which is the default, reusing prior answers. Account
+identifiers suffice; it does not demand passwords or choose privileges for the
+person. Configuration waits for their choices. Deferred access remains clearly
+pending without blocking independent setup, and public or non-web applications
+do not require it. Import never silently creates users or changes their roles.
+Commands and background processes started for a session remain owned by that
+session and stop with it, even while the assistant service itself is shared.
+Assistant terminal commands retain readable shell text through the session
+wrapper instead of displaying an encoded payload and an inline reconnect warning.
+
+## Workspace setup and services
+
+Declared development commands select explicit language toolchains supplied by
+the host. Missing tooling remains a preparation error; a successful toolchain
+check is separate from proving the application's connected-source resolution.
+
+When declared environment resources are missing, the project shows a setup
+explanation and a direct route to Env, with missing variable names available on
+demand. This works even when the project declares no runnable outputs.
+Rechecking setup clears the notice once the requirements are satisfied.
+Vibe64 never invents resource values or provisions standalone infrastructure.
+Projects with only terminal or downloadable outputs explain how to run them
+without displaying unavailable browser controls. Projects with no runnable
+output remain usable through the conversation.
+
+Projects can declare foreground development services shared across sessions.
+Starting an output starts those services once. Stopping one Preview leaves them
+available; project Close and inactivity shutdown stop all project work, including
+shared services. Failed cleanup is reported before a project can be considered
+closed. Idle services continue to consume and be charged for their resources.
+
+Declared supporting services can stay warm independently of Preview and individual
+test runs. A project can choose one shared instance or one per session. Separate
+session instances do not replace each other; ending a session cleans up only its
+instances, while closing the project cleans up all of them.
+
+## Preview
+
+Applications in Preview can request the person's microphone and play audio
+through the browser's ordinary permission controls, on HTTPS or localhost.
+Local Preview preserves the editor's loopback hostname through application login
+and live connections.
+The coding agent’s managed browser retains its page and login between tool
+commands, until its session, Preview or browser lifecycle ends.
+Managed browser navigation uses the current launch access without exposing its
+token, and managed browser-test setup includes Git for repository fixtures.
+Managed test suites restore Preview's prior running or stopped state.
+Cross-project agent coordination appears in chat with visible sent receipts and
+distinct incoming/outgoing bubbles with outside robot avatars, readable Markdown
+and expandable long messages. Requested answers are sent back to the originating
+project rather than only reported to the person. Agents coordinate within existing authorization
+and bring new permission decisions to the person without circular requests.
+
+Preview visibly identifies a declared test-data target and managed browser-test
+handover. It shows restoration in progress and retains a red recovery notice
+after failed cleanup or restoration, instead of presenting test data as normal.
+During edits the embedded app stays interactive beneath a small **Work in
+progress** bar. A failed or stale server awaiting automatic recovery shows
+**Server will be restarted soon**. Recovery waits for edits to stop and uses
+the app's existing output commands, with one attempt before manual recovery.
+The diagram keeps the working space: routine search and Fit
+stay visible, while occasional display and arrangement controls live in an
+options menu. Overview concepts can be dragged continuously without waiting for
+saves or jumping on drop, and retain their positions when reopened. It shows main actors with explicitly assigned supporting tables,
+including tables several relationships away. Opening an actor fades the overview
+behind the real ERD of just its contained tables, with its main table central and
+supporting tables around it. A small loading indicator keeps progress clear
+without covering the diagram area in flashing placeholders. Real tables start fully opaque; selecting a table
+keeps it and its direct neighbours solid while dimming unrelated tables. Hovering
+connections does not change which tables are dimmed. The shared table/field sidebar follows selection.
+Scoped tables can be dragged by their headers, with their arrangement retained
+while exploring. **Data overview** closes the detail layer and restores
+the unchanged overview. **Review N ungrouped tables** asks the coding agent to
+classify Other tables while preserving existing groups and manual choices.
+Opening Data retains the originating diagram, and a labelled Back action restores
+its selection, expanded fields, positions and camera through a short transition.
+The data sidebar reveals the selected table. Database Copilot shows its current
+table context and captures it with each question, so “this table” refers to the
+selection at the time of sending. Project agents can inspect the main ERD’s
+table rectangles and routed connections and submit revision-checked table moves
+through the existing database command. Changes preserve unrelated layout state
+and reach other viewers; returned prior positions allow reversing the batch. Every unassigned table remains available under Other tables. Balanced
+generation targets 5–10 business concepts and their main business connections;
+Very abstract targets 3–5 broader domains. All connections remain inspectable on
+request, retaining actual table endpoints and schema cardinalities. People can edit the
+grouping, promote a supporting table, or merge an actor into another. Their
+configured assistant can generate an unabstracted, balanced, or very abstract
+view and place important actors centrally with supporting actors spreading outward. Collapsed card area reflects table count, with a maximum 2× difference. Generation can replace the whole
+grouping or process only previously unreviewed tables, preserving manual choices;
+tables deliberately left in Other tables are recorded as reviewed. The definition
+lives with project source so it is reviewable, versioned and maintained when the
+schema changes; displaying it does not require an AI call. The same grouping,
+main connections and actor positions work across session databases with the same
+schema. MySQL database names are resolved from the selected session; PostgreSQL
+schema distinctions remain explicit. Actual missing tables or connections still
+need review.
+In mixed-model Codex chats, switching after Astra compacts can recover the saved
+readable conversation for DeepSeek or GLM without an extra AI call. Ordinary single-model chats require
+no recovery. Unsupported histories, including Undo boundaries, non-text attachments
+or excessive size, explain why the handoff cannot proceed rather than silently
+dropping context. The saved conversation remains intact.
+The first project message carries the relevant Genesis task prompt; later
+messages and active-turn steering stay concise instead of rebuilding it. The
+project's durable operating guide is composed by Genesis and supplied with
+Vibe64's managed-session instructions to JSKIT's shared conversation runtime.
+That runtime installs and maintains instructions for Codex, Claude and OpenCode
+without copying them into ordinary messages or creating extra assistant turns.
+Standalone CLI conversations retain Genesis's generated hooks and plugin. Both
+kinds of conversation can share unchanged project hooks because delivery belongs
+to each native conversation. Explicit instruction changes apply before new work;
+compaction and reconnection preserve the current supplied instructions.
+Senior/Junior selection, Auto planning and coding, Senior's review of a plan and a plan's passes
+remain Vibe64 turn orchestration; Genesis does not route those turns. For a new project, the opening conversation first establishes
+what the person wants to make, who it is for, and the first useful outcome, then
+asks before selecting any technology.
+Before starting foreground assistant work in an idle session, Vibe64 refreshes
+outdated unmodified Genesis skills and missing or outdated agent integrations
+through Genesis's own synchronization. Generated Claude settings preserve
+user-owned settings and unrelated hooks. Codex receives the complete session
+guide without truncating its skills or managed-operation rules.
+Customized skills are preserved and changes remain visible in the source diff.
+Incomplete project setup declarations defer this automatic refresh so people can
+continue chatting with the assistant to repair them.
+Pending host-managed resources also leave starter selection, project inspection,
+and chat available. Starting the application still requires its normal resource
+and workspace preparation.
+Starter selection waits briefly for session initialization. Once its source is
+added, a later setup-check failure is shown as a setup problem with recheck,
+without presenting the completed import as a failed action.
+The official JSKIT choices are Basic app, App with no users, but a database and App with users, with
+ready server, client and browser tests. Database adds persistence without login;
+Accounts adds authentication and persisted profiles. Database-backed starters
+declare separate integration and browser-test databases.
+Background connection checks and active-turn steering do not perform this write.
+Already-loaded guidance becomes current through the assistant's normal context
+refresh lifecycle.
+An unavailable project skill package leaves chat usable and identifies the
+workspace preparation needed to restore the project's declared dependencies.
+Update marks preparation as required before replacing session source, even
+when its setup commands stay the same, and preparation then runs unless the
+source, its connected repositories and the recipe are exactly what the last
+successful preparation prepared. One preparation runs at a time in a session:
+other tabs and turns watch it, and an Update started meanwhile waits for it,
+saying so, instead of being refused. A refusal while the session is busy names
+what holds it. People can also explicitly rerun a previously successful
+preparation to repair missing installed dependencies.
+
+Independent editors sharing a Preview domain can have separate route
+namespaces, so cloned projects and sessions do not contend for one Preview address.
+
+## Databases
+
+People can explore a project's database through a readable relationship diagram,
+including persistent SQLite databases as well as MySQL and PostgreSQL. SQLite
+uses the project's declared filename, enforces read-only inspection, and supports
+deliberate row edits through the same explicit unlock and confirmation controls.
+Project members can browse and work with the database regardless of AI access.
+Database Copilot uses the asking person's Explain & check model, from the team
+setup unless they are the owner, and checks that destination for them. A team
+member's Copilot remains usable when the main chat runs on an owner's personal
+subscription. The Copilot names its effective
+model; unavailable AI does not prevent database browsing or editing.
+The diagram lets people explore their data,
+starting with its keys and expanding detail when needed. Large diagrams load
+without blocking typing or navigation while their connections are calculated.
+Expanding fields keeps every table in place and preserves the current zoom.
+Connections identify
+the linked fields and their relationship, remain traceable while tables move,
+and avoid covering tables where space permits. People can search fields, focus
+on a table's neighbours, arrange or group tables, pin important positions, undo
+layout changes, and keep named views. The session's diagram layout is shared
+among its users: moving a table updates the other open diagrams automatically.
+Data overview is the default database view, followed by the detailed ERD and
+the query/data view. Opening the default view does not rewrite the URL or
+interrupt a person's navigation away while the database loads.
+
+People using a managed shared development database can explicitly allow multiple
+open sessions up to the ordinary session limit. Settings warns that all sessions
+share the same database. They can disable this permission while work remains
+open: existing sessions and data stay intact, while additional creation is blocked.
+
+## Chat and conversations
+
+Main chat, temporary chat and AI task history load ten real messages at a time. A request and its answer count
+separately; reasoning and progress stay visible without consuming that allowance.
+
+When creating a temporary chat, people can explicitly include up to forty recent
+visible Main messages as bounded text context. The copy is fixed at creation,
+excludes hidden reasoning and internal instructions, and reports any size-based
+omission. Main and the new conversation continue independently while sharing the
+same session source; later messages do not flow between them.
+
+Sending to Codex reuses the project's environment when current resources and
+Env files are ready. Missing or changed preparation is completed before delivery;
+current account, workspace and delivery checks remain required.
+Codex, Claude and OpenCode share a lightweight project-format check before
+refreshing their project guidance, avoiding a full application inventory merely
+to determine compatibility.
+Operators can investigate slow assistant delivery through content-free timings
+shared across these engines, distinguishing preparation, native acknowledgement,
+receipt storage and the first response.
+Each session also keeps a private, bounded timeline of what happened to it, read
+with `vibe64 timeline` on the machine that runs it: turns started, steered,
+ended, cancelled or stopped with who asked and why, conversations opened and
+closed, Claude Code processes started, stopped and exited, browser tabs
+connecting, disconnecting with their reason and reconnecting, server-side
+request failures and the server stopping. It holds ids, states, reasons and
+codes only, never message text, and nothing sends it off the machine.
+
+Prompt suggestions follow the person's current draft first, then the latest
+conversation, grounded in the project's purpose. They help express the current
+intent instead of repeating finished work or proposing unrelated generic tasks.
+Changing the draft cancels superseded suggestion work without sending a chat
+message or stopping the main assistant. Otherwise suggestion work runs once per
+real change: a run whose AI turn has started still finishes when the page stops
+waiting for it, the page's next request for the same conversation and draft
+joins it or reads its result, and that result stays until the conversation,
+draft or helper changes. Every helper turn keeps to its workload's time limit,
+its process's start included.
+
+Main conversation, temporary assistance, AI tasks and database copilot share the same
+conversation presentation. User-facing temporary chats and AI tasks have main chat's tools,
+capabilities and project access in Codex, Claude Code and OpenCode, without separate permission
+modes.
+Temporary model and thinking choices come from the connected service's current
+catalogue, including new Codex models and OpenCode models. Each chat or task retains its own role and selected model without changing Main chat.
+A Fix it with AI or Custom turn can use another assistant application; returning
+to Senior or Junior retains the conversation already held by its effective assistant.
+The server keeps their conversations, settings, drafts and sent attachments
+until explicit Close. Reloading or navigating away does not stop their work;
+returning restores the same chats and the open task. Reload opens Main chat; saved temporary chats
+remain available through Temporary AI with their drafts and history intact.
+Returning from another chat shows Main's latest messages. A server restart retains their history and
+stops any work whose observation was lost until an explicit Send or Resume.
+People can keep typing and use Steer during active temporary or task work, with Stop
+still available. Guidance reaches the current native conversation; it does not
+switch its model, re-prepare project source or add messages to main History.
+A composing host may present a task of its own in the same AI task window,
+including before a project session is open. The host owns that task's
+permissions, persistence and actions.
+Their messages stay out of main History. Close stops the conversation and any
+active goal, confirms cleanup, and deletes its conversation data and attachments
+while preserving project edits. Failed cleanup remains visible and retryable.
+Closed Claude chats stay closed through assistant changeover and server shutdown.
+Shutdown can also stop retained Claude processes after Main moves to another AI,
+while preserving the new selection and conversation history.
+Successful Close removes that chat or task from other connected browsers; reconnecting
+reconciles missed closures. Draft saves wait for brief assistant-operation
+contention and retry automatically when it remains busy.
+Opening a new session keeps main chat visible while the assistant prepares.
+Temporary-chat and AI task conversation restoration waits for confirmed assistant readiness on startup
+and reconnect, then retries any remaining assistant-operation contention
+automatically. This expected wait shows no error and needs no Try again.
+Genuine load failures remain visible and retryable.
+Main chat, temporary chats and AI tasks keep an ordinary send pending until delivery is confirmed.
+An interrupted attempt shows compact red error text and Retry inside its message.
+Retry keeps the original identity: Main resubmits through the existing coordinator
+when no matching route is recorded; an attempted native dispatch checks its receipt
+without sending another copy. Only confirmed failures offer Edit and Cancel.
+Confirmed preparation refusals before
+admission keep the original request available for Retry after preparation is ready;
+unknown delivery checks do not authorize another send. A late receipt clears stale delivery warnings.
+
+Sending a temporary or AI task message shows it immediately, including while its conversation
+is being created. Sending and assistant work have distinct status labels. Failed
+messages retain Resend, Edit and Cancel; retry preserves the original request
+and leaves a newer draft and its attachments intact.
+Temporary chats and AI tasks show who is typing in that same conversation, using the main
+chat's indicator. Switching chats, sending, or leaving clears that presence.
+New Temporary AI replies received while that conversation is hidden mark its
+tab and the top mask icon, or the session-actions menu when collapsed.
+The indicator clears for each conversation when it is viewed; opening the menu
+alone does not clear it or any session-renewal reminder.
+While the AI task window is hidden, its tray chip shows when the task needs the
+person, and a Chat dot shows that the AI is waiting for an answer.
+While a task's check runs long steps, the window names the step it is on, how
+long that step has run and the newest line it printed, so a slow step reads as
+working rather than hung; how the check ends is unchanged.
+Internal helpers retain their deliberate execution restrictions.
+
+If Codex or OpenCode loses its server-side observation of a conversation, Vibe64
+stops native work and verifies the stop. When the individual conversation cannot
+be stopped through its control connection, Vibe64 uses the existing process
+owner; stopping a shared process can affect its other conversations. An
+unverified stop retains active ownership and keeps Stop available. Verified
+stops remain stopped until an explicit Resume or Send. Drafts remain editable
+during recovery. Connection checks retry an unconfirmed stop through its retained
+owner before reconnecting; a transient stop failure does not require restarting
+the editor or replacing the conversation. Recovery never repeats a sent message.
+The composer updates from external state without losing
+focus or selection.
+
+Main-chat delivery recovery offers immediate Cancel for failed local attempts
+and reconciles successful Retry receipts so stale error controls do not remain.
+
+Main chat, Temporary chat and AI tasks present timestamped messages in chronological order,
+including replies streamed while follow-up questions are sent.
+
+With the person’s authorization, an assistant can send another open project a
+message. Its pinned/selected session receives it in Main chat by default; an
+exact session ID addresses a particular colleague, including in the same project.
+Replies target the original sender’s exact session. Self-messages are rejected. Closed projects and
+missing selections produce errors. Assistants can reply with progress or a
+published version; these messages preserve existing permissions.
+
+Coding agents can send a request to another open project's selected Main session
+without waiting for its assistant to start or reply. Sending reports acceptance;
+the recipient can independently reply later. Closed projects, missing selections
+and unavailable assistants remain immediate errors.
+
+When switching ordinary Main chat between Claude and Codex, people keep the
+visible discussion up to the destination's available normal context. Original
+text and attribution carry across without reasoning or a generated summary.
+Oversized transfers omit older complete messages while saved history stays intact;
+the destination retains working space without enabling extended context settings.
+
+## AI accounts, models and goals
+
+Every Vibe64 editor uses the same AI Accounts screen and provider
+configuration. Account settings offers Codex with OpenAI, DeepSeek and GLM, Claude
+Code with Claude, DeepSeek and GLM, and OpenCode's provider catalogue. Under
+Advanced, the owner can also point each of the three tools at a model server they
+already run or reach (a custom endpoint: base URL, model name, context length and
+an optional key), which Vibe64 checks with one request but never installs, starts
+or polls. Vibe64
+includes no AI of its own and never falls back to a free model; the free option
+is GLM-4.7 Flash with a free Z.AI account. Connections are grouped by orchestrator, with each independently configured provider
+listed under its owning orchestrator. Manage opens that exact pair with
+no provider selector. After connecting, optional model suggestions stay with the tool selected for
+setup, even when the same key also works with another tool. Add connection offers only orchestrators with missing
+connection options, then only their unconfigured providers. Expired or failed
+configured connections remain under Manage for reconnection. When every
+available connection is configured, Add connection is disabled. Each saved DeepSeek or GLM connection belongs to one orchestrator/provider.
+Different keys or deliberately equal keys can be saved independently. Setup,
+checks, replacement and removal affect only that pair.
+Provider credentials and shared model-routing assignments belong to the
+editor's account storage, outside the project. Native Codex and Claude credentials keep
+using the host's existing account context, including in a nested development
+preview. Hosts supply account storage and management permissions; they do not
+maintain a separate provider setup implementation.
+
+AI onboarding makes connecting a frontier model the first thing a new person
+does. It is one shared full-screen flow, used unchanged by every
+editor: a short "why intelligence matters" screen, then Claude (crowned,
+recommended), Codex, DeepSeek and GLM, stacked in one ranked column with honest bullets, each
+plan's official name and price first and the suggested budget beneath, with
+the GLM card marking the free option (GLM-4.7 Flash with a free Z.AI account), then
+the existing AI Accounts setup for the chosen provider and, when an existing
+main AI would change, one plain "build with it or keep the current one"
+choice, then a success screen once Colleague has a Senior model, where
+Colleague says hello as proof it answers (or says why it could not) before
+Start building opens Colleague. Until AI is set up, a
+gold Set up AI button in the top bar reopens it. Prices, plan names and sign-up links live in one small data module
+so they are easy to correct. The flow opens by itself only for someone who can
+connect AI (the local user, or the signed-in owner), only after AI status
+has loaded without error, and only while no AI is connected; the free GLM
+option counts as set up, while Redo still recommends Claude. **Set up later** snoozes it for a day in
+that browser, with no server state. **Redo onboarding**, in the account
+menu beside Account settings and in AI Accounts, reruns it at any time,
+showing what is connected; it can add a provider or change the main AI through
+the normal routing review, and never removes a connection.
+The main AI is the provider behind the owner's Senior, named with its tool when
+that is not the provider's own ("DeepSeek, via Claude Code"); the crown stays
+on Claude's card as a recommendation, never a status. DeepSeek connects inside
+Claude Code. In a workspace with a team, once Claude is the main AI and the
+team setup is empty, a card offers to let the team use the workspace with one
+DeepSeek key running inside Claude Code; it fills the team setup with
+recommended DeepSeek models, then says Team AI is ready with a link to the
+team's models. Not now hides it for a week in that browser.
+
+The chat selector stays focused on choosing among AIs that are already
+configured and connected. With no connected AI, the session picker directs
+people to account setup. A host may contribute an always-available built-in
+OpenCode connection and identify one connected provider as the preferred
+new-session default. Workspace owners manage account credentials and add
+further connections in the separate account-management area. A connected
+Codex account shows its ChatGPT email when available; API-key access
+does not invent an account identity. Connected accounts offer Disconnect.
+Account setup keeps its title, connection status and Refresh action in one
+wrapping header row.
+Team members work on the owner's team setup, never on a personal plan, so a
+team member opens no project (practice projects included) until that setup has
+a Workspace-use model. They see "Team AI isn't set up yet" naming the owner,
+with Check again; the owner, who is never blocked, sees "Team members can't
+open projects yet" with Set up team AI in their project list. Local Vibe64 has
+only its owner and never shows either.
+Codex connections remain usable when a successful native login omits OpenAI's
+account identifier. Vibe64 tracks each successful sign-in separately, preserves
+that local identity across restarts and token refreshes, and retires earlier
+helper work when the person signs in again. It never invents an OpenAI account
+identifier or rewrites the native credentials.
+Existing installations receive historical metadata repairs through numbered
+state upgrades with read-only preflight, warnings, backups and a record of
+completion. Errors block activation. Ordinary account reads do not repair old
+formats, and the Codex identity upgrade does not rewrite project source.
+An overdue AI-settings upgrade reports the administrator's stop, upgrade and
+restart steps in the affected screen instead of a generic server error.
+Routing upgrades preserve saved destinations, conversation identities and
+delivery evidence, including archived, temporary and AI task conversations. An old helper
+choice still awaiting owner review became Quick helper off, with a warning. Interrupted publication
+resumes from the same prepared changes and retains the original backups.
+
+Codex code sign-in presents preparation and authorization as two clear steps.
+The full one-time code stays on one line beside Copy, with one primary action
+to continue to ChatGPT. Reference screenshots open on request, and the flow
+remains usable on narrow screens and in either theme. The settings and continue
+actions share a row when space permits, Previous step and cancellation sit beside
+sign-in status, and the login terminal uses a separate shaded surface. Once the
+code is ready, authorization shows no repeated introduction or waiting message.
+Each distinct
+connected OpenCode provider route remains its own choice, including separate
+plans from the same provider. The chat selector shows only models the host
+currently permits, while a host model-access policy can expose one recommended
+recovery model and give the owner a warned switch for broader access. Starting
+a session presents the configured list promptly without waiting for an AI
+provider to start or discover models. People can switch the assistant application,
+provider or model between turns without replacing the session or its files.
+An exhausted provider cannot trap an idle conversation behind a pending
+automatic continuation or review. Choosing another permitted assistant cancels
+that scheduling, confirms helper cleanup and retains uncertain delivery evidence
+without resending. An existing turn checkpoint remains valid when later failure,
+Stop or restart observations describe a different outcome for that same turn;
+the first checkpoint retains its tree and original outcome.
+Returning to an application reuses its previous native conversation. OpenCode
+creates its own conversation IDs; Vibe64 saves them across restarts and application
+switches. The next
+ordinary message carries recent history for a new application, or missed and
+corrected messages for a returning one, before the person's request. Choosing
+an AI alone sends nothing. An unavailable old connection does not prevent
+choosing a connected replacement. Conversation undo is unavailable; history and
+source control remain available. Leaving a model's
+thinking choice at its provider default leaves that choice to the provider
+instead of silently selecting another listed option. Vibe64 also respects each
+AI's declared response capacity rather than assuming every model can produce
+the same size answer.
+Codex offers OpenAI, DeepSeek and GLM as named provider choices. OpenAI retains
+ChatGPT device sign-in and OpenAI API-key setup; DeepSeek uses its own API key,
+and GLM offers separate Coding Plan and Pay-as-you-go API connections. Models
+and connection messages name that Codex sign-in Codex (OpenAI); its models keep
+their GPT names.
+The pay-as-you-go option for Codex and Claude Code still needs live access and
+billing verification with a Z.AI account without a Coding Plan. It checks the
+selected orchestrator's protocol before saving a key and never copies a saved
+Coding Plan key into the API connection. Regular API access through OpenCode
+remains available. Provider URLs and supported models are
+curated by Vibe64, with no custom URL field. Each connection has a private key
+and uses its provider's name automatically. Connecting or removing one preserves the others.
+Routed Codex conversations switch models and providers within the same native
+conversation, preserving its history without restarting the shared assistant
+service. Older conversations already stored in separate provider homes retain
+their history; an unsupported adoption is explained before sending. Switching
+between different assistant applications retains the existing changeover behavior.
+Routing offers qualified model–orchestrator combinations. Connecting a key does
+not prove history can pass safely between models; unverified choices show
+Compatibility pending. The Codex runtime preserves native history and translates
+recognized foreign reasoning into readable historical context when OpenAI needs
+it. Handoffs to an image-capable model preserve screenshots from compacted
+history as images alongside their original conversation context. Handoffs do
+not add a summarization call. Long saved Codex transcripts remain eligible for
+recovery when their effective summarized history fits the request size bound.
+Translation enforces that bound after conversion. Readable messages from native
+helper agents survive a switch after compaction, with their attribution intact.
+Encrypted portions that another provider cannot read are explicitly marked as
+unavailable; their saved originals remain intact. Native compaction must finish
+before work continues; a provider context rejection remains an explicit failure,
+with saved history and existing edits retained. Vibe64 does not automatically
+replay a failed turn or promise that arbitrary history fits every model.
+Undo cannot cross a Codex provider switch.
+Helper work uses the actor's effective Quick helper or Explain & check model and
+its connection.
+The GPT models and thinking choices come from the connected Codex service,
+so newly available GPT models appear without an editor update.
+Custom model discovery and Apply use the same Codex catalogue revision, including
+when switching to DeepSeek or GLM. A provider filter alone does not make a choice stale.
+After Codex login or logout, an unfinished account transition automatically
+retries on the next ordinary account status check, including after a service
+restart. Recovery uses the saved credentials without asking the person to sign
+in again. Confirmed recovery clears the earlier login error; unverified runtime
+shutdown remains a visible failure.
+Completed helper cleanup is acknowledged by its waiting task, so account
+switching does not report a second cleanup failure for an already retired thread.
+Once the old assistant process is confirmed stopped, unfinished helper-history
+cleanup stays recorded for retry without preventing logout or a successful new
+login from becoming available. Unverified process shutdown still blocks the
+account transition.
+Claude sign-in, sign-out and Remove AI never stop or wait on running chats,
+goals or Colleague answers; the account's new state shows as soon as Claude
+Code's own sign-in or sign-out finishes. Work in progress continues on the newly
+connected account, and after a sign-out its next request ends at once with a
+clear not-connected message instead of hanging. A chat turn the account stops
+anyway, signed out while it runs or switched to an account its person can't use
+yet, waits and says so; once an account they can use is set, it continues by
+itself, once, whatever it was doing. A goal the account stopped (its turn signed
+out, a restart finding its account unusable, or a Codex account change it can't
+run on) waits and continues the same way. A chat that was idle at the change, a
+turn the person stopped, or a goal they paused, stopped or cancelled, is not
+continued.
+AI choices load while the session is open and remain visible during refresh,
+so opening the model menu does not restart its loading screen each time.
+Codex helper tasks accept the installed stable Codex version when it meets the
+minimum requirement, so upgrading Codex does not require an editor update merely
+to recognise a newer version. Helper isolation checks still apply.
+
+When Codex uses a ChatGPT plan or Claude uses a subscription, authorized account users can see the remaining
+weekly allowance as a single percentage on the bottom chat row, with its
+label, known reset times, and the five-hour allowance in the hover/tap details. Allowance is account-wide, distinct
+from conversation context usage. DeepSeek and GLM pay-as-you-go connections show the remaining account
+balance as a compact currency amount, such as $12.40, without a provider name or
+country prefix. GLM Coding Plan connections show their remaining quota percentage.
+Both work with Claude, Codex and OpenCode and follow the connection used by each
+Auto handoff. Readings are attempted at the beginning and end of each turn;
+they are informational, never block work, and do not poll between turns.
+Tap the value for provider details and its last check time. Unavailable readings
+hide the value and never imply zero or unused allowance. A provider may reject
+the balance lookup even when an API connection is configured. Other API-key
+connections, including OpenAI API keys, have no balance indicator.
+
+For Codex, the bottom chat row exposes goal controls with a flashing red light for a running goal and a steady
+muted warning light for a paused goal. Elapsed running time appears beside the light
+when the chat pane has room and remains available in its details. Paused time
+does not accumulate. Reduced-motion settings keep the running light steady.
+Goal controls are optional; OpenCode does not expose them.
+People can set an objective with an optional token budget, including before the
+first chat message. They can open its details and pause or resume an unfinished goal without
+losing its objective or usage history. Pause prevents further automatic turns;
+the current turn continues until it finishes or the person presses Stop.
+Cancel removes an unfinished goal, including a blocked or budget-limited one,
+so another goal can be set. It preserves the conversation and project work;
+an already running turn still uses Stop for interruption.
+Goal controls are separate from plan allowance. Starting or resuming checks the
+goal's effective model access. Reading and stopping remain available after
+personal access is lost, using the saved goal's connection. An unavailable goal
+read never marks it complete or permits Auto or a plan's passes.
+Automatic Codex goal turns retain managed command access after the assistant
+process restarts.
+Browser reconnects preserve healthy server-side work. When managed tool connections
+become stale, Vibe64 repairs the same conversation and checks its tools before
+continuing. Recovery preserves project edits, history and goal accounting, respects
+an explicit Pause, and never repeats a submitted command. If recovery cannot be
+verified, work stays stopped with a recoverable explanation.
+
+Claude Code uses the same chat, model selector, Send, Steer, Stop and native
+terminal surfaces. The owner signs in to their Claude subscription through a
+guided browser-and-code flow in AI Accounts. The official CLI owns credentials,
+and Vibe64 confirms the connected account automatically. Its setup also offers
+DeepSeek API and GLM Coding Plan keys, using the same connection form as Codex.
+A saved external key can be checked only for its owning orchestrator without
+entering it again. Each orchestrator is enabled only after its own verification
+succeeds. Connecting or disconnecting one pair never changes another pair.
+Senior and Junior can use Claude and an external model within one native Claude
+Code conversation. Provider switches retain native history, tool results and
+compaction. Background calls stay with the selected provider, and returning to
+Claude restores native model and context settings. The native terminal uses the
+same selected provider as chat. Native Claude goals
+appear in the chat toolbar: Pause stops the current turn and preserves the goal,
+Resume continues it, and Cancel clears it. A human can ask Main Claude to pause
+after a safe checkpoint; Claude uses the same application's structured Pause
+control after draining its work. A prose acknowledgement alone does not change
+the goal, and explicit pause intent survives server restarts.
+Claude goals have no token-budget field. Tool-free helpers use the actor's Quick helper or Explain & check role. New tasks
+capture that choice without changing main chat or tasks already running.
+
+Changing or reconnecting an AI account must not strand an unfinished goal.
+The next message or explicit Resume uses the currently authorized account while
+preserving the goal's model, role and conversation. Work already being delivered
+retains its account checks.
+
+People configure Router and Quick helper independently in Models. Hints,
+commit naming and other bounded helpers capture the actor's effective Quick helper
+choice, which may use another orchestrator, without retargeting the working chat.
+Any connected model is eligible for Router, Explain & check and Quick helper as
+well as ordinary chat; with no connected AI, background helpers do not run.
+Explain & check and Quick helper serve background tasks, not chat modes. Their
+models and thinking are chosen in Models; task limits and tool restrictions still
+apply. Router keeps its own model and thinking. Existing Helper choices became
+Quick helper through the numbered upgrades, while the retired third chat role
+became Junior. The old per-account Helper model preference is retired; the state
+upgrades backed up existing choices and incorporated them, and a choice still
+awaiting review became Quick helper off.
+OpenCode's native helper subagent is available only when the resolved Quick
+helper uses the same OpenCode account; it inherits its parent's command controls.
+Compact progress summaries use isolated, tool-free Helper tasks. Incomplete
+fragments do not suppress later reasoning, and finishing the main answer never
+waits for a summary model. Cancellation suppresses late results. Failed cleanup
+retains its exact reference for retry, including after a service restart.
+A project-guidance hook failure reports its timing, exit or signal and bounded
+diagnostic output when available, with a retry instruction and preserved project
+changes. Older hooks explicitly report when the cause is unknown.
+
+## Auto, Senior and Junior
+
 Auto retains three workflow states: Working, Waiting and Complete, with a separate
 Planning, Implementation or Review stage. The working agent explicitly reports
 Continue, Handoff, Wait or Complete. Continue keeps its stage and role. Handoff
@@ -1034,123 +1578,414 @@ Program contracts remain editable explanations, with source evidence for review.
 They are not proof of API intent or current behavior. There is no separate
 subsystem/Program list screen. The database overview continues to explain data.
 
-People can explore a project's database through a readable relationship diagram,
-including persistent SQLite databases as well as MySQL and PostgreSQL. SQLite
-uses the project's declared filename, enforces read-only inspection, and supports
-deliberate row edits through the same explicit unlock and confirmation controls.
-Project members can browse and work with the database regardless of AI access.
-Database Copilot uses the asking person's Explain & check model, from the team
-setup unless they are the owner, and checks that destination for them. A team
-member's Copilot remains usable when the main chat runs on an owner's personal
-subscription. The Copilot names its effective
-model; unavailable AI does not prevent database browsing or editing.
-The diagram lets people explore their data,
-starting with its keys and expanding detail when needed. Large diagrams load
-without blocking typing or navigation while their connections are calculated.
-Expanding fields keeps every table in place and preserves the current zoom.
-Connections identify
-the linked fields and their relationship, remain traceable while tables move,
-and avoid covering tables where space permits. People can search fields, focus
-on a table's neighbours, arrange or group tables, pin important positions, undo
-layout changes, and keep named views. The session's diagram layout is shared
-among its users: moving a table updates the other open diagrams automatically.
-Data overview is the default database view, followed by the detailed ERD and
-the query/data view. Opening the default view does not rewrite the URL or
-interrupt a person's navigation away while the database loads.
+Auto honors an explicit request for Senior or Junior for every task, including
+plan execution. Otherwise Senior handles plan discussion and management,
+requested review and Deslop; Junior handles plan implementation, confirmations
+of open plan choices that allow implementation to proceed, and other requests,
+including ordinary questions and implementation without a plan. Recording
+accepted choices or checklist progress does not promote implementation to Senior.
+Role selection and task intent are independent. The router sees the new request,
+at most the last three visible messages, and a short current-plan summary.
+A plan is an open canvas with only active or completed status. Executing it
+requires an active current document; unrelated work needs no plan and never
+resurrects an archived or completed task. Combined requests are handled within
+the selected role's authority instead of imposing a separate planning workflow.
 
-Preview visibly identifies a declared test-data target and managed browser-test
-handover. It shows restoration in progress and retains a red recovery notice
-after failed cleanup or restoration, instead of presenting test data as normal.
-During edits the embedded app stays interactive beneath a small **Work in
-progress** bar. A failed or stale server awaiting automatic recovery shows
-**Server will be restarted soon**. Recovery waits for edits to stop and uses
-the app's existing output commands, with one attempt before manual recovery.
-The diagram keeps the working space: routine search and Fit
-stay visible, while occasional display and arrangement controls live in an
-options menu. Overview concepts can be dragged continuously without waiting for
-saves or jumping on drop, and retain their positions when reopened. It shows main actors with explicitly assigned supporting tables,
-including tables several relationships away. Opening an actor fades the overview
-behind the real ERD of just its contained tables, with its main table central and
-supporting tables around it. A small loading indicator keeps progress clear
-without covering the diagram area in flashing placeholders. Real tables start fully opaque; selecting a table
-keeps it and its direct neighbours solid while dimming unrelated tables. Hovering
-connections does not change which tables are dimmed. The shared table/field sidebar follows selection.
-Scoped tables can be dragged by their headers, with their arrangement retained
-while exploring. **Data overview** closes the detail layer and restores
-the unchanged overview. **Review N ungrouped tables** asks the coding agent to
-classify Other tables while preserving existing groups and manual choices.
-Opening Data retains the originating diagram, and a labelled Back action restores
-its selection, expanded fields, positions and camera through a short transition.
-The data sidebar reveals the selected table. Database Copilot shows its current
-table context and captures it with each question, so “this table” refers to the
-selection at the time of sending. Project agents can inspect the main ERD’s
-table rectangles and routed connections and submit revision-checked table moves
-through the existing database command. Changes preserve unrelated layout state
-and reach other viewers; returned prior positions allow reversing the batch. Every unassigned table remains available under Other tables. Balanced
-generation targets 5–10 business concepts and their main business connections;
-Very abstract targets 3–5 broader domains. All connections remain inspectable on
-request, retaining actual table endpoints and schema cardinalities. People can edit the
-grouping, promote a supporting table, or merge an actor into another. Their
-configured assistant can generate an unabstracted, balanced, or very abstract
-view and place important actors centrally with supporting actors spreading outward. Collapsed card area reflects table count, with a maximum 2× difference. Generation can replace the whole
-grouping or process only previously unreviewed tables, preserving manual choices;
-tables deliberately left in Other tables are recorded as reviewed. The definition
-lives with project source so it is reviewable, versioned and maintained when the
-schema changes; displaying it does not require an AI call. The same grouping,
-main connections and actor positions work across session databases with the same
-schema. MySQL database names are resolved from the selected session; PostgreSQL
-schema distinctions remain explicit. Actual missing tables or connections still
-need review.
-In mixed-model Codex chats, switching after Astra compacts can recover the saved
-readable conversation for DeepSeek or GLM without an extra AI call. Ordinary single-model chats require
-no recovery. Unsupported histories, including Undo boundaries, non-text attachments
-or excessive size, explain why the handoff cannot proceed rather than silently
-dropping context. The saved conversation remains intact.
-The first project message carries the relevant Genesis task prompt; later
-messages and active-turn steering stay concise instead of rebuilding it. The
-project's durable operating guide is composed by Genesis and supplied with
-Vibe64's managed-session instructions to JSKIT's shared conversation runtime.
-That runtime installs and maintains instructions for Codex, Claude and OpenCode
-without copying them into ordinary messages or creating extra assistant turns.
-Standalone CLI conversations retain Genesis's generated hooks and plugin. Both
-kinds of conversation can share unchanged project hooks because delivery belongs
-to each native conversation. Explicit instruction changes apply before new work;
-compaction and reconnection preserve the current supplied instructions.
-Senior/Junior selection, Auto planning and coding, Senior's review of a plan and a plan's passes
-remain Vibe64 turn orchestration; Genesis does not route those turns. For a new project, the opening conversation first establishes
-what the person wants to make, who it is for, and the first useful outcome, then
-asks before selecting any technology.
-Before starting foreground assistant work in an idle session, Vibe64 refreshes
-outdated unmodified Genesis skills and missing or outdated agent integrations
-through Genesis's own synchronization. Generated Claude settings preserve
-user-owned settings and unrelated hooks. Codex receives the complete session
-guide without truncating its skills or managed-operation rules.
-Customized skills are preserved and changes remain visible in the source diff.
-Incomplete project setup declarations defer this automatic refresh so people can
-continue chatting with the assistant to repair them.
-Pending host-managed resources also leave starter selection, project inspection,
-and chat available. Starting the application still requires its normal resource
-and workspace preparation.
-Starter selection waits briefly for session initialization. Once its source is
-added, a later setup-check failure is shown as a setup problem with recheck,
-without presenting the completed import as a failed action.
-The official JSKIT choices are Basic app, App with no users, but a database and App with users, with
-ready server, client and browser tests. Database adds persistence without login;
-Accounts adds authentication and persisted profiles. Database-backed starters
-declare separate integration and browser-test databases.
-Background connection checks and active-turn steering do not perform this write.
-Already-loaded guidance becomes current through the assistant's normal context
-refresh lifecycle.
-An unavailable project skill package leaves chat usable and identifies the
-workspace preparation needed to restore the project's declared dependencies.
-Update marks preparation as required before replacing session source, even
-when its setup commands stay the same, and preparation then runs unless the
-source, its connected repositories and the recipe are exactly what the last
-successful preparation prepared. One preparation runs at a time in a session:
-other tabs and turns watch it, and an Update started meanwhile waits for it,
-saying so, instead of being refused. A refusal while the session is busy names
-what holds it. People can also explicitly rerun a previously successful
-preparation to repair missing installed dependencies.
+## Plans
+
+Asking Senior to make a plan, directly or through Auto, creates a saved Vibe64
+checklist unless the person explicitly requests a chat-only draft or another
+format. Both Senior and Junior know the plan format and commands. Senior checks
+for a current plan and asks whether to update or archive and replace it when the
+person has not chosen. Creation and update confirmations follow successful saves.
+
+Each Main conversation has one current plan outside the repository, plus accessible
+archived snapshots. Senior creates, changes, reopens and archives plans. Starting
+a distinct plan archives the current one, after the person authorizes replacement
+and is told which plan will be archived and that it remains accessible. Archiving does not imply
+completion. Reopening an archived plan moves it back to current as active, with
+its checklist and evidence intact, and removes that entry from History. Reopening
+the current plan does not create a history duplicate. Session retention owns these runtime files.
+
+A document icon in the existing chat composer toolbar, beside the usage percentage,
+is highlighted in muted yellow while a plan is active. It adds no separate row.
+It opens a consistently sized dialog with labelled Current plan and History tabs;
+the selected tab is visibly highlighted. Both remain accessible after completion
+or a change of chat mode. Archived plans show their saved date, completion state
+and a persistent read-only label, with a direct way back to the history list.
+With no current plan, the document icon opens History directly. An opened archive
+then offers Make current, which moves it out of History and reopens it as active
+without starting AI. The server refuses to replace an existing current plan.
+Archive moves the exact current document to History without marking it completed;
+both controls wait for active work and review to finish. The plan viewer does not execute work. People can ask in chat or select
+Implement plan in a waiting Auto Planning notice. That explicit action starts
+implementation of the exact active saved plan; continuing planning never grants
+implementation permission. Waiting outcomes keep one explanation under Workflow details in chat history;
+the composer shows only actions. Separate delivery and cleanup errors retain recovery details. Waiting controls name the actual stage: Continue
+planning, Continue implementation or Continue review. The visible plan contains readable checklists and evidence. Each
+item is not done yet, built (half-ticked once it is implemented and its own checks
+pass) or proven (ticked once Senior's review proves it), and the plan shows
+how many are built and how many proven. Junior marks work as it proceeds; Senior
+can move unsupported claims back and add missing acceptance checks within the
+agreed scope, and can complete the plan only once every item is proven. Saved edits appear live
+in open viewers without resetting their scroll position.
+
+Only Senior explicitly marks a plan completed after checking its requirements
+and evidence. Successful turns and checked boxes never complete it automatically.
+A piece of work ends once: with a plan, when the plan is completed; without one,
+when the working agent explicitly reports the work finished through the workflow
+outcome, which every main-chat mode reports. A message that only gets an answer
+costs no outcome report: an Auto conversation reports none, and in Senior, Junior
+and Custom a message's first turn that changes no files or plan, with no decision
+waiting, simply replies; Vibe64 records that reply as finished and shows no
+Status message for it, and Senior's plan guidance mentions reporting through the
+workflow outcome only in Auto's turns that report one. The person reads only the
+agent's final response, so a turn that reports an outcome is told to put its
+complete reply, including any question, there, with any automatic-save note after
+it, never in its place. Work without a plan is not reviewed, deslopped or
+UI-passed automatically; the person asks for those from Passes or by typing the
+request, and they run in a small plan of their own. It ends with the turn that finished it:
+no review, Deslop or UI pass turn follows, and Save runs when Automatically save
+changes is on. When Auto's Junior implemented an involved plan, Senior reviews
+it in its own turn, by a fixed rule and without another Router call: it reads
+the whole plan and Progress, reads the plan's changes against them, verifies every
+item outside Passes, runs the focused tests for what changed, runs no whole-project
+checks, fixes what it finds within the plan and ends Done or Needs
+you, or saves substantial necessary rework for Junior and reviews again
+afterwards; that turn is not a pass and renders no pass. A Senior chat reviews
+its own plan; Junior and Custom chats never complete a plan and leave it active
+for Senior. A reviewed plan runs its Passes items, then the plan is completed and
+archived and Save runs last; then Vibe64 asks about the whole-project checks. Waiting for the
+person, Stop, a request that changed no files, or a direct turn that ends without
+reporting saves nothing. The person's pause or cancellation takes precedence.
+Ordinary discussion and Stop never reopen, archive or complete a plan. Junior can
+update Progress and existing checklist ticks but cannot complete the plan.
+
+Senior can reconcile checklist ticks and record evidence during Auto review,
+then complete and archive the same agreed plan without those progress updates
+being mistaken for a change of scope.
+
+## Passes
+
+Deslop is a deliberate cleanup that preserves behavior. People can request it
+in chat for the current task's changes, including unsaved work, or explicitly
+select commits; in Main chat it joins the open plan's Passes, or a small plan of
+its own. A new plan's Passes include it while it is ticked After a plan, as it is
+for new chats. Saving work does not show a cleanup offer.
+
+The UI pass is Deslop's counterpart for screens: it brings them in line with the
+project's UI guidance while preserving their behavior. People request it in
+chat for the changes since their last plan, a named section of the app or the
+whole app, and Genesis's ui-pass task receives that scope as its request; in
+Main chat it joins a plan's Passes like any pass. A new plan's Passes include it
+while it is ticked After a plan, as it is for new chats.
+
+Passes improve the app one concern at a time. Main chat's Passes list
+shows each pass Genesis offers (Deslop, the UI pass, Review, and others such as
+visual identity, quality and data) with when it was last completed in the
+project and the runs Genesis offers for it: the whole app, the changes since its
+last completed run judged against the whole app, and the whole app deeply, item
+by item, shown with its size in files and lines and a note that it takes much
+longer and uses far more of the AI's allowance. Its last entry, Several passes,
+runs the passes the person ticks, in Genesis's order, with one run for all of
+them. In Main chat a run of passes is a plan and the plan is the only list: a
+run joins the open plan's last section, Passes, one item per pass, or, with no
+plan open, makes a small plan of its own titled after the request, which runs
+at once; typed requests such as "Run the Security and Data passes" do the same.
+A run's button sends that run's request from Genesis as the person's message.
+Genesis records each pass's last completed run in the project, and only its own
+runs count. A project whose own Genesis is too old to run a pass sees why and
+the update that fixes it, instead of that pass's runs. Lessons, temporary chats
+and Fix it with AI run a pass the person starts as its own turn, without a plan.
+
+A plan's passes run once Senior has reviewed it, never when a turn ends, after a
+request without a plan or on Save. Vibe64 reads the next pass from the plan each
+time, its first Passes item not ticked, and runs it in its own Senior turn with
+Genesis's request for that item's scope: the plan's changes are the changes since
+the commit where the plan's work started (the commit recorded when the previous
+plan finished, or when a plan became current with none recorded, otherwise
+where the session left its canonical history). Each pass fixes what it finds
+within its scope, each fix proven by a test that failed first, also fixes what is
+outside it when the session can, puts only what needs the person or what the
+session can't reach on the plan's Leftovers list (never a failing or flaky test,
+which the plan command refuses there), and ends Done, ticking its item, or Needs
+you, with numbered questions; the person's reply goes straight back to that
+pass on Senior. Stop pauses the plan at its pass. Each Passes item names its
+pass by Genesis's exact title, one name per pass: the AI is told those titles,
+and a plan written with any other name is refused there and then, naming the
+passes Genesis has, so the AI puts it right in the same turn. A pass the Genesis
+serving the project can't run, an item naming a pass Genesis doesn't have (it
+changed since), or a plan's changes without a known start commit, holds the
+plan at that pass with the reason and the fix, skipping nothing and never
+falling back to a whole-app run. The Passes list shows the open plan's passes and the state of
+each, with Continue, Run this pass again and Restart from the first pass. After
+the last pass Vibe64 completes and archives the plan and Automatically save
+changes runs Save; the last pass's reply is the plan's one closing message.
+Beside each pass the owner ticks whether a new plan's Passes start with it
+(After a plan) and, where Genesis offers a deep run over a plan's changes,
+Deeply. Review and Security pass are always there and cannot be unticked; new
+chats also tick Data pass, Quality pass, UI pass and Deslop, with none deep.
+Each chat keeps its own ticks, and the server refuses a choice that leaves Review
+or Security pass out, names an unknown pass or makes an unticked pass deep. A
+pass over a plan's changes never counts as a pass's completed run. Now and then a gentle, dismissible
+suggestion offers a pass that was never completed or is overdue: the interval Vibe64
+picks from Genesis's advice for it has passed, and the app has changed enough
+since. Later hides it for a week and Dismiss until the pass completes again; a
+suggestion never starts a pass by itself. While the open plan has passes left,
+nothing is suggested: above the composer the plan's passes show instead, such as
+"This plan's passes: 1 of 9 done", with the list's own Continue naming what is
+left ("Continue (8 passes left)").
+
+Deslop defaults to the configured Senior model for behavior-preserving cleanup.
+Auto honors an explicit request for Junior cleanup. The command and saved-commit
+action go straight to Senior. In Auto, Senior's review of a plan and a plan's
+passes always use Senior. In Main chat a requested Deslop or UI pass joins the
+plan's Passes, or a small plan of its own, and runs in its own turn on the
+configured Senior model (a Custom chat's on its Custom model); it does not
+change the selected chat mode. Ordinary answers and planning do not start implementation themselves.
+
+## AI tasks and Fix it with AI
+
+Fix it with AI on Update opens one AI task window that holds the problem, the chat,
+the progress in a separate view, and the result. Vibe64 proves Done by running Update
+itself on the server, and only a person decides Not done, so the window closes only
+once the fix is one or the other.
+
+Every other Fix it with AI, project setup, the Data overview, and Colleague's own
+tasks and reviews use the same window; a person's own request is a temporary chat. A request for a decision waits for the
+person's reply before verification. Remaining conflicts return to the same repair
+conversation instead of opening another task. Automatic repair is bounded to three
+checks and then waits for the person. Check now retries without acknowledging
+conflicts. People can review the affected files and explicitly apply a resolved
+Update whether the repair was made manually, in Main chat, in a temporary chat or in an AI task. No new AI conversation or successful
+AI turn is required. Changed conflicts require a fresh review, and a failed manual
+acknowledgement does not start AI work. Update progress stays
+visible above both Main and temporary chats, and in the AI task window. Conversation
+tab buttons align above their scrollbar, and Main chat remains visible while the
+other tabs scroll.
+Only a successful Update is presented as finished; it does not publish work.
+When updated source needs workspace preparation, a direct Prepare workspace
+action runs the project's declared setup steps. The notice does not claim the
+Update is still running or require an AI repair for routine preparation.
+
+Short actions show one compact progress line that a person can dismiss or open
+for full history. Their output shows human-readable messages and omits internal
+bookkeeping entries that have no message. The browser remembers a dismissal for that exact attempt
+across reloads. Save and Update retain each dismissal independently, so dismissing
+another operation does not reveal an earlier one; a new attempt appears normally. Long-running application
+output stays out of the way until opened and remains available after the run
+ends. Project agents are instructed to keep full test logs in local artifacts
+and return concise results, preserving failure evidence and Preview-restoration errors without
+repeatedly loading passing output into the conversation.
+Preparing an authenticated test suite obtains temporary cookies without
+launching a second browser or rendering the application before the tests.
+An interactive AI terminal is launched
+explicitly, always matches the kind of assistant chosen when the session began,
+and can be closed independently of the conversation. A project that declares
+no application output remains idle: Preview says there is nothing to run and
+keeps output-status refresh available without offering an empty launch menu.
+
+## Communication and engineering preferences
+
+People can choose the name Vibe64 uses in welcomes and collaboration cues.
+Project owners can set a shared tone, answer length, assumed experience,
+explanation style, and project-specific communication requirements in the
+project's portable Genesis
+source. Those choices apply when a conversation next establishes stable
+context; they do not rewrite past conversation or get repeated with every
+message. Personal names and prompt suggestions remain separate Vibe64 conveniences
+and are not added to agent prompts.
+Project settings keeps each form's controls, explanation and Save action together.
+The layout adapts to the available pane width, with readable choices and a wide
+project-requirements editor that starts at six lines and grows with its content.
+Prompt suggestions have their own section, separate from collaboration guidance.
+They wait for a five-second typing pause and at least thirty seconds between
+new generations. Window focus alone does not refresh Colleague or goals. Typing
+indicators use small, coalesced five-second updates without sharing draft text.
+An unconfirmed message remains visible without trapping an otherwise ready chat:
+people can send different words while checking the earlier delivery separately.
+Team members use the team setup for Colleague, Fix it with AI, Explain & check
+and Quick helper, including database and source explanations and prompt hints;
+the owner's personal plans are never offered to them. Each operation resolves access for its requesting person before using credentials.
+Model capability and connection failures remain specific to that operation.
+Main chat always runs on the owner's setup, so a team member's Main chat
+message waits in Messages for approval above the composer instead of being sent:
+text only, at most five waiting per person per chat. The sender can edit or
+withdraw it; the owner approves it, optionally edited, or declines it with an
+optional note. An approved message is delivered exactly as the owner's own send:
+a new request when idle, guidance for a running turn that accepts it, otherwise
+back to waiting with the error. The delivered message names its sender and
+approver. Owners see a waiting count on the chat header, the browser title and
+project rows, and a snackbar with Review for each new message. Approving,
+declining, editing and withdrawing are human-only.
+A migrated AI request with no recorded submitter cannot borrow the current
+viewer's identity on Retry; cancel it and send a new request.
+Prompt hints use the actor's effective Quick helper independently of the connection
+answering Main chat. Draft hints remain private to their author.
+
+People can choose how cautiously the AI engineers a project. The choice follows
+the project's source, always keeps ordinary work simple and targeted, and makes
+the AI ask before a real requirement forces materially greater complexity.
+
+## Colleague and voice
+
+Colleague is a separate conversation for discussing ideas and operating Vibe64
+across projects. It knows the selected project and session, can open their views
+and ask coding agents for help through the same operations the UI uses. It has
+no repository tools or engineering role. Its continuing conversation remains
+available before a session exists or when a session cannot open. Each signed-in
+person keeps their own Colleague history and model choice.
+For a confirmed stopped native Claude conversation retained from before the
+shared-runtime move, an operator correction preserves its original thread and
+written discussion. Uncertain history or account ownership requires inspection;
+the correction never resends an old request or grants a different account access.
+The current text
+conversation supports a host's global voice controls and configured display name.
+Chat message timestamps include the calendar date and local time, so people can
+distinguish messages from different days in Main and Colleague.
+Colleague displays reply text incrementally and a voice host can speak readable
+phrases before completion; only the completed answer enters saved history.
+Before a tool-based answer, Colleague gives one brief, natural progress sentence
+as the first check or action starts. A voice host can speak it before the final
+answer, so the person hears useful feedback during the wait. It describes intent,
+not completion, and further tool steps do not repeat it. This temporary update
+is replaced by the answer and is not added to saved history.
+The chat's Operations view projects recent durable application receipts as
+executing, completed, failed or unknown and links a receipt to its exact saved
+project/session/conversation target. Opening that target never repeats the
+action. A verified failure can prepare a cautious retry request for the person to
+review and send; an unknown outcome can only prepare an inspection request until
+the real state is known. Internal catalogue lookup steps and private tool data
+stay out of this presentation.
+If its model addresses an application tool through the wrong native channel,
+Colleague requests a correction before accepting the answer. Repeated mistakes
+show a specific request error and keep the person's message for retry, rather than
+reporting that project lookup or other application tools are unavailable.
+If no usable Colleague model is available for the first request, no model request is
+sent. Colleague keeps the draft, explains the missing AI connection/routing
+prerequisite and offers **Set up your AI**, the guided AI setup. Setup and provider consent remain the
+person's actions; they return and explicitly send the retained draft afterward.
+Colleague can explain how to use the application from task guides shipped with
+that release. It finds and reads only relevant topics, adapts instructions to
+the person's actual view and permissions, and offers to perform supported tasks.
+How-to questions and offers make no changes. An accepted offer or direct request
+uses the normal operations and confirmations; provider consent, secret entry and
+browser permission remain the person's actions. Guides give no repository access.
+On request, Colleague can open the exact session's existing Plan and history
+dialog, with Current plan or History selected, and waits for the browser to
+confirm its display. Opening reads the plan and starts no coding work or plan
+change. Missing plans, access failures and changed sessions are reported.
+Until a send commits a model, each read rechecks whether a usable Colleague model
+exists, without sending an AI request. Stopping or steering clears unfinished text.
+Colleague can browse open and archived sessions beyond the first page, while
+reporting unavailable records separately and keeping historical sessions inactive.
+Changing that name keeps the conversation and model choice. People can ask it
+to watch Main, temporary or AI task conversations for completed responses even while a
+goal continues, finished work or
+explicit problems. Code observes the conversations; only relevant changes wake
+Colleague. It can also watch a host's workspace conversation without a project, using that
+host's current permissions and the same code-driven notifications. Watching does
+not prevent the person from continuing their conversation with Colleague.
+A compact watch-count control opens watch and assignment details when needed;
+these lists never consume space below the chat.
+People can also delegate bounded implementation assignments: Colleague retains
+the original request, follows up within a turn allowance, arranges review
+in the same session and brings back evidence when the work is ready for their
+testing. Explicitly linked assignments can exchange relevant questions and
+answers across projects and sessions, while keeping their separate worktrees,
+targets and allowances. Questions requiring a product decision return to the person.
+Colleague also manages the named existing app accounts used by Preview through
+Managed app access, preserving the selected source and its normal Save workflow.
+Configuring a name does not create an account or sign the browser in. Colleague
+can also explain development Env setup from variable names, presence and ownership
+without receiving stored values, apply values supplied by the person, and remove
+explicitly requested user overrides. It preserves other entries and opens Env
+for secret entry or stored-value inspection. Host-owned values remain protected.
+An Env change does not restart the app or prove it runs. Colleague can list a
+session's configured integration slots and search the editor's available services.
+It receives metadata, not saved settings or credentials, and distinguishes
+configuration from working connections. It can save requested Development slot
+and registration changes against the current revision, preserving other slots,
+fields and application extensions. Credential values stay behind references;
+provider validation still applies. Configuration removal is distinct from
+disconnecting, registering a provider client, session Save and publication.
+Through an application's declared
+development setup command it can check connections, start requested connection
+or verification work, cancel pending consent and disconnect an app connection.
+The person completes browser consent in Integrations. Colleague can open the exact
+development integration, or a Staging integration when the host supplies that
+view without requiring a development session. It knows which slot and environment are actually shown,
+including whether the displayed configuration has unsaved changes. Missing slots
+or failed loads are reported instead of claiming the requested integration opened.
+Reopening the same slot refreshes its connection status through the existing
+application command. Its configuration and connection controls are brought into
+view after loading, without moving keyboard focus. On compact screens, opening
+a project view reveals it; opening a coding conversation reveals chat. Colleague distinguishes hidden
+project views from the chat currently shown.
+Existing owner-only payment
+and advertising controls retain their account, environment, review and explicit
+confirmation requirements; development source may still address a real provider
+account. Colleague can report a session's database identity, schema counts and
+current query activity, refresh its schema snapshot, and request cancellation of
+one exact query. It can open Overview, ERD or Data, and distinguishes a loading or
+unavailable database from a loaded view. It can open an exact, fully qualified
+table in Data and report the actual selected table. First visits use the normal
+read; returning to a table preserves its mounted draft and results. Missing tables
+and running queries prevent selection. This does not prove a query succeeded.
+View selection survives navigation and
+reload through the URL. Switching between its three views preserves the mounted
+SQL draft; leaving or reloading the workspace does not preserve an unsaved draft. It receives no SQL, rows or credentials. A cancellation receipt
+is not proof that execution has stopped or changes were undone; engineering work
+still goes to coding conversations.
+
+Colleague can inspect Models without an open project, search role
+choices, preview their effect for the owner and collaborators, and save explicitly
+requested changes through the normal owner and revision checks. It distinguishes
+these future workflow choices from running agents, session chat modes and its own
+model. The owner can also ask for saved regular Z.AI setup facts without exposing
+a key or changing settings. Saved facts do not prove current paid-model access.
+Account connection and credential entry remain in AI Accounts. Complete
+product-operation coverage remains in progress.
+Regular Z.AI connection failures explain temporary overload or insufficient
+balance when reported by the provider, while preserving any existing saved key.
+
+Colleague opens one written conversation with optional speech controls from its
+header avatar, without Talk/Text tabs. Opening starts neither recording nor sound.
+Tap Talk for hands-free or hold for push-to-talk. Minimize retains audio and marks
+the header avatar, including active listening; its adjacent Stop voice button ends
+audio. X or Escape stops voice while preserving the typed draft and saved history.
+Messages scroll while the header and composer remain available. Model selection,
+Stop and Send/Steer share the composer toolbar. Colleague gives brief replies and
+expands when asked. The face and voice tools start visible as a small
+fixed overlay at the upper right. The larger face has both smaller voice buttons,
+with transparent space around it so text scrolls behind the face itself.
+The anonymous icon expands it and the small minus button hides it; there is no size menu.
+Hiding the artwork never replaces the conversation or rearranges composer buttons.
+Review/recovery and a stop control for hidden active recording remain reachable.
+Mobile uses the same controls in a full-screen frame.
+A project's Main agent retains its original coding chat, with voice controls
+beneath its face rather than beside Send. The same optional host artwork and voice controls appear in its
+existing coding chat; the retained target uses the original caption dialog when
+that view is absent. Tab from a nonempty message focuses Send/Steer; Enter sends it.
+
+Colleague and the project's Main agent share one voice window. Push-to-talk and
+hands-free work for both, including listening while an answer speaks. Voice uses
+the selected conversation's ordinary model, tools and permissions, with no extra
+interpretation call. Both use their ordinary transcript when present; Main's
+fallback shows recognized words and answers as captions. Microphone and
+spoken-reply choices are independent. A recording keeps
+its original destination and identity; the typed draft stays separate. Review keeps
+words until Send or Discard. Holding the Colleague avatar starts a reviewed recording.
+
+The voice window belongs to the application rather than the selected chat screen.
+Minimizing and navigation preserve its target. An explicit target change releases
+the previous audio and requires unfinished words to be completed or discarded.
+Stop speaking stops audio; Stop agent work stops the target's work. Installed male
+and female voices can be selected through the Voice settings cog for future spoken
+replies without changing the
+reasoning model. Access loss or leaving the application releases the microphone.
+
+## Integrations
 
 People can configure application integrations in the session's Integrations
 page. Available services are grouped into collapsible categories with counts.
@@ -1231,583 +2066,6 @@ choices are saved with the same portable configuration and remain separate from
 provider account permissions. The application owns enforcing them when the
 assistant uses a connection.
 
-People can choose the name Vibe64 uses in welcomes and collaboration cues.
-Project owners can set a shared tone, answer length, assumed experience,
-explanation style, and project-specific communication requirements in the
-project's portable Genesis
-source. Those choices apply when a conversation next establishes stable
-context; they do not rewrite past conversation or get repeated with every
-message. Personal names and prompt suggestions remain separate Vibe64 conveniences
-and are not added to agent prompts.
-Project settings keeps each form's controls, explanation and Save action together.
-The layout adapts to the available pane width, with readable choices and a wide
-project-requirements editor that starts at six lines and grows with its content.
-Prompt suggestions have their own section, separate from collaboration guidance.
-They wait for a five-second typing pause and at least thirty seconds between
-new generations. Window focus alone does not refresh Colleague or goals. Typing
-indicators use small, coalesced five-second updates without sharing draft text.
-An unconfirmed message remains visible without trapping an otherwise ready chat:
-people can send different words while checking the earlier delivery separately.
-Team members use the team setup for Colleague, Fix it with AI, Explain & check
-and Quick helper, including database and source explanations and prompt hints;
-the owner's personal plans are never offered to them. Each operation resolves access for its requesting person before using credentials.
-Model capability and connection failures remain specific to that operation.
-Main chat always runs on the owner's setup, so a team member's Main chat
-message waits in Messages for approval above the composer instead of being sent:
-text only, at most five waiting per person per chat. The sender can edit or
-withdraw it; the owner approves it, optionally edited, or declines it with an
-optional note. An approved message is delivered exactly as the owner's own send:
-a new request when idle, guidance for a running turn that accepts it, otherwise
-back to waiting with the error. The delivered message names its sender and
-approver. Owners see a waiting count on the chat header, the browser title and
-project rows, and a snackbar with Review for each new message. Approving,
-declining, editing and withdrawing are human-only.
-A migrated AI request with no recorded submitter cannot borrow the current
-viewer's identity on Retry; cancel it and send a new request.
-Prompt hints use the actor's effective Quick helper independently of the connection
-answering Main chat. Draft hints remain private to their author.
-
-Prompt suggestions follow the person's current draft first, then the latest
-conversation, grounded in the project's purpose. They help express the current
-intent instead of repeating finished work or proposing unrelated generic tasks.
-Changing the draft cancels superseded suggestion work without sending a chat
-message or stopping the main assistant. Otherwise suggestion work runs once per
-real change: a run whose AI turn has started still finishes when the page stops
-waiting for it, the page's next request for the same conversation and draft
-joins it or reads its result, and that result stays until the conversation,
-draft or helper changes. Every helper turn keeps to its workload's time limit,
-its process's start included.
-
-Every Vibe64 editor uses the same AI Accounts screen and provider
-configuration. Account settings offers Codex with OpenAI, DeepSeek and GLM, Claude
-Code with Claude, DeepSeek and GLM, and OpenCode's provider catalogue. Under
-Advanced, the owner can also point each of the three tools at a model server they
-already run or reach (a custom endpoint: base URL, model name, context length and
-an optional key), which Vibe64 checks with one request but never installs, starts
-or polls. Vibe64
-includes no AI of its own and never falls back to a free model; the free option
-is GLM-4.7 Flash with a free Z.AI account. Connections are grouped by orchestrator, with each independently configured provider
-listed under its owning orchestrator. Manage opens that exact pair with
-no provider selector. After connecting, optional model suggestions stay with the tool selected for
-setup, even when the same key also works with another tool. Add connection offers only orchestrators with missing
-connection options, then only their unconfigured providers. Expired or failed
-configured connections remain under Manage for reconnection. When every
-available connection is configured, Add connection is disabled. Each saved DeepSeek or GLM connection belongs to one orchestrator/provider.
-Different keys or deliberately equal keys can be saved independently. Setup,
-checks, replacement and removal affect only that pair.
-Provider credentials and shared model-routing assignments belong to the
-editor's account storage, outside the project. Native Codex and Claude credentials keep
-using the host's existing account context, including in a nested development
-preview. Hosts supply account storage and management permissions; they do not
-maintain a separate provider setup implementation.
-
-AI onboarding makes connecting a frontier model the first thing a new person
-does. It is one shared full-screen flow, used unchanged by every
-editor: a short "why intelligence matters" screen, then Claude (crowned,
-recommended), Codex, DeepSeek and GLM, stacked in one ranked column with honest bullets, each
-plan's official name and price first and the suggested budget beneath, with
-the GLM card marking the free option (GLM-4.7 Flash with a free Z.AI account), then
-the existing AI Accounts setup for the chosen provider and, when an existing
-main AI would change, one plain "build with it or keep the current one"
-choice, then a success screen once Colleague has a Senior model, where
-Colleague says hello as proof it answers (or says why it could not) before
-Start building opens Colleague. Until AI is set up, a
-gold Set up AI button in the top bar reopens it. Prices, plan names and sign-up links live in one small data module
-so they are easy to correct. The flow opens by itself only for someone who can
-connect AI (the local user, or the signed-in owner), only after AI status
-has loaded without error, and only while no AI is connected; the free GLM
-option counts as set up, while Redo still recommends Claude. **Set up later** snoozes it for a day in
-that browser, with no server state. **Redo onboarding**, in the account
-menu beside Account settings and in AI Accounts, reruns it at any time,
-showing what is connected; it can add a provider or change the main AI through
-the normal routing review, and never removes a connection.
-The main AI is the provider behind the owner's Senior, named with its tool when
-that is not the provider's own ("DeepSeek, via Claude Code"); the crown stays
-on Claude's card as a recommendation, never a status. DeepSeek connects inside
-Claude Code. In a workspace with a team, once Claude is the main AI and the
-team setup is empty, a card offers to let the team use the workspace with one
-DeepSeek key running inside Claude Code; it fills the team setup with
-recommended DeepSeek models, then says Team AI is ready with a link to the
-team's models. Not now hides it for a week in that browser.
-
-The chat selector stays focused on choosing among AIs that are already
-configured and connected. With no connected AI, the session picker directs
-people to account setup. A host may contribute an always-available built-in
-OpenCode connection and identify one connected provider as the preferred
-new-session default. Workspace owners manage account credentials and add
-further connections in the separate account-management area. A connected
-Codex account shows its ChatGPT email when available; API-key access
-does not invent an account identity. Connected accounts offer Disconnect.
-Account setup keeps its title, connection status and Refresh action in one
-wrapping header row.
-Team members work on the owner's team setup, never on a personal plan, so a
-team member opens no project (practice projects included) until that setup has
-a Workspace-use model. They see "Team AI isn't set up yet" naming the owner,
-with Check again; the owner, who is never blocked, sees "Team members can't
-open projects yet" with Set up team AI in their project list. Local Vibe64 has
-only its owner and never shows either.
-Codex connections remain usable when a successful native login omits OpenAI's
-account identifier. Vibe64 tracks each successful sign-in separately, preserves
-that local identity across restarts and token refreshes, and retires earlier
-helper work when the person signs in again. It never invents an OpenAI account
-identifier or rewrites the native credentials.
-Existing installations receive historical metadata repairs through numbered
-state upgrades with read-only preflight, warnings, backups and a record of
-completion. Errors block activation. Ordinary account reads do not repair old
-formats, and the Codex identity upgrade does not rewrite project source.
-An overdue AI-settings upgrade reports the administrator's stop, upgrade and
-restart steps in the affected screen instead of a generic server error.
-Routing upgrades preserve saved destinations, conversation identities and
-delivery evidence, including archived, temporary and AI task conversations. An old helper
-choice still awaiting owner review became Quick helper off, with a warning. Interrupted publication
-resumes from the same prepared changes and retains the original backups.
-
-Codex code sign-in presents preparation and authorization as two clear steps.
-The full one-time code stays on one line beside Copy, with one primary action
-to continue to ChatGPT. Reference screenshots open on request, and the flow
-remains usable on narrow screens and in either theme. The settings and continue
-actions share a row when space permits, Previous step and cancellation sit beside
-sign-in status, and the login terminal uses a separate shaded surface. Once the
-code is ready, authorization shows no repeated introduction or waiting message.
-Each distinct
-connected OpenCode provider route remains its own choice, including separate
-plans from the same provider. The chat selector shows only models the host
-currently permits, while a host model-access policy can expose one recommended
-recovery model and give the owner a warned switch for broader access. Starting
-a session presents the configured list promptly without waiting for an AI
-provider to start or discover models. People can switch the assistant application,
-provider or model between turns without replacing the session or its files.
-An exhausted provider cannot trap an idle conversation behind a pending
-automatic continuation or review. Choosing another permitted assistant cancels
-that scheduling, confirms helper cleanup and retains uncertain delivery evidence
-without resending. An existing turn checkpoint remains valid when later failure,
-Stop or restart observations describe a different outcome for that same turn;
-the first checkpoint retains its tree and original outcome.
-Returning to an application reuses its previous native conversation. OpenCode
-creates its own conversation IDs; Vibe64 saves them across restarts and application
-switches. The next
-ordinary message carries recent history for a new application, or missed and
-corrected messages for a returning one, before the person's request. Choosing
-an AI alone sends nothing. An unavailable old connection does not prevent
-choosing a connected replacement. Conversation undo is unavailable; history and
-source control remain available. Leaving a model's
-thinking choice at its provider default leaves that choice to the provider
-instead of silently selecting another listed option. Vibe64 also respects each
-AI's declared response capacity rather than assuming every model can produce
-the same size answer.
-Codex offers OpenAI, DeepSeek and GLM as named provider choices. OpenAI retains
-ChatGPT device sign-in and OpenAI API-key setup; DeepSeek uses its own API key,
-and GLM offers separate Coding Plan and Pay-as-you-go API connections. Models
-and connection messages name that Codex sign-in Codex (OpenAI); its models keep
-their GPT names.
-The pay-as-you-go option for Codex and Claude Code still needs live access and
-billing verification with a Z.AI account without a Coding Plan. It checks the
-selected orchestrator's protocol before saving a key and never copies a saved
-Coding Plan key into the API connection. Regular API access through OpenCode
-remains available. Provider URLs and supported models are
-curated by Vibe64, with no custom URL field. Each connection has a private key
-and uses its provider's name automatically. Connecting or removing one preserves the others.
-Routed Codex conversations switch models and providers within the same native
-conversation, preserving its history without restarting the shared assistant
-service. Older conversations already stored in separate provider homes retain
-their history; an unsupported adoption is explained before sending. Switching
-between different assistant applications retains the existing changeover behavior.
-Routing offers qualified model–orchestrator combinations. Connecting a key does
-not prove history can pass safely between models; unverified choices show
-Compatibility pending. The Codex runtime preserves native history and translates
-recognized foreign reasoning into readable historical context when OpenAI needs
-it. Handoffs to an image-capable model preserve screenshots from compacted
-history as images alongside their original conversation context. Handoffs do
-not add a summarization call. Long saved Codex transcripts remain eligible for
-recovery when their effective summarized history fits the request size bound.
-Translation enforces that bound after conversion. Readable messages from native
-helper agents survive a switch after compaction, with their attribution intact.
-Encrypted portions that another provider cannot read are explicitly marked as
-unavailable; their saved originals remain intact. Native compaction must finish
-before work continues; a provider context rejection remains an explicit failure,
-with saved history and existing edits retained. Vibe64 does not automatically
-replay a failed turn or promise that arbitrary history fits every model.
-Undo cannot cross a Codex provider switch.
-Helper work uses the actor's effective Quick helper or Explain & check model and
-its connection.
-The GPT models and thinking choices come from the connected Codex service,
-so newly available GPT models appear without an editor update.
-Custom model discovery and Apply use the same Codex catalogue revision, including
-when switching to DeepSeek or GLM. A provider filter alone does not make a choice stale.
-After Codex login or logout, an unfinished account transition automatically
-retries on the next ordinary account status check, including after a service
-restart. Recovery uses the saved credentials without asking the person to sign
-in again. Confirmed recovery clears the earlier login error; unverified runtime
-shutdown remains a visible failure.
-Completed helper cleanup is acknowledged by its waiting task, so account
-switching does not report a second cleanup failure for an already retired thread.
-Once the old assistant process is confirmed stopped, unfinished helper-history
-cleanup stays recorded for retry without preventing logout or a successful new
-login from becoming available. Unverified process shutdown still blocks the
-account transition.
-Claude sign-in, sign-out and Remove AI never stop or wait on running chats,
-goals or Colleague answers; the account's new state shows as soon as Claude
-Code's own sign-in or sign-out finishes. Work in progress continues on the newly
-connected account, and after a sign-out its next request ends at once with a
-clear not-connected message instead of hanging. A chat turn the account stops
-anyway, signed out while it runs or switched to an account its person can't use
-yet, waits and says so; once an account they can use is set, it continues by
-itself, once, whatever it was doing. A goal the account stopped (its turn signed
-out, a restart finding its account unusable, or a Codex account change it can't
-run on) waits and continues the same way. A chat that was idle at the change, a
-turn the person stopped, or a goal they paused, stopped or cancelled, is not
-continued.
-AI choices load while the session is open and remain visible during refresh,
-so opening the model menu does not restart its loading screen each time.
-Codex helper tasks accept the installed stable Codex version when it meets the
-minimum requirement, so upgrading Codex does not require an editor update merely
-to recognise a newer version. Helper isolation checks still apply.
-
-Renewing a session keeps its current AI by default, while letting the person
-choose any other connected assistant application, provider, model, and thinking
-option for the fresh session. Vibe64 validates that choice when renewal starts
-and records it with the handover, so recovery and retries create the successor
-with the same choice. If the old model cannot prepare the draft, the person can
-complete the canonical handover template instead. Once the approved handover is
-accepted as the first turn in that fresh assistant conversation, renewal
-completes even if the model cannot answer it.
-The new session and its handover remain available for the person to repair an
-expired login, quota, or provider problem and continue. Renewal stops only when
-Vibe64 cannot establish the fresh conversation, its handover, or its saved
-source safely.
-When a completed renewal selects its confirmed fresh session, its link follows
-that session even when background refresh selects it first. Reloading or
-bookmarking the updated link keeps the new conversation. Other chat and project-view choices
-stay in the link; ordinary session-tab selection keeps its existing behavior.
-Failed renewals always offer an explicit Retry, including after reopening the
-dialog. Save or Update prerequisites can be corrected in the old session;
-Retry checks the current conditions before continuing the saved renewal.
-Archiving cannot remove the original session while renewal still reserves a
-private replacement; the original session and its Retry action remain available.
-Renewal takes its source identity from the project's configured authority and
-verified Git commit, or the server-resolved PR authority bound to that session.
-Renewal preserves a PR session's destination. Arbitrary legacy session metadata
-does not redefine authority.
-Retries keep the saved handover without asking the AI to write it again. If the
-source or conversation changed, the existing text returns for review with
-current source details before the person confirms continuation.
-
-File Save writes the session file. The chat and Changes actions instead open a
-compact Save changes review with the changed-file count, View diff and exact
-destination. Local and Vibe64-only projects offer Save; GitHub offers Create
-draft PR and Commit & push.
-The Save control uses a floppy disk, combined with a translucent Git commit
-symbol for GitHub destinations. Its hover hint includes the save operation and
-repository/branch; ordinary sessions no longer repeat that line above the chat.
-Update uses a branch-sync icon; Create/View PR uses a distinct pull-request icon.
-The server rejects an outdated destination
-review. Working files, recovery checkpoints, project versions, database rows,
-conversation history and publishing to staging have separate effects.
-
-Every project has exactly one source authority. For a GitHub-connected project,
-the configured GitHub branch is authoritative. For a Vibe64-only catalogue
-project, Vibe64's own repository is authoritative. For a standalone local
-project, the folder the person opened is authoritative and Save records the
-session's work there as an ordinary local commit. A PR session has an explicit
-GitHub branch authority of its own; publishing its work does not change the
-project authority or notify sessions that track a different branch. Catalogue
-session creation offers a visible Work on choice: the project branch, Create a
-new branch, or Use an existing branch. New branches have a name and a source
-branch; an existing name is rejected before submission. The default remains
-the project branch, and database scope still determines session limits.
-Explicit branch destinations survive renewal and archive indexing. Choosing a
-branch for a new session does not switch another session's files or database.
-GitHub project owners can require PR publication in the Vibe64 workflow. This
-does not retarget existing sessions or replace GitHub's own branch protection.
-The Save dialog follows that choice: Commit & push is primary when direct
-publication is allowed; Create draft PR is primary when a PR is required.
-Sessions already attached to a PR keep Commit & push as their primary action.
-If GitHub rejects a push because a PR is required, the failure preserves the
-work, shows GitHub's reason and offers Create draft PR. Other push failures
-keep their own explanation. Local and Vibe64 Git projects keep their Save flow.
-
-Standalone projects expose Fetch, Pull, Push, Switch branch, New branch and
-per-branch remote settings. Branch changes require a clean original folder and
-no unfinished Git operation. Existing sessions retain their branch binding;
-switch the folder back before accepting their work. Branch changes never push.
-Their project header keeps the new-session + beside the project name and one
-compact Git dropdown. A badge signals incoming/outgoing commits or a failed
-check. The dropdown contains sync status, Fetch, Pull/Push with commit counts,
-remote destinations, the last check time and settings. Small screens show an
-accessible Git icon so the + stays visible. Session limits, creation permissions
-and Git review/confirmation remain unchanged.
-The original folder's checked-out branch and native Git configuration determine
-separate pull and push destinations; Vibe64 never assumes origin or main.
-Fetch reports incoming and outgoing commits without changing working files.
-Pull updates a clean local baseline, with an explicit merge when histories
-have diverged. Push separately publishes saved local commits without force.
-Terminal Git remains available. If it rewrites the baseline, a person can
-review and reconcile an existing session's changes onto the new history,
-keeping its conversation and recoverable work. A catalogue project's source
-authority and its Save and Update workflow remain unchanged.
-
-The muted repository action remains clickable to request fresh status from
-the server. It shows “Checking…” while waiting, then reflects the latest Save
-or Update state without invoking either action. Repeated clicks cannot start
-overlapping checks; archived sessions, suspended source access and repository
-operations still block the control.
-
-All catalogue editing happens in isolated session checkouts. A catalogue
-project's container is never an application checkout and is never used as a source or
-cache. Vibe64 may keep a disposable local mirror of GitHub history solely to
-speed transfers, but sessions still clone from GitHub, every successful Save is
-verified there before the mirror is refreshed, and a missing or stale mirror
-can never change correctness. Vibe64-only projects use their Vibe64 repository
-directly and do not retain another project-level checkout. A new catalogue project
-is not ready until its authority contains its initial Genesis foundation and
-can create a session.
-
-Vibe64 preserves the exact output of managed Git commands so file discovery,
-binary content, and verification checks see the same data as ordinary Git.
-Managed Git and GitHub commands share a thirty-second execution budget with
-their credential lookup. A slow command is not reported as a disconnected
-assistant. Vibe64 waits for execution cleanup before returning its result,
-distinguishes connection failures from timeouts, and never automatically repeats
-a write whose result is unknown.
-When such work fails, the assistant identifies the affected action, confirmed
-completed work, what remains undone or unconfirmed, and the next safe step.
-It distinguishes an action that was never attempted from one whose effects
-need checking, and does not present an unproven cause as a diagnosis.
-It manages project access, credentials, development environments, application processes, previews,
-browser identities, and attachments without putting private machine state into
-the project. Chat attachments have readable image or file references for every
-supported assistant. People can open attached images, download files, and return
-to sent attachments throughout the conversation and its archive. Selecting several
-files shows the whole queue immediately and uploads them in order without manual
-retries for ordinary contention. Brief assistant preparation keeps uploads pending;
-typing and cancelling queued files remain available. Removing a
-queued upload removes its unchanged reference; editing the message alone does
-not remove a file. The running OpenCode terminal accepts files from a picker,
-drag-and-drop or the clipboard. It inserts retained file references and leaves
-sending the prompt to the person using the terminal.
-It shows clear status and failures and lets people retry or ask the
-agent for help. When a provider reports exhausted quota or another account
-failure, completed project work remains available and the conversation gives a
-direct route to the relevant account recovery. Non-urgent background checks
-favor useful freshness over constant polling: hidden views stop checks that
-serve only that view, returning
-to a view refreshes it promptly, and repeated failures slow recovery checks.
-Open sessions that choose the same coding-assistant application
-share one running assistant service, and that service stops when its final
-session is archived. Suggestions and focused helpers use their own Quick helper or
-Explain & check destination in independent scopes; cleanup ends their native work without
-rebinding or stopping the working chat. A helper may use another orchestrator.
-Suggestions and tool-free helper conversations can run alongside preview and
-foreground work. Only operations that change shared source or prepare its
-environment require the source lock. A ready preview replaces any stale error
-from an overlapping start request.
-People can inspect and explicitly restart the application while the assistant
-is working; automatic startup waits until that work is idle. Targets can declare
-named text parameters with defaults. Preview options presents those fields,
-validates required values, and applies them only on Run or Save and restart.
-People can remember values for that project and target in the current browser.
-Selecting an application identity returns the assistant's browser to managed
-Preview if it has navigated elsewhere, without requiring a manual browser reset.
-Identity selection within Preview preserves the current page.
-Assistant browser tools consistently identify the managed Preview address for
-navigation, keeping direct application addresses in diagnostics. A missing
-Preview address is reported as unavailable.
-Saved development Env values are available to coding agents, their managed
-browser, and browser test commands. Newly started processes read current values;
-each managed shell command reads current project Env even when the conversation
-started before those values were added. Tool help remains available before browser
-test dependencies or their matching runtime are prepared, without launching a browser.
-Credentials need not be copied into chat or source to inspect an authorized site.
-Agents read the exact contracts Vibe64 owns, such as its Stack sections and the
-Preview identity protocol, with `vibe64-helper spec`, so they never reconstruct
-them from Vibe64's own source.
-Agents have a single known session-summary command for current resource readiness,
-setup commands and managed tool entry points without secret values. Browser-suite
-readiness distinguishes dependency preparation from exact runtime support before
-any browser starts. An unprepared managed database reports preparation and its
-recovery step instead of attempting a connection with unproven credentials.
-Agents can run a browser suite against a project's declared test Preview target.
-Vibe64 starts that target, waits for readiness, uses its application identity,
-and restores the previous Preview when the test command finishes. The project
-owns disposable test data and suppression of external effects. Competing target
-changes are refused while the suite owns Preview, and cleanup failures remain
-visible. The same commands and instructions apply to every assistant.
-Related checks share one suite startup and one restoration for the whole command.
-Cancellation waits for the command and its children to stop before restoring Preview.
-Agents can inspect the current run and cancel its exact ID; repeated cancellation
-joins the same cleanup. Failed cleanup or restoration retains ownership for an
-explicit retry. These controls introduce no background polling or restart loop.
-Shared guidance keeps ordinary browser preparation incremental and separates
-fresh-database proofs from routine checks.
-When the host records a process/thread denial during a failed browser command,
-the caller sees the resource diagnostic and incident reference for investigation
-before retrying.
-If another assistant operation briefly blocks automatic preview startup, Preview
-waits and retries without raising an error. Other startup failures appear once
-with a retry action.
-A prepared preview can start while another assistant operation holds the session
-lock. Vibe64 checks the current setup recipe and environment first; preparation
-that changes files or resources still requires the lock.
-Project-understanding warnings do not replace the application preview. People
-can read a persistent warning, recheck setup, and keep using the preview's URL,
-reload, and navigation controls. Starting an application still requires valid
-launch settings.
-Setup help opens a Project setup AI task even while the main assistant
-is working. This applies to setup warnings, inspection failures, starting through
-conversation and adopting an existing project. The request includes the reported
-problem or project purpose and preserves the main conversation and its draft.
-Starter installation still waits for active source work to finish.
-Importing an authenticated web application includes a conversation about Preview
-identity. The agent asks which existing development accounts represent admin and
-other needed roles, and which is the default, reusing prior answers. Account
-identifiers suffice; it does not demand passwords or choose privileges for the
-person. Configuration waits for their choices. Deferred access remains clearly
-pending without blocking independent setup, and public or non-web applications
-do not require it. Import never silently creates users or changes their roles.
-Commands and background processes started for a session remain owned by that
-session and stop with it, even while the assistant service itself is shared.
-Assistant terminal commands retain readable shell text through the session
-wrapper instead of displaying an encoded payload and an inline reconnect warning.
-
-Fix it with AI on Update opens one AI task window that holds the problem, the chat,
-the progress in a separate view, and the result. Vibe64 proves Done by running Update
-itself on the server, and only a person decides Not done, so the window closes only
-once the fix is one or the other.
-
-Every other Fix it with AI, project setup, the Data overview, and Colleague's own
-tasks and reviews use the same window; a person's own request is a temporary chat. A request for a decision waits for the
-person's reply before verification. Remaining conflicts return to the same repair
-conversation instead of opening another task. Automatic repair is bounded to three
-checks and then waits for the person. Check now retries without acknowledging
-conflicts. People can review the affected files and explicitly apply a resolved
-Update whether the repair was made manually, in Main chat, in a temporary chat or in an AI task. No new AI conversation or successful
-AI turn is required. Changed conflicts require a fresh review, and a failed manual
-acknowledgement does not start AI work. Update progress stays
-visible above both Main and temporary chats, and in the AI task window. Conversation
-tab buttons align above their scrollbar, and Main chat remains visible while the
-other tabs scroll.
-Only a successful Update is presented as finished; it does not publish work.
-When updated source needs workspace preparation, a direct Prepare workspace
-action runs the project's declared setup steps. The notice does not claim the
-Update is still running or require an AI repair for routine preparation.
-
-Short actions show one compact progress line that a person can dismiss or open
-for full history. Their output shows human-readable messages and omits internal
-bookkeeping entries that have no message. The browser remembers a dismissal for that exact attempt
-across reloads. Save and Update retain each dismissal independently, so dismissing
-another operation does not reveal an earlier one; a new attempt appears normally. Long-running application
-output stays out of the way until opened and remains available after the run
-ends. Project agents are instructed to keep full test logs in local artifacts
-and return concise results, preserving failure evidence and Preview-restoration errors without
-repeatedly loading passing output into the conversation.
-Preparing an authenticated test suite obtains temporary cookies without
-launching a second browser or rendering the application before the tests.
-An interactive AI terminal is launched
-explicitly, always matches the kind of assistant chosen when the session began,
-and can be closed independently of the conversation. A project that declares
-no application output remains idle: Preview says there is nothing to run and
-keeps output-status refresh available without offering an empty launch menu.
-
-Genesis remains the portable authority for what a project is, how its Program
-is explained, which technologies it uses, its environment/resource
-declarations, and its explicit Verification evidence. It also composes and
-transports other named Stack sections without interpreting them. Vibe64 owns
-the strict mechanical contracts for workspace setup, launch, preview identity,
-and application deployment, then executes them under its host policy without
-inventing commands from a framework or project shape.
-Projects can also declare initial memory estimates for preparation, application
-startup and running work. These hints are separate from measured use and host
-limits; missing or invalid estimates do not by themselves block a valid
-application or require successful preparation to run again.
-When a host refuses preparation or Preview for resource reasons, people can
-inspect the host's recorded decision and use its recovery controls without
-opening another AI chat. Reloading preserves access to that refusal; a healthy
-running Preview supersedes it. Accepting recovery follows the original start
-instead of launching a duplicate. Rechecking first reads current preview state;
-it never force-restarts an app merely because its start response was lost.
-Test-specific refusals remain test-specific: inspecting or rechecking one must
-not turn it into an ordinary application start.
-When the host holds a browser test because resources are unavailable, the normal
-Preview remains usable during a five-minute decision window. Chat says it is
-waiting for resources. The owner can resume the same test or cancel
-it; expiry also ends the request without running tests. Reloading the page does
-not discard the wait, but losing the owning assistant does. Retry still
-checks current safety and never creates a duplicate test.
-
-Deslop is a deliberate cleanup that preserves behavior. People can request it
-in chat for the current task's changes, including unsaved work, or explicitly
-select commits; in Main chat it joins the open plan's Passes, or a small plan of
-its own. A new plan's Passes include it while it is ticked After a plan, as it is
-for new chats. Saving work does not show a cleanup offer.
-
-The UI pass is Deslop's counterpart for screens: it brings them in line with the
-project's UI guidance while preserving their behavior. People request it in
-chat for the changes since their last plan, a named section of the app or the
-whole app, and Genesis's ui-pass task receives that scope as its request; in
-Main chat it joins a plan's Passes like any pass. A new plan's Passes include it
-while it is ticked After a plan, as it is for new chats.
-
-Passes improve the app one concern at a time. Main chat's Passes list
-shows each pass Genesis offers (Deslop, the UI pass, Review, and others such as
-visual identity, quality and data) with when it was last completed in the
-project and the runs Genesis offers for it: the whole app, the changes since its
-last completed run judged against the whole app, and the whole app deeply, item
-by item, shown with its size in files and lines and a note that it takes much
-longer and uses far more of the AI's allowance. Its last entry, Several passes,
-runs the passes the person ticks, in Genesis's order, with one run for all of
-them. In Main chat a run of passes is a plan and the plan is the only list: a
-run joins the open plan's last section, Passes, one item per pass, or, with no
-plan open, makes a small plan of its own titled after the request, which runs
-at once; typed requests such as "Run the Security and Data passes" do the same.
-A run's button sends that run's request from Genesis as the person's message.
-Genesis records each pass's last completed run in the project, and only its own
-runs count. A project whose own Genesis is too old to run a pass sees why and
-the update that fixes it, instead of that pass's runs. Lessons, temporary chats
-and Fix it with AI run a pass the person starts as its own turn, without a plan.
-
-A plan's passes run once Senior has reviewed it, never when a turn ends, after a
-request without a plan or on Save. Vibe64 reads the next pass from the plan each
-time, its first Passes item not ticked, and runs it in its own Senior turn with
-Genesis's request for that item's scope: the plan's changes are the changes since
-the commit where the plan's work started (the commit recorded when the previous
-plan finished, or when a plan became current with none recorded, otherwise
-where the session left its canonical history). Each pass fixes what it finds
-within its scope, each fix proven by a test that failed first, also fixes what is
-outside it when the session can, puts only what needs the person or what the
-session can't reach on the plan's Leftovers list (never a failing or flaky test,
-which the plan command refuses there), and ends Done, ticking its item, or Needs
-you, with numbered questions; the person's reply goes straight back to that
-pass on Senior. Stop pauses the plan at its pass. Each Passes item names its
-pass by Genesis's exact title, one name per pass: the AI is told those titles,
-and a plan written with any other name is refused there and then, naming the
-passes Genesis has, so the AI puts it right in the same turn. A pass the Genesis
-serving the project can't run, an item naming a pass Genesis doesn't have (it
-changed since), or a plan's changes without a known start commit, holds the
-plan at that pass with the reason and the fix, skipping nothing and never
-falling back to a whole-app run. The Passes list shows the open plan's passes and the state of
-each, with Continue, Run this pass again and Restart from the first pass. After
-the last pass Vibe64 completes and archives the plan and Automatically save
-changes runs Save; the last pass's reply is the plan's one closing message.
-Beside each pass the owner ticks whether a new plan's Passes start with it
-(After a plan) and, where Genesis offers a deep run over a plan's changes,
-Deeply. Review and Security pass are always there and cannot be unticked; new
-chats also tick Data pass, Quality pass, UI pass and Deslop, with none deep.
-Each chat keeps its own ticks, and the server refuses a choice that leaves Review
-or Security pass out, names an unknown pass or makes an unticked pass deep. A
-pass over a plan's changes never counts as a pass's completed run. Now and then a gentle, dismissible
-suggestion offers a pass that was never completed or is overdue: the interval Vibe64
-picks from Genesis's advice for it has passed, and the app has changed enough
-since. Later hides it for a week and Dismiss until the pass completes again; a
-suggestion never starts a pass by itself. While the open plan has passes left,
-nothing is suggested: above the composer the plan's passes show instead, such as
-"This plan's passes: 1 of 9 done", with the list's own Continue naming what is
-left ("Continue (8 passes left)").
-
-People can choose how cautiously the AI engineers a project. The choice follows
-the project's source, always keeps ordinary work simple and targeted, and makes
-the AI ask before a real requirement forces materially greater complexity.
-
-
 Integration setup takes people directly to the matching development Env key for
 credential entry, with secret values masked and an explicit save.
 
@@ -1820,6 +2078,43 @@ closing or reloading warns before losing an unsaved draft.
 If saving is temporarily blocked by assistant work, people can retry with their
 draft intact. Actual outside edits still require reloading before saving.
 
+Amplitude setup can register a new confidential OAuth client at its selected US
+or EU authority. The workspace owner explicitly supplies the application callback
+and permissions. The existing registration action saves the client secret,
+callback and recovery ID in development Env before saving the public client ID
+in project configuration, then starts the application’s connection command.
+Existing Env values are preserved, and uncertain registration or local-save
+failures require inspection before retrying. This does not attach Amplitude
+tools to the editor’s coding assistant.
+
+Atlassian uses the same explicit project OAuth registration operation as Amplitude.
+Its button uses the fixed Rovo MCP v2 registration authority and selected product
+permissions, then saves only references/client ID in configuration and credentials
+in development Env. Owner, file-hash, unshared-registration and existing-Env checks
+apply before a provider request. Ambiguous results require operator review before
+retry. Manual registration remains available. No editor tool attachment is added.
+
+Confidence Flags and Confidence Exp reuse the project OAuth registration action.
+The owner registers against the fixed Confidence MCP authority; the client ID
+is saved in configuration and the secret/callback/recovery ID in development
+Env. Existing values and uncertain-registration safeguards remain enforced.
+Consent and callback execution belong to the application; this does not attach
+Confidence tools to the Vibe64 coding assistant.
+
+Sanity setup can register a project-owned OAuth client explicitly, save its
+credentials in development Env, and start the application's consent flow.
+Existing Env values remain protected. People may instead supply a Sanity API
+token. Saving either connection does not attach tools to the coding assistant.
+
+Google Ads shared-account owners can prepare an existing-account Search campaign
+in Integrations, create it paused and separately review launch, pause and reports.
+The application owns credentials, Google calls and advertiser authorization; the
+editor saves a portable campaign plan and invokes its declared command. Google
+bills the selected account directly. Tracking/billing readiness is confirmed by
+the operator; account provisioning and other campaign types remain outside this
+first Search path.
+
+## Payments
 
 Stripe and Paddle configuration includes recurring payment plans, feature names,
 renewal credits and separate sandbox/live account and Env references. The editor
@@ -1866,333 +2161,38 @@ application billing account. Subscription and invoice/transaction pages retain
 provider status, distinguish unknown paid amounts, and offer bounded pagination.
 The application authorizes access and resolves its own provider customer mapping.
 
-Dashboard sections use a compact navigation selector on small screens while
-keeping the active form mounted across viewport changes. Resizing does not
-discard its unsaved values, validation feedback or loaded results.
-Full-screen mobile terminals expose an Exit full screen control that restores
-page navigation without stopping the process. Full screen reopens that view;
-collapsible task output retains its Collapse control.
+## Genesis and Architecture
 
-
-Amplitude setup can register a new confidential OAuth client at its selected US
-or EU authority. The workspace owner explicitly supplies the application callback
-and permissions. The existing registration action saves the client secret,
-callback and recovery ID in development Env before saving the public client ID
-in project configuration, then starts the application’s connection command.
-Existing Env values are preserved, and uncertain registration or local-save
-failures require inspection before retrying. This does not attach Amplitude
-tools to the editor’s coding assistant.
-
-Atlassian uses the same explicit project OAuth registration operation as Amplitude.
-Its button uses the fixed Rovo MCP v2 registration authority and selected product
-permissions, then saves only references/client ID in configuration and credentials
-in development Env. Owner, file-hash, unshared-registration and existing-Env checks
-apply before a provider request. Ambiguous results require operator review before
-retry. Manual registration remains available. No editor tool attachment is added.
-
-Confidence Flags and Confidence Exp reuse the project OAuth registration action.
-The owner registers against the fixed Confidence MCP authority; the client ID
-is saved in configuration and the secret/callback/recovery ID in development
-Env. Existing values and uncertain-registration safeguards remain enforced.
-Consent and callback execution belong to the application; this does not attach
-Confidence tools to the Vibe64 coding assistant.
-
-Sanity setup can register a project-owned OAuth client explicitly, save its
-credentials in development Env, and start the application's consent flow.
-Existing Env values remain protected. People may instead supply a Sanity API
-token. Saving either connection does not attach tools to the coding assistant.
-
-Google Ads shared-account owners can prepare an existing-account Search campaign
-in Integrations, create it paused and separately review launch, pause and reports.
-The application owns credentials, Google calls and advertiser authorization; the
-editor saves a portable campaign plan and invokes its declared command. Google
-bills the selected account directly. Tracking/billing readiness is confirmed by
-the operator; account provisioning and other campaign types remain outside this
-first Search path.
-
-When Codex uses a ChatGPT plan or Claude uses a subscription, authorized account users can see the remaining
-weekly allowance as a single percentage on the bottom chat row, with its
-label, known reset times, and the five-hour allowance in the hover/tap details. Allowance is account-wide, distinct
-from conversation context usage. DeepSeek and GLM pay-as-you-go connections show the remaining account
-balance as a compact currency amount, such as $12.40, without a provider name or
-country prefix. GLM Coding Plan connections show their remaining quota percentage.
-Both work with Claude, Codex and OpenCode and follow the connection used by each
-Auto handoff. Readings are attempted at the beginning and end of each turn;
-they are informational, never block work, and do not poll between turns.
-Tap the value for provider details and its last check time. Unavailable readings
-hide the value and never imply zero or unused allowance. A provider may reject
-the balance lookup even when an API connection is configured. Other API-key
-connections, including OpenAI API keys, have no balance indicator.
-
-For Codex, the bottom chat row exposes goal controls with a flashing red light for a running goal and a steady
-muted warning light for a paused goal. Elapsed running time appears beside the light
-when the chat pane has room and remains available in its details. Paused time
-does not accumulate. Reduced-motion settings keep the running light steady.
-Goal controls are optional; OpenCode does not expose them.
-People can set an objective with an optional token budget, including before the
-first chat message. They can open its details and pause or resume an unfinished goal without
-losing its objective or usage history. Pause prevents further automatic turns;
-the current turn continues until it finishes or the person presses Stop.
-Cancel removes an unfinished goal, including a blocked or budget-limited one,
-so another goal can be set. It preserves the conversation and project work;
-an already running turn still uses Stop for interruption.
-Goal controls are separate from plan allowance. Starting or resuming checks the
-goal's effective model access. Reading and stopping remain available after
-personal access is lost, using the saved goal's connection. An unavailable goal
-read never marks it complete or permits Auto or a plan's passes.
-Automatic Codex goal turns retain managed command access after the assistant
-process restarts.
-Browser reconnects preserve healthy server-side work. When managed tool connections
-become stale, Vibe64 repairs the same conversation and checks its tools before
-continuing. Recovery preserves project edits, history and goal accounting, respects
-an explicit Pause, and never repeats a submitted command. If recovery cannot be
-verified, work stays stopped with a recoverable explanation.
-
-Claude Code uses the same chat, model selector, Send, Steer, Stop and native
-terminal surfaces. The owner signs in to their Claude subscription through a
-guided browser-and-code flow in AI Accounts. The official CLI owns credentials,
-and Vibe64 confirms the connected account automatically. Its setup also offers
-DeepSeek API and GLM Coding Plan keys, using the same connection form as Codex.
-A saved external key can be checked only for its owning orchestrator without
-entering it again. Each orchestrator is enabled only after its own verification
-succeeds. Connecting or disconnecting one pair never changes another pair.
-Senior and Junior can use Claude and an external model within one native Claude
-Code conversation. Provider switches retain native history, tool results and
-compaction. Background calls stay with the selected provider, and returning to
-Claude restores native model and context settings. The native terminal uses the
-same selected provider as chat. Native Claude goals
-appear in the chat toolbar: Pause stops the current turn and preserves the goal,
-Resume continues it, and Cancel clears it. A human can ask Main Claude to pause
-after a safe checkpoint; Claude uses the same application's structured Pause
-control after draining its work. A prose acknowledgement alone does not change
-the goal, and explicit pause intent survives server restarts.
-Claude goals have no token-budget field. Tool-free helpers use the actor's Quick helper or Explain & check role. New tasks
-capture that choice without changing main chat or tasks already running.
-
-Changing or reconnecting an AI account must not strand an unfinished goal.
-The next message or explicit Resume uses the currently authorized account while
-preserving the goal's model, role and conversation. Work already being delivered
-retains its account checks.
-
-Main conversation, temporary assistance, AI tasks and database copilot share the same
-conversation presentation. User-facing temporary chats and AI tasks have main chat's tools,
-capabilities and project access in Codex, Claude Code and OpenCode, without separate permission
-modes.
-Temporary model and thinking choices come from the connected service's current
-catalogue, including new Codex models and OpenCode models. Each chat or task retains its own role and selected model without changing Main chat.
-A Fix it with AI or Custom turn can use another assistant application; returning
-to Senior or Junior retains the conversation already held by its effective assistant.
-The server keeps their conversations, settings, drafts and sent attachments
-until explicit Close. Reloading or navigating away does not stop their work;
-returning restores the same chats and the open task. Reload opens Main chat; saved temporary chats
-remain available through Temporary AI with their drafts and history intact.
-Returning from another chat shows Main's latest messages. A server restart retains their history and
-stops any work whose observation was lost until an explicit Send or Resume.
-People can keep typing and use Steer during active temporary or task work, with Stop
-still available. Guidance reaches the current native conversation; it does not
-switch its model, re-prepare project source or add messages to main History.
-A composing host may present a task of its own in the same AI task window,
-including before a project session is open. The host owns that task's
-permissions, persistence and actions.
-Their messages stay out of main History. Close stops the conversation and any
-active goal, confirms cleanup, and deletes its conversation data and attachments
-while preserving project edits. Failed cleanup remains visible and retryable.
-Closed Claude chats stay closed through assistant changeover and server shutdown.
-Shutdown can also stop retained Claude processes after Main moves to another AI,
-while preserving the new selection and conversation history.
-Successful Close removes that chat or task from other connected browsers; reconnecting
-reconciles missed closures. Draft saves wait for brief assistant-operation
-contention and retry automatically when it remains busy.
-Opening a new session keeps main chat visible while the assistant prepares.
-Temporary-chat and AI task conversation restoration waits for confirmed assistant readiness on startup
-and reconnect, then retries any remaining assistant-operation contention
-automatically. This expected wait shows no error and needs no Try again.
-Genuine load failures remain visible and retryable.
-Main chat, temporary chats and AI tasks keep an ordinary send pending until delivery is confirmed.
-An interrupted attempt shows compact red error text and Retry inside its message.
-Retry keeps the original identity: Main resubmits through the existing coordinator
-when no matching route is recorded; an attempted native dispatch checks its receipt
-without sending another copy. Only confirmed failures offer Edit and Cancel.
-Confirmed preparation refusals before
-admission keep the original request available for Retry after preparation is ready;
-unknown delivery checks do not authorize another send. A late receipt clears stale delivery warnings.
-
-Sending a temporary or AI task message shows it immediately, including while its conversation
-is being created. Sending and assistant work have distinct status labels. Failed
-messages retain Resend, Edit and Cancel; retry preserves the original request
-and leaves a newer draft and its attachments intact.
-Temporary chats and AI tasks show who is typing in that same conversation, using the main
-chat's indicator. Switching chats, sending, or leaving clears that presence.
-New Temporary AI replies received while that conversation is hidden mark its
-tab and the top mask icon, or the session-actions menu when collapsed.
-The indicator clears for each conversation when it is viewed; opening the menu
-alone does not clear it or any session-renewal reminder.
-While the AI task window is hidden, its tray chip shows when the task needs the
-person, and a Chat dot shows that the AI is waiting for an answer.
-While a task's check runs long steps, the window names the step it is on, how
-long that step has run and the newest line it printed, so a slow step reads as
-working rather than hung; how the check ends is unchanged.
-Internal helpers retain their deliberate execution restrictions.
-
-If Codex or OpenCode loses its server-side observation of a conversation, Vibe64
-stops native work and verifies the stop. When the individual conversation cannot
-be stopped through its control connection, Vibe64 uses the existing process
-owner; stopping a shared process can affect its other conversations. An
-unverified stop retains active ownership and keeps Stop available. Verified
-stops remain stopped until an explicit Resume or Send. Drafts remain editable
-during recovery. Connection checks retry an unconfirmed stop through its retained
-owner before reconnecting; a transient stop failure does not require restarting
-the editor or replacing the conversation. Recovery never repeats a sent message.
-The composer updates from external state without losing
-focus or selection.
-
-People configure Router and Quick helper independently in Models. Hints,
-commit naming and other bounded helpers capture the actor's effective Quick helper
-choice, which may use another orchestrator, without retargeting the working chat.
-Any connected model is eligible for Router, Explain & check and Quick helper as
-well as ordinary chat; with no connected AI, background helpers do not run.
-Explain & check and Quick helper serve background tasks, not chat modes. Their
-models and thinking are chosen in Models; task limits and tool restrictions still
-apply. Router keeps its own model and thinking. Existing Helper choices became
-Quick helper through the numbered upgrades, while the retired third chat role
-became Junior. The old per-account Helper model preference is retired; the state
-upgrades backed up existing choices and incorporated them, and a choice still
-awaiting review became Quick helper off.
-OpenCode's native helper subagent is available only when the resolved Quick
-helper uses the same OpenCode account; it inherits its parent's command controls.
-Compact progress summaries use isolated, tool-free Helper tasks. Incomplete
-fragments do not suppress later reasoning, and finishing the main answer never
-waits for a summary model. Cancellation suppresses late results. Failed cleanup
-retains its exact reference for retry, including after a service restart.
-A project-guidance hook failure reports its timing, exit or signal and bounded
-diagnostic output when available, with a retry instruction and preserved project
-changes. Older hooks explicitly report when the cause is unknown.
-
-When declared environment resources are missing, the project shows a setup
-explanation and a direct route to Env, with missing variable names available on
-demand. This works even when the project declares no runnable outputs.
-Rechecking setup clears the notice once the requirements are satisfied.
-Vibe64 never invents resource values or provisions standalone infrastructure.
-Projects with only terminal or downloadable outputs explain how to run them
-without displaying unavailable browser controls. Projects with no runnable
-output remain usable through the conversation.
+Genesis remains the portable authority for what a project is, how its Program
+is explained, which technologies it uses, its environment/resource
+declarations, and its explicit Verification evidence. It also composes and
+transports other named Stack sections without interpreting them. Vibe64 owns
+the strict mechanical contracts for workspace setup, launch, preview identity,
+and application deployment, then executes them under its host policy without
+inventing commands from a framework or project shape.
+Projects can also declare initial memory estimates for preparation, application
+startup and running work. These hints are separate from measured use and host
+limits; missing or invalid estimates do not by themselves block a valid
+application or require successful preparation to run again.
+When a host refuses preparation or Preview for resource reasons, people can
+inspect the host's recorded decision and use its recovery controls without
+opening another AI chat. Reloading preserves access to that refusal; a healthy
+running Preview supersedes it. Accepting recovery follows the original start
+instead of launching a duplicate. Rechecking first reads current preview state;
+it never force-restarts an app merely because its start response was lost.
+Test-specific refusals remain test-specific: inspecting or rechecking one must
+not turn it into an ordinary application start.
+When the host holds a browser test because resources are unavailable, the normal
+Preview remains usable during a five-minute decision window. Chat says it is
+waiting for resources. The owner can resume the same test or cancel
+it; expiry also ends the request without running tests. Reloading the page does
+not discard the wait, but losing the owning assistant does. Retry still
+checks current safety and never creates a duplicate test.
 
 Project code indexing automatically prepares the language parsers it needs without
 changing project dependencies. Hosts can provide a complete prepared parser set
 for offline use. Indexing releases its native parser memory when it finishes,
 while parser downloads remain cached for later work.
-
-People install a compact built editor through npm while retaining the frontend,
-terminal, repository and project-understanding features. Maintainers can build
-and test the exact distributable before publishing it; release preparation does
-not remove their installed development tools. The installed editor includes the
-database drivers required by its Database view.
-The standalone editor can use coding tools installed on its launching shell
-path when running as the same local user. Catalogue and cross-user commands retain
-their prepared execution environment.
-
-Auto honors an explicit request for Senior or Junior for every task, including
-plan execution. Otherwise Senior handles plan discussion and management,
-requested review and Deslop; Junior handles plan implementation, confirmations
-of open plan choices that allow implementation to proceed, and other requests,
-including ordinary questions and implementation without a plan. Recording
-accepted choices or checklist progress does not promote implementation to Senior.
-Role selection and task intent are independent. The router sees the new request,
-at most the last three visible messages, and a short current-plan summary.
-A plan is an open canvas with only active or completed status. Executing it
-requires an active current document; unrelated work needs no plan and never
-resurrects an archived or completed task. Combined requests are handled within
-the selected role's authority instead of imposing a separate planning workflow.
-
-Asking Senior to make a plan, directly or through Auto, creates a saved Vibe64
-checklist unless the person explicitly requests a chat-only draft or another
-format. Both Senior and Junior know the plan format and commands. Senior checks
-for a current plan and asks whether to update or archive and replace it when the
-person has not chosen. Creation and update confirmations follow successful saves.
-
-Each Main conversation has one current plan outside the repository, plus accessible
-archived snapshots. Senior creates, changes, reopens and archives plans. Starting
-a distinct plan archives the current one, after the person authorizes replacement
-and is told which plan will be archived and that it remains accessible. Archiving does not imply
-completion. Reopening an archived plan moves it back to current as active, with
-its checklist and evidence intact, and removes that entry from History. Reopening
-the current plan does not create a history duplicate. Session retention owns these runtime files.
-
-A document icon in the existing chat composer toolbar, beside the usage percentage,
-is highlighted in muted yellow while a plan is active. It adds no separate row.
-It opens a consistently sized dialog with labelled Current plan and History tabs;
-the selected tab is visibly highlighted. Both remain accessible after completion
-or a change of chat mode. Archived plans show their saved date, completion state
-and a persistent read-only label, with a direct way back to the history list.
-With no current plan, the document icon opens History directly. An opened archive
-then offers Make current, which moves it out of History and reopens it as active
-without starting AI. The server refuses to replace an existing current plan.
-Archive moves the exact current document to History without marking it completed;
-both controls wait for active work and review to finish. The plan viewer does not execute work. People can ask in chat or select
-Implement plan in a waiting Auto Planning notice. That explicit action starts
-implementation of the exact active saved plan; continuing planning never grants
-implementation permission. Waiting outcomes keep one explanation under Workflow details in chat history;
-the composer shows only actions. Separate delivery and cleanup errors retain recovery details. Waiting controls name the actual stage: Continue
-planning, Continue implementation or Continue review. The visible plan contains readable checklists and evidence. Each
-item is not done yet, built (half-ticked once it is implemented and its own checks
-pass) or proven (ticked once Senior's review proves it), and the plan shows
-how many are built and how many proven. Junior marks work as it proceeds; Senior
-can move unsupported claims back and add missing acceptance checks within the
-agreed scope, and can complete the plan only once every item is proven. Saved edits appear live
-in open viewers without resetting their scroll position.
-
-Only Senior explicitly marks a plan completed after checking its requirements
-and evidence. Successful turns and checked boxes never complete it automatically.
-A piece of work ends once: with a plan, when the plan is completed; without one,
-when the working agent explicitly reports the work finished through the workflow
-outcome, which every main-chat mode reports. A message that only gets an answer
-costs no outcome report: an Auto conversation reports none, and in Senior, Junior
-and Custom a message's first turn that changes no files or plan, with no decision
-waiting, simply replies; Vibe64 records that reply as finished and shows no
-Status message for it, and Senior's plan guidance mentions reporting through the
-workflow outcome only in Auto's turns that report one. The person reads only the
-agent's final response, so a turn that reports an outcome is told to put its
-complete reply, including any question, there, with any automatic-save note after
-it, never in its place. Work without a plan is not reviewed, deslopped or
-UI-passed automatically; the person asks for those from Passes or by typing the
-request, and they run in a small plan of their own. It ends with the turn that finished it:
-no review, Deslop or UI pass turn follows, and Save runs when Automatically save
-changes is on. When Auto's Junior implemented an involved plan, Senior reviews
-it in its own turn, by a fixed rule and without another Router call: it reads
-the whole plan and Progress, reads the plan's changes against them, verifies every
-item outside Passes, runs the focused tests for what changed, runs no whole-project
-checks, fixes what it finds within the plan and ends Done or Needs
-you, or saves substantial necessary rework for Junior and reviews again
-afterwards; that turn is not a pass and renders no pass. A Senior chat reviews
-its own plan; Junior and Custom chats never complete a plan and leave it active
-for Senior. A reviewed plan runs its Passes items, then the plan is completed and
-archived and Save runs last; then Vibe64 asks about the whole-project checks. Waiting for the
-person, Stop, a request that changed no files, or a direct turn that ends without
-reporting saves nothing. The person's pause or cancellation takes precedence.
-Ordinary discussion and Stop never reopen, archive or complete a plan. Junior can
-update Progress and existing checklist ticks but cannot complete the plan.
-
-Deslop defaults to the configured Senior model for behavior-preserving cleanup.
-Auto honors an explicit request for Junior cleanup. The command and saved-commit
-action go straight to Senior. In Auto, Senior's review of a plan and a plan's
-passes always use Senior. In Main chat a requested Deslop or UI pass joins the
-plan's Passes, or a small plan of its own, and runs in its own turn on the
-configured Senior model (a Custom chat's on its Custom model); it does not
-change the selected chat mode. Ordinary answers and planning do not start implementation themselves.
-
-Independent editors sharing a Preview domain can have separate route
-namespaces, so cloned projects and sessions do not contend for one Preview address.
-
-Projects can declare foreground development services shared across sessions.
-Starting an output starts those services once. Stopping one Preview leaves them
-available; project Close and inactivity shutdown stop all project work, including
-shared services. Failed cleanup is reported before a project can be considered
-closed. Idle services continue to consume and be charged for their resources.
-
-A pinned lesson without a declared practice exercise is taught without creating
-a project or session. Its attempt names no practice project and keeps durable
-progress; exercise tasks retain their preparation requirements.
-
 
 Architecture is one pannable, zoomable sheet: explicit UI pages, screens and
 scenes above, Engine directory-rooted subsystem circles below a horizontal
@@ -2263,49 +2263,84 @@ previous index and show bounded command output inline.
 Unchanged source indexing retains valid UI observations; stale UI evidence shows
 a short refresh notice while Engine browsing remains available.
 
-Main-chat delivery recovery offers immediate Cancel for failed local attempts
-and reconciles successful Retry receipts so stale error controls do not remain.
+## Learning
 
-Main chat, Temporary chat and AI tasks present timestamped messages in chronological order,
-including replies streamed while follow-up questions are sent.
+Learning does not belong to a project. A yellow learner plate with a black L,
+present on every signed-in page, opens the Learning environment above the
+current page: Courses (course cards and progress, course pages, the catalogue
+and the owner's custom-course form) and the open lesson. Closing it
+returns to exactly where the person was; reopening it returns to the same lesson,
+step and scroll position, and resuming the lesson in another browser opens its
+last-read step. Minimising it keeps that
+place while the full application and Colleague stay usable. On a phone Learning
+is a full-screen sheet.
+A lesson is a short sequence of steps that a person can read without AI: text,
+diagrams that play their animation on request, and optional lesson notes. A step
+can show the real place in the application it talks about, ringing the control
+with a caption. Each step is checked in one of four ways: an automatic check of
+the learner's own work in their practice project, a multiple-choice question
+compared on the server, the learner's own Done, or no check for reading. A lesson
+is complete when every required step has passed in the attempt in progress; a
+restart or redo starts again with fresh results.
+The learner's own result that completes it opens a Lesson finished screen; Finish
+archives the attempt (its record, practice project and teacher conversation) and
+offers the next lesson or the courses.
+Colleague is the teacher. Teach me minimises Learning and opens Colleague,
+whose header button opens the current step in a dialog, and Colleague explains the step in its own
+words, by text or voice, opens and highlights real screens and replays diagrams.
+Colleague never judges: only automatic checks, the answer comparison and the
+learner's own Done change a step's status, and Colleague never reveals the correct
+choice. Colleague keeps short private notes about how each person learns, which
+that person can read, edit and clear in Learning and nobody else can read; notes
+never affect results.
+Lessons started in the earlier teacher-conversation format stay readable in
+history and can be ended, but cannot continue; their completions keep counting.
+A lesson that needs an application gives the learner a practice project: a
+project of theirs with its ordinary chat, Preview and Dashboard and full access
+during and after the lesson. Practice projects live in the learner's own
+learning space, completely apart from normal projects, by the same mechanism on
+both hosts: they never appear among projects, and nobody else can open one, the
+workspace owner included. A lesson is either in progress or not; while it is in
+progress the learner is in the learning space only and opens no normal project.
+Learning lists the learner's practice projects; each can be archived (the same
+archive as normal projects, without rebuildable dependencies) or deleted with
+one click, which ends its lesson attempt and keeps the learner's progress.
+Continuing a lesson reuses its practice project while it exists.
+Public Vibe64 owns this shared learning experience. Text lessons work without
+a host or a speech service; optional speech uses the existing voice integration.
+Lesson authors retain the original coding-agent and reviewed Git workflows,
+and an isolated draft-lesson store a host can use.
 
-With the person’s authorization, an assistant can send another open project a
-message. Its pinned/selected session receives it in Main chat by default; an
-exact session ID addresses a particular colleague, including in the same project.
-Replies target the original sender’s exact session. Self-messages are rejected. Closed projects and
-missing selections produce errors. Assistants can reply with progress or a
-published version; these messages preserve existing permissions.
+Teaching authors validate local topic content and produce reproducible lesson
+bundles through the Vibe64 command; draft lessons stay labelled as drafts.
+Official catalogue courses are installed and updated from Courses; other content
+is installed by the operator from an exact pinned local source. A started lesson
+keeps the exact content it was started with. A learner who starts another
+release keeps passes for an unchanged lesson, even when other lessons or their
+order change; changed lesson content must be passed again. A learner can
+explicitly end a saved attempt and ask Colleague to continue its original pin in
+a fresh exercise, even after release disablement, without taking over a
+different active lesson. Disabling a release blocks new starts while existing
+attempts continue.
 
-Coding agents can send a request to another open project's selected Main session
-without waiting for its assistant to start or reply. Sending reports acceptance;
-the recipient can independently reply later. Closed projects, missing selections
-and unavailable assistants remain immediate errors.
+A pinned lesson without a declared practice exercise is taught without creating
+a project or session. Its attempt names no practice project and keeps durable
+progress; exercise tasks retain their preparation requirements.
 
-A pin beside Save keeps one project session as the server-selected source while
-people browse other tabs. It protects that session from archive/renewal and its
-project from explicit or idle close, until explicitly unpinned. Pins survive
-reloads and daemon restarts, do not publish source, and preserve source checks.
-Saved-plan approval shows Implement plan, View plan and Stop; plan revisions are
-ordinary composer messages. Submitted workflow actions immediately show their
-pending label and withhold other actions until submission settles.
+## Developing and distributing Vibe64
 
-Senior can reconcile checklist ticks and record evidence during Auto review,
-then complete and archive the same agreed plan without those progress updates
-being mistaken for a change of scope.
+Maintainers can develop Vibe64 inside another editor's preview. The development
+preview runs a complete editor with its own runtime state and an independent
+copy of a bundled, dependency-free Node example. The example has complete
+Genesis guidance, needs no database or external services, and preserves edits
+across preview restarts. Frontend changes update through the development server;
+server changes take effect after restarting Preview.
 
-Declared supporting services can stay warm independently of Preview and individual
-test runs. A project can choose one shared instance or one per session. Separate
-session instances do not replace each other; ending a session cleans up only its
-instances, while closing the project cleans up all of them.
-
-
-When switching ordinary Main chat between Claude and Codex, people keep the
-visible discussion up to the destination's available normal context. Original
-text and attribution carry across without reasoning or a generated summary.
-Oversized transfers omit older complete messages while saved history stays intact;
-the destination retains working space without enabling extended context settings.
-
-People using a managed shared development database can explicitly allow multiple
-open sessions up to the ordinary session limit. Settings warns that all sessions
-share the same database. They can disable this permission while work remains
-open: existing sessions and data stay intact, while additional creation is blocked.
+People install a compact built editor through npm while retaining the frontend,
+terminal, repository and project-understanding features. Maintainers can build
+and test the exact distributable before publishing it; release preparation does
+not remove their installed development tools. The installed editor includes the
+database drivers required by its Database view.
+The standalone editor can use coding tools installed on its launching shell
+path when running as the same local user. Catalogue and cross-user commands retain
+their prepared execution environment.
