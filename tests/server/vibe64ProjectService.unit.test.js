@@ -673,7 +673,7 @@ test("managed development database scope is project state and changes only witho
   });
 });
 
-test("scope saving and session creation share one project policy boundary", async () => {
+test("scope saving and session creation share one project policy boundary", async (t) => {
   await withTemporaryRoot(async (temporaryRoot) => {
     const projectContext = createStudioProjectContext({
       env: process.env,
@@ -766,12 +766,37 @@ test("scope saving and session creation share one project policy boundary", asyn
       }
     });
 
+    // The creation meets the policy lock the save holds: its lock file cannot be made.
+    const policyLock = path.join(project.currentProjectRuntimeRoot(), "locks", "session-policy.lock");
+    const contended = Promise.withResolvers();
+    const open = fsPromises.open;
+    const observedOpen = t.mock.method(fsPromises, "open", async (...args) => {
+      try {
+        return await open(...args);
+      } catch (error) {
+        if (args[0] === policyLock && args[1] === "wx" && error.code === "EEXIST") {
+          contended.resolve();
+        }
+        throw error;
+      }
+    });
+    syncBuiltinESMExports();
     const saving = project.saveDevelopmentDatabaseScope({
       scope: "project"
     });
     await namingStarted;
     const creating = sessionsService.createSession({});
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    try {
+      await Promise.race([
+        contended.promise,
+        creating.then((outcome) => assert.fail(
+          `Session creation settled without contending on the held policy lock: ${JSON.stringify(outcome)}`
+        ))
+      ]);
+    } finally {
+      observedOpen.mock.restore();
+      syncBuiltinESMExports();
+    }
     assert.equal(createCalls, 0);
 
     releaseNaming();

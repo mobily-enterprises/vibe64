@@ -3,7 +3,6 @@ import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { createVibe64ActionPolicy } from "@local/vibe64-core/server/actionContext";
 import { readProjectRuntimeOpenState } from "@local/vibe64-core/server/projectRuntimeOpenState";
@@ -111,13 +110,18 @@ test("the dormancy sweep reads session records only and closes an idle runtime w
 test("typing keeps a project open and idle cleanup closes it once typing stops", async (t) => {
   const { outputs, runtimeRoot } = await startDormancyFixture(t);
   await outputs.terminals.openProjectRuntime();
-  await sleep(1200);
+  // The clock moves on instead of the test waiting: the person types 1.2 s after the open.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  t.mock.timers.tick(1200);
   const noted = await outputs.terminals.noteProjectRuntimeActivity();
   assert.equal(noted.runtime.open, true);
   const typing = await outputs.terminals.closeDormantProjectRuntimes({ idleAfterMs: 1000 });
   assert.deepEqual(typing.results.map((result) => [result.reason, result.dormant]), [["not-dormant", false]],
     "the open was 1.2 s ago but the typing just now");
-  const idle = await outputs.terminals.closeDormantProjectRuntimes({ idleAfterMs: 1000, nowMs: Date.now() + 1100 });
+  // The Close runs on the real clock; the typing is 1.1 s old by its own time.
+  t.mock.timers.reset();
+  const idle = await outputs.terminals.closeDormantProjectRuntimes({ idleAfterMs: 1000,
+    nowMs: Date.parse(noted.runtime.updatedAt) + 1100 });
   assert.deepEqual(idle.results.map((result) => [result.reason, result.dormant, result.ok]), [["idle-timeout", true, true]]);
   const afterClose = await outputs.terminals.noteProjectRuntimeActivity();
   assert.equal(afterClose.runtime.open, false, "typing never reopens a closed project");

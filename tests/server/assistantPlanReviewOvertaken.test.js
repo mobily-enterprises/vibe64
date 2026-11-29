@@ -152,6 +152,7 @@ test("Junior's turn ends while another operation holds the session's lock past t
   // What the turn's end leaves: null once it has run, or the error it gave up with.
   const ended = f.service.afterTurn("session-1", end(f.state().turnId), f.context).then(() => null, (error) => error);
   try {
+    // jskit-test: fixed-wait - the window, five usual 20 ms lock waits long, in which the turn's end must neither give up nor send while the lock is held
     await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(f.sends.length, 1, "nothing is sent while the lock is held");
   } finally {

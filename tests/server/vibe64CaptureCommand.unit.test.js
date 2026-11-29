@@ -158,15 +158,17 @@ test("an aborted capture stops its command and reports the cancellation", posix,
 
 test("its owner stops a running capture by execution id", posix, async () => {
   const execution = { id: "capture-stop-1", state: "running" };
-  const running = capture("sleep", ["5"], { execution });
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  // The command says it has started, so the stop meets it running.
+  const started = Promise.withResolvers();
+  const running = capture("sh", ["-c", "echo started; exec sleep 5"], { execution, onOutput: started.resolve });
+  await started.promise;
   assert.deepEqual(await stopCaptureExecution("capture-stop-1"), {
     executionId: "capture-stop-1", ok: true, scopeEmpty: true
   });
   const result = await running;
   assert.equal(result.ok, false);
   assert.equal(result.signal, "SIGTERM");
-  assert.equal(result.error, "Command was killed with SIGTERM (Termination): sleep 5");
+  assert.equal(result.error, "Command was killed with SIGTERM (Termination): sh -c 'echo started; exec sleep 5'");
   assert.equal(result.execution.state, "finished");
   assert.equal((await stopCaptureExecution("capture-stop-1")).code, "vibe64_execution_not_found");
 });

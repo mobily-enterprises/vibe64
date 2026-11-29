@@ -20,6 +20,7 @@ import { createMainBrowserConversations } from "../../packages/vibe64-sessions/s
 import { mainConversationId, temporaryConversationId } from "../../packages/vibe64-sessions/src/shared/conversationIdentity.js";
 import { ACTION_READ_CONVERSATION_CONTEXT } from "../../packages/vibe64-sessions/src/server/sessionActions.js";
 import { projectRuntimeRoot, sourceMetadata, withTemporaryRoot } from "./vibe64TestHelpers.js";
+import { eventually } from "./eventually.js";
 
 import {
   ACTION_CREATE_TEMPORARY_CONVERSATION,
@@ -439,8 +440,12 @@ test("the idle completion retries a busy lease instead of leaving the saved turn
 
     const brief = hold();
     await brief.entered;
+    const triesBefore = f.locks.length;
     const completing = service.afterTemporaryTurn("one", idle, { lockWaitMs: 0 });
-    await new Promise(resolve => setTimeout(resolve, 30));
+    // Each try of the completion asks for the lease without waiting: a second try means the first found it busy.
+    await eventually(() => f.locks.slice(triesBefore)
+      .filter((lock) => lock.operation === "temporary-conversation" && lock.waitMs === 0).length >= 2,
+      "the completion tries the busy lease again");
     assert.notDeepEqual(await saved(), ["completed", "complete"]);
     await brief.release();
     await completing;
@@ -656,8 +661,9 @@ test("temporary chat numbers stay unique after a reload, including chats saved w
     // counter, so a chat created after a reload was saved as Temporary 1 again.
     for (const [conversationId, title] of [["first", "Temporary 1"], ["second", "Temporary 1"], ["repair", "Fix preview identity"]]) {
       await service.createTemporaryConversation("one", { conversationId, presentation: { title } });
-      await store.writeSessionConversation("one", conversationId, { number: undefined });
-      await new Promise(resolve => setTimeout(resolve, 5));
+      const { createdAt } = await store.writeSessionConversation("one", conversationId, { number: undefined });
+      // Chats without a number are numbered in creation order, so the next one is created at a later millisecond.
+      await eventually(() => Date.now() > Date.parse(createdAt), "the clock passes the chat's creation", { intervalMs: 1 });
     }
     const created = await service.createTemporaryConversation("one", { conversationId: "new", presentation: { title: "" } });
     assert.equal(created.number, 4);

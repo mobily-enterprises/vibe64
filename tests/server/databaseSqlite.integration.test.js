@@ -94,11 +94,15 @@ test("SQLite schema, results, edits, read isolation and cancellation use real da
     });
     await withSessionKnex({ kind: "sqlite", database: filename, readOnly: true }, async ({ connection, knex }) => {
       const activeQueries = new Map();
+      // knex reports each statement as it hands it to the connection process, so the cancel below meets the slow
+      // statement under way there.
+      const slowSent = new Promise((resolve) => knex.on("query", (query) => {
+        if (/WITH RECURSIVE n/u.test(query.sql)) resolve();
+      }));
       const promise = executeDatabaseQuery({ connection, knex, activeQueries, queryId: "slow", sql:
         "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000000000) SELECT sum(x) FROM n" });
       const rejected = assert.rejects(promise, /cancelled|closed|interrupt/iu);
-      while (!activeQueries.get("slow")?.cancel) await new Promise((resolve) => setTimeout(resolve, 10));
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await slowSent;
       assert.equal((await cancelDatabaseQuery(activeQueries, "slow")).cancelled, true);
       await rejected;
       assert.equal(activeQueries.size, 0);

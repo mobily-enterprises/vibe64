@@ -181,6 +181,7 @@ test("a message sent while the workspace is prepared answers at once, held, and 
       await eventually(() => world.publications.includes("session-agent-message-accepted"), "the delivery was not announced");
       const settled = await server.inspect(message.messageId);
       assert.deepEqual(settled.body, { status: "accepted", messageId: message.messageId });
+      // jskit-test: fixed-wait - the window in which the joined second send must not reach the assistant a second time
       await new Promise((resolve) => setTimeout(resolve, 50));
       assert.equal(world.delivered.length, 1, "two sends of one message reach the assistant once");
     } finally {

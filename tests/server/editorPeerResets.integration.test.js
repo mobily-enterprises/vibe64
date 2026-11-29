@@ -131,6 +131,7 @@ test("a peer's reset of any editor connection, or an address that is not one, le
     socket.on("error", () => {});
     await once(socket, "connect");
     socket.write(`GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:${editor.port}\r\n`);
+    // jskit-test: fixed-wait - the window in which the editor reads the unfinished head, which it answers nothing to, before the reset arrives
     await delay(50);
     socket.resetAndDestroy();
     await editor.settle();

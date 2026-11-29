@@ -19,6 +19,16 @@ async function until(check) {
     await delay(20);
   }
 }
+// A stalled helper: its prompt never answers, and ends only when the controller aborts it, rejecting as node's
+// abortable timers do.
+function stalledUntilAborted(signal) {
+  return new Promise((_resolve, reject) => {
+    const abort = () => reject(Object.assign(new Error("The operation was aborted"),
+      { name: "AbortError", code: "ABORT_ERR", cause: signal.reason }));
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, { once: true });
+  });
+}
 function scopedConversationRuntime(controller) {
   const provider = controller.provider;
   return createConversationRuntime({
@@ -198,10 +208,16 @@ test("a fresh controller retries the retained summary cleanup without starting a
 test("an initial partial word does not suppress later live reasoning", async (t) => {
   const current = { ...part(), text: "I" };
   const response = { pending: true, text: "", content: [current] };
-  const harness = await fixture(t, { assistantResponses: [response] });
+  let prompted = false;
+  let mainReads = 0;
+  const harness = await fixture(t, { assistantResponses: [response],
+    beforePrompt({ id }) { if (id === "ses_native_1") prompted = true; },
+    beforeMessages(id) { if (prompted && id === "ses_native_1") mainReads += 1; } });
   harness.routing.owner.quickHelper = harness.routing.nonOwner.quickHelper = null;
   await harness.controller.sendMessage("session-1", { message: "Review", messageId: "partial" });
-  await delay(300);
+  // Every read of the prompted turn returns the partial word, and the controller reads again only after it has handled
+  // the read before: by its second read it has shown whatever it shows for that word.
+  await until(() => mainReads >= 2);
   assert.equal(harness.thinkingMessages.length, 0);
   current.text = "I am examining session persistence.";
   await until(() => harness.thinkingMessages.length === 1);
@@ -222,7 +238,7 @@ test("a stalled cosmetic helper cannot keep a completed main turn busy or write 
     assistantResponses: [response],
     async beforePrompt({ input, signal }) {
       if (input.agent !== "vibe64-helper") return;
-      try { await delay(60_000, undefined, { signal }); }
+      try { await stalledUntilAborted(signal); }
       catch (error) { cancelled = true; throw error; }
     },
     async interrupt(id) { interrupted.push(id); return true; }
@@ -257,7 +273,7 @@ test("project closure aborts a running summary and deletes its native conversati
   const harness = await fixture(t, {
     assistantResponses: [response],
     async beforePrompt({ input, signal }) {
-      if (input.agent === "vibe64-helper") await delay(60_000, undefined, { signal });
+      if (input.agent === "vibe64-helper") await stalledUntilAborted(signal);
     }
   });
   await harness.controller.sendMessage("session-1", { message: "Review", messageId: "close-active" });

@@ -517,6 +517,7 @@ test("preparation exclusion waits for a short holder instead of refusing a concu
   // A Preview output start holds the barrier briefly while a presentation ACK arrives.
   const holder = f.state.runPreparationExclusive(input, async () => {
     entered.resolve();
+    // jskit-test: fixed-wait - the brief hold of a Preview output start this stand-in simulates, which the receipt meets
     await new Promise(resolve => setTimeout(resolve, 300));
     order.push("holder");
   });

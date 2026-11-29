@@ -13,6 +13,7 @@ import { promisify } from "node:util";
 import { createService as createProjectService } from "../../packages/vibe64-project/src/server/service.js";
 import { createStudioProjectContext } from "../../packages/vibe64-core/src/server/studioProjectContext.js";
 import { sourceMetadata, sourcePath, withTemporaryRoot, projectServiceCollaborators } from "./vibe64TestHelpers.js";
+import { eventually } from "./eventually.js";
 import { prepareAgentHelperCommand } from "../../packages/vibe64-terminals/src/server/agentHelperCommand.js";
 import {
   agentPreviewBrowserWorkerSource,
@@ -2123,7 +2124,7 @@ test("managed preview browser inspects auxiliary localhost apps and recovers kil
     assert.equal(auxiliaryPage.url, auxiliaryUrl);
 
     process.kill(firstMetadata.pid, "SIGKILL");
-    await wait(100);
+    await eventually(() => !processRunning(firstMetadata.pid), "the killed browser worker has exited");
     const afterWorkerKill = JSON.parse((await execWithInput(prepared.hostWrapperPath, ["browser", "eval"], {
       env: commandEnv,
       input: evalCode
@@ -2156,7 +2157,7 @@ test("managed preview browser inspects auxiliary localhost apps and recovers kil
     assert.equal(status.running, true);
 
     process.kill(recoveredMetadata.pid, "SIGKILL");
-    await wait(100);
+    await eventually(() => !processRunning(recoveredMetadata.pid), "the killed browser worker has exited");
     assert.equal(processRunning(afterPreviewKill.result.childPid), true);
     await commandService.closeAllForSession(sessionId);
     for (let attempt = 0; attempt < 20 && processRunning(recoveredMetadata.pid); attempt += 1) {

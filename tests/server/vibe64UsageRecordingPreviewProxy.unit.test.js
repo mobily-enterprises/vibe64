@@ -10,7 +10,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import WebSocket, { WebSocketServer } from "ws";
 
 import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
-import { stopActiveUsageRecording } from "@local/vibe64-usage-recording/server/activeRecordings";
 import {
   USAGE_RECORDING_INTERACTION_HEADER,
   USAGE_RECORDING_REQUEST_HEADER
@@ -91,11 +90,15 @@ test("the Preview proxy numbers recorded requests and no request content reaches
   });
   const call = (method, input = {}) => inProject(() => service[method]({ sessionId: SESSION_ID, ...input }));
   const registry = createLaunchPreviewProxyRegistry({ env: process.env });
+  // The service stops what it still records and waits until each recording has finished writing, so nothing writes
+  // into the folder once it is gone.
   t.after(async () => {
-    await registry.closeAll();
-    await stopActiveUsageRecording("project:demo", SESSION_ID);
-    await delay(100);
-    await rm(root, { force: true, recursive: true });
+    try {
+      await registry.closeAll();
+      await service.close();
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
   });
 
   const target = await echoTarget(t);

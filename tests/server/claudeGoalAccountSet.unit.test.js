@@ -46,6 +46,7 @@ test("a Claude goal whose turn a sign-out ended continues once, by itself, when 
     assert.equal(read.error, undefined, "the wait no longer shows");
     // A later account set finds nothing marked.
     await h.service.continueTurnsAfterAccountSet();
+    // jskit-test: fixed-wait - the window in which a later account set, finding nothing marked, must send no second goal command
     await delay(300);
     assert.equal(await h.goalCommands(), commandsBefore + 1, "it continues once");
   });
@@ -62,6 +63,7 @@ test("a Claude goal its person stopped is not continued when an account is set, 
     await h.setAccount({ loggedIn: false });
     await h.setAccount(OWNER);
     await h.service.continueTurnsAfterAccountSet();
+    // jskit-test: fixed-wait - the window in which an account set must send nothing for a goal its person stopped
     await delay(300);
     assert.equal(await h.goalCommands(), commandsBefore, "nothing is sent");
     assert.deepEqual(await goalNotices(h), [], "nothing is said");
@@ -83,6 +85,7 @@ test("a Claude goal its person paused while it waited for an account stays pause
       expectedSegmentId: read.target.segmentId, expectedGoalId: read.goal.id });
     assert.equal(paused.status, "paused", JSON.stringify(paused));
     await h.service.continueTurnsAfterAccountSet();
+    // jskit-test: fixed-wait - the window in which an account set must send nothing for a goal its person paused
     await delay(300);
     assert.equal(await h.goalCommands(), commandsBefore, "nothing is sent");
     assert.equal((await h.service.readCanonicalAgentGoal("test", h.options)).goal.status, "paused");
@@ -118,6 +121,7 @@ test("a Claude goal a restart found signed out waits for an account, through lat
     // It continues as the restart's continuation would have, the earlier server's run verified stopped first.
     assert.match((await goalNotices(h)).at(-1).system.text, /^Vibe64 was restarted at \d\d:\d\d UTC; the goal carried on\.$/u);
     await h.service.continueTurnsAfterAccountSet();
+    // jskit-test: fixed-wait - the window in which a later account set, finding nothing marked, must send no second goal command
     await delay(300);
     assert.equal(await h.goalCommands(), commandsBefore + 1, "it continues once");
   });

@@ -1845,6 +1845,7 @@ test("launch preview proxy keeps idle WebSocket upgrades alive until proxy close
       const accepted = await connectWebSocket(previewWebSocketHref(preview.href));
       assert.equal(accepted.ok, true);
 
+      // jskit-test: fixed-wait - the window, twice the proxy's 50 ms socket idle timeout, in which the idle upgrade must stay open
       await delay(100);
       assert.equal(accepted.socket.readyState, WebSocket.OPEN);
       const update = new Promise((resolve, reject) => {
@@ -1880,9 +1881,11 @@ test("launch preview proxy handles client abort during rejected WebSocket upgrad
         terminalSessionId: "terminal-websocket-rejected-abort"
       });
 
+      // The target keeps writing its rejection's body after the browser went away; once its socket has closed, the
+      // proxy has handled every chunk it could still forward.
       const uncaught = await captureUncaughtException(async () => {
         await abortRejectedWebSocketUpgrade(previewWebSocketHref(preview.href));
-        await delay(150);
+        await target.upgradeClosed;
       });
 
       assert.equal(uncaught, null);
@@ -2155,6 +2158,7 @@ test("a module the page asks for while its app restarts is answered by the resta
     // The app stops listening for a moment, as Vite does when `.env` changes.
     await stop();
     const waiting = load("/src/main.js");
+    // jskit-test: fixed-wait - the restart's downtime that the stand-in app simulates, which the proxy must wait out
     await new Promise(resolve => setTimeout(resolve, 300));
     await listen(port);
     const restarted = await waiting;
@@ -2193,6 +2197,7 @@ test("launch preview proxy gives reused HTTP connections the configured request 
   const sockets = [];
   const server = createServer(async (request, response) => {
     sockets.push(request.socket.remotePort);
+    // jskit-test: fixed-wait - the latency of a slow save that this stand-in app simulates, past five seconds, which the reused connection must outlast
     if (request.method === "POST") await delay(6200);
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end('{"ok":true}');
@@ -2237,6 +2242,7 @@ test("launch preview proxy handles aborted upstream response bodies", async () =
     await fetch(preview.href).then(async (response) => {
       await response.arrayBuffer();
     }).catch(() => null);
+    // jskit-test: fixed-wait - the window in which the proxy's handling of the aborted body must raise no uncaught error
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.ok(true);
   } finally {
@@ -2459,6 +2465,7 @@ async function withWebSocketTargetServer(callback) {
 
 async function withRejectedUpgradeTargetServer(callback) {
   const server = createServer();
+  const upgradeClosed = Promise.withResolvers();
   server.on("upgrade", (_request, socket) => {
     let interval = null;
     socket.on("error", () => {
@@ -2483,6 +2490,7 @@ async function withRejectedUpgradeTargetServer(callback) {
     }, 10);
     socket.on("close", () => {
       clearInterval(interval);
+      upgradeClosed.resolve();
     });
   });
   await new Promise((resolve, reject) => {
@@ -2495,7 +2503,9 @@ async function withRejectedUpgradeTargetServer(callback) {
   const address = server.address();
   try {
     await callback({
-      origin: `http://127.0.0.1:${address.port}`
+      origin: `http://127.0.0.1:${address.port}`,
+      // Settles once the rejected upgrade's socket has closed.
+      upgradeClosed: upgradeClosed.promise
     });
   } finally {
     await new Promise((resolve) => {

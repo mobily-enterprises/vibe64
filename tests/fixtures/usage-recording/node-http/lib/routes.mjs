@@ -34,18 +34,25 @@ async function readBody(request) {
   return length;
 }
 
+// Each handler's waits are the time a real handler's work would take, so that requests made at once overlap and the
+// recorder must keep each one's calls apart across them. (The tracer test counts `delay` by its line, 10, and the
+// steps by theirs: what is added here stays below them.)
 const routes = {
   async "/alpha"() {
+    // jskit-test: fixed-wait - the latency of the alpha handler's work, which this stand-in application simulates
     await delay(40);
     return alphaStep("alpha");
   },
   async "/beta"() {
+    // jskit-test: fixed-wait - the latency of the beta handler's work before its step, which this stand-in simulates
     await delay(20);
     const total = betaStep([1, 2, 3]);
+    // jskit-test: fixed-wait - the latency of the beta handler's work after its step, which this stand-in simulates
     await delay(20);
     return `total ${total}`;
   },
   async "/gamma"() {
+    // jskit-test: fixed-wait - the latency of the gamma handler's work, which this stand-in application simulates
     await delay(10);
     return gammaStep("gamma");
   },

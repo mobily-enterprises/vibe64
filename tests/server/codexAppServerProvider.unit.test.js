@@ -985,6 +985,7 @@ test("separate Codex session providers await one startup beyond the runtime lock
     const results = Promise.allSettled([starting, waiting]);
     try {
       // A separate lock waiter would time out on its first 100ms polling cycle.
+      // jskit-test: fixed-wait - the window, past a lock waiter's first 100 ms poll, in which the second provider must not time out
       await delay(250);
     } finally {
       release.resolve();

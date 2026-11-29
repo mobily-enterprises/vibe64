@@ -20,6 +20,7 @@ import {
 import { crashError, markerProcessAlive, recordUntracedStops, startCrashWatch } from "@local/vibe64-core/server/crashWatch";
 import { crashBugReport, crashMessage, crashTurnsText } from "@local/vibe64-core/shared/crashText";
 import { createCrashService } from "../../packages/studio-health/src/server/crashes.js";
+import { eventually } from "./eventually.js";
 
 // The crash records (crashRecords.js) and how a server's process records its own end (crashWatch.js): what a record
 // holds, the cap that keeps the newest 100 and counts the rest, who acknowledged and when, what a member sees, and
@@ -279,7 +280,13 @@ test("a process killed with SIGKILL leaves its marker, and the next start record
   const root = await systemRoot(t);
   const { child, exited } = watchedChild(root, "setInterval(() => {}, 1000);");
   await once(child.stdout, "data");
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  // It is killed once its heartbeat has rewritten the marker, as a server's is after its first heartbeat.
+  await eventually(async () => {
+    const running = path.join(crashes(root), "running");
+    const [name] = (await readdir(running)).filter((entry) => MARKER_NAME_PATTERN.test(entry));
+    const marker = name ? JSON.parse(await readFile(path.join(running, name), "utf8")) : null;
+    return marker !== null && marker.heartbeatAt !== marker.startedAt;
+  }, "the child's heartbeat rewrites its marker");
   child.kill("SIGKILL");
   await exited;
   assert.equal((await readVibe64CrashRecords({ systemRoot: root })).records.length, 0, "a killed process records nothing itself");

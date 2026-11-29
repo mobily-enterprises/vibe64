@@ -6,6 +6,7 @@ import path from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import test from "node:test";
 import Fastify from "fastify";
+import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import multipart from "@fastify/multipart";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { registerVibe64ActionContext, createVibe64ActionPolicy } from "@local/vibe64-core/server/actionContext";
@@ -38,16 +39,19 @@ const AREA_METHODS = Object.freeze({
 // Each project has one live session with a managed source checkout (Repo, a
 // clean Git checkout), its Session Dropzone and Session tree, plus the
 // project's Dropzone and Backups. `sourcesBase` puts the checkouts elsewhere,
-// such as on another filesystem.
+// such as on another filesystem. `lockWarnings` collects the stores' warnings,
+// among them a session lock's contention when an operation waits for it.
 async function fixture(t, { sourcesBase } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-file-transfers-"));
   const sourcesRoot = sourcesBase ? await mkdtemp(path.join(sourcesBase, "vibe64-file-transfers-")) : root;
   const stores = new Map();
   const sources = new Map();
+  const lockWarnings = [];
+  const logger = { ...silentLogger, warn: (record) => lockWarnings.push(record) };
   for (const slug of ["one", "two"]) {
     const projectRoot = path.join(root, slug);
     await mkdir(projectRoot);
-    const store = createVibe64SessionStore({ projectContextRoot: projectRoot, projectRuntimeRoot: path.join(root, `${slug}-state`) });
+    const store = createVibe64SessionStore({ projectContextRoot: projectRoot, projectRuntimeRoot: path.join(root, `${slug}-state`), logger });
     await store.createSession({ sessionId: "session-1", runtimeKind: "genesis" });
     const sourceRoot = path.join(sourcesRoot, `${slug}-sources`, "sessions", "active", "session-1", "source");
     await mkdir(path.join(sourceRoot, "src", "lib"), { recursive: true });
@@ -81,7 +85,7 @@ async function fixture(t, { sourcesBase } = {}) {
   const paths = (slug = "one") => ({
     ...stores.get(slug).paths("session-1"), repo: sources.get(slug), repoIncoming: path.join(sources.get(slug), ".git", "vibe64-file-incoming")
   });
-  return { root, stores, service, call, project, paths };
+  return { root, stores, service, call, project, paths, lockWarnings };
 }
 
 function git(cwd, ...args) {
@@ -110,6 +114,17 @@ async function waitFor(condition) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   throw new Error("Timed out waiting.");
+}
+
+// Files' times come from the filesystem's own clock, which no fake clock moves. A test that needs an item stamped
+// measurably later than `after` waits until a file written in `directory` is stamped at least `gapMs` after it.
+async function waitForFileClock(directory, after, gapMs) {
+  const probe = path.join(directory, "file-clock-probe");
+  await waitFor(async () => {
+    await writeFile(probe, String(Date.now()));
+    return (await lstat(probe)).ctimeMs >= after + gapMs;
+  });
+  await rm(probe);
 }
 
 // An upload whose body the test feeds by hand.
@@ -216,7 +231,7 @@ test("Repo uploads stage inside Git, where status never sees them, and publish a
 });
 
 test("Repo uploads refuse protected paths, a held exclusive write and a Git folder outside the checkout", async (t) => {
-  const { call, paths, stores } = await fixture(t);
+  const { call, paths, stores, lockWarnings } = await fixture(t);
   const p = paths();
   for (const target of [".git/hooks/pre-commit", "src/.git/config", ".vibe64/contract.md", ".GIT/hooks/pre-commit", "src/.Git/config", ".VIBE64/contract.md"]) {
     const refused = await call("upload", { area: "repo", path: target }, { options: upload("x") });
@@ -240,7 +255,10 @@ test("Repo uploads refuse protected paths, a held exclusive write and a Git fold
   assert.equal(busy.code, "vibe64_agent_write_mode_busy");
   let finished = false;
   const waiting = call("upload", { area: "repo", path: "src/waited.txt" }, { options: upload("waited") }).finally(() => { finished = true; });
-  await new Promise((resolve) => setTimeout(resolve, 600));
+  // The upload streams in, then waits for the exclusive write to publish: the lock reports that wait as contention,
+  // where a write that refused would report a rejection.
+  await waitFor(() => lockWarnings.some((record) => record.event === "vibe64.session_lock.contended"
+    && record.operation === "source-editor-write"));
   assert.equal(finished, false, "the upload waits for the exclusive write");
   await assert.rejects(lstat(path.join(p.repo, "src/waited.txt")), { code: "ENOENT" });
   release();
@@ -537,12 +555,14 @@ test("Replace into Repo never deletes a folder holding protected content", async
 });
 
 test("a folder moved into Project Backups starts its 14 days at the move, keeping modification times", async (t) => {
-  const { call, project, paths } = await fixture(t);
+  const { root, call, project, paths } = await fixture(t);
   const p = paths();
   await mkdir(path.join(p.dropZoneRoot, "folder"));
   await writeFile(path.join(p.dropZoneRoot, "folder", "inside.txt"), "inside");
   const before = await lstat(path.join(p.dropZoneRoot, "folder", "inside.txt"));
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  // The move comes measurably after the file's last change, past the check's 50 ms allowance, so 14 days counted from
+  // that change would end visibly before 14 days from the move.
+  await waitForFileClock(root, Math.max(before.mtimeMs, before.ctimeMs), 100);
   const moveTime = Date.now();
   assert.equal((await call("transfer", { path: "folder", mode: "move", targetArea: "backups", targetPath: "" })).ok, true);
   const backups = path.join(p.stateRoot, "backups");
@@ -586,14 +606,16 @@ test("Project Dropzone is created for agents, refuses a file in its place, and t
 });
 
 test("each area stages in its own hidden folder; its next write clears only items abandoned there over a week ago", async (t) => {
-  const { call, project, paths } = await fixture(t);
+  const { root, call, project, paths } = await fixture(t);
   const p = paths();
   const projectZone = path.join(p.stateRoot, "drop-zone");
   const incomingFolders = [p.repoIncoming, path.join(p.dropZoneRoot, INCOMING), path.join(projectZone, INCOMING)];
   for (const folder of incomingFolders) await mkdir(path.join(folder, "old"), { recursive: true });
   // A person's or agent's own item that merely looks like a staged one.
   await writeFile(path.join(p.dropZoneRoot, ".vibe64-incoming-mine"), "mine");
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  // The recent items are stamped well after every old one, so the moment between them separates the two.
+  const olds = await Promise.all(incomingFolders.map((folder) => lstat(path.join(folder, "old"))));
+  await waitForFileClock(root, Math.max(...olds.map((old) => old.ctimeMs)), 50);
   for (const folder of incomingFolders) await writeFile(path.join(folder, "recent"), "recent");
   const old = await lstat(path.join(p.repoIncoming, "old"));
   const recent = await lstat(path.join(p.repoIncoming, "recent"));

@@ -158,6 +158,7 @@ function inventoryGroup() {
         return { exit: 0 };
       }
       if (action === "quiet") {
+        // jskit-test: fixed-wait - a host quiet for 5.5 s, past an HTTP agent's five-second idle limit in the caller's own process
         await new Promise((resolve) => setTimeout(resolve, 5500));
         output.stdout("still here\n");
         return { exit: 0 };
@@ -168,6 +169,7 @@ function inventoryGroup() {
       }
       // A host that never listens to its signal, and answers only long after.
       if (action === "deaf") {
+        // jskit-test: fixed-wait - the long delay of a host that ignores its signal and answers only well after its session closed
         await new Promise((resolve) => setTimeout(resolve, 15_000).unref());
         return { exit: 0 };
       }

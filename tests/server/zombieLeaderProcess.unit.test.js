@@ -38,7 +38,7 @@ async function statFields(pid) {
   return text ? text.slice(text.lastIndexOf(")") + 2).split(" ") : [];
 }
 
-/** A process in its own group whose leader is a zombie while its second thread runs, and whether it still runs. */
+/** A process in its own group whose leader is a zombie while its second thread runs, and whether that thread runs. */
 async function zombieLeader(t) {
   const folder = await mkdtemp(path.join(os.tmpdir(), "vibe64-zombie-leader-"));
   const beat = path.join(folder, "beat");
@@ -61,13 +61,26 @@ async function zombieLeader(t) {
     assert.ok(Date.now() < deadline, `python3 did not leave a zombie leader with a running thread (state ${state}, threads ${threads})`);
     await delay(10);
   }
+  const count = async () => Number(await readFile(beat, "utf8").catch(() => "0"));
   return {
     pid: child.pid,
     exited,
-    async running() {
-      const before = Number(await readFile(beat, "utf8").catch(() => "0"));
+    /** Its second thread's counter moves on. */
+    async beating() {
+      const before = await count();
+      const beatDeadline = Date.now() + 5000;
+      while (await count() <= before) {
+        if (Date.now() >= beatDeadline) return false;
+        await delay(10);
+      }
+      return true;
+    },
+    /** Its second thread's counter stays where it was. */
+    async stopped() {
+      const before = await count();
+      // jskit-test: fixed-wait - the window, seven of the second thread's 20 ms beats long, in which an ended process must count no further
       await delay(150);
-      return Number(await readFile(beat, "utf8").catch(() => "0")) > before;
+      return await count() === before;
     }
   };
 }
@@ -77,14 +90,14 @@ async function assertEnded(leader, name) {
   const [state, , , , , , , , , , , , , , , , , threads] = await statFields(leader.pid);
   assert.ok(state === undefined || (state === "Z" && Number(threads) === 1),
     `${name} returned with the process still running (state ${state}, threads ${threads})`);
-  assert.equal(await leader.running(), false, `${name} ended its second thread`);
+  assert.equal(await leader.stopped(), true, `${name} ended its second thread`);
 }
 
 // Each check, against a process of its own.
 test("processGroupHasLiveMember counts a zombie leader whose second thread runs", { skip: LINUX_ONLY }, async (t) => {
   const leader = await zombieLeader(t);
   assert.equal(await processGroupHasLiveMember(leader.pid), true);
-  assert.equal(await leader.running(), true, "the second thread still runs");
+  assert.equal(await leader.beating(), true, "the second thread still runs");
 });
 
 test("readProcessStart reports the threads a zombie leader's process still has", { skip: LINUX_ONLY }, async (t) => {

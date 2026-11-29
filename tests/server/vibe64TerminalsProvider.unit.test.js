@@ -817,7 +817,7 @@ test("a Claude session whose source was never created blocks no idle close, proj
   });
 });
 
-test("an unreadable session keeps an idle project open, named in an operational warning", async () => {
+test("an unreadable session keeps an idle project open, named in an operational warning", async (t) => {
   await withTemporaryRoot(async root => {
     const unreadable = { sessionId: "goal-unreadable", status: "active", sourceReady: false, sourcePath: "",
       metadata: { assistant_goal_intent: "{not json" } };
@@ -835,8 +835,11 @@ test("an unreadable session keeps an idle project open, named in an operational 
     });
     try {
       await outputs.terminals.openProjectRuntime();
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      // The sweep's clock moves past the 1 ms idle limit instead of the test waiting for it.
+      t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+      t.mock.timers.tick(5);
       const sweep = await schedule.runNow();
+      t.mock.timers.reset();
       assert.equal(sweep.closedCount, 0);
       assert.equal(sweep.results[0].reason, "session-state-unreadable");
       assert.deepEqual(sweep.results[0].failed.map(({ sessionId }) => sessionId), ["goal-unreadable"]);

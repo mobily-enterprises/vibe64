@@ -553,6 +553,7 @@ test("terminal close stops its process tree but stays pending until stop cleanup
     const concurrentClose = closeTerminalSession(session.id, { namespace });
     await waitFor(() => processIds.every((pid) => !processIsAlive(pid)));
     // Exceed the former five-second deadline while required cleanup is held.
+    // jskit-test: fixed-wait - the window, past the former five-second close deadline, in which the held close must stay pending
     await new Promise((resolve) => setTimeout(resolve, 5200));
     assert.equal(settled, false);
     const pending = readTerminalSession(session.id, { namespace });
@@ -633,6 +634,7 @@ test("terminal close stays pending until finalization completes, with no elapsed
     let settled = false;
     const closing = closeTerminalSession(session.id, { namespace }).finally(() => { settled = true; });
     await waitFor(() => !processIsAlive(pid));
+    // jskit-test: fixed-wait - the window, past the former five-second close deadline, in which the held close must stay pending
     await new Promise((resolve) => setTimeout(resolve, 5200));
     assert.equal(settled, false);
     const pending = readTerminalSession(session.id, { namespace });
@@ -732,6 +734,7 @@ test("terminal sessions record input and output byte activity", async () => {
 
 test("terminal sessions close detached terminals after the idle threshold", async () => {
   const namespace = `terminal-detached-cleanup-test-${crypto.randomUUID()}`;
+  const startedAt = Date.now();
   const session = startTerminalSession({
     args: longRunningNodeArgs(),
     command: process.execPath,
@@ -741,10 +744,12 @@ test("terminal sessions close detached terminals after the idle threshold", asyn
   });
 
   try {
-    await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(readTerminalSession(session.id, { namespace }).ok, true);
 
     await waitFor(() => readTerminalSession(session.id, { namespace }).ok === false);
+    // Its idle time counts from its start, so it closed no sooner than its 400 ms threshold after that.
+    const closedAfterMs = Date.now() - startedAt;
+    assert.ok(closedAfterMs >= 400, `the detached terminal closed ${closedAfterMs} ms after it started`);
   } finally {
     await closeTerminalSessionsForNamespacePrefix(namespace);
   }
@@ -766,6 +771,7 @@ test("terminal sessions do not close subscribed terminals during detached cleanu
     });
     assert.equal(subscription.ok, true);
 
+    // jskit-test: fixed-wait - the window, ten of its 25 ms idle timeouts, in which the subscribed terminal must stay open
     await new Promise((resolve) => setTimeout(resolve, 250));
     assert.equal(readTerminalSession(session.id, { namespace }).ok, true);
     subscription.unsubscribe();
@@ -1063,6 +1069,7 @@ test("terminal sessions report exited after close hooks finish", async () => {
     assert.equal(readTerminalSession(session.id, { namespace }).status, "closing");
     assert.equal(messages.some((message) => message.type === "status" && message.status === "exited"), false);
 
+    // jskit-test: fixed-wait - the window, past the former five-second close deadline, in which the held close hook must report no exit or error
     await new Promise((resolve) => setTimeout(resolve, 5200));
     assert.equal(readTerminalSession(session.id, { namespace }).status, "closing");
     assert.equal(messages.some((message) => message.type === "error" || message.status === "exited"), false);
@@ -1158,7 +1165,13 @@ test("awaited terminal stop proves exit and keeps the run log", async () => {
 test("awaited terminal stop returns only once the run's close hook has finished", async () => {
   const namespace = `terminal-awaited-stop-hook-${crypto.randomUUID()}`;
   let finishClose;
-  const closeHook = new Promise((resolve) => { finishClose = resolve; });
+  let closeHookFinished = false;
+  const closeHook = new Promise((resolve) => {
+    finishClose = () => {
+      closeHookFinished = true;
+      resolve();
+    };
+  });
   const session = startTerminalSession({
     args: ["-e", "process.stdin.resume(); setInterval(() => {}, 1000);"],
     command: process.execPath,
@@ -1167,19 +1180,22 @@ test("awaited terminal stop returns only once the run's close hook has finished"
     onClose: () => closeHook
   });
   try {
-    let returned = false;
+    // Whether the close hook had finished when the stop returned: null until it returns.
+    let returnedAfterCloseHook = null;
     const stopping = stopTerminalSessionAndWait(session.id, { namespace }).then((result) => {
-      returned = true;
+      returnedAfterCloseHook = closeHookFinished;
       return result;
     });
     // The process exits and its group drains while the close hook still runs: the run is closing, the stop waits.
-    await waitFor(() => readTerminalSession(session.id, { namespace }).exitCode !== null &&
-      readTerminalSession(session.id, { namespace }).exitCode !== undefined);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await waitFor(() => {
+      const current = readTerminalSession(session.id, { namespace });
+      return current.exitCode !== null && current.exitCode !== undefined && current.status === "closing";
+    });
     assert.equal(readTerminalSession(session.id, { namespace }).status, "closing");
-    assert.equal(returned, false);
+    assert.equal(returnedAfterCloseHook, null);
     finishClose();
     const stopped = await stopping;
+    assert.equal(returnedAfterCloseHook, true, "the stop returned only once its close hook had finished");
     assert.equal(stopped.ok, true);
     assert.equal(stopped.status, "exited");
   } finally {

@@ -2075,7 +2075,10 @@ test("cancelled Codex auth sessions do not clear reconnect-required state", asyn
       sessionId: session.id
     });
     assert.equal(cancel.ok, true);
-    await delay(50);
+    await waitForAccountRuntimeCondition(
+      async () => (await readCodexAuthStatus(systemRoot))?.status === "reconnect_required",
+      "Cancelling the device sign-in did not mark Codex for reconnecting."
+    );
 
     const authStatus = await readCodexAuthStatus(systemRoot);
     assert.equal(authStatus.status, "reconnect_required");
@@ -2386,6 +2389,7 @@ for (const connected of [true, false]) {
         },
         runHostToolCommand: async () => {
           probes += 1;
+          // jskit-test: fixed-wait - the latency of the host's status probe this stand-in simulates, so both readers find it running
           await delay(20);
           return { ok: connected, output: connected ? "Logged in using ChatGPT" : "Not logged in" };
         }
@@ -2679,6 +2683,7 @@ test("Claude login announces its browser link when it lands, after the CLI's las
         args: ["--input-type=module", "-e", `
           import { execFileSync } from 'node:child_process';
           process.stdout.write('Opening browser to sign in.');
+          // jskit-test: fixed-wait - the pause this stand-in CLI simulates between its last output and opening the browser
           await new Promise((resolve) => setTimeout(resolve, 50));
           execFileSync(process.env.BROWSER, ['https://claude.com/cai/oauth/authorize?code=true&state=fixture'], { env: process.env });
           process.stdin.resume();

@@ -287,6 +287,7 @@ process.exitCode = await runSourceDevelopment({
     await delay(50);
   }
   await file(f.publicRoot, "node_modules/shared-state/index.js", "export const state = {}; // dependency write\n");
+  // jskit-test: fixed-wait - the window, past the watcher's 400 ms debounce and the app's 200 ms stop, in which a dependency write must not restart the app
   await delay(800);
   assert.equal(await readFile(events, "utf8"), "start:first\n");
   await writeFile(changedSource, (await readFile(changedSource, "utf8")).replace('"first"', '"second"'));

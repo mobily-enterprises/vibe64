@@ -2604,7 +2604,9 @@ test("all-provider operations keep every provider's outcome and name the provide
     { id: "codex", transportId: "codex_test", closeProject: async () => ({ ok: true, closed: 2, stopped: 2 }),
       invalidateRuntimes: async () => ({ ok: true, stopped: 2 }) },
     { id: "opencode", transportId: "opencode_test",
+      // jskit-test: fixed-wait - the latency of a slower engine's project close, which this stand-in simulates
       async closeProject() { await new Promise((resolve) => setTimeout(resolve, 50)); opencodeFinished = true; return { ok: true, closed: 1, stopped: 1 }; },
+      // jskit-test: fixed-wait - the latency of a slower engine's runtime stop, which this stand-in simulates
       async invalidateRuntimes() { await new Promise((resolve) => setTimeout(resolve, 50)); opencodeFinished = true; return { ok: true, stopped: 1 }; } }
   ];
   const manager = createSessionAgentManager({ ...sessionAgentManagerDefaults, providers });

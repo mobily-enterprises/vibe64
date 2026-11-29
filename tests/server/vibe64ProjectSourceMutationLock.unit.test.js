@@ -104,6 +104,7 @@ test("project source operations serialize on one filesystem lock", async () => {
     const second = runProjectSourceExclusive(root, async () => {
       order.push("second");
     });
+    // jskit-test: fixed-wait - the window, two of the lock's 40 ms polls, in which the second operation must not start while the first holds the lock
     await new Promise((resolve) => setTimeout(resolve, 80));
     assert.deepEqual(order, ["first-start"]);
     releaseFirst();
@@ -126,6 +127,7 @@ test("separate processes contend on the same project source lock", async () => {
     const acquired = waitForOutput(contender, "ACQUIRED").then(() => {
       contenderAcquired = true;
     });
+    // jskit-test: fixed-wait - the window in which the contending process must not acquire the lock its holder keeps
     await new Promise((resolve) => setTimeout(resolve, 120));
     assert.equal(contenderAcquired, false);
     holder.stdin.end("release\n");
@@ -169,6 +171,7 @@ test("session policy operations serialize in one process", async () => {
     const second = runProjectSessionPolicyExclusive(root, async () => {
       order.push("second");
     });
+    // jskit-test: fixed-wait - the window, two of the lock's 40 ms polls, in which the second operation must not start while the first holds the lock
     await new Promise((resolve) => setTimeout(resolve, 80));
     assert.deepEqual(order, ["first-start"]);
     releaseFirst();
@@ -191,6 +194,7 @@ test("separate processes contend on the same project session policy lock", async
     const acquired = waitForOutput(contender, "ACQUIRED").then(() => {
       contenderAcquired = true;
     });
+    // jskit-test: fixed-wait - the window in which the contending process must not acquire the lock its holder keeps
     await new Promise((resolve) => setTimeout(resolve, 120));
     assert.equal(contenderAcquired, false);
     holder.stdin.end("release\n");

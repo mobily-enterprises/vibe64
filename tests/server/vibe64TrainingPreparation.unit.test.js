@@ -270,6 +270,7 @@ test("a start whose Workspace setup is still running records ready through the o
   const started = await service.startLesson({ actor, ...pin.course, lessonCode: pin.lesson.code, expectedRevision: 0, requestId: "start-1" });
   assert.equal(started.attempt.preparation.phase, "preparing", "a running setup is not reported ready");
   assert.deepEqual(f.calls.filter(([name]) => name === "setup-wait"), [["setup-wait", `training-${attemptId}`]]);
+  // jskit-test: fixed-wait - the window in which readiness must keep waiting for the setup run still going
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(f.attempt.preparation.phase, "preparing", "readiness waits for the actual setup run");
   // The fixture session stands in for the setup runner's own saved result.
@@ -286,6 +287,7 @@ test("a failed Workspace setup leaves the start preparing without a readiness fo
   const f = await fixture(t, { setup: "failed" });
   f.owners.terminals.waitForWorkspaceSetup = async () => null;
   const result = await createTrainingService(f.owners).prepareLesson({ actor, attemptId });
+  // jskit-test: fixed-wait - the window in which a failed setup must start no readiness follow-up
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(result.attempt.preparation.phase, "preparing");
   assert.equal(f.calls.filter(([name]) => name === "failure").length, 1, "the failure keeps its original diagnosis");

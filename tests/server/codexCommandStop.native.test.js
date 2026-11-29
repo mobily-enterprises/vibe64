@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -28,6 +28,8 @@ test("native Codex Stop kills current and late commands while preserving other w
   const provider = createCodexAppServerAgentProvider({});
   let child, client, sequence = 0, stderr = "", delayCommandStart = false;
   const exists = (file) => access(path.join(cwd, file)).then(() => true, () => false);
+  // Whether a process still runs; a zombie, which its parent has yet to reap, has ended.
+  const running = (pid) => readFile(`/proc/${pid}/stat`, "utf8").then((stat) => !/^\d+ \(.*\) Z /su.test(stat), () => false);
   async function waitFor(predicate, label) {
     const until = Date.now() + 10000;
     while (!await predicate()) {
@@ -58,7 +60,7 @@ test("native Codex Stop kills current and late commands while preserving other w
         assert.ok(tool, "Native command tool must be available");
         const background = ["prior", "other"].includes(label);
         const args = {
-          cmd: `python3 -c "from pathlib import Path; import time; Path('${label}.started').write_text('STARTED'); time.sleep(${background ? 50 : 4}); Path('${label}.finished').write_text('FINISHED')"`,
+          cmd: `python3 -c "from pathlib import Path; import os, time; Path('${label}.started').write_text(str(os.getpid())); time.sleep(${background ? 50 : 4}); Path('${label}.finished').write_text('FINISHED')"`,
           yield_time_ms: background ? 1000 : 30000
         };
         item = {
@@ -146,7 +148,11 @@ test("native Codex Stop kills current and late commands while preserving other w
     delayCommandStart = false;
     for (const event of delayedStarts.splice(0)) provider.publishNotification(event);
     await waitFor(() => completed(turnId), "interrupted turn");
-    await delay(4500);
+    // The command's own process has ended, so it can no longer write its finish: one the interrupt missed writes it
+    // when its sleep ends, before it ends.
+    const commandPid = Number(await readFile(path.join(cwd, `${label}.started`), "utf8"));
+    assert.ok(commandPid > 0, `${label} command records its process`);
+    await waitFor(async () => !(await running(commandPid)), `${label} command process ends`);
     assert.equal(await exists(`${label}.finished`), false, "The interrupted command must not finish later");
     assert.equal(provider.observationFailure, undefined);
     const remaining = await client.request("thread/backgroundTerminals/list", { threadId: main });

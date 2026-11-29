@@ -36,6 +36,7 @@ import { registerVibe64ActionContext, createVibe64ActionPolicy } from "@local/vi
 import { currentProjectActionRequestMeta, runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { ACTION_READ_CONVERSATION_CONTEXT, createSessionActions } from "../../packages/vibe64-sessions/src/server/sessionActions.js";
 import { createSessionsService as createSessionService, sendFollowed, withMainChatOperations } from "./vibe64SessionsTestHelpers.js";
+import { eventually } from "./eventually.js";
 import { createTerminalActions } from "../../packages/vibe64-terminals/src/server/terminalActions.js";
 import { mainConversationId } from "../../packages/vibe64-sessions/src/shared/conversationIdentity.js";
 import { createSessionChangedPublisher } from "../../packages/vibe64-core/src/server/sessionRealtimeEvents.js";
@@ -3100,6 +3101,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
       assert.ok(Date.now() < frameDeadline, "native admission is saved before its attachment");
       await new Promise(resolve => setTimeout(resolve, 5));
     }
+    // jskit-test: fixed-wait - the window in which the goal command, its attachment held, must stay unsettled
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(canonicalSettled, false, "command acknowledgement cannot adopt an older goal snapshot");
     assert.equal(JSON.parse((await store.readSession("test")).metadata.assistant_goal_intent).pending.messageId, canonicalCommand.messageId);
@@ -3315,6 +3317,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
       assert.ok(Date.now() < attachmentDeadline, "restart Resume reaches native admission");
       await new Promise(resolve => setTimeout(resolve, 5));
     }
+    // jskit-test: fixed-wait - the window in which restart Resume, its attachment held, must keep its command pending
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.ok(JSON.parse((await store.readSession("test")).metadata.assistant_goal_intent).pending,
       "restart Resume retains its pending command until its own attachment arrives");
@@ -3494,6 +3497,8 @@ createInterface({ input: process.stdin }).on('line', async line => {
       const chatResumedIntent = JSON.parse((await store.readSession("test")).metadata.assistant_goal_intent);
       assert.equal(chatResumedIntent.active, true, "a restart continues the goal resumed in chat");
       assert.ok(!chatResumedIntent.resumeRequested, JSON.stringify(chatResumedIntent));
+      await eventually(async () => await resumedGoalCommands() > commandsBeforeChatResume, "the goal resumed in chat continues");
+      // jskit-test: fixed-wait - the window in which the goal resumed in chat must send no second continuation
       await new Promise(resolve => setTimeout(resolve, 200));
       assert.equal(await resumedGoalCommands(), commandsBeforeChatResume + 1, "the goal resumed in chat continues once");
       assert.match(nativeInputs[0].frame.message.content,
@@ -3506,6 +3511,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
       const againCall = await finishedToolCall("self-resume-again-execute");
       assert.notEqual(againCall.result.ok, true, JSON.stringify(againCall.result));
       assert.match(JSON.stringify(againCall.result), /vibe64_main_goal_nothing_to_resume|no paused, blocked or waiting goal to resume/u);
+      // jskit-test: fixed-wait - the window in which a refused Resume must send no goal command and leave the goal active
       await new Promise(resolve => setTimeout(resolve, 200));
       assert.equal((await service.readAgentGoal("test", options)).goal.status, "active");
       assert.equal(await resumedGoalCommands(), commandsBeforeChatResume + 1, "a refused Resume sends nothing");

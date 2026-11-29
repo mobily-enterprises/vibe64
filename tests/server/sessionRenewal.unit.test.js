@@ -1536,18 +1536,18 @@ test("boot recovery retries a contended workflow lock without another request", 
   assert.equal(context.calls.workflowLockAttempts, 2);
   assert.equal(context.calls.workflowLockMisses, 2);
 
-  await eventually(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 2));
-    return context.calls.workflowLockAttempts;
-  }, (attempts) => attempts >= 3);
+  // The lock's next retry runs on its own timer; poll for it every 2 ms.
+  await eventually(() => context.calls.workflowLockAttempts, (attempts) => attempts >= 3, 100, 2);
   assert.equal(context.calls.workflowLockAttempts, 3);
   assert.equal(context.calls.workflowLockMisses, 3);
 
   context.setWorkflowLockHeld(false);
-  const reviewed = await eventually(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 2));
-    return readSessionRenewalState(context.runtime, OLD_SESSION_ID);
-  }, (current) => current?.status === SESSION_RENEWAL_STATUS.REVIEW);
+  const reviewed = await eventually(
+    () => readSessionRenewalState(context.runtime, OLD_SESSION_ID),
+    (current) => current?.status === SESSION_RENEWAL_STATUS.REVIEW,
+    100,
+    2
+  );
 
   assert.equal(reviewed.status, SESSION_RENEWAL_STATUS.REVIEW);
   assert.equal(context.calls.generate, 1);
@@ -4973,6 +4973,7 @@ test("post-commit maintenance failures stay completed, visible, and retry each c
     const context = fixture({ cleanupFailure: true, workflowLockRetryMs: 10 });
     const failedMaintenance = await reachFailedMaintenance(context);
     assert.equal(failedMaintenance.maintenance.error.code, "source_cleanup_failed");
+    // jskit-test: fixed-wait - the window, about three 10 ms lock retries, in which failed maintenance retries but backs off to at most four cleanups
     await new Promise((resolve) => setTimeout(resolve, 35));
     const backedOff = await readSessionRenewalState(context.runtime, OLD_SESSION_ID);
     assert.equal(backedOff.status, SESSION_RENEWAL_STATUS.COMPLETED);
@@ -5100,10 +5101,12 @@ test("a failed maintenance-ledger write schedules one bounded retry without spin
     expectedRevision: reviewed.draft.revision,
     operationKey: reviewed.operationKey
   });
-  const failed = await eventually(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    return readSessionRenewalState(context.runtime, OLD_SESSION_ID);
-  }, (state) => state?.maintenance?.status === "failed", 200);
+  const failed = await eventually(
+    () => readSessionRenewalState(context.runtime, OLD_SESSION_ID),
+    (state) => state?.maintenance?.status === "failed",
+    200,
+    5
+  );
 
   assert.equal(failed.status, SESSION_RENEWAL_STATUS.COMPLETED);
   assert.equal(failed.maintenance.error.code, "source_cleanup_failed");
@@ -5115,10 +5118,12 @@ test("a failed maintenance-ledger write schedules one bounded retry without spin
   assert.ok(context.calls.cleanup <= 3);
   context.setCleanupFailure(false);
 
-  const completed = await eventually(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    return readSessionRenewalState(context.runtime, OLD_SESSION_ID);
-  }, (state) => state?.maintenance?.status === "completed", 200);
+  const completed = await eventually(
+    () => readSessionRenewalState(context.runtime, OLD_SESSION_ID),
+    (state) => state?.maintenance?.status === "completed",
+    200,
+    5
+  );
   assert.equal(completed.status, SESSION_RENEWAL_STATUS.COMPLETED);
 });
 

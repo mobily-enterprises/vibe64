@@ -1340,6 +1340,7 @@ test("Update waits for a Git index lock the AI holds for a moment", async () => 
     const { canonicalCommit, fixture, session } = await sessionBehindSavedWork(root);
     const lock = path.join(session.sourcePath, ".git", "index.lock");
     await writeFile(lock, "", "utf8");
+    // jskit-test: fixed-wait - the moment the AI holds the session's index lock, which this stand-in simulates before letting it go
     const released = new Promise((resolve) => setTimeout(resolve, 500)).then(() => rm(lock));
     const result = await updateSessionWork({
       operationId: "update-waits-for-index-lock",

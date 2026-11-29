@@ -381,11 +381,16 @@ test("the probe reads heads through the same gateway request as the update check
 test("a starting agent turn wakes its project's probe", async () => {
   const listeners = [];
   const probes = [];
+  const probed = Promise.withResolvers();
   const { repositoryUpdates } = await Vibe64RepositoryUpdatesFeature.setup({
     actionCatalogue: createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: false }) }),
     events: { register: (listener) => listeners.push(listener) },
     realtime: { onConnection() { return () => {}; } },
-    sessions: { async probeRepositoryUpdates(slug, { watched }) { probes.push([slug, watched]); return { failed: false, inUse: false }; } }
+    sessions: { async probeRepositoryUpdates(slug, { watched }) {
+      probes.push([slug, watched]);
+      probed.resolve();
+      return { failed: false, inUse: false };
+    } }
   }, {});
   try {
     const [turnActive] = listeners;
@@ -397,8 +402,8 @@ test("a starting agent turn wakes its project's probe", async () => {
       assert.equal(turnActive.matches(change(reason)), true, reason);
     }
     turnActive.handle(change("codex-app-server-turn-active"));
-    // This probe runs on real timers, which fire no sooner than 1 ms.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The probe runs on a real timer, after the handler returns.
+    await probed.promise;
     assert.deepEqual(probes, [["alpha", false]]);
   } finally {
     repositoryUpdates.close();

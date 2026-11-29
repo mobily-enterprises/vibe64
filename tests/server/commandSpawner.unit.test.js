@@ -200,13 +200,15 @@ test("an environment the channel cannot carry throws to its caller and leaves no
 });
 
 test("a command that cannot start fails with Node's own spawn error and then closes, as a ChildProcess does, also when spawn refuses it", posix, async () => {
+  // Everything the child says until it closes, which is the last thing a ChildProcess says.
   const everything = async (child) => {
     const seen = [];
     for (const name of ["spawn", "error", "exit", "close", "stdout", "stderr", "input-error"]) {
       child.on(name, (value, signal) => seen.push(name === "close" ? [name, value, signal] : [name, value?.code]));
     }
+    const closed = new Promise((resolve) => child.once("close", resolve));
     const pid = await child.spawned;
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await closed;
     return { pid, seen };
   };
   // A missing command, then two spawn() refuses: an environment value over Linux's 128 KiB, and one with a NUL byte.
@@ -595,6 +597,7 @@ test("a request made long after the spawner's last answer gets its full time to 
   await new Promise((resolve) => setTimeout(resolve, STUCK_MS - 300));
   process.kill(spawner, "SIGSTOP");
   const next = runCaptureCommand("sh", ["-c", "echo $PPID"], { env, timeout: 30_000 });
+  // jskit-test: fixed-wait - the window, past the moment the first request's timer would have struck, in which the stopped spawner must not be counted stuck
   await new Promise((resolve) => setTimeout(resolve, 900));
   process.kill(spawner, "SIGCONT");
   const result = await next;
@@ -694,6 +697,7 @@ test("the spawner never keeps the editor's process alive, ignores SIGHUP, SIGINT
     assert.ok(await waitUntil(() => heldOutput.includes("\n"), 10_000));
     const heldSpawner = Number(heldOutput.trim());
     for (const signal of ["SIGHUP", "SIGTERM", "SIGINT"]) process.kill(heldSpawner, signal);
+    // jskit-test: fixed-wait - the window in which SIGHUP, SIGTERM and SIGINT must leave a running editor's spawner running
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.equal(processRuns(heldSpawner), true);
     held.kill("SIGKILL");

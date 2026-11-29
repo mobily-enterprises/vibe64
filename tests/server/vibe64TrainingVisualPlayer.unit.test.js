@@ -71,11 +71,13 @@ test("opaque sandbox handshake requires the exact window, nonce, instance and bo
   for (const fields of [{ playerInstanceId: "other" }, { commands: ["advance"] }, { description: "x".repeat(2001) }, { extra: true }]) {
     f.reply("ready", { commands: ["advance", "probe", "stall"], description: "Waiting", ...fields });
   }
-  await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(f.player.state.phase, "loading");
-  f.reply("ready", { commands: ["advance", "probe", "stall"], description: "Waiting" });
-  await f.player.ready;
+  // The channel delivers in order, and only the first ready declaration it accepts makes the player ready: being ready
+  // with this one's description shows that none of the malformed ones before it was accepted.
+  f.reply("ready", { commands: ["advance", "probe", "stall"], description: "Declared" });
+  assert.equal((await f.player.ready).description, "Declared");
   assert.equal(f.player.state.phase, "ready");
+  assert.equal(f.player.state.description, "Declared");
 });
 
 test("accepted is provisional; identical pending retries share a promise and completion refreshes current semantic display", async t => {
@@ -91,10 +93,13 @@ test("accepted is provisional; identical pending retries share a promise and com
   await f.until(() => f.player.state.phase === "accepted");
   assert.equal(settled, false);
   f.reply("completed", { commandId: "one", state: "idle", description: "Invalid completion state" });
-  await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(settled, false);
+  // The channel delivers in order, and a command settles once: settling with the valid completion sent after it shows
+  // that the completion in an invalid state settled nothing.
   f.reply("completed", { commandId: "one", state: "shown", description: "Arrived" });
-  assert.equal((await promise).state, "shown");
+  const completed = await promise;
+  assert.equal(completed.state, "shown");
+  assert.equal(completed.description, "Arrived");
   const snapshot = await f.request("snapshot");
   f.reply("snapshot", { requestId: snapshot.requestId, state: "shown", description: "Arrived", paused: false, labels: { caption: "Arrived" } });
   await f.until(() => f.player.state.description === "Arrived");
@@ -169,6 +174,7 @@ test("restore retires pending work, rejects late old-instance messages and canno
   f.reply("ready", { commands: ["advance", "probe", "stall"], state: "shown", description: "Saved" });
   await restoring;
   f.reply("ready", { commands: ["advance", "probe", "stall"], description: "Stale" }, old);
+  // jskit-test: fixed-wait - the window in which a late message on the retired instance's channel must leave the restored display
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(f.player.state.description, "Saved");
   await assert.rejects(f.player.command({ commandId: "one", name: "stall" }), /receipt are gone/u);

@@ -788,6 +788,7 @@ test("a cleanup timer in another process observes a later lease renewal", async 
         env: { VIBE64_CODEX_ATTACHMENTS_ROOT: process.env.ATTACHMENT_TEST_ROOT }
       });
       process.stdout.write("READY\\n");
+      // jskit-test: fixed-wait - the window, past the attachment's first expiry 1.5 s out, in which this process's cleanup timer runs and must keep the renewed file
       await new Promise((resolve) => setTimeout(resolve, 2_500));
       try {
         await access(process.env.ATTACHMENT_TEST_PATH);

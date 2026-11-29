@@ -1927,6 +1927,7 @@ test("routing's close waits for a Cancel's deferred settle, so it writes nothing
   try {
     await promptly(f.service.cancelMessage("session-1", { messageId: request.messageId }, f.context));
     closing = f.service.close().then(() => { closed = true; });
+    // jskit-test: fixed-wait - the window in which close, its Cancel's settle queued behind the held lock, must not return
     await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(closed, false, "close waits for the settle still queued behind the lock");
   } finally {
@@ -2017,6 +2018,7 @@ test("A Stop already applied under the lock is not applied again when a Save or 
       const before = f.events.length;
       write = f.holdLock({ whileAssistantWorks: true });
       await write.started;
+      // jskit-test: fixed-wait - the window in which nothing may record the Stop again while the Save holds the lock
       await new Promise((resolve) => setTimeout(resolve, 50));
       recorded = f.events.slice(before);
     }
@@ -2068,6 +2070,7 @@ test("Reconciling gives up after the usual wait while a Save or Update holds the
     await assert.rejects(promptly(f.service.reconcile("session-1", f.context)), { code: "vibe64_agent_write_mode_busy" });
     finished = f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed" } } }, f.context)
       .finally(() => { settled = true; });
+    // jskit-test: fixed-wait - the window, four times the usual 50 ms lock wait, in which a finished turn's routing must keep waiting
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.equal(settled, false, "a finished turn's routing waits for the write to end");
   } finally {

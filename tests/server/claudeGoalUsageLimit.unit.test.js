@@ -40,6 +40,7 @@ test("a Claude goal whose turn ended at its AI account's usage limit continues b
     assert.equal(read.goal.resumesAt, undefined);
     assert.equal(read.error, undefined);
     assert.equal((await h.intent()).active, true, "a restart would continue it too");
+    // jskit-test: fixed-wait - the window in which the goal, continued once after its limit reset, must not be sent again
     await new Promise(resolve => setTimeout(resolve, 500));
     assert.equal(await h.goalCommands(), commandsBefore + 1, "it is never sent twice");
   });
@@ -95,6 +96,7 @@ test("a goal waiting at its usage limit across restarts continues once the limit
       async () => `the goal continues: ${JSON.stringify({ intent: await h.intent(), warnings: h.warnings })}`);
     await h.waitFor(() => h.turnActive(), "Claude works on the goal again");
     assert.equal((await h.service.readCanonicalAgentGoal("test", h.options)).goal.status, "active");
+    // jskit-test: fixed-wait - the window in which the goal, continued once by the next server, must not be sent again
     await new Promise(resolve => setTimeout(resolve, 500));
     assert.equal(await h.goalCommands(), commandsBefore + 1, "it is never sent twice");
   });

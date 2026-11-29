@@ -421,6 +421,7 @@ test("whole-worktree checkpoint staging is serialized per worktree", async () =>
     if (request.args?.[0] === "add") {
       activeAdds += 1;
       maximumConcurrentAdds = Math.max(maximumConcurrentAdds, activeAdds);
+      // jskit-test: fixed-wait - the latency of a slow git add this stand-in simulates, in which an unserialized second add would start
       await new Promise((resolve) => setTimeout(resolve, 50));
       try {
         return await runVibe64Command(request);

@@ -217,6 +217,7 @@ test("the AI engine dying mid-turn resumes it at once; a lost connection after a
   assert.equal(lost.f.state().resumeAt, undefined);
   assert.equal(lost.entries().at(-1).outcome, "resumed");
   await lost.f.service.reconcile("session-1", lost.f.context);
+  // jskit-test: fixed-wait - the window in which reconciling again must not send the resumed turn a second time
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(lost.f.sends.length, 2);
 });

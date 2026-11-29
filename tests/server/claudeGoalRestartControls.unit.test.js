@@ -26,6 +26,7 @@ test("a goal whose continuation fails right after a restart is tried again and c
     const read = await h.service.readCanonicalAgentGoal("test", h.options);
     assert.equal(read.goal.status, "active");
     assert.equal(read.error, undefined, "the earlier failure no longer shows");
+    // jskit-test: fixed-wait - the window, past the 200 ms retry delay, in which the goal's continuation must not be sent again
     await new Promise(resolve => setTimeout(resolve, 500));
     assert.equal(await h.goalCommands(), commandsBefore + 1, "nothing is sent twice");
   });

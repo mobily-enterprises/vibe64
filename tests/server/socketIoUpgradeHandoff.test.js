@@ -52,6 +52,7 @@ test("socket.io websocket upgrades are not handled by fastify websocket fallback
       });
     });
 
+    // jskit-test: fixed-wait - the window in which a second handler of the same upgrade would write its own answer into the socket and break it
     await delay(150);
 
     assert.equal(errors.length, 0);

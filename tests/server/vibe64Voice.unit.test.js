@@ -50,7 +50,10 @@ async function fixture(t, { inspection = { ok: true, sessionId: "session-one" },
   if (delayAccess) {
     const { createSocketIoServer } = await import("@jskit-ai/realtime/server/runtime");
     realtime = createSocketIoServer({ fastify });
-    fastify.addHook("preHandler", async () => { await new Promise(resolve => setTimeout(resolve, 1200)); });
+    fastify.addHook("preHandler", async () => {
+      // jskit-test: fixed-wait - the latency of a slow access check this stand-in simulates, past the 1 s after which Socket.IO's server ends an upgrade that is not its own
+      await new Promise(resolve => setTimeout(resolve, 1200));
+    });
   }
   await Vibe64VoiceFeature.setup({ env: { VIBE64_VOICE_ENDPOINT: `ws://127.0.0.1:${upstream.address().port}/v1/voice`, VIBE64_VOICE_ACCESS_TOKEN_FILE: tokenFile }, fastify,
     sessions: { async inspectSession(id) { inspections.push({ id, scope: currentProjectScopeKey() }); return inspection; } },

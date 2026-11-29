@@ -11,6 +11,7 @@ import { RealtimeProvider } from "@jskit-ai/realtime/server/RealtimeProvider";
 import { io as connect } from "socket.io-client";
 import { registerVibe64ActionContext } from "../../packages/vibe64-core/src/server/actionContext.js";
 import { createSessionChangedPublisher } from "../../packages/vibe64-core/src/server/sessionRealtimeEvents.js";
+import { eventually } from "./eventually.js";
 
 const FULL = "vibe64.session.changed";
 const SUMMARY = "vibe64.session.summary.changed";
@@ -174,11 +175,15 @@ test("pages receive only the changes of the projects and sessions they watch", {
     await once(socket, "connect");
   }
   const watch = (name, input) => new Promise((resolve) => tabs[name].emit(PROJECT_WATCH, input, resolve));
+  // A watch without an identity, which the server refuses at once: its answer reaches the tab after everything the
+  // server sent that tab before, and after the server handled what the tab sent before it.
+  const settled = (name) => new Promise((resolve) => tabs[name].emit(PROJECT_WATCH, {}, resolve));
+  const allSettled = () => Promise.all(Object.keys(tabs).map(settled));
   assert.deepEqual(await watch("viewer", { watchId: "project", projectSlug: "alpha" }), { ok: true });
   assert.deepEqual(await watch("viewer", { watchId: "session", projectSlug: "alpha", sessionId: "s1" }), { ok: true });
   assert.deepEqual(await watch("list", { watchId: "project", projectSlug: "alpha" }), { ok: true });
   assert.deepEqual(await watch("elsewhere", { watchId: "project", projectSlug: "beta" }), { ok: true });
-  await delay(50);
+  await eventually(() => probes.length >= 2, "the project watches started no probes");
   assert.deepEqual(probes.sort(), ["alpha", "beta"], "a session watch starts no probe");
 
   const publish = createSessionChangedPublisher({ events });
@@ -187,7 +192,8 @@ test("pages receive only the changes of the projects and sessions they watch", {
   await publish("s1", { reason: "codex-app-server-live-progress", session: { sessionId: "s1", projectSlug: "alpha" } });
   await publish("s1", turnIdle);
   await publish("s2", { reason: "session-renamed", session: { sessionId: "s2", projectSlug: "alpha", revision: 3 } });
-  await delay(100);
+  await eventually(() => received.viewer.length >= 4 && received.list.length >= 2, "the watching tabs missed changes");
+  await allSettled();
   assert.deepEqual(reasons(), {
     viewer: ["full:codex-app-server-live-progress", "full:claude-stream-turn-idle", "summary:claude-stream-turn-idle", "summary:session-renamed"],
     list: ["summary:claude-stream-turn-idle", "summary:session-renamed"],
@@ -195,11 +201,12 @@ test("pages receive only the changes of the projects and sessions they watch", {
   });
 
   tabs.viewer.emit(PROJECT_WATCH_RELEASE, { watchId: "session" });
-  await delay(50);
+  await settled("viewer");
   for (const list of Object.values(received)) list.length = 0;
   await publish("s1", { reason: "codex-app-server-live-progress", session: { sessionId: "s1", projectSlug: "alpha" } });
   await publish("s1", { reason: "session-renamed", session: { sessionId: "s1", projectSlug: "alpha", revision: 8 } });
-  await delay(100);
+  await eventually(() => received.viewer.length >= 1 && received.list.length >= 1, "the watching tabs missed the rename");
+  await allSettled();
   assert.deepEqual(reasons(), {
     viewer: ["summary:session-renamed"],
     list: ["summary:session-renamed"],

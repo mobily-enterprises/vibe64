@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import path from "node:path";
 import test from "node:test";
 
 import {
@@ -4329,7 +4332,7 @@ test("shared database override admits the third session and rejects a fourth on 
   });
 });
 
-test("concurrent shared-database creation admits one request and leaves no rejected record", async () => {
+test("concurrent shared-database creation admits one request and leaves no rejected record", async (t) => {
   await withTemporaryRoot(async (targetRoot) => {
     let releaseFirstCreation;
     let reportFirstCreation;
@@ -4349,6 +4352,21 @@ test("concurrent shared-database creation admits one request and leaves no rejec
       scope: "project"
     });
 
+    // The second request meets the policy lock the first holds: its lock file cannot be made.
+    const policyLock = path.join(projectRuntimeRoot(targetRoot), "locks", "session-policy.lock");
+    const contended = Promise.withResolvers();
+    const open = fsPromises.open;
+    const observedOpen = t.mock.method(fsPromises, "open", async (...args) => {
+      try {
+        return await open(...args);
+      } catch (error) {
+        if (args[0] === policyLock && args[1] === "wx" && error.code === "EEXIST") {
+          contended.resolve();
+        }
+        throw error;
+      }
+    });
+    syncBuiltinESMExports();
     const first = harness.service.createSession({
       vibe64User: { username: "ada" }
     });
@@ -4356,7 +4374,17 @@ test("concurrent shared-database creation admits one request and leaves no rejec
     const second = harness.service.createSession({
       vibe64User: { username: "grace" }
     });
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    try {
+      await Promise.race([
+        contended.promise,
+        second.then((outcome) => assert.fail(
+          `The second creation settled without contending on the held policy lock: ${JSON.stringify(outcome)}`
+        ))
+      ]);
+    } finally {
+      observedOpen.mock.restore();
+      syncBuiltinESMExports();
+    }
     assert.equal(harness.creationInputs.length, 1);
 
     releaseFirstCreation();

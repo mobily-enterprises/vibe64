@@ -311,6 +311,7 @@ test("http.server requests are recorded per request, alone or concurrent, then i
   // Idle: later requests run untraced and the file stops growing.
   const size = readFileSync(path.join(directory, recording.files[0].name)).length;
   await request(port, "/catalog", proxied("r_000009"));
+  // jskit-test: fixed-wait - the window, past the tracer's one-second flush, in which a request after the stop must not grow the file
   await new Promise((resolve) => setTimeout(resolve, 1300));
   assert.equal(readFileSync(path.join(directory, recording.files[0].name)).length, size);
   assert.equal(child.exitCode, null);

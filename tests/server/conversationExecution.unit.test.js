@@ -8,6 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createVibe64ConversationExecution } from "../../packages/vibe64-execution/src/server/conversationExecution.js";
 import { inspectVibe64Service, installVibe64ManagedExecutionProvider } from "../../packages/vibe64-execution/src/server/managedExecution.js";
+import { eventually } from "./eventually.js";
 
 async function fixture(t, options = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-conversation-execution-test-"));
@@ -102,12 +103,12 @@ async function connectToBridge(socketPath) {
       const connection = net.createConnection({ path: socketPath, allowHalfOpen: true });
       connection.once("connect", () => resolve(connection));
       connection.once("error", reject);
-    }).catch(async error => {
+    }).catch(error => {
       if (!["ENOENT", "ECONNREFUSED"].includes(error.code)) throw error;
-      await new Promise(resolve => setTimeout(resolve, 25));
       return null;
     });
     if (socket) return socket;
+    await new Promise(resolve => setTimeout(resolve, 25));
   }
 }
 
@@ -227,9 +228,10 @@ test("a running native process is not re-inspected through the host every second
     });
     await f.start();
   }
-  await new Promise(resolve => setTimeout(resolve, 2_500));
+  // Both observe on the same one-second step, the live process's from earlier: once the host has inspected the
+  // process without an ID again, it would have inspected the live one again too, were it inspected every second.
+  await eventually(() => inspections.unknown >= 2, "Without a process ID the host remains the only exit observation.");
   assert.equal(inspections.live, 1);
-  assert.ok(inspections.unknown >= 2, "Without a process ID the host remains the only exit observation.");
 });
 
 test("startup failures keep the host receipt and retry policy and require an execution identity", async t => {

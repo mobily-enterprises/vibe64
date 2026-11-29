@@ -378,6 +378,7 @@ test('cancelled test', async ({page}) => {
   await page.goto('/');
   console.log('TARGET_TEST_READY_TO_CANCEL');
   await writeFile('test-started', 'ready');
+  // jskit-test: fixed-wait - a long test, still running when its run is cancelled; it would pass inside Playwright's timeout, so a run not cancelled succeeds and the launcher's failure shows the cancellation
   await new Promise(resolve => setTimeout(resolve, 25000));
 });
 `);
@@ -1248,6 +1249,7 @@ for (const n of [0, 1, 2, 3]) {
 }
 test('parallel slow test', async () => {
   await writeFile('parallel-slow.json', JSON.stringify({ targets }));
+  // jskit-test: fixed-wait - a long test, still running when its run is cancelled; it would pass inside Playwright's timeout, so only the cancellation fails the run
   await new Promise(resolve => setTimeout(resolve, 25000));
 });
 `);

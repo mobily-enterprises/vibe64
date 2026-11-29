@@ -69,10 +69,14 @@ async function recorder(t, { status = "active", startResult = null, admission, t
     },
     timing: { durationMs: 60_000, eventMs: 0, pollMs: 10, readyMs: 5000, stopIdleMs: 150, ...timing }
   });
+  // The service stops what it still records and waits until each recording has finished writing, so nothing writes
+  // into the folder once it is gone.
   t.after(async () => {
-    await stopActiveUsageRecording(SCOPE, SESSION_ID);
-    await delay(200);
-    await rm(root, { force: true, recursive: true });
+    try {
+      await service.close();
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
   });
   const call = (method, input = {}) => inProject(() => service[method]({ sessionId: SESSION_ID, ...input }));
   const current = async () => (await call("readCurrent")).recording;
@@ -384,6 +388,7 @@ test("module and asset loads are counted, and a full request log says so", async
   await trace.idle();
   // A stop waits for the lines queued before it: while their append is held, past the stop's idle wait (150 ms here)
   // after which a stop that did not wait would have ended, the recording is still stopping.
+  // jskit-test: fixed-wait - the window, past the stop's 150 ms idle wait, in which a stop held behind its queued lines must still be stopping
   await delay(500);
   assert.equal((await current()).state, "stopping");
   held.resolve();

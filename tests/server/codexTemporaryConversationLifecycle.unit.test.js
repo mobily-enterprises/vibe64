@@ -3863,6 +3863,7 @@ test("A Stop recorded as Save ends keeps the request stopped, so the finished tu
       stopping = terminals.interruptAgentTurn(sessionId, {}, options);
       await stopWriting.promise;
       write.release();
+      // jskit-test: fixed-wait - the latency of Stop's record write, which this stand-in holds past Save's end so the finished turn's routing runs first
       await new Promise((resolve) => setTimeout(resolve, 300));
     } finally {
       write.release();

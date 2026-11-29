@@ -207,6 +207,7 @@ test("OpenCode waits for a cold event connection before submitting a prompt", { 
   const connecting = Promise.withResolvers();
   const harness = await controllerHarness({
     async *events(_id, { onReady, signal }) {
+      // jskit-test: fixed-wait - the 5.1 s a cold event connection takes, which this stand-in simulates on the test's mock clock
       const connected = new Promise((resolve) => setTimeout(resolve, 5_100));
       connecting.resolve();
       await connected;
@@ -1496,6 +1497,7 @@ test("OpenCode close waits for the main turn's final durable write", { timeout: 
   let closed = false;
   const closing = harness.controller.closeAllForSession("session-1").then((result) => { closed = true; return result; });
   await writing.promise;
+  // jskit-test: fixed-wait - the window in which close, the turn's final write held, must not return
   await new Promise((resolve) => setTimeout(resolve, 25));
   assert.equal(closed, false, "close must retain the session until its final write settles");
   release.resolve();

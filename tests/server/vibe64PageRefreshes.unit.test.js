@@ -277,6 +277,7 @@ test("a failing refresh keeps the last good version and says why, with its log, 
   // A paused schedule starts nothing when its time comes.
   world.skew = Date.parse(paused.refresh.nextAt) - Date.now() + MINUTE;
   await world.pages.resumeRefreshes();
+  // jskit-test: fixed-wait - the window in which the paused page's due time must start no refresh
   await delay(300);
   assert.equal((await world.runs(page.id)).length, 4);
 
@@ -315,6 +316,7 @@ test("a running refresh can always be cancelled, and archiving a page stops its 
   await assert.rejects(world.refreshNow(page.id), { code: "vibe64_pages_archived" });
   world.skew = Date.parse(stopped.refresh.nextAt) - Date.now() + MINUTE;
   await world.pages.resumeRefreshes();
+  // jskit-test: fixed-wait - the window in which the archived page's due time must start no refresh
   await delay(300);
   assert.equal((await world.runs(page.id)).length, 2, "an archived page's time comes and goes");
 
@@ -345,6 +347,7 @@ test("a schedule refreshes on time, and turns missed while Vibe64 was stopped co
   world.startPages();
   await world.pages.resumeRefreshes();
   const caughtUp = await world.settled(page.id, 2);
+  // jskit-test: fixed-wait - the window in which the turns missed while stopped must start no second catch-up
   await delay(300);
   assert.equal((await world.runs(page.id)).length, 2);
   assert.equal(caughtUp.version, 3);
@@ -383,6 +386,7 @@ test("stopping the scheduler waits for a start's pickup still under way, which p
   const closing = Promise.resolve(pages.closeRefreshes()).then(() => {
     closed = true;
   });
+  // jskit-test: fixed-wait - the window in which stopping must not finish while the first project's pickup is held
   await delay(50);
   assert.equal(closed, false, "stopping waits for the project being picked up");
   held.resolve();

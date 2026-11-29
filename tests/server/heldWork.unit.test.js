@@ -69,12 +69,15 @@ test("held work answers a quick result or refusal as it is, and later work as he
       assert.ok(logged.some(entry => entry.event === "test.work.held" && entry.waitingFor === "waiting-for-lock"));
 
       // Ended work is started again by the next run for its key, under a new operation; an old outcome is forgotten.
+      // The new work ends only once its run has answered as held.
+      const finishAgain = Promise.withResolvers();
       const again = await work.run("slow", async () => {
-        await new Promise(resolve => setTimeout(resolve, 40));
+        await finishAgain.promise;
         return { ok: true, built: "release-8" };
       });
       assert.equal(again.settled, false);
       assert.notEqual(again.operationId, first.operationId);
+      finishAgain.resolve();
       await eventually(() => work.inspect("slow") === null, "an old outcome was kept");
       assert.equal(work.inspect("never-run"), null);
     } finally {
@@ -128,8 +131,10 @@ test("an archive's timing names its session and request, and gives each stage's 
   try {
     const result = await archives.run(["session-7"], { requestId: "request-1" }, async (request, { stage }) => {
       stage("stopping");
+      // jskit-test: fixed-wait - the stopping stage's latency, which the stand-in archive simulates for its timing to report
       await pause(20);
       stage("preparing");
+      // jskit-test: fixed-wait - the preparing stage's latency, longer than stopping's, which the timing must report as such
       await pause(80);
       stage("source");
       return { ok: true };
@@ -154,13 +159,16 @@ test("a held answer going out inside a stage is no stage of its own in the timin
   const { logged, logger } = recordingLogger();
   const work = createHeldWork({ component: "test.answered", logger, answerMs: 20 });
   try {
+    // The work stays in its stopping stage until its run has answered as held, so the answer goes out inside it.
+    const stopped = Promise.withResolvers();
     const answer = await work.run("slow", async ({ stage }) => {
       stage("stopping");
-      await pause(60);
+      await stopped.promise;
       stage("source");
       return { ok: true };
     }, { sessionId: "session-8" });
     assert.equal(answer.settled, false);
+    stopped.resolve();
     await eventually(() => work.inspect("slow")?.settled, "the work did not settle");
     const timing = logged.find(entry => entry.event === "test.answered.timing");
     assert.ok(Number.isFinite(timing.stages.answered));

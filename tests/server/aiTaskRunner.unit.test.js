@@ -550,7 +550,8 @@ test("a long check shows the step it is on while it runs, Save's only once it sa
     assert.equal(done.phase, "done");
     assert.equal(done.progress, null, "the answer ends the step");
     hooks.late({ step: "Too late" });
-    await settle();
+    // jskit-test: fixed-wait - the window in which a step reported after the check answered must not be saved
+    await new Promise(resolve => setTimeout(resolve, 50));
     assert.deepEqual(await f.task(task.id), done, "a report after the check answered is never saved");
     running.aiTasks.closeRunner();
   }, { updateFailure: null, hostKinds: [hostProgressKind(hooks)] });
@@ -856,17 +857,20 @@ test("an AI account change does nothing to a running task", () => withFixture(as
 }));
 
 // Crash injection: the wrapped call does its work (or not) and then never returns, as if the
-// server died there. A new server over the same store and the same AI takes over.
-const crashingSend = ({ after }) => terminals => ({ ...terminals,
+// server died there. A new server over the same store and the same AI takes over. `crashes` gets
+// each call that died, so a test waits for its server to reach the crash.
+const crashingSend = ({ after, crashes = [] }) => terminals => ({ ...terminals,
   async startTemporaryConversationTurn(...args) {
     if (after) await terminals.startTemporaryConversationTurn(...args);
+    crashes.push(args);
     return never();
   } });
 
 test("crash in starting, before the send: the restart sends the same message once", () => withFixture(async (f) => {
-  const crashed = f.boot({ terminalsWrap: crashingSend({ after: false }) });
+  const crashes = [];
+  const crashed = f.boot({ terminalsWrap: crashingSend({ after: false, crashes }) });
   const { task } = await f.start(crashed.aiTasks);
-  await settle();
+  await waitFor(() => crashes.length === 1, "the server dies at its send");
   assert.equal(f.native.turns.length, 0);
   const saved = await f.task(task.id);
   const restarted = f.boot();
@@ -1085,11 +1089,12 @@ test("crash right after a failed check is saved, before its retry is sent: the r
   await f.quiet(running.aiTasks);
   running.aiTasks.closeRunner();
   // The server that recorded the failure dies at its send.
-  const crashed = f.boot({ terminalsWrap: crashingSend({ after: false }) });
+  const crashes = [];
+  const crashed = f.boot({ terminalsWrap: crashingSend({ after: false, crashes }) });
   f.server.update = async () => conflictResult();
   void f.finishTurn(crashed);
   await waitFor(async () => (await f.task(task.id)).attempt === 2);
-  await settle();
+  await waitFor(() => crashes.length === 1, "the server dies at the retry's send");
   assert.equal(f.native.turns.length, 1, "the retry has not gone out");
   const owed = (await f.task(task.id)).pending;
   assert.equal(owed.effect, "send");
@@ -1468,10 +1473,6 @@ test("Colleague can list, read, start, cancel, finish and close tasks, and reads
   assert.equal(tools.get("list").transformResult({ ok: true, tasks: Array(12).fill(task) }).tasks.length, 10);
   assert.match(tools.get("start").description, /one AI task at a time/);
 });
-
-async function settle() {
-  await new Promise(resolve => setTimeout(resolve, 50));
-}
 
 async function waitFor(condition, message = "The condition never held.") {
   for (let i = 0; i < 400; i += 1) {

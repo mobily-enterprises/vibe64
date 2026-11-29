@@ -20,6 +20,7 @@ async function slowServer(logger) {
   registerSlowRequestLog(app, { logger, slowMs: 100 });
   app.get("/quick/:id", async () => ({ ok: true }));
   app.post("/slow/:sessionId/agent-message", async () => {
+    // jskit-test: fixed-wait - the latency of a late answer this route simulates, past the 100 ms the log calls slow
     await new Promise((resolve) => setTimeout(resolve, 150));
     return { ok: true };
   });

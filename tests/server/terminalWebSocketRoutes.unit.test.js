@@ -17,6 +17,7 @@ import {
 import { registerRoutes } from "../../packages/vibe64-terminals/src/server/registerRoutes.js";
 import { createServiceSessionTerminals } from "../../packages/vibe64-terminals/src/server/serviceSessionTerminals.js";
 import { testRouteApp } from "./vibe64RouteTestHelpers.js";
+import { eventually } from "./eventually.js";
 
 async function withProjectRequestContext(callback) {
   const projectsRoot = await mkdtemp(path.join(tmpdir(), "vibe64-ws-projects-"));
@@ -379,6 +380,7 @@ test("terminal websocket close during original project authority read never atta
       vibe64User: { email: "owner@example.com" } });
     await entered;
     socket.handlers.close(); release();
+    // jskit-test: fixed-wait - the window in which the closed socket's released authority read must attach no observer
     await delay(10);
     assert.equal(subscriptions, 0);
     assert.deepEqual(socket.sent, []);
@@ -413,7 +415,7 @@ test("terminal websocket releases a late observer exactly once without snapshot 
   assert.equal(isClosed(), true);
   await socket.handlers.message(Buffer.from(JSON.stringify({ type: "input", data: "late" })));
   subscriber({ type: "terminal.output", line: "late" }); release();
-  await delay(10);
+  await eventually(() => releases > 0, "the late observer is released");
   assert.equal(releases, 1);
   assert.equal(writes, 0);
   assert.deepEqual(socket.sent, []);

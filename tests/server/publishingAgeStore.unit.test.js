@@ -73,12 +73,14 @@ test("keys are sealed under the passphrase, private on disk, and readable only w
 
 test("a recovery kit restores every key on a new computer and tells whether it covers a key", async (t) => {
   const root = await folder(t);
-  const store = createAgeStore({ directory: path.join(root, "old"), workFactor: 10 });
+  // The store and its kit read one clock, which the test moves on by hand when it replaces the key.
+  let clock = Date.now();
+  const store = createAgeStore({ directory: path.join(root, "old"), workFactor: 10, now: () => clock });
   await store.create({ passphrase: PASSPHRASE });
   await store.put("android-sideload:app", { value: Buffer.from([1, 2, 3, 250]), kind: "android-sideload-key", label: "Install key for Notes", meta: { certificateSha256: "ab".repeat(32) } });
   assert.equal(recoveryKitCovers(await store.status(), "android-sideload:app"), false, "no kit yet");
   await assert.rejects(createRecoveryKit({ store, passphrase: "short" }), { code: "vibe64_age_passphrase_short" });
-  const kit = await createRecoveryKit({ store, passphrase: KIT_PASSPHRASE, workFactor: 10 });
+  const kit = await createRecoveryKit({ store, passphrase: KIT_PASSPHRASE, workFactor: 10, now: () => new Date(clock).toISOString() });
   assert.match(kit.fileName, /^vibe64-publishing-recovery-kit-\d{4}-\d{2}-\d{2}\.age$/u);
   assert.equal(recoveryKitCovers(await store.status(), "android-sideload:app"), true);
   await assert.rejects(ageDecrypt(kit.bytes, PASSPHRASE), { code: "vibe64_age_wrong_passphrase" }, "the kit has its own passphrase");
@@ -91,7 +93,7 @@ test("a recovery kit restores every key on a new computer and tells whether it c
   assert.deepEqual([...fresh.read("android-sideload:app")], [1, 2, 3, 250]);
   assert.equal((await fresh.status()).entries[0].certificateSha256, "ab".repeat(32));
 
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  clock += 5;
   await store.put("android-sideload:app", { value: "replaced", kind: "android-sideload-key", label: "Install key for Notes" });
   assert.equal(recoveryKitCovers(await store.status(), "android-sideload:app"), false, "a replaced key needs a new kit");
 });

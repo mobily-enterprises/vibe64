@@ -271,8 +271,13 @@ test("through run(): a routed Main turn's repeated test runs steer one notice to
 test("through run(): a normal turn gets no notice, and commands outside a routed Main turn are not counted", async (t) => {
   const notes = [];
   let routing = { status: "working", turnId: "turn-a" };
+  // Each finished command's tally reads the Main turn once, so the reads say when every tally has run.
+  let routingReads = 0;
   const { commandRepeats, run, service, systemRows } = await sessionCommands(t, {
-    routing: () => routing,
+    routing: () => {
+      routingReads += 1;
+      return routing;
+    },
     minutes: 0.5,
     runCommand: async () => 0,
     noteAgent: async (sessionId, message) => { notes.push(message); throw new Error("the turn ended"); }
@@ -285,8 +290,9 @@ test("through run(): a normal turn gets no notice, and commands outside a routed
 
   // No Main turn runs (a temporary chat's command, say): nothing is counted.
   routing = { status: "complete", turnId: "turn-a" };
+  const readsBefore = routingReads;
   for (let index = 0; index < 3; index += 1) await run(TEST_COMMAND);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await eventually(() => routingReads === readsBefore + 3, "each finished command tried its tally");
   assert.equal(commandRepeats.read(SESSION), null);
 });
 
