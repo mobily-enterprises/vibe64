@@ -26,7 +26,7 @@ import { removeTemporaryRepairChats } from "@local/vibe64-terminals/server/tempo
 import { retireArchivedClosingChats } from "@local/vibe64-terminals/server/archivedClosingChatsUpgrade";
 import { removeConnectedSessionLinks } from "@local/vibe64-runtime/server/connectedRepositoryCopiesUpgrade";
 import { removeOldSessionTempFolders } from "@local/vibe64-runtime/server/sessionTempFolderUpgrade";
-import { upgradeChatTranscriptLogs } from "@local/vibe64-runtime/server/chatTranscriptLogUpgrade";
+import { upgradeChatHistorySegments, upgradeChatTranscriptLogs } from "@local/vibe64-runtime/server/chatTranscriptLogUpgrade";
 import { upgradeAgentRunHistory } from "@local/vibe64-runtime/server/agentRunHistoryUpgrade";
 import { upgradeChatFinishingSteps } from "@local/vibe64-terminals/server/chatFinishingStepsUpgrade";
 import { upgradeAfterPlanPasses } from "@local/vibe64-terminals/server/afterPlanPassesUpgrade";
@@ -100,6 +100,7 @@ try {
     removeOldSessionTempFolders,
     upgradeChatTranscriptLogs,
     upgradeAgentRunHistory,
+    upgradeChatHistorySegments,
     retireArchivedClosingChats,
     report
   });

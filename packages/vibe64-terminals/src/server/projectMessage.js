@@ -196,12 +196,20 @@ async function sendProjectMessage(input, { project, authorize, assertOpen, prepa
         const store = await project.createSessionStore({ sessionId: input.sourceSession });
         const noticeId = `project-message:${receipt.projectSlug}:${receipt.sessionId}:${input.messageId}`;
         const turn = await store.conversationStorage.write(input.sourceSession, async (transaction) => {
+          // The notice's own turn, found by its id. A notice in a hidden turn is looked for again among the visible
+          // ones, newest first: only a historical rewind leaves one.
           let previous;
-          for (const id of (await transaction.listTurnIds()).reverse()) {
-            const candidate = await transaction.readTurn(id);
-            if (candidate?.system?.messageId === noticeId) {
-              previous = candidate;
-              break;
+          const noticeTurnId = await transaction.findMessageTurnId(noticeId);
+          if (noticeTurnId) {
+            const candidate = await transaction.readTurn(noticeTurnId);
+            if (candidate?.system?.messageId === noticeId) previous = candidate;
+          } else if (await transaction.hasMessage(noticeId)) {
+            for (const id of (await transaction.listTurnIds()).reverse()) {
+              const candidate = await transaction.readTurn(id);
+              if (candidate?.system?.messageId === noticeId) {
+                previous = candidate;
+                break;
+              }
             }
           }
           if (previous && previous.metadata?.projectMessage?.body !== input.message) {

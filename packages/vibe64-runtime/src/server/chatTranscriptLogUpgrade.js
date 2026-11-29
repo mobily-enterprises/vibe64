@@ -6,19 +6,18 @@ import { projectSessionRoots } from "./projectSessionRoots.js";
 import { createVibe64SessionStore } from "./sessionStore.js";
 
 /**
- * 20261124-chat-transcript-log: every chat's transcript.json, in every
- * project's active, closing and archived sessions and prepared renewal
- * archives, becomes the transcript.jsonl that later messages are appended to,
- * and the old file the note the previous release refuses. Core's publisher
- * backs up each original and each replacement before the first change and
- * publishes the new file before the note.
+ * An upgrade of every chat, in every project's active, closing and archived sessions and prepared renewal archives,
+ * through Core's publisher, which backs up each original and each replacement before the first change and publishes
+ * in the order the preparation gives.
  * @param {{ systemRoot: string, apply: boolean, backupRoot: string, report: (level: string, message: string) => void }} context
+ * @param {(store: import("./types.js").Vibe64SessionStore, options: object) => Promise<{ updates: object[], reusable: boolean, message: string }>} prepareProject
+ *   one project's preparation, given `{ temporaryRoot, apply, stage, publishedEarlier }`
  */
-async function upgradeChatTranscriptLogs(context) {
+async function upgradeEveryChat(context, prepareProject) {
   // A rollout's rollback can start the previous release on a workspace whose apply stopped part way: that release
-  // refuses the chats already converted (their transcript.json is the moved note) but may write to the others and
-  // start new ones, which the stopped run's manifest would refuse ("differs from both upgrade copies") or leave
-  // unconverted after recording the upgrade. So each run prepares again from what the chats hold.
+  // refuses the chats already converted but may write to the others and start new ones, which the stopped run's
+  // manifest would refuse ("differs from both upgrade copies") or leave unconverted after recording the upgrade. So
+  // each run prepares again from what the chats hold.
   const { current: backupRoot, earlier } = await stateUpgradeRunBackupRoots(context.backupRoot);
   if (earlier.length) {
     context.report("info", `An earlier run stopped part way: converting what the chats hold now, backed up in ${path.basename(backupRoot)}; the earlier backup is kept.`);
@@ -42,19 +41,53 @@ async function upgradeChatTranscriptLogs(context) {
     inputs: () => projectSessionRoots(context.systemRoot),
     async prepareUpdates(temporaryRoot, { stage }) {
       const updates = [];
-      let perTurnLayouts = 0;
+      let reusable = true;
       for (const projectRuntimeRoot of await listProjectRuntimeRoots(context.systemRoot)) {
         const store = createVibe64SessionStore({ projectContextRoot: projectRuntimeRoot, projectRuntimeRoot });
-        const prepared = await store.prepareChatTranscriptLogUpgrade({ temporaryRoot, apply: context.apply, stage, publishedEarlier });
-        context.report("info", `${path.basename(projectRuntimeRoot)}: ${prepared.chats} chat(s) to convert to appended transcripts${
-          prepared.perTurnLayouts ? `; ${prepared.perTurnLayouts} more in the per-turn layout, which 20261002-session-conversations converts first` : ""}.`);
+        const prepared = await prepareProject(store, { temporaryRoot, apply: context.apply, stage, publishedEarlier });
+        context.report("info", `${path.basename(projectRuntimeRoot)}: ${prepared.message}`);
         updates.push(...prepared.updates);
-        perTurnLayouts += prepared.perTurnLayouts;
+        reusable &&= prepared.reusable;
       }
-      // A check accepts a chat in the per-turn layout, which an apply refuses: such a check's preparation is not the apply's.
-      return { updates, reusable: perTurnLayouts === 0 };
+      return { updates, reusable };
     }
   });
 }
 
-export { upgradeChatTranscriptLogs };
+/**
+ * 20261124-chat-transcript-log: every chat's transcript.json becomes the transcript.jsonl that later messages are
+ * appended to, and the old file the note the previous release refuses; the new file is published before the note.
+ * @param {{ systemRoot: string, apply: boolean, backupRoot: string, report: (level: string, message: string) => void }} context
+ */
+async function upgradeChatTranscriptLogs(context) {
+  return upgradeEveryChat(context, async (store, options) => {
+    const prepared = await store.prepareChatTranscriptLogUpgrade(options);
+    return {
+      updates: prepared.updates,
+      // A check accepts a chat in the per-turn layout, which an apply refuses: such a check's preparation is not the apply's.
+      reusable: prepared.perTurnLayouts === 0,
+      message: `${prepared.chats} chat(s) to convert to appended transcripts${
+        prepared.perTurnLayouts ? `; ${prepared.perTurnLayouts} more in the per-turn layout, which 20261002-session-conversations converts first` : ""}.`
+    };
+  });
+}
+
+/**
+ * 20261129-chat-history-segments: every chat's transcript.jsonl, the whole chat in one record, becomes its current
+ * file and its history (sessionTranscriptHistory.js): history's files are published first, the current file last.
+ * @param {{ systemRoot: string, apply: boolean, backupRoot: string, report: (level: string, message: string) => void }} context
+ */
+async function upgradeChatHistorySegments(context) {
+  return upgradeEveryChat(context, async (store, options) => {
+    const prepared = await store.prepareChatHistorySegmentsUpgrade(options);
+    return {
+      updates: prepared.updates,
+      // A check before 20261124's apply sees chats that upgrade converts first, which an apply refuses.
+      reusable: prepared.earlierLayouts === 0,
+      message: `${prepared.chats} chat(s) to give a history${
+        prepared.earlierLayouts ? `; ${prepared.earlierLayouts} more in an earlier layout, which the upgrades before this one convert first` : ""}.`
+    };
+  });
+}
+
+export { upgradeChatHistorySegments, upgradeChatTranscriptLogs };

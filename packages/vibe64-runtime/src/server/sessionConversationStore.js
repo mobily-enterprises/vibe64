@@ -32,11 +32,20 @@ import {
   sortedFileNames
 } from "./sessionStoreLayout.js";
 import {
+  HISTORY_DIRECTORY,
+  createChatHistory,
+  turnFact,
+  turnFacts,
+  writeConversationRecord
+} from "./sessionTranscriptHistory.js";
+import {
   LEGACY_TRANSCRIPT_FILE,
   TRANSCRIPT_LOG_FILE,
+  conversationUpgradeRequired,
   emptyTranscriptRecord,
+  historyLastTurnNumber,
   readTranscriptLog,
-  writeTranscriptLog
+  unsupportedTranscript
 } from "./sessionTranscriptLog.js";
 import { enqueueSessionMutation } from "./sessionStoreLocks.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -342,11 +351,12 @@ function createSessionConversationStore({
   }
 
   /**
-   * The chat's saved transcript (`conversation-log/transcript.jsonl`, see
+   * The chat's saved current file (`conversation-log/transcript.jsonl`, see
    * sessionTranscriptLog.js) as `{ saved, record }`: saved is what the next
-   * append starts from, null while the chat has no transcript yet. A chat still
-   * in the previous release's shape is refused until the offline upgrade has
-   * converted it; reading never converts it.
+   * append starts from, null while the chat has no transcript yet. Its older
+   * turns are its history (sessionTranscriptHistory.js), which the record's
+   * header describes. A chat still in a previous release's shape is refused
+   * until the offline upgrade has converted it; reading never converts it.
    */
   async function readConversationRecord(sessionPaths) {
     try {
@@ -358,114 +368,170 @@ function createSessionConversationStore({
     const entries = await readDirectoryEntries(sessionPaths.conversationLogRoot);
     if (entries.some((entry) => CONVERSATION_TURN_ID_PATTERN.test(entry.name) ||
       [LEGACY_TRANSCRIPT_FILE, "rewound.json", "message-ids.json"].includes(entry.name))) {
-      throw vibe64Error(
-        "This conversation needs the offline state upgrade. Stop services and run the candidate upgrade-state command before opening it.",
-        "vibe64_conversation_upgrade_required"
-      );
+      throw conversationUpgradeRequired();
     }
+    // History without the current file that names it is damage, never an empty chat.
+    if (entries.some((entry) => entry.name === HISTORY_DIRECTORY)) throw unsupportedTranscript();
     return { saved: null, record: emptyTranscriptRecord() };
   }
 
   /**
-   * The session lease owns cross-process exclusion; JSKIT owns the transaction.
-   * One appended line (or, when the lines after the snapshot outgrow their
-   * share, the chat saved whole) commits messages, native receipts and runtime
-   * metadata together.
+   * The session lease owns cross-process exclusion; JSKIT owns the transaction,
+   * over the current turns. History turns are read and written through JSKIT's
+   * own transaction over the segment that holds them (createChatHistory), so
+   * every turn has JSKIT's shape and rules wherever it is kept. One appended
+   * line (or the current file saved whole, with history's new files first)
+   * commits messages, native receipts and runtime metadata together.
    */
   function conversationRecordTransaction(sessionPaths, callback, write = false, newTurnMetadata = null) {
     let loaded;
+    let history;
+    let summary;
+    let committed = false;
+    async function commit(next) {
+      // Transactions cannot change rewind markers; keep the saved ones. The
+      // message index JSKIT keeps on the record stays with it for the next one.
+      loaded.saved = await writeConversationRecord(sessionPaths.conversationLogRoot, loaded.saved, {
+        ...next,
+        rewound: next.rewound ?? loaded.record.rewound,
+        ...(summary ? { summary } : {})
+      }, history);
+      committed = true;
+    }
     const storage = createConversationStorage({
       async readRecord() {
         loaded = await readConversationRecord(sessionPaths);
+        history = createChatHistory(sessionPaths.conversationLogRoot, loaded.record, loaded.saved?.identity || "");
         return loaded.record;
       },
       async writeRecord(_scope, next) {
-        // Transactions cannot change rewind markers; keep the saved ones. The
-        // message index JSKIT keeps on the record stays with it for the next one.
-        await writeTranscriptLog(path.join(sessionPaths.conversationLogRoot, TRANSCRIPT_LOG_FILE), loaded.saved, {
-          ...next,
-          rewound: next.rewound ?? loaded.record.rewound
-        });
+        await commit(next);
       }
     });
-    return storage[write ? "write" : "read"](sessionPaths.conversationLogRoot, (transaction) => callback({
-      ...transaction,
-      /**
-       * A read sees the saved record unchanged, so its message index applies.
-       */
-      ...(write ? {} : {
+    const rewound = (id) => loaded.record.rewound.includes(id);
+    const visible = (ids) => (loaded.record.rewound.length ? ids.filter((id) => !rewound(id)) : ids);
+    const operation = storage[write ? "write" : "read"](sessionPaths.conversationLogRoot, (transaction) => {
+      // A turn as JSKIT reads it, wherever the chat keeps it.
+      const readStoredTurn = (id) => (history.holds(id) ? history.readTurn(id) : transaction.readTurn(id));
+      const turnWrite = (id, operation) => (history.holds(id) ? history.write(id, operation) : operation(transaction));
+      return callback({
+        ...transaction,
+        /**
+         * A read sees the saved record unchanged, so its message index applies.
+         * A message id counts as sent in any turn, hidden ones included, and in history.
+         */
         async hasMessage(id) {
-          return conversationRecordHasMessage(loaded.record, id);
-        }
-      }),
-      async listTurnIds() {
-        return (await transaction.listTurnIds()).filter((id) => !loaded.record.rewound.includes(id));
-      },
-      /**
-       * Identity lookups see the same turns as listTurnIds.
-       */
-      // readable-check: allow method-probe - optional operation: a transaction without message lookups offers none
-      ...(typeof transaction.findMessageTurnId === "function" ? {
+          const current = write ? await transaction.hasMessage(id) : conversationRecordHasMessage(loaded.record, id);
+          return current || Boolean(await history.findMessageTurnId(id));
+        },
+        async listTurnIds() {
+          return visible([...history.ids(), ...await transaction.listTurnIds()]);
+        },
+        /**
+         * What a page needs to choose its turns, for every visible turn, without
+         * reading history's turns: each history turn's from the history index.
+         */
+        async listTurnFacts() {
+          const current = await Promise.all((await transaction.listTurnIds())
+            .map(async (id) => turnFacts(id, turnFact(await transaction.readTurn(id)))));
+          const facts = [...await history.facts(), ...current];
+          return loaded.record.rewound.length ? facts.filter((fact) => !rewound(fact.turnId)) : facts;
+        },
+        async nextTurnId() {
+          const next = Number(await transaction.nextTurnId());
+          return String(Math.max(next, historyLastTurnNumber(loaded.record.history) + 1)).padStart(6, "0");
+        },
+        /**
+         * Identity lookups see the same turns as listTurnIds.
+         */
         async findMessageTurnId(id) {
-          const turnId = await transaction.findMessageTurnId(id);
-          return turnId && !loaded.record.rewound.includes(turnId) ? turnId : "";
-        }
-      } : {}),
-      async readTurn(id) {
-        const turn = await transaction.readTurn(id);
-        if (!turn || loaded.record.rewound.includes(id)) return turn;
-        const integrationSetup = await readIntegrationSetupDecision(sessionPaths, id, turn.assistant);
-        return integrationSetup ? { ...turn, integrationSetup } : turn;
-      },
-      async appendMessage(id, { data, ...message }) {
-        const saved = await transaction.readTurn(id);
-        // A system message's structured data (a turn interruption's red entry, say) is its own turn's metadata, which
-        // every read and the chat keep; a message keeps only its words.
-        const systemData = message.role === "system" && isPlainObject(data) ? data : null;
-        if (data !== undefined && !systemData) message.data = data;
-        let metadata = message.turnMetadata || systemData ? normalizeConversationTurnMetadata({
-          ...saved?.metadata,
-          ...message.turnMetadata,
-          ...systemData
-        }) : saved?.metadata;
-        if (!saved && !metadata?.assistantSelection && newTurnMetadata) {
-          metadata = normalizeConversationTurnMetadata({
-            ...newTurnMetadata,
-            ...metadata
-          });
-        }
-        if (!saved && !metadata?.assistantSelection) {
-          const selection = vibe64AssistantSelectionFromMetadata(
-            await recordFiles.readMetadataFromPaths(sessionPaths),
-            { required: false }
-          );
-          if (selection && (!metadata?.engineId || metadata.engineId === selection.engineId)) {
-            metadata = normalizeConversationTurnMetadata({ ...metadata, engineId: selection.engineId, assistantSelection: selection });
+          const turnId = await transaction.findMessageTurnId(id) || await history.findMessageTurnId(id);
+          return turnId && !rewound(turnId) ? turnId : "";
+        },
+        async readTurn(id) {
+          const turn = await readStoredTurn(id);
+          if (!turn || rewound(id)) return turn;
+          const integrationSetup = await readIntegrationSetupDecision(sessionPaths, id, turn.assistant);
+          return integrationSetup ? { ...turn, integrationSetup } : turn;
+        },
+        // Every turn after one, hidden ones included, as JSKIT's own reads them.
+        async readTurnsAfter(turnId) {
+          if (!turnId || history.holds(turnId)) return [...await history.readTurnsAfter(turnId), ...await transaction.readTurnsAfter("")];
+          return transaction.readTurnsAfter(turnId);
+        },
+        async readSummary() {
+          return summary ? structuredClone(summary) : transaction.readSummary();
+        },
+        async writeSummary(value) {
+          if (!history.holds(value?.throughTurnId)) {
+            summary = undefined;
+            return transaction.writeSummary(value);
           }
-        }
-        if (metadata?.engineId && message.role !== "thinking") {
-          metadata.nativeMessageVersions = {
-            ...metadata.nativeMessageVersions,
-            [conversationMessageIdentity(id, message)]: conversationMessageVersion(message)
-          };
-        }
-        await transaction.appendMessage(id, { ...message, ...(metadata ? { turnMetadata: metadata } : {}) });
-      },
-      async replaceAssistant(id, message) {
-        const previous = await transaction.readTurn(id);
-        const metadata = previous?.metadata || {};
-        const key = conversationMessageIdentity(id, { role: "assistant" });
-        if (previous?.assistant && !metadata.nativeMessageVersions?.[key]) {
-          await transaction.updateTurnMetadata(id, {
-            nativeMessageVersions: {
-              ...metadata.nativeMessageVersions,
-              [key]: conversationMessageVersion(previous.assistant)
+          await history.write(value.throughTurnId, (segment) => segment.writeSummary(value));
+          summary = { text: value.text, throughTurnId: value.throughTurnId };
+        },
+        async updateTurnMetadata(id, patch) {
+          return turnWrite(id, (target) => target.updateTurnMetadata(id, patch));
+        },
+        async appendMessage(id, { data, ...message }) {
+          const saved = await readStoredTurn(id);
+          // A system message's structured data (a turn interruption's red entry, say) is its own turn's metadata, which
+          // every read and the chat keep; a message keeps only its words.
+          const systemData = message.role === "system" && isPlainObject(data) ? data : null;
+          if (data !== undefined && !systemData) message.data = data;
+          let metadata = message.turnMetadata || systemData ? normalizeConversationTurnMetadata({
+            ...saved?.metadata,
+            ...message.turnMetadata,
+            ...systemData
+          }) : saved?.metadata;
+          if (!saved && !metadata?.assistantSelection && newTurnMetadata) {
+            metadata = normalizeConversationTurnMetadata({
+              ...newTurnMetadata,
+              ...metadata
+            });
+          }
+          if (!saved && !metadata?.assistantSelection) {
+            const selection = vibe64AssistantSelectionFromMetadata(
+              await recordFiles.readMetadataFromPaths(sessionPaths),
+              { required: false }
+            );
+            if (selection && (!metadata?.engineId || metadata.engineId === selection.engineId)) {
+              metadata = normalizeConversationTurnMetadata({ ...metadata, engineId: selection.engineId, assistantSelection: selection });
             }
+          }
+          if (metadata?.engineId && message.role !== "thinking") {
+            metadata.nativeMessageVersions = {
+              ...metadata.nativeMessageVersions,
+              [conversationMessageIdentity(id, message)]: conversationMessageVersion(message)
+            };
+          }
+          await turnWrite(id, (target) => target.appendMessage(id, { ...message, ...(metadata ? { turnMetadata: metadata } : {}) }));
+        },
+        async replaceAssistant(id, message) {
+          const previous = await readStoredTurn(id);
+          const metadata = previous?.metadata || {};
+          const key = conversationMessageIdentity(id, { role: "assistant" });
+          await turnWrite(id, async (target) => {
+            if (previous?.assistant && !metadata.nativeMessageVersions?.[key]) {
+              await target.updateTurnMetadata(id, {
+                nativeMessageVersions: {
+                  ...metadata.nativeMessageVersions,
+                  [key]: conversationMessageVersion(previous.assistant)
+                }
+              });
+            }
+            await target.replaceAssistant(id, message);
           });
         }
-        await transaction.replaceAssistant(id, message);
-      }
-    }));
+      });
+    });
+    if (!write) return operation;
+    // A transaction that changed only history turns or the summary changed nothing JSKIT's record holds, so JSKIT
+    // saves nothing: its changes commit here, after the transaction, under the same lease.
+    return operation.then(async (result) => {
+      if (!committed && (history.changed() || summary)) await commit(loaded.record);
+      return result;
+    });
   }
 
   async function readConversationTurn(sessionPaths, turnId) {
@@ -495,7 +561,9 @@ function createSessionConversationStore({
 
   async function readFirstUserMessage(sessionId) {
     return archiveAccess.withReadableSessionPaths(sessionId, async (paths) => {
-      const { record } = await readConversationRecord(paths);
+      const { record, saved } = await readConversationRecord(paths);
+      const first = await createChatHistory(paths.conversationLogRoot, record, saved?.identity || "").firstUserMessage();
+      if (first) return first;
       for (const turn of record.turns.values()) {
         const user = turn.messages.find((message) => message.role === "user");
         if (user) return user;
