@@ -40,6 +40,8 @@ import {
  *   dependencies.exclusiveAfterWrites The lock for what a turn leaves behind, which waits out a Save or Update.
  * @param {(context: object, state: object, error: any) => Promise<boolean>} dependencies.oweRefusedStep Leaves a
  *   resume another turn came before owed until a turn ends, instead of failed (assistantRoutingOwedSteps.js).
+ * @param {(context: object, state: object) => Promise<void>} dependencies.continueAfterAccount Starts an automatic
+ *   step its AI account refused, once an account is set, as an owed step (assistantRoutingOwedSteps.js).
  * @param {import("./types.js").ServerRun} dependencies.serverRun This editor process's run, against which a turn an
  *   earlier run sent is told apart, with how that run ended.
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger Where each interrupted turn's
@@ -53,6 +55,7 @@ function createAssistantRoutingInterruptions({
   admission,
   exclusiveAfterWrites,
   oweRefusedStep,
+  continueAfterAccount,
   serverRun,
   logger
 }) {
@@ -276,6 +279,12 @@ function createAssistantRoutingInterruptions({
         return;
       }
       if (!waitsForAccount(state)) return;
+      if (state.followup.awaitsAccount) {
+        // An automatic step its account refused: decided again now, as an owed step.
+        await continueAfterAccount(context, state);
+        result = state.status === "working" ? { resumed: true } : { waiting: true };
+        return;
+      }
       const entry = state.interruptions.at(-1);
       delete entry.awaitsAccount;
       entry.resumedAt = new Date().toISOString();

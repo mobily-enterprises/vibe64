@@ -214,6 +214,13 @@ The step waits for you instead when:
   so this step waits for you: Continue takes it**);
 - the plan changed so that the step no longer fits it: send a new request.
 
+A step its AI account refuses before anything is sent (the account is signed
+out in **AI Accounts**, say, or the AI says it isn't signed in) waits for an
+account instead: the step's line gives the account's own words and then
+**Vibe64 starts this step once an AI account you can use is set in AI
+Accounts.** Once you set one there, Vibe64 decides the step again as above and
+starts it by itself, once; **Continue** still starts it at any time.
+
 Another session's messages and Vibe64's own notes are never your word on it.
 A message from another session that arrives just as the turn before the step
 ends gets its own answer first, and the step starts once that answer ends; it

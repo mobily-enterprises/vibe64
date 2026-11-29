@@ -14,6 +14,7 @@ import {
 } from "./assistantRoutingRequests.js";
 import { PLANNED_RESTART_REFUSAL_CODE } from "@local/vibe64-core/server/plannedRestartNotice";
 import { FOLLOWUP_OVERTAKEN_CODES } from "./assistantRoutingDelivery.js";
+import { ACCOUNT_REFUSALS } from "./turnInterruptions.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").AssistantRoutingState} AssistantRoutingState */
@@ -37,6 +38,9 @@ const owedStep = (state) => `${owedName(state)} starts by itself once the curren
 const HELD_FOR_PERSON = "A message came after Vibe64 decided this step, so it waits for you: Continue takes it.";
 const HELD_FOR_QUESTION = "The last answer asks something, so this step waits for you: Continue takes it.";
 const PLAN_CHANGED = "The plan changed before this step started. Read it and send a new request.";
+/** What a step its AI account refused waits for: `refusal` is the account's own words. */
+const accountStepWait = (refusal) => `${String(refusal || "The AI account can't be used now").replace(/[.\s]+$/u, "")}. ` +
+  "Vibe64 starts this step once an AI account you can use is set in AI Accounts.";
 
 /**
  * A request's automatic step (its next turn: Senior's review of a built plan, the next implementation turn, a pass, a
@@ -159,7 +163,10 @@ function createAssistantRoutingOwedSteps({ routingState, records, delivery, admi
 
   /**
    * A refused automatic step: owed when another turn or message only came before it (oweRefusedStep); otherwise it
-   * waits for the person, with its delivery uncertain when its message may have left.
+   * waits for the person, with its delivery uncertain when its message may have left. One its AI account refused
+   * before anything was sent (not connected or signed out, Claude Code's own sign-in refusal, another person's, or
+   * changed before the send: ACCOUNT_REFUSALS) waits for an account instead, marked on its follow-up
+   * (`followup.awaitsAccount`, which waitsForAccount reads), and setting one starts it once (continueAfterAccount).
    * @param {object} context
    * @param {object} state the saved routing request
    * @param {any} error the refusal
@@ -167,10 +174,30 @@ function createAssistantRoutingOwedSteps({ routingState, records, delivery, admi
    */
   async function settleRefusedStep(context, state, error, options) {
     if (await oweRefusedStep(context, state, error, options)) return;
+    const forAccount = routingState.allowAuto && Boolean(state.followup) && !state.attemptedMessageId && !state.stopped &&
+      !state.cancelled && ACCOUNT_REFUSALS.includes(error?.code);
     state.status = "waiting";
     state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
-    state.error = error.message;
+    state.error = forAccount ? accountStepWait(error.message) : error.message;
+    if (forAccount) state.followup.awaitsAccount = true;
+    else if (state.followup) delete state.followup.awaitsAccount;
     await records.save(context, state);
+  }
+
+  /**
+   * A step its AI account refused, once an AI account is set (continueAfterAccountSet, under the session's lock): it
+   * loses its mark and is owed, then decided again at once as any owed step is (continueOwed), as the person it ran
+   * for, so a turn running, a question or a message of the person's own since still holds it. A refusal again marks it
+   * again.
+   * @param {object} context
+   * @param {object} state the saved routing request, waiting for an account on its follow-up
+   */
+  async function continueAfterAccount(context, state) {
+    delete state.followup.awaitsAccount;
+    state.followup.owed = true;
+    state.error = owedStep(state);
+    await records.save(context, state);
+    await continueOwed(context, state);
   }
 
 
@@ -178,6 +205,7 @@ function createAssistantRoutingOwedSteps({ routingState, records, delivery, admi
     exclusiveAtTurnEnd,
     oweRefusedStep,
     settleRefusedStep,
+    continueAfterAccount,
     owesStep,
     continueOwed,
     continueRecovered

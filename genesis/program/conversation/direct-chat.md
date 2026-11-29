@@ -5190,9 +5190,16 @@ a refusal of an automatic step means. Each automatic caller (the turn end's next
 passes, and through `oweRefusedStep` an interrupted turn's resume) hands its refusal to `settleRefusedStep`
 ([assistantRoutingOwedSteps.js](../../../packages/vibe64-terminals/src/server/assistantRoutingOwedSteps.js)), and for
 these three the request waits with its step unsent and marked `followup.owed`, and its notice says the step starts by itself once the
-current turn ends. Any other refusal (Stop, a changed orchestrator or connection, admission, helper cleanup, an engine
-refusing delivery, which is no proof that another turn came first) still waits for the person, as before; an attempted
-step (`attemptedMessageId`) is never owed, so nothing is sent twice.
+current turn ends. A refusal by the step's AI account before anything was sent (`ACCOUNT_REFUSALS` in
+turnInterruptions.js: not connected or signed out, Claude Code's own sign-in refusal, another person's, the engine's
+account fence) waits for an account instead: `settleRefusedStep` marks the follow-up `awaitsAccount`, which
+`waitsForAccount` reads, and its error is the refusal followed by "Vibe64 starts this step once an AI account you can
+use is set in AI Accounts." The account-set sweep's `continueAfterAccountSet` then hands it, under the session's lock,
+to `continueAfterAccount`, which clears the mark, owes the step and decides it again at once through `continueOwed`, as
+the person it ran for; refused by the account again, it is marked again. Any other refusal (Stop, a changed
+orchestrator or connection, admission, helper cleanup, an engine refusing delivery, which is no proof that another turn
+came first) still waits for the person, as before; an attempted step (`attemptedMessageId`) is never owed or marked, so
+nothing is sent twice.
 
 `continueOwed` decides an owed step again, under the session's lock: at once for a changed conversation (the turn
 that changed it has ended), at the end of any later Main chat turn (`afterTurn` checks for an owed step before its

@@ -275,6 +275,9 @@ for (const [name, refuse, waits] of REFUSED_STEP) {
   test(`a plan's automatic step its AI account refused (${name}) starts once, by itself, when an account is set`, async (t) => {
     // Auto: Junior implements, and Senior's review follows by itself.
     const f = await working(t, { mode: "auto" });
+    // The chat as it records Junior's turn: the request's message and its answer.
+    f.context.runtime.store.readConversationTail = async () => [{ user: { messageId: "request-1", text: "Execute the plan" },
+      messages: [{ role: "assistant", text: "Every item is built; Senior reviews the plan next." }] }];
     // The implementation turn hands the plan to Senior's review, an automatic step Senior's account refuses.
     await reportOutcome(f, "handoff", { involved: true });
     const restore = refuse(f);
@@ -290,7 +293,8 @@ for (const [name, refuse, waits] of REFUSED_STEP) {
     const result = await f.service.continueAfterAccountSet("session-1", f.context);
     assert.deepEqual(result, { resumed: true }, f.state().error);
     assert.equal(f.sends.length, 2, f.state().error);
-    assert.match(f.sends[1].input.message, /Workflow stage: review/u);
+    assert.match(f.sends[1].input.message, /^\[Vibe64 role: Senior review\./u);
+    assert.equal(f.sends[1].selection.modelId, f.assignments.senior.modelId, "on Senior");
     assert.deepEqual([f.state().status, f.state().delivery, f.state().stage], ["working", "accepted", "review"]);
     assert.equal(f.state().error, undefined);
 

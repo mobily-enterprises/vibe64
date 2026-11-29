@@ -74,8 +74,11 @@ continues the turn once by itself; if the AI refuses again straight away, the
 entry reads **Not resumed yet: the AI still says it isn't signed in, although AI
 Accounts shows the account connected.** Sign in to that account again in **AI
 Accounts** (Vibe64 then continues the turn), or choose **Continue** to try now.
-It is never resumed over and over. A Main chat goal the account stopped continues the same
-way (see [Coding agent goals](coding-agent-goals.md)). A chat that was idle when
+It is never resumed over and over. A plan's next step that the account refuses
+before it starts (Senior's review, say) waits the same way and starts by itself
+once an account you can use is set (see [Auto workflow](auto-workflow.md)). A
+Main chat goal the account stopped continues the same way (see
+[Coding agent goals](coding-agent-goals.md)). A chat that was idle when
 the account changed is not continued, even with a plan waiting, and neither is a
 turn you stopped or a goal you paused, stopped or cancelled.
 When Vibe64 cannot resume a chat's turn at all after a restart

@@ -256,12 +256,14 @@ const owesStep = (state) => Boolean(state?.followup?.owed) && state.status === "
 
 /**
  * Whether the saved request is a turn its AI account stopped, waiting for an account its person can use
- * (assistantRoutingInterruptions.js): its latest interruption is marked with the resume it prepared, still unsent, and
- * the person has not stopped or cancelled it. Setting an account continues it, once; a Continue, a new message or a
- * Stop leaves nothing marked.
+ * (assistantRoutingInterruptions.js): its latest interruption is marked with the resume it prepared, or its automatic
+ * step was refused by the account (`followup.awaitsAccount`, assistantRoutingOwedSteps.js), still unsent, and the
+ * person has not stopped or cancelled it. Setting an account continues it, once; a Continue, a new message or a Stop
+ * leaves nothing marked.
  * @param {object | null} state the saved routing request
  */
-const waitsForAccount = (state) => awaitsAccount(state?.interruptions, state?.followup?.messageId) &&
+const waitsForAccount = (state) => (awaitsAccount(state?.interruptions, state?.followup?.messageId) ||
+  state?.followup?.awaitsAccount === true) &&
   state.status === "waiting" && state.delivery === "pending" && !state.attemptedMessageId && !state.stopped &&
   !state.cancelled && !state.followup.owed;
 

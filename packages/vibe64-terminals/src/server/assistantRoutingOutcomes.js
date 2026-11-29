@@ -159,7 +159,7 @@ function createAssistantRoutingOutcomes({
 }) {
   // An automatic step another turn or message came before: owed, then decided again (assistantRoutingOwedSteps.js).
   const owed = createAssistantRoutingOwedSteps({ routingState, records, delivery, admission, agent, exclusiveAfterWrites });
-  const { exclusiveAtTurnEnd, oweRefusedStep, settleRefusedStep, owesStep, continueOwed, continueRecovered } = owed;
+  const { exclusiveAtTurnEnd, oweRefusedStep, settleRefusedStep, continueAfterAccount, owesStep, continueOwed, continueRecovered } = owed;
   // What follows a turn an interruption ended: its red entry, and its resume once (assistantRoutingInterruptions.js).
   const interruptions = createAssistantRoutingInterruptions({
     routingState,
@@ -169,6 +169,7 @@ function createAssistantRoutingOutcomes({
     admission,
     exclusiveAfterWrites,
     oweRefusedStep,
+    continueAfterAccount,
     serverRun,
     logger
   });
