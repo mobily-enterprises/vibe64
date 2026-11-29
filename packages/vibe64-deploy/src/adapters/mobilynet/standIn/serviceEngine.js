@@ -1,12 +1,14 @@
 import { SETTING_NAME, runtimeSets, shellReadOnly } from "../settingNames.js";
-import { EDGE_ADDRESSES, INSTANCE_SIZES, REGIONS, isRecord, randomText } from "./catalogue.js";
+import { EDGE_ADDRESSES, INSTANCE_SIZES, REGIONS, isRecord, projectLabel, randomText } from "./catalogue.js";
+import { INSTANCE_SETTING, composedCount } from "./environment.js";
 
 // The App Services stand-in's fields and engine (services.js), as mobilynet's machines package checks a service's
 // fields (serviceFields.js) and moves a service (serviceEngine.js): each `advance()` takes every service's refresh one
 // step on (queued, built, then rolled), keeps a service with no refresh under way at its count, and ends a delete. An
 // instance starts with its service's settings and secrets and its own `_mobilynet` (serviceEngine.js: its instance id
-// and hostname, private address, service, service id, project id, version and the edge's addresses), which its app
-// reads beside them and no declaration can name.
+// and hostname, private address, service, service id, project id, version, the edge's addresses, its internal name and,
+// once its service has a port, its internal URL), from which its processes' names are composed for the release it
+// runs (environment.js), and which no declaration can name.
 
 const SERVICE_NAME = /^[a-z](?:[a-z0-9-]{0,38}[a-z0-9])?$/u;
 const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/u;
@@ -22,8 +24,6 @@ const MAX_SECRET = 4096;
 // The refreshes that keep the release a service runs (serviceEngine.js SAME_RELEASE; this stand-in has no base change).
 const SAME_RELEASE = Object.freeze(["settings", "size"]);
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** The setting every instance's app gets beside its service's (machines' shared/services.js INSTANCE_SETTING). */
-const INSTANCE_SETTING = "_mobilynet";
 
 /** The first service of a release's declaration with a port: the one the load balancer sends to. @param {any} declaration */
 function servedOf(declaration) {
@@ -176,20 +176,19 @@ function withBrought(service, { settings, secrets, remove }) {
  * The field errors of a replace's names the release a service runs doesn't declare (mobilynet's open settings, 19 Nov,
  * appSettings.js undeclaredProblem): each is taken as a plain setting or a secret, its value text of up to 4096
  * characters, by a setting's name (SETTING_NAME), but not one mobilynet gives every process itself (the adapter's
- * settingNames.js runtimeSets: its names one by one, and GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*), one bash holds read-only
- * (shellReadOnly), nor, in this stand-in, one a need's link sets. mobilynet leaves V64_* names open, which are Vibe64's
- * own, and MOBILYNET_* names it doesn't give. Null when none is refused.
- * @param {string[]} declared the names the release declares, its needs' settings among them
- * @param {string[]} linked the names a need's link sets, a refresh ahead's too
+ * settingNames.js runtimeSets: its names one by one, and GIT_CONFIG_KEY_*, GIT_CONFIG_VALUE_*) nor one bash holds
+ * read-only (shellReadOnly). A link's fields, held under their needs (`DB.host`), fill the release's names and aren't
+ * checked. mobilynet leaves V64_* names open, which are Vibe64's own, and MOBILYNET_* names it doesn't give. Null when
+ * none is refused.
+ * @param {string[]} declared the names the release declares
  * @param {{ settings: Record<string, unknown>, secrets: Record<string, unknown> }} target the settings and secrets replaced
  */
-function undeclaredErrors(declared, linked, target) {
+function undeclaredErrors(declared, target) {
   const errors = {};
   for (const field of ["settings", "secrets"]) {
-    for (const [name, value] of Object.entries(target[field]).filter(([one]) => !declared.includes(one))) {
+    for (const [name, value] of Object.entries(target[field]).filter(([one]) => !declared.includes(one) && !one.includes("."))) {
       const sets = runtimeSets(name);
-      if (linked.includes(name)) errors[`${field}.${name}`] = "The app declares no such setting.";
-      else if (!SETTING_NAME.test(name)) errors[`${field}.${name}`] = "A setting's name: a letter, then up to 63 letters, digits and underscores.";
+      if (!SETTING_NAME.test(name)) errors[`${field}.${name}`] = "A setting's name: a letter, then up to 63 letters, digits and underscores.";
       else if (sets) {
         errors[`${field}.${name}`] = sets === name ? `MobilyNet sets ${name} itself in every process: name it otherwise.`
           : `MobilyNet's own names start with ${sets}, which it sets in every process: name it otherwise.`;
@@ -201,15 +200,17 @@ function undeclaredErrors(declared, linked, target) {
 }
 
 /**
- * A replace's refusal when the service would hold more than its region's limit of settings and secrets in all, its
- * links' among them (serviceFields.js checkSettings), or null.
+ * A replace's refusal when the service's instances would get more names than its region's limit (serviceFields.js
+ * checkSettings): the names composed for the release (environment.js composedCount: its own, the release's values and
+ * defaults, the names its needs fill), or null.
  * @param {{ settings: Record<string, unknown>, secrets: Record<string, unknown> }} target the settings and secrets replaced
  * @param {number} most how many an App Service of its region holds now (the stand-in's settingsMax)
+ * @param {any} declaration the release they are checked against
  */
-function tooManySettings(target, most) {
-  const held = Object.keys(target.settings).length + Object.keys(target.secrets).length;
+function tooManySettings(target, most, declaration) {
+  const held = composedCount(target, declaration);
   return held > most ? { settings: `At most ${most} settings and secrets in all, its links' among them, `
-    + `as an instance takes no more: these would be ${held}.` } : null;
+    + `as the hosts of its region take no more for an instance: these would be ${held}.` } : null;
 }
 
 /** The required settings a declaration declares that the values lack. */
@@ -273,6 +274,7 @@ function createStandInServiceEngine(world, parts) {
     const id = nextId("vps");
     const name = `${service.name}-${randomText({ alphabet: "base32", length: 8 })}`;
     const privateAddress = `10.65.${Math.floor(index / 250)}.${(index % 250) + 2}`;
+    const internalName = `${name}.${service.name}.${projectLabel(service.projectId)}.internal`;
     const instance = {
       id,
       serviceId: service.id,
@@ -291,7 +293,9 @@ function createStandInServiceEngine(world, parts) {
         serviceId: service.id,
         projectId: service.projectId,
         version: spec.version,
-        edgeAddresses: [...EDGE_ADDRESSES]
+        edgeAddresses: [...EDGE_ADDRESSES],
+        internalName,
+        ...(service.port ? { internalUrl: `http://${internalName}:${service.port}` } : {})
       },
       rotation: "pending",
       health: "unknown",

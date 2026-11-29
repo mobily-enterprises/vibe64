@@ -1,4 +1,5 @@
-import { INSTANCE_SIZES, isRecord, needSettings, pageOf, projectLabel, tagsMatch, tagsOf, thingName } from "./catalogue.js";
+import { INSTANCE_SIZES, isRecord, pageOf, projectLabel, tagsMatch, tagsOf, thingName } from "./catalogue.js";
+import { environmentOf, isLinkKey, ownOnReleaseNames, releaseNameProblem } from "./environment.js";
 import {
   broughtOf, createStandInServiceEngine, fieldsOf, settingsMissing, settingsMissingWords, specOf, tooManySettings, undeclaredErrors, valuesOf, withBrought
 } from "./serviceEngine.js";
@@ -17,8 +18,9 @@ import { TASK_NAME } from "./releases.js";
 // (one kept sending to nothing), one another service's route sends to is refused `409 name_taken` naming the route
 // unless the entry says `take: true`, which moves it, and a name no longer asked for keeps its route, sending to
 // nothing. Its view lists the routes sending to it, read from the routes, which the service row keeps no copy of. A
-// link of a hosted service gives a service its need's settings (`<AS>_<FIELD>`) through a settings refresh, which only
-// the link sets or takes out (hosted.js). Tags are set at create and replaced whole by a PATCH, which starts no
+// link of a hosted service gives a service its fields, held under its need (`DB.host`), through a settings refresh,
+// which only the link sets or takes out (hosted.js); its view lists only the service's own names, and its instances'
+// processes get the names composed for the release they run (environment.js, design C). Tags are set at create and replaced whole by a PATCH, which starts no
 // refresh; a list filters by them (`tag=name:value`). A create, a count raised or a size made larger is admitted by the
 // project's spending cap and its vCPU and memory quotas, instances times size (M12, M13).
 // A create or a release may ask its refresh for a release task its release declares (`task`), which runs once after its
@@ -27,8 +29,9 @@ import { TASK_NAME } from "./releases.js";
 // those its function picks: it fails `instance_never_healthy`), `noCapacity` (a count raise answers `409
 // no_capacity`), `releaseBuildFails` and `releaseTaskFails`.
 // A replace takes a name the release the service runs doesn't declare as a plain setting or a secret, text of up to
-// 4096 characters, but never one mobilynet's runtime sets or a need's link sets (undeclaredErrors), and leaves the
-// service at most as many settings and secrets in all as its region says (world.settingsMax), its links' among them.
+// 4096 characters, but never one mobilynet's runtime sets (undeclaredErrors), a link's field, or a name a release
+// gives a link or fixes (releaseNameProblem), and leaves its instances at most as many names as its region says
+// (world.settingsMax), composed for the release.
 // STAND-IN ONLY: ids are the stand-in's own (`svc_s000123`), a connection makes no allow rule (`ruleId` null), a
 // release's settings are checked only for the required ones its declaration declares (a replace also for the names it
 // doesn't declare), and unlinking a link made ahead queues a settings refresh rather than changing its refresh ahead.
@@ -69,10 +72,14 @@ function releaseByVersion({ releases, notFound, invalidState }, service, version
  * started with, its refreshes with their targets, and whether one service reaches another.
  * @param {object} parts the services stand-in's own
  */
-function standInControls({ services, instances, refreshesOf, logs, view, instanceView, refreshView }) {
-  /** An instance with what it started with, for tests. @param {string} id its service's @param {any} instance */
+function standInControls({ services, instances, refreshesOf, logs, view, instanceView, refreshView, declarationAt }) {
+  /**
+   * An instance with what it started with, for tests: its values, its `_mobilynet`, and the environment its processes
+   * get (environment.js environmentOf), composed for the release it runs. @param {string} id its service's @param {any} instance
+   */
   const heldInstance = (id, instance) => ({
-    ...instanceView(services.get(id), instance), settings: { ...instance.settings }, secrets: { ...instance.secrets }, mobilynet: structuredClone(instance.mobilynet), refreshId: instance.refreshId
+    ...instanceView(services.get(id), instance), settings: { ...instance.settings }, secrets: { ...instance.secrets }, mobilynet: structuredClone(instance.mobilynet),
+    environment: environmentOf(instance, declarationAt(services.get(id), instance.version), instance.mobilynet), refreshId: instance.refreshId
   });
 
   /** A service with its settings' and secrets' values, as its instances read them, for tests. @param {any} service */
@@ -150,8 +157,6 @@ function createStandInServices(world, { releases, network }) {
   const releaseOf = (service, version) => (version ? releases.named(service.projectId, service.app, version) : null);
   /** The declaration of the release a service runs, or null before its first. @param {any} service */
   const declarationOf = (service) => releaseOf(service, service.version)?.declaration ?? null;
-  /** The settings the needs of a declaration declare, which only a link sets. @param {any} declaration */
-  const linkedNames = (declaration) => (declaration?.needs ?? []).flatMap((need) => needSettings(need).map((entry) => entry.name));
   /** A public service's own name, the thing's (not a DNS target); null for an internal one. @param {any} service */
   const targetOf = (service) => (service.exposure === "public" ? thingName(service) : null);
   /** The routes sending to a service. @param {any} service */
@@ -191,8 +196,8 @@ function createStandInServices(world, { releases, network }) {
       drainSeconds: service.drainSeconds,
       port: service.port,
       healthPath: service.healthPath,
-      settings: Object.keys(service.settings).sort(),
-      secrets: Object.keys(service.secrets).sort(),
+      settings: Object.keys(service.settings).filter((name) => !isLinkKey(name)).sort(),
+      secrets: Object.keys(service.secrets).filter((name) => !isLinkKey(name)).sort(),
       target: targetOf(service),
       routes: routesView(service),
       connections: service.connections.map((connection) => ({ ...connection, ruleId: null })),
@@ -445,11 +450,10 @@ function createStandInServices(world, { releases, network }) {
   }
 
   /**
-   * `PUT /v1/services/{id}/settings` (replaceServiceSettings): a need's settings are its link's alone, and kept, those
-   * of the release its refresh ahead moves it to too (M14); the whole set is checked against the release it runs
-   * (serviceFields.js checkSettings), which takes a name it doesn't declare as a plain setting or a secret, but not a
-   * link's, so after a link made ahead, whose settings that release doesn't declare, a replace is refused until the
-   * move ends.
+   * `PUT /v1/services/{id}/settings` (replaceServiceSettings, serviceLinks.js withLinkSettings): a link's fields are its
+   * link's alone, and kept, a link made ahead's too (M14); a name the release it runs or the one ahead gives a link or
+   * fixes is refused; the whole set is checked against the release it runs (serviceFields.js checkSettings), which takes
+   * a name it doesn't declare as a plain setting or a secret.
    */
   function putSettings(service, body) {
     const refused = unchangeable(service);
@@ -457,21 +461,15 @@ function createStandInServices(world, { releases, network }) {
     const values = valuesOf(invalid, isRecord(body) ? body : {});
     if (values.refusal) return values.refusal;
     const declaration = declarationOf(service);
-    const next = refreshAhead(service)?.declaration ?? null;
-    const linked = [...new Set([...linkedNames(declaration), ...linkedNames(next)])];
-    const given = [...Object.keys(values.values.settings), ...Object.keys(values.values.secrets)].filter((name) => linked.includes(name));
-    if (given.length > 0) {
-      const needOf = (name) => [declaration, next].flatMap((one) => one?.needs ?? []).find((need) => needSettings(need).some((entry) => entry.name === name)).as;
-      return invalid(Object.fromEntries(given.map((name) => [name, `Set by the link of its need ${needOf(name)} to a hosted service alone: link or unlink it instead.`])));
-    }
+    const named = releaseNamesRefused([...Object.keys(values.values.settings), ...Object.keys(values.values.secrets)], [declaration, refreshAhead(service)?.declaration]);
+    if (named) return invalid(named);
     const ahead = settingsAhead(service);
-    const picked = (from) => Object.fromEntries(Object.entries(from).filter(([name]) => linked.includes(name)));
+    const picked = (from) => Object.fromEntries(Object.entries(from).filter(([name]) => isLinkKey(name)));
     const target = { settings: { ...values.values.settings, ...picked(ahead.settings) }, secrets: { ...values.values.secrets, ...picked(ahead.secrets) } };
-    const crowded = tooManySettings(target, world.settingsMax(service.region));
+    const crowded = tooManySettings(target, world.settingsMax(service.region), declaration);
     if (crowded) return invalid(crowded);
     if (service.version) {
-      const declared = [...Object.keys(isRecord(declaration.settings) ? declaration.settings : {}), ...linkedNames(declaration)];
-      const errors = undeclaredErrors(declared, linked, target);
+      const errors = undeclaredErrors(Object.keys(isRecord(declaration.settings) ? declaration.settings : {}), target);
       if (errors) return invalid(errors);
     }
     const changed = changeOrRefresh(service, { kind: "settings", target });
@@ -505,27 +503,35 @@ function createStandInServices(world, { releases, network }) {
   }
 
   /**
-   * What a release brings, checked (serviceLinks.js checkReleaseValues): a name only a link sets is refused, given or
-   * removed; and while no other refresh of the service is open, the service's settings with these must fit the release
-   * it moves to (`422 validation_failed` for a name it doesn't declare that isn't text or is MobilyNet's own,
-   * `settings_missing`, or past the region's limit). Behind an open one it is checked as its build passed, as every
-   * refresh is (releaseRefusal).
+   * What a release brings, checked (serviceLinks.js checkReleaseValues): a name the release gives a link or fixes is
+   * refused, given, and a link's field always, given or removed (`remove` may name the others, to drop the service's
+   * own value of it); and while no other refresh of the service is open, the service's settings with these must fit
+   * the release it moves to (`422 validation_failed` for a name it doesn't declare that isn't text or is MobilyNet's
+   * own, a value of the service's own on a name the release gives a link or fixes, past the region's limit, or
+   * `settings_missing`). Behind an open one it is checked as its build passed, as every refresh is (releaseRefusal).
    */
   function checkBrought(service, release, read) {
     if (read.refusal || !read.brought) return read;
-    const linked = [declarationOf(service), refreshAhead(service)?.declaration, release.declaration].flatMap((one) => linkedNames(one));
     const { settings, secrets, remove } = read.brought;
-    const named = [...Object.keys(settings), ...Object.keys(secrets), ...remove].filter((name) => linked.includes(name));
-    if (named.length > 0) return { refusal: invalid(Object.fromEntries(named.map((name) => [name, "Set by the link of its need to a hosted service alone: link or unlink it instead."]))) };
+    const named = releaseNamesRefused([...Object.keys(settings), ...Object.keys(secrets)], [release.declaration]) ?? releaseNamesRefused(remove, []);
+    if (named) return { refusal: invalid(named) };
     if (refreshesOf(service.id).some((one) => OPEN_REFRESH.includes(one.state))) return read;
-    const declared = [...Object.keys(isRecord(release.declaration.settings) ? release.declaration.settings : {}), ...linkedNames(release.declaration)];
-    const otherwise = undeclaredErrors(declared, linked, { settings, secrets });
+    const otherwise = undeclaredErrors(Object.keys(isRecord(release.declaration.settings) ? release.declaration.settings : {}), { settings, secrets });
     if (otherwise) return { refusal: invalid(otherwise) };
     const values = withBrought(service, read.brought);
+    const crowded = tooManySettings(values, world.settingsMax(service.region), release.declaration) ?? ownOnReleaseNames(release.declaration, values);
+    if (crowded) return { refusal: invalid(crowded) };
     const missing = settingsMissing(release.declaration, values);
-    if (missing.length > 0) return { refusal: failure(422, "settings_missing", settingsMissingWords(missing), { settings: missing }) };
-    const crowded = tooManySettings(values, world.settingsMax(service.region));
-    return crowded ? { refusal: invalid(crowded) } : read;
+    return missing.length > 0 ? { refusal: failure(422, "settings_missing", settingsMissingWords(missing), { settings: missing }) } : read;
+  }
+
+  /**
+   * The names given that no service sets, by name in mobilynet's words (environment.js releaseNameProblem): a link's
+   * field, or a name one of these releases gives a link or fixes; null when none. @param {string[]} names @param {any[]} declarations
+   */
+  function releaseNamesRefused(names, declarations) {
+    const refused = Object.fromEntries(names.map((name) => [name, releaseNameProblem(name, declarations.filter(Boolean))]).filter(([, why]) => why));
+    return Object.keys(refused).length > 0 ? refused : null;
   }
 
   /** `POST /v1/services/{id}/actions/rollback` (rollBackService). */
@@ -708,7 +714,9 @@ function createStandInServices(world, { releases, network }) {
     serving,
     routable,
     useHooks: (given) => Object.assign(hooks, given),
-    controls: standInControls({ services, instances, refreshesOf, logs, view, instanceView, refreshView })
+    controls: standInControls({
+      services, instances, refreshesOf, logs, view, instanceView, refreshView, declarationAt: (service, version) => releaseOf(service, version)?.declaration ?? null
+    })
   });
 }
 

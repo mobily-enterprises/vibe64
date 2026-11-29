@@ -120,6 +120,8 @@ function previousTagNames(body, query) {
   return null;
 }
 
+// An interface's fields, as mobilynet's interface registry has them: each from mobilynet, the provider or the link's
+// credential, or derived from the others by its template (a database's url, environment.js derivedValue).
 const field = (name, title, type, secret, from, more = {}) => Object.freeze({ name, title, type, secret, from, ...more });
 const PASSWORD = Object.freeze({ alphabet: "base64url", length: 43 });
 
@@ -302,19 +304,6 @@ const interfaceNamed = (id) => INTERFACES.find((entry) => entry.id === id) ?? nu
 /** @param {unknown} app */
 const catalogueApp = (app) => CATALOGUE.find((entry) => entry.app === app) ?? null;
 
-/**
- * The setting a need's field is given as: `<as>_<FIELD>`, the field in capitals with an underscore between its words.
- * @param {string} as @param {string} name
- */
-const needSettingName = (as, name) => `${as}_${name.replace(/([a-z0-9])([A-Z])/gu, "$1_$2").toUpperCase()}`;
-
-/** The settings a need's link gives it, in its interface's order: `{ name, field, type, secret }`. @param {{ interface: string, as: string }} need */
-function needSettings(need) {
-  return (interfaceNamed(need.interface)?.fields ?? []).filter((one) => one.from !== "derived").map((one) => ({
-    name: needSettingName(need.as, one.name), field: one.name, type: one.type, secret: one.secret
-  }));
-}
-
 /** Random text of a rule's alphabet and length after its prefix. @param {{ prefix?: string, alphabet: string, length: number }} rule */
 function randomText({ prefix = "", alphabet, length }) {
   const characters = ALPHABETS[alphabet];
@@ -340,26 +329,6 @@ function newCredential(interfaceId, linkId) {
   return { plain, secret };
 }
 
-/**
- * The settings a need is given by its link: each field as `<AS>_<FIELD>`, from the connection and the credential, the
- * secret ones apart (hostedValues.js needValues).
- * @param {{ as: string, interface: string }} need
- * @param {Record<string, unknown>} connection
- * @param {{ plain: Record<string, string>, secret: Record<string, string> }} credential
- */
-function needValues(need, connection, credential) {
-  const settings = {};
-  const secrets = {};
-  for (const one of interfaceNamed(need.interface)?.fields ?? []) {
-    const name = needSettingName(need.as, one.name);
-    if (one.from === "derived") continue;
-    if (one.from !== "credential") settings[name] = connection[one.name];
-    else if (one.secret) secrets[name] = credential.secret[one.name];
-    else settings[name] = credential.plain[one.name];
-  }
-  return { settings, secrets };
-}
-
 export {
   CATALOGUE,
   EDGE_ADDRESSES,
@@ -375,8 +344,6 @@ export {
   catalogueApp,
   interfaceNamed,
   isRecord,
-  needSettings,
-  needValues,
   newCredential,
   pageOf,
   previousTagNames,

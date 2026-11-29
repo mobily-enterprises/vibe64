@@ -539,7 +539,8 @@ test("a link made ahead joins the changes of settings queued behind its refresh,
   assert.ok(["revoking", "revoked"].includes(linkOf(cache).state));
   assert.ok(["issuing", "active"].includes(linkOf(db).state));
   assert.ok(refreshesOf("settings").every((one) => namesFrom(one.target, "CACHE.").length === 0));
-  settle(standIn);
+  // Three changes of settings queued behind, each rolled in turn.
+  settle(standIn, 40);
   // The changes queued behind ran on the release it runs: the replaces and DB's fields, none of the cache's.
   const served = standIn.services.service(serviceId);
   assert.deepEqual([served.version, served.settings.mode, namesFrom(served, "CACHE."), namesFrom(served, "DB.").length > 0], [release.version, "web-3", [], true]);

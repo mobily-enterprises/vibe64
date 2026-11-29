@@ -189,7 +189,8 @@ test("a new commit moves computers then web; a failing computers build fails wit
   // computers is in a settings refresh of its own when the Deploy starts, so its release is queued behind it: web is
   // handed its release only once computers' release went live.
   const held = standIn.services.service(items["service.computers"].id);
-  const ownOf = (values) => Object.fromEntries(Object.entries(values).filter(([name]) => !/^V64_(DATABASE|FILES)_/u.test(name)));
+  // Its own values: a link's fields, held under its need (`V64_DATABASE.host`), are the link's.
+  const ownOf = (values) => Object.fromEntries(Object.entries(values).filter(([name]) => !name.includes(".")));
   await client.putServiceSettings(held.id, { settings: ownOf(held.settings), secrets: ownOf(held.secrets) });
   let webTooSoon = false;
   const pause = () => {

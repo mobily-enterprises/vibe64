@@ -1,7 +1,8 @@
 import {
-  CATALOGUE, HOST_REGIONS, MACHINE_SIZES, REGIONS, catalogueApp, interfaceNamed, isRecord, needSettings,
-  needValues, newCredential, pageOf, projectLabel, randomText, tagsMatch, tagsOf
+  CATALOGUE, HOST_REGIONS, MACHINE_SIZES, REGIONS, catalogueApp, interfaceNamed, isRecord, newCredential, pageOf, projectLabel, randomText, tagsMatch,
+  tagsOf
 } from "./catalogue.js";
+import { linkKeys, linkValues } from "./environment.js";
 
 // mobilynet's hosted services as its stand-in answers them (openApiHosted.js, and its machines package's
 // hostedServices.js, hostedLinks.js and hostedValues.js, with the catalogue's four apps): a catalogue app run on a
@@ -9,8 +10,9 @@ import {
 // Idempotency-Key required) answers `202 { hostedService, links, operation }`, `creating`, each link's secret fields
 // shown this once; the hosted service runs (health `healthy`) when the stand-in moves on, and a link is `issuing` until
 // its hosted service runs, then `active`. A hosted service holds several links, one per need of each consumer. A link
-// gives its consumer its need's settings (`<AS>_<FIELD>`, secret fields as secrets) as it is made, through a settings
-// refresh of the App Service (services.js linkSettings), and takes them out as it is removed (`revoking`, then
+// gives its consumer its fields, held under its need (`DB.host`, secret fields as secrets, environment.js linkValues),
+// which fill the names its need's settings name (design C), as it is made, through a settings refresh of the App
+// Service (services.js linkSettings); its create answers those names. It takes them out as it is removed (`revoking`, then
 // `revoked`). A link is checked against the release its consumer runs or, when that names no such need, the release
 // its refresh ahead moves it to, the refresh in progress (engine-support M14, mobilynet feat/engine-support): its
 // settings then go into that refresh and the changes of settings queued behind it (services.js linkSettingsAhead), and
@@ -130,7 +132,6 @@ function createStandInHosted(world, { services, prices }) {
       consumer: { kind: link.consumerKind, id: link.consumerId, name: link.consumerName },
       need: link.need,
       interface: link.interface,
-      settings: needSettings({ as: link.need, interface: link.interface }).map((entry) => entry.name),
       connection: { ...connectionOf(hosted.get(link.hostedServiceId)), ...link.credential },
       error: link.error,
       createdAt: link.createdAt,
@@ -306,13 +307,13 @@ function createStandInHosted(world, { services, prices }) {
       revokedAt: null
     };
     links.set(id, link);
-    const values = needValues(need, connectionOf(one), credential);
+    const values = linkValues(need.as, one.interface, connectionOf(one), credential);
     // Made against the refresh ahead, the link's settings go into that refresh; else, a settings refresh of a running
     // service is refused only when its declaration's required settings are missing, which a service that runs a
     // release never has: the link's settings are queued behind any refresh under way.
     if (ahead) services.linkSettingsAhead(service, ahead, { settings: values.settings, secrets: values.secrets });
     else services.linkSettings(service, { settings: values.settings, secrets: values.secrets });
-    return { link, secrets: credential.secret };
+    return { link, secrets: credential.secret, settings: { ...need.settings } };
   }
 
   /**
@@ -323,8 +324,7 @@ function createStandInHosted(world, { services, prices }) {
     Object.assign(link, { state: gone ? "revoked" : "revoking", changedAt: at(), ...(gone ? { revokedAt: at() } : {}) });
     if (!consumerGoing) {
       const reached = services.linkConsumer(link.consumerId, link.projectId);
-      const names = needSettings({ as: link.need, interface: link.interface }).map((entry) => entry.name);
-      if (reached.service) services.linkSettings(reached.service, { remove: names });
+      if (reached.service) services.linkSettings(reached.service, { remove: linkKeys(link.need, link.interface) });
     }
     if (gone) world.emitIn(link.projectId, "hosted.link_revoked", { kind: "link", id: link.id }, {});
   }
@@ -391,7 +391,7 @@ function createStandInHosted(world, { services, prices }) {
       event(one, "hosted.created", { app: one.app, operationId: started.id });
       // A new link's secrets are shown this once and never kept with the key's answer for a replay.
       shown = Object.fromEntries(linked.map(({ link, secrets }) => [link.id, secrets]));
-      return answer(202, { hostedService: view(one), links: linked.map(({ link }) => linkView(link)), operation: started });
+      return answer(202, { hostedService: view(one), links: linked.map(({ link, settings }) => ({ ...linkView(link), settings })), operation: started });
     });
     if (made.status >= 300) return made;
     const shownLinks = made.body.links.map((link) => ({ ...link, connection: { ...link.connection, ...(shown[link.id] ?? {}) } }));
@@ -406,7 +406,7 @@ function createStandInHosted(world, { services, prices }) {
       if (planned.refusal) return planned.refusal;
       const made = makeLink(one, planned.plan);
       secrets = made.secrets;
-      const shownLink = linkView(made.link);
+      const shownLink = { ...linkView(made.link), settings: made.settings };
       return answer(202, { link: shownLink, connection: shownLink.connection });
     };
     const made = idempotencyKey ? once(idempotencyKey, `${one.id} link ${JSON.stringify(body)}`, make) : make();
@@ -507,7 +507,7 @@ function createStandInHosted(world, { services, prices }) {
       if (entry.consumerKind !== "service" || entry.consumerId !== service.id || !HELD.includes(entry.state)) continue;
       if (running?.needs.some((need) => need.as === entry.need && need.interface === entry.interface)) continue;
       endLink(entry, { gone: Boolean(hosted.get(entry.hostedServiceId)?.deletedAt), consumerGoing: true });
-      ended.push(...needSettings({ as: entry.need, interface: entry.interface }).map((setting) => setting.name));
+      ended.push(...linkKeys(entry.need, entry.interface));
     }
     if (ended.length > 0) services.dropLinkSettings(service, ended);
   }
