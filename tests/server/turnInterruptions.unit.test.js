@@ -13,9 +13,14 @@ import {
   nextTurnInterruptions,
   resumeNoteForAi,
   resumePolicy,
+  signInRefusedAgain,
   turnEnding
 } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
-import { turnInterruptionCarriedOn, turnInterruptionLines } from "../../packages/vibe64-terminals/src/shared/turnInterruptionText.js";
+import {
+  turnInterruptionAccountWait,
+  turnInterruptionCarriedOn,
+  turnInterruptionLines
+} from "../../packages/vibe64-terminals/src/shared/turnInterruptionText.js";
 
 async function systemRoot(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-server-runs-"));
@@ -158,6 +163,31 @@ test("the backstop: a turn that keeps stopping Vibe64 in order at once stops at 
     history = decision.history;
   }
   assert.equal(history.length, TURN_RESUME_PLANNED_LOOP_LIMIT - 1, "the history keeps what the backstop reads");
+});
+
+test("a sign-in refusal right after Vibe64 continued from one is refused again; its wait says what AI Accounts shows", () => {
+  const now = Date.parse("2026-11-29T05:33:00.000Z");
+  const signIn = { key: "a", at: "2026-11-29T05:32:47.402Z", cause: "sign-in", detail: "Not logged in · Please run /login" };
+  assert.equal(signInRefusedAgain(undefined, now), false);
+  const continued = nextTurnInterruptions(undefined, signIn, now).history;
+  assert.equal(signInRefusedAgain(continued, now + 60_000), true);
+  assert.equal(signInRefusedAgain(continued, now + TURN_RESUME_LOOP_WINDOW_MS), false, "one long after the continuation is a new refusal");
+  // A refusal that waited (not continued), and another cause continued, are no continuation from a sign-in.
+  assert.equal(signInRefusedAgain(nextTurnInterruptions(undefined, signIn, now, { resumes: false }).history, now + 1000), false);
+  assert.equal(signInRefusedAgain(nextTurnInterruptions(undefined, { ...signIn, cause: "engine" }, now).history, now + 1000), false);
+  // Refused again although AI Accounts shows the account connected: the wait says so, and what the person can do.
+  const waiting = interruptionNotice(signIn, "account", { connected: true });
+  assert.equal(waiting.text, "The AI account needs signing in again at 05:32 UTC: Not logged in · Please run /login.\n" +
+    "Not resumed yet: the AI still says it isn't signed in, although AI Accounts shows the account connected. Sign in to it " +
+    "again in AI Accounts, and Vibe64 continues it, or choose Continue to try again now.");
+  assert.equal(waiting.data.vibe64TurnInterruption.connected, true);
+  assert.match(interruptionNotice(signIn, "account", { connected: true, goal: true }).text, /, or choose Resume goal to try again now\.$/u);
+  assert.equal(turnInterruptionAccountWait("sign-in", "", { connected: true }), "The AI still says it isn't signed in, although AI " +
+    "Accounts shows the account connected. Sign in to it again in AI Accounts, and Vibe64 continues this turn, or choose Continue to try again now.");
+  assert.equal(turnInterruptionAccountWait("sign-in"), "Sign in to the AI account again in AI Accounts, and Vibe64 continues this turn.");
+  // The loop rule's stop names the sign-in.
+  assert.equal(interruptionNotice(signIn, "loop").text, "The AI account needs signing in again at 05:32 UTC: Not logged in · Please run /login.\n" +
+    "Not resumed: stopped: the AI account was signed out three times in a row while it ran. Choose Continue to try again.");
 });
 
 test("what ended a turn this server sent, and when Vibe64 resumes each", () => {
