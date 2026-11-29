@@ -412,7 +412,7 @@ function servicePackagesProblem(deployment, settings = {}, { needs, settingsMax 
       };
     }
     const names = Object.keys(settings[service.id] ?? {});
-    const reserved = names.find((name) => runtimeSets(name) || shellReadOnly(name));
+    const reserved = names.find((name) => reservedWhy(name));
     if (reserved) {
       const stack = [...(deployment.generatedSecrets ?? []), deployment.setupCode, ...(service.reaches ?? []).map((reach) => reach.setting)];
       return {
