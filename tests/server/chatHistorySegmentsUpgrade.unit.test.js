@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
+import { CONVERSATION_LOG_PAGE_ROLES } from "@jskit-ai/assistant-core/shared/conversation";
 import { upgradeChatHistorySegments } from "@local/vibe64-runtime/server/chatTranscriptLogUpgrade";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { MOVED_TRANSCRIPT_NOTE, previousTranscriptLogContents } from "@local/vibe64-runtime/server/sessionTranscriptLog";
@@ -13,6 +14,14 @@ import { MOVED_TRANSCRIPT_NOTE, previousTranscriptLogContents } from "@local/vib
 // becomes a current file of its newest turns and the history files of the others.
 
 const exec = promisify(execFile);
+
+/** A turn's page facts as JSKIT reads them from the turn readTurn returns (assistant-core's conversationTurnFacts). */
+const pageFacts = (turn) => ({
+  turnId: turn.turnId,
+  roles: CONVERSATION_LOG_PAGE_ROLES.filter((role) => turn[role]),
+  hasMessages: Boolean(turn.system || turn.user || turn.assistant || turn.commentary?.length || turn.thinking?.length),
+  completedEnvelope: turn.metadata?.runtime?.origin === "application" && turn.metadata.runtime.completedEnvelope === true
+});
 const at = (turn, second = 0) => new Date(Date.UTC(2026, 9, 1) + turn * 60_000 + second * 1000).toISOString();
 
 async function fixture(t) {
@@ -111,6 +120,13 @@ test("the upgrade gives every chat (live, temporary, closing, archived, prepared
   await f.run(true);
   const store = f.createStore();
   assert.deepEqual(await shownLog(store, "live"), expectedLog(records.live));
+  // Each turn's facts, a history turn's from the index the upgrade wrote, are JSKIT's for the turn as it reads.
+  const facts = await store.conversationStorage.read("live", async (tx) => ({
+    listed: await tx.listTurnFacts(),
+    read: (await Promise.all((await tx.listTurnIds()).map((id) => tx.readTurn(id)))).map(pageFacts)
+  }));
+  assert.equal(facts.listed.length, 300);
+  assert.deepEqual(facts.listed, facts.read);
   assert.deepEqual(await shownLog(store, { sessionId: "live", conversationId: "temporary" }), expectedLog(records.temporary));
   assert.deepEqual(await shownLog(store, "archived"), expectedLog(records.archived));
   assert.deepEqual(await store.conversationStorage.read("live", (tx) => tx.readSummary()), records.live.summary);
