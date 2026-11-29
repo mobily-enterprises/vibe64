@@ -341,7 +341,7 @@ function createPlannedRestart({
     if (!active) return null;
     return {
       code: PLANNED_RESTART_REFUSAL_CODE,
-      message: plannedRestartRefusalMessage(active, operation, { label, after }),
+      message: plannedRestartRefusalMessage(active, operation, now(), { label, after }),
       restartAt: active.restartAt
     };
   }

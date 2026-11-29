@@ -52,7 +52,9 @@ restarting now" instead.
 
 Anything paused that you try anyway is refused with the time, for example:
 "Save is paused: this workspace restarts at 07:40 UTC. Try again after the
-restart." (Messages from the server name the time in UTC.)
+restart." (Messages from the server name the time in UTC.) From the restart's
+time it says "Save is paused: this workspace is restarting now. Try again in a
+moment."
 
 Reading, browsing files, the chats, an already running Preview, and running
 commands all keep working. Nothing already running is stopped early: a Save
@@ -66,9 +68,11 @@ the restart time, that everything stops then, not to start new subagents,
 tests, builds, installs or migrations, to let short commands finish and stop
 long ones at a safe point, and to write where it is and what's next before
 the minute before the restart. A chat with no running turn is left alone; a
-turn that starts before the restart gets the same note first. Short
-helper runs (prompt ideas, session names, Save subjects) are not told and are
-simply ended by the restart.
+turn that starts before the restart gets the same note first. In the last
+minute the note asks the AI to write it at once, and from the restart's time
+it says the workspace is restarting now: it never names a time that has
+passed. Short helper runs (prompt ideas, session names, Save subjects) are not
+told and are simply ended by the restart.
 
 ## After the restart: the green message
 
