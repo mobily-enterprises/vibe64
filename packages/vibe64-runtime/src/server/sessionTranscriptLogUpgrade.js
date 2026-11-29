@@ -1,5 +1,7 @@
 // 20261124-chat-transcript-log's preparation: each chat's previous-release transcript.json becomes the appended
-// transcript.jsonl (sessionTranscriptLog.js), staged through the stopped session store for Core's publisher.
+// transcript.jsonl of its release (version 2, the whole chat in its snapshot: sessionTranscriptLog.js's previous
+// format), staged through the stopped session store for Core's publisher. 20261129-chat-history-segments then moves
+// each chat's older turns to its history.
 
 import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
@@ -12,8 +14,8 @@ import {
   TRANSCRIPT_LOG_FILE,
   legacyTranscriptJson,
   parseLegacyTranscript,
-  parseTranscriptLog,
-  transcriptLogContents
+  parsePreviousTranscriptLog,
+  previousTranscriptLogContents
 } from "./sessionTranscriptLog.js";
 
 /** @typedef {import("./types.js").SessionRecordFiles} SessionRecordFiles */
@@ -29,7 +31,7 @@ function transcriptLogFromLegacy(original) {
     const fields = Object.keys(turn).filter((key) => !["messages", "metadata"].includes(key));
     if (fields.length) throw new Error(`turn ${turnId} has fields this upgrade does not know (${fields.join(", ")})`);
   }
-  return transcriptLogContents(record);
+  return previousTranscriptLogContents(record);
 }
 
 /**
@@ -116,7 +118,7 @@ function createSessionTranscriptLogUpgrade({ recordFiles, prepareSessionStateUpg
           // The chat's text is let go before its new file is read back, so a chat is held as its new bytes and two
           // parsed copies at most, never its text as well.
           original = null;
-          if (!isDeepStrictEqual(legacyTranscriptJson(parseTranscriptLog(contents).record), expected)) {
+          if (!isDeepStrictEqual(legacyTranscriptJson(parsePreviousTranscriptLog(contents).record), expected)) {
             throw new Error(`Chat transcript ${legacyPath} did not convert exactly, and nothing was changed. Inspect it before upgrading.`);
           }
           expected = null;

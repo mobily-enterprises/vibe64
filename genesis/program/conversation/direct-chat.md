@@ -1170,37 +1170,88 @@ in their original positions. It keeps valid calls and native history unchanged,
 rejects ambiguous identity or unsupported content, and adds no tool execution or
 model retry. Native compaction and fallback still belong to Codex.
 
-The application transcript is one `conversation-log/transcript.jsonl` file per
-main or temporary conversation (`sessionTranscriptLog.js`). JSKIT owns its
-nine-method transaction behavior; Vibe64 holds the existing session mutation
-lease and appends what each committed transaction changed as one synced line, so
-a message costs the same however long the chat is. The first line is the whole
-record (a snapshot); each later line names the turns that changed, the messages
-each keeps and gains, and patches to turn and chat metadata and the summary. A
-change no line can say (a turn removed or moved, rewind markers changed), and
-the change that would take the lines after the snapshot past 1/64 of it (64
-KiB at least), saves the chat whole instead: one snapshot line published
-in one atomic step. A load therefore parses the record and at most that share
-more, and over many messages each one writes a bounded multiple of its own line
-at any chat length. Messages, runtime metadata, tool receipts and per-turn
-attribution commit together in one save, or a failed transaction leaves the
-previous record: a
-failed append is cut off, and an append a crash left unfinished (bytes after
-the last newline, or a last line that is not JSON) is ignored by reads and cut
-off by the next save. Any earlier unreadable line refuses the chat. The
-application retains attachment references, native message versions and
-integration setup decisions; decisions remain separate application records.
-Every changed turn is validated before it is written, and the replayed record
-as a whole when it is read. Its parsed form is reused while the file's device,
-inode, size and modification time are unchanged; Vibe64's own appends prime that
-cache and any other writer invalidates it. Readers that find the same file
-identity not yet parsed (every page's first reads after a restart) share its one
-read and parse (`chatTranscriptLog.unit.test.js`), and an append refuses
-(`vibe64_conversation_storage_changed`) when the file changed after its
-transaction read it. Read transactions answer message-ID existence from an index of
-that parsed record. The bound main transcript also supplies `findSubmittedTurn`
+The application transcript of each main or temporary conversation is its
+current file, `conversation-log/transcript.jsonl` (`sessionTranscriptLog.js`),
+and its history, `conversation-log/history/` (`sessionTranscriptHistory.js`).
+JSKIT owns the transaction behavior; Vibe64 holds the existing session mutation
+lease and appends what each committed transaction changed to the current file as
+one synced line, so a message costs the same however long the chat is. The
+current file's first line is a snapshot of the newest turns, at most 64, with a
+fixed-size header describing the history (how many turns, their ids as runs, how
+many message ids, and the generation of its files); each later line names the
+turns that changed, the messages each keeps and gains, and patches to turn and
+chat metadata and the summary. A change no line can say (a turn removed or moved,
+rewind markers or the history changed), and the change that would take the lines
+after the snapshot past 1/64 of it (64 KiB at least), saves the current file
+whole instead: one snapshot line published in one atomic step. The write that
+would take the current file past 64 turns moves its oldest 48 to a history
+segment first, keeping at least 16 (about 54 messages, more than a page shows).
+
+History holds three kinds of file. A segment, `segment-<position>-<generation>.json`,
+holds 48 turns in order and is never rewritten by ordinary writes; a rare change
+to an old turn (a late receipt, a reply a background task adds to its original
+turn, the interrupted mark at open) saves that one segment again under the next
+generation. The index, `index-<generation>.json`, holds each segment's generation
+and one character per history turn saying which roles its messages have and
+whether it is a completed envelope, so a page chooses its turns and counts them
+without opening a segment (`listTurnFacts`). The message-id shards,
+`ids-<bits>-<shard>.jsonl`, hold a `[messageId, turnId]` line for every message
+id in history, split by the id's hash into shards that double, rebuilt once,
+whenever they average more than 1,024 ids. The shards are kept because a message
+id must be found absent from the whole chat, not only from its newest turns: an
+application notice's id is derived from its problem, so the same id can come back
+at any distance and is shown once per chat (`serviceAssistantPreparation.js`'s
+`noticeOnce`), OpenCode and Codex recovery notices reuse their own ids the same
+way, and admission, the Main chat message writer and Claude's delivery check an
+id's existence several times for every message sent. Each lookup reads one shard,
+about the same size at any chat length, and checks each hit against its turn, so
+a line a stopped write left, or two lines for one id, never gives a wrong answer.
+That read is the price of exact dedupe: a message in a chat with history makes
+about four more system calls than one in a chat without it (one shard's open,
+stat, read and close), the same at 200 turns as at 5,000
+(`chatTranscriptLog.unit.test.js`).
+
+The session store's transaction keeps JSKIT's own transaction over the current
+turns and reads and writes a history turn through another JSKIT transaction over
+the segment that holds it, so every turn has JSKIT's shape and rules wherever it
+is kept; segments are read once per transaction and never cached after it. A
+change to history writes its new files first, under names no published state
+uses, then publishes the current file, which is the commit: a stop before it
+leaves the chat as it was. Files that neither the new state nor the one before it
+name are then removed, so a reader still on the state before finds its files; a
+read that started two history changes ago, and finds a file its current file
+names gone, starts once more from the newest current file, and only a second
+such refusal reaches the caller (`chatHistorySegments.unit.test.js`).
+A page, a turn count, a receipt, a status and a message therefore read the
+current file, at most one segment and one shard, at 500 turns as at 12,000
+(`chatHistoryBounds.unit.test.js`). Reading every turn stays correct and reads
+the whole chat: `readConversationLog`, which delivery still uses to build a
+request's history; JSKIT's page by messages and its presentation filter, until
+they choose turns from `listTurnFacts`; JSKIT's open of a conversation, which
+marks a running turn interrupted; and its completion of a native Codex turn,
+which looks for that turn's other rows. The paths above use none of them.
+Messages, runtime metadata, tool receipts and per-turn attribution commit
+together in one save, or a failed transaction leaves the previous record: a
+failed append is cut off, and an append
+a crash left unfinished (bytes after the last newline, or a last line that is not
+JSON) is ignored by reads and cut off by the next save, as is a shard line a stop
+left unfinished. Any earlier unreadable line refuses the chat. The application
+retains attachment references, native message versions and integration setup
+decisions; decisions remain separate application records. Every changed turn is
+validated before it is written, and the replayed record as a whole when it is
+read. The current file's parsed form is reused while the file's device, inode,
+size and modification time are unchanged; the cache holds current files only, so
+what it keeps follows their newest turns, not the chats' histories. Vibe64's own
+appends prime that cache and any other writer invalidates it. Readers that find
+the same file identity not yet parsed (every page's first reads after a restart)
+share its one read and parse (`chatTranscriptLog.unit.test.js`), and an append
+refuses (`vibe64_conversation_storage_changed`) when the file changed after its
+transaction read it. Read transactions answer message-ID existence from an index
+of the current file's parsed record, and from one shard for history. The bound
+main transcript also supplies `findSubmittedTurn`
 and `readTurn`, so admission locates one conversation-log entry without reading
-the whole log; rewound turns stay hidden from both. Session reads reuse
+the whole log; rewound turns stay hidden from both, from `listTurnIds` and from
+`listTurnFacts`, and their message ids still count as sent. Session reads reuse
 unchanged agent-run records the same way.
 Conversation Undo is not exposed in the UI, HTTP routes or action catalogue.
 Historical rewind markers remain readable and are not erased by this removal.
@@ -1218,6 +1269,10 @@ record, verified by reading it back, and only after the new one is published
 replaces the old file with a note the previous release refuses to open, so that
 release, put back after an apply that stopped part way, never shows a converted
 chat empty; the next apply prepares again from what the chats then hold.
+`20261129-chat-history-segments` then gives each chat its current file and
+history, read back and compared with the whole record before anything is staged,
+history's files published before the current file; the previous release refuses
+the new current file, and this release refuses the previous one's.
 Ordinary conversation reads require the upgrades instead of
 converting old state. Nested transcript writes
 share the mutation queue; AI changeover still compares content to preserve

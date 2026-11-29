@@ -14,7 +14,8 @@ import {
 } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
 import { LOCAL_PROJECT_RESOURCES } from "@local/vibe64-project/server/resourceEnvironment";
 import { NO_SAVED_ENV_VALUES } from "@local/vibe64-project/server/savedEnvValues";
-import { upgradeChatTranscriptLogs } from "@local/vibe64-runtime/server/chatTranscriptLogUpgrade";
+import { upgradeChatHistorySegments, upgradeChatTranscriptLogs } from "@local/vibe64-runtime/server/chatTranscriptLogUpgrade";
+import { conversationFiles } from "@local/vibe64-runtime/server/sessionTranscriptHistory";
 import { parseTranscriptLog, transcriptLogContents } from "@local/vibe64-runtime/server/sessionTranscriptLog";
 
 async function withTemporaryRoot(callback) {
@@ -85,13 +86,31 @@ async function markHistoricalConversationRewound(store, sessionId, turnIds) {
 }
 
 /**
- * Converts the previous release's transcript.json chats as deployment's ordered
- * upgrades do after 20261002-session-conversations: 20261124-chat-transcript-log.
+ * Gives a session's main chat a whole record, saved as a chat that grew to it holds it, for fixtures too large to
+ * build one message at a time.
+ * @param {object} store
+ * @param {string} sessionId
+ * @param {{ turns: Map<string, object>, metadata: object, rewound: string[], summary?: object }} record
+ */
+async function seedConversationRecord(store, sessionId, record) {
+  const root = store.paths(sessionId).conversationLogRoot;
+  for (const [relative, contents] of conversationFiles(record)) {
+    await mkdir(path.dirname(path.join(root, relative)), { recursive: true });
+    await writeFile(path.join(root, relative), contents);
+  }
+}
+
+/**
+ * Converts the previous releases' transcript.json chats as deployment's ordered
+ * upgrades do after 20261002-session-conversations: 20261124-chat-transcript-log,
+ * then 20261129-chat-history-segments.
  * @param {string} systemRoot
  */
 async function upgradeChatTranscripts(systemRoot) {
   await upgradeChatTranscriptLogs({ systemRoot, apply: true, report: () => {},
     backupRoot: path.join(systemRoot, "upgrades/backups/20261124-chat-transcript-log") });
+  await upgradeChatHistorySegments({ systemRoot, apply: true, report: () => {},
+    backupRoot: path.join(systemRoot, "upgrades/backups/20261129-chat-history-segments") });
 }
 
 /**
@@ -139,6 +158,7 @@ function projectServiceCollaborators() {
 
 export {
   markHistoricalConversationRewound,
+  seedConversationRecord,
   upgradeChatTranscripts,
   managedSessionSourceRoot,
   projectRuntimeRoot,

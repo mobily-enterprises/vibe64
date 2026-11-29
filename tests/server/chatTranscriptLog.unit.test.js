@@ -85,21 +85,32 @@ async function measureMessageWrites(f, sessionId, turns) {
   return { bytes: median(bytes), calls: median(calls), replaced: after.ino !== before.ino, grewBy: after.size - before.size };
 }
 
-test("a message costs the same few written bytes at 50 turns as at 5,000: the chat is appended, never rewritten", async t => {
+// Both measured chats have history (more than the 64 turns a current file holds), so they compare like with like. A
+// chat with history pays one fixed step that a chat without it does not: each new message id is looked up in one
+// message-id shard (an open, a stat, a read and a close), which libuv reports as about four more write calls (its
+// thread pool's completion notifications), the same at 200 turns as at 5,000. It is the price of exact message-id
+// dedupe across a whole chat; the chat file still takes one appended line.
+test("a message costs the same few written bytes at 200 turns as at 5,000, both with history: the chat is appended, never rewritten", async t => {
   try { await readFile("/proc/self/io", "utf8"); } catch { return t.skip("This measurement needs Linux's /proc/self/io."); }
   const f = await fixture(t);
-  await seededChat(f, "small", 50);
+  await seededChat(f, "none", 50);
+  await seededChat(f, "small", 200);
   await seededChat(f, "large", 5000);
-  const small = await measureMessageWrites(f, "small", 50);
+  const none = await measureMessageWrites(f, "none", 50);
+  const small = await measureMessageWrites(f, "small", 200);
   const large = await measureMessageWrites(f, "large", 5000);
   const largeSize = (await stat(await chatFile(f.store, "large"))).size;
-  t.diagnostic(`50 turns: ${small.bytes} bytes in ${small.calls} writes; 5,000 turns: ${large.bytes} bytes in ${large.calls} writes; chat ${largeSize} bytes`);
-  assert.equal(small.replaced, false, "A message at 50 turns keeps the chat file (no whole-file replacement).");
+  t.diagnostic(`50 turns, no history: ${none.bytes} bytes in ${none.calls} writes; 200 turns: ${small.bytes} bytes in ${small.calls} writes; ` +
+    `5,000 turns: ${large.bytes} bytes in ${large.calls} writes; chat ${largeSize} bytes`);
+  assert.equal(small.replaced, false, "A message at 200 turns keeps the chat file (no whole-file replacement).");
   assert.equal(large.replaced, false, "A message at 5,000 turns keeps the chat file (no whole-file replacement).");
   assert.ok(large.bytes < 64 * 1024, `A message at 5,000 turns writes ${large.bytes} bytes; the chat is ${largeSize}.`);
-  assert.ok(large.bytes <= small.bytes * 1.25 + 2048, `5,000 turns writes ${large.bytes} bytes per message, 50 turns ${small.bytes}.`);
-  assert.ok(large.calls <= small.calls + 2, `5,000 turns makes ${large.calls} write calls per message, 50 turns ${small.calls}.`);
+  assert.ok(large.bytes <= small.bytes * 1.25 + 2048, `5,000 turns writes ${large.bytes} bytes per message, 200 turns ${small.bytes}.`);
+  assert.ok(large.calls <= small.calls + 2, `5,000 turns makes ${large.calls} write calls per message, 200 turns ${small.calls}.`);
   assert.ok(large.grewBy < 6 * 4096, `Six messages grew the chat by ${large.grewBy} bytes.`);
+  // The history step is one shard read, the same at either history size: never one that grows with the chat.
+  assert.ok(Math.abs((large.calls - none.calls) - (small.calls - none.calls)) <= 2 && small.calls - none.calls <= 8,
+    `History adds ${small.calls - none.calls} write calls at 200 turns and ${large.calls - none.calls} at 5,000.`);
 });
 
 async function threeMessageChat(f) {
@@ -147,7 +158,7 @@ test("readers that find a chat not yet parsed share one read of it, and a change
   const filePath = path.join(root, "transcript.jsonl");
   const turns = Array.from({ length: 200 }, (_, index) => [String(index + 1).padStart(6, "0"),
     { messages: [{ role: "user", text: text(index, 200), at: at(index), messageId: `user-${index}` }] }]);
-  await writeFile(filePath, `${JSON.stringify({ version: 2, metadata: {}, rewound: [], turns })}\n`);
+  await writeFile(filePath, `${JSON.stringify({ version: 3, metadata: {}, rewound: [], turns })}\n`);
   const reads = await Promise.all(Array.from({ length: 4 }, () => readTranscriptLog(filePath)));
   for (const read of reads) assert.equal(read.record, reads[0].record, "the four readers share one parsed chat");
   assert.equal(reads[0].record.turns.size, 200);
@@ -318,7 +329,7 @@ test("every saved change replays to exactly the record its transaction committed
       let snapshot = false;
       if (line !== null) {
         assert.equal(line.indexOf("\n"), line.length - 1, "One change is one line.");
-        snapshot = JSON.parse(line).version === 2;
+        snapshot = JSON.parse(line).version === 3;
         file += line;
       } else assert.deepEqual(asSaved(next), asSaved(saved), "Only an unchanged record writes nothing.");
       const { record, validBytes } = parseTranscriptLog(Buffer.from(file));
@@ -394,6 +405,13 @@ async function chatUpgrade() {
   return upgradeChatTranscriptLogs;
 }
 
+// What deployment's ordered upgrades do next, before this release reads a chat: 20261129-chat-history-segments.
+async function historyUpgrade(f) {
+  const { upgradeChatHistorySegments } = await import("@local/vibe64-runtime/server/chatTranscriptLogUpgrade");
+  await upgradeChatHistorySegments({ systemRoot: f.systemRoot, apply: true, report: () => {},
+    backupRoot: path.join(f.systemRoot, "upgrades/backups/20261129-chat-history-segments") });
+}
+
 test("the upgrade converts every old chat (live, temporary, closing, archived, prepared renewal) without losing a message", async t => {
   const f = await fixture(t);
   const upgrade = await chatUpgrade();
@@ -436,6 +454,7 @@ test("the upgrade converts every old chat (live, temporary, closing, archived, p
   assert.ok(reports.some(({ message }) => /5 chat\(s\) to convert/u.test(message)), JSON.stringify(reports));
 
   await run(true);
+  await historyUpgrade(f);
   assert.deepEqual(await shownLog(f.createStore(), "live"), expectedLog(documents.live));
   assert.deepEqual(await shownLog(f.store, { sessionId: "live", conversationId: "temporary" }), expectedLog(documents.temporary));
   assert.deepEqual(await shownLog(f.store, "archived"), expectedLog(documents.archived));
@@ -488,6 +507,7 @@ test("an interrupted upgrade resumes its prepared chats and keeps the original c
   assert.equal(await readFile(file, "utf8"), contents, "The old chat stays until the upgrade has finished with it.");
   await run(false);
   await run(true);
+  await historyUpgrade(f);
   assert.deepEqual(await shownLog(f.createStore(), "one"), expectedLog(document));
   assert.equal(await readFile(file, "utf8"), movedNote);
   assert.equal(await readFile(path.join(f.backupRoot, "before", path.relative(f.systemRoot, file)), "utf8"), contents);
@@ -535,6 +555,7 @@ test("the previous release, put back after an apply that stopped part way, refus
   assert.ok(reports.some(message => /stopped part way.*retry-2/u.test(message)), JSON.stringify(reports));
   await run(true);
   assert.deepEqual(await readFile(path.join(path.dirname(converted), "transcript.jsonl")), convertedLog);
+  await historyUpgrade(f);
   const sessionOf = file => path.basename(path.dirname(path.dirname(file)));
   const reader = f.createStore();
   assert.equal((await reader.readConversationLog(sessionOf(stopped))).at(-1).user.text, "Said on the previous release");
