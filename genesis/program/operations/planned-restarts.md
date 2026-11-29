@@ -28,6 +28,7 @@ but the minutes it takes.
 - `tests/server/plannedRestart.unit.test.js`
 - `tests/server/plannedRestartResume.unit.test.js`
 - `tests/client/vibe64PlannedRestartPresentation.vitest.js`
+- `tests/client/usePlannedRestart.vitest.js`
 - `tests/client/vibe64ClientUpdateOffer.vitest.js`
 - `docs/colleague-usage/planned-restarts.md`
 
@@ -44,7 +45,8 @@ The reader reads it every 5 seconds and at its expiry.
 
 While a notice is in force every crucial operation is refused with
 `vibe64_planned_restart` (HTTP 409), a sentence naming the restart time in UTC
-and `details.restartAt`; nothing already running is stopped. The one list is
+(from that time, "… is paused: this workspace is restarting now. Try again in a
+moment.") and `details.restartAt`; nothing already running is stopped. The one list is
 `CRUCIAL_OPERATIONS` in `plannedRestartNotice.js`: Save, Update, Publish to
 staging, Deploy to production, workspace preparation, an output's Prepare
 steps, adding, archiving and restoring a project, creating and archiving a
@@ -57,8 +59,10 @@ null or `{ code, message, restartAt }`; `status()`), and its pages read
 
 When a notice comes, every chat whose turn runs (Main chat and temporary
 chats in every open session) is steered with Vibe64's note through its own
-steer; a turn starting in the window gets the note first. Helper turns are not
-chats and are never steered. Each notice has a durable record,
+steer; a turn starting in the window gets the note first. The note asks for
+the plan before the minute before the restart, at once in that last minute, and
+from the restart's time says the workspace is restarting now: none of its words
+names a time that has passed. Helper turns are not chats and are never steered. Each notice has a durable record,
 `<systemRoot>/planned-restarts/<id>.json` (the newest 20 kept): the chats told,
 the crucial operations and session commands running at the notice and at the
 editor's stop (written synchronously as shutdown begins), and how it ended.
@@ -83,8 +87,12 @@ happen: every told chat hears "Vibe64: the planned restart didn't happen; carry
 on.", and owed steps start.
 
 The shell layout shows the amber banner (time, countdown, reason) while a
-notice is in force, and once afterwards a green "Restarted for an update at
-HH:MM. Nothing was lost." with what stopped, **Dismiss**, and, when JSKIT
+notice is in force. From the restart's time until the notice expires, the
+page's same one-second clock turns it to "This workspace is restarting now",
+that it will be back in a moment, and the paused controls to "Paused: this
+workspace is restarting now", with no new read. Once afterwards it shows a
+green "Restarted for an update at HH:MM. Nothing was lost." with what stopped,
+**Dismiss**, and, when JSKIT
 realtime's served client build differs from the page's, "Reload to get the
 latest version." with **Reload**. That offer is JSKIT's client update, which
 `src/error.js` routes into this banner (`src/lib/vibe64ClientUpdateOffer.js`), so

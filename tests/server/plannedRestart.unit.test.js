@@ -127,6 +127,38 @@ test("while a notice is in force every crucial operation is refused naming the r
   });
 });
 
+// The notice stays in force until it expires, up to 3 minutes after the restart's time. Its words never name a time
+// that has passed: the refusal said "restarts at 07:40 UTC" at 07:42, and the AI's note "(in under a minute)" and
+// "Before 07:39 UTC" (29 Nov 2026).
+test("in the restart's last minute the AI's note names no passed time, and from its time every word says it is restarting now", async () => {
+  await withNoticeFolder(async ({ noticeFile, recordsRoot }) => {
+    await writeFile(noticeFile, JSON.stringify(NOTICE));
+    const time = clock(RESTART_AT - 30_000);
+    const reader = createPlannedRestart({ noticeFile, recordsRoot, now: time.now, bootId: () => BOOT, pollMs: 0 });
+    await reader.start();
+    assert.equal(reader.refusal({ operation: "save" }).message,
+      "Save is paused: this workspace restarts at 07:40 UTC. Try again after the restart.");
+    assert.equal(reader.warning(), "Vibe64: this workspace restarts at 07:40 UTC (in under a minute). Everything running " +
+      "then stops, including your commands and subagents. Don't start new subagents, tests, builds, installs or " +
+      "migrations. Saves, Updates, Preview starts and deploys are paused. Let short commands finish; stop long ones at " +
+      "a safe point and tell your subagents to wrap up. Write where you are and what's next in your plan now.");
+
+    for (const ms of [RESTART_AT, Date.parse(NOTICE.expiresAt) - 1]) {
+      time.set(ms);
+      const refused = reader.refusal({ operation: "save" });
+      assert.equal(refused.message, "Save is paused: this workspace is restarting now. Try again in a moment.");
+      assert.equal(refused.restartAt, NOTICE.restartAt);
+      assert.equal(reader.refusal({ operation: "plan-handoff", after: "It starts by itself after the restart." }).message,
+        "Handing the plan to Senior is paused: this workspace is restarting now. It starts by itself after the restart.");
+      assert.equal(reader.warning(), "Vibe64: this workspace is restarting now. Everything running stops, including " +
+        "your commands and subagents. Don't start new subagents, tests, builds, installs or migrations. Saves, Updates, " +
+        "Preview starts and deploys are paused. Stop at a safe point and write where you are and what's next in your " +
+        "plan now.");
+    }
+    await reader.stop();
+  });
+});
+
 test("a host's own operation is refused through the provider's gate in the same words", async () => {
   await withNoticeFolder(async ({ noticeFile, recordsRoot }) => {
     await writeFile(noticeFile, JSON.stringify(NOTICE));

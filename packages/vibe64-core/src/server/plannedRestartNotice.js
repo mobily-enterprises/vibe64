@@ -110,12 +110,19 @@ function restartClock(ms) {
   return `${new Date(ms).toISOString().slice(11, 16)} UTC`;
 }
 
-/** "in 5 minutes", "in 1 minute" or "in under a minute", until a time. */
+/** "in 5 minutes", "in 1 minute" or "in under a minute", until a time still ahead. */
 function restartIn(ms, nowMs) {
-  const minutes = Math.ceil((ms - nowMs) / 60_000);
-  if (minutes >= 2) return `in ${minutes} minutes`;
-  return minutes === 1 ? "in 1 minute" : "in under a minute";
+  const leftMs = ms - nowMs;
+  if (leftMs < 60_000) return "in under a minute";
+  const minutes = Math.ceil(leftMs / 60_000);
+  return minutes === 1 ? "in 1 minute" : `in ${minutes} minutes`;
 }
+
+/**
+ * Whether the restart's time has come. The notice stays in force until it expires, up to 3 minutes later, and its
+ * words then say the workspace is restarting now: none names a time that has passed.
+ */
+const restartDue = (notice, nowMs) => !(notice.restartAtMs > nowMs);
 
 /**
  * The words that open a refusal of a crucial operation.
@@ -127,28 +134,45 @@ function crucialOperationLabel(operation, label = "") {
 }
 
 /**
- * A crucial operation's refusal: one plain sentence naming the restart time.
+ * A crucial operation's refusal: one plain sentence naming the restart time, or once it has come, that the workspace
+ * is restarting now.
  * @param {{ restartAtMs: number }} notice
  * @param {string} operation
+ * @param {number} nowMs
  * @param {{ label?: string, after?: string }} [options] after: what to do then, by default trying again
  */
-function plannedRestartRefusalMessage(notice, operation, { label = "", after = "" } = {}) {
-  return `${crucialOperationLabel(operation, label)} is paused: this workspace restarts at ${restartClock(notice.restartAtMs)}. ` +
-    `${after || "Try again after the restart."}`;
+function plannedRestartRefusalMessage(notice, operation, nowMs, { label = "", after = "" } = {}) {
+  const paused = `${crucialOperationLabel(operation, label)} is paused`;
+  if (restartDue(notice, nowMs)) return `${paused}: this workspace is restarting now. ${after || "Try again in a moment."}`;
+  const at = restartClock(notice.restartAtMs);
+  return `${paused}: this workspace restarts at ${at}. ${after || "Try again after the restart."}`;
 }
 
+// What the AI must not start while a notice is in force, and what is paused.
+const PLANNED_RESTART_HOLDS = "Don't start new subagents, tests, builds, installs or migrations. Saves, Updates, " +
+  "Preview starts and deploys are paused.";
+
 /**
- * The note every AI turn running at notice time is steered with, and that leads every turn starting in the window.
+ * The note every AI turn running at notice time is steered with, and that leads every turn starting in the window. It
+ * asks for the plan by the minute before the restart, in that last minute at once, and once the restart's time has
+ * come says the workspace is restarting now.
  * @param {{ restartAtMs: number }} notice
  * @param {number} nowMs
  */
 function plannedRestartWarning(notice, nowMs) {
+  if (restartDue(notice, nowMs)) {
+    return "Vibe64: this workspace is restarting now. Everything running stops, including your commands and " +
+      `subagents. ${PLANNED_RESTART_HOLDS} Stop at a safe point and write where you are and what's next in your ` +
+      "plan now.";
+  }
+  const minuteBeforeMs = notice.restartAtMs - 60_000;
+  const writePlan = nowMs < minuteBeforeMs
+    ? `Before ${restartClock(minuteBeforeMs)}, write where you are and what's next in your plan.`
+    : "Write where you are and what's next in your plan now.";
   const at = restartClock(notice.restartAtMs);
-  const minuteBefore = restartClock(notice.restartAtMs - 60_000);
   return `Vibe64: this workspace restarts at ${at} (${restartIn(notice.restartAtMs, nowMs)}). Everything running then ` +
-    "stops, including your commands and subagents. Don't start new subagents, tests, builds, installs or migrations. " +
-    "Saves, Updates, Preview starts and deploys are paused. Let short commands finish; stop long ones at a safe point " +
-    `and tell your subagents to wrap up. Before ${minuteBefore}, write where you are and what's next in your plan.`;
+    `stops, including your commands and subagents. ${PLANNED_RESTART_HOLDS} Let short commands finish; stop long ones ` +
+    `at a safe point and tell your subagents to wrap up. ${writePlan}`;
 }
 
 /** The note a steered AI gets when the restart did not happen. */

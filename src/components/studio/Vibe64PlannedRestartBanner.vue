@@ -49,9 +49,9 @@ import { usePlannedRestart, usePlannedRestartWatch } from "@/composables/usePlan
 import { reloadForClientUpdate } from "@/lib/vibe64ClientUpdateOffer.js";
 import { plannedRestartAfterText, plannedRestartHeadline } from "@/lib/vibe64PlannedRestartPresentation.js";
 
-// Every open editor shows the restart's time, a countdown and its reason; after the restart, once, what it stopped,
-// with Reload when the update changed the page's code; and after an update without a planned restart, JSKIT's offer
-// to reload.
+// Every open editor shows the restart's time, a countdown and its reason, and from that time on the page's own clock
+// that the workspace is restarting now; after the restart, once, what it stopped, with Reload when the update changed
+// the page's code; and after an update without a planned restart, JSKIT's offer to reload.
 usePlannedRestartWatch();
 const { active, dismissRestarted, notice, now, restarted, updateOffer, updating } = usePlannedRestart();
 

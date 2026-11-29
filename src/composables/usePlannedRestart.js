@@ -54,7 +54,8 @@ function usePlannedRestartWatch() {
   const stopFollowingEditor = editorReconnect.subscribe((event) => {
     shared.updating.value = event.type === "updating";
   });
-  // The countdown's clock while a notice is in force, which also ends the notice here at its expiry, before the next read.
+  // The countdown's clock while a notice is in force, which also turns the banner to "restarting now" at the restart's
+  // time and ends the notice here at its expiry, before the next read.
   let ticking = null;
   const tick = () => { shared.now.value = Date.now(); };
   function stopTicking() {
@@ -77,7 +78,8 @@ function usePlannedRestartWatch() {
 
 /**
  * The host's planned restart as every page sees it: whether a notice is in force (its time and reason, and the
- * "Paused until HH:MM" the paused controls show), and once after the restart what it stopped. A host's own pages use
+ * "Paused until HH:MM" the paused controls show, "Paused: this workspace is restarting now" once that time has come),
+ * and once after the restart what it stopped. A host's own pages use
  * it for their own paused controls. The banner also reads JSKIT's offer to reload after an update (`updateOffer`) and
  * whether the page says "Updating…" (`updating`).
  */
@@ -107,7 +109,7 @@ function usePlannedRestart() {
     dismissRestarted,
     notice,
     now: shared.now,
-    pausedLabel: computed(() => (notice.value ? plannedRestartPausedLabel(notice.value) : "")),
+    pausedLabel: computed(() => (notice.value ? plannedRestartPausedLabel(notice.value, shared.now.value) : "")),
     reason: computed(() => notice.value?.reason || ""),
     restartAt: computed(() => notice.value?.restartAt || ""),
     restarted,

@@ -1405,10 +1405,12 @@ their own Quick helper or Explain & check role.
 When the service shuts down, pending routing is cancelled and its helper cleanup
 finishes before the assistant processes close. Restart does not send that request.
 A host can give notice of a planned restart, naming its time, through a notice
-file it names in the editor's settings. Until then every open editor shows the
-restart's time, a countdown and its reason, and the work a restart must not cut
-(Save, Update, Preview starts, Publish to staging, Deploy to production, the
-AI's own commit, push and rebase) is refused with a message naming that time,
+file it names in the editor's settings. Every open editor then shows the
+restart's time, a countdown and its reason, and from that time that the
+workspace is restarting now and will be back in a moment. Meanwhile the work a
+restart must not cut (Save, Update, Preview starts, Publish to staging, Deploy
+to production, the AI's own commit, push and rebase) is refused with a message
+naming that time, or once it has come saying the workspace is restarting now,
 while work already running goes on.
 Every running chat is told to wind down and write where it is in its plan, and a
 turn that starts in the window is told first. Helper turns such as prompt
