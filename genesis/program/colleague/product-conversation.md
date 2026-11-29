@@ -132,7 +132,8 @@ thread change never raises the other-tab notice or carries the draft across.
 
 Only the visible thread keeps a live runtime: when a person's request resolves
 to another thread, the previous one is released after its running turn settles
-(the turn is never interrupted). A turn's own operations carry its server-built
+(the turn is never interrupted), and the service's `wait` for that thread
+resolves only once its handle is released. A turn's own operations carry its server-built
 `threadKey`, so they stay with their thread whatever the mode is now. Watch
 polling continues for a hidden Develop thread; its observations wait and wake
 only when Develop is visible again. Training closes an attempt, once it has

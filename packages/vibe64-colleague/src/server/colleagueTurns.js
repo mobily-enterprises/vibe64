@@ -301,10 +301,15 @@ function createColleagueTurns({
     return records.snapshot(state);
   }
 
+  /**
+   * The thread once its work has settled: its admission, its running turn and,
+   * for a thread hidden meanwhile, the release of its live handle.
+   */
   async function wait(context) {
     const state = await threads.stateFor(context);
     await state.admission;
     while (state.running) await state.running;
+    await state.hiding;
     return records.snapshot(state);
   }
 

@@ -114,14 +114,20 @@ function createSourceEditorSearchIndex() {
     trimEntries(sourceRoot);
   }
 
+  /** Resolves once every refresh started so far has ended; a failed one's error stays for the next search. */
+  function idle() {
+    return queue;
+  }
+
   function close() {
     closed = true;
-    return queue.finally(() => entries.clear());
+    return idle().finally(() => entries.clear());
   }
 
   return Object.freeze({
     search,
     invalidate,
+    idle,
     close
   });
 }

@@ -111,13 +111,14 @@ function createColleagueThreads({
   /**
    * The thread a person's request resolves to becomes the visible one. The
    * thread it replaces keeps its running turn; its live handle is released
-   * only after that turn settles, and its watch observations wait.
+   * only after that turn settles (its `hiding`, which `wait` follows), and its
+   * watch observations wait.
    */
   function showThread(state) {
     const previous = serviceState.visible.get(state.userKey);
     if (previous === state) return;
     serviceState.visible.set(state.userKey, state);
-    if (previous) void hideThread(previous).catch(error => logger.warn({ error }, "Colleague's replaced thread was not hidden cleanly."));
+    if (previous) previous.hiding = hideThread(previous).catch(error => logger.warn({ error }, "Colleague's replaced thread was not hidden cleanly."));
   }
   async function hideThread(state) {
     await state.admission;
@@ -245,6 +246,7 @@ function createColleagueThreads({
       observationIds: [],
       runtimeOwner: null,
       transfer: null,
+      hiding: Promise.resolve(),
       pendingMessages: [],
       nextConnection: null,
       workerAbort: null,
