@@ -39,7 +39,8 @@ import { MACHINE_SETUP_FILE, stackSettingsPerService, withRootFile } from "../..
 import {
   LINK_FIELDS, MOBILYNET_INTERFACES, declarationNeeds, needAs, needFieldOf, resourceValues, unnamedNeedProblem
 } from "./needs.js";
-import { runtimeSets, shellReadOnly } from "./settingNames.js";
+import { defaultSettings, factSettings, valueSettings, workDirOf } from "./releaseSettings.js";
+import { SETTING_NAME, runtimeSets, shellReadOnly } from "./settingNames.js";
 
 /**
  * Where in the release the app's scripts go: `build.sh` (the build VM runs it), `serve-<service>.sh` (a service) and
@@ -230,35 +231,6 @@ function migrateTaskOf(name, login, script) {
 }
 
 /**
- * The instance-local folder a service's login writes and may run programs in: the work area mobilynet makes for each
- * declared login on the machine's data disk (`/srv/<login>`, mounted nosuid,nodev but not noexec), which goes with the
- * instance. A declared data path would be root's, and start, one command, couldn't also give it to the login.
- * @param {string} login
- */
-function workDirOf(login) {
-  return `/srv/${login}`;
-}
-
-/**
- * The instance facts a release gives as settings with a value: mobilynet's own facts by Vibe64's names (V64_INSTANCE_ID
- * its hostname, V64_PRIVATE_ADDRESS, and for a build with a service reached at each instance V64_INSTANCE_URL, the
- * address the services that reach it ask this instance at) and its login's work folder.
- * @param {string} login @param {boolean} reachedEach
- */
-function factSettings(login, reachedEach) {
-  const fact = (name) => ({ type: "string", value: { mobilynet: name } });
-  return {
-    V64_INSTANCE_ID: fact("hostname"),
-    V64_PRIVATE_ADDRESS: fact("privateAddress"),
-    ...(reachedEach ? { V64_INSTANCE_URL: fact("internalUrl") } : {}),
-    V64_WORK_DIR: { type: "string", value: workDirOf(login) }
-  };
-}
-
-/** A service's `- Setting` lines as the settings its release fixes. @param {Record<string, string>} serviceSettings */
-const valueSettings = (serviceSettings) => Object.fromEntries(Object.entries(serviceSettings).map(([name, value]) => [name, { type: "string", value }]));
-
-/**
  * The serve script's lines that give the instance facts, read from the `_mobilynet` object mobilynet puts in each
  * instance's settings: V64_INSTANCE_ID (its hostname), V64_PRIVATE_ADDRESS, V64_WORK_DIR and, for a service reached at
  * each instance, V64_INSTANCE_URL, the address the services that reach it ask this instance at. An instance without
@@ -333,6 +305,7 @@ function appPackage({
   const migrateScript = steps.migrate ? migrateScriptOf(service) : null;
   const machineFeatures = machineFeaturesOf(sandboxAllowances);
   const pythonLibraries = runtimes.includes("python");
+  const given = { ...settings, ...factSettings(login, reached === "each"), ...valueSettings(serviceSettings) };
   const declaration = {
     name,
     requiredPackages: requiredPackagesOf(runtimes, packages),
@@ -349,7 +322,7 @@ function appPackage({
     check: "curl --fail --silent --show-error --output /dev/null --retry 30 --retry-delay 3 --retry-all-errors "
       + `--retry-max-time 100 --max-time 10 http://127.0.0.1:${port}${healthPath}`,
     logins: [{ name: login }],
-    settings: { ...settings, ...factSettings(login, reached === "each"), ...valueSettings(serviceSettings) },
+    settings: { ...given, ...defaultSettings(steps.serve.defaults ?? {}, given, needs) },
     ...(machineFeatures.length > 0 ? { machineFeatures } : {}),
     ...(needs.length > 0 ? { needs } : {}),
     ...(migrateScript ? { tasks: { migrate: { command: migrateTaskOf(name, login, migrateScript) } } } : {})
@@ -465,19 +438,34 @@ function declarationError({ code, message }) {
 }
 
 /**
+ * Why mobilynet can't give an app's processes a setting by this name, as the words that follow it, or "": a name it
+ * gives every process itself, one bash holds read-only, or one that isn't a setting's name.
+ * @param {string} name
+ */
+function reservedWhy(name) {
+  const sets = runtimeSets(name);
+  if (sets) return `, and mobilynet gives every process of the app ${sets === name ? "that name" : `every name starting ${sets}`} itself, so the app would lose it.`;
+  if (shellReadOnly(name)) return ", which bash holds read-only in every process of the app, so mobilynet can't set it and the app would never start.";
+  if (!SETTING_NAME.test(name)) return ", which isn't a setting's name at mobilynet: a letter, then up to 63 letters, digits and underscores.";
+  return "";
+}
+
+/**
  * Why mobilynet can't take a package for these services, as `{ code, message }`, or null: a Deployment that isn't
  * ready, a runtime or sandbox allowance no package can declare yet, a health path check can't ask, a service's
- * packages mobilynet can't take, a resource whose need would name no setting, a setting a service would be given by a
- * name mobilynet gives every process itself or bash holds read-only, or a service
+ * packages mobilynet can't take, a resource whose need would name no setting, a default or a setting a service would be
+ * given by a name mobilynet gives every process itself or bash holds read-only (a default's also by one that isn't a
+ * setting's name), or a service
  * given more settings than its region holds, its Production Env entries and its links' counted with the Stack's. Each
  * names the service and the fix.
  * @param {any} deployment the Stack's Deployment section as public Vibe64 inspected it (v2)
  * @param {Record<string, Record<string, object>>} [settings] each service's settings (package.js settingsPerService)
- * @param {{ needs: any, settingsMax?: number }} [options] `needs` needsOfStack's needs, whose resources name the settings
- *   their links fill; `settingsMax` how many settings and secrets an App Service of the region holds now (the adapter's
- *   serviceSettingsMax), SERVICE_SETTINGS_FALLBACK when not given
+ * @param {{ needs: any, settingsMax?: number, defaults?: Record<string, string> }} [options] `needs` needsOfStack's
+ *   needs, whose resources name the settings their links fill; `settingsMax` how many settings and secrets an App Service
+ *   of the region holds now (the adapter's serviceSettingsMax), SERVICE_SETTINGS_FALLBACK when not given; `defaults` the
+ *   Stack's Environment defaults, each a setting's default
  */
-function servicePackagesProblem(deployment, settings = {}, { needs, settingsMax = SERVICE_SETTINGS_FALLBACK } = {}) {
+function servicePackagesProblem(deployment, settings = {}, { needs, settingsMax = SERVICE_SETTINGS_FALLBACK, defaults = {} } = {}) {
   if (deployment?.status !== "ready" || !Array.isArray(deployment.services) || deployment.services.length === 0) {
     return {
       code: "vibe64_app_package_deployment_unready",
@@ -487,6 +475,14 @@ function servicePackagesProblem(deployment, settings = {}, { needs, settingsMax 
   if (!Array.isArray(needs?.resources)) throw new TypeError("servicePackagesProblem reads the needs (needsOfStack): pass them as { needs }.");
   const unnamed = unnamedNeedProblem(needs);
   if (unnamed) return unnamed;
+  const misnamed = Object.keys(defaults).find((name) => reservedWhy(name));
+  if (misnamed) {
+    return {
+      code: "vibe64_production_setting_reserved",
+      message: `genesis/stack.md's Environment gives ${misnamed} a default${reservedWhy(misnamed)} `
+        + "Name it otherwise in genesis/stack.md (the coding agent can do this), Save, then deploy to production."
+    };
+  }
   const runtimes = deployment.runtimeRequirements.map((runtime) => STACK_RUNTIME_PACKS[runtime] ?? runtime);
   const unsupported = unsupportedRuntimes(runtimes);
   if (unsupported.length > 0) {
@@ -534,14 +530,10 @@ function servicePackagesProblem(deployment, settings = {}, { needs, settingsMax 
     const names = Object.keys(settings[service.id] ?? {});
     const reserved = names.find((name) => runtimeSets(name) || shellReadOnly(name));
     if (reserved) {
-      const sets = runtimeSets(reserved);
       const stack = [...(deployment.generatedSecrets ?? []), deployment.setupCode, ...(service.reaches ?? []).map((reach) => reach.setting)];
-      const why = sets
-        ? `, and mobilynet gives every process of the app ${sets === reserved ? "that name" : `every name starting ${sets}`} itself, so the app would lose it. `
-        : ", which bash holds read-only in every process of the app, so mobilynet can't set it and the app would never start. ";
       return {
         code: "vibe64_production_setting_reserved",
-        message: `Service ${service.id} would be given ${reserved}${why}`
+        message: `Service ${service.id} would be given ${reserved}${reservedWhy(reserved)} `
           + (stack.includes(reserved) ? "Name it otherwise in genesis/stack.md (the coding agent can do this), Save, then deploy to production."
             : `Save its value in the Production Env under another name and remove ${reserved}, then deploy to production.`)
       };
@@ -618,7 +610,7 @@ function unionSettings(each) {
  *   the services of one build sharing one declaration
  */
 function servicePackages({ app, deployment, needs, settings, settingsMax, defaults = {} }) {
-  const problem = servicePackagesProblem(deployment, settings, { needs, settingsMax });
+  const problem = servicePackagesProblem(deployment, settings, { needs, settingsMax, defaults });
   if (problem) throw declarationError(problem);
   const runtimes = deployment.runtimeRequirements.map((runtime) => STACK_RUNTIME_PACKS[runtime]);
   const step = (role) => {
@@ -672,10 +664,11 @@ function servicePackages({ app, deployment, needs, settings, settingsMax, defaul
         `if [ ! -r "$settings" ]; then echo "No settings at $settings: the app's start step writes them." >&2; exit 1; fi`
       ], serving);
       // The build's facts, but no service's `- Setting` line: they differ by service.
+      const given = { ...shared.settings, ...factSettings(name, services.some((service) => service.reached === "each")) };
       declaration = {
         ...declaration,
         services: [{ ...declaration.services[0], name: SHARED_SERVICE, command: `bash ${SHARED_SERVE_SCRIPT}` }],
-        settings: { ...shared.settings, ...factSettings(name, services.some((service) => service.reached === "each")) }
+        settings: { ...given, ...defaultSettings(serveDefaults, given, shared.needs) }
       };
       if (declaration.tasks?.migrate) {
         scripts[SHARED_MIGRATE_SCRIPT] = dispatchScript("migrate task", [
