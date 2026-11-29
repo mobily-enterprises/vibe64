@@ -114,7 +114,7 @@ test("services built together are one declaration, named after the public servic
     .map((one) => one.name))], ["a-very-long-project-name-for-web"]);
 });
 
-test("a service given more settings than mobilynet takes, or one by a name its runtime sets, packages it can't take, or an Env entry Production sets itself is refused, naming the service and the fix", () => {
+test("a service given more settings than mobilynet takes, or one by a name mobilynet gives every process or bash holds read-only, packages it can't take, or an Env entry Production sets itself is refused, naming the service and the fix", () => {
   // mobilynet gives an App Service at most 49 settings and secrets in all, its links' among them: computers has 9 of
   // the Stack's, its V64_SERVICE (it shares web's build) and 11 from its links (database, PostgreSQL: 6; files, S3: 5),
   // so 28 Env entries of its own fit (49, packaged, its declaration the Stack's settings of both) and 29 don't, naming
@@ -141,19 +141,27 @@ test("a service given more settings than mobilynet takes, or one by a name its r
   assert.equal(servicePackagesProblem(alone, settingsPerService(NEEDS, extra(29))), null);
   assert.equal(servicePackagesProblem(alone, settingsPerService(NEEDS, extra(30))).code, "vibe64_production_too_many_settings");
 
-  // A name mobilynet's runtime sets on every instance, given by the Production Env or named by the Stack, each fix its own.
+  // A name mobilynet gives every process of the app itself (its settingNames.js RUNTIME_NAMES and RUNTIME_PREFIXES), or
+  // one bash holds read-only, which mobilynet can't set: given by the Production Env or named by the Stack, each fix its own.
   const reserved = (key, services = ["web"]) => servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, [{ key, secret: true, services }]));
-  for (const key of ["PATH", "HOME", "LANG", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "MOBILYNET_TOKEN"]) {
-    assert.equal(reserved(key).code, "vibe64_production_setting_reserved", key);
+  const mobilynetGives = ["PATH", "HOME", "LANG", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "CREDENTIALS_DIRECTORY",
+    "MOBILYNET_HOST_SESSION", "MOBILYNET_APP", "MOBILYNET_APP_VERSION", "MOBILYNET_APP_DIR", "MOBILYNET_APP_RUN", "MOBILYNET_APP_USES",
+    "MOBILYNET_EDGE_ADDRESSES", "MOBILYNET_REGION", "MOBILYNET_PROJECT_ID", "MOBILYNET_MACHINE_ID", "MOBILYNET_HOSTNAME", "MOBILYNET_PRIVATE_ADDRESS",
+    "MOBILYNET_INTERNAL_NAME", "MOBILYNET_INTERNAL_URL", "MOBILYNET_INSTANCE_ID", "MOBILYNET_SERVICE"];
+  for (const key of [...mobilynetGives, "UID", "EUID", "PPID", "SHELLOPTS", "BASHOPTS", "BASH_VERSINFO"]) {
+    assert.equal(reserved(key)?.code, "vibe64_production_setting_reserved", key);
   }
-  assert.equal(reserved("PATH").message, "Service web would be given PATH, and mobilynet sets that name itself on every instance, so the app "
-    + "would lose it. Save its value in the Production Env under another name and remove PATH, then deploy to production.");
-  assert.match(reserved("MOBILYNET_TOKEN", ["computers"]).message, /^Service computers would be given MOBILYNET_TOKEN, and mobilynet sets every name starting MOBILYNET_ itself/u);
-  for (const key of ["PATHS", "HOMEPAGE", "GIT_CONFIG", "MOBILYNETX"]) assert.equal(reserved(key), null, key);
+  assert.equal(reserved("PATH").message, "Service web would be given PATH, and mobilynet gives every process of the app that name itself, so the "
+    + "app would lose it. Save its value in the Production Env under another name and remove PATH, then deploy to production.");
+  assert.match(reserved("GIT_CONFIG_KEY_0", ["computers"]).message,
+    /^Service computers would be given GIT_CONFIG_KEY_0, and mobilynet gives every process of the app every name starting GIT_CONFIG_KEY_ itself/u);
+  assert.match(reserved("UID").message, /^Service web would be given UID, which bash holds read-only in every process of the app, so mobilynet can't set it and the app would never start\. Save its value in the Production Env under another name and remove UID/u);
+  // mobilynet's own control plane reads settings named MOBILYNET_…, so mobilynet reserves its names one by one, never as a prefix.
+  for (const key of ["PATHS", "HOMEPAGE", "GIT_CONFIG", "MOBILYNETX", "MOBILYNET_TOKEN", "MOBILYNET_API_URL", "UIDS"]) assert.equal(reserved(key), null, key);
   const homeSecret = { ...DEPLOYMENT, generatedSecrets: [...DEPLOYMENT.generatedSecrets, "HOME"] };
   const { needs: homeNeeds } = needsOfStack(homeSecret, { preferredAlternative, resourceKindIsDatabase });
-  assert.equal(servicePackagesProblem(homeSecret, settingsPerService(homeNeeds)).message, "Service web would be given HOME, and mobilynet sets "
-    + "that name itself on every instance, so the app would lose it. Name it otherwise in genesis/stack.md (the coding agent can do this), "
+  assert.equal(servicePackagesProblem(homeSecret, settingsPerService(homeNeeds)).message, "Service web would be given HOME, and mobilynet gives "
+    + "every process of the app that name itself, so the app would lose it. Name it otherwise in genesis/stack.md (the coding agent can do this), "
     + "Save, then deploy to production.");
 
   // Packages: the shared and a service's own together count against the 200, naming the service.
@@ -210,10 +218,13 @@ test("mobilynet's count is the names a service is sent with its links' fields, e
   assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, entries())), null, "48 and V64_SERVICE are taken");
   assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, entries("STRIPE_WEBHOOK_SECRET"))).code, "vibe64_production_too_many_settings",
     "50 is refused");
-  // Its next Deploy sends both new entries, 51: one of them by a name mobilynet's runtime sets is refused first, and
-  // the 51 under another name are refused by the count.
-  assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, entries("STRIPE_WEBHOOK_SECRET", "MOBILYNET_API_KEY"))).code,
+  // Its next Deploy sends both new entries, 51: one of them by a name mobilynet gives every process itself is refused
+  // first, and the 51 under another name are refused by the count. MOBILYNET_API_KEY is no such name: mobilynet
+  // reserves its own one by one.
+  assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, entries("STRIPE_WEBHOOK_SECRET", "MOBILYNET_REGION"))).code,
     "vibe64_production_setting_reserved");
+  assert.equal(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, entries("STRIPE_WEBHOOK_SECRET", "MOBILYNET_API_KEY"))).code,
+    "vibe64_production_too_many_settings");
   const next = entries("STRIPE_WEBHOOK_SECRET", "MEMOBOT_MOBILYNET_API_KEY");
   assert.equal(sent(next), 39);
   assert.match(servicePackagesProblem(DEPLOYMENT, settingsPerService(NEEDS, next)).message,

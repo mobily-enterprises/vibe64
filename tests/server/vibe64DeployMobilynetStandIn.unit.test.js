@@ -122,7 +122,7 @@ test("an App Service made from a release runs once its instances are healthy, ea
   assert.equal((await production.createService(webSpec(release.version, { name: "api", routes: [] }), { idempotencyKey: "k".repeat(128) })).service.name, "api");
 });
 
-test("a settings replace takes a name its release doesn't declare as a plain setting or a secret, text of up to 4096 characters, but not one mobilynet's runtime sets, and at most as many in all as its region holds", async () => {
+test("a settings replace takes a name its release doesn't declare as a plain setting or a secret, text of up to 4096 characters, but not one mobilynet gives every process or bash holds read-only, and at most as many in all as its region holds", async () => {
   const { standIn, client, serviceId } = await runningShop();
   // The shop's release declares mode and sessionKey alone: GREETING, API_KEY and V64_INSTANCE_ID are new to it, and V64_*
   // names are Vibe64's own, which mobilynet leaves open.
@@ -140,12 +140,23 @@ test("a settings replace takes a name its release doesn't declare as a plain set
   const given = (settings, secrets = {}) => refused(client.putServiceSettings(serviceId, { settings: { mode: "web", ...settings }, secrets: { sessionKey: "session-1", ...secrets } }));
   assert.deepEqual(refusal(await given({ GREETING: "x".repeat(4097) })), { status: 422, code: "validation_failed", fields: ["settings.GREETING"] });
   assert.deepEqual(refusal(await given({ RETRIES: 3 })), { status: 422, code: "validation_failed", fields: ["settings.RETRIES"] });
-  const runtime = await given({ PATH: "/bin", HOME: "/root", LANG: "C", GIT_CONFIG_COUNT: "1" }, { GIT_CONFIG_KEY_0: "k", GIT_CONFIG_VALUE_0: "v", MOBILYNET_TOKEN: "t" });
+  // The names mobilynet gives every process itself, one by one (its settingNames.js), and those bash holds read-only.
+  const runtime = await given(
+    { PATH: "/bin", HOME: "/root", LANG: "C", GIT_CONFIG_COUNT: "1", CREDENTIALS_DIRECTORY: "/c", MOBILYNET_REGION: "us", UID: "0", "bad-name": "x" },
+    { GIT_CONFIG_KEY_0: "k", GIT_CONFIG_VALUE_0: "v", MOBILYNET_HOST_SESSION: "s", BASH_VERSINFO: "5" }
+  );
   assert.deepEqual(refusal(runtime), { status: 422, code: "validation_failed", fields: [
-    "secrets.GIT_CONFIG_KEY_0", "secrets.GIT_CONFIG_VALUE_0", "secrets.MOBILYNET_TOKEN", "settings.GIT_CONFIG_COUNT", "settings.HOME", "settings.LANG", "settings.PATH"
+    "secrets.BASH_VERSINFO", "secrets.GIT_CONFIG_KEY_0", "secrets.GIT_CONFIG_VALUE_0", "secrets.MOBILYNET_HOST_SESSION", "settings.CREDENTIALS_DIRECTORY",
+    "settings.GIT_CONFIG_COUNT", "settings.HOME", "settings.LANG", "settings.MOBILYNET_REGION", "settings.PATH", "settings.UID", "settings.bad-name"
   ] });
-  assert.equal(runtime.details.fieldErrors["settings.PATH"], "MobilyNet sets PATH itself on every instance: name it otherwise.");
-  assert.equal(runtime.details.fieldErrors["secrets.MOBILYNET_TOKEN"], "MobilyNet's own names start with MOBILYNET_, which it sets on every instance: name it otherwise.");
+  assert.equal(runtime.details.fieldErrors["settings.PATH"], "MobilyNet sets PATH itself in every process: name it otherwise.");
+  assert.equal(runtime.details.fieldErrors["settings.MOBILYNET_REGION"], "MobilyNet sets MOBILYNET_REGION itself in every process: name it otherwise.");
+  assert.equal(runtime.details.fieldErrors["secrets.GIT_CONFIG_KEY_0"], "MobilyNet's own names start with GIT_CONFIG_KEY_, which it sets in every process: name it otherwise.");
+  assert.equal(runtime.details.fieldErrors["settings.UID"], "bash holds UID read-only in every app's environment: name the setting otherwise.");
+  assert.equal(runtime.details.fieldErrors["settings.bad-name"], "A setting's name: a letter, then up to 63 letters, digits and underscores.");
+  // mobilynet's own control plane reads settings named MOBILYNET_…, so a name of that prefix it doesn't give is taken.
+  assert.equal((await client.putServiceSettings(serviceId, { settings: { mode: "web", MOBILYNET_TOKEN: "t" }, secrets: { sessionKey: "session-1" } })).refresh.kind, "settings");
+  settle(standIn);
   // As many settings and secrets in all as the region holds, 199 where every host runs agent 2.9.0 or later: mode and
   // sessionKey with 197 more are taken, 198 more are refused. While a host of the region runs an earlier agent, it holds
   // 49: 48 more are refused, naming that.
@@ -159,7 +170,7 @@ test("a settings replace takes a name its release doesn't declare as a plain set
   const older = await given(more(48));
   assert.deepEqual(refusal(older), { status: 422, code: "validation_failed", fields: ["settings"] });
   assert.equal(older.details.fieldErrors.settings, "At most 49 settings and secrets in all, its links' among them, as an instance takes no more: these would be 50.");
-  assert.deepEqual(standIn.services.refreshes(serviceId).map((one) => one.kind), ["create", "settings", "settings"], "a refused replace starts no refresh");
+  assert.deepEqual(standIn.services.refreshes(serviceId).map((one) => one.kind), ["create", "settings", "settings", "settings"], "a refused replace starts no refresh");
 });
 
 test("an internal service has no routes and is reached by another's connection on its port", async () => {
