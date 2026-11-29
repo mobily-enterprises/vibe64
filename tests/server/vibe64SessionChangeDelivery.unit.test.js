@@ -47,10 +47,11 @@ test("a session change reaches its viewers in full and its project's pages as a 
     revision: 7,
     status: "active",
     projectSlug: "alpha",
+    clientRefresh: { includeList: false },
     reason: "claude-stream-turn-idle",
     agentSession: { turn: { active: false } },
     agentRun: { active: false }
-  }, "the summary names the session, its state and its turn activity only");
+  }, "the summary names the session, its state, the reads it invalidates and its turn activity only");
 });
 
 test("streamed work reaches only the session's viewers", async () => {

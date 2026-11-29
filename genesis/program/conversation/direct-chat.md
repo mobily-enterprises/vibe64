@@ -1236,8 +1236,31 @@ A completed assistant block, whichever engine wrote it (`claude-stream-message`,
 `codex-app-server-terminal-assistant-message`,
 `opencode-server-assistant-message` and the other per-item reasons),
 invalidates no read: the block reaches the session's viewers through their
-conversation subscription, and the turn's own state changes read the session
-(a Claude turn's idle change reads its detail). A delivered Claude message
+conversation subscription, and the turn's end and its checkpoint read the
+session. A turn's start (`claude-stream-turn-active`,
+`codex-app-server-turn-active`, `opencode-server-turn-active`) writes only its
+agent run, which the payload carries for the viewers' detail and the list's
+turn activity, and reads only AI access, since a running turn steers. Claude
+checkpoints its turn just before it writes the run idle, so
+`claude-stream-turn-idle` is the last read of the finished turn's detail and
+renewal (and access); it reads no list, which holds no agent run. A turn's
+checkpoint (`session-turn-checkpoint-updated`) reads the detail and the list,
+not AI access, which each engine's turn end reads. A plan change
+(`work-plan-changed`) reaches only the session's viewers and reads nothing: a
+plan lives in the session's plans folder, which only the chat's plan view
+reads, on this reason, with the payload's `planNotice`. Routing's saves
+(`assistant-routing-changed`) reach only the viewers and read their detail and
+AI access, no list: the main chat shows its routing request from the session's
+metadata, and a routed delivery switches the session's assistant between saves
+without an event of its own. The message accepted (`session-agent-message-accepted`)
+and a goal change (`claude-goal`, `codex-goal`) keep the full refresh: the
+delivery's assistant switch and agent settings reach the list and AI access
+with the first, and a goal's status counts as an active run for AI access,
+renewal and the list. A typical turn (the message accepted, five routing saves,
+plan usage at its start and end, the engine's delivery, start, ten blocks and
+end, and the checkpoint) costs the viewer's page 32 reads for Claude, 24 for
+Codex and 24 for OpenCode, and another page with the project open 3, 2 and 2,
+where it cost 65/7, 37/5 and 33/4. A delivered Claude message
 (`claude-stream-message-delivered`, once per message) still reads the detail,
 whose renewal advice counts the turn it adds. A plan usage change
 (`codex-plan-usage` on each account rate-limit notification, which reaches
