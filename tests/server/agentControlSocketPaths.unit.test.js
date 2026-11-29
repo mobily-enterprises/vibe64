@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import http from "node:http";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,23 +15,25 @@ import { agentSessionCommandEnvironmentIsHealthy } from "../../packages/vibe64-t
 import { createSessionCommandServers, requestUnixJsonCommand, unixCommandSocketPath } from "../../packages/vibe64-terminals/src/server/unixJsonCommand.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
+// A session control with no routes of its own: only its health probe answers.
+const FIXTURE_CONTROL = Object.freeze({
+  routePrefix: "/fixture-command",
+  label: "fixture",
+  maxBytes: 4096,
+  invalidJsonError: { code: "fixture_invalid_json", message: "Fixture input must be valid JSON." },
+  tooLargeError: { code: "fixture_input_too_large", message: "Fixture input is too large." },
+  notFound: { ok: false, code: "fixture_route_not_found" },
+  rejection: { statusCode: 409, payload: { ok: false, code: "vibe64_agent_control_unavailable" } },
+  requestFailure: { fallbackCode: "fixture_request_failed", fallbackMessage: "Fixture request failed." },
+  directoryMode: 0o700
+});
+
 test("a timed-out control health probe retains the listener and its credentials for retry", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "v64-health-"));
   const socketPath = path.join(root, "control.sock");
   const sessionId = "fixture-session";
   const commandService = { logger: silentLogger };
-  const servers = createSessionCommandServers({
-    routePrefix: "/fixture-command",
-    label: "fixture",
-    maxBytes: 4096,
-    invalidJsonError: { code: "fixture_invalid_json", message: "Fixture input must be valid JSON." },
-    tooLargeError: { code: "fixture_input_too_large", message: "Fixture input is too large." },
-    notFound: { ok: false, code: "fixture_route_not_found" },
-    rejection: { statusCode: 409, payload: { ok: false, code: "vibe64_agent_control_unavailable" } },
-    requestFailure: { fallbackCode: "fixture_request_failed", fallbackMessage: "Fixture request failed." },
-    directoryMode: 0o700,
-    healthTimeoutMs: 250
-  });
+  const servers = createSessionCommandServers({ ...FIXTURE_CONTROL, healthTimeoutMs: 250 });
   const control = await servers.ensure({ commandService, sessionId, socketPath });
   // A listener that does not answer takes over the socket path, so the next
   // health probe of the live control times out.
@@ -49,9 +52,6 @@ test("a timed-out control health probe retains the listener and its credentials 
     await servers.closeForSession(sessionId);
     await rm(root, { recursive: true, force: true });
   });
-  // The probe client keeps its connection to the live control open; drop it so
-  // the next probe connects to whatever listens on the path now.
-  control.server.closeIdleConnections();
   await rm(socketPath);
   await new Promise(resolve => unanswered.listen(socketPath, resolve));
   await assert.rejects(servers.ensure({ commandService, sessionId, socketPath }), error => {
@@ -71,6 +71,30 @@ test("a timed-out control health probe retains the listener and its credentials 
   const replacement = await servers.ensure({ commandService, sessionId, socketPath });
   assert.notEqual(replacement.generationId, control.generationId, "a missing socket still permits recovery");
   assert.equal(control.server.listening, false);
+});
+
+test("each control request connects anew and closes its connection with the answer", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "v64-health-"));
+  const socketPath = path.join(root, "control.sock");
+  const sessionId = "fixture-session";
+  const servers = createSessionCommandServers(FIXTURE_CONTROL);
+  t.after(async () => {
+    await servers.closeForSession(sessionId);
+    await rm(root, { recursive: true, force: true });
+  });
+  const control = await servers.ensure({ commandService: { logger: silentLogger }, sessionId, socketPath });
+  const connections = [];
+  control.server.on("connection", socket => connections.push(socket));
+  const body = { sessionId, generationId: control.generationId, token: control.token };
+  for (const request of [1, 2]) {
+    const answer = await requestUnixJsonCommand({ socketPath, path: "/fixture-command/health", body });
+    assert.equal(answer.payload?.ok, true, answer.text);
+    // A request reaches whatever listens on the path now, never an earlier listener's kept connection.
+    assert.equal(connections.length, request, "each request has a connection of its own");
+    // And leaves none open: a kept connection holds its process up for seconds after the work has ended.
+    const socket = connections.at(-1);
+    if (!socket.destroyed) await once(socket, "close");
+  }
 });
 
 test("all assistant controls connect with long workspace paths and stay isolated", async () => {
