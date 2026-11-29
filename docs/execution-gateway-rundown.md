@@ -612,7 +612,8 @@ Claude Code conversation does, hands its project's Env as the project's
 not inside `baseEnv`.
 
 Nor does a command take the editor's own address, `HOST` and `PORT`, or its
-`TRUSTED_PROXIES`, `SERVER_SURFACE` and `JSKIT_SERVER_SURFACE`: a project's
+`TRUSTED_PROXIES`, `MOBILYNET_EDGE_ADDRESSES`, `SERVER_SURFACE` and
+`JSKIT_SERVER_SURFACE`: a project's
 server reads the same names, and its dev server would try the editor's own port.
 A Preview gives the application its own address.
 

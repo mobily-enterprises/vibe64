@@ -611,7 +611,14 @@ making it twice. In order:
    answers a request for one with a 301 to the same path at `APP_PUBLIC_URL`.
    No release declares it, so adding or removing a name is a settings refresh
    of the release the service runs, and neither a Production Env entry nor a
-   Stack service's `Setting` or `Reaches` may name it) where they differ from those it was given: a
+   Stack service's `Setting` or `Reaches` may name it. So with
+   `TRUSTED_PROXIES`, the proxies a JSKIT app believes, given only where the
+   adapter names the balancer in front of each service (`trustedProxies()`:
+   AWS's and Google's): mobilynet tells each app itself the addresses its edge
+   reaches it from (`MOBILYNET_EDGE_ADDRESSES`), which JSKIT believes while
+   `TRUSTED_PROXIES` is unset and a value the app held would override, so a
+   mobilynet service is given none, and one an earlier Deploy gave goes with
+   the next release, named in its `remove` as any name no longer given) where they differ from those it was given: a
    service that kept its release, so that a change of the Production Env alone
    is a settings refresh of the release it runs, or one handed its release
    without them (4: they name a service this Deploy made). Then the services it reaches and its size, only once
@@ -699,7 +706,8 @@ waiting minutes for a build may meet) is tried again, one pause later, then two,
 four and at most six (30 seconds at a caller's 5), for as long as the Deploy
 waits, so the run lives until it is live or failed; before, one such read ended
 the run with its record still deploying. The reads a Deploy makes before it
-changes anything (the offer, the inventory, the edge's addresses: `firstRead`)
+changes anything (the offer, the inventory, the proxies in front of each
+service where the provider names them: `firstRead`)
 are tried again with the same pauses, at most five times, after which it stops
 `production_deploy_unanswered` ("mobilynet didn't answer, so the Deploy
 stopped before changing anything. Deploy again."), having kept no record and
@@ -892,9 +900,8 @@ its inventory of App Services and hosted services with their labels, each
 hosted service Vibe64 made with the links mobilynet holds of it (one `GET
 /v1/hosted-services/{id}/links`, `hosted:read`, per such hosted service at
 each read), the calls the steps make, and, from its region in `GET
-/v1/regions` (any key), the edge's addresses an app trusts (`trustedProxies()`)
-and how many settings and secrets an App Service there holds now
-(`serviceSettingsMax()`). The stand-in's regions say 199 each, and 49 for a
+/v1/regions` (any key), how many settings and secrets an App Service there
+holds now (`serviceSettingsMax()`). The stand-in's regions say 199 each, and 49 for a
 region with a host while its `olderHost` fault is on, which its settings
 replace enforces too. mobilynet calls the engine's labels **tags**: a create or
 a change of an App Service or a hosted service sends them as `tags`, the
