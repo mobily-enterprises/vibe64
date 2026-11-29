@@ -542,6 +542,21 @@ test("a refresh checks its settings again once its release built, as mobilynet d
   assert.equal(state, "succeeded", "values the release takes roll out");
 });
 
+test("an instance's internal URL is the port of the release it runs at its internal name, as mobilynet derives it, so a first release's task instance has it too", async () => {
+  const { standIn, production } = world();
+  await production.createDomain(HOST, { idempotencyKey: "domain-shop" });
+  const declaration = { ...SHOP, settings: { ...SHOP.settings, V64_INSTANCE_URL: { type: "string", value: { mobilynet: "internalUrl" } } }, tasks: { migrate: { command: "bin/migrate" } } };
+  const { release } = await production.createRelease("shop", upload(declaration, "1"));
+  const created = await production.createService({ ...webSpec(release.version), task: "migrate" }, { idempotencyKey: "service-web" });
+  settle(standIn);
+  assert.equal(standIn.services.service(created.service.id).state, "running");
+  const [task] = standIn.services.taskInstances(created.service.id);
+  const url = `http://${task.internalName}:3000`;
+  assert.deepEqual([task.task, task.mobilynet.internalUrl, task.environment.MOBILYNET_INTERNAL_URL, task.environment.V64_INSTANCE_URL], ["migrate", url, url, url]);
+  const serving = standIn.services.instances(created.service.id).filter((one) => one.rotation !== "gone");
+  assert.ok(serving.length === 2 && serving.every((one) => one.environment.V64_INSTANCE_URL === `http://${one.internalName}:3000`), "each serving instance its own");
+});
+
 const NOT_READ = "The release it is moving to isn't read yet (its refresh is queued or starting): try again once that refresh is building; its build reads the release first.";
 /** The names of an instance's or a refresh target's settings and secrets that start with `prefix`. */
 const namesFrom = (values, prefix) => [...Object.keys(values.settings ?? {}), ...Object.keys(values.secrets ?? {})].filter((name) => name.startsWith(prefix)).sort();
