@@ -393,8 +393,8 @@ async function createServer(options = {}) {
   }
   const app = Fastify({
     logger: loggerOptions.logger,
-    // The proxies whose X-Forwarded-For and -Proto the editor believes (JSKIT's TRUSTED_PROXIES; only loopback when
-    // unset), so request.ip, and every limit counted by it, is the visitor behind a host's edge, never the edge.
+    // The proxies whose X-Forwarded-For and -Proto the editor believes (JSKIT's TRUSTED_PROXIES; unset, loopback and
+    // MOBILYNET_EDGE_ADDRESSES), so request.ip, and every limit counted by it, is the visitor, never a host's edge.
     trustProxy: resolveTrustedProxies(runtimeEnv),
     // Conversation selectors carry project, session and saved chat identities.
     routerOptions: { maxParamLength: 1024 },

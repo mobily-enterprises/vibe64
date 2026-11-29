@@ -75,11 +75,12 @@ function setup() {
   const adapter = createMobilynetAdapter({ client: parts.client, project: parts.projectId, leases: true });
   const run = async ({
     stack = stackOf(), record, commit, env, records, migratesAsItStarts, aliases, choices = {}, decisions = {}, planHash, save, report, stopAsked,
-    pause = () => parts.standIn.advance(), using = adapter
+    pause = () => parts.standIn.advance(), using = adapter, made = (release) => release
   }) => {
     const plan = planOf({ needs: stack.needs, record, observed: await adapter.inventory(), offer: await adapter.offer(), choices, decisions });
     const result = await deploy({
-      adapter: using, needs: stack.needs, record, choices, decisions, planHash: planHash ?? plan.hash, release: releaseOf(commit, stack, { env, records, migratesAsItStarts, aliases }), holder: HOLDER,
+      adapter: using, needs: stack.needs, record, choices, decisions, planHash: planHash ?? plan.hash,
+      release: made(releaseOf(commit, stack, { env, records, migratesAsItStarts, aliases })), holder: HOLDER,
       pause, ...(save ? { save } : {}), ...(report ? { report } : {}), ...(stopAsked ? { stopAsked } : {})
     });
     return { ...result, plan };
@@ -298,7 +299,7 @@ test("a resource is linked once this Deploy's refresh builds; a service whose la
   const stack = stackOf();
   const first = await run({ stack, record, commit: "c1" });
   assert.equal(first.outcome, "live", first.message);
-  const release = { ...releaseOf("c1", stack), port: adapter.servicePort, trustedProxies: await adapter.trustedProxies() };
+  const release = { ...releaseOf("c1", stack), port: adapter.servicePort };
   const observed = await adapter.inventory();
   const next = (things) => nextStep({ plan: first.plan, needs: stack.needs, record: first.record, observed: things, release });
   assert.deepEqual(next(observed), { kind: "live" });
@@ -323,7 +324,7 @@ test("a resource is linked once this Deploy's refresh builds; a service whose la
   const later = (things, made = release) => nextStep({ plan: first.plan, needs: stack.needs, record: again, observed: things, release: { ...made, digests: digestsOf(made) } });
   assert.deepEqual(later(observed), { kind: "keepRelease", service: "computers" });
   assert.deepEqual(later(failed), { kind: "releaseService", service: "computers", id: first.record.items["service.computers"].id });
-  assert.deepEqual(later(observed, { ...releaseOf("c2", stack), port: adapter.servicePort, trustedProxies: release.trustedProxies }),
+  assert.deepEqual(later(observed, { ...releaseOf("c2", stack), port: adapter.servicePort }),
     { kind: "releaseService", service: "computers", id: first.record.items["service.computers"].id });
 
   // computers handed a release (its refresh rfr_ours) with files not linked yet: linked only once that refresh builds,
@@ -1771,7 +1772,7 @@ test("reads of the provider that keep failing while a Deploy waits are tried aga
   assert.deepEqual(gaps, [1, 2, 4, 6, 6]);
 });
 
-test("a Deploy's first reads (the offer, the inventory, the edge's addresses) that get no answer are tried again as its later reads are, and when they keep failing it stops before changing anything, in words without the transport's error", async () => {
+test("a Deploy's first reads (the offer, the inventory) that get no answer are tried again as its later reads are, and when they keep failing it stops before changing anything, in words without the transport's error", async () => {
   const { standIn, run, record } = setup();
   // Which requests of the Deploy's own client mobilynet doesn't answer; the test's own reads of the plan always are.
   let unanswered = () => false;
@@ -1780,7 +1781,8 @@ test("a Deploy's first reads (the offer, the inventory, the edge's addresses) th
     fetch: (url, init) => (unanswered(new URL(String(url)).pathname) ? Promise.reject(new TypeError("fetch failed")) : standIn.fetch(url, init))
   });
   const flaky = createMobilynetAdapter({ client, project: standIn.projectId, leases: true });
-  // No read is answered until the first pause, then the edge's addresses not until the next: each is read again.
+  // No read is answered until the first pause, then the hosted catalogue (of the offer) not until the next: the offer and
+  // the inventory are read again each time.
   const events = [];
   let pauses = 0;
   unanswered = () => true;
@@ -1788,13 +1790,13 @@ test("a Deploy's first reads (the offer, the inventory, the edge's addresses) th
     record, commit: "c1", using: flaky, report: (event) => events.push(event),
     pause: () => {
       pauses += 1;
-      unanswered = pauses === 1 ? (pathname) => pathname === "/v1/regions" : () => false;
+      unanswered = pauses === 1 ? (pathname) => pathname === "/v1/hosted-services/catalogue" : () => false;
       standIn.advance();
     }
   });
   assert.equal(live.outcome, "live", live.message);
   const retries = events.filter((event) => event.kind === "retry");
-  assert.deepEqual(retries.map((event) => [event.words, event.attempt]), [["Reading mobilynet again", 1], ["Reading mobilynet again", 1]]);
+  assert.deepEqual(retries.map((event) => [event.words, event.attempt]), [["Reading mobilynet again", 1], ["Reading mobilynet again", 2]]);
   assert.ok(retries.every((event) => /^mobilynet did not answer: fetch failed/u.test(event.message)), "each retry keeps mobilynet's own words");
 
   // mobilynet answers none of them: five reads, one pause after the first, then two, four and six, and the Deploy
@@ -2189,4 +2191,78 @@ test("a stop asked once the Deploy is past where it may stop is refused, saying 
   // Nothing was aborted or ended at mobilynet.
   assert.equal(standIn.requests().filter((request) => /\/actions\/(?:abort|end)$/u.test(request.path)).length, 0);
   assert.deepEqual(await deployStopOf(adapter, second.record), { allowed: true, refreshes: [] });
+});
+
+// The proxies a service believes: mobilynet tells each app the addresses its edge reaches it from (MOBILYNET_EDGE_ADDRESSES),
+// which JSKIT believes while TRUSTED_PROXIES is unset, and a value the app holds would win over them. A release that
+// declares TRUSTED_PROXIES and an adapter that names the region's edge addresses give each service one, as an engine
+// that named them did.
+const EDGE_PROXIES = "loopback,203.0.113.40,203.0.113.41";
+/** The release with TRUSTED_PROXIES declared, required, by every service, as Production's own: given, never the Env's. */
+function declaringProxies(release) {
+  const declare = (settings) => ({ ...settings, TRUSTED_PROXIES: { type: "string", secret: false, required: true } });
+  return {
+    ...release,
+    declarations: Object.fromEntries(Object.entries(release.declarations).map(([id, declaration]) =>
+      [id, { ...declaration, settings: declare(declaration.settings) }])),
+    settings: Object.fromEntries(Object.entries(release.settings).map(([id, settings]) =>
+      [id, { ...settings, TRUSTED_PROXIES: { secret: false, required: false } }]))
+  };
+}
+
+test("a Deploy takes off the TRUSTED_PROXIES an earlier Deploy gave each service, with its new release, and its record names and hashes what the service then holds", async () => {
+  const { standIn, run, record, adapter } = setup();
+  const first = await run({ record, commit: "c1", made: declaringProxies, using: { ...adapter, trustedProxies: async () => EDGE_PROXIES } });
+  assert.equal(first.outcome, "live", first.message);
+  const ids = { web: first.record.items["service.web"].id, computers: first.record.items["service.computers"].id };
+  const serving = (id) => standIn.services.instances(id).filter((one) => !one.removedReason);
+  for (const [service, id] of Object.entries(ids)) {
+    assert.equal(standIn.services.service(id).settings.TRUSTED_PROXIES, EDGE_PROXIES, service);
+    assert.ok(first.record.items[`service.${service}`].settingNames.includes("TRUSTED_PROXIES"), service);
+  }
+
+  // The same commit, packed as the engine packs it: no service declares or is given TRUSTED_PROXIES, so each takes the
+  // new release, which names it to remove.
+  settle(standIn);
+  let at = standIn.requests().length;
+  const second = await run({ record: first.record, commit: "c1" });
+  assert.equal(second.outcome, "live", second.message);
+  const handedAt = requestsAfter(standIn, at).filter((request) => request.method === "POST" && /^\/v1\/services\/[^/]+\/releases$/u.test(request.path));
+  assert.deepEqual(handedAt.map((request) => [request.path, request.body.remove]).sort(),
+    Object.values(ids).map((id) => [`/v1/services/${id}/releases`, ["TRUSTED_PROXIES"]]).sort());
+  for (const [service, id] of Object.entries(ids)) {
+    assert.equal(Object.hasOwn(standIn.services.service(id).settings, "TRUSTED_PROXIES"), false, service);
+    assert.ok(serving(id).length > 0 && serving(id).every((one) => !Object.hasOwn(one.settings, "TRUSTED_PROXIES")), service);
+    assert.equal(second.record.items[`service.${service}`].settingNames.includes("TRUSTED_PROXIES"), false, service);
+  }
+  // The record's hash is that of the settings each service holds: a Deploy of the same commit changes nothing.
+  settle(standIn);
+  at = standIn.requests().length;
+  const third = await run({ record: second.record, commit: "c1" });
+  assert.equal(third.outcome, "live", third.message);
+  assert.deepEqual(writesAfter(standIn, at), [], "no write but the lease");
+  assert.deepEqual(Object.keys(ids).map((service) => third.record.items[`service.${service}`].settingsHash),
+    Object.keys(ids).map((service) => second.record.items[`service.${service}`].settingsHash));
+
+  // A record that names no settings it gave: the new release keeps the names it doesn't know of, and the settings
+  // replace after it takes TRUSTED_PROXIES off.
+  const fresh = setup();
+  const given = await fresh.run({ record: fresh.record, commit: "c1", made: declaringProxies,
+    using: { ...fresh.adapter, trustedProxies: async () => EDGE_PROXIES } });
+  assert.equal(given.outcome, "live", given.message);
+  settle(fresh.standIn);
+  const unnamed = structuredClone(given.record);
+  for (const service of Object.keys(ids)) {
+    delete unnamed.items[`service.${service}`].settingNames;
+    delete unnamed.items[`service.${service}`].settingsHash;
+  }
+  at = fresh.standIn.requests().length;
+  const replaced = await fresh.run({ record: unnamed, commit: "c1" });
+  assert.equal(replaced.outcome, "live", replaced.message);
+  const puts = writesAfter(fresh.standIn, at).filter(([method]) => method === "PUT").map(([, path]) => path).sort();
+  assert.deepEqual(puts, Object.keys(ids).map((service) => `/v1/services/${replaced.record.items[`service.${service}`].id}/settings`).sort());
+  for (const service of Object.keys(ids)) {
+    const id = replaced.record.items[`service.${service}`].id;
+    assert.equal(Object.hasOwn(fresh.standIn.services.service(id).settings, "TRUSTED_PROXIES"), false, service);
+  }
 });

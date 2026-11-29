@@ -18,7 +18,7 @@ const backoffPauses = (failures) => Math.min(2 ** (failures - 1), BACKOFF_PAUSES
 const FIRST_READS = 5;
 
 /**
- * A read a Deploy makes before it changes anything (the offer, the inventory, the edge's addresses), tried again as
+ * A read a Deploy makes before it changes anything (the offer, the inventory, the provider's proxies), tried again as
  * the loop's reads are while the provider may answer later; after FIRST_READS it stops with
  * `production_deploy_unanswered`, saying in words that nothing changed (the provider's own words are in each retry).
  * @template T @param {any} adapter @param {() => Promise<T>} read

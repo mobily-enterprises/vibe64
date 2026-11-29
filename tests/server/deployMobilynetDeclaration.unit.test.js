@@ -32,7 +32,7 @@ const SHOP = Object.freeze({
     prepare: { command: "npm ci --include=dev", label: "Install dependencies" },
     build: { command: "npm run build", label: "Build" },
     migrate: { command: "npm run db:migrate", label: "Migrate database" },
-    serve: { command: "npm start", label: "Start", defaults: { NODE_ENV: "production", TRUSTED_PROXIES: "loopback" } }
+    serve: { command: "npm start", label: "Start", defaults: { NODE_ENV: "production", LOG_LEVEL: "info" } }
   }
 });
 
@@ -115,7 +115,7 @@ test("the build script runs Prepare then Build, and the service exports its sett
   // A setting wins over Serve's default; quotes and $ stay as they are; Serve runs in the work folder, and no Migrate.
   assert.equal(await readFile(path.join(root, "steps"), "utf8"), "serve staging it's $HOME `x`\n");
   assert.ok((await exec("test", ["-d", signIns]).then(() => true)), "the sign-in folder is made");
-  assert.match(scripts["vibe64-app/serve-web.sh"], /^if \[ -z "\$\{TRUSTED_PROXIES\+set\}" \]; then export TRUSTED_PROXIES='loopback'; fi$/mu);
+  assert.match(scripts["vibe64-app/serve-web.sh"], /^if \[ -z "\$\{LOG_LEVEL\+set\}" \]; then export LOG_LEVEL='info'; fi$/mu);
 });
 
 // An app's postgresql runtime gives it the PostgreSQL tools (psql, pg_dump, pg_restore) of the server Production links

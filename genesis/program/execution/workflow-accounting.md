@@ -267,7 +267,7 @@ command's `AUTH_*` come only from the project's Env, the launch's or caller's
 own env or its Staging Env. A Claude Code process, started from the editor's
 env, gets its project's Env as the project's for the same reason. Nor does it
 take the editor's own address, `HOST` and `PORT`, nor the proxies it believes
-(`TRUSTED_PROXIES`) and the surfaces it serves (`SERVER_SURFACE`,
+(`TRUSTED_PROXIES`, `MOBILYNET_EDGE_ADDRESSES`) and the surfaces it serves (`SERVER_SURFACE`,
 `JSKIT_SERVER_SURFACE`), which a project's server reads under the same names:
 its dev server would try the editor's own port. On a managed host (one whose
 helper runs people's commands) the editor is the host's service, so its

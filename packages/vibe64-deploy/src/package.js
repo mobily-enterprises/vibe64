@@ -14,9 +14,14 @@ const DECLARATION_FILE = "mobilynet.json";
 const APP_SCRIPTS_FOLDER = "vibe64-app";
 // The largest archive a deploy sends: what one deploy request could carry, base64, beside its small fields.
 const PACKAGE_MAX_BYTES = Math.floor((64 * 1024 * 1024 - 64 * 1024) * 3 / 4);
-// The settings Production gives every service itself: the environment, where it listens, its public address and the
-// proxies it believes.
-const PRODUCTION_SETTINGS = Object.freeze(["APP_ENV", "HOST", "PORT", "APP_PUBLIC_URL", "TRUSTED_PROXIES"]);
+// The settings Production gives every service itself: the environment, where it listens and its public address.
+const PRODUCTION_SETTINGS = Object.freeze(["APP_ENV", "HOST", "PORT", "APP_PUBLIC_URL"]);
+// The proxies a service believes (JSKIT's TRUSTED_PROXIES), which Production gives only where the provider names the
+// balancer in front of each service (the adapter's trustedProxies). mobilynet tells each app itself the addresses its
+// edge reaches it from (MOBILYNET_EDGE_ADDRESSES), which a JSKIT app believes while TRUSTED_PROXIES is unset, so a
+// service there is given none, and a Deploy takes off one it was given before (its record's names). No release declares
+// it, and no Production Env entry sets it.
+const PROXIES_SETTING = "TRUSTED_PROXIES";
 // The domain's other names, which Production gives the public service where the domain has any: its server sends a
 // request for one on to APP_PUBLIC_URL (JSKIT's kernel). No release declares it, as no Env entry or Stack setting sets it.
 const REDIRECT_SETTING = "APP_REDIRECT_HOSTS";
@@ -254,27 +259,29 @@ function settingsPerService(needs, envRecords = []) {
 
 /**
  * The values a service is given, split into settings and secrets as declared: Production's own (APP_ENV=production,
- * HOST=0.0.0.0, PORT, APP_PUBLIC_URL at the domain, TRUSTED_PROXIES as the provider names them), each Reaches setting
- * the reached service's private address, and the Production Env's values (generated secrets and the setup code
- * among them) for the names it declares. A declared name without a value is left out, never blanked. The domain's
- * other names (`aliases`, the public service's alone) are given as APP_REDIRECT_HOSTS, comma-separated, which no
- * release declares; with none there is no such setting. The engine's own (`own`: a shared build's service's
- * V64_SERVICE, builds.js) are given as they are, which no release declares either.
+ * HOST=0.0.0.0, PORT, APP_PUBLIC_URL at the domain), each Reaches setting the reached service's private address, and
+ * the Production Env's values (generated secrets and the setup code among them) for the names it declares. A declared
+ * name without a value is left out, never blanked. The proxies in front of the service (`trustedProxies`, where the
+ * provider names them) are given as TRUSTED_PROXIES, and the domain's other names (`aliases`, the public service's
+ * alone) as APP_REDIRECT_HOSTS, comma-separated: no release declares either, and without a value there is no such
+ * setting. The engine's own (`own`: a shared build's service's V64_SERVICE, builds.js) are given as they are, which no
+ * release declares either.
  * @param {object} options
  * @param {Record<string, { secret: boolean, required: boolean }>} options.declared the service's settings (settingsPerService)
  * @param {Record<string, string>} options.env the Production Env's values by name
- * @param {string} options.domain @param {string[]} [options.aliases] @param {string} options.trustedProxies @param {number} options.port
+ * @param {string} options.domain @param {string[]} [options.aliases] @param {string} [options.trustedProxies] @param {number} options.port
  * @param {Record<string, string>} [options.reached] each of the service's Reaches settings with the reached service's address
  * @param {Record<string, string>} [options.own] the engine's own settings for the service, V64_ names
  */
-function settingValues({ declared, env, domain, aliases = [], trustedProxies, port, reached = {}, own: given = {} }) {
-  const own = { APP_ENV: "production", HOST: "0.0.0.0", PORT: String(port), APP_PUBLIC_URL: `https://${domain}`, TRUSTED_PROXIES: trustedProxies };
+function settingValues({ declared, env, domain, aliases = [], trustedProxies = "", port, reached = {}, own: given = {} }) {
+  const own = { APP_ENV: "production", HOST: "0.0.0.0", PORT: String(port), APP_PUBLIC_URL: `https://${domain}` };
   const all = { ...env, ...reached, ...own };
   const settings = {};
   const secrets = {};
   for (const [name, { secret }] of Object.entries(declared)) {
     if (typeof all[name] === "string") (secret ? secrets : settings)[name] = all[name];
   }
+  if (trustedProxies) settings[PROXIES_SETTING] = trustedProxies;
   if (aliases.length > 0) settings[REDIRECT_SETTING] = aliases.join(",");
   Object.assign(settings, given);
   return { settings, secrets, hash: `sha256:${sha256Of(Buffer.from(JSON.stringify([sortedObject(settings), sortedObject(secrets)])))}` };
@@ -313,7 +320,8 @@ function envEntryProblem(record, needs) {
     return `${record.key} says real people use a Staging, so Production never takes it: an app refuses to start with it there.`;
   }
   const own = needs.services.flatMap((service) => [...Object.keys(service.settings), ...service.reaches.map((reach) => reach.setting)]);
-  if (PRODUCTION_SETTINGS.includes(record.key) || record.key === REDIRECT_SETTING || record.key.startsWith("V64_") || boundSettings(needs).has(record.key)
+  if (PRODUCTION_SETTINGS.includes(record.key) || [PROXIES_SETTING, REDIRECT_SETTING].includes(record.key) || record.key.startsWith("V64_")
+    || boundSettings(needs).has(record.key)
     || own.includes(record.key)) {
     return `${record.key} is set by Production itself (from genesis/stack.md's resources and services), so the Production Env can't set it.`;
   }
