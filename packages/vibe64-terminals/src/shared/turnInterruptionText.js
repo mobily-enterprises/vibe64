@@ -74,6 +74,7 @@ function causeRepeatedPhrase(cause) {
     case TURN_INTERRUPTION_CAUSES.ENGINE: return `the AI engine stopped ${inARow}`;
     case TURN_INTERRUPTION_CAUSES.CONNECTION: return `the connection to the AI was lost ${inARow}`;
     case TURN_INTERRUPTION_CAUSES.OVERLOADED: return `the AI service was overloaded ${inARow}`;
+    case TURN_INTERRUPTION_CAUSES.SIGN_IN: return `the AI account was signed out ${inARow}`;
     default: return `Vibe64 stopped unexpectedly ${inARow}`;
   }
 }
@@ -122,7 +123,8 @@ function turnInterruptionHeadline(entry, clock) {
 /**
  * The red entry's second line: resumed, or why not.
  * @param {{ cause: string, at: string, outcome: string, error?: string, goal?: boolean, resumeAt?: string,
- *   newConnection?: boolean }} entry newConnection: resumed on the AI account connected now, which changed since it ran
+ *   newConnection?: boolean, connected?: boolean }} entry newConnection: resumed on the AI account connected now, which
+ *   changed since it ran; connected: it waits although AI Accounts shows its account connected
  *   outcome: resumed, resuming, loop, stopped, account (signed out, or its AI account can't be used: Vibe64 continues
  *   it once one is set), sign-in (before that), usage-limit, not-resumed, uncertain or failed (a resume that could not
  *   be sent)
@@ -143,9 +145,12 @@ function turnInterruptionOutcomeLine(entry, clock) {
     // An entry written before Vibe64 continued such a turn by itself once an account is set ("account").
     case "sign-in": return `Not resumed: sign in to the AI account again in AI Accounts, then choose ${control}.`;
     // Signed out, or refused by its AI account (error): Vibe64 continues it once an account its person can use is set.
-    case "account": return entry.error
-      ? `Not resumed yet: ${trimEnd(entry.error)}. Vibe64 continues it once an AI account you can use is set in AI Accounts.`
-      : "Not resumed yet: sign in to the AI account again in AI Accounts, and Vibe64 continues it.";
+    // Refused the sign-in again right after Vibe64 continued it, while AI Accounts shows the account connected: the same.
+    case "account":
+      if (entry.connected) return `Not resumed yet: ${refusedWhileConnected("it", control)}`;
+      return entry.error
+        ? `Not resumed yet: ${trimEnd(entry.error)}. Vibe64 continues it once an AI account you can use is set in AI Accounts.`
+        : "Not resumed yet: sign in to the AI account again in AI Accounts, and Vibe64 continues it.";
     case "usage-limit": return entry.goal
       ? "Not resumed now: Vibe64 continues the goal when the limit resets."
       : "Not resumed: choose Continue, or send a message, once the limit resets.";
@@ -176,14 +181,30 @@ function utcClock(at) {
 }
 
 /**
+ * What a turn or goal the AI refused the sign-in again waits for, while AI Accounts shows the account connected: the
+ * AI's own sign-in may be stale, so signing in again there continues it, and Continue (Resume goal) tries now.
+ * @param {string} work what continues: "it", "this turn" or "the goal"
+ * @param {string} control Continue or Resume goal
+ */
+function refusedWhileConnected(work, control) {
+  return "the AI still says it isn't signed in, although AI Accounts shows the account connected. Sign in to it again " +
+    `in AI Accounts, and Vibe64 continues ${work}, or choose ${control} to try again now.`;
+}
+
+/**
  * The error of a request whose turn its AI account stopped, which its Continue control shows while it waits for an
- * account, or of such a goal, which its Resume goal control shows: signed out, or refused with `error`.
+ * account, or of such a goal, which its Resume goal control shows: signed out, refused with `error`, or refused the
+ * sign-in again while AI Accounts shows the account connected (`connected`).
  * @param {string} cause
  * @param {string} [error]
- * @param {{ goal?: boolean }} [options]
+ * @param {{ goal?: boolean, connected?: boolean }} [options]
  */
-function turnInterruptionAccountWait(cause, error = "", { goal = false } = {}) {
+function turnInterruptionAccountWait(cause, error = "", { goal = false, connected = false } = {}) {
   const work = goal ? "the goal" : "this turn";
+  if (connected) {
+    const text = refusedWhileConnected(work, goal ? "Resume goal" : "Continue");
+    return text[0].toUpperCase() + text.slice(1);
+  }
   return cause === TURN_INTERRUPTION_CAUSES.SIGN_IN && !error
     ? `Sign in to the AI account again in AI Accounts, and Vibe64 continues ${work}.`
     : `${trimEnd(error)}. Vibe64 continues ${work} once an AI account you can use is set in AI Accounts.`;

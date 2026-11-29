@@ -69,8 +69,16 @@ you can't use yet), the entry reads **Not resumed yet:** and says what to do in
 **AI Accounts**: once an account you can use is set there, Vibe64 continues the
 turn by itself, once, whatever it was doing (a plan's step, a request or a
 temporary chat), and the entry after it reads **Resumed after …, with the AI
-account connected now.** In Main chat, the next step above the message box
-says meanwhile what waits, such as **Review (deep) waits for an AI account**
+account connected now.** It does not matter which comes first: when you set the
+account again while the turn is still running, the turn continues by itself as
+soon as it stops, and no **Not resumed yet** entry appears. When the AI says it
+isn't signed in although **AI Accounts** shows the account connected, Vibe64
+continues the turn once by itself; if the AI refuses again straight away, the
+entry reads **Not resumed yet: the AI still says it isn't signed in, although AI
+Accounts shows the account connected.** Sign in to that account again in **AI
+Accounts** (Vibe64 then continues the turn), or choose **Continue** to try now.
+It is never resumed over and over. In Main chat, the next step above the message
+box says meanwhile what waits, such as **Review (deep) waits for an AI account**
 and **It continues by itself once an AI account you can use is set in AI
 Accounts.**, with **Stop** to keep it from continuing (the chat's own **Go to AI
 Accounts** takes you there). If the account can be used again but the turn

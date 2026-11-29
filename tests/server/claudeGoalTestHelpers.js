@@ -112,6 +112,9 @@ async function goalHarness(t, { root: sharedRoot = "", plannedRestart = false } 
   // Claude's sign-in, which JSKIT watches (by its metadata) to read the account's status again: a sign-in rewrites
   // it and a sign-out removes it, as Claude Code does. Until it changes, a status read in this process holds.
   const credentialsPath = path.join(root, "config", ".credentials.json");
+  // While this file exists, Claude's next request in a goal's turn is refused as signed out though its sign-in stays,
+  // as when Claude's own view of it is stale: AI Accounts still shows the account connected.
+  const signInRefusalPath = path.join(root, "next-sign-in-refusal");
   await mkdir(path.dirname(credentialsPath), { recursive: true });
   await writeFile(credentialsPath, "{}");
   await writeFile(command, `#!${process.execPath}
@@ -254,8 +257,9 @@ createInterface({ input: process.stdin }).on('line', async line => {
     // Signed out while it works, the turn ends with Claude Code's own answer to a request its account refused.
     clearInterval(signedOutWatch);
     signedOutWatch = setInterval(() => {
-      if (existsSync(${JSON.stringify(credentialsPath)})) return;
+      if (existsSync(${JSON.stringify(credentialsPath)}) && !existsSync(${JSON.stringify(signInRefusalPath)})) return;
       clearInterval(signedOutWatch);
+      rmSync(${JSON.stringify(signInRefusalPath)}, { force: true });
       const text = 'Invalid API key · Please run /login';
       const answer = { type: 'assistant', uuid: frame.uuid + '-signed-out', parentUuid: frame.uuid, timestamp: new Date().toISOString(),
         isApiErrorMessage: true, error: 'authentication_failed',
@@ -373,6 +377,8 @@ createInterface({ input: process.stdin }).on('line', async line => {
       if (account.loggedIn) await writeFile(credentialsPath, JSON.stringify({ signedIn: account.email }));
       else await rm(credentialsPath, { force: true });
     },
+    /** Claude refuses its next request in a goal's turn as signed out, while AI Accounts shows the account connected. */
+    refuseSignIn: () => writeFile(signInRefusalPath, ""),
     inProject: operation => runWithProjectRequestContext({ ...goalProject, vibe64User: null }, operation),
     /** The next server; `beforeStart` runs once the server before it has stopped (as a host's step between them). */
     async restart({ graceful = true, beforeStart } = {}) {

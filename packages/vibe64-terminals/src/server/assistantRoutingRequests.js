@@ -258,6 +258,14 @@ const owesStep = (state) => Boolean(state?.followup?.owed) && state.status === "
 const waitsForAccount = assistantAwaitsAccount;
 
 /**
+ * Whether the saved request's turn is at work: sent and accepted, its end not yet decided, and not stopped. An AI
+ * account set now may come before that end (continueAfterAccountSet notes it on the request).
+ * @param {object | null} state the saved routing request
+ */
+const turnAtWork = (state) => state?.status === "working" && state.delivery === "accepted" && Boolean(state.turnId) &&
+  !state.stopped && !state.cancelled;
+
+/**
  * Whether `input` is another session's message while the request owes its step: not the person's word, it never
  * replaces that step, and runs as its own turn as written (assistantRoutingAdmission.js).
  * @param {object | null} state the saved routing request
@@ -323,6 +331,7 @@ export {
   recentVisibleMessages,
   turnLastUserMessageId,
   savesAutomatically,
+  turnAtWork,
   userTurnsSince,
   usesWorkPlan,
   waitsForAccount,
