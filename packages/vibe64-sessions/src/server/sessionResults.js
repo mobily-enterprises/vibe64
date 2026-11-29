@@ -28,6 +28,9 @@ const SERVER_ONLY_METADATA = new Set(["assistant_changeover"]);
 // session's and each connected copy's commit and changes, each step's digests and the managed resources' identity.
 // Pages show the preparation's status, step, diagnostic and output.
 const SERVER_ONLY_WORKSPACE_SETUP = new Set(["preparedSteps", "preparedTree", "recipeHash", "resourceIdentity"]);
+// A listed session's preparation also leaves out its output, up to 32 KB of what its steps printed: a page shows it
+// only for the session it shows (its Preparing workspace panel and Fix it with AI task), from that session's own read.
+const UNLISTED_WORKSPACE_SETUP = new Set([...SERVER_ONLY_WORKSPACE_SETUP, "transcript"]);
 
 /** The entries of `record` whose names `hidden` does not hold. */
 function withoutNames(record, hidden) {
@@ -35,17 +38,24 @@ function withoutNames(record, hidden) {
 }
 
 /**
- * A listed session as pages and the assistant's tools receive it: its metadata and workspace preparation without the
- * values only the server reads, so every list refresh carries what pages show.
+ * A session without the metadata and workspace preparation values `hiddenSetup` names.
+ * @param {object} session
+ * @param {Set<string>} hiddenSetup
  */
-function publicSessionSummary(session = {}) {
+function shownSession(session, hiddenSetup) {
   return {
     ...session,
     ...(isPlainObject(session.metadata) ? { metadata: withoutNames(session.metadata, SERVER_ONLY_METADATA) } : {}),
-    ...(isPlainObject(session.workspaceSetup)
-      ? { workspaceSetup: withoutNames(session.workspaceSetup, SERVER_ONLY_WORKSPACE_SETUP) }
-      : {})
+    ...(isPlainObject(session.workspaceSetup) ? { workspaceSetup: withoutNames(session.workspaceSetup, hiddenSetup) } : {})
   };
+}
+
+/**
+ * A listed session as pages and the assistant's tools receive it: its metadata and workspace preparation without the
+ * values only the server reads, and its preparation without its output, so every list refresh carries what pages show.
+ */
+function publicSessionSummary(session = {}) {
+  return shownSession(session, UNLISTED_WORKSPACE_SETUP);
 }
 
 /**
@@ -54,7 +64,7 @@ function publicSessionSummary(session = {}) {
  */
 function publicSession(session = {}, extra = {}) {
   return {
-    ...publicSessionSummary(session),
+    ...shownSession(session, SERVER_ONLY_WORKSPACE_SETUP),
     ...(Array.isArray(session.agentRuns) ? { agentRuns: session.agentRuns.map(publicAgentRun) } : {}),
     ...extra,
     ok: true

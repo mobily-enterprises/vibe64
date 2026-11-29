@@ -232,8 +232,11 @@ Only preparation reads these records. Pages and the assistant's tools receive a
 session's `workspaceSetup` without `preparedTree`, `preparedSteps`, `recipeHash`
 and `resourceIdentity` (`sessionResults.js`, in the session list, the archived
 list, a session's read and every answer built from a session), and the server's
-own session reads keep them. Evidence:
-`tests/server/sessionPagePayload.unit.test.js`.
+own session reads keep them. The session list and the archived list also leave
+out each session's `transcript`, up to 32 KB of what its steps printed: a page
+shows it only for the session it shows (its preparation card and the
+`workspace-setup` AI task), from that session's own read, which keeps it.
+Evidence: `tests/server/sessionPagePayload.unit.test.js`.
 
 Update waits inside its admission for a preparation already running, reporting
 the running step as Update progress, so that run never records the updated source
