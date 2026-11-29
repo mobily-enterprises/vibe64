@@ -108,14 +108,16 @@ function createColleagueRecords({
         ...(record.conversationSummary ? { summary: record.conversationSummary } : {})
       };
     },
-    async writeRecord(key, { turns, metadata, summary }, transaction) {
+    async writeRecord(key, { metadata, summary }, transaction) {
       const state = serviceState.conversationOwners.get(key);
       if (!state || state.record.runtimeId !== key) {
         throw failure("Previous Colleague conversations are read-only.", "conversation_forbidden", 403, {
           messageCode: "vibe64_colleague_previous_conversation_read_only"
         });
       }
-      const conversationLog = await Promise.all([...turns.keys()].map(id => transaction.readTurn(id)));
+      // Every turn as JSKIT reads it, with the revision stamps its runtime reads back: an engine returning to the
+      // chat, an open and a Codex turn's end read only the turns changed since a saved revision. readTurn drops them.
+      const { turns: conversationLog } = await transaction.readChangesAfter(-1);
       decorateOperationReceipts(state, conversationLog);
       const selected = state.selecting;
       const selectedConfiguration = selected?.configuration;

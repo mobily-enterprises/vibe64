@@ -61,10 +61,11 @@ export async function prepareCopiedColleagueConversation(record, ownerKey, { at 
         turns: new Map(chat.conversationLog.map(turn => [turn.turnId, turn])),
         ...(chat.conversationSummary ? { summary: chat.conversationSummary } : {})
       }),
-      async writeRecord(_key, { turns, metadata, summary }, transaction) {
+      async writeRecord(_key, { metadata, summary }, transaction) {
         chat.conversationMetadata = metadata;
         if (summary) chat.conversationSummary = summary;
-        chat.conversationLog = await Promise.all([...turns.keys()].map(id => transaction.readTurn(id)));
+        // With their revision stamps, as Colleague saves them, so the cursors copied in its metadata still match it.
+        chat.conversationLog = (await transaction.readChangesAfter(-1)).turns;
       }
     });
     await storage.write(chat.runtimeId, transaction => prepareConversationRuntimeCopy(transaction, { at }));
