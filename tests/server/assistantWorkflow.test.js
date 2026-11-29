@@ -456,6 +456,20 @@ test("a final question without an outcome is never resumed from the saved reques
   assert.equal(f.sends.length, 2); assert.equal(f.sends[1].input.messageId, "answer-1"); assert.equal(f.state().messageId, "answer-1");
 });
 
+test("Stop of a request whose final question waits for the person ends that wait instead of answering it: no turn of its own is left to interrupt, and Continue carries it on", async t => {
+  // The next step's Stop beside "… needs you" (29 Nov 2026): its turn was sent and ended asking, so nothing runs.
+  const f = await fixture(t); await f.service.send("session-1", request, f.context);
+  await report(f, "continue"); askPerson(f);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.deepEqual([f.state().status, f.state().delivery, f.state().awaitingAnswer], ["waiting", "accepted", true]);
+  assert.equal(await f.service.stop("session-1", f.context), true, "Stop has no turn of its own to interrupt");
+  assert.deepEqual([f.state().status, f.state().stopped, f.state().awaitingAnswer, f.state().error], ["waiting", true, undefined, undefined]);
+  assert.equal(f.sends.length, 1, "nothing starts by itself");
+  await f.service.send("session-1", { messageId: request.messageId, reviewAction: "retry" }, f.context);
+  assert.equal(f.sends.length, 2, "Continue carries it on, no longer refused as an answer still owed");
+  assert.deepEqual([f.state().status, f.state().stopped], ["working", false]);
+});
+
 const checkedPlan = planDocument() + "\n- [x] Required-name validation verified\n";
 async function completePlan(f, role = "review") {
   const plan = await readWorkPlan(f.context);
