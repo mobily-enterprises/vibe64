@@ -79,8 +79,11 @@ told and are simply ended by the restart.
 Once the workspace is back, every page shows a green message, once:
 
 > Restarted for an update at 07:40. Nothing was lost. The AI that was working
-> picked up where it left off. Stopped then: the command npm test (Checkout
-> form).
+> picked up where it left off. Stopped then: in the session “Checkout form”,
+> the command `npm test`.
+
+A long command shows as its beginning, cut between words with an ellipsis;
+the AI's note in that session's chat has the whole command.
 
 The AI in each session that was working resumes by itself, told what was
 stopped ("Restarted at 07:40. This was stopped: your turn; the command
