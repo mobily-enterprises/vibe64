@@ -150,6 +150,12 @@ test("with nothing waiting, the plan's passes left have one Continue; a goal wai
   const goal = next({ goal: { status: "paused", objective: "Ship the threads report" } });
   assert.deepEqual([goal.state, goal.headline, goal.supporting, goal.next], ["goal", "Goal paused", "Continue starts its next turn.", "Goal: Ship the threads report"]);
   assert.deepEqual(goal.primary, { kind: "goal", label: "Continue", enabled: true, waits: "", progress: "" });
+  // A goal's Continue is a goal command, so as the Goal menu's Resume goal did it goes while an answer runs (a Codex goal
+  // paused mid-answer), and waits only for the person's message being sent.
+  const midAnswer = next({ goal: { status: "paused" }, running: true, busy: "turn" });
+  assert.deepEqual(midAnswer.primary, { kind: "goal", label: "Continue", enabled: true, waits: "", progress: "" });
+  assert.deepEqual(next({ goal: { status: "paused" }, busy: "message" }).primary,
+    { kind: "goal", label: "Continue", enabled: false, waits: "available once your message is sent", progress: "" });
   const limited = next({ goal: { status: "usageLimited", resumesAt: 1_800_000_000 } });
   assert.deepEqual([limited.headline, limited.supporting, limited.primary.label], ["Goal waits for the usage limit", "Vibe64 continues it at 13:32.", "Continue"]);
   assert.equal(next({ goal: { status: "usageLimited", outOfCredit: true } }).headline, "Goal out of credit");
