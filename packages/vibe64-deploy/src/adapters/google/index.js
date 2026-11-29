@@ -1,5 +1,5 @@
 import { imageUpload } from "../../image.js";
-import { needAs } from "../mobilynet/declaration.js";
+import { needAs } from "../mobilynet/needs.js";
 import { HEALTH_RANGES, SERVICE_PORT, createGoogleBase } from "./base.js";
 import { createGoogleFrontends } from "./frontends.js";
 import { offerOf } from "./prices.js";

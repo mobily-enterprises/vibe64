@@ -143,8 +143,8 @@ test("a bucket's driver is a setting its release fixes at s3, a database's url i
   assert.deepEqual(refused, {
     code: "vibe64_app_package_need_unnamed",
     message: "Resource files names no setting its mobilynet link fills: its bindings in genesis/stack.md give only MEMOBOT_FILES_DRIVER, which its "
-      + "release fixes at s3. Bind it at least one of bucket, region, endpoint, accessKeyId or secretAccessKey (the coding agent can do this), Save, "
-      + "then deploy to production."
+      + "release fixes at s3. Bind at least one of bucket, region, endpoint, accessKeyId or secretAccessKey to a setting the app reads (the coding "
+      + "agent can do this), Save, then deploy to production."
   });
   assert.throws(() => servicePackages({ app: "memobot", deployment: DEPLOYMENT, needs: driverOnly, settings: settingsPerService(driverOnly) }),
     { code: "vibe64_app_package_need_unnamed", status: 422 });

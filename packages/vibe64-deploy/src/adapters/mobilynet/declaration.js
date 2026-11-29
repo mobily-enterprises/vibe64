@@ -36,6 +36,9 @@
 
 import { SERVICE_SETTING, buildLeadsOf, serviceAppName } from "../../builds.js";
 import { MACHINE_SETUP_FILE, stackSettingsPerService, withRootFile } from "../../package.js";
+import {
+  LINK_FIELDS, MOBILYNET_INTERFACES, declarationNeeds, needAs, needFieldOf, resourceValues, unnamedNeedProblem
+} from "./needs.js";
 import { runtimeSets, shellReadOnly } from "./settingNames.js";
 
 /**
@@ -288,8 +291,8 @@ function stepLines(role, step) {
  * @param {Record<string, { type: string, secret: boolean, required: boolean, description?: string }>} app.settings
  * @param {string} [app.workdir] the folder of the release the steps run in
  * @param {{ prepare?: Step | null, build?: Step | null, migrate?: Step | null, serve: Step & { defaults?: Record<string, string> } }} app.steps
- * @param {Array<{ interface: string, as: string }>} [app.needs] what the app needs a hosted service for, each giving it
- *   settings `<AS>_<FIELD>` once linked (mobilynetNeeds.js)
+ * @param {Array<{ interface: string, as: string, settings: Record<string, string> }>} [app.needs] what the app needs a
+ *   hosted service for, each naming the settings its link fills (declarationNeeds)
  * @param {string[]} [app.bindingLines] the service's lines, after the settings are exported, that set the names the
  *   app reads from those settings (mobilynetNeeds.js bindingExportLines)
  * @param {ReadonlyArray<string>} [app.packages] the Deployment's own packages (`- Packages:`), on top of the base's and
@@ -392,40 +395,9 @@ function appPackage({
   return { declaration, scripts };
 }
 
-// How Production's neutral needs (needs.js) become mobilynet's. A resource kind is one of mobilynet's interfaces, which a
-// hosted service provides and an app's release declares as a need (`needs: [{ interface, as }]` in its mobilynet.json);
-// linking the hosted service to the App Service gives the app the interface's fields as settings named `<AS>_<FIELD>`
-// (mobilynet's needSettingName). The declaration names the needs and writes, in the app's service script, the settings
-// the app's own bindings name from those; the steps link each hosted service under the same `as`.
-
-/** mobilynet's interface for each resource kind Production runs. */
-const MOBILYNET_INTERFACES = Object.freeze({ mysql: "mysql", postgresql: "postgresql", redis: "redis", bucket: "s3" });
-/** The fields a link of each interface gives a service, each a setting `<AS>_<FIELD>` (mobilynet's interface registry). */
-const DATABASE_FIELDS = Object.freeze(["host", "port", "database", "user", "password", "sslmode"]);
-const LINK_FIELDS = Object.freeze({
-  mysql: DATABASE_FIELDS,
-  postgresql: DATABASE_FIELDS,
-  redis: Object.freeze(["host", "port", "username", "password", "db"]),
-  s3: Object.freeze(["endpoint", "region", "bucket", "accessKeyId", "secretAccessKey"])
-});
-const AS_MAX = 24;
-
-/**
- * A resource's need name (`as`) at mobilynet: V64_ and its id in capitals, so it never meets a setting of the app's own.
- * @param {string} resourceId
- */
-function needAs(resourceId) {
-  return `V64_${String(resourceId).toUpperCase().replace(/[^A-Z0-9]/gu, "_")}`.slice(0, AS_MAX);
-}
-
 /** The setting mobilynet gives a need's field: `<AS>_<FIELD>`, camelCase as UPPER_SNAKE. @param {string} as @param {string} field */
 function needSetting(as, field) {
   return `${as}_${field.replace(/([a-z0-9])([A-Z])/gu, "$1_$2").toUpperCase()}`;
-}
-
-/** The release declaration's needs. @param {{ resources: Array<{ id: string, kind: string }> }} needs */
-function declarationNeeds(needs) {
-  return needs.resources.map((resource) => ({ interface: MOBILYNET_INTERFACES[resource.kind], as: needAs(resource.id) }));
 }
 
 // Which interface field each binding semantic reads, where it reads one field.
@@ -434,16 +406,6 @@ const FIELD_OF = Object.freeze({
   redis: Object.freeze({}),
   bucket: Object.freeze({ bucket: "bucket", region: "region", endpoint: "endpoint", accessKeyId: "accessKeyId", secretAccessKey: "secretAccessKey" })
 });
-
-/**
- * The field of a resource's link a binding semantic is given (`host`, `user`, `bucket`...), or null for one made from
- * several (a database's or Redis's `url`, the password with them) or a constant (a bucket's `driver`, `s3`).
- * @param {string} kind the resource's kind @param {string} semantic
- */
-function bindingField(kind, semantic) {
-  const group = kind === "mysql" || kind === "postgresql" ? "database" : kind;
-  return FIELD_OF[group]?.[semantic] ?? null;
-}
 
 /**
  * The service script's lines that set each setting the app's bindings name from the need's settings: a field as it
@@ -486,22 +448,26 @@ function declarationError({ code, message }) {
 /**
  * Why mobilynet can't take a package for these services, as `{ code, message }`, or null: a Deployment that isn't
  * ready, a runtime or sandbox allowance no package can declare yet, a health path check can't ask, a service's
- * packages mobilynet can't take, a setting a service would be given by a name mobilynet gives every process itself or
- * bash holds read-only, or a service
+ * packages mobilynet can't take, a resource whose need would name no setting, a setting a service would be given by a
+ * name mobilynet gives every process itself or bash holds read-only, or a service
  * given more settings than its region holds, its Production Env entries and its links' counted with the Stack's. Each
  * names the service and the fix.
  * @param {any} deployment the Stack's Deployment section as public Vibe64 inspected it (v2)
  * @param {Record<string, Record<string, object>>} [settings] each service's settings (package.js settingsPerService)
- * @param {{ settingsMax?: number }} [limits] how many settings and secrets an App Service of the region holds now (the
- *   adapter's serviceSettingsMax), SERVICE_SETTINGS_FALLBACK when not given
+ * @param {{ needs: any, settingsMax?: number }} [options] `needs` needsOfStack's needs, whose resources name the settings
+ *   their links fill; `settingsMax` how many settings and secrets an App Service of the region holds now (the adapter's
+ *   serviceSettingsMax), SERVICE_SETTINGS_FALLBACK when not given
  */
-function servicePackagesProblem(deployment, settings = {}, { settingsMax = SERVICE_SETTINGS_FALLBACK } = {}) {
+function servicePackagesProblem(deployment, settings = {}, { needs, settingsMax = SERVICE_SETTINGS_FALLBACK } = {}) {
   if (deployment?.status !== "ready" || !Array.isArray(deployment.services) || deployment.services.length === 0) {
     return {
       code: "vibe64_app_package_deployment_unready",
       message: `Vibe64 makes mobilynet.json from the Stack's Deployment section, which isn't ready: ${deployment?.diagnostics?.[0]?.message || "the Stack has none."}`
     };
   }
+  if (!Array.isArray(needs?.resources)) throw new TypeError("servicePackagesProblem reads the needs (needsOfStack): pass them as { needs }.");
+  const unnamed = unnamedNeedProblem(needs);
+  if (unnamed) return unnamed;
   const runtimes = deployment.runtimeRequirements.map((runtime) => STACK_RUNTIME_PACKS[runtime] ?? runtime);
   const unsupported = unsupportedRuntimes(runtimes);
   if (unsupported.length > 0) {
@@ -633,7 +599,7 @@ function unionSettings(each) {
  *   the services of one build sharing one declaration
  */
 function servicePackages({ app, deployment, needs, settings, settingsMax, defaults = {} }) {
-  const problem = servicePackagesProblem(deployment, settings, { settingsMax });
+  const problem = servicePackagesProblem(deployment, settings, { needs, settingsMax });
   if (problem) throw declarationError(problem);
   const runtimes = deployment.runtimeRequirements.map((runtime) => STACK_RUNTIME_PACKS[runtime]);
   const step = (role) => {
@@ -657,7 +623,7 @@ function servicePackages({ app, deployment, needs, settings, settingsMax, defaul
       port: SERVICE_PORT,
       healthPath: services[0].readyWhen.path,
       runtimes,
-      settings: unionSettings(services.map((service) => declared[service.id] ?? {})),
+      settings: { ...unionSettings(services.map((service) => declared[service.id] ?? {})), ...resourceValues(needs) },
       workdir: deployment.workdir,
       needs: declarationNeeds(needs),
       bindingLines: bindingExportLines(needs),
@@ -718,15 +684,13 @@ export {
   STACK_RUNTIME_PACKS,
   appHome,
   appPackage,
-  bindingExportLines,
-  bindingField,
   commandOf,
   declarationNeeds,
   healthPathProblem,
   instanceFactLines,
   machineFeaturesOf,
   needAs,
-  needSetting,
+  needFieldOf,
   packagesProblem,
   requiredPackagesOf,
   serviceAppName,

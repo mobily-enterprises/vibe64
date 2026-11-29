@@ -15,7 +15,7 @@
 // The credential is the client's: the person's own keys, signed here, or a gateway that signs for a short-lived token.
 // AWS has no leases: an adapter takes none, safe while one editor deploys an environment.
 import { imageUpload } from "../../image.js";
-import { needAs } from "../mobilynet/declaration.js";
+import { needAs } from "../mobilynet/needs.js";
 import { uploadRelease } from "./build.js";
 import { SERVICE_PORT, VPC_CIDR, createContext, slug } from "./context.js";
 import { domainRecords, ensureDomain } from "./domain.js";

@@ -159,7 +159,7 @@ function needsErrors(needs, settings) {
       errors[at] = "An object with interface and as.";
       return;
     }
-    const unknown = Object.keys(need).find((key) => !["interface", "as"].includes(key));
+    const unknown = Object.keys(need).find((key) => !["interface", "as", "settings"].includes(key));
     if (unknown) errors[at] = `Unknown field ${unknown}.`;
     else if (!interfaceNamed(need.interface)) errors[at] = "interface: one MobilyNet provides, such as postgresql.";
     else if (typeof need.as !== "string" || !NEED_NAME.test(need.as)) errors[at] = "as: a capital letter, then up to 23 capital letters, digits and underscores, such as DB.";
@@ -221,7 +221,7 @@ function declarationOf(archive, appName) {
     if (why) errors["declaration.build.setup"] = why;
   }
   if (Object.keys(errors).length > 0) return { errors };
-  return { declaration: { ...raw, needs: (raw.needs ?? []).map((need) => ({ interface: need.interface, as: need.as })) } };
+  return { declaration: { ...raw, needs: (raw.needs ?? []).map((need) => ({ interface: need.interface, as: need.as, ...(isRecord(need.settings) ? { settings: { ...need.settings } } : {}) })) } };
 }
 
 // What a release key signs: this context, then the manifest's bytes, never the manifest alone (releaseSignature.js).
