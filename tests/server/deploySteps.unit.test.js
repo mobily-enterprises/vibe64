@@ -1182,7 +1182,7 @@ test("the migrations run once per Deploy as the first release's task, before any
   // One task for both services, of their one app, which runs the service's own migrate script (by its V64_SERVICE).
   for (const service of ["computers", "web"]) {
     const declaration = releaseOf("c1", stackOf()).declarations[service];
-    assert.match(declaration.tasks.migrate.command, /^systemd-run .* --uid=memobot-web .* bash vibe64-app\/migrate\.sh$/u);
+    assert.equal(declaration.tasks.migrate.command, "bash vibe64-app/migrate.sh", "mobilynet runs it as the app's login");
   }
   assert.deepEqual(made.record.migrated.map((one) => one.release), ["c1"]);
 

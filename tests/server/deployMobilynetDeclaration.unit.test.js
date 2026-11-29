@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -17,8 +17,8 @@ import {
 } from "../../packages/vibe64-deploy/src/adapters/mobilynet/declaration.js";
 import { CATALOGUE } from "../../packages/vibe64-deploy/src/adapters/mobilynet/standIn/catalogue.js";
 
-// The package Vibe64 hands mobilynet for an app: its mobilynet.json in mobilynet's build model, and its build and
-// service scripts, run here by bash and jq as mobilynet would run them.
+// The package Vibe64 hands mobilynet for an app: its mobilynet.json in mobilynet's build model, and its build, service
+// and profile scripts, run here by bash as mobilynet would run them, with the environment it gives every process.
 const exec = promisify(execFile);
 
 const SHOP = Object.freeze({
@@ -36,18 +36,14 @@ const SHOP = Object.freeze({
   }
 });
 
-// The migrate task's command: systemd-run, a program of the base, which runs the release's migrate script as the
-// service's login in the app's folder, with the services' environment and the settings mobilynet gave root.
-const MIGRATE_TASK = "systemd-run --pipe --wait --collect --service-type=exec --same-dir --uid=shop "
-  + "--property=EnvironmentFile=/etc/mobilynet/service.env --property=LoadCredential=settings.json:/run/mobilynet/apps/shop/settings.json "
-  + "bash vibe64-app/migrate-web.sh";
+// The migrate task's command: mobilynet runs a release task as the app's login, with the app's environment.
+const MIGRATE_TASK = "bash vibe64-app/migrate-web.sh";
 
-test("an app's mobilynet.json is built by its build block, and its start, check and migrate task run no file of the app's as root", () => {
+test("an app's mobilynet.json is built by its build block, has no start, its check runs no file of the app's as root, and its migrate task and profile are the app's own", () => {
   assert.deepEqual(appPackage(SHOP).declaration, {
     name: "shop",
-    requiredPackages: ["bash", "coreutils", "curl", "jq", "nodejs_26", "corepack"],
+    requiredPackages: ["bash", "coreutils", "curl", "nodejs_26", "corepack"],
     build: { command: "bash vibe64-app/build.sh", cache: ["~/.npm"], output: ["."] },
-    start: "install -D --owner=shop --mode=0400 /run/mobilynet/apps/shop/settings.json /run/app-settings/shop/settings.json",
     services: [{ name: "web", command: "bash vibe64-app/serve-web.sh", user: "shop", port: 3000, healthPath: "/api/health" }],
     check: "curl --fail --silent --show-error --output /dev/null --retry 30 --retry-delay 3 --retry-all-errors "
       + "--retry-max-time 100 --max-time 10 http://127.0.0.1:3000/api/health",
@@ -63,7 +59,8 @@ test("an app's mobilynet.json is built by its build block, and its start, check 
       V64_PRIVATE_ADDRESS: { type: "string", value: { mobilynet: "privateAddress" } },
       V64_WORK_DIR: { type: "string", value: "/srv/shop" }
     },
-    tasks: { migrate: { command: MIGRATE_TASK } }
+    tasks: { migrate: { command: MIGRATE_TASK } },
+    profile: "vibe64-app/profile"
   });
   // A service reached at each instance has its own address too, mobilynet's internal URL of the instance; a service's
   // `- Setting` lines are values its release fixes.
@@ -94,7 +91,7 @@ test("a Deployment's own packages go on top of the base's and the runtime's, and
     sandboxAllowances: ["fuse", "gvisor"]
   });
   // Each once, in order: the base's, the runtime's, then the Deployment's.
-  assert.deepEqual(declaration.requiredPackages, ["bash", "coreutils", "curl", "jq", "nodejs_26", "corepack", "git", "gnutar",
+  assert.deepEqual(declaration.requiredPackages, ["bash", "coreutils", "curl", "nodejs_26", "corepack", "git", "gnutar", "jq",
     "python313Packages.pip", "gcc-unwrapped^lib"]);
   assert.deepEqual(declaration.machineFeatures, ["fuse", "userns"]);
   assert.deepEqual(appPackage({ ...SHOP, sandboxAllowances: ["gvisor"] }).declaration.machineFeatures, ["userns"]);
@@ -107,17 +104,16 @@ test("a Deployment's own packages go on top of the base's and the runtime's, and
   assert.match(packagesProblem(["git", "not a package", "gcc^lib^dev"], ["node26"]),
     /^"not a package", "gcc\^lib\^dev" aren't packages' names: give each as nixpkgs names it/u);
   assert.match(packagesProblem(["../git"], []), /^"\.\.\/git" isn't a package's name/u);
-  const many = Array.from({ length: 195 }, (_, at) => `package${at}`);
-  assert.equal(packagesProblem(many.slice(0, 194), ["node26"]), "");
+  const many = Array.from({ length: 196 }, (_, at) => `package${at}`);
+  assert.equal(packagesProblem(many.slice(0, 195), ["node26"]), "");
   assert.match(packagesProblem(many, ["node26"]), /that is 201 packages, and mobilynet takes at most 200\./u);
 });
 
-test("the build script runs Prepare then Build, and the service exports its settings, then serves without migrating", async (t) => {
+test("the build script runs Prepare then Build, the service only Serve in the work folder with the environment mobilynet gives it, and the profile makes the sign-in folder", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-published-app-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  // Each step writes what it saw; the service's settings file is the test's, where start would leave it.
-  const record = (role) => ({ command: `printf '%s %s %s\\n' ${role} "\${NODE_ENV-unset}" "\${WEIRD-unset}" >> ${root}/steps` });
-  const settingsFile = path.join(root, "settings.json");
+  // Each step writes what it saw.
+  const record = (role) => ({ command: `printf '%s %s %s %s\\n' ${role} "\${NODE_ENV-unset}" "\${WEIRD-unset}" "$(basename "$PWD")" >> ${root}/steps` });
   const { scripts } = appPackage({
     ...SHOP,
     workdir: "app",
@@ -126,23 +122,37 @@ test("the build script runs Prepare then Build, and the service exports its sett
   await mkdir(path.join(root, "release/app"), { recursive: true });
   for (const [file, text] of Object.entries(scripts)) {
     await mkdir(path.dirname(path.join(root, "release", file)), { recursive: true });
-    await writeFile(path.join(root, "release", file), text.replace("/run/app-settings/shop/settings.json", settingsFile));
+    await writeFile(path.join(root, "release", file), text);
   }
-  const run = (file) => exec("bash", [file], { cwd: path.join(root, "release"), env: { PATH: process.env.PATH } });
+  const run = (file, env = {}) => exec("bash", [file], { cwd: path.join(root, "release"), env: { PATH: process.env.PATH, ...env } });
 
   await run("vibe64-app/build.sh");
-  assert.equal(await readFile(path.join(root, "steps"), "utf8"), "prepare unset unset\nbuild unset unset\n");
-
-  // Without its settings the service stops at once, naming where they should be.
-  await assert.rejects(run("vibe64-app/serve-web.sh"), (error) => error.stderr.includes(`No settings at ${settingsFile}`));
-  const signIns = path.join(root, "home/auth");
-  await writeFile(settingsFile, JSON.stringify({ NODE_ENV: "staging", WEIRD: "it's $HOME `x`", AUTH_LOCAL_STORE_DIR: signIns, "bad-name": "x" }));
+  assert.equal(await readFile(path.join(root, "steps"), "utf8"), "prepare unset unset app\nbuild unset unset app\n");
   await rm(path.join(root, "steps"));
-  await run("vibe64-app/serve-web.sh");
-  // A setting wins over Serve's default; quotes and $ stay as they are; Serve runs in the work folder, and no Migrate.
-  assert.equal(await readFile(path.join(root, "steps"), "utf8"), "serve staging it's $HOME `x`\n");
-  assert.ok((await exec("test", ["-d", signIns]).then(() => true)), "the sign-in folder is made");
-  assert.match(scripts["vibe64-app/serve-web.sh"], /^if \[ -z "\$\{LOG_LEVEL\+set\}" \]; then export LOG_LEVEL='info'; fi$/mu);
+  // mobilynet gives the service its settings, Serve's defaults among them, as its environment: the script reads none
+  // and sets none, so quotes and $ stay as they are. It serves in the work folder, and never migrates.
+  await run("vibe64-app/serve-web.sh", { NODE_ENV: "staging", WEIRD: "it's $HOME `x`" });
+  assert.equal(await readFile(path.join(root, "steps"), "utf8"), "serve staging it's $HOME `x` app\n");
+  assert.equal(scripts["vibe64-app/serve-web.sh"], [
+    "#!/usr/bin/env bash",
+    "# Made by Vibe64: the app's service web, with the settings mobilynet gives every process of the app as its environment. "
+      + "It serves; the release's migrate task migrates, once per Deploy.",
+    "set -euo pipefail",
+    "cd -- 'app'",
+    `printf '%s %s %s %s\\n' serve "\${NODE_ENV-unset}" "\${WEIRD-unset}" "$(basename "$PWD")" >> ${root}/steps`,
+    ""
+  ].join("\n"));
+  for (const text of Object.values(scripts)) assert.doesNotMatch(text, /jq|settings\.json|_mobilynet|LOG_LEVEL/u, "no script reads or sets a setting");
+
+  // The profile, which bash reads before each of the app's own processes: the app's folder is read-only, so sign-ins
+  // kept in files live where AUTH_LOCAL_STORE_DIR says, in the login's home; without it, it makes nothing.
+  const signIns = path.join(root, "home/auth");
+  const profiled = (env) => exec("bash", ["-c", "set -euo pipefail; source vibe64-app/profile"], { cwd: path.join(root, "release"), env: { PATH: process.env.PATH, ...env } });
+  await profiled({});
+  await assert.rejects(readdir(path.join(root, "home")), { code: "ENOENT" });
+  await profiled({ AUTH_LOCAL_STORE_DIR: signIns });
+  assert.deepEqual(await readdir(signIns), [], "the sign-in folder is made");
+  assert.equal(scripts["vibe64-app/profile"].split("\n").filter((line) => line && !line.startsWith("#")).length, 1, "one line");
 });
 
 // An app's postgresql runtime gives it the PostgreSQL tools (psql, pg_dump, pg_restore) of the server Production links
@@ -164,7 +174,7 @@ test("a python app's build points the release's native modules at the libraries 
     workdir: "app",
     steps: { prepare: { command: "touch prepared", label: "Install dependencies" }, serve: { command: ".venv/bin/python -m shop" } }
   });
-  assert.deepEqual(declaration.requiredPackages, ["bash", "coreutils", "curl", "jq", "python313", "python313Packages.pip",
+  assert.deepEqual(declaration.requiredPackages, ["bash", "coreutils", "curl", "python313", "python313Packages.pip",
     "python313Packages.virtualenv", "gcc-unwrapped^lib", "zlib"]);
   assert.deepEqual(declaration.build, { packages: ["patchelf"], command: "bash vibe64-app/build.sh", cache: [], output: ["."] });
 
@@ -229,37 +239,29 @@ test("a python app's build points the release's native modules at the libraries 
   ].join("\n"));
 });
 
-test("the release's migrate task runs its script as the service's login with the settings mobilynet gave root, exporting them as the service does, then migrates in the work folder", async (t) => {
+test("the release's migrate task runs its script as the app's login with the app's environment, then migrates in the work folder", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-published-app-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const record = (role) => ({ command: `printf '%s %s %s\\n' ${role} "\${NODE_ENV-unset}" "$(basename "$PWD")" >> ${root}/steps` });
-  const settingsFile = path.join(root, "settings.json");
   const { declaration, scripts } = appPackage({
     ...SHOP,
     workdir: "app",
     steps: { prepare: record("prepare"), build: record("build"), migrate: record("migrate"), serve: { ...record("serve"), defaults: SHOP.steps.serve.defaults } }
   });
-  // mobilynet takes a release task as { command } alone, which root runs in place of its machine's start.
+  // mobilynet takes a release task as { command } alone, which it runs as the app's login.
   assert.deepEqual(declaration.tasks, { migrate: { command: MIGRATE_TASK } });
-  assert.deepEqual(Object.keys(scripts).sort(), ["vibe64-app/build.sh", "vibe64-app/migrate-web.sh", "vibe64-app/serve-web.sh"]);
+  assert.deepEqual(Object.keys(scripts).sort(), ["vibe64-app/build.sh", "vibe64-app/migrate-web.sh", "vibe64-app/profile", "vibe64-app/serve-web.sh"]);
   await mkdir(path.join(root, "release/app"), { recursive: true });
   for (const [file, text] of Object.entries(scripts)) {
     await mkdir(path.dirname(path.join(root, "release", file)), { recursive: true });
-    await writeFile(path.join(root, "release", file), text.replace("/run/app-settings/shop/settings.json", settingsFile));
+    await writeFile(path.join(root, "release", file), text);
   }
-  // systemd-run gives the migrate script its credentials' folder, which holds the settings as settings.json.
-  const credentials = path.join(root, "credentials");
-  const run = (file, env = {}) => exec("bash", [file], { cwd: path.join(root, "release"), env: { PATH: process.env.PATH, ...env } });
-  await assert.rejects(run("vibe64-app/migrate-web.sh", { CREDENTIALS_DIRECTORY: credentials }),
-    (error) => error.stderr.includes(`No settings at ${credentials}/settings.json`));
-  await mkdir(credentials);
-  await writeFile(path.join(credentials, "settings.json"), JSON.stringify({ NODE_ENV: "staging" }));
-  await writeFile(settingsFile, JSON.stringify({ NODE_ENV: "staging" }));
+  const run = (file) => exec("bash", [file], { cwd: path.join(root, "release"), env: { PATH: process.env.PATH, NODE_ENV: "staging" } });
   await run("vibe64-app/serve-web.sh");
   assert.equal(await readFile(path.join(root, "steps"), "utf8"), "serve staging app\n", "the service migrates nothing");
-  await run("vibe64-app/migrate-web.sh", { CREDENTIALS_DIRECTORY: credentials });
+  const migrated = await run("vibe64-app/migrate-web.sh");
   assert.equal(await readFile(path.join(root, "steps"), "utf8"), "serve staging app\nmigrate staging app\n");
-  assert.doesNotMatch(scripts["vibe64-app/migrate-web.sh"], /app-settings/u, "the task reads no settings file start would write: it runs no start");
+  assert.equal(migrated.stdout, "Migrate: Migrate\n", "it names its step");
 
   // An app with no Migrate step has no task.
   assert.equal(appPackage({ ...SHOP, steps: { ...SHOP.steps, migrate: null } }).declaration.tasks, undefined);

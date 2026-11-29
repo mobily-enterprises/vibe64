@@ -164,16 +164,12 @@ test("a Production Python app's manylinux wheels load from its app folder on mob
   assert.equal((await run("cp", ["-a", `${source}/.`, appFolder])).code, 0);
   await rm(path.join(root, "build"), { recursive: true, force: true });
   assert.equal((await run("chmod", ["-R", "a-w", appFolder])).code, 0);
-  const settings = path.join(root, "settings.json");
-  await writeFile(settings, JSON.stringify({ APP_ENV: "production" }));
-  const serveScript = path.join(root, "serve-web.sh");
-  const serveText = await readFile(path.join(appFolder, "vibe64-app/serve-web.sh"), "utf8");
-  await writeFile(serveScript, serveText.replace(`/run/app-settings/${declaration.name}/settings.json`, settings));
+  // mobilynet gives the service its settings as its environment.
   const machinePath = await profileOf(profile, declaration.requiredPackages);
   await mkdir(path.join(root, "home", declaration.name), { recursive: true });
-  const served = await run("/bin/bash", [serveScript], {
+  const served = await run("/bin/bash", ["vibe64-app/serve-web.sh"], {
     cwd: appFolder,
-    env: { PATH: `${machinePath}:${SYSTEM_PATH}`, HOME: path.join(root, "home", declaration.name), USER: declaration.name, LOGNAME: declaration.name, LANG: "C.UTF-8" }
+    env: { PATH: `${machinePath}:${SYSTEM_PATH}`, HOME: path.join(root, "home", declaration.name), USER: declaration.name, LOGNAME: declaration.name, LANG: "C.UTF-8", APP_ENV: "production" }
   });
   assert.equal(served.code, 0, served.stderr);
   const report = JSON.parse(served.stdout.trim().split("\n").at(-1));

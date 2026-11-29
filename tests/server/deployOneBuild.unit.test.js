@@ -93,25 +93,23 @@ test("two services built from one source are one app at mobilynet: one declarati
   // features for both.
   assert.deepEqual(declaration.services, [{ name: "app", command: "bash vibe64-app/serve.sh", user: "memobot-web", port: 3000, healthPath: "/api/health" }]);
   assert.deepEqual(declaration.machineFeatures, ["userns"]);
-  assert.equal(declaration.tasks.migrate.command.endsWith(" bash vibe64-app/migrate.sh"), true);
+  assert.equal(declaration.tasks.migrate.command, "bash vibe64-app/migrate.sh");
   // A setting one service requires and the other doesn't is declared optional: the engine checks each service's own.
   assert.equal(declaration.settings.MEMOBOT_COMPUTERS_URL.required, false);
   assert.equal(declaration.settings.AUTH_LOCAL_SESSION_SECRET.required, true);
   assert.deepEqual(Object.keys(scripts).sort(), ["vibe64-app/build.sh", "vibe64-app/migrate-computers.sh", "vibe64-app/migrate-web.sh", "vibe64-app/migrate.sh",
-    "vibe64-app/serve-computers.sh", "vibe64-app/serve-web.sh", "vibe64-app/serve.sh"]);
+    "vibe64-app/profile", "vibe64-app/serve-computers.sh", "vibe64-app/serve-web.sh", "vibe64-app/serve.sh"]);
 
-  // The release's service script runs the service V64_SERVICE names, as the instance's login, from the settings start
-  // left; with none, or one the release has no script for, it stops naming why.
+  // The release's service script runs the service V64_SERVICE names, from the environment mobilynet gives every process
+  // of the app; with none, or one the release has no script for, it stops naming why.
   const root = await mkdtemp(path.join(tmpdir(), "deploy-one-build-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, "vibe64-app"));
-  await writeFile(path.join(root, "vibe64-app/serve.sh"), scripts["vibe64-app/serve.sh"].replaceAll("/run/app-settings/memobot-web/settings.json", path.join(root, "settings.json")));
+  await writeFile(path.join(root, "vibe64-app/serve.sh"), scripts["vibe64-app/serve.sh"]);
   for (const service of ["web", "computers"]) await writeFile(path.join(root, `vibe64-app/serve-${service}.sh`), `echo "serving ${service}"\n`);
   await chmod(path.join(root, "vibe64-app/serve.sh"), 0o755);
-  const serve = async (settings) => {
-    await writeFile(path.join(root, "settings.json"), JSON.stringify(settings));
-    return exec("bash", ["vibe64-app/serve.sh"], { cwd: root }).then(({ stdout }) => ({ stdout }), (error) => ({ code: error.code, stderr: error.stderr }));
-  };
+  const serve = async (env) => exec("bash", ["vibe64-app/serve.sh"], { cwd: root, env: { PATH: process.env.PATH, ...env } })
+    .then(({ stdout }) => ({ stdout }), (error) => ({ code: error.code, stderr: error.stderr }));
   assert.deepEqual(await serve({ V64_SERVICE: "computers" }), { stdout: "serving computers\n" });
   assert.deepEqual(await serve({ V64_SERVICE: "web" }), { stdout: "serving web\n" });
   const unknown = await serve({ V64_SERVICE: "nothing" });

@@ -15,7 +15,7 @@ import { MEMOBOT_COMPUTERS_PACKAGES, MEMOBOT_DEPLOYMENT_LINES, MEMOBOT_RESOURCES
 
 // The package of a two-service app: one declaration for both at mobilynet (one build), or one per service where the needs
 // build each alone, the settings each service is given, and the serve scripts run in bash as each instance runs them,
-// with the instance facts mobilynet's `_mobilynet` gives.
+// with the environment mobilynet gives every process of the app.
 const exec = promisify(execFile);
 
 const DEPLOYMENT = vibe64DeploymentInspection({
@@ -74,11 +74,10 @@ test("services built together are one declaration, named after the public servic
 
   const { declarations, scripts } = servicePackages({ app: "memobot", deployment: DEPLOYMENT, needs: APART, settings });
   const shared = DEPLOYMENT.packages;
-  const base = ["bash", "coreutils", "curl", "jq", "nodejs_26", "corepack"];
+  const base = ["bash", "coreutils", "curl", "nodejs_26", "corepack"];
   const common = (name) => ({
     name,
     build: { command: "bash vibe64-app/build.sh", cache: ["~/.npm"], output: ["."] },
-    start: `install -D --owner=${name} --mode=0400 /run/mobilynet/apps/${name}/settings.json /run/app-settings/${name}/settings.json`,
     check: "curl --fail --silent --show-error --output /dev/null --retry 30 --retry-delay 3 --retry-all-errors "
       + "--retry-max-time 100 --max-time 10 http://127.0.0.1:3000/api/health",
     logins: [{ name }],
@@ -89,9 +88,8 @@ test("services built together are one declaration, named after the public servic
       { interface: "s3", as: "V64_FILES", settings: { bucket: "MEMOBOT_FILES_BUCKET", region: "MEMOBOT_FILES_REGION", endpoint: "MEMOBOT_FILES_ENDPOINT",
         accessKeyId: "MEMOBOT_FILES_KEY_ID", secretAccessKey: "MEMOBOT_FILES_SECRET" } }
     ],
-    tasks: { migrate: { command: `systemd-run --pipe --wait --collect --service-type=exec --same-dir --uid=${name} `
-      + `--property=EnvironmentFile=/etc/mobilynet/service.env --property=LoadCredential=settings.json:/run/mobilynet/apps/${name}/settings.json `
-      + `bash vibe64-app/migrate-${name.replace("memobot-", "")}.sh` } }
+    tasks: { migrate: { command: `bash vibe64-app/migrate-${name.replace("memobot-", "")}.sh` } },
+    profile: "vibe64-app/profile"
   });
   assert.deepEqual(declarations.web, {
     ...common("memobot-web"),
@@ -108,10 +106,11 @@ test("services built together are one declaration, named after the public servic
   });
   // The Production Env is no part of a release: without its entries, or with others, the declarations are the same.
   assert.deepEqual(servicePackages({ app: "memobot", deployment: DEPLOYMENT, needs: APART, settings: settingsPerService(NEEDS) }).declarations, declarations);
-  // The shared packages once: jq is the base's and the Stack's.
+  // jq is the Stack's alone now: no script of the release reads the settings.
   assert.equal(declarations.computers.requiredPackages.filter((name) => name === "jq").length, 1);
-  assert.equal(declarations.computers.requiredPackages.length, 4 + 2 + shared.length - 1 + MEMOBOT_COMPUTERS_PACKAGES.length);
-  assert.deepEqual(Object.keys(scripts), ["vibe64-app/build.sh", "vibe64-app/serve-web.sh", "vibe64-app/migrate-web.sh", "vibe64-app/serve-computers.sh", "vibe64-app/migrate-computers.sh"]);
+  assert.equal(declarations.computers.requiredPackages.length, 3 + 2 + shared.length + MEMOBOT_COMPUTERS_PACKAGES.length);
+  assert.deepEqual(Object.keys(scripts), ["vibe64-app/build.sh", "vibe64-app/profile", "vibe64-app/serve-web.sh", "vibe64-app/migrate-web.sh",
+    "vibe64-app/serve-computers.sh", "vibe64-app/migrate-computers.sh"]);
   assert.match(scripts["vibe64-app/build.sh"], /^npm run deploy:prepare\nprintf '%s\\n' 'Build: Build'\nnpm --prefix \.memobot-server-generated\/app run build$/mu);
   // A long app name is shortened so that each service's name fits mobilynet's 32 characters.
   const long = servicePackages({ app: "a-very-long-project-name-for-it", deployment: DEPLOYMENT, needs: APART, settings });
@@ -129,12 +128,10 @@ test("services built together are one declaration, named after the public servic
     // The facts of the build's login, an address of its own as one of its services is reached at each instance; no
     // service's `- Setting` line, which differs by service.
     settings: { ...declared({ ...own, ...generated, AUTH_LOCAL_SETUP_CODE: [true, false], MEMOBOT_COMPUTERS_URL: [false, false] }), ...NODE_DEFAULT, ...facts("memobot-web", { each: true }) },
-    tasks: { migrate: { command: "systemd-run --pipe --wait --collect --service-type=exec --same-dir --uid=memobot-web "
-      + "--property=EnvironmentFile=/etc/mobilynet/service.env --property=LoadCredential=settings.json:/run/mobilynet/apps/memobot-web/settings.json "
-      + "bash vibe64-app/migrate.sh" } }
+    tasks: { migrate: { command: "bash vibe64-app/migrate.sh" } }
   });
-  assert.deepEqual(Object.keys(together.scripts), ["vibe64-app/build.sh", "vibe64-app/serve-web.sh", "vibe64-app/migrate-web.sh", "vibe64-app/serve-computers.sh",
-    "vibe64-app/migrate-computers.sh", "vibe64-app/serve.sh", "vibe64-app/migrate.sh"]);
+  assert.deepEqual(Object.keys(together.scripts), ["vibe64-app/build.sh", "vibe64-app/profile", "vibe64-app/serve-web.sh", "vibe64-app/migrate-web.sh",
+    "vibe64-app/serve-computers.sh", "vibe64-app/migrate-computers.sh", "vibe64-app/serve.sh", "vibe64-app/migrate.sh"]);
   assert.equal(together.scripts["vibe64-app/build.sh"], scripts["vibe64-app/build.sh"]);
   assert.deepEqual([...new Set(Object.values(servicePackages({ app: "a-very-long-project-name-for-it", deployment: DEPLOYMENT, needs: NEEDS, settings }).declarations)
     .map((one) => one.name))], ["a-very-long-project-name-for-web"]);
@@ -377,7 +374,7 @@ test("Production gives TRUSTED_PROXIES only where the provider names the proxies
   assert.match(envEntryProblem({ key: "TRUSTED_PROXIES" }, NEEDS), /TRUSTED_PROXIES is set by Production itself/u);
 });
 
-test("the release's service script runs the instance's service, whose script exports its settings, its resources' names, the instance facts from _mobilynet and its own settings, then serves; its migrate task's exports them and migrates", async (t) => {
+test("the release's service script runs the service its V64_SERVICE names, whose script serves with the environment mobilynet gives it; its migrate task's runs that service's migrate script", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-deploy-serve-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { scripts } = servicePackages({ app: "memobot", deployment: DEPLOYMENT, needs: NEEDS, settings: settingsPerService(NEEDS, ENV) });
@@ -385,61 +382,31 @@ test("the release's service script runs the instance's service, whose script exp
   const bin = path.join(root, "bin");
   await mkdir(bin);
   await writeFile(path.join(bin, "npm"), `#!/bin/sh\necho "npm $*" >> "${root}/steps"\n`);
-  await writeFile(path.join(bin, "node"), `#!/bin/sh\necho "node $*" >> "${root}/steps"\nenv | grep -E '^(V64_|MEMOBOT_COMPUTERS_|NODE_ENV=|DB_HOST=|_mobilynet)' | sort > "${root}/given"\n`);
+  await writeFile(path.join(bin, "node"), `#!/bin/sh\necho "node $*" >> "${root}/steps"\nenv | grep -E '^(V64_|MEMOBOT_COMPUTERS_|DB_HOST=)' | sort > "${root}/given"\n`);
   await Promise.all(["npm", "node"].map((file) => chmod(path.join(bin, file), 0o755)));
   const release = path.join(root, "release");
   await mkdir(path.join(release, "vibe64-app"), { recursive: true });
-  // Both services run the one app, memobot-web, whose start leaves the settings in one file for its login.
-  const settingsFile = path.join(root, "settings.json");
-  for (const [file, text] of Object.entries(scripts)) {
-    await writeFile(path.join(release, file), text.replaceAll("/run/app-settings/memobot-web/settings.json", settingsFile));
-  }
-  // An instance of a service: the release's one service script, with the V64_SERVICE the engine gives its App Service.
-  const serve = async (service, settings) => {
-    await writeFile(settingsFile, JSON.stringify({ ...settings, V64_SERVICE: service }));
+  for (const [file, text] of Object.entries(scripts)) await writeFile(path.join(release, file), text);
+  // An instance of a service: the release's one service script, with what mobilynet gives the App Service's processes,
+  // the V64_SERVICE and - Setting lines the engine brings it among them.
+  const run = async (script, env) => {
     await rm(path.join(root, "given"), { force: true });
     await rm(path.join(root, "steps"), { force: true });
-    await exec("bash", ["vibe64-app/serve.sh"], { cwd: release, env: { PATH: `${bin}:${process.env.PATH}` } });
-    return { given: (await readFile(path.join(root, "given"), "utf8")).trim().split("\n"), steps: await readFile(path.join(root, "steps"), "utf8") };
+    await exec("bash", [script], { cwd: release, env: { PATH: `${bin}:${process.env.PATH}`, ...env } });
+    return { given: await readFile(path.join(root, "given"), "utf8").then((text) => text.trim().split("\n"), () => []), steps: await readFile(path.join(root, "steps"), "utf8") };
   };
-  const instance = (service, hostname) => ({
-    _mobilynet: { instanceId: `in_${hostname}`, hostname, privateAddress: "10.4.0.7", service: `memobot-${service}`, projectId: "prj_q7_memobot", version: "v3", edgeAddresses: [] },
-    V64_DATABASE_HOST: "db.internal", MEMOBOT_COMPUTERS_AGENT: "0", NODE_ENV: "development"
-  });
-
-  // computers, reached at each instance: its own address, the four facts, its Setting over what the settings say.
-  const computers = await serve("computers", instance("computers", "c-0a1b"));
-  assert.deepEqual(computers.given, [
-    "DB_HOST=db.internal",
-    "MEMOBOT_COMPUTERS_AGENT=1",
-    "NODE_ENV=development",
-    "V64_DATABASE_HOST=db.internal",
-    "V64_INSTANCE_ID=c-0a1b",
-    "V64_INSTANCE_URL=http://c-0a1b.memobot-computers.prj-q7-memobot.internal:3000",
-    "V64_PRIVATE_ADDRESS=10.4.0.7",
-    "V64_SERVICE=computers",
-    "V64_WORK_DIR=/srv/memobot-web"
-  ]);
+  const computers = await run("vibe64-app/serve.sh", { V64_SERVICE: "computers", MEMOBOT_COMPUTERS_AGENT: "1", DB_HOST: "db.internal", V64_INSTANCE_ID: "c-0a1b" });
+  assert.deepEqual(computers.given, ["DB_HOST=db.internal", "MEMOBOT_COMPUTERS_AGENT=1", "V64_INSTANCE_ID=c-0a1b", "V64_SERVICE=computers"], "as it is given");
   assert.equal(computers.steps, "node bin/memobot-server.js serve\n", "no service migrates");
-  // web, reached at any instance: no address of its own, and Serve's production default for what nothing set.
-  const { NODE_ENV: _unset, ...webSettings } = instance("web", "w-9z");
-  const web = await serve("web", webSettings);
-  assert.deepEqual(web.given, ["DB_HOST=db.internal", "MEMOBOT_COMPUTERS_AGENT=0", "NODE_ENV=production", "V64_DATABASE_HOST=db.internal",
-    "V64_INSTANCE_ID=w-9z", "V64_PRIVATE_ADDRESS=10.4.0.7", "V64_SERVICE=web", "V64_WORK_DIR=/srv/memobot-web"]);
-
-  // Without _mobilynet (another host) a service gets no facts, and one reached at each instance stops, naming why.
-  const elsewhere = { V64_DATABASE_HOST: "db.internal", V64_INSTANCE_URL: "http://planted:3000" };
-  const plain = await serve("web", elsewhere);
-  assert.deepEqual(plain.given, ["DB_HOST=db.internal", "NODE_ENV=production", "V64_DATABASE_HOST=db.internal", "V64_SERVICE=web"]);
-  await assert.rejects(serve("computers", elsewhere), (error) => error.code === 1
-    && error.stderr.includes("Service computers is reached at each instance, so it needs this instance's own address: its settings have no _mobilynet"));
-  await assert.rejects(readFile(path.join(root, "steps"), "utf8"), { code: "ENOENT" }, "Serve didn't run");
-
-  // The migrate task's script takes the same settings from its credentials' folder and migrates; its instance serves
-  // nothing, so one of computers, reached at each instance, needs no address of its own.
-  const credentials = path.join(root, "credentials");
-  await mkdir(credentials);
-  await writeFile(path.join(credentials, "settings.json"), JSON.stringify({ ...elsewhere, V64_SERVICE: "computers" }));
-  await exec("bash", ["vibe64-app/migrate.sh"], { cwd: release, env: { PATH: `${bin}:${process.env.PATH}`, CREDENTIALS_DIRECTORY: credentials } });
-  assert.equal(await readFile(path.join(root, "steps"), "utf8"), "npm --prefix .memobot-server-generated/app run db:migrate\n");
+  const web = await run("vibe64-app/serve.sh", { V64_SERVICE: "web" });
+  assert.deepEqual([web.given, web.steps], [["V64_SERVICE=web"], "node bin/memobot-server.js serve\n"]);
+  // Without its V64_SERVICE, or with one the release has no script for, it stops, naming why.
+  for (const env of [{}, { V64_SERVICE: "nothing" }]) {
+    await assert.rejects(run("vibe64-app/serve.sh", env), (error) => error.code === 1
+      && error.stderr.includes(`V64_SERVICE is "${env.V64_SERVICE ?? ""}", and this release runs web or computers: the deploy gives each App Service its own.`));
+  }
+  // The migrate task's dispatcher picks the service's migrate script alike, which migrates.
+  const migrated = await run("vibe64-app/migrate.sh", { V64_SERVICE: "computers" });
+  assert.equal(migrated.steps, "npm --prefix .memobot-server-generated/app run db:migrate\n");
+  for (const text of Object.values(scripts)) assert.doesNotMatch(text, /jq|settings\.json|_mobilynet/u, "no script reads the settings");
 });
