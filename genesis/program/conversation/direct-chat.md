@@ -1239,7 +1239,13 @@ invalidates no read: the block reaches the session's viewers through their
 conversation subscription, and the turn's own state changes read the session
 (a Claude turn's idle change reads its detail). A delivered Claude message
 (`claude-stream-message-delivered`, once per message) still reads the detail,
-whose renewal advice counts the turn it adds.
+whose renewal advice counts the turn it adds. A plan usage change
+(`codex-plan-usage` on each account rate-limit notification, which reaches
+every session observing that account's app-server, `claude-plan-usage` on each
+rate limit event, `agent-plan-usage` at a turn's start and end) reaches only
+the session's viewers and invalidates none of these reads: the chat's plan
+usage display (`Vibe64AgentPlanUsage.vue`) reads its own usage on exactly
+those reasons, and nothing else on a page shows usage.
 ([vibe64SessionChangeReads.vitest.js](../../../tests/client/vibe64SessionChangeReads.vitest.js)
 counts the reads each change costs a viewer and a project page.)
 A turn's checkpoint change (`session-turn-checkpoint-updated`) carries

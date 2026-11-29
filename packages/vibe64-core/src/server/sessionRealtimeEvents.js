@@ -69,15 +69,20 @@ const PRESENTATION_REASONS = Object.freeze([
   "output-target-stopped",
   "preview-open-requested"
 ]);
-// Streamed work, and a delivered Claude message (which refreshes its viewers'
-// detail), changes no session list: only the session's viewers receive it, and
-// project pages get no summary of it.
+// A plan's usage changed (Codex's account notifications, Claude's rate limit
+// events, a turn's start and end): only the chat's plan usage display shows it,
+// and it reads its own usage on these reasons. No session read or list holds it.
+const PLAN_USAGE_REASONS = Object.freeze(["agent-plan-usage", "claude-plan-usage", "codex-plan-usage"]);
+// Streamed work, plan usage and a delivered Claude message (which refreshes its
+// viewers' detail) change no session list: only the session's viewers receive
+// them, and project pages get no summary of them.
 const VIEWER_ONLY_REASONS = new Set([
   ...PRESENTATION_REASONS,
+  ...PLAN_USAGE_REASONS,
   "claude-stream-message-delivered"
 ]);
 const CLIENT_REFRESH_BY_REASON = new Map([
-  ...PRESENTATION_REASONS.map((reason) => [reason, PRESENTATION_ONLY]),
+  ...[...PRESENTATION_REASONS, ...PLAN_USAGE_REASONS].map((reason) => [reason, PRESENTATION_ONLY]),
   ["session-repository-check-failed", PRESENTATION_ONLY],
   ...[
     "codex-app-server-turn-active",
