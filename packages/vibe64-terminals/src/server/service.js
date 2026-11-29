@@ -44,6 +44,7 @@ import { createServiceAgentProviders } from "./serviceAgentProviders.js";
 import { sessionAssistantWorking } from "./serviceSessionRecords.js";
 import { createProjectPasses } from "./projectPasses.js";
 import { createHeldAgentSessionPreparation } from "./heldAgentSessionPreparation.js";
+import { createRestartResumeQueue } from "./restartResumeQueue.js";
 import { createHeldProjectRuntimeOpen } from "./heldProjectRuntimeOpen.js";
 import { createServicePlannedRestart } from "./servicePlannedRestart.js";
 
@@ -509,6 +510,8 @@ function createService({
     sessionNaming,
     plannedRestart
   });
+  // Restart recovery's and the page's assistant preparation: a session an earlier server left at work waits its turn.
+  const ensureAgentSession = createRestartResumeQueue({ assistant, sessionAccess, serverRun });
   // Vibe64's note to Main chat's AI: Update and Save's, and the command services' note of a turn's repeated commands.
   const noteMainChat = createMainChatNote({ assistantContext, logger, sendAgentMessage: assistant.sendAgentMessage, sessionAgent });
   const hostSlots = createServiceHostSlots({ state });
@@ -652,8 +655,8 @@ function createService({
     changePassRecommendation: passes.changePassRecommendation,
     archiveSessionWorkPlan: agentConversations.archiveSessionWorkPlan,
     restoreSessionWorkPlan: agentConversations.restoreSessionWorkPlan,
-    ensureAgentSession: assistant.ensureAgentSession,
-    prepareAgentSession: createHeldAgentSessionPreparation({ ensureAgentSession: assistant.ensureAgentSession, logger }),
+    ensureAgentSession,
+    prepareAgentSession: createHeldAgentSessionPreparation({ ensureAgentSession, logger }),
     assertSessionRenewalIdle: agentConversations.assertSessionRenewalIdle,
     sessionAiWorkRunning: agentConversations.sessionAiWorkRunning,
     invalidateAgentRuntimes: shutdown.invalidateAgentRuntimes,
@@ -662,7 +665,7 @@ function createService({
     recoverInterruptedTurns: plannedRestart.afterRecoveryStarts(createServiceTurnRecovery({
       ...openChats,
       serverRun,
-      ensureAgentSession: assistant.ensureAgentSession,
+      ensureAgentSession,
       plannedRestart: plannedRestart.reader
     })),
     // A turn its AI account stopped continues once an AI account is set (vibe64-accounts tells it).
