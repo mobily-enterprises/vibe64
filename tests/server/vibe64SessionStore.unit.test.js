@@ -577,6 +577,19 @@ test("a metadata write answers the session revision that holds its value, and no
   });
 });
 
+// A write that leaves the value as the session holds it raises no revision (sessionUnchangedWrites.unit.test.js), and
+// still answers the one that holds it, so the change announcing it is ordered as any other save's.
+test("a metadata write of the value the session holds already answers the revision that holds it, raising none", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const store = createStore(targetRoot);
+    await store.createSession({ sessionId: "routed", metadata: {} });
+    const written = await store.writeMetadataValue("routed", "assistant_routing_request", "{}");
+    const again = await store.writeMetadataValue("routed", "assistant_routing_request", "{}");
+    assert.equal(again?.revision, written.revision);
+    assert.equal((await store.readManifest("routed")).revision, written.revision);
+  });
+});
+
 test("session reads reuse unchanged agent-run records and reread changed ones", async () => {
   await withTemporaryRoot(async (targetRoot) => {
     const store = createStore(targetRoot);
