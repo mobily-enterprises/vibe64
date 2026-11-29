@@ -259,7 +259,11 @@ plan's Passes start with the ticks under **After a plan** in
 [Passes](passes.md#choose-the-passes-each-new-plan-starts-with): **Review** and
 **Security pass** always; **Data pass**, **Quality pass**, [UI
 pass](ui-pass.md) and **Deslop** for new chats. **Stop** during a pass pauses
-the plan at that pass; **Continue** above the message box runs it again. Work without a plan
+the plan at that pass; **Continue** above the message box runs it again. The
+step above the message box has its own **Stop** while a pass runs or waits for
+your answer: it quits the passes, none starts by itself, and the step says
+**Passes stopped at …** with how many are left; **Continue** restarts them from
+that pass. Work without a plan
 ends after its implementation, with no Senior turn, and goes straight to
 **Save**. Nothing runs when a turn ends. Senior, Junior and Custom work the
 same way, except that only a Senior chat reviews a plan and runs its passes;

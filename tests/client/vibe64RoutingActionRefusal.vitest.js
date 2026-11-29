@@ -35,18 +35,19 @@ const waiting = { messageId: "plan-request", status: "waiting", stage: "implemen
 let app;
 afterEach(() => { app?.unmount(); app = null; feedback.report.mockClear(); feedback.dismiss.mockClear(); });
 
-async function mountChat() {
+async function mountChat(extra = {}) {
   const { default: Chat } = await import("../../src/components/studio/vibe64-session/Vibe64AutopilotChat.vue");
   // The session as each read returns it: the saved request travels as text, so every read brings a new object.
   const props = reactive({
     active: true,
     session: { sessionId: "shop-session", metadata: { assistant_routing_request: JSON.stringify(waiting) } },
     conversationRuntime: { continueWorkflow: vi.fn() },
-    sendAgentMessage: vi.fn()
+    sendAgentMessage: vi.fn(),
+    interruptAgentTurn: vi.fn(async () => true)
   });
   // The view's other parts as an idle chat has them: no turn, nothing being sent.
   const parts = { props, routingRequest: computed(() => assistantRoutingRequestForDisplay(props.session?.metadata)),
-    numberedQuestions: ref([]) };
+    numberedQuestions: ref([]), ...extra };
   const view = new Proxy(parts, { get: (values, key) => key in values ? values[key] : (values[key] = ref(undefined)) });
   const chat = ref();
   const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
@@ -129,4 +130,31 @@ it("clears a refusal when the person acts again or the request really moves on",
   await chat.state().sendRoutingAction("continue");
   await chat.read({ ...waiting, messageId: "next-request" });
   expect(chat.state().routingActionError).toBe("");
+});
+
+it("the next step's Stop is the composer's own Stop while an answer runs, else the same stop of the waiting work; refused, it says so beside it", async () => {
+  // The composer's Stop, as the view gives it to the message box (its stop event) and to the next step.
+  let stopped;
+  const requestAgentInterrupt = vi.fn(() => new Promise((resolve) => { stopped = resolve; }));
+  const agentStopEnabled = ref(true);
+  const chat = await mountChat({ requestAgentInterrupt, agentStopEnabled, agentActive: ref(true) });
+  const pressed = chat.state().pressNextStepSecondary("stop");
+  expect(requestAgentInterrupt).toHaveBeenCalledTimes(1);
+  expect(chat.props.interruptAgentTurn).not.toHaveBeenCalled();
+  // Stopping… until it settles.
+  expect(chat.state().nextStepStopping).toBe(true);
+  stopped(true);
+  await pressed;
+  expect(chat.state().nextStepStopping).toBe(false);
+  expect(chat.state().routingActionError).toBe("");
+  // With no answer running (a pass waiting for the person's reply), the stop the waiting work's Stop has always used.
+  agentStopEnabled.value = false;
+  await chat.state().pressNextStepSecondary("stop");
+  expect(chat.props.interruptAgentTurn).toHaveBeenCalledWith({ reason: "skip-review" });
+  expect(requestAgentInterrupt).toHaveBeenCalledTimes(1);
+  // Refused: the reason beside it, and in the snackbar as the card's other refused actions are.
+  chat.props.interruptAgentTurn.mockResolvedValueOnce(false);
+  await chat.state().pressNextStepSecondary("stop");
+  expect(chat.state().routingActionError).toBe("It did not stop. Try Stop again.");
+  expect(feedback.report).toHaveBeenCalledWith(expect.objectContaining({ message: "It did not stop. Try Stop again.", channel: "snackbar" }));
 });

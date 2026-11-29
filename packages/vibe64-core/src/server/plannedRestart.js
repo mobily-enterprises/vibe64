@@ -41,12 +41,12 @@ const POLL_MS = 5_000;
 const RESTART_START_SLACK_MS = 60_000;
 const RECORDS_KEPT = 20;
 const LISTED_MAX = 50;
-const COMMAND_TEXT_MAX = 200;
 // How long after a restart the editor's banner may still say what it stopped.
 const RESTARTED_SHOWN_MS = 30 * 60_000;
 
 const component = "vibe64.planned_restart";
-const commandText = command => String(command || "").replace(/\s+/gu, " ").trim().slice(0, COMMAND_TEXT_MAX);
+// A tracked command whole, on one line: the AI's resume note names it so; the banner shows a short piece of it.
+const commandText = command => String(command || "").replace(/\s+/gu, " ").trim();
 const chatKey = chat => `${chat.sessionId}\n${chat.conversationId || ""}`;
 
 /**
@@ -460,7 +460,8 @@ function createPlannedRestart({
         sessions: [...new Set(restarted.chats.map(chat => chat.sessionId))].length,
         stopped: [
           ...at.operations.map(entry => ({ label: entry.label, sessionName: names.get(entry.sessionId) || "" })),
-          ...at.commands.map(entry => ({ label: `the command ${entry.command}`, sessionName: names.get(entry.sessionId) || "" }))
+          // A page still running an earlier client shows only the label.
+          ...at.commands.map(entry => ({ label: "the command", command: entry.command, sessionName: names.get(entry.sessionId) || "" }))
         ]
       } : null
     };

@@ -246,12 +246,17 @@ test("a running turn is steered with Vibe64's note and an idle chat is not; when
 });
 
 test("after the restart, the session that was working resumes with what the restart stopped", async () => {
+  // A command longer than the 200 characters the record once kept (29 Nov 2026): the AI's note and the banner's data
+  // have all of it; the banner shows a short piece of it (vibe64PlannedRestartPresentation.js).
+  const longCommand = 'f=/srv/example-app/tmp/session-link/to-agent; s=$(stat -c %Y "$f"); for i in $(seq 1 110); do ' +
+    '[ "$(stat -c %Y "$f")" != "$s" ] && { echo "MESSAGE:"; cat "$f"; exit 0; }; sleep 15; done; echo "NO MESSAGE"';
   await withNoticeFolder(async ({ noticeFile, recordsRoot }) => {
     await writeFile(noticeFile, JSON.stringify(NOTICE));
     const before = createPlannedRestart({ noticeFile, recordsRoot, now: () => RESTART_AT - 30_000, bootId: () => BOOT, pollMs: 0 });
     await before.start();
     before.noteTold({ sessionId: "s-working", sessionName: "Working", steered: true });
     before.trackCommand("s-working", "npm   test -- tests/server/a.test.js");
+    before.trackCommand("s-working", longCommand);
     before.trackCommand("s-other", "npm run build");
     // The host stops the editor at the restart time, and removes the notice as the machine comes back.
     before.recordStop();
@@ -263,7 +268,8 @@ test("after the restart, the session that was working resumes with what the rest
     await after.start();
     assert.equal(after.restartedRecord()?.state, "restarted");
     assert.equal(await after.resumeNote({ sessionId: "s-working" }),
-      "Vibe64: Restarted at 07:39 UTC. This was stopped: your turn; the command `npm test -- tests/server/a.test.js`. Continue from your notes.");
+      "Vibe64: Restarted at 07:39 UTC. This was stopped: your turn; the command `npm test -- tests/server/a.test.js`; " +
+      `the command \`${longCommand}\`. Continue from your notes.`);
     assert.equal(await after.resumeNote({ sessionId: "s-quiet" }),
       "Vibe64: Restarted at 07:39 UTC. This was stopped: your turn. Continue from your notes.");
     // Recovery resumes a told chat even when its turn ended before the restart; a chat never told only when it worked.
@@ -275,8 +281,9 @@ test("after the restart, the session that was working resumes with what the rest
     assert.equal(shown.id, NOTICE.id);
     assert.equal(shown.sessions, 1);
     assert.deepEqual(shown.stopped, [
-      { label: "the command npm test -- tests/server/a.test.js", sessionName: "Working" },
-      { label: "the command npm run build", sessionName: "" }
+      { label: "the command", command: "npm test -- tests/server/a.test.js", sessionName: "Working" },
+      { label: "the command", command: longCommand, sessionName: "Working" },
+      { label: "the command", command: "npm run build", sessionName: "" }
     ]);
     await after.stop();
   });

@@ -68,6 +68,7 @@
           :request="routingRequest"
           :active="props.active && conversationLogVisible"
           :action-error="routingActionError"
+          :stopping="nextStepStopping || interrupting"
           @primary="sendRoutingAction"
           @secondary="pressNextStepSecondary"
         />
@@ -306,6 +307,7 @@ const composerSettingsOpen = ref(false);
 const composerSettingsButton = ref(null);
 const workPlanViewer = ref(null);
 const routingActionSending = ref("");
+const nextStepStopping = ref(false);
 // A refused workflow action is the person's own command refused: the shell's action feedback shows it in the snackbar,
 // and the notice keeps it beside the control, until the person acts again or the saved request really moves on.
 const routingFeedback = useUiFeedback({ source: "vibe64.chat.workflow-action", errorChannel: "snackbar", dedupeWindowMs: 0 });
@@ -439,12 +441,30 @@ async function sendRoutingAction(kind) {
   finally { routingActionSending.value = ""; }
 }
 /** The next step's other action: Stop, Don't start it, the checks' No, or View plan. */
-function pressNextStepSecondary(kind) {
+async function pressNextStepSecondary(kind) {
   if (kind === "view-plan") workPlanViewer.value?.showPlan("current");
-  else if (kind === "no") void sendRoutingAction("skip-checks");
+  else if (kind === "no") await sendRoutingAction("skip-checks");
   // Don't start it stops only the step owed once this answer ends; the composer's Stop stops the answer.
-  else if (kind === "skip") void props.interruptAgentTurn({ reason: "cancel-routing" });
-  else void props.interruptAgentTurn({ reason: "skip-review" });
+  else if (kind === "skip") await props.interruptAgentTurn({ reason: "cancel-routing" });
+  else await stopNextStep();
+}
+const STOP_REFUSED = "It did not stop. Try Stop again.";
+/**
+ * The next step's Stop: while an answer runs, the composer's own Stop (requestAgentInterrupt), which stops it and what
+ * would start after it; otherwise the stop the waiting work's Stop has always used. Both are the server's one Stop.
+ * Refused, it says so beside the step, as the step's other refused actions do.
+ */
+async function stopNextStep() {
+  if (nextStepStopping.value) return;
+  const stoppingSession = sessionId.value;
+  nextStepStopping.value = true;
+  routingFeedback.success();
+  try {
+    const stopped = agentStopEnabled.value ? await requestAgentInterrupt() : await props.interruptAgentTurn({ reason: "skip-review" });
+    if (stopped === false && sessionId.value === stoppingSession) routingFeedback.error(new Error(STOP_REFUSED), STOP_REFUSED);
+  } finally {
+    nextStepStopping.value = false;
+  }
 }
 const conversationAssistantLabel = computed(() => props.session?.assistantSelection
   ? vibe64AssistantSelectionLabel(props.session.assistantSelection) : "Assistant");

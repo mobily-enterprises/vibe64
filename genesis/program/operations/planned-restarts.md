@@ -64,8 +64,9 @@ the plan before the minute before the restart, at once in that last minute, and
 from the restart's time says the workspace is restarting now: none of its words
 names a time that has passed. Helper turns are not chats and are never steered. Each notice has a durable record,
 `<systemRoot>/planned-restarts/<id>.json` (the newest 20 kept): the chats told,
-the crucial operations and session commands running at the notice and at the
-editor's stop (written synchronously as shutdown begins), and how it ended.
+the crucial operations and session commands (each command whole, on one line)
+running at the notice and at the editor's stop (written synchronously as
+shutdown begins), and how it ended.
 
 An editor that starts at or after a minute before `restartAt`, finding a
 record still in force and no notice file, restarted: the turns it recovers
@@ -82,7 +83,8 @@ recovery checks again; a chat the person stopped is skipped as
 why. `GET
 /api/studio/health/planned-restart` reports the restart
 for 30 minutes (`restarted: { id, restartedAt, reason, sessions, stopped }`,
-with `active`). Otherwise the restart did not
+with `active`; a stopped command is `{ label: "the command", command,
+sessionName }`). Otherwise the restart did not
 happen: every told chat hears "Vibe64: the planned restart didn't happen; carry
 on.", and owed steps start.
 
@@ -92,7 +94,9 @@ page's same one-second clock turns it to "This workspace is restarting now",
 that it will be back in a moment, and the paused controls to "Paused: this
 workspace is restarting now", with no new read. Once afterwards it shows a
 green "Restarted for an update at HH:MM. Nothing was lost." with what stopped,
-**Dismiss**, and, when JSKIT
+each after its session ("in the session “Checkout form”, the command `npm
+test`"), a long command as its first 60 characters or so, cut at a space with an
+ellipsis (the AI's resume note has all of it), **Dismiss**, and, when JSKIT
 realtime's served client build differs from the page's, "Reload to get the
 latest version." with **Reload**. That offer is JSKIT's client update, which
 `src/error.js` routes into this banner (`src/lib/vibe64ClientUpdateOffer.js`), so

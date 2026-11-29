@@ -279,6 +279,36 @@ test("a retry after Stop runs the plan's next pass as the plan now says: a pass 
   assert.deepEqual([f.state().stage, f.state().pass.item, f.state().status], ["pass", "Deslop: whole app", "working"]);
 });
 
+test("Stop quits the plan's passes, while a pass runs or waits for the person's answer: none starts by itself, and Continue restarts them from the pass they stopped at", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+  await implementAndReview(f, ["Security pass: whole app", "Deslop: whole app"]);
+  const running = f.state();
+  const sent = f.sends.length;
+  // Stopped while it runs: Stop interrupts its turn, and the turn's end, even one that finished, starts no pass.
+  assert.equal(await f.service.stop("session-1", f.context), false, "its turn runs, so Stop interrupts it too");
+  await f.service.afterTurn("session-1", end(running), f.context);
+  assert.equal(f.sends.length, sent, "no pass starts by itself");
+  assert.deepEqual(requestState(f), [running.messageId, "pass", "waiting", true]);
+  // The plan's Continue restarts them from that pass.
+  await continuePasses(f, "continue-1");
+  assert.equal(f.sends.length, sent + 1);
+  assert.equal(f.sends.at(-1).input.genesisTask, "security-pass");
+  assert.deepEqual(requestState(f), [running.messageId, "pass", "working", false]);
+  // Stopped while it waits for the person's answer: Stop ends the wait instead of answering it, and no turn is left
+  // to interrupt.
+  await finish(f, "wait", { explanation: "1. Rotate the session key? Recommended: yes." });
+  assert.equal(f.state().awaitingAnswer, true);
+  assert.equal(await f.service.stop("session-1", f.context), true, "nothing of its own is left to interrupt");
+  assert.deepEqual([...requestState(f), f.state().awaitingAnswer, f.state().error],
+    [running.messageId, "pass", "waiting", true, undefined, undefined]);
+  assert.equal(f.sends.length, sent + 1, "no pass starts by itself");
+  // The request's own Continue, the one the next step offers, restarts them from that pass too.
+  await f.service.send("session-1", { messageId: running.messageId, message: running.input.message, reviewAction: "retry" }, f.context);
+  assert.equal(f.sends.length, sent + 2);
+  assert.equal(f.sends.at(-1).input.genesisTask, "security-pass");
+  assert.deepEqual(requestState(f), [running.messageId, "pass", "working", false]);
+});
+
 test("a pass Genesis can't run holds the plan at that pass with the reason, skipping nothing; Continue runs it once it can", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
   const reason = "This Genesis source (genesis-compiler 1.10.21) has no User experience pass.";

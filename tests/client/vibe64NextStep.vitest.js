@@ -207,3 +207,28 @@ it("asks once a plan is finished whether to run the full test suite, with Yes an
   }
   expect(await render({ ...asked, wholeChecks: undefined })).not.toContain("vibe64-next-step");
 });
+
+it("offers Stop for running work, a small JSKIT button that shows Stopping… and keeps its focus, with a refusal beside it", async () => {
+  // The owner's card for a running pass had no Stop (29 Nov 2026): "Even if the answer is 'Just use the stop button in
+  // the chat', we STILL need one here."
+  const running = request("pass", "accepted", { status: "working", pass: { title: "Security pass" }, followup: undefined });
+  const step = assistantNextStep({ request: running, step: { step: "pass", item: 1, items: 2, title: "Security pass", scope: "deep" },
+    passes: { done: 0, total: 2 }, running: true, mode: "auto" });
+  const card = (props) => renderToString(createSSRApp(NextStep, { request: running, step, ...props }).use(createVuetify()));
+  const html = await card();
+  expect(html).toContain("Running Security pass (deep)"); expect(html).toMatch(STOP);
+  // JSKIT's own small button, which keeps the 48dp touch target on a touch screen.
+  expect(html).toMatch(/<button[^>]*v-btn--size-small[^>]*>[\s\S]*?>\s*Stop\s*</u);
+  // Pressed: Stopping…, pending rather than disabled, so the button keeps keyboard focus (v-pending).
+  const stopping = await card({ stopping: true });
+  expect(stopping).toContain("Stopping…");
+  expect(stopping).not.toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Stop/u);
+  // Refused, the reason stays beside it, and Stop can be pressed again.
+  const refused = await card({ actionError: "It did not stop. Try Stop again." });
+  expect(refused).toMatch(/role="alert"[^>]*>It did not stop\. Try Stop again\.</u); expect(refused).toMatch(STOP);
+  // Waiting work's Stop shows Stopping… the same way, and Continue waits meanwhile.
+  const waiting = request("implementation", "pending");
+  const both = await renderToString(createSSRApp(NextStep, { request: waiting, step: assistantNextStep({ request: waiting }), stopping: true })
+    .use(createVuetify()));
+  expect(both).toContain("Stopping…"); expect(both).not.toMatch(CONTINUE);
+});

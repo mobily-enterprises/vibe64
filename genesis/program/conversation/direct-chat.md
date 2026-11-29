@@ -2774,8 +2774,11 @@ complete; handoff is refused. Complete needs its item ticked
 reply with questions) sets `awaitingAnswer`: **Waiting for your answer. Reply in
 chat to continue.**, and the person's next message goes straight back to that
 pass on Senior, without Router, while it is still the plan's next (`passReply`;
-the message comes before the pass's request). Stop pauses the plan at its pass;
-Continue (retry) reads the next pass from the plan again. After the last pass,
+the message comes before the pass's request). Stop pauses the plan at its pass,
+also while it waits for that answer: the stopped request no longer waits for it
+(`markStopped` clears `awaitingAnswer` and its error), so nothing is left to
+interrupt and Continue is not refused as an answer still owed. Continue (retry,
+or the plan's `passAction: "continue"`) reads the next pass from the plan again. After the last pass,
 routing completes the plan (`finishPlan`), archives it, records the base and,
 while `autoSave` is on, writes the save notice and calls the Sessions-owned
 completion handler after its lock, which runs the ordinary Save once, connected
@@ -2870,7 +2873,7 @@ decides whether something waits and what continues it, so the chat shows one
 Continue for one waiting thing, always that word, also when Vibe64 resumes the
 work by itself shortly. Precedence, top wins: a decision (the person's answer
 to the questions the chat shows or a request awaiting their answer, "… needs
-you" with no action; Implement plan, "Plan ready" with View plan; the full test
+you", with Stop while a request waits for that reply or to go on; Implement plan, "Plan ready" with View plan; the full test
 suite's Yes and No); a step owed once the running answer ends ("Next: Senior
 review, when this answer ends", "It starts by itself.", with Don't start it); a
 delivery left unconfirmed ("Did the AI get …?", Check delivery); a request
@@ -2880,13 +2883,15 @@ Accounts.", with Stop while the account can't be used, the chat's own Go to AI
 Accounts being the way there, and "… stopped at 13:32", "The AI account can be
 used again.", with Continue once it can); a request waiting to go on (the
 person's Stop: "… paused", "You stopped it. Continue carries it on, or send a
-message to do something else."; a `resumeAt`: "Vibe64 continues it at 13:35.";
+message to do something else.", or at a plan's pass "Passes stopped at Review
+(deep)", "7 passes left. Continue restarts the passes from Review (deep).", "2 of
+9 done"; a `resumeAt`: "Vibe64 continues it at 13:35.";
 otherwise "… stopped at 13:32" with the interruption's reason, or "… waits for
 you"), with Stop while it is unsent; a goal waiting for Continue
 (`assistantGoalWaits`: paused, blocked or `usageLimited`, the server's
 `RESUMABLE_GOAL_STATUSES`; in Auto "Choose Senior or Junior to continue it."
 and no action); what runs ("Running Review (deep)", "Pass 1 of 9, then 8 more
-passes." for the plan's pass, otherwise the plan's line); the progress Vibe64
+passes." for the plan's pass, otherwise the plan's line), with Stop; the progress Vibe64
 lost track of ("Vibe64 lost track of the assistant"); the plan's passes left
 ("Plan: 0 of 9 passes done", "Next: Review (deep), then 8 more passes."); and
 the plan's line or "Plan finished". The work is named as the plan names it
@@ -2901,7 +2906,15 @@ secondary action stops the waiting work starting by itself: Stop
 (`skip-review`), or Don't start it (`cancel-routing`, which stops only the
 owed request) for a step owed once the answer ends. The composer's Stop stops
 that answer and the owed request with it (`interruptAgentTurn` in
-`serviceAssistant.js`). A pressed
+`serviceAssistant.js`). What runs, and work waiting for the person's reply, has
+Stop too (the owner, 29 Nov 2026: "we STILL need one here"), which ends it
+instead of answering it: the chat's `stopNextStep` is the composer's own Stop
+(`requestAgentInterrupt`) while an answer runs, otherwise the waiting work's
+Stop; both reach that one server Stop. Stop at a plan's pass quits its passes:
+the stopped request starts none by itself, and Continue restarts them from the
+plan's first pass not ticked. Pressed, Stop shows "Stopping…" and stays
+focusable (`v-pending`); refused, "It did not stop. Try Stop again." shows beside
+it. A pressed
 action shows "Continuing…", "Starting…" or "Checking…"; a held one says when it
 becomes available ("Continue is available when this answer ends.", "… once
 your message is sent", "… once your spoken message is sent").
