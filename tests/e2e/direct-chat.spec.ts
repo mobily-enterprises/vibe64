@@ -521,7 +521,12 @@ test.describe("direct chat", () => {
     };
     await routeApiEndpoint(page, `/vibe64/sessions/${SESSION_ID}`, route => fulfillJson(route, { ok: true, ...session }));
     await routeApiEndpoint(page, `/vibe64/sessions/${SESSION_ID}/agent-session`, route => fulfillJson(route, { ok: true, ...session.agentSession }));
-    hintRealtime.state.goal = codexGoalView({ id: "goal-import", objective: "Finish the import review", status: "paused", timeUsedSeconds: 73056 });
+    const goal = { id: "goal-import", objective: "Finish the import review", status: "paused", timeUsedSeconds: 73056 };
+    hintRealtime.state.goal = codexGoalView(goal);
+    hintRealtime.state.updateGoal = (command: Record<string, unknown>) => {
+      goal.status = command.action === "pause" ? "paused" : "active";
+      return goal;
+    };
     await routeApiEndpoint(page, `/vibe64/sessions/${SESSION_ID}/agent-plan-usage`, route => fulfillJson(route, {
       ok: true, status: "available", windows: [{ windowDurationMins: 10080, remainingPercent: 73 }]
     }));
@@ -565,15 +570,26 @@ test.describe("direct chat", () => {
     await expect(starredRow).toBeFocused();
     await settings.click();
     await page.screenshot({ path: test.info().outputPath("settings-menu.png") });
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    // The one Continue above the message box carries on what waits first: the paused goal comes before the turn whose
+    // progress was lost (assistantNextStep), so it resumes the goal and the draft stays.
+    const continueButton = page.getByRole("button", { name: "Continue", exact: true });
+    await continueButton.click();
+    await expect.poll(() => hintRealtime.state.goalCommands).toEqual([expect.objectContaining({ action: "resume" })]);
     await expect(page.getByText("Chat mode", { exact: true })).not.toBeVisible();
     await expect(input).toHaveValue("Keep my draft");
     expect(messages).toHaveLength(0);
+    // Then Continue carries on the lost turn: with a draft it only returns to it, and it sends "Continue." once the
+    // message box is empty.
+    await expect(page.getByText("Vibe64 lost track of the assistant", { exact: true })).toBeVisible();
+    await continueButton.click();
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue("Keep my draft");
+    expect(messages).toHaveLength(0);
     await input.fill("");
-    await settings.click();
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await continueButton.click();
     await expect.poll(() => messages.length).toBe(1);
     expect(messages[0].message).toBe("Continue.");
+    expect(hintRealtime.state.goalCommands).toHaveLength(1);
     expect(errors).toEqual([]);
   });
 
