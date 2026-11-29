@@ -182,7 +182,8 @@ it to Development Env instead. Colleague can explain this and open Env.
 
 Nor does Vibe64's own address: the `HOST` and `PORT` it listens on (and its
 `TRUSTED_PROXIES`, `MOBILYNET_EDGE_ADDRESSES`, `SERVER_SURFACE` and
-`JSKIT_SERVER_SURFACE`) never reach a terminal, test or agent command, so a
+`JSKIT_SERVER_SURFACE`, and `JSKIT_BROWSER_TEST_SERVER` when Vibe64 itself runs
+as a browser test server) never reach a terminal, test or agent command, so a
 project's dev server never tries Vibe64's own port. Preview gives the application its own address; a project that needs
 a fixed `PORT` in its terminals sets it in Development Env. On a host that runs
 Vibe64 as its own service and people's commands as those people, nothing else
