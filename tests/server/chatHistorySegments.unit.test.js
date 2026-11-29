@@ -387,6 +387,22 @@ test("a hidden turn in history stays hidden from lists, pages and lookups, and i
   assert.equal(facts.length, 149);
 });
 
+// A transcript transaction raises the session's revision only when it saved something (sessionUnchangedWrites); a
+// change only to history's turns or to the summary commits after JSKIT's own write (recordTransaction), and counts too.
+test("a change only to an older turn in history, or to a summary through one, raises the session's revision once", async (t) => {
+  const f = await fixture(t);
+  await seedConversationRecord(f.store, "one", chatRecord(150));
+  const revision = async () => (await f.store.readManifest("one")).revision;
+  const start = await revision();
+  await f.store.conversationStorage.write("one", (tx) => tx.updateTurnMetadata("000020", { runtime: { status: "interrupted" } }));
+  const afterTurn = await revision();
+  await f.store.conversationStorage.write("one", (tx) => tx.writeSummary({ text: "The plan so far.", throughTurnId: "000020" }));
+  const afterSummary = await revision();
+  const turn = await f.store.conversationStorage.read("one", (tx) => tx.readTurn("000020"));
+  assert.deepEqual([afterTurn - start, afterSummary - afterTurn, await revision() - afterSummary], [1, 1, 0]);
+  assert.equal(turn.metadata.runtime.status, "interrupted");
+});
+
 test("a compaction summary through a turn in history is kept and read back", async (t) => {
   const f = await fixture(t);
   await seedConversationRecord(f.store, "one", chatRecord(150));
