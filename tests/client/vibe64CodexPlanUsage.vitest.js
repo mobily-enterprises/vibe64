@@ -94,20 +94,23 @@ it("keeps retained goal controls on their own engine after a foreign chat turn",
   mocks.goal = { status: "available", routing: { selection: { engineId: "claude" } },
     goal: { status: "paused", objective: "Finish the implementation", threadId: "claude-goal" } };
   const html = await render(null, { session: { sessionId: "one", assistantSelection: { engineId: "opencode" } } });
-  expect(html).toContain("Resume goal");
+  // A waiting goal continues from the chat's next step, its one Continue; the menu points there.
+  expect(html).toContain("Continue it above the message box.");
+  expect(html).not.toContain("Resume goal");
   expect(html).toContain("Cancel goal");
   expect(mocks.goalController.goalView.value.routing.selection.engineId).toBe("claude");
   expect(mocks.options.enabled.value).toBe(false);
   mocks.goal = null;
 });
-it("shows Claude's native blocked reason and offers explicit Pause and Resume without calling them", async () => {
+it("shows Claude's native blocked reason and offers Pause, with Continue above the message box, without calling them", async () => {
   mocks.goal = { status: "available", routing: { selection: { engineId: "claude" } },
     goal: { status: "blocked", objective: "Finish the checks", threadId: "claude-goal",
       reason: "Claude stopped after repeated attempts. Six checks require credentials." } };
   const html = await render(null, { session: { sessionId: "one", assistantSelection: { engineId: "claude" } } });
   expect(html).toContain("Goal blocked");
   expect(html).toContain("Six checks require credentials.");
-  expect(html).toContain("Resume goal");
+  expect(html).toContain("Continue it above the message box.");
+  expect(html).not.toContain("Resume goal");
   expect(html).toContain("Cancel goal");
   expect(html).toContain("Pause goal");
   expect(mocks.goalController.changeGoal).not.toHaveBeenCalled();
@@ -306,7 +309,7 @@ it("includes known weekly reset times and omits missing five-hour data", async (
 });
 
 it("shows a goal and its controls even without plan allowance", async () => {
-  for (const [status, label] of [["active", "Pause goal"], ["paused", "Resume goal"], ["blocked", "Resume goal"]]) {
+  for (const [status, label] of [["active", "Pause goal"], ["paused", "Continue it above the message box."], ["blocked", "Continue it above the message box."]]) {
     mocks.goal = { status: "available", goal: { threadId: "thread-one", status, objective: "Finish the migration", createdAt: 10 } };
     const html = await render({ status: "unsupported", windows: [] });
     expect(html).toContain("Finish the migration");
@@ -316,7 +319,7 @@ it("shows a goal and its controls even without plan allowance", async () => {
   }
   mocks.goal = { status: "available", goal: { status: "complete", objective: "Finished" } };
   const complete = await render(null);
-  expect(complete).not.toContain("Resume goal");
+  expect(complete).not.toContain("Continue it above the message box.");
   expect(complete).not.toContain("Pause goal");
   expect(complete).not.toContain("Cancel goal");
   mocks.goal = null;
@@ -324,26 +327,25 @@ it("shows a goal and its controls even without plan allowance", async () => {
 
 it("delegates explicit status changes for the displayed goal to the supplied controller", async () => {
   mocks.buttons = [];
-  mocks.goal = { status: "available", goal: { threadId: "thread-one", status: "paused", objective: "Finish migration", createdAt: 10 } };
+  mocks.goal = { status: "available", goal: { threadId: "thread-one", status: "active", objective: "Finish migration", createdAt: 10 } };
   await render(null);
   mocks.goalController.changeGoal.mockResolvedValueOnce(false);
   mocks.request.mockClear();
-  await mocks.buttons.find((button) => button.text === "Resume goal").click();
-  expect(mocks.goalController.changeGoal).toHaveBeenCalledExactlyOnceWith("resume", {});
+  await mocks.buttons.find((button) => button.text.trim() === "Pause goal").click();
+  expect(mocks.goalController.changeGoal).toHaveBeenCalledExactlyOnceWith("pause", {});
   expect(mocks.goalView.value.goal).toEqual(mocks.goal.goal);
   expect(mocks.request).not.toHaveBeenCalled();
   mocks.goal = null;
 });
 
-it("cancels a paused goal while a chat message is sending or unconfirmed, but holds Resume", async () => {
+it("cancels a paused goal while a chat message is sending or unconfirmed, and offers no Resume of its own", async () => {
   mocks.buttons = [];
   mocks.goal = { status: "available", routing: { mode: "senior", selection: { engineId: "claude" } },
     goal: { threadId: "claude-goal", status: "paused", objective: "Finish the work", createdAt: 10 } };
   // JSKIT reports chat delivery as pending for Set/Resume, but not for Pause/Cancel.
   await render(null, { session: { sessionId: "one", assistantSelection: { engineId: "claude" } } }, undefined,
     { pending: true, stopPending: false });
-  await mocks.buttons.find((button) => button.text === "Resume goal").click();
-  expect(mocks.goalController.changeGoal).not.toHaveBeenCalled();
+  expect(mocks.buttons.find((button) => button.text.trim() === "Resume goal")).toBe(undefined);
   await mocks.buttons.find((button) => button.text.trim() === "Cancel goal").click();
   expect(mocks.goalController.changeGoal).toHaveBeenCalledExactlyOnceWith("cancel", {});
   mocks.goal = null;
@@ -564,7 +566,13 @@ it("preserves the displayed native goal identity through the actual shared contr
       const before = writes().length;
       const readsBefore = goalReads("goal-ui-one").length;
       reply = async () => action === "resume" ? { ok: false, error: "Goal changed" } : { ok: true };
-      await mocks.buttons.find(button => button.text.trim() === label).click();
+      // Resume is the chat's next step's Continue, which calls the same binding; the menu offers no Resume goal.
+      if (action === "resume") {
+        expect(mocks.buttons.find(button => button.text.trim() === label)).toBe(undefined);
+        await original.changeGoal("resume", {});
+      } else {
+        await mocks.buttons.find(button => button.text.trim() === label).click();
+      }
       expect(writes().slice(before)).toEqual([["/api/assistant/app/conversations/goal-ui-one/goal", {
         method: "POST", signal: undefined, headers: { "x-jskit-surface": "app" },
         body: { action, expectedSegmentId: "codex:thread-long", expectedGoalId: goalId }
@@ -627,10 +635,8 @@ for (const engineId of ["codex", "claude"]) {
     const session = { sessionId: "one", assistantSelection: { engineId } };
     mocks.goal = { status: "available", goal: { id: "goal", status: "paused", objective: "Finish" } };
     let html = await render(null, { session }, undefined, { loading: false, pending: true, action: "" });
-    expect(html).toContain("Resume goal");
+    expect(html).toContain("Continue it above the message box.");
     expect(html).not.toContain("Resuming…");
-    html = await render(null, { session }, undefined, { loading: false, pending: true, action: "resume" });
-    expect(html).toContain("Resuming…");
     html = await render(null, { session }, undefined, { loading: false, pending: true, action: "cancel" });
     expect(html).toContain("Cancelling…");
     expect(html).not.toContain("Resuming…");
@@ -658,7 +664,7 @@ it.each(["codex", "claude"])("%s shares elapsed time, actual activity and reacha
     timeUsedSeconds: 65, reason: "A long blocker explanation. ".repeat(100) } };
   const html = await render(null, props, undefined, { working: true });
   expect(html).not.toContain("assistant-goal__light--running");
-  expect(html.indexOf("Resume goal")).toBeLessThan(html.indexOf("A long blocker explanation."));
+  expect(html.indexOf("Pause goal")).toBeLessThan(html.indexOf("A long blocker explanation."));
   expect(html.indexOf("Cancel goal")).toBeLessThan(html.indexOf("A long blocker explanation."));
   expect(html).toContain(engineId === "claude" ? "Cancel stops the current turn and clears the goal."
     : "Cancel removes this goal. Use Stop to interrupt a turn already running.");

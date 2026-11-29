@@ -394,7 +394,7 @@ function signInRefusedAgain(history, nowMs) {
 /**
  * The loop rule. A planned stop (a release, a rollback, a restart, recorded as the server stopped in order) never
  * counts toward an unplanned loop: what ran carries on. An unplanned end (a crash, a kill, an engine or a connection
- * lost) stops what ran the third time in a row (TURN_RESUME_LOOP_LIMIT), for Continue or Resume goal. The one backstop
+ * lost) stops what ran the third time in a row (TURN_RESUME_LOOP_LIMIT), for the person's Continue. The one backstop
  * for planned stops: the tenth in a row (TURN_RESUME_PLANNED_LOOP_LIMIT), each moments after the resume before it, is
  * work that stops Vibe64 itself, and it stops too.
  * The interruptions to save come back newest last and bounded; an interruption seen before (another pass, another

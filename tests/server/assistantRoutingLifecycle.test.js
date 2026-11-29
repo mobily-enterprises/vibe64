@@ -1120,7 +1120,7 @@ test("a new message refused before admission is a definite not-sent rejection th
   const metadata = structuredClone(f.metadata);
   await assert.rejects(f.service.send("session-1", { ...request, messageId: "deslop-during-goal", message: "deslop" }, f.context), {
     code: "vibe64_assistant_goal_deslop_blocked", statusCode: 409, delivery: "not-sent",
-    message: "Deslop can't start during the current goal. Open Goal and choose Resume goal to finish it, or Cancel goal to end it, then send Deslop again."
+    message: "Deslop can't start during the current goal. Choose Continue above the message box to finish it, or Cancel goal to end it, then send Deslop again."
   });
   assert.deepEqual(f.metadata, metadata, "the refusal records no routing request");
   f.agent.readGoal = async () => ({ status: "available", goal: null });
@@ -1239,7 +1239,7 @@ test("a UI pass is never steered into a running coder or an unfinished goal", as
   f.agent.readGoal = async () => ({ goal: { status: "active" } });
   await assert.rejects(f.service.send("session-1", { ...request, message: "UI pass: the whole app" }, f.context), {
     code: "vibe64_assistant_goal_ui_pass_blocked", delivery: "not-sent",
-    message: "UI pass can't start during the current goal. Open Goal and choose Resume goal to finish it, or Cancel goal to end it, then send UI pass again."
+    message: "UI pass can't start during the current goal. Choose Continue above the message box to finish it, or Cancel goal to end it, then send UI pass again."
   });
   assert.equal(f.sends.length, 0);
 });

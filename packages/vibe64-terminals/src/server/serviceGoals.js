@@ -252,7 +252,7 @@ function createServiceGoals({
     const actor = await state.assistantRuntime.authorizeProjectMessage(intent.actor, sessionAccess.projectRuntimeContext().projectSlug);
     const pin = assistantRoutingGoalFromMetadata(context.session.metadata);
     context = { ...context, vibe64User: actor, assistantSelection: pin?.selection || intent.selection };
-    // The goal continues on the AI connection its selection has now, as Resume goal and Main chat's messages do: an
+    // The goal continues on the AI connection its selection has now, as the next step's Continue and Main chat's messages do: an
     // account changed or reconnected since it ran is no reason to leave it, and one its actor cannot use stops here.
     // The rest of this recovery holds to that connection.
     const { connectionIdentity } = await sessionAgent.requireAssistantAccess(sessionId, context);
@@ -451,7 +451,7 @@ function createServiceGoals({
   /**
    * The one goal write behind the two update methods. A goal restart names its intent; so does a Resume asked for in
    * chat (continuesIntentId), which also waits for the turn's other follow-up work and is withdrawn when that intent is
-   * no longer active, but continues on the current AI connection as Resume goal does.
+   * no longer active, but continues on the current AI connection as the next step's Continue does.
    */
   async function writeAgentGoal(sessionId, input, options) {
     // interruption: the interruptions a restart's continuation carries into its new intent (recoverSessionGoal), which

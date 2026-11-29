@@ -37,9 +37,9 @@ answer here.
 
 Once the plan is finished (completed, archived and, with **Automatically save changes**
 on, saved), the chat asks, after the save's own note: **Run the full test
-suite?** The line above the message box asks the same, with **Yes** and
-**No**. While the assistant answers, both stay greyed out, with the reason
-beside them.
+suite?** The next step above the message box asks the same, **The plan is
+finished. Yes runs the whole suite once.**, with **Yes** and **No**. While the
+assistant answers, both stay greyed out, with the reason under them.
 
 ## Your answer
 

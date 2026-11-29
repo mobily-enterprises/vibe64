@@ -3,21 +3,38 @@
 Claude cannot create a goal through its application tools. When you ask it to
 create one, it explains the UI steps and can draft the objective for you:
 choose **Set goal**, enter the objective, then choose **Start goal**.
-For an existing unfinished goal, use **Resume goal** to continue it or
-**Cancel goal** before setting a different one. These steps apply on desktop
-and mobile; an objective written in chat alone does not create a goal.
+For an existing unfinished goal, choose **Continue** above the message box to
+continue it when it waits, or **Cancel goal** before setting a different one. These steps
+apply on desktop and mobile; an objective written in chat alone does not
+create a goal.
 
-A paused goal stays unfinished until you choose **Resume goal** or **Cancel
+A goal that waits (paused, blocked, or at its AI account's usage limit) shows
+in the next step above the message box: **Goal paused**, **Goal blocked**,
+**Goal waits for the usage limit** or **Goal out of credit**, with its
+objective and **Continue**, which starts its next turn (**Continue starts its
+next turn.**). When Vibe64 continues it by itself once the limit resets, the
+card says when, such as **Vibe64 continues it at 13:35.**, and **Continue**
+only tries sooner. **Continue** works while an answer is still running (a goal
+paused mid-answer can be continued at once); while your message is being sent
+it stays greyed out with **Continue is available once your message is sent.**
+under it. The **Goal** menu
+has no resume of its own: beside its other controls it says **Continue it
+above the message box.** In **Auto** the card says **Choose Senior or Junior to
+continue it.** and offers no **Continue**, and the menu says **Choose Senior or
+Junior before starting or resuming a goal.**
+
+A paused goal stays unfinished until you choose **Continue** or **Cancel
 goal**, even when later chat replies say the work is done. While any goal is
 open, a message that is just “Deslop”, or a [UI pass](ui-pass.md) message such
-as “UI pass”, is refused because each runs in its own turn: open **Goal**,
-choose **Resume goal** to finish it or **Cancel goal** to end it, then send it
-again. The refused message is marked as not sent, so
+as “UI pass”, is refused because each runs in its own turn, for example with
+**Deslop can't start during the current goal. Choose Continue above the
+message box to finish it, or Cancel goal to end it, then send Deslop again.**
+The refused message is marked as not sent, so
 **Cancel** or **Edit** on it works at once and the goal controls stay usable.
 **Pause goal** and **Cancel goal** work even while a chat message is still
-sending or its delivery is unconfirmed. **Set goal** and **Resume goal** wait
-until that message is sent, or until you check it with **Retry** or remove it
-with **Cancel**.
+sending or its delivery is unconfirmed. **Set goal** and the goal's
+**Continue** wait until that message is sent, or until you check it with
+**Retry** or remove it with **Cancel**.
 
 A goal doesn't let the AI run your project's whole test suite on its own.
 While it works toward the goal it runs focused checks; once the work is
@@ -33,9 +50,9 @@ After **Start goal**, both that button and **Set goal** show **Starting…** unt
 the goal shows as running, including while it waits for the current turn to end;
 the goal menu then closes. Until then **Start goal** cannot be chosen again, so
 one click starts one goal. If the turn ends without the goal starting, the menu
-says so and keeps your objective. **Resume goal** likewise shows **Resuming…**
-until the goal runs again; **Pause goal** and **Cancel goal** stay available
-during that wait. **Pausing…** and **Cancelling…** last until the updated goal
+says so and keeps your objective. The goal's **Continue** likewise shows
+**Continuing…** while it is sent; **Pause goal** and **Cancel goal** stay
+available during that wait. **Pausing…** and **Cancelling…** last until the updated goal
 is shown. A failed or uncertain request leaves the menu
 and objective available for recovery; switching sessions keeps the new session's
 draft independent.
@@ -48,7 +65,8 @@ does not reactivate the completed goal.
 
 After you change or reconnect an AI account in **AI Accounts**, an unfinished
 goal keeps its model, role and conversation. Once the connection is ready, send
-your next message or choose **Goal** → **Resume goal** using the current account.
+your next message or choose **Continue** above the message box, using the
+current account.
 A Codex goal running when you switch Codex accounts needs neither: its current
 answer finishes on the previous account, then the goal continues on the new
 account by itself. A goal whose turn a sign-out ended, or that the new account
@@ -59,7 +77,7 @@ account you can use is already set as its turn ends (you set it again while the
 goal was working), the goal continues at once, by itself. If the AI says it
 isn't signed in again straight after, although **AI Accounts** shows the account
 connected, the goal waits: sign in to that account again in **AI Accounts**, or
-choose **Goal** → **Resume goal** to try now. A failed message that was never delivered can use **Retry**. You do not need to
+choose **Continue** above the message box to try now. A failed message that was never delivered can use **Retry**. You do not need to
 cancel the goal. Access to its selected model is still required; an account change
 during a pending delivery may require cancelling that request and sending it again.
 These steps apply on desktop and mobile. Account sign-in and credential entry
@@ -76,7 +94,7 @@ the goal finishes.
 When the workspace owner saves a different tool or model for **Senior** or
 **Junior** in **AI setup** (or **Model setups**), an unfinished goal started on
 the previous main AI is cancelled the next time it would continue, as **Cancel
-goal** would: when its current turn ends, when you choose **Resume goal**, or
+goal** would: when its current turn ends, when you choose **Continue**, or
 after a server restart. This includes goals in projects that were not open when
 the setup changed. The chat shows **Goal cancelled because the main AI changed in
 AI setup**; the conversation, files and work done so far are kept. To continue,
@@ -91,7 +109,7 @@ it warns first that unfinished goals will be cancelled.
 When changing a Codex model provider during a goal, the current turn finishes
 before the same conversation continues with the new provider. If that change
 cannot be applied, the goal stays paused. Check the selected model and account,
-save the selection again, then choose **Resume goal**. An operator can inspect
+save the selection again, then choose **Continue** above the message box. An operator can inspect
 the settings failure log if the problem continues; Colleague can explain these
 recovery steps.
 
@@ -103,8 +121,8 @@ Goal status updates as the assistant reports changes and when the chat reconnect
 Claude also refreshes goal status when its reply completes. Returning focus to
 the browser alone does not request another goal read. Background status updates
 keep known goal controls available. After the chat's native conversation changes,
-**Loading goal…** appears until that conversation's goal is known; **Resume goal**
-is not offered based on the previous conversation. A failed read shows
+**Loading goal…** appears until that conversation's goal is known; **Continue**
+is not offered for the previous conversation's goal. A failed read shows
 **Goal unavailable**. Wait for reconnection and use the offered retry control;
 unavailable status does not mean the goal was cleared. A pending goal command
 temporarily disables other goal commands and names that action; it does not mean
@@ -144,15 +162,15 @@ working on the goal. Codex reports its own; for Claude, Vibe64 adds up the time
 Claude worked on the goal from its conversation history. It counts only while
 the goal is being worked on: time between turns, while paused, waiting at a
 usage limit or across a server restart or deploy never counts. When work
-resumes the clock carries on from its total: **Pause goal**, **Resume goal**, a
+resumes the clock carries on from its total: **Pause goal**, **Continue**, a
 server restart or deploy, and Claude compacting its context during a long goal
 never set it back to zero. A goal you cancel or finish and then set again starts
 from zero.
 With no goal set, **Goal** opens a 360-pixel-wide panel (the screen's width on a
 narrow phone) whose objective box fills it. On narrow
-panes, open **Goal** to see the timer. Pause, Resume and Cancel appear before long
-objectives or blocker explanations, so recovery does not require scrolling
-through the explanation.
+panes, open **Goal** to see the timer. **Pause goal** and **Cancel goal** appear
+before long objectives or blocker explanations, so recovery does not require
+scrolling through the explanation.
 
 Failed Main-chat messages offer **Retry** and **Cancel** on desktop and mobile.
 **Retry** checks an uncertain attempt's original message ID first. If it was
@@ -178,19 +196,20 @@ its current process and instructions. An older goal retains its original native
 condition when resumed; cancel it and set your intended plain objective again
 if it was created with internal role instructions.
 
-If Claude finishes its previous turn while **Set goal** or **Resume goal** is
-preparing, Vibe64 retries that same goal command once only when the provider proves
+If Claude finishes its previous turn while **Set goal** or the goal's
+**Continue** is preparing, Vibe64 retries that same goal command once only when the provider proves
 it was not sent. No second click is needed for that race. A repeated failure or
 uncertain delivery stays visible; check its receipt before trying again.
 
-After Claude acknowledges **Set goal** or **Resume goal**, Vibe64 waits briefly
+After Claude acknowledges **Set goal** or the goal's **Continue**, Vibe64 waits briefly
 for the native goal record linked to that exact command before saving its restart
 identity. It does not wait for the work to finish. If this record is still missing
 after 30 seconds, the control reports that the command was accepted but its goal
 attachment is pending. Check the original receipt; do not resend it blindly.
-Whenever **Set goal** or **Resume goal** fails, the goal control shows the
-server's reason, even when the command already appears in the conversation,
-instead of only **Could not change the goal.**
+Whenever **Set goal** or the goal's **Continue** fails, the goal control shows
+the server's reason, even when the command already appears in the conversation,
+instead of only **Could not change the goal.**; a refused **Continue** also
+shows it beside the button and at the bottom of the screen.
 
 A Main-chat goal started or explicitly resumed after this release retains your
 request to keep working across server restarts, including an unexpected server
@@ -206,14 +225,15 @@ it disappears once the goal continues. A goal is never sent twice: an attempt
 that may have reached the AI is checked, not repeated. When the last attempt
 fails too (for example the person who set the goal can no longer use the
 project), Vibe64 stops trying: Main chat's history says why in red, **Not
-resumed:** with the reason, then **Choose Resume goal to try again.**, the goal
+resumed:** with the reason, then **Choose Continue to try again.** (the
+goal's **Continue** above the message box), the goal
 control keeps that error, and no later restart
-tries it again until you choose **Resume goal** or send your next message. When
+tries it again until you choose **Continue** or send your next message. When
 the last attempt fails because the AI account can't be used (signed out, say),
 the goal waits instead: **Not resumed yet:**, and it continues once an account
 you can use is set.
 If the AI account was changed or reconnected in **AI Accounts** while the goal
-ran, the goal continues on the account connected now, as **Resume goal** would.
+ran, the goal continues on the account connected now, as its **Continue** would.
 Main chat's history says each time on your own clock. An update or an orderly
 restart (a release, a rollback, a server restart) is one green line, for example
 **Vibe64 was updated at 7:54 PM; the goal carried on.** (adding **with the AI
@@ -223,10 +243,10 @@ example **Vibe64 crashed at 12:18: read ECONNRESET.**), then **Resumed after
 Vibe64 restarted at 12:18.** The third unexpected end in a row (each within 10
 minutes of being continued) pauses it instead of continuing it in a loop, and
 the entry reads **Not resumed: stopped: Vibe64 stopped unexpectedly three times
-in a row while it ran. Choose Resume goal to try again.** A goal that Vibe64 is
+in a row while it ran. Choose Continue to try again.** A goal that Vibe64 is
 stopped and started again 10 times in a row, each within 10 minutes, is
 paused the same way. No later restart continues a paused goal until you choose
-**Resume goal**.
+**Continue** above the message box.
 **Pause goal**,
 **Cancel goal**, and **Stop** (until your next message) prevent that automatic
 continuation. A completed
@@ -245,21 +265,21 @@ reset continues as the server starts). The reset time is the one Claude names,
 or for Codex the latest reset among the account's used-up plan allowances; open
 **Goal** to see when it continues. If that continuation meets the limit again or
 fails, Vibe64 tries again about 30 seconds, 2 minutes and 10 minutes later, then
-leaves the goal waiting for you. **Resume goal** tries sooner (for Claude, your
+leaves the goal waiting for you. **Continue** above the message box tries sooner (for Claude, your
 next message also continues it), and **Pause goal**, **Cancel goal** and **Stop**
 keep it from continuing. When no reset time is known, a goal out of credit, or a
 Codex goal that reached its token budget, is not continued by a restart, a deploy
 or by itself, and no AI turn is spent on it: after the limit resets, or after you
-top up or switch AI account, choose **Goal** → **Resume goal** (for Claude, your
+top up or switch AI account, choose **Continue** above the message box (for Claude, your
 next message also continues it). **Pause goal** (Claude) and **Cancel goal** work
 while it waits. Existing goals are not guessed from their
-old paused status: choose **Resume goal** once to enroll the intended goal.
+old paused status: choose **Continue** once to enroll the intended goal.
 
 If cleanup cannot be verified, or an interrupted goal command has uncertain
 delivery, recovery stays stopped. Check the original
-receipt and current account, then use **Resume goal** (a Claude goal that shows
-as active offers **Pause goal** instead: send a message to continue it, or choose
-**Pause goal** and then **Resume goal**); an uncertain command is
+receipt and current account, then choose **Continue** above the message box (a
+Claude goal that shows as active has no **Continue**: send a message to continue
+it, or choose **Pause goal** and then **Continue**); an uncertain command is
 never replaced with a blind send. When the AI proves the interrupted command
 never arrived, the goal control says that nothing was sent: set or resume the
 goal again. After a crash, an accepted Claude command can
@@ -275,14 +295,16 @@ Colleague can read a session's current goal (its objective and whether it is
 active, paused, blocked, waiting at a usage limit or out of credit, or complete,
 and when a goal waiting at its usage limit continues by itself) and explain
 these controls. It cannot set,
-pause, resume or cancel a goal itself: it tells you which **Goal** control to
-use and can draft an objective for **Set goal**, or that you can ask Claude in
-Main chat to pause the goal or to resume or continue it.
+pause, resume or cancel a goal itself: it tells you which control to use
+(**Set goal**, **Pause goal** or **Cancel goal** in **Goal**, or **Continue**
+above the message box for a waiting goal) and can draft an objective for **Set
+goal**, or that you can ask Claude in Main chat to pause the goal or to resume
+or continue it.
 
 A paused Claude goal stays paused while you send ordinary messages in the same
 chat, including after reloading or restarting the application. The objective
 stays available in the goal control, and each message tells Claude the goal is
-paused rather than gone. Choose **Resume goal** to continue it, or ask Claude in
+paused rather than gone. Choose **Continue** above the message box to continue it, or ask Claude in
 chat to resume or continue it: Claude then uses its Resume action and the goal
 continues once that reply ends, as [Pause and resume a goal](coding-agent-goal-pause.md)
 explains; **Cancel goal** removes it. If Claude cannot confirm that its checker has been

@@ -193,7 +193,7 @@ function createAssistantRoutingInterruptions({
     if (policy === "later") {
       state.status = "waiting";
       state.resumeAt = new Date(Date.now() + TURN_RESUME_BACKOFF_MS).toISOString();
-      state.error = "Vibe64 resumes this turn shortly. Choose Continue to resume it now, or Cancel to leave it.";
+      state.error = "Vibe64 resumes this turn shortly. Choose Continue to resume it now, or Stop to leave it.";
       await records.save(context, state);
       await records.writeNotice(context, state, interruptionNotice(interruption, "resuming", { resumeAt: state.resumeAt }));
       logOutcome(sessionId, context, interruption, "resume_scheduled", { resumeAt: state.resumeAt });

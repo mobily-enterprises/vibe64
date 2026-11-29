@@ -11,6 +11,7 @@ import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { LOCAL_ASSISTANT_VIEWER, VIBE64_ASSISTANT_VIEWER_KEY } from "@/lib/vibe64AssistantHost.js";
 import { VIBE64_CONNECTIONS_CHANGED_EVENT } from "@/lib/studioGateApi.js";
 import { assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
+import { assistantGoalWaits } from "@local/vibe64-terminals/shared/assistantNextStep";
 import { findVibe64AgentProvider, vibe64ProviderPresentation } from "@local/vibe64-runtime/shared";
 
 const props = defineProps({
@@ -187,7 +188,8 @@ const goalState = computed(() => ({
   set: goalExplicitMode.value ? (input) => changeGoal("set", input) : null,
   pauseBlocked: goalEngineId.value === "claude",
   pause: () => changeGoal("pause"),
-  resume: goalExplicitMode.value ? () => changeGoal("resume") : null,
+  // A waiting goal continues from the chat's next step above the message box, its one Continue.
+  resume: null,
   cancel: () => changeGoal("cancel")
 }));
 </script>
@@ -195,6 +197,7 @@ const goalState = computed(() => ({
 <template>
   <AssistantGoalControl v-if="['codex', 'claude'].includes(goalEngineId)" :key="scopeKey" :state="goalState">
     <p v-if="!goalExplicitMode" class="text-body-small mt-2">Choose Senior or Junior before starting or resuming a goal.</p>
+    <p v-else-if="assistantGoalWaits(goal)" class="text-body-small mt-2">Continue it above the message box.</p>
     <v-btn v-if="goal?.objective && goalPreview !== goal.objective" class="mt-2" size="small" variant="text" @click="fullGoalOpen = true">
       View full goal
     </v-btn>

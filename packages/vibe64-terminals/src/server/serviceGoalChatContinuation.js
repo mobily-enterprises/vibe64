@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 
-// The goal states Resume goal continues.
+// The goal states the next step's Continue continues (assistantGoalWaits).
 const RESUMABLE_GOAL_STATUSES = Object.freeze(["paused", "blocked", "usageLimited"]);
 
 /**
@@ -15,8 +15,8 @@ const RESUMABLE_GOAL_STATUSES = Object.freeze(["paused", "blocked", "usageLimite
  * continues the still-active native goal and enrolls its continuation again.
  * When they ask Main Claude to resume or continue a paused, blocked or waiting
  * goal, Claude's Resume action saves that request as the goal's continuation
- * intent, and the goal continues once that turn ends, through the Resume goal
- * control's own canonical Resume, as that person.
+ * intent, and the goal continues once that turn ends, through the canonical
+ * Resume the next step's Continue makes, as that person.
  * @param {object} dependencies
  * @param {ServiceState} dependencies.state
  * @param {RuntimeLogger} dependencies.logger
@@ -110,7 +110,7 @@ function createServiceGoalChatContinuation({
   }, "The goal the person asked to resume in chat could not continue.");
 
   /**
-   * The Resume the person asked for, as the Resume goal control does it, as that
+   * The Resume the person asked for, as the next step's Continue does it, as that
    * person; a goal no longer paused, blocked or waiting is left alone. A failure
    * shows on the goal.
    * @param {string} sessionId
@@ -135,7 +135,7 @@ function createServiceGoalChatContinuation({
       await changeGoalIntent(sessionId, context, latest => latest?.active && latest.id === intent.id ? {
         ...latest,
         error: `Resuming the goal as asked in chat failed: ${String(error.message || "It could not be verified.").slice(0, 500)} ` +
-          "Choose Resume goal to try again."
+          "Choose Continue to try again."
       } : null).catch(() => {});
     }
   }
@@ -143,7 +143,7 @@ function createServiceGoalChatContinuation({
   /**
    * After a Main turn: a Resume the person asked for in it continues the goal,
    * once, unless they paused, stopped or cancelled it meanwhile. It runs beside
-   * the turn's other follow-up work, as a press of Resume goal would.
+   * the turn's other follow-up work, as a press of Continue would.
    * @param {string} sessionId
    * @returns {Promise<boolean>} Whether a requested Resume was found.
    */

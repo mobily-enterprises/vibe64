@@ -1,7 +1,7 @@
 # Follow a plan's steps
 
 Once you approve a plan in a session's Main chat, it runs through its steps on
-its own, and one line above the message box says where it is. To read the plan
+its own, and the next step above the message box says where it is. To read the plan
 itself, its progress and its history, see [View a plan and its
 history](plans.md).
 
@@ -52,29 +52,50 @@ asking in chat), it runs to the end on its own; only a question for you or
   **Automatically save changes** is on. Then it asks you once: **Run the full
   test suite?**; see [The full test suite](full-test-suite.md).
 
-**Continue** resumes a paused or waiting plan from the plan as it now is,
-including after items changed while it waited.
+**Continue**, above the message box, resumes a paused or waiting plan from the
+plan as it now is, including after items changed while it waited.
 
-### The plan's status line
+### The next step above the message box
 
-While a plan is open, one line above the message box says where it is, read
-from the plan itself each time it changes:
+While a plan is open, one card above the message box says where it is, read
+from the plan itself each time it changes. When something waits, the card says
+what waits and why, and offers the one action that carries it on. It has at
+most one filled button, and that button is **Continue** wherever work waits to
+go on. It is the only **Continue** in the chat: the Passes list and the
+**Goal** menu send you to it.
 
-| The line says | When |
-|---|---|
-| **Plan: implementing item 2 of 6, Replies join their thread** | Item 2 is the first one not built yet |
-| **Plan: Senior review** | Every item is built, not every one proven yet, and Senior is reviewing it |
-| **Plan: Senior review and Review pass** | The same, and the review runs the plan's Review pass in that turn: one step, until the items and the Review item are ticked |
-| **Plan: ready for Senior review, ask Senior to start it** | Every item is built and nothing is reviewing it, as after a Junior chat: choose Senior or Auto and ask for the plan's review (**Plan: ready for Senior review and Review pass, …** when the review will run the Review pass too) |
-| **Plan: Senior review starts when this answer ends** | Another answer came before the plan's next step (here Senior's review; also **Plan: item 2 of 6, Replies join their thread, starts when this answer ends** or a pass): it starts by itself once that answer ends (see [Auto workflow](auto-workflow.md)) |
-| **Plan: pass Security (3 of 6)** | The plan is at its third pass of six |
-| **Plan: needs you (2 questions)** | The chat waits for your answers |
-| **Paused: item 2 of 6, Replies join their thread. Continue implementation to resume** | You stopped it (**Stop**); the line says what is paused (the item, **Senior review** or **Senior review and Review pass**, **changing the plan**, or a pass with its scope, such as **Paused: UI pass (whole app)**) and names the button above it, such as **Continue review**, **Continue the passes** or **Check delivery** |
-| **Waiting: item 2 of 6, Replies join their thread. Continue implementation to resume** | Nobody stopped it, but its next step didn't start; the notice above it says why (**Details**). It doesn't go on by itself: press the button the line names |
-| **Waiting: UI pass (whole app). Continue the passes is available when this answer ends** | The same while an answer is still running, which may be the assistant still working; the button stays greyed out, with that reason beside it, until the answer ends, and the plan still doesn't go on by itself after it |
-| **Paused: Senior review. Send a message to go on** | Paused (or **Waiting**) with no button to resume it; your next message moves it on |
-| **Plan: ready, Implement plan to start** | Senior made the plan; it waits for your go-ahead (during an answer: **Plan: ready · Implement plan is available when this answer ends**) |
-| **Plan: completed** | The plan is completed and not yet archived |
+| The card says | Its actions | When |
+|---|---|---|
+| **Plan: implementing item 2 of 6, Replies join their thread** | none | Item 2 is the first one not built yet |
+| **Plan: Senior review** | none | Every item is built, not every one proven yet, and Senior is reviewing it |
+| **Plan: Senior review and Review pass** | none | The same, and the review runs the plan's Review pass in that turn: one step, until the items and the Review item are ticked |
+| **Plan: ready for Senior review, ask Senior to start it** | none | Every item is built and nothing is reviewing it, as after a Junior chat: choose Senior or Auto and ask for the plan's review (**Plan: ready for Senior review and Review pass, …** when the review will run the Review pass too) |
+| **Next: Senior review, when this answer ends** and **It starts by itself.** | **Don't start it** | Another answer came before the plan's next step (here Senior's review; also an item or a pass): it starts by itself once that answer ends (see [Auto workflow](auto-workflow.md)). **Don't start it** keeps it from starting; the message box's **Stop** stops the running answer and this step with it |
+| **Running Review (deep)** and **Pass 1 of 9, then 8 more passes.** | none | A pass of the plan runs |
+| **Plan: 0 of 9 passes done** and **Next: Review (deep), then 8 more passes.** | **Continue** | The plan is at its passes and nothing runs or waits: **Continue** runs the next pass |
+| **Item 2 of 6, Replies join their thread needs you** and **It asked 2 questions. Answer below; your reply goes back to it.** | none | The chat waits for your answers; your reply moves the plan on |
+| **Item 2 of 6, Replies join their thread paused** and **You stopped it. Continue carries it on, or send a message to do something else.** | **Continue** | You stopped it (**Stop**). The card names what is paused: the item, **Senior review** or **Senior review and Review pass**, **changing the plan**, or a pass with its scope, such as **Review (deep)** |
+| **Item 2 of 6, Replies join their thread stopped at 13:32** and the reason, such as **The connection to the AI was lost.** | **Continue**, **Stop** | Nobody stopped it, but its next step didn't start. It doesn't go on by itself: press **Continue**. **Stop** keeps it from starting |
+| **… stopped** and **Vibe64 continues it at 13:35.** | **Continue**, **Stop** | Vibe64 continues it by itself at that time; **Continue** does it now |
+| **… waits for an AI account** and **It continues by itself once an AI account you can use is set in AI Accounts.** | **Stop** | The AI account stopped it; see [Coding agent recovery](coding-agent-recovery.md#when-a-turn-is-interrupted) |
+| **Did the AI get item 2 of 6, Replies join their thread?** | **Check delivery** | Vibe64 couldn't confirm the AI got the step; **Check delivery** asks again without sending it twice |
+| **Paused: Senior review. Send a message to go on** | none | Paused (or **Waiting**) with nothing to press; your next message moves it on |
+| **Plan ready** and **Implement plan starts item 1 of 6, Replies join their thread.** | **Implement plan**, **View plan** | Senior made the plan; it waits for your go-ahead |
+| **Plan finished** and **9 of 9 passes done.** | none | The plan is completed and not yet archived |
+
+At a plan's passes the card adds where the plan is, such as **Next: Review
+(deep), then 8 more passes · 0 of 9 done**. **Details**, closed until you open
+it, holds the request's status and error, and **Report a problem** shows when
+the request has an error.
+
+While an answer is running, while your message is sent, or while your spoken
+message is taken, the card's button stays greyed out with the reason under it:
+**Continue is available when this answer ends.** (or **… once your message is
+sent**, **… once your spoken message is sent**); the plan still doesn't go on
+by itself after it. **Check delivery** stays available. A pressed button shows
+**Continuing…**, **Starting…** or **Checking…** until it is sent. If Vibe64
+refuses it, the reason shows beside the button and at the bottom of the
+screen.
 
 A message you send while the plan's turn runs joins that turn. If the AI
 service ends the turn just as your message reaches it (for example because the
@@ -82,8 +103,8 @@ signed-in AI account changed) and your message starts a turn of its own, that
 turn carries on the plan's step: the plan stays where it was, and moves on by
 itself when that turn ends. Only **Stop** pauses it.
 
-The line updates as items are ticked. While files changed since the AI last
-brought the plan up to date, the line ends with that count, such as **Plan:
-implementing item 1 of 10, Store threads · 12 files changed since the plan's
-last update**: a plan behind its work never looks current. A plan with no
-checklist items shows no line.
+The card updates as items are ticked. While files changed since the AI last
+brought the plan up to date, it adds that count, such as **Plan: implementing
+item 1 of 10, Store threads · 12 files changed since the plan's last update**:
+a plan behind its work never looks current. A plan with no checklist items
+shows no card for the plan.

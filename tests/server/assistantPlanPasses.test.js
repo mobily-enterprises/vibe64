@@ -196,7 +196,7 @@ test("a pass that runs out of room continues in its next turn with the same requ
   assert.equal(f.sends[3].input.genesisTask, "security-pass");
 });
 
-for (const resume of ["retry", "Continue in Passes"]) test(`Stop pauses the plan at its pass; ${resume} runs that pass again from the plan`, async (t) => {
+for (const resume of ["retry", "the plan's Continue"]) test(`Stop pauses the plan at its pass; ${resume} runs that pass again from the plan`, async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
   await implementAndReview(f, ["Security pass: whole app", "Deslop: whole app"]);
   const stopped = f.state();
@@ -212,6 +212,58 @@ for (const resume of ["retry", "Continue in Passes"]) test(`Stop pauses the plan
   assert.equal(f.sends[3].input.genesisTask, "security-pass");
   assert.equal(requestOf(f.sends[3]), "Security pass the whole app.");
   assert.deepEqual([f.state().stage, f.state().status, Boolean(f.state().stopped)], ["pass", "working", false]);
+});
+
+// The owner's screen of 29 Nov: a plan's step its AI account stopped waited for an account, and the plan's Continue
+// replaced that request with a new one, saving it stopped (a Stop the person never made): refused while the account
+// still couldn't be used, it left the step behind; and Senior's review with its Review pass became the Review alone.
+const ACCOUNT_CHANGED = "The signed-in Claude account changed.";
+/** The account behind Senior's connection: another one, which `change` may make unusable (`{ available: false }`). */
+const switchAccount = (f, change) => {
+  const { engineId, modelProviderId } = f.assignments.senior;
+  f.connections.set(`${engineId}:${modelProviderId}`, { connectionIdentity: "replacement-account", ...change });
+};
+/** The running turn's AI account is switched to one that can't be used: its request waits for an account. */
+async function stopByTheAccount(f) {
+  const stopped = f.state();
+  switchAccount(f, { available: false });
+  await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "interrupted", error: ACCOUNT_CHANGED,
+    providerTurnId: stopped.turnId } } }, f.context);
+  assert.deepEqual([f.state().messageId, f.state().status, f.state().delivery, Boolean(f.state().stopped)],
+    [stopped.messageId, "waiting", "pending", false], "the request waits for an account");
+  return stopped;
+}
+/** The plan's Continue, as the chat's next step and Colleague send it: a new message with passAction continue. */
+const continuePasses = (f, messageId) => f.service.send("session-1", { messageId, message: "Continue the plan's passes.", passAction: "continue",
+  submissionKind: "send" }, f.context);
+const requestState = (f) => [f.state().messageId, f.state().stage, f.state().status, Boolean(f.state().stopped)];
+
+test("the plan's Continue while its pass waits for an AI account continues that request, never replacing it: refused while the account can't be used, it still waits; once it can, the pass runs in the same request", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+  await implementAndReview(f, ["Security pass: whole app", "Deslop: whole app"]);
+  const waiting = await stopByTheAccount(f);
+  const sent = f.sends.length;
+  await assert.rejects(continuePasses(f, "continue-1"), { delivery: "not-sent" });
+  assert.equal(f.sends.length, sent, "nothing is sent while the account can't be used");
+  assert.deepEqual(requestState(f), [waiting.messageId, "pass", "waiting", false], "the pass's request still waits, never stopped");
+  switchAccount(f);
+  await continuePasses(f, "continue-2");
+  assert.equal(f.sends.length, sent + 1);
+  assert.equal(f.sends.at(-1).input.genesisTask, "security-pass");
+  assert.equal(requestOf(f.sends.at(-1)), "Security pass the whole app.");
+  assert.deepEqual(requestState(f), [waiting.messageId, "pass", "working", false], "the same request runs the pass");
+});
+
+test("the plan's Continue while Senior's review with its Review pass waits continues that review, with its plan-review message, never the Review pass alone", async (t) => {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+  await implement(f, ["Review: the plan's changes", "Security pass: whole app"]);
+  assert.match(f.sends.at(-1).input.message, /Senior review of the plan with its Review pass: /u);
+  const waiting = await stopByTheAccount(f);
+  switchAccount(f);
+  await continuePasses(f, "continue-1");
+  assert.match(f.sends.at(-1).input.message, /Senior review of the plan with its Review pass: /u, "Senior's review of the plan goes on");
+  assert.equal(f.sends.at(-1).selection.modelId, f.assignments.senior.modelId);
+  assert.deepEqual([...requestState(f), f.state().reviewPass?.item], [waiting.messageId, "review", "working", false, "Review: the plan's changes"]);
 });
 
 test("a retry after Stop runs the plan's next pass as the plan now says: a pass ticked meanwhile does not run again", async (t) => {
@@ -233,7 +285,7 @@ test("a pass Genesis can't run holds the plan at that pass with the reason, skip
   f.genesis.passes = GENESIS_PASSES.map((pass) => pass.id === "ux-pass" ? { ...pass, unavailable: reason, runs: [], sinceBase: null } : pass);
   await implementAndReview(f, ["User experience pass: whole app", "Deslop: whole app"]);
   assert.equal(f.sends.length, 2, "Deslop does not run in its place");
-  const held = `User experience pass can't run: ${reason} Change the plan's Passes, or put it right and choose Continue in Passes.`;
+  const held = `User experience pass can't run: ${reason} Change the plan's Passes, or put it right and choose Continue above the message box.`;
   assert.deepEqual([f.state().status, f.state().stage, f.state().error], ["waiting", "pass", held]);
   assert.ok(noticeTexts(f).includes(held));
   assert.equal((await readWorkPlan(f.context)).status, "active");
@@ -248,7 +300,7 @@ test("a Passes item that names a pass Genesis doesn't have holds the plan at it,
   await implementAndReview(f, ["UX pass: whole app", "Deslop: whole app"]);
   assert.equal(f.sends.length, 2, "Deslop does not run in its place");
   const held = `UX pass can't run: the plan names “UX pass”, a pass Genesis doesn't have. Genesis's passes are ${listedTitles()}. ` +
-    "Rename the plan's Passes item “UX pass: whole app” to one of them, then choose Continue in Passes.";
+    "Rename the plan's Passes item “UX pass: whole app” to one of them, then choose Continue above the message box.";
   assert.deepEqual([f.state().status, f.state().stage, f.state().error], ["waiting", "pass", held]);
   assert.ok(noticeTexts(f).includes(held));
   assert.doesNotMatch(held, /this project's Genesis/u);

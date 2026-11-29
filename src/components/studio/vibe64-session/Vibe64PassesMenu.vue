@@ -38,19 +38,9 @@
           <div id="vibe64-passes-plan-title" class="text-title-small">This plan's passes</div>
           <p class="text-body-small" role="status">{{ planLine }}</p>
           <p v-if="!plan.atPasses" class="text-body-small vibe64-passes__muted">{{ PLAN_PENDING_NOTE }}</p>
-          <div v-else class="vibe64-passes__runs">
-            <v-btn
-              v-if="!planDone"
-              class="vibe64-passes__run"
-              color="primary"
-              :disabled="Boolean(blockedReason) || Boolean(passes.starting.value)"
-              :loading="passes.starting.value === 'plan:continue:'"
-              size="small"
-              variant="flat"
-              @click="act('continue')"
-            >
-              {{ continueLabel }}
-            </v-btn>
+          <!-- The plan's next pass, or the step that waits, continues from the one Continue above the message box. -->
+          <p v-if="plan.atPasses && !planDone" class="text-body-small vibe64-passes__muted">{{ CONTINUE_NOTE }}</p>
+          <div v-if="plan.atPasses" class="vibe64-passes__runs">
             <v-btn
               class="vibe64-passes__run"
               :disabled="Boolean(blockedReason) || Boolean(passes.starting.value)"
@@ -177,8 +167,8 @@
 </template>
 
 <script setup>
-// The chat's Passes list: the open plan's passes with their states and Continue, Run this pass again
-// and Restart from the first pass; each pass Genesis offers, when it last completed in this project,
+// The chat's Passes list: the open plan's passes with their states, Run this pass again and Restart
+// from the first pass (the plan's Continue is the chat's next step, above the message box); each pass Genesis offers, when it last completed in this project,
 // and a button for each run Genesis offers for it, or why the Genesis serving the project cannot run
 // it; then Several passes, with a tick box for each pass and one run for all of them (Whole app,
 // Since last completed, Deep), offered when every ticked pass offers it. In a chat whose plans run
@@ -192,7 +182,7 @@ import { useCommand } from "@jskit-ai/http-web/client/composables/useCommand";
 import { ROUTE_VISIBILITY_PUBLIC } from "@jskit-ai/kernel/shared/support/visibility";
 import { AFTER_PLAN_MANDATORY_PASSES, AFTER_PLAN_PASS_ORDER, ASSISTANT_FINISHING_DEFAULTS, inAfterPlanOrder } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
-import { chatRunsPlanPasses, planContinueLabel, runKey } from "@/composables/useVibe64Passes.js";
+import { chatRunsPlanPasses, runKey } from "@/composables/useVibe64Passes.js";
 import { vibe64RealtimeOriginPayload } from "@/lib/vibe64BrowserTabOrigin.js";
 import { vibe64SessionPath, VIBE64_SESSIONS_API_SUFFIX, VIBE64_SURFACE_ID } from "@/lib/vibe64SessionRequestConfig.js";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
@@ -206,6 +196,7 @@ const AFTER_PLAN_NOTE = "After a plan: each new plan's Passes section starts wit
 const RUN_NOTE = "A run starts a small plan of its own with that pass, which runs at once.";
 const RUN_IN_PLAN_NOTE = "A run joins this plan's Passes.";
 // Senior's review of the plan runs the plan's Review in the same turn while it is the plan's next pass.
+const CONTINUE_NOTE = "Continue is above the message box.";
 const PLAN_PENDING_NOTE = "These run once Senior has reviewed the plan; a Review at the top runs within that review.";
 const STATE_WORDS = Object.freeze({ done: " ✓", running: ": running", "needs-you": ": needs you", paused: ": paused", blocked: ": can't run", waiting: ": waiting" });
 // The runs several passes can share, in the order the list offers them.
@@ -233,7 +224,6 @@ const plan = computed(() => props.passes.plan.value);
 const planLine = computed(() => plan.value?.passes.map((pass) => pass.title + (STATE_WORDS[pass.state] || "")).join(" · ") || "");
 const planDone = computed(() => Boolean(plan.value?.passes.every((pass) => pass.done)));
 const donePasses = computed(() => plan.value?.passes.filter((pass) => pass.done) || []);
-const continueLabel = computed(() => planContinueLabel(props.passes.planProgress.value.left));
 
 // The chat's saved choice; a chat with no mode yet runs the defaults, and a lesson or Fix it with
 // AI runs no pass after a plan, so shows no tick.
@@ -343,7 +333,7 @@ async function startSeries(runId) {
   if (await props.passes.runSeries(ticked.value, runId)) opened.value = false;
 }
 
-/** @param {"continue" | "again" | "restart"} action @param {{ id: string, title: string }} [pass] */
+/** @param {"again" | "restart"} action @param {{ id: string, title: string }} [pass] */
 async function act(action, pass) {
   if (await props.passes.planAction(action, pass)) opened.value = false;
 }

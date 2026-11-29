@@ -406,6 +406,9 @@ function requestUnixJsonCommand({
   const requestBody = JSON.stringify(body);
   return new Promise((resolve, reject) => {
     const request = http.request({
+      // A connection of its own, closed with the answer: a request reaches whatever listens on the path now, never a
+      // replaced listener's kept connection, and leaves no connection holding its process up once the work has ended.
+      agent: false,
       headers: {
         "Content-Length": Buffer.byteLength(requestBody),
         "Content-Type": "application/json"

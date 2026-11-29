@@ -31,10 +31,11 @@ const goalWaitsForAccount = intent => Boolean(intent?.active) && !intent.pending
 /**
  * A goal whose turn its AI account stopped, as a Main or temporary chat's turn is (assistantRoutingInterruptions.js):
  * a sign-out that ends its turn, an account change that paused it (Codex), or a restart whose continuation the account
- * refused marks the goal's own interruption record (awaitsAccount, naming its intent) instead of ending it for Resume
- * goal, and the sweep that follows every AI account set (serviceTurnsAfterAccountSet.js) continues it once, through
- * the goal's one resume (resumeGoal in serviceGoalInterruptions.js), as the person who set it. An account change that
- * leaves an account its person can use continues it at once, and so does a sign-out whose end finds one set already.
+ * refused marks the goal's own interruption record (awaitsAccount, naming its intent) instead of ending it for the
+ * person's Continue, and the sweep that follows every AI account set (serviceTurnsAfterAccountSet.js) continues it
+ * once, through the goal's one resume (resumeGoal in serviceGoalInterruptions.js), as the person who set it. An account
+ * change that leaves an account its person can use continues it at once, and so does a sign-out whose end finds one set
+ * already.
  * The person's Pause, Stop or Cancel ends its intent, and with it the wait.
  * @param {object} dependencies
  * @param {ServiceState} dependencies.state
@@ -152,7 +153,7 @@ function createServiceGoalAccountWait({
         sessionId,
         "account_wait_failed",
         fields,
-        "A goal its AI account signed out of could not be marked to continue once an account is set; Resume goal continues it."
+        "A goal its AI account signed out of could not be marked to continue once an account is set; the person's Continue carries it on."
       );
       return false;
     }
@@ -222,12 +223,12 @@ function createServiceGoalAccountWait({
         sessionId,
         "account_set_continue_failed",
         fields,
-        "A goal its AI account stopped could not continue after an AI account was set; Resume goal continues it."
+        "A goal its AI account stopped could not continue after an AI account was set; the person's Continue carries it on."
       );
       await changeGoalIntent(sessionId, context, latest => latest?.active && latest.id === intent.id ? {
         ...latest,
         error: `Continuing the goal after an AI account was set failed: ${String(error?.message || "It could not be verified.").slice(0, 500)} ` +
-          "Choose Resume goal to try again."
+          "Choose Continue to try again."
       } : null).catch(() => {});
       return { sessionId, ok: false, code: error?.code, error: error?.message };
     }

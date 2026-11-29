@@ -328,7 +328,10 @@ Prompt suggestions wait for five seconds without draft changes, and start no
 more than once every thirty seconds in the current view. Refocusing does not
 regenerate dismissed suggestions. Changing the draft can request new suggestions
 after those limits; unchanged input does not poll. You can keep writing and send
-without waiting for suggestions. Suggestions read the project's Blueprint and its
+without waiting for suggestions. In Main chat, while the next step above the
+message box offers an action (such as **Continue**, **Implement plan** or
+**Stop**), suggestions are neither requested nor shown; they come back once
+nothing waits for you there. Suggestions read the project's Blueprint and its
 subsystems map, so after a starter is applied they propose changes to the app it
 built instead of building it again.
 

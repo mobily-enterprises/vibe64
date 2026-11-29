@@ -5,7 +5,7 @@ import { goalHarness } from "./claudeGoalTestHelpers.js";
 
 // A goal whose turn its AI account stopped is marked, on the goal's own interruption record, as stopped by the account,
 // and setting an account its person can use continues it once, through the same sweep that continues every turn so
-// marked (serviceTurnsAfterAccountSet.js), as Resume goal would. A goal its person stopped or paused never is.
+// marked (serviceTurnsAfterAccountSet.js), as the person's Continue would. A goal its person stopped or paused never is.
 
 const goalNotices = async h => (await h.store.readConversationLog("test"))
   .filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:goal:"));
@@ -73,9 +73,9 @@ test("a Claude goal whose turn the AI ends as signed out while AI Accounts shows
     await h.waitFor(async () => (await goalNotices(h)).some(turn => turn.metadata.vibe64TurnInterruption.outcome === "account"),
       async () => `the goal waits: ${JSON.stringify({ intent: await h.intent(), warnings: h.warnings })}`);
     const waiting = (await goalNotices(h)).find(turn => turn.metadata.vibe64TurnInterruption.outcome === "account");
-    assert.match(waiting.system.text, /\nNot resumed yet: the AI still says it isn't signed in, although AI Accounts shows the account connected\. Sign in to it again in AI Accounts, and Vibe64 continues it, or choose Resume goal to try again now\.$/u);
+    assert.match(waiting.system.text, /\nNot resumed yet: the AI still says it isn't signed in, although AI Accounts shows the account connected\. Sign in to it again in AI Accounts, and Vibe64 continues it, or choose Continue to try again now\.$/u);
     assert.equal((await h.intent()).error, "The AI still says it isn't signed in, although AI Accounts shows the account connected. " +
-      "Sign in to it again in AI Accounts, and Vibe64 continues the goal, or choose Resume goal to try again now.");
+      "Sign in to it again in AI Accounts, and Vibe64 continues the goal, or choose Continue to try again now.");
     // jskit-test: fixed-wait - the window in which a goal refused the sign-in again must not be continued by itself
     await delay(300);
     assert.equal(await h.goalCommands(), commandsBefore + 1, "it is not continued again by itself");
