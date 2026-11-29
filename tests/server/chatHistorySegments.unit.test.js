@@ -279,6 +279,81 @@ test("a rollover stopped before its current file is published leaves the chat as
   }
 });
 
+// A writer removes the history files that neither its new state nor the one before name, so a reader that started
+// before two history changes finds a file its current file names gone. It reads the chat as it is after them.
+test("a reader paused before history while two history changes commit reads the chat as it is after them, and one that keeps losing its files is refused", async (t) => {
+  const f = await fixture(t);
+  await seedConversationRecord(f.store, "one", chatRecord(500));
+  /**
+   * Starts a read whose callback gets `pause`, which holds it (in its first `pauses` runs) until the writes given to
+   * whileWriting have committed.
+   */
+  function pausedRead(callback, pauses = 1) {
+    let runs = 0;
+    const held = [];
+    let waiter = null;
+    const reading = f.store.conversationStorage.read("one", (tx) => {
+      runs += 1;
+      const run = runs;
+      return callback(tx, async () => {
+        if (run > pauses) return;
+        const gate = Promise.withResolvers();
+        if (waiter) waiter(gate);
+        else held.push(gate);
+        waiter = null;
+        await gate.promise;
+      });
+    });
+    reading.catch(() => {});
+    return {
+      async whileWriting(writes) {
+        const gate = held.shift() || await new Promise((resolve) => { waiter = resolve; });
+        await writes();
+        gate.resolve();
+      },
+      reading,
+      runs: () => runs
+    };
+  }
+  const receipt = (status) => f.store.conversationStorage.write("one", (tx) => tx.updateTurnMetadata("000150", { runtime: { status } }));
+  // Paused after its current file, before any history file: two rollovers remove the history index it names.
+  const page = async (tx, pause) => {
+    await tx.listTurnIds();
+    await pause();
+    return { facts: (await tx.listTurnFacts()).length, old: (await tx.readTurn("000150")).metadata.runtime.status };
+  };
+  const first = pausedRead(page);
+  await first.whileWriting(async () => {
+    await addTurns(f.store, "one", 48, "later");
+    await addTurns(f.store, "one", 48, "later");
+  });
+  assert.deepEqual(await first.reading, { facts: 596, old: "completed" });
+  assert.equal(first.runs(), 2, "It started once more from the newest current file.");
+  assert.equal((await readTranscriptLog(f.transcript)).record.history.turns, 576);
+  // Paused after the history index, before the old turn's segment: two late receipts for that turn remove the segment.
+  const second = pausedRead(async (tx, pause) => {
+    const facts = (await tx.listTurnFacts()).length;
+    await pause();
+    return { facts, old: (await tx.readTurn("000150")).metadata.runtime.status };
+  });
+  await second.whileWriting(async () => {
+    await receipt("running");
+    await receipt("interrupted");
+  });
+  assert.deepEqual(await second.reading, { facts: 596, old: "interrupted" });
+  assert.equal(second.runs(), 2);
+  // Once more and no further: a reader whose files go again is refused as before.
+  const third = pausedRead(page, 2);
+  for (const status of ["running", "completed"]) {
+    await third.whileWriting(async () => {
+      await receipt(status);
+      await receipt("interrupted");
+    });
+  }
+  await assert.rejects(third.reading, { code: "vibe64_conversation_storage_changed" });
+  assert.equal(third.runs(), 2);
+});
+
 test("a temporary chat keeps its history the same way", async (t) => {
   const f = await fixture(t);
   await f.store.writeSessionConversation("one", "temporary", { title: "A temporary chat" });
