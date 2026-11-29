@@ -120,9 +120,13 @@ function unsupportedRuntimes(runtimes) {
   return runtimes.filter((runtime) => !Object.hasOwn(RUNTIME_PACKAGES, runtime));
 }
 
-/** The packages a declaration requires: the base's, the runtimes' and the Deployment's own, each once. */
-function requiredPackagesOf(runtimes, packages = []) {
-  return [...new Set([...BASE_PACKAGES, ...runtimes.flatMap((runtime) => RUNTIME_PACKAGES[runtime] ?? []), ...packages])];
+/**
+ * The packages a declaration requires: the base's, the runtimes' and the Deployment's own, each once.
+ * @param {ReadonlyArray<string>} runtimes @param {ReadonlyArray<string>} [packages] @param {ReadonlyArray<string>} [base]
+ *   what every package needs, BASE_PACKAGES unless a provider's needs more (an image's, image.js)
+ */
+function requiredPackagesOf(runtimes, packages = [], base = BASE_PACKAGES) {
+  return [...new Set([...base, ...runtimes.flatMap((runtime) => RUNTIME_PACKAGES[runtime] ?? []), ...packages])];
 }
 
 /**
@@ -713,6 +717,7 @@ function serviceUpload(archive, declaration) {
 
 export {
   APP_SCRIPTS_FOLDER,
+  BASE_PACKAGES,
   MOBILYNET_INTERFACES,
   SERVICE_PORT,
   SERVICE_SETTINGS_FALLBACK,

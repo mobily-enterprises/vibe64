@@ -7,7 +7,8 @@ import { promisify } from "node:util";
 import test from "node:test";
 import { gunzipSync } from "node:zlib";
 
-import { bindingExportLines, declarationNeeds, serviceUpload } from "../../packages/vibe64-deploy/src/adapters/mobilynet/declaration.js";
+import { declarationNeeds, serviceUpload } from "../../packages/vibe64-deploy/src/adapters/mobilynet/declaration.js";
+import { bindingExportLines } from "../../packages/vibe64-deploy/src/image.js";
 import { PACKAGE_MAX_BYTES, archiveProblem, declaredSettingsOf, packArchive } from "../../packages/vibe64-deploy/src/package.js";
 
 // The archive a deploy sends: the saved commit packed once by git with the scripts Vibe64 makes for it, each service's

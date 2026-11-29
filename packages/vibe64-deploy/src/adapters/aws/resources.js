@@ -11,7 +11,7 @@
 // A service linked to a resource is given its fields as V64_<RESOURCE>_<FIELD> (image.js): a database's host, port,
 // database, user and password (and sslmode=require for PostgreSQL), a bucket's name, region, endpoint and key; the
 // secret ones as references into Secrets Manager, which ECS (or the machine, as it starts) resolves.
-import { needSetting } from "../mobilynet/declaration.js";
+import { needSetting } from "../../image.js";
 import { allowSecrets, bucketTags, ensureBase, ensureBucket, ensureSecurityGroup, notOurs, unless } from "./base.js";
 import { adapterError, keyValueTags, tagsOf } from "./context.js";
 import { DATABASE_STORAGE_GIB, ENGINES, databaseClassOf } from "./offer.js";

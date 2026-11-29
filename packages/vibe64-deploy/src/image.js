@@ -6,10 +6,10 @@
 // shared build script (Prepare, Build) and serves as a user of its own on port 3000.
 //
 // In the container every setting is an environment variable the provider gives (a secret one from its secret store),
-// each resource's fields among them as `V64_<RESOURCE>_<FIELD>`, the names mobilynet's needs give, so the serve script
-// maps them to the names the app reads as mobilynet's does (bindingExportLines). The instance facts are those the
-// runtime gives (V64_INSTANCE_ID, V64_PRIVATE_ADDRESS, V64_INSTANCE_URL, V64_WORK_DIR): a service reached at each
-// instance stops without V64_INSTANCE_URL, naming why.
+// each resource's fields among them as `V64_<RESOURCE>_<FIELD>` (needSetting), so the serve script maps them to the
+// names the app reads (bindingExportLines), a URL made of them with jq. The instance facts are those the runtime gives
+// (V64_INSTANCE_ID, V64_PRIVATE_ADDRESS, V64_INSTANCE_URL, V64_WORK_DIR): a service reached at each instance stops
+// without V64_INSTANCE_URL, naming why.
 //
 // A Deployment's machine setup script (`- Machine setup:`), which the archive carries at its root (package.js
 // packArchive), runs as root in the image's build after its packages and before the release is copied in, so the
@@ -19,9 +19,9 @@
 import { MACHINE_SETUP_FILE, withRootFile } from "./package.js";
 import {
   APP_SCRIPTS_FOLDER,
+  BASE_PACKAGES,
   SERVICE_PORT,
   STACK_RUNTIME_PACKS,
-  bindingExportLines,
   commandOf,
   healthPathProblem,
   machineFeaturesOf,
@@ -49,6 +49,52 @@ const APP_HOME = "/home/app";
 const NIXPKGS_REVISION = /^[0-9a-f]{40}$/u;
 // Where the image's build puts the machine setup script while it runs it, outside the release.
 const MACHINE_SETUP_PATH = `/${MACHINE_SETUP_FILE}`;
+// What every image needs beside a machine's own: jq makes a resource's URL from its fields in the serve script.
+const IMAGE_BASE_PACKAGES = Object.freeze([...BASE_PACKAGES, "jq"]);
+
+/** The variable a container provider gives a resource's field: `<AS>_<FIELD>`, camelCase as UPPER_SNAKE. @param {string} as @param {string} field */
+function needSetting(as, field) {
+  return `${as}_${field.replace(/([a-z0-9])([A-Z])/gu, "$1_$2").toUpperCase()}`;
+}
+
+// Which resource field each binding semantic reads, where it reads one field.
+const FIELD_OF = Object.freeze({
+  database: Object.freeze({ host: "host", port: "port", database: "database", username: "user", password: "password" }),
+  redis: Object.freeze({}),
+  bucket: Object.freeze({ bucket: "bucket", region: "region", endpoint: "endpoint", accessKeyId: "accessKeyId", secretAccessKey: "secretAccessKey" })
+});
+
+/**
+ * The serve script's lines that set each setting the app's bindings name from the resource's variables: a field as it
+ * is, a URL made of the fields (each part URL-encoded by jq), a bucket's driver as `s3`.
+ * @param {{ resources: Array<{ id: string, kind: string, bindings: Record<string, string> }> }} needs
+ */
+function bindingExportLines(needs) {
+  const lines = [];
+  for (const resource of needs.resources) {
+    const as = needAs(resource.id);
+    const field = (name) => `\${${needSetting(as, name)}-}`;
+    const group = resource.kind === "mysql" || resource.kind === "postgresql" ? "database" : resource.kind;
+    for (const [semantic, name] of Object.entries(resource.bindings)) {
+      if (FIELD_OF[group][semantic]) {
+        lines.push(`export ${name}="${field(FIELD_OF[group][semantic])}"`);
+      } else if (semantic === "driver") {
+        lines.push(`export ${name}=s3`);
+      } else if (semantic === "url" && group === "database") {
+        const scheme = resource.kind === "mysql" ? "mysql" : "postgresql";
+        const query = resource.kind === "postgresql" ? '+ (if $sslmode == "" then "" else "?sslmode=" + ($sslmode | @uri) end)' : "";
+        lines.push(`export ${name}="$(jq -rn --arg user "${field("user")}" --arg password "${field("password")}" `
+          + `--arg host "${field("host")}" --arg port "${field("port")}" --arg database "${field("database")}" `
+          + `--arg sslmode "${field("sslmode")}" ${shellWord(`"${scheme}://" + ($user | @uri) + ":" + ($password | @uri) + "@" + $host + ":" + $port + "/" + ($database | @uri) ${query}`)})"`);
+      } else if (semantic === "url" && group === "redis") {
+        lines.push(`export ${name}="$(jq -rn --arg user "${field("username")}" --arg password "${field("password")}" `
+          + `--arg host "${field("host")}" --arg port "${field("port")}" --arg db "${field("db")}" `
+          + `${shellWord('"redis://" + ($user | @uri) + ":" + ($password | @uri) + "@" + $host + ":" + $port + "/" + $db')})"`);
+      }
+    }
+  }
+  return lines;
+}
 
 /** A refusal a caller shows as it is, with its code and HTTP status. */
 function imageError({ code, message }) {
@@ -166,7 +212,7 @@ function imagePackages({ app, deployment, needs, settings, defaults = {} }) {
     declarations[service.id] = {
       name: serviceAppName(app, service.id),
       service: service.id,
-      packages: requiredPackagesOf(runtimes, [...deployment.packages, ...service.packages]),
+      packages: requiredPackagesOf(runtimes, [...deployment.packages, ...service.packages], IMAGE_BASE_PACKAGES),
       port: SERVICE_PORT,
       healthPath: service.readyWhen.path,
       reached: service.reached,
@@ -219,4 +265,4 @@ function imageUpload(archive, declaration, source) {
   return withRootFile(archive, CONTAINERFILE, containerfileOf(declaration, source));
 }
 
-export { APP_ROOT, CONTAINERFILE, NIX_IMAGE, containerfileOf, imagePackages, imagePackagesProblem, imageUpload };
+export { APP_ROOT, CONTAINERFILE, NIX_IMAGE, bindingExportLines, containerfileOf, imagePackages, imagePackagesProblem, imageUpload, needSetting };

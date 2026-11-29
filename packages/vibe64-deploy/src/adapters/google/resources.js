@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 
 import { LABEL } from "../../record.js";
-import { needSetting } from "../mobilynet/declaration.js";
+import { needSetting } from "../../image.js";
 import { CONSUMER_LABEL, last } from "./base.js";
 import { GoogleError } from "./client.js";
 import { bucketNameOf, engineLabels, googleLabels, SHARED_LABEL } from "./names.js";
