@@ -211,11 +211,6 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
     offer,
     inventory,
     ...createPrebuiltCalls({ client, calls }),
-    /** The proxies an app believes: the edge's addresses in the region, before it. */
-    async trustedProxies() {
-      const found = await regionRead();
-      return ["loopback", ...(found?.edge?.addresses ?? [])].join(",");
-    },
     /**
      * How many settings and secrets an App Service of the region holds now, its links' among them, which a service's
      * settings are counted against (declaration.js servicePackagesProblem): the region's `serviceSettingsMax`, 199

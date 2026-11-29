@@ -10,10 +10,12 @@
  */
 
 // The order the after-plan passes run in, Genesis's Master pass order: Review
-// first, so every later pass starts from tested work, then Security, and Deslop
+// first, so every later pass starts from tested work, then the Test pass, so
+// every later pass's checks use a correct, fast suite, then Security, and Deslop
 // last, so it cleans up after the others.
 const AFTER_PLAN_PASS_ORDER = Object.freeze([
-  "review", "security-pass", "data-pass", "quality-pass", "speed-pass", "ux-pass", "identity-pass", "ui-pass", "deslop"
+  "review", "test-pass", "security-pass", "data-pass", "quality-pass", "speed-pass", "ux-pass", "identity-pass", "ui-pass",
+  "deslop"
 ]);
 // Always ticked: every completed plan is reviewed and security-checked.
 const AFTER_PLAN_MANDATORY_PASSES = Object.freeze(["review", "security-pass"]);
@@ -25,6 +27,7 @@ const AFTER_PLAN_DEFAULT_PASSES = Object.freeze(["review", "security-pass", "dat
 // The pass titles Genesis gives them, for messages written without its listing.
 const AFTER_PLAN_PASS_TITLES = Object.freeze({
   review: "Review",
+  "test-pass": "Test pass",
   "security-pass": "Security pass",
   "data-pass": "Data pass",
   "quality-pass": "Quality pass",

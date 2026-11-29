@@ -80,7 +80,7 @@
     }
   },
   "dependencies": {
-    "@jskit-ai/kernel": "0.2.36",
+    "@jskit-ai/kernel": "0.2.38",
     "@local/vibe64-atomic-file": "0.1.0",
     "node-pty": "^1.1.0"
   }

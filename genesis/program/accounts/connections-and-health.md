@@ -218,9 +218,11 @@ client closed before its answer (the hosted edge's minute, a closed page) logs
 `vibe64.server.request_abandoned`, both at warn with the method, route template
 and elapsed milliseconds, never the concrete path or query. The server (`server.js`) believes forwarded
 headers (X-Forwarded-For, -Proto, -Host) only from the proxies JSKIT's
-`TRUSTED_PROXIES` names, loopback when unset, so a visitor's own header never
-makes a request look local or HTTPS; a host whose edge ends TLS names that
-edge's addresses there. The local Studio check compares the Host header its
+`TRUSTED_PROXIES` names, so a visitor's own header never makes a request look
+local or HTTPS. Unset, JSKIT believes loopback and the addresses mobilynet's
+edge reaches the machine from (`MOBILYNET_EDGE_ADDRESSES`, which mobilynet
+sets), so a host on mobilynet names nothing; another host whose edge ends TLS
+names that edge's addresses in `TRUSTED_PROXIES`. The local Studio check compares the Host header its
 connection carries, as the Origin match does: a trusted proxy's
 X-Forwarded-Host only routes output, such as a Preview's public address.
 

@@ -1,21 +1,21 @@
 {
-  "genesisVersion": "1.10.32",
+  "genesisVersion": "1.10.34",
   "schemaVersion": 1,
   "skills": {
     "genesis-data-pass": {
-      "hash": "sha256:f285d138cd467d9327f875c0e6dd8ee79c6a7a5697fb8a4752976be2581f82f5",
+      "hash": "sha256:4c4aebad322c13780f5d80e13258a0592e10f4723a7db09c849ba35960774d06",
       "source": "genesis:skills/genesis-data-pass"
     },
     "genesis-deslop": {
-      "hash": "sha256:37a1d3255781e468a9b4d9ad1e3909137e96e786f9250a938be441c98d98da31",
+      "hash": "sha256:08053d2edaa0db0a272adfa6686f7d895f1c6dc42e67624a6f6304bf3764a444",
       "source": "genesis:skills/genesis-deslop"
     },
     "genesis-identity-pass": {
-      "hash": "sha256:3a65e0bee149e511376a3658b9d59a062d992c9313b9f7695be512bff9a36758",
+      "hash": "sha256:16c0a3646d8a119aaacbc104bcd7ad4b60233ba2dff92bbbf51d6a6a2d0c20f1",
       "source": "genesis:skills/genesis-identity-pass"
     },
     "genesis-master-pass": {
-      "hash": "sha256:1e3d1a8b0b21c1f4e9fbdd39ba1bffa30c2cb40f402806712c7fdf29ba70f2a9",
+      "hash": "sha256:d5a34b0f11c1c0e2a8bc04a93f163fa64df4bbff8f6845cd878ccda62fd7786a",
       "source": "genesis:skills/genesis-master-pass"
     },
     "genesis-program": {
@@ -23,31 +23,35 @@
       "source": "genesis:skills/genesis-program"
     },
     "genesis-project": {
-      "hash": "sha256:c01cc95574dbbb4f95dbd508252642e240b2b38a33d3bc39c0c93f173b258a59",
+      "hash": "sha256:85bb4904f9ab5b4232345b43b4d46a78b32d4f5bd81612c830d5c44b7cc04f27",
       "source": "genesis:skills/genesis-project"
     },
     "genesis-quality-pass": {
-      "hash": "sha256:8b431e098fb6aab3f276f718ef40f5be8db1dc6d6a6c1627712a2f6e1a8bf6a4",
+      "hash": "sha256:06dd83d406a8cd1d71d66d11634b149e03790a3a22fb81b4b53b14ead2b1f287",
       "source": "genesis:skills/genesis-quality-pass"
     },
     "genesis-review": {
-      "hash": "sha256:c5c2e697c55aadba619b9df857201abc7a0d834a9732f7011feaea2445282967",
+      "hash": "sha256:bd757c3c7d6cbc4a971f3c4a0a0b346ddccfb1e7715b3714742a5ee0eb6d235f",
       "source": "genesis:skills/genesis-review"
     },
     "genesis-security-pass": {
-      "hash": "sha256:c2fefb46b0da33583e0e5a77da083829e372a37b88e90f699fba03c4c2e5cb48",
+      "hash": "sha256:522dfa32177e64962e6fe3445c47d8e3e83722c7ac9b023d97c331764eeace65",
       "source": "genesis:skills/genesis-security-pass"
     },
     "genesis-speed-pass": {
-      "hash": "sha256:7c102668ae83198e167fc7ef36017b8e41ca0e0cf358b82620a6a2ff365d43f8",
+      "hash": "sha256:be2723ce6da8973af7b7fd09927f27a000148b5409ced9daccdccc663cc58340",
       "source": "genesis:skills/genesis-speed-pass"
     },
+    "genesis-test-pass": {
+      "hash": "sha256:41d554def89e5f78f4794359b3b272992778755df35b223d01f912c2a0bfae59",
+      "source": "genesis:skills/genesis-test-pass"
+    },
     "genesis-ui-pass": {
-      "hash": "sha256:e63e4c0f1075db6f6ee7b81e7b1ac4a277a49b43a37033dc5d758536d21e8b77",
+      "hash": "sha256:d79fa3214cd5e794cfdf3d427e0d2e216d9323705af26b6811c3e926f41bde82",
       "source": "genesis:skills/genesis-ui-pass"
     },
     "genesis-ux-pass": {
-      "hash": "sha256:598e107190431c1c60b3994b5b27a835005c49e1184e773caab4db0054efd620",
+      "hash": "sha256:e7bb903507086b03948dcd43f8d71be7d675368779e6b25160b785dcfead47fb",
       "source": "genesis:skills/genesis-ux-pass"
     }
   }

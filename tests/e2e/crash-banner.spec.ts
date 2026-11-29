@@ -1,13 +1,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { portBelowEphemeralRange } from "../fixtures/portBelowEphemeralRange.js";
 import { expectReadableButton } from "./support/readable-button";
 import { suppressAiOnboarding } from "./support/suppressAiOnboarding";
 
@@ -20,17 +20,6 @@ import { suppressAiOnboarding } from "./support/suppressAiOnboarding";
 const APP_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const CRASH_SERVER = path.join(APP_ROOT, "tests/e2e/support/start-crash-test-server.mjs");
 const SUMMARY_PATH = "/api/studio/health/crashes/summary";
-
-async function freePort(): Promise<number> {
-  const server = net.createServer();
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  server.close();
-  await once(server, "close");
-  if (!address || typeof address === "string") throw new Error("No free port.");
-  return address.port;
-}
 
 /** The crash test server, started again on the same port and state after each crash. */
 function crashTestServer(root: string, port: number) {
@@ -96,7 +85,9 @@ async function reloadAndReadCrashes(page: Page) {
 test("a crash shows the red banner on every page until the owner acknowledges it, and the next crash raises it again", async ({ context, page }) => {
   test.setTimeout(240_000);
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-crash-banner-"));
-  const server = crashTestServer(root, await freePort());
+  // The server starts again on this port after each crash, while the browser opens connections of its own: a port from
+  // below the ephemeral range, which no outgoing connection or other listen(0) is given between the starts.
+  const server = crashTestServer(root, await portBelowEphemeralRange());
   try {
     await suppressAiOnboarding(page);
     await server.start();

@@ -11,29 +11,9 @@ run, before the next starts, and the whole suite runs once, at the end, only
 with the person's OK, as the engineering approach's "Your own test loop" says.
 A Master pass is explicit: never run it merely because implementation finished.
 
-Resolve the invocation before running the first Genesis operation. Do not use a
-Genesis operation or `genesis --version` as an availability probe.
-
-1. Read the repository-root `package.json`. Only when that
-   manifest's `name` is `genesis-compiler` is the repository Genesis's own
-   source. There, invoke every Genesis CLI operation with
-   `npm exec --no -- genesis <arguments>`, which runs the repository's own
-   Genesis without fetching another package. If it is not installed, report
-   that the repository's dependencies are not prepared; do not fall back to
-   another Genesis version.
-2. Otherwise, do not try `npm exec`. Run `command -v genesis` (or the current
-   shell's equivalent `PATH` lookup). When it resolves an executable, invoke
-   `genesis <arguments>` directly; inside Vibe64 that is the platform's Genesis.
-   A `genesis-compiler` that the project's `package.json` declares does not
-   serve the project: it belongs to the project's own scripts, so never run it
-   through `npm exec`, `npx` or `node_modules/.bin`.
-3. When neither source is available, stop and report that Genesis is
-   unavailable. Never install or update Genesis, or add it to the project's
-   dependencies, merely to satisfy a workflow instruction.
-
-Successful invocation resolution is routine. Do not narrate which Genesis was
-selected, and never describe direct `PATH` use as a fallback. Mention how the
-invocation was selected only when resolution fails or the user explicitly asks.
+Run Genesis operations as the "Run Genesis commands" section of
+`.agents/skills/genesis-project/SKILL.md` says, resolving the invocation once,
+before the first one.
 
 Follow the configured Collaboration approach for user-facing updates, including
 its technical depth and response length. Report concrete progress,
@@ -64,8 +44,10 @@ it again.
 The prompt's `MASTER PASS` section lists the passes to run, in order, each with
 the exact request of its own Deep run. Run them in that order, whatever order
 they were named in: the review first, so every later pass starts from tested
-work, then security, so later passes build on the access it fixes, and Deslop
-last, so it cleans up after what the others changed. If you see a reason in
+work, then the Test pass, so every later pass's own checks and the final whole
+run use a correct, fast suite, then security, so later passes build on the
+access it fixes, and Deslop last, so it cleans up after what the others
+changed. If you see a reason in
 this project for another order, say so in the report rather than changing it.
 
 Each pass runs as that pass's own Deep run, from its own prompt. Its `DEEP RUN`

@@ -72,14 +72,22 @@ const BASE_ENV_POLICY_NAMES = new Set([
 // devDependencies and dev servers, tests and agents would act as production.
 // Nor does the editor's own APP_ENV: Vibe64 itself is a production
 // application, while everything a session runs is Development. Nor do the
-// editor's own address (HOST, PORT), the proxies it believes and the surfaces it
-// serves, which a project's server reads under the same names: its dev server
-// would try the editor's own port. A Preview gives the application its own
-// address, and a project's own come from its Env or the command's own env.
+// editor's own address (HOST, PORT), the proxies it believes (TRUSTED_PROXIES,
+// and the addresses mobilynet's edge reaches it from, MOBILYNET_EDGE_ADDRESSES)
+// and the surfaces it serves, which a project's server reads under the same
+// names: its dev server would try the editor's own port, and believe an edge
+// that never reaches it. A Preview gives the application its own address, and
+// a project's own come from its Env or the command's own env. Nor does JSKIT's
+// mark on a browser test server (JSKIT_BROWSER_TEST_SERVER), which `jskit
+// browser tests` gives the editor when Vibe64's own browser tests start it: a
+// project's JSKIT app takes it only with APP_ENV=test and stops its start under
+// any other, and a project's own test server gets it from its own launcher.
 const EDITOR_ONLY_ENV_NAMES = new Set([
   "APP_ENV",
   "HOST",
+  "JSKIT_BROWSER_TEST_SERVER",
   "JSKIT_SERVER_SURFACE",
+  "MOBILYNET_EDGE_ADDRESSES",
   "NODE_ENV",
   "PORT",
   "SERVER_SURFACE",

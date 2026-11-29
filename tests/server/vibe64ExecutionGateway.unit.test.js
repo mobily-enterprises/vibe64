@@ -956,6 +956,12 @@ test("a managed host's editor environment never reaches what a session runs, but
     DB_HOST: "editor-db",
     DB_PASSWORD: "editor-password",
     HOST: "0.0.0.0",
+    // JSKIT's mark on a browser test server, which `jskit browser tests` gives the editor when Vibe64's own browser
+    // tests start it: only APP_ENV=test takes it, so a Development command or Preview of a project's JSKIT app that
+    // inherited it would stop at its start, and a project's test server would lift its rate limits.
+    JSKIT_BROWSER_TEST_SERVER: "1",
+    // The addresses a hosting provider's edge reaches the editor from, which the editor believes as JSKIT reads them.
+    MOBILYNET_EDGE_ADDRESSES: "10.64.3.1",
     PORT: "3000",
     SERVICE_APP_RUN: "editor-app-run",
     SERVICE_APP_SETTINGS: "editor-app-run/settings.json",
@@ -1008,7 +1014,8 @@ test("a managed host's editor environment never reaches what a session runs, but
 
   // A standalone editor's environment is its person's own shell, but for the editor's own address and server settings.
   configureVibe64Host(PACK_HOST);
-  const { HOST: _host, PORT: _port, TRUSTED_PROXIES: _proxies, ...standalone } = editor;
+  const { HOST: _host, PORT: _port, TRUSTED_PROXIES: _proxies, MOBILYNET_EDGE_ADDRESSES: _edge,
+    JSKIT_BROWSER_TEST_SERVER: _browserTestServer, ...standalone } = editor;
   assert.deepEqual(editorPart(resolve({ ...process.env }, { envPolicy: "session", purpose: "terminal" })), standalone);
 });
 
