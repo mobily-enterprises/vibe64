@@ -481,14 +481,15 @@ them without the person's yes. An item that names the whole run, in a plan made
 before this rule, is never ticked on focused tests: Senior's review rewrites it
 into what the review proves and records in Progress that the run is offered once
 the plan is finished. Chat links to that session's plan
-history. While a plan is open, one status line above the message box says where
+history. While a plan is open, the next step above the message box says where
 it is, read from the plan itself: implementing item 2 of 6 and its title, Senior
 review (or ready for it, asking the person to ask Senior, when nothing runs it),
-a pass and its place among the plan's passes, needs you with the number
-of questions, paused for Continue, ready for Implement plan, or completed. A
+a pass and its place among the plan's passes ("Next: Review (deep), then 8 more
+passes · 0 of 9 done"), needs you with the number of questions, paused or
+stopped with Continue, ready with Implement plan, or finished. A
 plan behind its work never looks current: the plan says when the AI last brought
 it up to date and how many of the session's files changed since ("Updated 47 min
-ago · 12 files changed since"), and the status line adds the count while files
+ago · 12 files changed since"), and the next step adds the count while files
 changed. The AI ticks each item as it is built, across the whole checklist when
 work on one item builds others. When a turn of Senior, Junior or Senior's review
 changed the session's files but not the plan's marks or Progress, Vibe64 sends
@@ -1287,7 +1288,8 @@ when the chat pane has room and remains available in its details. Paused time
 does not accumulate. Reduced-motion settings keep the running light steady.
 Goal controls are optional; OpenCode does not expose them.
 People can set an objective with an optional token budget, including before the
-first chat message. They can open its details and pause or resume an unfinished goal without
+first chat message. They can open its details to pause or cancel an unfinished goal, and
+continue a waiting one with Continue above the message box, without
 losing its objective or usage history. Pause prevents further automatic turns;
 the current turn continues until it finishes or the person presses Stop.
 Cancel removes an unfinished goal, including a blocked or budget-limited one,
@@ -1319,7 +1321,7 @@ compaction. Background calls stay with the selected provider, and returning to
 Claude restores native model and context settings. The native terminal uses the
 same selected provider as chat. Native Claude goals
 appear in the chat toolbar: Pause stops the current turn and preserves the goal,
-Resume continues it, and Cancel clears it. A human can ask Main Claude to pause
+Continue above the message box continues it, and Cancel clears it. A human can ask Main Claude to pause
 after a safe checkpoint; Claude uses the same application's structured Pause
 control after draining its work. A prose acknowledgement alone does not change
 the goal, and explicit pause intent survives server restarts.
@@ -1327,7 +1329,7 @@ Claude goals have no token-budget field. Tool-free helpers use the actor's Quick
 capture that choice without changing main chat or tasks already running.
 
 Changing or reconnecting an AI account must not strand an unfinished goal.
-The next message or explicit Resume uses the currently authorized account while
+The next message or the goal's Continue uses the currently authorized account while
 preserving the goal's model, role and conversation. Work already being delivered
 retains its account checks.
 
@@ -1386,7 +1388,7 @@ restarted first does so at its recovery. A message of the person's own since the
 step was decided, an answer that asks something, or a plan the step no longer
 fits waits for the person; another session's message never stands for them, and
 never replaces an owed step: it is answered in its own turn first. Two turns without reported progress or eight automatic
-steps wait for inspection and Resume workflow. Stop suppresses late automatic
+steps wait for inspection and Continue. Stop suppresses late automatic
 work. Recovery never replays a sent message: Retry checks its original
 receipt; a next step whose scheduling a restart cut off, nothing of it sent, is
 decided at the restarted server's recovery as an owed step is.
@@ -1397,7 +1399,8 @@ Direct Senior, Junior and Custom retain their direct behavior without automatic
 continuation or review. Goals require a concrete
 mode and model, with Auto and a plan's passes unavailable. In Auto, the goal
 menu explains that a concrete
-mode must be selected before offering Start or Resume. Background helpers use
+mode must be selected before starting or resuming a goal, and the next step
+offers no Continue for a waiting goal until one is. Background helpers use
 their own Quick helper or Explain & check role.
 When the service shuts down, pending routing is cancelled and its helper cleanup
 finishes before the assistant processes close. Restart does not send that request.
@@ -1420,8 +1423,8 @@ Custom AI controls open from Chat mode. Failed saves remain visible in that
 dialog and can be retried. Model changes wait for the active turn to
 finish. An idle paused goal permits Custom, Senior or Junior changes within its
 current orchestrator. Explicit selection updates its routing while retaining the
-paused native goal, objective, budget and progress; messages and Resume use the
-new selection. The native goal is the authority for its status in both the
+paused native goal, objective, budget and progress; messages and the goal's
+Continue use the new selection. The native goal is the authority for its status in both the
 model picker and toolbar. Goals created by the assistant follow the same rule;
 explicit model selection refreshes missing or stale routing without recreating
 the goal. The shared theme gives status and recovery panels contrasting text
@@ -1450,10 +1453,13 @@ Drafts and the running preview remain intact. Scrolling, text entry, selection,
 interactive content and browser edge gestures keep their normal behavior.
 The existing pane-switch buttons remain available.
 The empty input stays compact and grows with entered text. Recovery guidance
-uses a Settings badge and popover with Continue instead of a permanent footer;
-Continue preserves existing drafts and attachments for review.
-The goal popover keeps its status and Pause/Resume/Cancel controls beside a short
-objective preview. People can open the full wording in a scrollable dialog
+uses a Settings badge and popover instead of a permanent footer; when Vibe64
+lost track of a turn's progress, the next step above the message box offers
+Continue, which sends "Continue." as the person's message and preserves an
+existing draft and attachments for review instead.
+The goal popover keeps its status and Pause/Cancel controls beside a short
+objective preview, and points a waiting goal to Continue above the message box.
+People can open the full wording in a scrollable dialog
 whose Close action stays visible.
 Markdown tables keep words readable and columns sized to their content. Wide
 tables scroll within the message on small screens, including with the keyboard.
@@ -1463,8 +1469,9 @@ Messages between coding sessions identify the other session by its current name
 when available, with its exact session ID retained in parentheses.
 Preview waits while workspace preparation is running, then checks the app again
 automatically. Preparation failures remain visible with their recovery controls.
-Workflow recovery notices keep their summary and actions compact, wrapping on
-narrow screens while retaining expandable details and usable touch targets.
+The next step above the message box keeps its summary and actions compact, its
+actions taking their own row on narrow screens, while retaining expandable
+details and usable touch targets.
 An explanation after a question does not suppress its answer field.
 The hints row always reserves its height immediately above the message input,
 following the input as it grows without shifting the chat when hints change.
@@ -1618,11 +1625,26 @@ then offers Make current, which moves it out of History and reopens it as active
 without starting AI. The server refuses to replace an existing current plan.
 Archive moves the exact current document to History without marking it completed;
 both controls wait for active work and review to finish. The plan viewer does not execute work. People can ask in chat or select
-Implement plan in a waiting Auto Planning notice. That explicit action starts
+Implement plan on the next step above the message box while Auto Planning waits. That explicit action starts
 implementation of the exact active saved plan; continuing planning never grants
 implementation permission. Waiting outcomes keep one explanation under Workflow details in chat history;
-the composer shows only actions. Separate delivery and cleanup errors retain recovery details. Waiting controls name the actual stage: Continue
-planning, Continue implementation or Continue review. The visible plan contains readable checklists and evidence. Each
+the composer shows only actions. Separate delivery and cleanup errors retain recovery details.
+Main chat shows one next step above the message box, the only place that offers
+to carry on waiting work: one Continue for one waiting thing, the same word
+everywhere, whether it carries on a waiting request (planning, implementation,
+Senior review, a pass, the full test suite), the plan's next pass, a waiting
+goal, or a turn whose progress Vibe64 lost track of, also when Vibe64 will
+continue it by itself shortly ("Vibe64 continues it at 13:35."). It says what
+waits and why, holds a request's status and error in Details with Report a
+problem, and offers Stop to keep waiting work from starting by itself, or Don't
+start it for a step that starts by itself once the running answer ends, whose
+answer the composer's Stop stops together with that step. A held action says
+when it becomes available ("Continue is available when this answer ends."). The
+Passes list and the Goal menu point to it instead of offering their own
+Continue or Resume, and prompt hints wait while it offers an action. The
+plan's Continue sent while one of its passes, or Senior's review with its
+Review pass, waits continues that request rather than replacing it.
+The visible plan contains readable checklists and evidence. Each
 item is not done yet, built (half-ticked once it is implemented and its own checks
 pass) or proven (ticked once Senior's review proves it), and the plan shows
 how many are built and how many proven. Junior marks work as it proceeds; Senior
@@ -1732,9 +1754,9 @@ suggestion offers a pass that was never completed or is overdue: the interval Vi
 picks from Genesis's advice for it has passed, and the app has changed enough
 since. Later hides it for a week and Dismiss until the pass completes again; a
 suggestion never starts a pass by itself. While the open plan has passes left,
-nothing is suggested: above the composer the plan's passes show instead, such as
-"This plan's passes: 1 of 9 done", with the list's own Continue naming what is
-left ("Continue (8 passes left)").
+nothing is suggested: the next step above the composer shows the plan's passes
+instead, such as "Plan: 1 of 9 passes done" and "Next: Security pass (the
+plan's changes), then 7 more passes.", with Continue, which runs the next pass.
 
 Deslop defaults to the configured Senior model for behavior-preserving cleanup.
 Auto honors an explicit request for Junior cleanup. The command and saved-commit

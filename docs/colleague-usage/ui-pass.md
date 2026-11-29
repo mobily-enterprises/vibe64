@@ -50,8 +50,8 @@ It cannot start while:
 - the AI is still working: the chat says **UI pass uses the Senior model in its
   own turn. Finish or stop the current turn, then send UI pass again.**
 - a goal is unfinished: the chat says **UI pass can't start during the current
-  goal.** Open **Goal** and choose **Resume goal** to finish it, or **Cancel
-  goal** to end it, then send it again.
+  goal. Choose Continue above the message box to finish it, or Cancel goal to
+  end it, then send UI pass again.**
 
 In both cases the message is marked as not sent, with **Edit** and **Cancel**,
 so you can send it again once the chat is free. If your Senior model is

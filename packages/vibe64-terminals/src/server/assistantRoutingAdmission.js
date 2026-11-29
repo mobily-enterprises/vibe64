@@ -428,7 +428,7 @@ function createAssistantRoutingAdmission({
         records.mark(input.messageId, "goal-read");
         if (explicit && assistantGoalIsActive(goal)) {
           throw failure(
-            `${explicit.name} can't start during the current goal. Open Goal and choose Resume goal to finish it, or Cancel goal to end it, then send ${explicit.name} again.`,
+            `${explicit.name} can't start during the current goal. Choose Continue above the message box to finish it, or Cancel goal to end it, then send ${explicit.name} again.`,
             `vibe64_assistant_goal_${explicit.code}_blocked`
           );
         }

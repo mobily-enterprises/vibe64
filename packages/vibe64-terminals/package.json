@@ -27,6 +27,7 @@
     "./server/nativeConversationBindings": "./src/server/nativeConversationRetirement.js",
     "./shared/launchPreviewProtocol": "./src/shared/launchPreviewProtocol.js",
     "./shared/assistantWorkPlan": "./src/shared/assistantWorkPlan.js",
+    "./shared/assistantNextStep": "./src/shared/assistantNextStep.js",
     "./shared/sessionWorkProblem": "./src/shared/sessionWorkProblem.js",
     "./shared/sessionWorkChanges": "./src/shared/sessionWorkChanges.js",
     "./shared/turnInterruptionText": "./src/shared/turnInterruptionText.js",

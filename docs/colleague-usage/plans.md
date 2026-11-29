@@ -184,7 +184,7 @@ many.
 ## A plan's steps
 
 A plan goes through **Implementation**, **Senior review**, **Passes** and
-**Completed**, and one line above the message box says where it is; see
+**Completed**, and the next step above the message box says where it is; see
 [Follow a plan's steps](plan-steps.md).
 
 ## Automatic completion and archival
@@ -316,7 +316,7 @@ chat to continue a plan made current. Replacing a current plan with an archive
 ## Auto roles and workflow
 
 For Senior/Junior routing, implementation, review, Deslop, the UI pass, scope deferral and
-Stop or stage-specific Continue recovery, read [Choose Auto roles and follow the
+Stop or Continue recovery, read [Choose Auto roles and follow the
 workflow](auto-workflow.md). Plan and Progress remain one paired artifact.
 
 

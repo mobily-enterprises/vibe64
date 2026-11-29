@@ -158,7 +158,7 @@ async function resolvePlanPass(item, listing, session) {
     return {
       ...named,
       problem: `the plan names “${item.title}”, a pass Genesis doesn't have. Genesis's passes are ${genesisPassTitles(listing)}.`,
-      fix: `Rename the plan's Passes item “${item.text}” to one of them, then choose Continue in Passes.`
+      fix: `Rename the plan's Passes item “${item.text}” to one of them, then choose Continue above the message box.`
     };
   }
   if (pass.unavailable) return { ...named, problem: pass.unavailable };

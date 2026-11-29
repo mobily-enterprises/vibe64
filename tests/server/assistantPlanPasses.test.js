@@ -196,7 +196,7 @@ test("a pass that runs out of room continues in its next turn with the same requ
   assert.equal(f.sends[3].input.genesisTask, "security-pass");
 });
 
-for (const resume of ["retry", "Continue in Passes"]) test(`Stop pauses the plan at its pass; ${resume} runs that pass again from the plan`, async (t) => {
+for (const resume of ["retry", "the plan's Continue"]) test(`Stop pauses the plan at its pass; ${resume} runs that pass again from the plan`, async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
   await implementAndReview(f, ["Security pass: whole app", "Deslop: whole app"]);
   const stopped = f.state();
@@ -233,7 +233,7 @@ async function stopByTheAccount(f) {
     [stopped.messageId, "waiting", "pending", false], "the request waits for an account");
   return stopped;
 }
-/** Continue in Passes, as the Passes list and Colleague send it: a new message with passAction continue. */
+/** The plan's Continue, as the chat's next step and Colleague send it: a new message with passAction continue. */
 const continuePasses = (f, messageId) => f.service.send("session-1", { messageId, message: "Continue the plan's passes.", passAction: "continue",
   submissionKind: "send" }, f.context);
 const requestState = (f) => [f.state().messageId, f.state().stage, f.state().status, Boolean(f.state().stopped)];
@@ -285,7 +285,7 @@ test("a pass Genesis can't run holds the plan at that pass with the reason, skip
   f.genesis.passes = GENESIS_PASSES.map((pass) => pass.id === "ux-pass" ? { ...pass, unavailable: reason, runs: [], sinceBase: null } : pass);
   await implementAndReview(f, ["User experience pass: whole app", "Deslop: whole app"]);
   assert.equal(f.sends.length, 2, "Deslop does not run in its place");
-  const held = `User experience pass can't run: ${reason} Change the plan's Passes, or put it right and choose Continue in Passes.`;
+  const held = `User experience pass can't run: ${reason} Change the plan's Passes, or put it right and choose Continue above the message box.`;
   assert.deepEqual([f.state().status, f.state().stage, f.state().error], ["waiting", "pass", held]);
   assert.ok(noticeTexts(f).includes(held));
   assert.equal((await readWorkPlan(f.context)).status, "active");
@@ -300,7 +300,7 @@ test("a Passes item that names a pass Genesis doesn't have holds the plan at it,
   await implementAndReview(f, ["UX pass: whole app", "Deslop: whole app"]);
   assert.equal(f.sends.length, 2, "Deslop does not run in its place");
   const held = `UX pass can't run: the plan names “UX pass”, a pass Genesis doesn't have. Genesis's passes are ${listedTitles()}. ` +
-    "Rename the plan's Passes item “UX pass: whole app” to one of them, then choose Continue in Passes.";
+    "Rename the plan's Passes item “UX pass: whole app” to one of them, then choose Continue above the message box.";
   assert.deepEqual([f.state().status, f.state().stage, f.state().error], ["waiting", "pass", held]);
   assert.ok(noticeTexts(f).includes(held));
   assert.doesNotMatch(held, /this project's Genesis/u);

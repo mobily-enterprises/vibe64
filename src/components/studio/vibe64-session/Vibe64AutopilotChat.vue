@@ -63,23 +63,15 @@
           :phone="phoneLayout"
           @show-in-chat="showApprovedMessage"
         />
-        <Vibe64RoutingNotice
+        <Vibe64NextStep
+          :step="nextStep"
           :request="routingRequest"
-          :selection="props.session?.assistantSelection"
-          :mode="routingMode"
           :active="props.active && conversationLogVisible"
-          :pending-action="routingActionSending"
           :action-error="routingActionError"
-          :busy="chatHold"
-          @retry="sendRoutingAction('continue')"
-          @implement="sendRoutingAction('implement')"
-          @checks="(answer) => sendRoutingAction(answer === 'yes' ? 'run-checks' : 'skip-checks')"
-          @view-plan="workPlanViewer?.showPlan('current')"
-          @skip="props.interruptAgentTurn({ reason: 'skip-review' })"
+          @primary="sendRoutingAction"
+          @secondary="pressNextStepSecondary"
         />
-        <div v-if="planStatusLine" class="vibe64-plan-status text-body-small mb-1 px-2" role="status" data-testid="vibe64-plan-status">{{ planStatusLine }}</div>
         <div v-if="composerHeldReason" :id="composerHeldReasonId" class="text-body-small mb-1 px-2" role="status" data-testid="vibe64-composer-held">{{ composerHeldReason }}</div>
-        <Vibe64PlanPassesBar v-if="planPassesBarAvailable" :passes="passes" :session="props.session" />
         <Vibe64PassSuggestion v-if="passSuggestionVisible" :passes="passes" :pass="passes.recommendation.value" />
         <Vibe64AutopilotPromptTextarea
           ref="composerInput"
@@ -123,20 +115,12 @@
                 @saved="reloadAssistantAccess"
                 @custom="composerSettingsButton = $event; composerSettingsOpen = true"
               >
-                <template #default="{ close: closeChatMode }">
+                <template #default>
                   <div
                     v-if="composerAccessHint"
                     class="studio-autopilot__settings-access"
                   >
-                    <div class="text-body-small" role="status">
-                      {{ composerAccessHint }}
-                      <v-btn
-                        v-if="agentObservationLost && !agentActive" size="small" variant="text"
-                        :disabled="composerDisabled || composerSending" @click="closeChatMode(); continueConversation()"
-                      >
-                        Continue
-                      </v-btn>
-                    </div>
+                    <div class="text-body-small" role="status">{{ composerAccessHint }}</div>
                   </div>
                 </template>
               </Vibe64ChatModeControls>
@@ -265,21 +249,19 @@
 
 <script setup>
 import { assistantGoalIsActive, assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
-import { assistantRoutingNotice } from "@local/vibe64-runtime/shared/assistantRoutingNotice";
 import { WHOLE_CHECKS_YES_MESSAGE } from "@local/vibe64-runtime/shared/assistantWholeChecks";
-import { workPlanStatusLine } from "@local/vibe64-terminals/shared/assistantWorkPlan";
+import { assistantNextStep } from "@local/vibe64-terminals/shared/assistantNextStep";
 import { vibe64AssistantSelectionLabel } from "@local/vibe64-runtime/shared";
 import { computed, nextTick, ref, useId, watch } from "vue";
 import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
 import Vibe64AgentPlanUsage from "@/components/studio/vibe64-session/Vibe64AgentPlanUsage.vue";
-import Vibe64RoutingNotice from "./Vibe64RoutingNotice.vue";
+import Vibe64NextStep from "./Vibe64NextStep.vue";
 import Vibe64WorkPlan from "./Vibe64WorkPlan.vue";
 import Vibe64ChatModeControls from "./Vibe64ChatModeControls.vue";
 import Vibe64SessionAssistantMenu from "@/components/studio/vibe64-session/Vibe64SessionAssistantMenu.vue";
 import Vibe64StarredMenu from "@/components/studio/vibe64-session/Vibe64StarredMenu.vue";
 import Vibe64PassesMenu from "./Vibe64PassesMenu.vue";
 import Vibe64PassSuggestion from "./Vibe64PassSuggestion.vue";
-import Vibe64PlanPassesBar from "./Vibe64PlanPassesBar.vue";
 import Vibe64AutopilotPromptTextarea from "@/components/studio/vibe64-session/Vibe64AutopilotPromptTextarea.vue";
 import { AssistantQuestionInputs, AssistantComposerSupport } from "@jskit-ai/assistant-core/client/conversation";
 import Vibe64ConversationLog from "@/components/studio/vibe64-session/Vibe64ConversationLog.vue";
@@ -288,7 +270,7 @@ import Vibe64MainChatApprovals from "./Vibe64MainChatApprovals.vue";
 import Vibe64TemporaryAiWorkspace from "@/components/studio/vibe64-session/Vibe64TemporaryAiWorkspace.vue";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { useVibe64MainChatPromptHints } from "@/composables/useVibe64MainChatPromptHints.js";
-import { useVibe64Passes } from "@/composables/useVibe64Passes.js";
+import { chatRunsPlanPasses, useVibe64Passes } from "@/composables/useVibe64Passes.js";
 import {
   useVibe64SessionTypingPresence
 } from "@/composables/useVibe64SessionTypingPresence.js";
@@ -302,7 +284,7 @@ const { view } = defineProps({
 });
 /** @type {import("@/composables/useVibe64AutopilotView.js").Vibe64AutopilotViewParts} */
 const {
-  agentActive, agentObservationLost, agentStopEnabled, agentStopVisible, agentWorking, answerChoices, composerHeldReason,
+  agentActive, agentObservationLost, agentStopEnabled, assistantAccountUnavailable, agentStopVisible, agentWorking, answerChoices, composerHeldReason,
   approvalMode, assistantAccessError, assistantAccessLoading, assistantCanConfigureRouting,
   assistantPurposes, assistantRestrictionMessage, attachPreviewDiagnostics, cancelOptimisticMessage,
   captureVisiblePreview, chatCollapsed, chatReloading, chatTurns, composerAttachments,
@@ -335,17 +317,6 @@ const chatHold = computed(() => {
   return conversationView.value?.composerBlocked ? "voice" : "";
 });
 const routingMode = computed(() => assistantRoutingFromMetadata(props.session?.metadata)?.mode || "");
-// While a plan is open, one line says where it is: read from the plan itself, with the chat's waiting request and
-// questions, the workflow action its notice offers (named as the notice names it, and whether it can be pressed now,
-// which depends on what holds the chat), and how many files changed since the plan was last brought up to date when
-// any did.
-const planStatusLine = computed(() => workPlanStatusLine(workPlanViewer.value?.step || null, {
-  questions: agentActive.value ? 0 : numberedQuestions.value.length,
-  request: routingRequest.value,
-  action: assistantRoutingNotice(routingRequest.value, { mode: routingMode.value, selection: props.session?.assistantSelection,
-    busy: chatHold.value, pendingAction: routingActionSending.value }).action,
-  freshness: workPlanViewer.value?.freshness || null
-}));
 const thinkingStatusId = `studio-autopilot-thinking-${useId()}`;
 const composerHeldReasonId = `studio-autopilot-held-${useId()}`;
 const composerAttachmentState = ref({
@@ -370,7 +341,7 @@ const passesAvailable = computed(() => props.active && !props.sessionSelectionAr
 const passesBlockedReason = computed(() => {
   if (agentActive.value || composerSending.value) return "A pass starts when the AI is idle. Wait for the current turn to finish, or stop it.";
   return assistantGoalIsActive(readRefOrGetterValue(props.conversationRuntime?.goalState)?.goal)
-    ? "A pass can't start during a goal. Open Goal to resume or cancel it first." : "";
+    ? "A pass can't start during a goal. Continue it above the message box, or cancel it in Goal, first." : "";
 });
 // Main chat's After a plan ticks are Chat settings: like its switches, they change once a goal finishes.
 const afterPlanReason = computed(() => {
@@ -384,8 +355,31 @@ const passes = useVibe64Passes({
   idle: () => !agentActive.value,
   send: (input) => props.sendAgentMessage(input)
 });
-// The open plan's unfinished passes and their Continue show while a pass could start: no turn or goal in the way.
-const planPassesBarAvailable = computed(() => passesAvailable.value && conversationLogVisible.value && !passesBlockedReason.value);
+const chatGoal = computed(() => readRefOrGetterValue(props.conversationRuntime?.goalState)?.goal || null);
+// The one next step above the message box: what waits or runs, and the one action that continues it (assistantNextStep).
+// It reads the saved request, the open plan's step and, where Main chat runs a plan's passes and no goal holds them,
+// how many are done; the chat's goal; whether a turn runs or its progress was lost; and what holds the chat.
+const nextStep = computed(() => {
+  const plan = passes.plan.value;
+  const planPasses = passesAvailable.value && chatRunsPlanPasses(props.session) && plan?.atPasses && !assistantGoalIsActive(chatGoal.value)
+    ? passes.planProgress.value : null;
+  return assistantNextStep({
+    request: routingRequest.value,
+    step: workPlanViewer.value?.step || null,
+    passes: planPasses,
+    goal: chatGoal.value,
+    goalNeedsRole: routingMode.value === "auto",
+    running: agentActive.value,
+    observationLost: agentObservationLost.value && !agentActive.value,
+    questions: agentActive.value ? 0 : numberedQuestions.value.length,
+    busy: chatHold.value,
+    pendingAction: routingActionSending.value,
+    mode: routingMode.value,
+    selection: props.session?.assistantSelection,
+    accountUsable: !assistantAccountUnavailable.value,
+    freshness: workPlanViewer.value?.freshness || null
+  });
+});
 // A pass is suggested only while the chat is idle and empty: no turn, goal or draft in the way.
 const passSuggestionVisible = computed(() => passesAvailable.value && conversationLogVisible.value && !passesBlockedReason.value &&
   !composerDraft.value.trim() && Boolean(passes.recommendation.value));
@@ -404,14 +398,28 @@ function showApprovedMessage(entry) {
 // landed, when one getter returned a new array of the four each time).
 watch([() => routingRequest.value?.messageId, () => routingRequest.value?.stage, () => routingRequest.value?.status,
   () => routingRequest.value?.delivery], () => routingFeedback.success());
-async function sendRoutingAction(action) {
+/**
+ * The next step's action: Implement plan, Continue (the waiting request's own, the goal's, the plan's next pass, or
+ * "Continue." after lost progress), Check delivery, or the full test suite's Yes or No.
+ * @param {"implement" | "continue" | "check" | "goal" | "passes" | "lost" | "checks" | "skip-checks"} kind
+ */
+async function sendRoutingAction(kind) {
   const request = routingRequest.value;
-  if (routingActionSending.value || !request) return;
+  const action = { check: "continue", checks: "run-checks" }[kind] || kind;
+  if (routingActionSending.value || !request && !["goal", "passes", "lost"].includes(action)) return;
   routingActionSending.value = action;
   routingFeedback.success();
   try {
     let result;
-    if (action === "implement") {
+    if (action === "goal") {
+      result = await props.conversationRuntime.changeGoal("resume");
+      if (result === false) throw new Error(readRefOrGetterValue(props.conversationRuntime.goalState)?.error || "The goal did not continue.");
+    } else if (action === "passes") {
+      // The plan's next pass, when nothing waits: the server continues a waiting request of the plan instead.
+      if (!await passes.planAction("continue")) throw new Error(passes.error.value || "The plan's passes did not continue.");
+    } else if (action === "lost") {
+      await continueConversation();
+    } else if (action === "implement") {
       result = await props.sendAgentMessage({ message: "Implement the saved plan. I authorize implementation within its agreed scope.",
         planRevision: request.workPlan.revision, submissionKind: "send" });
     } else if (action === "run-checks") {
@@ -430,13 +438,25 @@ async function sendRoutingAction(action) {
   catch (error) { routingFeedback.error(error, "The workflow action did not start."); return false; }
   finally { routingActionSending.value = ""; }
 }
+/** The next step's other action: Stop, Don't start it, the checks' No, or View plan. */
+function pressNextStepSecondary(kind) {
+  if (kind === "view-plan") workPlanViewer.value?.showPlan("current");
+  else if (kind === "no") void sendRoutingAction("skip-checks");
+  // Don't start it stops only the step owed once this answer ends; the composer's Stop stops the answer.
+  else if (kind === "skip") void props.interruptAgentTurn({ reason: "cancel-routing" });
+  else void props.interruptAgentTurn({ reason: "skip-review" });
+}
 const conversationAssistantLabel = computed(() => props.session?.assistantSelection
   ? vibe64AssistantSelectionLabel(props.session.assistantSelection) : "Assistant");
 
 const {
   blurPromptHints, composerPromptHintPlaceholder, composerPromptHintPreview, dismissPromptHints, focusPromptHints,
   previewPromptHint, promptHintSuggestions, promptHintsLoading, promptHintsVisible, selectPromptHint
-} = useVibe64MainChatPromptHints(view, { composerAttachmentState, onSelect: applyPromptHint });
+} = useVibe64MainChatPromptHints(view, {
+  composerAttachmentState, onSelect: applyPromptHint,
+  // Hints wait while the next step asks for an action, so nothing comes between the conversation and that step.
+  held: computed(() => Boolean(nextStep.value?.primary || nextStep.value?.secondary))
+});
 const composerSupportStatusVisible = computed(() => Boolean(
   composerAssistantLabel.value || promptHintsVisible.value
 ));

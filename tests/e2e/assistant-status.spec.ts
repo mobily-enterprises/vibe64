@@ -190,7 +190,12 @@ test("long goal keeps Pause and full-goal Close visible on small screens", async
   }
   await goalRunning.click();
   await page.getByRole("button", { name: "Pause goal", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Resume goal", exact: true })).toBeEnabled();
+  // The paused goal continues from the chat's next step, its one Continue; the menu points there.
+  await expect(page.getByText("Continue it above the message box.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Resume goal", exact: true })).toHaveCount(0);
+  const nextStep = page.getByTestId("vibe64-next-step");
+  await expect(nextStep.locator(".vibe64-next-step__headline")).toHaveText("Goal paused");
+  await expect(nextStep.getByRole("button", { name: "Continue", exact: true })).toBeEnabled();
   expect(actions).toEqual([expect.objectContaining({ action: "pause", expectedSegmentId: "codex:thread-long-goal", expectedGoalId: "goal-long" })]);
   await expectCanonicalConversation({ goals: 1 });
 });
@@ -223,7 +228,7 @@ test("a blocked goal can be cancelled without resuming and stays cleared after r
     await page.setViewportSize({ width, height: 844 });
     await goalBlocked.click();
     await expect(page.getByRole("button", { name: "Cancel goal", exact: true })).toBeInViewport({ ratio: 1 });
-    await expect(page.getByRole("button", { name: "Resume goal", exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText("Continue it above the message box.", { exact: true })).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: info.outputPath(`blocked-goal-${width}.png`), animations: "disabled" });
     await closeMenu(page, goalBlocked);
   }

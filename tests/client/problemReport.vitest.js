@@ -14,7 +14,8 @@ import { createProblemReportErrorRecorder } from "../../src/lib/problemReportCli
 import { describeProblemReport } from "../../src/lib/problemReportPresentation.js";
 import { collectProblemReport, sendProblemReport } from "../../src/lib/problemReportRequests.js";
 import { NO_PROBLEM_REPORT, provideProblemReport, useProblemReport, useProblemReportPlace } from "../../src/composables/useProblemReport.js";
-import RoutingNotice from "../../src/components/studio/vibe64-session/Vibe64RoutingNotice.vue";
+import { assistantNextStep } from "@local/vibe64-terminals/shared/assistantNextStep";
+import NextStep from "../../src/components/studio/vibe64-session/Vibe64NextStep.vue";
 import TurnInterruption from "../../src/components/studio/vibe64-session/Vibe64TurnInterruption.vue";
 import ProblemReportHost from "../../src/components/studio/Vibe64ProblemReportHost.vue";
 
@@ -261,10 +262,11 @@ describe("where a chat shows a problem", () => {
   it("a failed routed request offers Report a problem, and one that did not fail does not", async () => {
     const failed = { messageId: "m", status: "waiting", stage: "review", workflow: true, delivery: "failed", resolvedMode: "junior",
       followup: { messageId: "f" }, error: "Scheduling disconnected before the handoff was sent." };
-    expect(await render(RoutingNotice, { request: failed, mode: "auto" })).toContain("Report a problem");
+    const card = (request) => ({ request, step: assistantNextStep({ request, mode: "auto" }) });
+    expect(await render(NextStep, card(failed))).toContain("Report a problem");
     const waiting = { ...failed, error: "" };
-    expect(await render(RoutingNotice, { request: waiting, mode: "auto" })).not.toContain("Report a problem");
-    expect(await render(RoutingNotice, { request: failed, mode: "auto" }, { inShell: false })).not.toContain("Report a problem");
+    expect(await render(NextStep, card(waiting))).not.toContain("Report a problem");
+    expect(await render(NextStep, card(failed), { inShell: false })).not.toContain("Report a problem");
   });
 
   it("an interrupted turn offers Report a problem", async () => {

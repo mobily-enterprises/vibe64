@@ -10,7 +10,7 @@ GitHub issue).
 
 - From any page: the **Account** menu (top right) → **Report a problem**.
 - From a chat, where a problem shows: **Report a problem** on a routed request
-  that failed (the notice above the message box, for example "Scheduling
+  that failed (the next step above the message box, for example "Scheduling
   disconnected before the handoff was sent."), and on a red turn interruption
   entry in the chat's history. These start with the chat's messages ticked in.
 
