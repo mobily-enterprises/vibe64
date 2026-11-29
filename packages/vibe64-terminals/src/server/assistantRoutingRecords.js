@@ -15,7 +15,7 @@ import {
   ASSISTANT_SENIOR_VERIFICATION_MESSAGE,
   assistantPlanReviewMessage
 } from "@local/vibe64-runtime/shared/assistantFinishing";
-import { STATE_KEY, failure, usesWorkPlan, followupConversation } from "./assistantRoutingRequests.js";
+import { ACCOUNT_REFUSALS, STATE_KEY, failure, usesWorkPlan, followupConversation } from "./assistantRoutingRequests.js";
 import { planReviewPass } from "./planPasses.js";
 import { ASSISTANT_PLAN_CHANGE_MESSAGE, ASSISTANT_PLAN_HANDOFF_MESSAGE } from "./assistantPlanHandoff.js";
 import { ASSISTANT_ACT_HANDOFF_MESSAGE } from "./assistantActHandoff.js";
@@ -90,8 +90,16 @@ function createAssistantRoutingRecords({
       });
     }
   }
+  /**
+   * The session's goal, and routing's pin of it. While the AI account can't be used (signed out, say) Claude's goal
+   * can't be read: the pin, which the goal keeps in step with its status, stands for it, so what follows a turn's end
+   * (above all, one the sign-out ended) is still decided.
+   */
   async function currentGoal(sessionId, context) {
-    const native = await agent.readGoal(sessionId, context);
+    const native = await agent.readGoal(sessionId, context).catch((error) => {
+      if (ACCOUNT_REFUSALS.includes(error?.code)) return null;
+      throw error;
+    });
     const pinned = assistantRoutingGoalFromMetadata(context.session.metadata);
     return { pinned, goal: native?.status === "available" ? native.goal : native?.goal || pinned };
   }

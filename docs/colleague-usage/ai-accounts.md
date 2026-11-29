@@ -214,8 +214,9 @@ current sign-in for each request, so work in progress continues on the newly
 connected account. After a sign-out, a running chat's next request ends at once
 with "Claude isn't connected. Sign in to Claude, then send your message again."
 Nothing hangs; sign in again and resend. A turn the change stopped while it ran
-(its entry reads **Not resumed yet**) needs no resend: Vibe64 continues it by
-itself once an account you can use is set (see
+needs no resend: Vibe64 continues it by itself once an account you can use is
+set, whether you set it before the turn stopped or after (an entry reading
+**Not resumed yet** waits for it; see
 [Coding agent recovery](coding-agent-recovery.md)).
 Switching, signing in to or disconnecting Codex finishes at once and never stops
 an answer in progress. An answer Codex is already writing finishes on the account

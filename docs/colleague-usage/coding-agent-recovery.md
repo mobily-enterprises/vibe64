@@ -66,7 +66,15 @@ you can't use yet), the entry reads **Not resumed yet:** and says what to do in
 **AI Accounts**: once an account you can use is set there, Vibe64 continues the
 turn by itself, once, whatever it was doing (a plan's step, a request or a
 temporary chat), and the entry after it reads **Resumed after …, with the AI
-account connected now.** A Main chat goal the account stopped continues the same
+account connected now.** It does not matter which comes first: when you set the
+account again while the turn is still running, the turn continues by itself as
+soon as it stops, and no **Not resumed yet** entry appears. When the AI says it
+isn't signed in although **AI Accounts** shows the account connected, Vibe64
+continues the turn once by itself; if the AI refuses again straight away, the
+entry reads **Not resumed yet: the AI still says it isn't signed in, although AI
+Accounts shows the account connected.** Sign in to that account again in **AI
+Accounts** (Vibe64 then continues the turn), or choose **Continue** to try now.
+It is never resumed over and over. A Main chat goal the account stopped continues the same
 way (see [Coding agent goals](coding-agent-goals.md)). A chat that was idle when
 the account changed is not continued, even with a plan waiting, and neither is a
 turn you stopped or a goal you paused, stopped or cancelled.

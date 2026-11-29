@@ -5683,8 +5683,26 @@ setting one continues it, once. Two ends mark it: a sign-out (`turnEnding`'s
 sign-in), whose resume is prepared and not sent; and a resume of any other
 interruption that the account refuses, which `resumeNow` checks before it writes
 "Resumed" (routing's `resolve`, as the person it ran for: an account not
-connected or signed out, or another person's), or that the engine's fence
-refuses because the account changed again before the send. `waitForAccount`
+connected or signed out, Claude Code's own "sign in" refusal
+(`vibe64_claude_account_required`), or another person's; the list is
+`ACCOUNT_REFUSALS` in
+[assistantRoutingRequests.js](../../../packages/vibe64-terminals/src/server/assistantRoutingRequests.js)),
+or that the engine's fence refuses because the account changed again before the
+send. A sign-out's end first asks the account the same way: when an account its
+person can use is set already it goes on at once, once, through `decideResume`
+(for a sign-in, "now"), as an account set after its end would continue it. That
+covers an account set again while the turn ran, which the account-set sweep
+notes on a request whose turn is at work (`accountSetDuringTurn`, the turn's id;
+the entry then ends "with the AI account connected now"), and an AI that refused
+its own sign-in while AI Accounts shows the account connected. A sign-in refusal
+right after such a continuation (`signInRefusedAgain`: the latest interruption a
+sign-in continued within `TURN_RESUME_LOOP_WINDOW_MS`), with no account set
+while its turn ran, waits instead, its entry and error saying "the AI still says
+it isn't signed in, although AI Accounts shows the account connected. Sign in to
+it again in AI Accounts, and Vibe64 continues it, or choose Continue to try
+again now." (`connected`), so it never loops. Deciding a turn's end never needs
+the account: while it can't be used, Claude's goal can't be read, and routing's
+`currentGoal` takes the goal's pin for it. `waitForAccount`
 marks the request's latest interruption with its prepared resume's message id
 (`awaitsAccount`), clears that interruption's `resumedAt` (it was not resumed,
 so the loop rule counts it only once it is), leaves the request waiting with its
@@ -5703,16 +5721,18 @@ connected; never GitHub, a sign-out or a removal) starts
 ([serviceTurnsAfterAccountSet.js](../../../packages/vibe64-terminals/src/server/serviceTurnsAfterAccountSet.js)),
 tracked as shutdown work: every open session's Main chat and temporary chat
 (never an AI task's) whose saved request waits for an account is told, as its
-sender, to `continueAfterAccountSet`. Under the session's lock routing reads the
+sender, to `continueAfterAccountSet`, and so is every such chat whose turn is at
+work (`turnAtWork`: working, accepted, with its turn, not stopped or cancelled),
+which routing notes as above. Under the session's lock routing reads the
 request again; one still marked loses its mark, takes `resumedAt` now and goes
 through `resumeNow` with the entry "Resumed after …, with the AI account
 connected now.", the same resume whatever the request was doing, a plan's step
 or a plain request; one whose account its person still can't use is marked
 again, its entry unchanged. A second event, a second pass or another server
-finds the request sent and does nothing. A Main chat goal is marked on its own
-interruption record instead (`goalWaitsForAccount`, below); a sign-out that ends a
-turn after its account was already set again waits for the next account set or
-Continue.
+finds the request sent and does nothing. Because the sweep takes the same lock
+for a turn at work, a turn whose end was being decided as the account was set is
+found waiting there, whichever came first. A Main chat goal is marked on its own
+interruption record instead (`goalWaitsForAccount`, below).
 
 Each decision writes one system message in the chat's history, its id
 `vibe64-turn-interrupted:<interruption>:<outcome>` so a second writer adds
