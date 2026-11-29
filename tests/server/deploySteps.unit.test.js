@@ -89,8 +89,13 @@ function setup() {
 }
 
 const requestsAfter = (standIn, count) => standIn.requests().slice(count);
-/** The names of an instance's settings and secrets that start with `prefix`: a link's, for a need's prefix. */
+/** The keys of an instance's settings and secrets that start with `prefix`: a link's fields, for its need's `<AS>.`. */
 const namesOf = (instance, prefix) => [...Object.keys(instance.settings), ...Object.keys(instance.secrets)].filter((name) => name.startsWith(prefix));
+// The names the Stack binds to the database and the bucket (MEMOBOT_RESOURCES), which their needs fill.
+const DATABASE_NAMES = Object.freeze(["DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"]);
+const FILES_NAMES = Object.freeze(["MEMOBOT_FILES_BUCKET", "MEMOBOT_FILES_REGION", "MEMOBOT_FILES_ENDPOINT", "MEMOBOT_FILES_KEY_ID", "MEMOBOT_FILES_SECRET"]);
+/** Whether an instance's processes get every one of these names. */
+const given = (instance, names) => names.every((name) => typeof instance.environment[name] === "string" && instance.environment[name] !== "");
 const isWrite = (request) => request.method !== "GET";
 
 test("a two-service deploy makes both App Services and both hosted services, labelled, linked, connected and given their own settings", async (t) => {
@@ -147,7 +152,8 @@ test("a two-service deploy makes both App Services and both hosted services, lab
   for (const service of [web, computers]) {
     assert.deepEqual(standIn.services.refreshes(service.id).map((one) => one.kind), ["create"]);
     const started = standIn.services.instances(service.id);
-    assert.ok(started.length >= 2 && started.every((one) => !one.removedReason && namesOf(one, "V64_DATABASE_").length > 0 && namesOf(one, "V64_FILES_").length > 0));
+    assert.ok(started.length >= 2 && started.every((one) => !one.removedReason && namesOf(one, "V64_DATABASE.").length > 0 && namesOf(one, "V64_FILES.").length > 0
+      && given(one, [...DATABASE_NAMES, ...FILES_NAMES]) && namesOf(one, "DB_").length === 0), "each link's fields under its need, the names they fill composed");
   }
   // The lease was taken, renewed at each step and given up; nothing unlabelled was asked about but by listing.
   assert.ok(asked.some((request) => request.method === "POST" && request.path === "/v1/leases"));
@@ -247,7 +253,7 @@ test("a dropped resource is unlinked and kept, a dropped service deleted; a coun
   // uploads was linked to web while web's new release built, so that release's instances started with it, none again.
   const rolled = standIn.services.refreshes(items["service.web"].id).find((one) => one.kind === "release" && one.toVersion === third.record.run.services.web.version);
   const rolledInstances = standIn.services.instances(items["service.web"].id).filter((one) => one.refreshId === rolled.id);
-  assert.ok(rolledInstances.length > 0 && rolledInstances.every((one) => one.removedReason !== "link_changed" && namesOf(one, "V64_UPLOADS_").length > 0));
+  assert.ok(rolledInstances.length > 0 && rolledInstances.every((one) => one.removedReason !== "link_changed" && namesOf(one, "V64_UPLOADS.").length > 0 && given(one, FILES_NAMES)));
   assert.deepEqual(standIn.services.service(items["service.web"].id).connections, [], "web no longer reaches computers");
   assert.deepEqual(files.links.filter((link) => link.state === "active"), [], "files is linked to nothing");
   assert.equal(standIn.services.service(items["service.computers"].id).state === "deleted" || standIn.services.service(items["service.computers"].id).state === "deleting", true);
@@ -1174,7 +1180,7 @@ test("the migrations run once per Deploy as the first release's task, before any
   const computers = made.record.items["service.computers"].id;
   const [refresh] = standIn.services.refreshes(computers);
   const ranOn = standIn.services.taskInstances(computers).find((one) => one.id === taskInstanceOf(refresh));
-  assert.ok(namesOf(ranOn, "V64_DATABASE_").length > 0, "the task ran with the database's settings");
+  assert.ok(namesOf(ranOn, "V64_DATABASE.").length > 0 && given(ranOn, DATABASE_NAMES), "the task ran with the database's settings");
   const stepsOf = refresh.steps.map((step) => step.step);
   assert.ok(stepsOf.indexOf("task_succeeded") < stepsOf.indexOf("instance_started"), "the task finished before any instance started");
   assert.equal(first.migrations(), "ran");
@@ -1881,7 +1887,7 @@ test("a Deploy that stopped while its build ran, the build then failing, is resu
 });
 
 /** Whether an instance has both resources' settings. @param {any} instance */
-const withResources = (instance) => namesOf(instance, "V64_DATABASE_").length > 0 && namesOf(instance, "V64_FILES_").length > 0;
+const withResources = (instance) => namesOf(instance, "V64_DATABASE.").length > 0 && namesOf(instance, "V64_FILES.").length > 0;
 
 /**
  * That each resource holds a link to each service and the record keeps the ids mobilynet holds, and that computers'

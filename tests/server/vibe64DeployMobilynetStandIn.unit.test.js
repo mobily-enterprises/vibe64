@@ -4,13 +4,15 @@ import test from "node:test";
 import { AT, DAY, HOST, SHOP, needOf, refusal, refused, runningShop, settle, upload, webSpec, world } from "./vibe64DeployStandInHelpers.js";
 import { createMobilynetClient } from "../../packages/vibe64-deploy/src/adapters/mobilynet/client.js";
 import { createMobilynetAdapter } from "../../packages/vibe64-deploy/src/adapters/mobilynet/index.js";
+import { environmentOf } from "../../packages/vibe64-deploy/src/adapters/mobilynet/standIn/environment.js";
 
 // The deploy engine's mobilynet stand-in, asked through the engine's client with no server: a project's releases,
 // App Services made from them and refreshed, public and internal with connections, hosted services linked to several
 // services, prices and the catalogue; and what mobilynet is building for the engine: tags on services and hosted
 // services, service instances in the project's quotas, the spending cap, and leases.
 
-const DB_SETTINGS = ["DB_DATABASE", "DB_HOST", "DB_PORT", "DB_SSLMODE", "DB_USER"];
+// The fields a link of the shop's DB holds in its service, each under its need (mobilynet's design C).
+const DB_KEYS = ["DB.database", "DB.host", "DB.password", "DB.port", "DB.sslmode", "DB.user"];
 
 test("a project's release is uploaded and checked as mobilynet checks it, and built when mobilynet moves on", async () => {
   const { standIn, production, projectId } = world();
@@ -167,7 +169,9 @@ test("an App Service made from a release runs once its instances are healthy, ea
     serviceId: service.id,
     projectId,
     version: release.version,
-    edgeAddresses: ["203.0.113.40", "203.0.113.41"]
+    edgeAddresses: ["203.0.113.40", "203.0.113.41"],
+    internalName: instances[0].internalName,
+    internalUrl: `http://${instances[0].internalName}:3000`
   }, "each instance gets its own _mobilynet");
   assert.notEqual(held[0].mobilynet.instanceId, held[1].mobilynet.instanceId);
   const reserved = await refused(client.putServiceSettings(service.id, { settings: { mode: "web", _mobilynet: "{}" }, secrets: {} }));
@@ -232,11 +236,11 @@ test("a settings replace takes a name its release doesn't declare as a plain set
   settle(standIn);
   const crowded = await given(more(198));
   assert.deepEqual(refusal(crowded), { status: 422, code: "validation_failed", fields: ["settings"] });
-  assert.equal(crowded.details.fieldErrors.settings, "At most 199 settings and secrets in all, its links' among them, as an instance takes no more: these would be 200.");
+  assert.equal(crowded.details.fieldErrors.settings, "At most 199 settings and secrets in all, its links' among them, as the hosts of its region take no more for an instance: these would be 200.");
   standIn.faults.olderHost = true;
   const older = await given(more(48));
   assert.deepEqual(refusal(older), { status: 422, code: "validation_failed", fields: ["settings"] });
-  assert.equal(older.details.fieldErrors.settings, "At most 49 settings and secrets in all, its links' among them, as an instance takes no more: these would be 50.");
+  assert.equal(older.details.fieldErrors.settings, "At most 49 settings and secrets in all, its links' among them, as the hosts of its region take no more for an instance: these would be 50.");
   assert.deepEqual(standIn.services.refreshes(serviceId).map((one) => one.kind), ["create", "settings", "settings", "settings"], "a refused replace starts no refresh");
 });
 
@@ -279,33 +283,40 @@ test("a hosted PostgreSQL made with a link gives the service its need's settings
   const [link] = made.links;
   assert.deepEqual(
     { state: link.state, need: link.need, consumer: link.consumer, settings: link.settings },
-    { state: "issuing", need: "DB", consumer: { kind: "service", id: serviceId, name: "web" }, settings: ["DB_HOST", "DB_PORT", "DB_DATABASE", "DB_USER", "DB_PASSWORD", "DB_SSLMODE"] }
+    { state: "issuing", need: "DB", consumer: { kind: "service", id: serviceId, name: "web" }, settings: SHOP.needs[0].settings },
+    "its create names the settings its need fills"
   );
   assert.equal(link.connection.user, link.id, "the link signs in as a role named by its id");
   assert.match(link.connection.password, /^[A-Za-z0-9_-]{43}$/u, "its secret field shown this once");
   const again = await production.createHostedService({ app: "postgresql-18", links: [{ consumer: { service: serviceId } }] }, { idempotencyKey: "hosted-db" });
   assert.deepEqual([again.hostedService.id, again.links[0].connection.password], [hostedService.id, undefined], "a replay never shows the secret again");
   const [listed] = await client.listHostedLinks(hostedService.id);
-  assert.deepEqual([listed.id, listed.connection.password], [link.id, undefined], "a listed link carries no secret");
+  assert.deepEqual([listed.id, listed.connection.password, listed.settings], [link.id, undefined, undefined], "a listed link carries no secret");
 
   settle(standIn);
   const read = await client.readHostedService(hostedService.id);
   assert.deepEqual([read.state, read.health.state, read.links], ["running", "healthy", { active: 1, pending: 0 }]);
+  // The service holds the link's fields under its need, never a name an app reads; its view lists only its own.
   const held = standIn.services.service(serviceId);
-  assert.deepEqual(held.settings, { mode: "web", DB_HOST: host, DB_PORT: 5432, DB_DATABASE: "app", DB_USER: link.id, DB_SSLMODE: "disable" });
-  assert.deepEqual(held.secrets, { sessionKey: "session-1", DB_PASSWORD: link.connection.password }, "the password reaches the service as a secret");
+  assert.deepEqual(held.settings, { mode: "web", "DB.host": host, "DB.port": 5432, "DB.database": "app", "DB.user": link.id, "DB.sslmode": "disable" });
+  assert.deepEqual(held.secrets, { sessionKey: "session-1", "DB.password": link.connection.password }, "the password is held as a secret");
   const service = await client.readService(serviceId);
-  assert.deepEqual([service.settings, service.secrets], [[...DB_SETTINGS, "mode"], ["DB_PASSWORD", "sessionKey"]]);
+  assert.deepEqual([service.settings, service.secrets], [["mode"], ["sessionKey"]]);
+  // Its instances' processes get the names the need fills, composed for the release they run.
   const serving = standIn.services.instances(serviceId).filter((one) => one.rotation !== "gone");
-  assert.ok(serving.length === 2 && serving.every((one) => one.secrets.DB_PASSWORD === link.connection.password), "through a settings refresh, onto new instances");
+  assert.ok(serving.length === 2 && serving.every((one) => one.environment.DB_PASSWORD === link.connection.password && one.environment.DB_HOST === host
+    && one.environment.DB_PORT === "5432" && !("DB.host" in one.environment)), "through a settings refresh, onto new instances");
 
-  const named = await refused(client.putServiceSettings(serviceId, { settings: { mode: "worker", DB_HOST: "elsewhere" }, secrets: {} }));
-  assert.deepEqual(refusal(named), { status: 422, code: "validation_failed", fields: ["DB_HOST"] });
+  const named = await refused(client.putServiceSettings(serviceId, { settings: { mode: "worker", DB_HOST: "elsewhere", "DB.host": "elsewhere" }, secrets: {} }));
+  assert.deepEqual(named.details.fieldErrors, {
+    DB_HOST: "Set by the link of its need DB to a hosted service alone: link or unlink it instead.",
+    "DB.host": "A setting's name: a letter, then up to 63 letters, digits and underscores."
+  });
   const replaced = await client.putServiceSettings(serviceId, { settings: { mode: "worker" }, secrets: { sessionKey: "session-2" } });
   assert.equal(replaced.refresh.kind, "settings");
   settle(standIn);
   assert.equal(standIn.services.service(serviceId).settings.mode, "worker");
-  assert.equal(standIn.services.service(serviceId).secrets.DB_PASSWORD, link.connection.password, "a replace keeps its link's settings");
+  assert.equal(standIn.services.service(serviceId).secrets["DB.password"], link.connection.password, "a replace keeps its link's fields");
 
   const resized = await client.changeHostedService(hostedService.id, { size: "medium" });
   assert.deepEqual([resized.hostedService.state, resized.operation.kind], ["resizing", "resize"]);
@@ -330,18 +341,18 @@ test("one hosted service holds a link for each service that needs it, each its o
   settle(standIn);
   assert.deepEqual((await client.readHostedService(made.hostedService.id)).links, { active: 2, pending: 0 });
   assert.deepEqual(
-    [standIn.services.service(serviceId).settings.DB_USER, standIn.services.service(worker.service.id).settings.DB_USER],
+    [standIn.services.service(serviceId).settings["DB.user"], standIn.services.service(worker.service.id).settings["DB.user"]],
     [web.id, other.id]
   );
   assert.deepEqual(
-    [standIn.services.service(serviceId).secrets.DB_PASSWORD, standIn.services.service(worker.service.id).secrets.DB_PASSWORD],
+    [standIn.services.service(serviceId).secrets["DB.password"], standIn.services.service(worker.service.id).secrets["DB.password"]],
     [web.connection.password, other.connection.password]
   );
   await client.unlinkHostedService(made.hostedService.id, other.id);
   settle(standIn);
   assert.deepEqual((await client.listHostedLinks(made.hostedService.id)).map((one) => one.id), [web.id], "the other link stays");
-  assert.equal("DB_USER" in standIn.services.service(worker.service.id).settings, false);
-  assert.equal(standIn.services.service(serviceId).settings.DB_USER, web.id);
+  assert.equal("DB.user" in standIn.services.service(worker.service.id).settings, false);
+  assert.equal(standIn.services.service(serviceId).settings["DB.user"], web.id);
 });
 
 test("a link is refused as mobilynet refuses it: an app unknown, a size unknown, a release not built, a need not declared or not named", async () => {
@@ -371,7 +382,83 @@ test("a link is refused as mobilynet refuses it: an app unknown, a size unknown,
   const { hostedService: other } = await two.production.createHostedService({ app: "postgresql-18" }, { idempotencyKey: "hosted-5" });
   const several = await refused(two.client.linkHostedService(other.id, { consumer: { service: two.serviceId } }));
   assert.equal(several.details.fieldErrors.need, "Its app declares several needs of postgresql: name one of DB, AUDIT.");
-  assert.deepEqual((await two.client.linkHostedService(other.id, { consumer: { service: two.serviceId }, need: "AUDIT" })).link.settings.slice(0, 2), ["AUDIT_HOST", "AUDIT_PORT"]);
+  assert.deepEqual((await two.client.linkHostedService(other.id, { consumer: { service: two.serviceId }, need: "AUDIT" })).link.settings, needOf("postgresql", "AUDIT").settings);
+});
+
+test("an instance's processes get the names composed for the release it runs: its service's own, the release's values and defaults, and the names its needs fill, a derived url's parts percent-encoded", async () => {
+  // As mobilynet composes them (its appEnvironment.js): a password holding @, :, / and % stays one part of the url.
+  const declaration = {
+    ...SHOP,
+    settings: { ...SHOP.settings, V64_INSTANCE_ID: { type: "string", value: { mobilynet: "hostname" } }, LOG_LEVEL: { type: "string", default: "info" },
+      NODE_ENV: { type: "string", default: "production" } },
+    needs: [needOf("postgresql", "DB", { url: "DATABASE_URL" })]
+  };
+  const held = {
+    settings: { mode: "web", NODE_ENV: "development", "DB.host": "db.internal", "DB.port": 5432, "DB.database": "app", "DB.user": "lnk_1", "DB.sslmode": "require" },
+    secrets: { sessionKey: "session-1", "DB.password": "p@ss:w/rd%1" }
+  };
+  assert.deepEqual(environmentOf(held, declaration, { hostname: "web-abc", region: "us" }), {
+    mode: "web",
+    NODE_ENV: "development",
+    sessionKey: "session-1",
+    V64_INSTANCE_ID: "web-abc",
+    LOG_LEVEL: "info",
+    DB_HOST: "db.internal",
+    DB_PORT: "5432",
+    DB_DATABASE: "app",
+    DB_USER: "lnk_1",
+    DB_PASSWORD: "p@ss:w/rd%1",
+    DB_SSLMODE: "require",
+    DATABASE_URL: "postgresql://lnk_1:p%40ss%3Aw%2Frd%251@db.internal:5432/app?sslmode=require",
+    MOBILYNET_REGION: "us",
+    MOBILYNET_HOSTNAME: "web-abc"
+  }, "the service's NODE_ENV over the default; no link's field by its key");
+  // Before the link, its names are unset, the url with them.
+  assert.deepEqual(Object.keys(environmentOf({ settings: { mode: "web" }, secrets: {} }, declaration, {})).sort(), ["LOG_LEVEL", "NODE_ENV", "mode"]);
+
+  // Through the stand-in: a release of the shop naming its url, linked to a database, refreshes its instances onto it.
+  const { standIn, client, production, serviceId } = await runningShop();
+  const second = await client.createServiceRelease(serviceId, upload(declaration, "2"));
+  settle(standIn);
+  assert.equal((await client.readService(serviceId)).version, second.release.version);
+  const made = await production.createHostedService({ app: "postgresql-18", links: [{ consumer: { service: serviceId } }] }, { idempotencyKey: "hosted-db" });
+  const [link] = made.links;
+  assert.equal(link.settings.url, "DATABASE_URL");
+  settle(standIn);
+  const host = `${made.hostedService.name}.${standIn.services.service(serviceId).projectId.replace("_", "-")}.internal`;
+  const url = `postgresql://${link.id}:${encodeURIComponent(link.connection.password)}@${host}:5432/app?sslmode=disable`;
+  const serving = standIn.services.instances(serviceId).filter((one) => one.rotation !== "gone");
+  assert.ok(serving.length === 2 && serving.every((one) => one.environment.DATABASE_URL === url && one.environment.V64_INSTANCE_ID === one.mobilynet.hostname
+    && one.environment.LOG_LEVEL === "info" && one.environment.MOBILYNET_INTERNAL_URL === one.mobilynet.internalUrl), "each instance its own facts");
+  // A name the release fixes or its need fills is no service's: refused in a replace, in mobilynet's words.
+  const refusedNames = await refused(client.putServiceSettings(serviceId, { settings: { mode: "web", V64_INSTANCE_ID: "mine" }, secrets: { DATABASE_URL: "postgresql://elsewhere" } }));
+  assert.deepEqual(refusedNames.details.fieldErrors, {
+    V64_INSTANCE_ID: "Set by its release, which gives it a value: change the release instead.",
+    DATABASE_URL: "Set by the link of its need DB to a hosted service alone: link or unlink it instead."
+  });
+});
+
+test("a release whose fixed names or need names meet a value the service holds as its own is refused naming each, and taken once it removes them", async () => {
+  const { standIn, client, production, serviceId } = await runningShop();
+  await client.putServiceSettings(serviceId, { settings: { mode: "web", REGION: "eu", DB_URL: "postgresql://mine" }, secrets: { sessionKey: "session-1" } });
+  settle(standIn);
+  const declaration = {
+    ...SHOP,
+    settings: { sessionKey: SHOP.settings.sessionKey, mode: { type: "string" }, REGION: { type: "string", value: "us" } },
+    needs: [needOf("postgresql", "DB", { url: "DB_URL" })]
+  };
+  const { release } = await production.createRelease("shop", upload(declaration, "2"));
+  const clash = await refused(client.releaseServiceVersion(serviceId, { version: release.version, settings: { mode: "web" }, secrets: { sessionKey: "session-1" } }));
+  assert.deepEqual(clash.details.fieldErrors, {
+    "settings.REGION": "The release fixes it, and the service would hold a value of its own: leave it out, or remove it with this release (`remove`).",
+    "settings.DB_URL": "The release's need DB gives it from its link, and the service would hold a value of its own: leave it out, or remove it with this release (`remove`)."
+  });
+  assert.equal(standIn.services.refreshes(serviceId).filter((one) => one.kind === "release").length, 0, "nothing refused is queued");
+  const taken = await client.releaseServiceVersion(serviceId, { version: release.version, settings: { mode: "web" }, secrets: { sessionKey: "session-1" }, remove: ["REGION", "DB_URL"] });
+  assert.equal(taken.refresh.kind, "release");
+  settle(standIn);
+  const [one] = standIn.services.instances(serviceId).filter((each) => each.rotation !== "gone");
+  assert.deepEqual([one.environment.REGION, "DB_URL" in one.environment], ["us", false], "the release's value; no url before the link");
 });
 
 const NOT_READ = "The release it is moving to isn't read yet (its refresh is queued or starting): try again once that refresh is building; its build reads the release first.";
@@ -397,7 +484,7 @@ test("a link is made ahead of the release the refresh in progress moves to: trie
   assert.equal(early.link.need, "DB");
   settle(standIn);
   assert.equal((await client.readService(worker.service.id)).version, release.version);
-  assert.deepEqual(live(worker.service.id).map((one) => namesFrom(one, "DB_")), [0, 1].map(() => ["DB_DATABASE", "DB_HOST", "DB_PASSWORD", "DB_PORT", "DB_SSLMODE", "DB_USER"]));
+  assert.deepEqual(live(worker.service.id).map((one) => namesFrom(one, "DB.")), [0, 1].map(() => DB_KEYS));
   assert.deepEqual(standIn.services.instances(worker.service.id).filter((one) => one.removedReason), [], "no instance restarted");
   assert.deepEqual(standIn.services.refreshes(worker.service.id).map((one) => one.kind), ["create"], "no settings refresh of its own");
 
@@ -413,11 +500,11 @@ test("a link is made ahead of the release the refresh in progress moves to: trie
   assert.deepEqual(standIn.services.instances(serviceId).filter((one) => before.includes(one.id)).map((one) => [one.rotation, one.removedReason]), before.map(() => ["gone", "link_changed"]));
   settle(standIn);
   assert.equal((await client.readService(serviceId)).version, next.release.version);
-  assert.ok(live(serviceId).every((one) => namesFrom(one, "CACHE_").length > 0));
+  assert.ok(live(serviceId).every((one) => namesFrom(one, "CACHE.").length > 0 && one.environment.CACHE_HOST));
   assert.deepEqual(standIn.services.refreshes(serviceId).map((one) => one.kind), ["create", "release"]);
 });
 
-test("a link made ahead joins the changes of settings queued behind its refresh, a settings replace waits for the move, a need both releases name queues its own change, and a failed move ends the link and takes its settings out", async () => {
+test("a link made ahead joins the changes of settings queued behind its refresh, a settings replace keeps its fields, a need both releases name queues its own change, and a failed move ends the link and takes its fields out", async () => {
   const { standIn, client, production, release, serviceId } = await runningShop();
   const { hostedService: db } = await production.createHostedService({ app: "postgresql-18" }, { idempotencyKey: "hosted-db" });
   const { hostedService: cache } = await production.createHostedService({ app: "valkey-9" }, { idempotencyKey: "hosted-cache" });
@@ -432,16 +519,15 @@ test("a link made ahead joins the changes of settings queued behind its refresh,
 
   // DB, which the release it runs names too: not made ahead, its settings in a change of its own queued behind the move.
   await client.linkHostedService(db.id, { consumer: { service: serviceId } }, { idempotencyKey: "link-db" });
-  assert.deepEqual(namesFrom(refreshesOf("release").at(-1).target, "DB_"), []);
-  assert.deepEqual(refreshesOf("settings").map((one) => [one.state, namesFrom(one.target, "DB_").length > 0]), [["queued", false], ["queued", true]]);
+  assert.deepEqual(namesFrom(refreshesOf("release").at(-1).target, "DB."), []);
+  assert.deepEqual(refreshesOf("settings").map((one) => [one.state, namesFrom(one.target, "DB.").length > 0]), [["queued", false], ["queued", true]]);
   // CACHE, which only the release ahead names: made ahead, its settings in that refresh and every change queued behind it.
-  const { link: cacheLink } = await client.linkHostedService(cache.id, { consumer: { service: serviceId } }, { idempotencyKey: "link-cache" });
-  assert.ok([refreshesOf("release").at(-1), ...refreshesOf("settings")].every((one) => namesFrom(one.target, "CACHE_").length > 0));
-  // A replace now is checked against the release it runs, which doesn't declare the cache's settings: refused until the move ends.
-  const late = await refused(client.putServiceSettings(serviceId, { settings: { mode: "web-3" }, secrets: { sessionKey: "session-1" } }, { idempotencyKey: "settings-2" }));
-  assert.deepEqual([late.status, late.code], [422, "validation_failed"]);
-  assert.deepEqual(Object.keys(late.details.fieldErrors).map((key) => key.replace(/^(settings|secrets)\./u, "")).sort(), [...cacheLink.settings].sort());
-  assert.ok(Object.values(late.details.fieldErrors).every((words) => words === "The app declares no such setting."));
+  await client.linkHostedService(cache.id, { consumer: { service: serviceId } }, { idempotencyKey: "link-cache" });
+  assert.ok([refreshesOf("release").at(-1), ...refreshesOf("settings")].every((one) => namesFrom(one.target, "CACHE.").length > 0));
+  // A replace now keeps the cache's fields, held under its need, which no release's names check: taken, queued behind.
+  const late = await client.putServiceSettings(serviceId, { settings: { mode: "web-3" }, secrets: { sessionKey: "session-1" } }, { idempotencyKey: "settings-2" });
+  assert.equal(late.refresh.kind, "settings");
+  assert.ok(namesFrom(refreshesOf("settings").at(-1).target, "CACHE.").length > 0, "the replace keeps the link made ahead");
 
   // The move fails: the cache's link ends, as a deleted consumer's would, and leaves the changes queued; DB's stands.
   standIn.faults.instancesUnhealthy = true;
@@ -452,11 +538,11 @@ test("a link made ahead joins the changes of settings queued behind its refresh,
   const linkOf = (hosted) => standIn.hosted.service(hosted.id).links.find((one) => one.consumer.id === serviceId);
   assert.ok(["revoking", "revoked"].includes(linkOf(cache).state));
   assert.ok(["issuing", "active"].includes(linkOf(db).state));
-  assert.ok(refreshesOf("settings").every((one) => namesFrom(one.target, "CACHE_").length === 0));
+  assert.ok(refreshesOf("settings").every((one) => namesFrom(one.target, "CACHE.").length === 0));
   settle(standIn);
-  // The changes queued behind ran on the release it runs: the replace and DB's settings, none of the cache's.
+  // The changes queued behind ran on the release it runs: the replaces and DB's fields, none of the cache's.
   const served = standIn.services.service(serviceId);
-  assert.deepEqual([served.version, served.settings.mode, namesFrom(served, "CACHE_"), namesFrom(served, "DB_").length > 0], [release.version, "web-2", [], true]);
+  assert.deepEqual([served.version, served.settings.mode, namesFrom(served, "CACHE."), namesFrom(served, "DB.").length > 0], [release.version, "web-3", [], true]);
 });
 
 test("a count change places or drains instances at once, and a new size is a refresh", async () => {
@@ -521,9 +607,12 @@ test("a release by version brings settings, secrets and names to remove: its ins
   const { release: second } = await production.createRelease("shop", upload(declaration, "2"));
   const missing = await refused(client.releaseServiceVersion(serviceId, { version: second.version, settings: { greeting: "Hello" } }));
   assert.deepEqual([missing.status, missing.code, missing.details.settings], [422, "settings_missing", ["region"]]);
-  // A name only a link sets, given or removed; a name both given and removed; a version the project lacks.
-  assert.deepEqual(refusal(await refused(client.releaseServiceVersion(serviceId, { version: second.version, remove: ["DB_HOST"] }))),
-    { status: 422, code: "validation_failed", fields: ["DB_HOST"] });
+  // A name only a link sets, given; a link's field itself, given or removed; a name both given and removed; a version
+  // the project lacks.
+  assert.deepEqual((await refused(client.releaseServiceVersion(serviceId, { version: second.version, settings: { region: "eu", DB_HOST: "elsewhere" } }))).details.fieldErrors,
+    { DB_HOST: "Set by the link of its need DB to a hosted service alone: link or unlink it instead." });
+  assert.deepEqual((await refused(client.releaseServiceVersion(serviceId, { version: second.version, settings: { region: "eu" }, remove: ["DB.host"] }))).details.fieldErrors,
+    { "DB.host": "A setting's name: a letter, then up to 63 letters, digits and underscores." });
   assert.deepEqual(refusal(await refused(client.releaseServiceVersion(serviceId, { version: second.version, settings: { region: "eu", greeting: "Hi" }, remove: ["greeting"] }))),
     { status: 422, code: "validation_failed", fields: ["remove.greeting"] });
   assert.equal((await refused(client.releaseServiceVersion(serviceId, { version: "999" }))).status, 404);
