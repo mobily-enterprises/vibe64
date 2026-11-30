@@ -222,7 +222,7 @@ async function prepareConfiguration(systemRoot, projects, historicalSelections) 
   // choices must still be interpreted from their original saved flags.
   const curatedConnections = await Promise.all(CURATED_CODEX_PROVIDERS.map(async provider => {
     const locations = codexProviderPaths(systemRoot, provider.id, "codex");
-    const source = await readUpgradeFile(locations.connectionPath);
+    const source = await readUpgradeFile(locations.formerConnectionPath);
     const saved = source === null ? null : parse(source, "Historical curated provider connection");
     const configured = saved && typeof saved.apiKey === "string" && saved.apiKey;
     const status = configured ? await readCodexAuthStatus(locations.systemRoot) : null;

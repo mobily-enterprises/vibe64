@@ -38,7 +38,7 @@ async function removeUnusedCodexCaches({ systemRoot, apply, report, home = os.ho
   const homes = [{ root: home, codexHome: path.join(home, ".codex"), label: "~/.codex", retired: false }];
   for (const { id } of CURATED_CODEX_PROVIDERS) {
     const paths = codexProviderPaths(systemRoot, id, "codex");
-    const connected = await lstat(paths.connectionPath).then(() => true, (error) => {
+    const connected = await lstat(paths.formerConnectionPath).then(() => true, (error) => {
       if (error.code === "ENOENT") return false;
       throw error;
     });

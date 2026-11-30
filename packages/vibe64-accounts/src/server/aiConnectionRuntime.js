@@ -1,5 +1,5 @@
-import path from "node:path";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
+import { privateStatePath } from "@local/vibe64-core/server/privateStores";
 import { createAiConnectionStore } from "./aiConnectionStore.js";
 import { readAllOpenCodeCapabilityRows } from "./opencodeCatalogPages.js";
 import { ZAI_FREE_MODEL_ID } from "./assistantProviderPolicy.js";
@@ -87,7 +87,8 @@ function createAiConnectionRuntime({
   }
 
   return createAiConnectionStore({
-    filePath: path.join(systemRoot, "ai-connections", "connections.json"),
+    // OpenCode's providers and their keys are in the editor's private state, which no session, agent or Preview reads.
+    filePath: privateStatePath(systemRoot, "ai-connections", "connections.json"),
     withConnectionChange,
     onConnectionChanged,
     readModelIds,

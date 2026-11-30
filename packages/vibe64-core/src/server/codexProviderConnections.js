@@ -21,6 +21,7 @@ import {
 } from "../shared/curatedCodexProviders.js";
 import { doNothing } from "../shared/doNothing.js";
 import { codexAuthMarkerPath, clearCodexAuthStatus, markCodexAuthReconnecting, readCodexAuthStatus } from "./codexAuthState.js";
+import { privateStatePath } from "./privateStores.js";
 
 const changes = new Map();
 
@@ -35,7 +36,11 @@ function codexProviderPaths(systemRoot, providerId, engineId = "codex") {
     systemRoot: root,
     toolHomeSource: home,
     codexHome: path.join(home, ".codex"),
-    connectionPath: path.join(root, "connection.json")
+    // The provider's key is in the editor's private state (privateStores.js), which no session, agent or Preview
+    // reads; the engine's home and its sign-in status stay where its runtime reads them.
+    connectionPath: privateStatePath(systemRoot, "ai-connections", engineId, providerId, "connection.json"),
+    // Where editors before 1 Dec 2026 kept the key: read only by the historical upgrades that read it there.
+    formerConnectionPath: path.join(root, "connection.json")
   };
 }
 
@@ -116,16 +121,20 @@ async function changeKeyWithoutRuntimes({ prepare = doNothing, publish = doNothi
  * @param {(request: object) => Promise<{ ok?: boolean, failed?: Array<{ error?: string }> }>} [options.invalidateRuntimes]
  *   stops the agent runtimes that use a provider whose key changes
  * @param {typeof fetch} [options.fetchImpl]
+ * @param {boolean} [options.formerKeys] reads each key where editors before 1 Dec 2026 kept it (formerConnectionPath),
+ *   for the numbered upgrades before 20261201-private-secret-stores, which run on state from before that move; such a
+ *   store only reads
  */
 function createCodexProviderConnectionStore({
   systemRoot,
   invalidateRuntimes = changeKeyWithoutRuntimes,
-  fetchImpl = fetch
+  fetchImpl = fetch,
+  formerKeys = false
 }) {
   async function read(providerId, engineId = "codex") {
     const paths = codexProviderPaths(systemRoot, providerId, engineId);
     try {
-      const value = JSON.parse(await readFile(paths.connectionPath, "utf8"));
+      const value = JSON.parse(await readFile(formerKeys ? paths.formerConnectionPath : paths.connectionPath, "utf8"));
       if (providerId === CUSTOM_AI_PROVIDER_ID) return validCustomConnection(value) ? value : null;
       return value && typeof value.apiKey === "string" && value.apiKey ? value : null;
     } catch (error) {
@@ -253,6 +262,7 @@ function createCodexProviderConnectionStore({
     })));
   }
   async function change(providerId, input = {}) {
+    if (formerKeys) throw new Error("The keys where editors before 1 Dec 2026 kept them are only read, never changed.");
     const engineId = input.engineId || "codex";
     const paths = codexProviderPaths(systemRoot, providerId, engineId);
     const custom = providerId === CUSTOM_AI_PROVIDER_ID;

@@ -34,7 +34,7 @@ export async function upgradeIndependentProviderCredentials({
   for (const engineId of ["codex", "claude"]) {
     for (const providerId of providers) {
       const locations = codexProviderPaths(systemRoot, providerId, engineId);
-      for (const file of [locations.connectionPath, path.join(locations.codexHome, "config.toml"),
+      for (const file of [locations.formerConnectionPath, path.join(locations.codexHome, "config.toml"),
         codexAuthMarkerPath(locations.systemRoot), codexAuthStatusPath(locations.systemRoot)]) exactPaths.add(file);
     }
   }

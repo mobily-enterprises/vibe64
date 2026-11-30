@@ -211,7 +211,7 @@ async function restoreColleagueNativeContinuity({
       const providerId = retired.assistantSelection.modelProviderId;
       const appContext = codexRuntimeContext({ env, home: env.HOME || homedir(), systemRoot });
       const providerOptions = providerId === "openai" ? {} :
-        await createCodexProviderConnectionStore({ systemRoot }).runtimeOptions(providerId);
+        await createCodexProviderConnectionStore({ systemRoot, formerKeys: true }).runtimeOptions(providerId);
       const context = providerId === "openai" ? appContext :
         codexRuntimeContext({ env, home: env.HOME || homedir(), systemRoot, providerOptions });
       if (appContext.ok !== true || context.ok !== true) {
@@ -497,7 +497,8 @@ async function restoreColleagueNativeContinuity({
       executionId: "",
       sent: true
     };
-    const connections = createCodexProviderConnectionStore({ systemRoot });
+    // This upgrade runs before 20261201-private-secret-stores, on state that keeps each key where editors before it did.
+    const connections = createCodexProviderConnectionStore({ systemRoot, formerKeys: true });
     const verifyAccounts = async () => {
       const identities = {};
       for (const [providerId, identity] of Object.entries(receipt.accountIdentities)) {
