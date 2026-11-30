@@ -18,6 +18,7 @@ import { NAMES_IMAGE, specPlaceOf, userDataOf } from "../../packages/vibe64-depl
 
 const run = promisify(execFile);
 const SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:vibe64/dep_x/services/workers-AbCdEf";
+const WHOLE_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:vibe64/dep_x/secrets/STRIPE_KEY-GhIjKl";
 
 /** A spec, privileged or not. */
 function specFor(privileged) {
@@ -65,6 +66,7 @@ async function runMachine(t, spec, kept = JSON.stringify(spec)) {
     "  'secretsmanager get-secret-value')",
     '    case " $* " in',
     "      *' --version-id v-2 '*) printf '%s\\n' '{\"token\": \"t0k=en value\", \"password\": \"old\"}';;",
+    "      *' --version-id v-whole '*) printf '%s\\n' 'wh0le = {\"not\": \"a key\"}';;",
     "      *' --version-id '*) exit 254;;",
     "      *) printf '%s\\n' '{\"token\": \"old\", \"password\": \"s3cr=t pass\"}';;",
     "    esac;;",
@@ -146,4 +148,16 @@ test("a machine whose kept spec isn't the one its user data names runs nothing",
   const { calls, failed } = await runMachine(t, specFor(false), JSON.stringify({ ...specFor(false), image: "elsewhere/other:1" }));
   assert.match(failed?.stderr ?? "", /^The spec at s3:\/\/v64-x-releases\/specs\/workers\/spec\.json is not the one this machine's user data names\.$/mu);
   assert.equal(calls.some((one) => one.command === "docker" || (one.command === "aws" && one.args[0] !== "s3")), false);
+});
+
+test("a Production secret, its key empty, is read whole at its version, beside those read by their key", async (t) => {
+  const spec = { ...specFor(false), secrets: { ...specFor(false).secrets, STRIPE_KEY: { arn: WHOLE_ARN, key: "", versionId: "v-whole" } } };
+  const { calls, failed } = await runMachine(t, spec);
+  assert.equal(failed, null);
+  const reads = calls.filter((one) => one.command === "aws" && one.args[0] === "secretsmanager");
+  assert.deepEqual(reads.map((one) => one.args.slice(one.args.indexOf("--secret-id"), one.args.indexOf("--query"))),
+    [["--secret-id", SECRET_ARN, "--version-id", "v-2"], ["--secret-id", SECRET_ARN], ["--secret-id", WHOLE_ARN, "--version-id", "v-whole"]]);
+  const app = calls.find((one) => one.command === "docker" && one.args[0] === "run");
+  assert.deepEqual([app.env.STRIPE_KEY, app.env.TOKEN, app.env.V64_DATABASE_PASSWORD], ['wh0le = {"not": "a key"}', "t0k=en value", "s3cr=t pass"]);
+  assert.equal(calls.some((one) => one.args.some((arg) => arg.includes("wh0le"))), false);
 });

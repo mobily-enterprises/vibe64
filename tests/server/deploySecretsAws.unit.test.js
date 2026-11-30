@@ -1,0 +1,296 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { createAwsClient } from "../../packages/vibe64-deploy/src/adapters/aws/client.js";
+import { createAwsAdapter } from "../../packages/vibe64-deploy/src/adapters/aws/index.js";
+import { specPlaceOf } from "../../packages/vibe64-deploy/src/adapters/aws/machine.js";
+import { createAwsStandIn } from "../../packages/vibe64-deploy/src/adapters/aws/standIn.js";
+import { LABEL, newRecord } from "../../packages/vibe64-deploy/src/record.js";
+import { NIXPKGS, awsWorld } from "./deployAwsHelpers.js";
+import { refuseNetwork } from "./deployNoNetwork.js";
+import { CONTRACT_SENTINEL, secretsContract } from "./deploySecretsContract.js";
+
+// Production's secrets at AWS, against AWS's stand-in: one Secrets Manager secret per name,
+// vibe64/<deployment id>/secrets/<NAME>, tagged as the deployment's; each service given a reference to each, pinned at
+// the version the Deploy listed (ECS's `arn:::versionId`, a machine's spec with an empty key), so a set between Deploys
+// reaches no running service; a removed secret tagged so, readable to what pins it until a live Deploy no longer runs
+// it, and only then deleted, recoverable for a week. No test here reaches a network.
+
+const network = refuseNetwork();
+const SECRET = CONTRACT_SENTINEL;
+const READS = /^(Describe|List|Get|BatchGet)|^GET |^HEAD /u;
+const isWrite = (request) => !READS.test(String(request.action));
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
+/** The stand-in, a client over it that tells `heard` of each request, and the adapter of a new record's deployment. */
+function secretsWorld() {
+  const standIn = createAwsStandIn();
+  const heard = [];
+  const client = createAwsClient({ region: standIn.region, credential: standIn.credentials, fetch: standIn.fetch, now: standIn.now, onRequest: (entry) => heard.push(entry) });
+  const record = newRecord({ app: "shop", environment: "production", provider: { id: "aws", project: `${standIn.account}/${standIn.region}` } });
+  const adapter = createAwsAdapter({ client, deployment: { id: record.deploymentId, app: record.app, environment: record.environment }, nixpkgs: NIXPKGS, now: () => standIn.now().getTime() });
+  return { standIn, client, adapter, record, heard, secrets: adapter.secretsOf({ deploymentId: record.deploymentId, app: record.app }) };
+}
+
+const refusal = (promise) => promise.then(() => assert.fail("taken"), (error) => error);
+const pathOf = (record, name) => `vibe64/${record.deploymentId}/secrets/${name}`;
+const describeOf = (client, record) => (name) => client.json("secretsmanager", "DescribeSecret", { SecretId: pathOf(record, name) });
+const secretNamed = (standIn, name) => standIn.view().secrets.find((one) => one.name === name);
+
+/** A service's plain settings as it runs them: neither a secret nor a resource's link. */
+function plainOf(standIn, name) {
+  const { env, secrets } = standIn.environmentOf(name);
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("V64_") && !secrets.includes(key)));
+}
+
+/** Every service given its plain settings and the listed secrets' references, as a Deploy's settings refresh does, rolled. */
+async function refresh(adapter, standIn, listed) {
+  for (const thing of (await adapter.inventory()).filter((one) => one.kind === "service")) {
+    const refreshId = await adapter.putSettings(thing.id, {
+      settings: plainOf(standIn, thing.name), secrets: {}, secretRefs: listed.map(({ name, revision }) => ({ name, revision })), hash: `refresh-${listed.length}`
+    });
+    for (let step = 0; ; step += 1) {
+      const read = await adapter.readRefresh(thing.id, refreshId);
+      if (read.state === "succeeded") break;
+      if (read.state === "failed") assert.fail(`${thing.name}: ${read.error.message}`);
+      assert.ok(step < 60, `${thing.name}'s refresh ends`);
+      standIn.advance();
+    }
+  }
+}
+
+/** The container web's tasks run now. */
+function webContainer(standIn) {
+  const view = standIn.view();
+  const web = view.services.find((one) => one.name === "shop-web" && one.status === "ACTIVE");
+  const primary = web.deployments.find((one) => one.status === "PRIMARY");
+  return view.taskDefinitions.find((one) => one.taskDefinitionArn === primary.taskDefinition).containerDefinitions[0];
+}
+
+/** The spec a machine of a group starts from, read where its user data names it. */
+async function machineSpec(standIn, client, groupName) {
+  const view = standIn.view();
+  const group = view.scalingGroups.find((one) => one.name === groupName);
+  const data = view.templates.find((one) => one.id === group.template.id).versions[Number(group.template.version) - 1];
+  const [, bucket, key] = /^s3:\/\/([^/]+)\/(\S+) /u.exec(specPlaceOf(data.UserData));
+  return JSON.parse((await client.s3("GET", bucket, key)).text);
+}
+
+secretsContract("AWS", async () => {
+  const { standIn, secrets } = secretsWorld();
+  return { secrets, requests: () => standIn.requests().length, down: (on) => { standIn.faults.down = on; } };
+});
+
+test("AWS: an adapter answers the secrets of its own deployment alone, and none of a machine's app", () => {
+  const { adapter, record } = secretsWorld();
+  assert.equal(adapter.secretsOf({ vps: "vps_1", app: "shop" }), null);
+  assert.throws(() => adapter.secretsOf({ deploymentId: "dep_otherdeployment", app: "shop" }), TypeError);
+  assert.throws(() => adapter.secretsOf({ deploymentId: record.deploymentId, app: "other" }), TypeError);
+});
+
+test("AWS: each secret is a Secrets Manager secret of its own, tagged as the deployment's, and a set repeated with its key answers the same version", async () => {
+  const { standIn, client, record, secrets } = secretsWorld();
+  const describe = describeOf(client, record);
+  const made = await secrets.set("STRIPE_KEY", "stripe-1", { idempotencyKey: "set-1" });
+  const name = pathOf(record, "STRIPE_KEY");
+  assert.deepEqual(secretNamed(standIn, name).tags, {
+    [LABEL.deployment]: record.deploymentId, [LABEL.app]: "shop", [LABEL.environment]: "production", "vibe64-kind": "secret"
+  });
+  // Its revision is the version AWSCURRENT names, which the request's token made: a UUID of the engine's key.
+  const create = standIn.requests().find((one) => one.action === "CreateSecret");
+  assert.match(create.params.ClientRequestToken, UUID);
+  assert.equal(create.params.SecretString, "[secret]");
+  assert.equal(made.revision, create.params.ClientRequestToken);
+  assert.deepEqual((await describe("STRIPE_KEY")).VersionIdsToStages, { [made.revision]: ["AWSCURRENT"] });
+
+  // The same set again (a Deploy cut short) answers the version it made, and makes none.
+  assert.equal((await secrets.set("STRIPE_KEY", "stripe-1", { idempotencyKey: "set-1" })).revision, made.revision);
+  const changed = await secrets.set("STRIPE_KEY", "stripe-2", { idempotencyKey: "set-2" });
+  assert.equal((await secrets.set("STRIPE_KEY", "stripe-2", { idempotencyKey: "set-2" })).revision, changed.revision);
+  assert.equal(secretNamed(standIn, name).versions, 2);
+  assert.deepEqual((await describe("STRIPE_KEY")).VersionIdsToStages, { [made.revision]: ["AWSPREVIOUS"], [changed.revision]: ["AWSCURRENT"] });
+  // A key used for another value is refused, the value in no part of the refusal, and nothing is made.
+  const reused = await refusal(secrets.set("STRIPE_KEY", `other-${SECRET}`, { idempotencyKey: "set-2" }));
+  assert.equal(reused.code, "ResourceExistsException");
+  assert.ok(!JSON.stringify({ message: reused.message, stack: reused.stack, details: reused.details ?? null }).includes(SECRET));
+  assert.equal(secretNamed(standIn, name).versions, 2);
+  assert.equal((await secrets.read("STRIPE_KEY")).value, "stripe-2");
+});
+
+test("AWS: a secret at the deployment's name that isn't tagged as its own is never listed, read, changed or removed", async () => {
+  const { standIn, record, secrets } = secretsWorld();
+  standIn.handlers.secretsmanager.CreateSecret({ Name: pathOf(record, "THEIR_KEY"), SecretString: "theirs", Tags: [{ Key: "owner", Value: "someone" }] });
+  assert.deepEqual(await secrets.list(), []);
+  assert.equal((await refusal(secrets.read("THEIR_KEY"))).code, "secret_not_found");
+  assert.equal((await refusal(secrets.remove("THEIR_KEY", { idempotencyKey: "remove-theirs" }))).code, "secret_not_found");
+  assert.equal((await refusal(secrets.set("THEIR_KEY", "mine", { idempotencyKey: "set-theirs" }))).code, "aws_not_ours");
+  const theirs = secretNamed(standIn, pathOf(record, "THEIR_KEY"));
+  assert.deepEqual([theirs.versions, theirs.tags], [1, { owner: "someone" }]);
+});
+
+test("AWS: the list reads each secret as it is now, though ListSecrets may answer what it held minutes ago", async () => {
+  const { standIn, secrets } = secretsWorld();
+  await secrets.set("STRIPE_KEY", "stripe-1", { idempotencyKey: "lag-1" });
+  await secrets.set("OLD_KEY", "old-1", { idempotencyKey: "lag-old" });
+  standIn.lagSecretList(true);
+  const now = await secrets.set("STRIPE_KEY", "stripe-2", { idempotencyKey: "lag-2" });
+  await secrets.remove("OLD_KEY", { idempotencyKey: "lag-remove" });
+  // ListSecrets still names OLD_KEY and the version before; the list says what Secrets Manager holds.
+  assert.deepEqual((await secrets.list()).map((one) => [one.name, one.revision]), [["STRIPE_KEY", now.revision]]);
+  standIn.lagSecretList(false);
+});
+
+test("AWS: services are given each secret pinned at its listed version, ECS's arn:::versionId and a machine's empty key, and report what they run", async () => {
+  const { standIn, client, adapter, run, record } = awsWorld();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const services = () => adapter.inventory().then((things) => things.filter((one) => one.kind === "service"));
+  assert.deepEqual((await services()).map((one) => one.secretRevisions), [{}, {}]);
+
+  const secrets = adapter.secretsOf({ deploymentId: record.deploymentId, app: record.app });
+  const stripe = await secrets.set("STRIPE_KEY", `stripe-${SECRET}`, { idempotencyKey: "pin-stripe" });
+  const token = await secrets.set("API_TOKEN", "token-1", { idempotencyKey: "pin-token" });
+  await refresh(adapter, standIn, await secrets.list());
+  const arnOf = async (name) => (await describeOf(client, record)(name)).ARN;
+
+  // ECS: each one the whole of its secret, at its version; the services' own JSON secrets of before no longer.
+  const container = webContainer(standIn);
+  const refs = Object.fromEntries(container.secrets.map((one) => [one.name, one.valueFrom]));
+  assert.equal(refs.STRIPE_KEY, `${await arnOf("STRIPE_KEY")}:::${stripe.revision}`);
+  assert.equal(refs.API_TOKEN, `${await arnOf("API_TOKEN")}:::${token.revision}`);
+  assert.equal(container.secrets.some((one) => one.valueFrom.includes("/services/")), false);
+  assert.equal(container.environment.some((one) => one.name === "STRIPE_KEY" || one.value.includes(SECRET)), false);
+  // A machine: its spec holds where each is, with no key, never its value.
+  const groupName = `v64-${record.deploymentId.slice(-8)}-service-workers`;
+  const spec = await machineSpec(standIn, client, groupName);
+  assert.deepEqual(spec.secrets.STRIPE_KEY, { arn: await arnOf("STRIPE_KEY"), key: "", versionId: stripe.revision });
+  assert.ok(!JSON.stringify(spec).includes(SECRET));
+
+  // Each reads its values as it starts, the resources' links beside them.
+  for (const name of ["shop-web", groupName]) {
+    const { env } = standIn.environmentOf(name);
+    assert.deepEqual([env.STRIPE_KEY, env.API_TOKEN], [`stripe-${SECRET}`, "token-1"], name);
+    assert.match(env.V64_DATABASE_PASSWORD, /^standin-\d+$/u);
+  }
+  assert.deepEqual((await services()).map((one) => one.secretRevisions), [{ API_TOKEN: token.revision, STRIPE_KEY: stripe.revision }, { API_TOKEN: token.revision, STRIPE_KEY: stripe.revision }]);
+});
+
+test("AWS: a set between Deploys reaches no running service, a removed secret stays readable to them, and a live Deploy pins VIBE64DEPLOYED and deletes what none runs", async () => {
+  const { standIn, client, adapter, run, record } = awsWorld();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const describe = describeOf(client, record);
+  const groupName = `v64-${record.deploymentId.slice(-8)}-service-workers`;
+  const running = (key) => ["shop-web", groupName].map((name) => standIn.environmentOf(name).env[key]);
+  const deletedOf = (key) => secretNamed(standIn, pathOf(record, key)).deleted !== null;
+  const secrets = adapter.secretsOf({ deploymentId: record.deploymentId, app: record.app });
+  const stripe1 = await secrets.set("STRIPE_KEY", "stripe-1", { idempotencyKey: "live-stripe-1" });
+  const old = await secrets.set("OLD_KEY", "old-1", { idempotencyKey: "live-old-1" });
+  const listed = await secrets.list();
+  await refresh(adapter, standIn, listed);
+  await secrets.deployed(listed);
+
+  // Each version the services run carries the adapter's own stage, so Secrets Manager never drops it.
+  assert.deepEqual((await describe("STRIPE_KEY")).VersionIdsToStages, { [stripe1.revision]: ["AWSCURRENT", "VIBE64DEPLOYED"] });
+  assert.deepEqual((await describe("OLD_KEY")).VersionIdsToStages, { [old.revision]: ["AWSCURRENT", "VIBE64DEPLOYED"] });
+  // The services' own JSON secrets of before, which nothing runs now, wait out a week; the bucket's key and RDS's login stay.
+  const gone = Object.fromEntries(standIn.view().secrets.map((one) => [one.name.split("/").slice(-2).join("/"), one.deleted !== null]));
+  assert.deepEqual(gone, {
+    [standIn.view().secrets[0].name]: false, "resources/files": false, "services/web": true, "services/workers": true, "secrets/STRIPE_KEY": false, "secrets/OLD_KEY": false
+  });
+  assert.deepEqual(standIn.requests().filter((one) => one.action === "DeleteSecret").map((one) => one.params.RecoveryWindowInDays), [7, 7]);
+
+  // A set between Deploys: the services keep running the version they were given, and report it.
+  const stripe2 = await secrets.set("STRIPE_KEY", "stripe-2", { idempotencyKey: "live-stripe-2" });
+  assert.deepEqual(running("STRIPE_KEY"), ["stripe-1", "stripe-1"]);
+  assert.deepEqual((await adapter.inventory()).filter((one) => one.kind === "service").map((one) => one.secretRevisions.STRIPE_KEY), [stripe1.revision, stripe1.revision]);
+
+  // A remove: listed no more, tagged, and the version the services pin stays readable to them, as a new task reads it.
+  await secrets.remove("OLD_KEY", { idempotencyKey: "live-remove-old" });
+  assert.deepEqual((await secrets.list()).map((one) => one.name), ["STRIPE_KEY"]);
+  assert.match(secretNamed(standIn, pathOf(record, "OLD_KEY")).tags["vibe64-removed"], /^\d{4}-\d\d-\d\dT/u);
+  assert.deepEqual(running("OLD_KEY"), ["old-1", "old-1"]);
+  // Neither a Deploy that listed it before its removal nor one whose services still run it deletes it.
+  await secrets.deployed(listed);
+  await secrets.deployed([]);
+  assert.equal(deletedOf("OLD_KEY"), false);
+
+  // The next Deploy refreshes the services onto the list; still nothing is deleted until it is live.
+  const again = await secrets.list();
+  await refresh(adapter, standIn, again);
+  assert.deepEqual([running("STRIPE_KEY"), running("OLD_KEY")], [["stripe-2", "stripe-2"], [undefined, undefined]]);
+  assert.equal(deletedOf("OLD_KEY"), false);
+  await secrets.deployed(again);
+  assert.equal(deletedOf("OLD_KEY"), true);
+  assert.equal(deletedOf("STRIPE_KEY"), false);
+  // VIBE64DEPLOYED moved to the version they run now, off the one before.
+  assert.deepEqual((await describe("STRIPE_KEY")).VersionIdsToStages, { [stripe1.revision]: ["AWSPREVIOUS"], [stripe2.revision]: ["AWSCURRENT", "VIBE64DEPLOYED"] });
+  // Told again, there is nothing left to do.
+  const before = standIn.requests().length;
+  await secrets.deployed(again);
+  assert.deepEqual(standIn.requests().slice(before).filter(isWrite), []);
+
+  // Set again within its week, the removed secret is restored, untagged and given a new version.
+  const back = await secrets.set("OLD_KEY", "old-2", { idempotencyKey: "live-old-2" });
+  assert.notEqual(back.revision, old.revision);
+  assert.deepEqual((await secrets.list()).map((one) => [one.name, one.revision]), [["OLD_KEY", back.revision], ["STRIPE_KEY", stripe2.revision]]);
+  assert.equal((await secrets.read("OLD_KEY")).value, "old-2");
+  assert.equal(deletedOf("OLD_KEY"), false);
+  assert.equal("vibe64-removed" in secretNamed(standIn, pathOf(record, "OLD_KEY")).tags, false);
+});
+
+test("AWS's stand-in moves a staging label only from where it is, and replays a request's token as Secrets Manager does", () => {
+  const { standIn } = secretsWorld();
+  const manager = standIn.handlers.secretsmanager;
+  const first = manager.CreateSecret({ Name: "kept/one", SecretString: "a", ClientRequestToken: "1".repeat(32) });
+  assert.equal(first.VersionId, "1".repeat(32));
+  assert.equal(manager.CreateSecret({ Name: "kept/one", SecretString: "a", ClientRequestToken: "1".repeat(32) }).VersionId, first.VersionId);
+  assert.throws(() => manager.CreateSecret({ Name: "kept/one", SecretString: "b", ClientRequestToken: "1".repeat(32) }), { code: "ResourceExistsException" });
+  assert.throws(() => manager.PutSecretValue({ SecretId: "kept/one", SecretString: "b", ClientRequestToken: "short" }), { code: "InvalidParameterException" });
+  const second = manager.PutSecretValue({ SecretId: "kept/one", SecretString: "b" });
+
+  manager.UpdateSecretVersionStage({ SecretId: "kept/one", VersionStage: "MINE", MoveToVersionId: first.VersionId });
+  // Held by another version, a label moves only when the request names where it is.
+  assert.throws(() => manager.UpdateSecretVersionStage({ SecretId: "kept/one", VersionStage: "MINE", MoveToVersionId: second.VersionId }), { code: "InvalidParameterException" });
+  assert.throws(() => manager.UpdateSecretVersionStage({ SecretId: "kept/one", VersionStage: "MINE", MoveToVersionId: second.VersionId, RemoveFromVersionId: second.VersionId }),
+    { code: "InvalidParameterException" });
+  assert.throws(() => manager.UpdateSecretVersionStage({ SecretId: "kept/one", VersionStage: "MINE", MoveToVersionId: "9".repeat(32), RemoveFromVersionId: first.VersionId }),
+    { code: "ResourceNotFoundException" });
+  manager.UpdateSecretVersionStage({ SecretId: "kept/one", VersionStage: "MINE", MoveToVersionId: second.VersionId, RemoveFromVersionId: first.VersionId });
+  assert.deepEqual(manager.DescribeSecret({ SecretId: "kept/one" }).VersionIdsToStages, { [first.VersionId]: ["AWSPREVIOUS"], [second.VersionId]: ["AWSCURRENT", "MINE"] });
+  assert.deepEqual([manager.GetSecretValue({ SecretId: "kept/one", VersionStage: "MINE" }).SecretString, manager.GetSecretValue({ SecretId: "kept/one", VersionId: first.VersionId }).SecretString],
+    ["b", "a"]);
+  assert.throws(() => manager.GetSecretValue({ SecretId: "kept/one", VersionStage: "NOWHERE" }), { code: "ResourceNotFoundException" });
+
+  // ListSecrets by name prefix, a page at a time, without what waits out its deletion.
+  for (let at = 0; at < 3; at += 1) manager.CreateSecret({ Name: `kept/more-${at}`, SecretString: "x" });
+  manager.CreateSecret({ Name: "other/one", SecretString: "x" });
+  manager.DeleteSecret({ SecretId: "kept/more-2", RecoveryWindowInDays: 7 });
+  const page = manager.ListSecrets({ Filters: [{ Key: "name", Values: ["kept/"] }], MaxResults: 2 });
+  const rest = manager.ListSecrets({ Filters: [{ Key: "name", Values: ["kept/"] }], MaxResults: 2, NextToken: page.NextToken });
+  assert.deepEqual([...page.SecretList, ...rest.SecretList].map((one) => one.Name), ["kept/one", "kept/more-0", "kept/more-1"]);
+  assert.equal(rest.NextToken, undefined);
+  assert.deepEqual(page.SecretList[0].SecretVersionsToStages, { [first.VersionId]: ["AWSPREVIOUS"], [second.VersionId]: ["AWSCURRENT", "MINE"] });
+});
+
+test("AWS: no secret's value reaches the stand-in's request log, the client's onRequest or a refusal", async () => {
+  const { standIn, heard, secrets } = secretsWorld();
+  await secrets.set("STRIPE_KEY", `sk_${SECRET}`, { idempotencyKey: "quiet-1" });
+  await secrets.set("STRIPE_KEY", `sk2_${SECRET}`, { idempotencyKey: "quiet-2" });
+  assert.equal((await secrets.read("STRIPE_KEY")).value, `sk2_${SECRET}`);
+  await secrets.remove("STRIPE_KEY", { idempotencyKey: "quiet-remove" });
+  await secrets.set("STRIPE_KEY", `sk3_${SECRET}`, { idempotencyKey: "quiet-3" });
+  const refused = await refusal(secrets.set("STRIPE_KEY", `sk4_${SECRET}`, { idempotencyKey: "quiet-3" }));
+  standIn.faults.down = true;
+  const down = await refusal(secrets.set("STRIPE_KEY", `sk5_${SECRET}`, { idempotencyKey: "quiet-5" }));
+  standIn.faults.down = false;
+  assert.deepEqual(standIn.requests().filter((one) => ["CreateSecret", "PutSecretValue"].includes(one.action)).map((one) => one.params.SecretString), Array(4).fill("[secret]"));
+  for (const [what, seen] of [["the request log", standIn.requests()], ["onRequest", heard], ["a refusal", [refused, down].map((error) => ({ message: error.message, stack: error.stack, details: error.details ?? null }))]]) {
+    assert.ok(!JSON.stringify(seen).includes(SECRET), what);
+  }
+});
+
+test("Production's secrets at AWS reached no network", () => {
+  network.restore();
+  assert.deepEqual(network.attempts, []);
+});
