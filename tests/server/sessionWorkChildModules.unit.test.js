@@ -54,3 +54,20 @@ test("the session work child loads the execution pieces its operations use, neve
     `the child loaded ${execution.length} execution modules`
   );
 });
+
+// Every work read, update check and Save starts this child, and its imports are most of its start: measured on a test
+// host, 72 ms of imports in a 106 ms start before its first Git command. A logger it never writes to (pino, through
+// the Git invocation parser's module) and the kernel's whole server runtime (Bootstrap, events, action schemas, for the
+// one error class it throws) are about half of them.
+test("the session work child loads neither a logger nor the kernel's server runtime, only the kernel's errors", async () => {
+  const modules = await childModules();
+  const packageOf = (file) => /node_modules\/((?:@[^/]+\/)?[^/]+)/u.exec(file.split(path.sep).join("/"))?.[1] || "";
+  const packages = new Set(modules.map(packageOf).filter(Boolean));
+  for (const unused of ["pino", "thread-stream", "sonic-boom", "json-rest-schema"]) {
+    assert.equal(packages.has(unused), false, `the child loads ${unused}`);
+  }
+  const kernel = modules.filter((file) => packageOf(file) === "@jskit-ai/kernel")
+    .map((file) => file.split(`${path.sep}@jskit-ai${path.sep}kernel${path.sep}`)[1].split(path.sep).join("/"));
+  assert.deepEqual(kernel.filter((file) => file !== "server/runtime/errors.js" && !file.startsWith("shared/")), [],
+    "the child loads only the kernel's errors and shared helpers");
+});
