@@ -497,8 +497,13 @@ test("agent Env refuses system-managed values and unavailable staging writes", a
   assert.deepEqual(project.state.saves, []);
 });
 
-function createProductionProvider({ records = [], refuse = null } = {}) {
+// The time a host's provider says a secret was set, in a provider-held record.
+const PROVIDER_SET_AT = "2026-12-01T00:00:00.000Z";
+
+/** A host's Production Env; `heldBy: "provider"` keeps its secrets at the provider (no copy), as a host may. */
+function createProductionProvider({ records = [], refuse = null, heldBy = null } = {}) {
   const state = { reads: [], records: [...records], removes: [], sets: [] };
+  const atProvider = (secret) => heldBy === "provider" && secret === true;
   return {
     state,
     async readRecords(input = {}) {
@@ -509,23 +514,25 @@ function createProductionProvider({ records = [], refuse = null } = {}) {
     async removeVariable(input = {}) {
       if (refuse) return refuse;
       state.removes.push(input);
+      const held = state.records.find((record) => record.key === input.key);
       state.records = state.records.filter((record) => record.key !== input.key);
-      return { ok: true };
+      return { ok: true, ...(held?.source === "provider" ? { source: "provider" } : {}) };
     },
     async setVariable(input = {}) {
       if (refuse) return refuse;
       state.sets.push(input);
       state.records = [...state.records.filter((record) => record.key !== input.key), {
-        change: "added",
+        change: atProvider(input.secret) ? "set" : "added",
         editable: true,
         key: input.key,
         owner: "user",
         secret: input.secret === true,
-        services: input.services || ["web"],
-        source: "production_env",
+        services: atProvider(input.secret) ? [] : input.services || ["web"],
+        source: atProvider(input.secret) ? "provider" : "production_env",
+        ...(atProvider(input.secret) ? { setAt: PROVIDER_SET_AT } : {}),
         valuePresent: true
       }];
-      return { ok: true };
+      return { ok: true, ...(atProvider(input.secret) ? { source: "provider" } : {}) };
     }
   };
 }
@@ -579,6 +586,40 @@ test("agent Env production writes reach the host's Production Env by stdin alone
     assert.doesNotMatch(`${result.stdout}${result.stderr || ""}`, /generated-production-secret|host-answered-production-value|example\.test/u);
   }
   assert.ok(productionEnvironmentProvider.state.reads.every((read) => read.actor === actor && read.projectSlug === "demo"));
+});
+
+test("agent Env production secrets a host keeps at its provider are set there by stdin alone, listed with their set time, removed there, and never printed", async () => {
+  const project = createProjectService();
+  const productionEnvironmentProvider = createProductionProvider({ heldBy: "provider" });
+  const command = createAgentEnvCommandService({ logger: silentLogger,
+    stagingEnvironmentProvider: NO_STAGING_ENVIRONMENT, savedEnvValueLinks: NO_SAVED_ENV_VALUE_LINKS,
+    productionEnvironmentProvider, project
+  });
+  const actor = { id: 7, role: "owner" };
+  await runWithProjectRequestContext({ slug: "demo", vibe64User: actor }, () => command.bindSession("provider-session"));
+  const run = (args, stdin = "") => command.run({ args, sessionId: "provider-session", stdin });
+  const generated = "generated-provider-secret-0123456789";
+
+  const secret = await run(["set", "production", "APP_KEY", "--secret"], `${generated}\n`);
+  assert.equal(secret.ok, true);
+  assert.match(secret.stdout, /^Set Production secret APP_KEY at the provider: Vibe64 keeps no copy, and the value was not printed\.\n/u);
+  assert.match(secret.stdout, /reaches Production only when the person deploys to production/u);
+  const again = await run(["set", "production", "APP_KEY", "--secret", "--json"], "generated-provider-secret-again");
+  assert.equal(JSON.parse(again.stdout).heldBy, "provider");
+  const plain = await run(["set", "production", "PUBLIC_ORIGIN", "--json"], "https://example.test");
+  assert.equal(Object.hasOwn(JSON.parse(plain.stdout), "heldBy"), false, "a plain entry stays the host's");
+
+  const records = JSON.parse((await run(["status", "production", "--json"])).stdout).scopes.production.records;
+  assert.deepEqual(records.map((record) => [record.key, record.source, record.setAt ?? null]), [
+    ["APP_KEY", "provider", PROVIDER_SET_AT], ["PUBLIC_ORIGIN", "production_env", null]
+  ]);
+  const all = await run(["status", "all"]);
+  assert.match(all.stdout, new RegExp(`Production Env:\n {2}APP_KEY — configured, secret, editable, held by the provider, goes to every service, set ${PROVIDER_SET_AT}, set since the last Deploy to production`, "u"));
+  const removed = await run(["remove", "production", "APP_KEY"]);
+  assert.match(removed.stdout, /^Removed Production secret APP_KEY at the provider\.\n/u);
+  for (const result of [secret, again, plain, all, removed]) {
+    assert.doesNotMatch(`${result.stdout}${result.stderr || ""}`, /generated-provider-secret|host-answered-production-value/u);
+  }
 });
 
 test("agent Env never reads production back, takes values on stdin only and reports the host's refusal", async () => {
