@@ -33,6 +33,12 @@ Inside the VM, `run.sh` makes by hand what a managed host's setup would make:
   private state below them, holding a secret the tests look for, and the
   workspace's folders (`/var/lib/vibe64/proof`, its `tmp` and the editor's
   payload folder there), with a managed host's owners and modes.
+- **A managed database's folder** below the workspace's `services`, with an
+  administrator's password and a `data` folder.
+- **A Staging application's area**, named by the helper's settings
+  (`/etc/vibe64/exec-helper.env`'s `VIBE64_STAGING_AREA_ROOT`): root's folders
+  down to the project's, and the daemon's handover folder there, holding the
+  application's environment and start script.
 - **A sudo rule** that lets that account run the helper's `execute` alone, as a
   managed host's root command does. The tests run as that account, as the
   editor does: its own group first, the shared group beside it.

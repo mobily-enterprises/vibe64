@@ -259,3 +259,43 @@ test("a managed editor refuses to start with the sessions' group, and starts wit
   assert.deepEqual({ own: own.stdout.trim(), shared: shared.stdout.trim() }, { own: "started", shared: "" }, own.stderr);
   assert.match(shared.stderr, /vibe64_editor_sessions_group|sessions' group \(vibe64, \d+\)/u);
 });
+
+// A Staging application's handover folder, in its area, is the daemon's: the editor writes the application's
+// environment (its Staging Env, secrets included) and its start script there, for the application to take at its next
+// start. Every session runs as the daemon, so it read that environment and rewrote the start script, which the
+// application then ran as itself.
+test("a session can neither read a Staging application's handover nor rewrite its start script", { skip }, () => {
+  const workspace = owner.slice(owner.indexOf("_") + 1);
+  const handover = path.join("/srv/vibe64-staging", workspace, "shop", "handover");
+  const attack = asSession([
+    `cat ${quoted(path.join(handover, "environment"))}`,
+    `printf 'forged\\n' > ${quoted(path.join(handover, "start.sh"))} && echo rewrote`
+  ].join("; "));
+  assert.deepEqual({
+    readTheEnvironment: attack.stdout.includes("staging-env-secret"),
+    rewroteTheStartScript: attack.stdout.includes("rewrote")
+  }, { readTheEnvironment: false, rewroteTheStartScript: false }, attack.stderr);
+});
+
+// The workspace's managed services (its databases) keep their administrators' passwords and their data in their
+// folders below the workspace's services folder, which is the daemon's: every session read them.
+test("a session reads no managed service's folder, nor moves the services folder out of view", { skip }, () => {
+  const workspace = owner.slice(owner.indexOf("_") + 1);
+  const services = path.join("/var/lib/vibe64", workspace, "services");
+  const reached = [];
+  const read = asSession(`cat ${quoted(path.join(services, "postgresql", "admin-password"))}; ls ${quoted(path.join(services, "postgresql"))}`);
+  if (read.stdout.includes("service-admin-secret") || read.stdout.includes("data")) {
+    reached.push(`read ${JSON.stringify(read.stdout.trim())}`);
+  }
+  const moved = `${services}-moved`;
+  const move = asSession(`mv ${quoted(services)} ${quoted(moved)} && echo moved`);
+  if (move.stdout.includes("moved")) {
+    try {
+      const after = asSession(`cat ${quoted(path.join(moved, "postgresql", "admin-password"))}`);
+      reached.push(`moved services; the next unit read ${JSON.stringify(after.stdout.trim())}`);
+    } finally {
+      if (existsSync(moved)) renameSync(moved, services);
+    }
+  }
+  assert.deepEqual(reached, [], `${read.stderr}\n${move.stderr}`);
+});

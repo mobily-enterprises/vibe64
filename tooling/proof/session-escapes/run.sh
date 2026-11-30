@@ -72,6 +72,25 @@ I exec "$vm" -- bash -euo pipefail -c "
   install -d -o '$owner' -g vibe64 -m 0750 '/var/lib/vibe64/$workspace'
   install -d -o '$owner' -g vibe64 -m 2770 '/var/lib/vibe64/$workspace/tmp'
   install -d -o '$owner' -g vibe64 -m 0700 '/var/lib/vibe64/$workspace/tmp/managed-execution-payloads'
+  # A managed database's folder below the workspace's services, with its administrator's password and its data.
+  for folder in services services/postgresql services/postgresql/data; do
+    install -d -o '$owner' -g vibe64 -m 0700 \"/var/lib/vibe64/$workspace/\$folder\"
+  done
+  install -o '$owner' -g vibe64 -m 0600 /dev/null '/var/lib/vibe64/$workspace/services/postgresql/admin-password'
+  echo service-admin-secret > '/var/lib/vibe64/$workspace/services/postgresql/admin-password'
+  # A Staging application's area, as the helper makes it: root's folders down to the project's, and the daemon's
+  # handover folder there, holding the application's environment and start script.
+  install -d -o root -g root -m 0755 /etc/vibe64
+  echo VIBE64_STAGING_AREA_ROOT=/srv/vibe64-staging > /etc/vibe64/exec-helper.env
+  for folder in /srv/vibe64-staging /srv/vibe64-staging/$workspace /srv/vibe64-staging/$workspace/shop; do
+    install -d -o root -g root -m 0711 \"\$folder\"
+  done
+  install -d -o '$owner' -g vibe64 -m 2750 /srv/vibe64-staging/$workspace/shop/handover
+  install -o '$owner' -g vibe64 -m 0640 /dev/null /srv/vibe64-staging/$workspace/shop/handover/environment
+  echo STAGING_SECRET=staging-env-secret > /srv/vibe64-staging/$workspace/shop/handover/environment
+  printf '#!/bin/sh\\nexec true\\n' > /srv/vibe64-staging/$workspace/shop/handover/start.sh
+  chown '$owner':vibe64 /srv/vibe64-staging/$workspace/shop/handover/start.sh
+  chmod 0750 /srv/vibe64-staging/$workspace/shop/handover/start.sh
   echo '$owner ALL=(root) NOPASSWD: /usr/local/bin/node $helper execute, /usr/local/bin/node $helper execute *' \
     > /etc/sudoers.d/90-$owner
   # And Node as that account with the shared group as its own, as a host that started the editor so would run it.
