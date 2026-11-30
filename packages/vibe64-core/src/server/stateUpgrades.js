@@ -81,6 +81,7 @@ import agentRunHistory from "./stateUpgrades/20261125-agent-run-history.js";
 import chatHistorySegments from "./stateUpgrades/20261129-chat-history-segments.js";
 import chatHistoryRevisions from "./stateUpgrades/20261130-chat-history-revisions.js";
 import privateSecretStores from "./stateUpgrades/20261201-private-secret-stores.js";
+import formerSecretStoresRemoved from "./stateUpgrades/20261202-former-secret-stores-removed.js";
 
 const upgrades = [
   codexLoginId,
@@ -146,7 +147,8 @@ const upgrades = [
   agentRunHistory,
   chatHistorySegments,
   chatHistoryRevisions,
-  privateSecretStores
+  privateSecretStores,
+  formerSecretStoresRemoved
 ];
 
 /**

@@ -18,14 +18,15 @@
 // back at any time (a restore of an archive or a backup, a dev machine's state, a local installation's next start), so
 // every place that takes such state in converts it first, for good (convertFormerStores), and the upgrade command's
 // apply does too (the numbered upgrade 20261201-private-secret-stores). The release after removes each old copy, only
-// where its private copy was verified, and refuses, naming each file, where it was not.
+// where its private copy was verified, and refuses, naming each file, where it was not (removeFormerStores, the numbered
+// upgrade 20261202-former-secret-stores-removed).
 //
 // Nothing is read through a link or as anything but a plain file or folder: a link or another kind of file where a
 // store's folder or file should be is skipped and named, never followed. No value is ever reported, only paths.
 
 import { createHash } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { lstat, open, readdir, statfs } from "node:fs/promises";
+import { lstat, open, readdir, rm, rmdir, statfs } from "node:fs/promises";
 import path from "node:path";
 import { EDITOR_PRIVATE_STATE_FOLDER } from "@local/vibe64-execution/server/editorPrivateState";
 import { writeFileAtomic, writeJsonFileAtomic } from "./atomicFile.js";
@@ -405,6 +406,89 @@ async function convertFormerStores(systemRoot, { apply = true, report = () => {}
   return counts;
 }
 
+/** Each folder on relative's way below root, deepest first, ending with root itself unless keepRoot. */
+function foldersBelow(relative, root, { keepRoot = false } = {}) {
+  const folders = [];
+  for (let folder = path.dirname(relative); folder.startsWith(`${root}${path.sep}`); folder = path.dirname(folder)) {
+    folders.push(folder);
+  }
+  return keepRoot ? folders : [...folders, root];
+}
+
+// The folders a store holds alone, which removing its old copies may empty: never one an engine runs in (a provider's
+// home, a Colleague thread's folder), and never project-archives itself, where the archiver still builds each bundle.
+const EMPTIED_FOLDERS = Object.freeze({
+  "ai-connections": () => [],
+  env: relative => [path.dirname(relative)],
+  colleague: () => [],
+  "upgrade-backups": relative => foldersBelow(relative, "upgrades"),
+  "project-archives": relative => foldersBelow(relative, "project-archives", { keepRoot: true })
+});
+
+function unverifiedReason(file) {
+  if (file.action === "copy") return "never copied into the editor's private state";
+  return file.changed ? "changed since it was copied into the editor's private state"
+    : "differs from its copy in the editor's private state";
+}
+
+/**
+ * Removes each old copy below the state root of a store that is in the editor's private state now, only where its
+ * private copy is verified: its sha256 is the one recorded when it was copied, or its private copy's. Any other old
+ * file, and any link or other kind of file where a store's file or folder should be, refuses it, check and apply alike
+ * and before anything is removed, naming each and why, never a value. A finished project archive never copied is one
+ * the archiver has not moved in yet (it builds each where it always did and moves it in itself): it is left to the
+ * archiver. Then removes the folders a store held alone that this emptied. With apply false it only inspects and
+ * reports. Run as the editor's account, with its writers stopped.
+ * @param {string} systemRoot
+ * @param {{ apply?: boolean, report?: (level: string, message: string) => void }} [options]
+ * @returns {Promise<{ removed: number }>}
+ */
+async function removeFormerStores(systemRoot, { apply = true, report = () => {} } = {}) {
+  requireSystemRoot(systemRoot);
+  await requirePrivateFolder(systemRoot);
+  const record = await readConvertedStores(systemRoot);
+  const { stores, skipped } = await inspectFormerStores(systemRoot, record);
+  // A check in the same run as 20261201-private-secret-stores, before that applies (state taken in from before it): the
+  // files it will copy are verified by its copy, and the apply, which follows it, checks them again.
+  const copiedFirst = file => !apply && !record.allStores && file.action === "copy";
+  const archiversOwn = (store, file) => store.id === "project-archives" && file.action === "copy";
+  const unverified = [
+    ...skipped.map(relative => `${relative}: a link or another kind of file, never read or removed`),
+    ...stores.flatMap(({ store, files }) => files
+      .filter(file => file.action !== "current" && !copiedFirst(file) && !archiversOwn(store, file))
+      .map(file => `${file.relative}: ${unverifiedReason(file)}`))
+  ];
+  if (unverified.length) {
+    throw Object.assign(new Error(`${unverified.length} old store file(s) below the state root are not verified as copied ` +
+      "into the editor's private state, so none is removed. Inspect each, keep what matters in the private state, and " +
+      `remove it by hand:\n${unverified.map(line => `- ${line}`).join("\n")}`), { code: "vibe64_former_stores_unverified" });
+  }
+  let removed = 0;
+  for (const { store, files } of stores) {
+    const verified = files.filter(file => file.action === "current");
+    const left = files.length - verified.length;
+    if (left && apply) report("info", `${left} ${store.label} not moved into the private state yet are left to the archiver.`);
+    if (!verified.length) continue;
+    if (!apply) {
+      report("info", `${verified.length} ${store.label} to remove from below the state root, each verified in the private state.`);
+      continue;
+    }
+    const emptied = new Set();
+    for (const file of verified) {
+      await rm(path.join(systemRoot, file.relative), { force: true });
+      removed += 1;
+      for (const folder of EMPTIED_FOLDERS[store.id](file.relative)) emptied.add(folder);
+    }
+    for (const folder of [...emptied].sort((a, b) => b.length - a.length)) {
+      await rmdir(path.join(systemRoot, folder)).catch(error => {
+        if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code)) throw error;
+      });
+    }
+    report("info", `Removed ${verified.length} ${store.label} from below the state root, each verified in the private state.`);
+  }
+  return { removed };
+}
+
 export {
   PRIVATE_STORES,
   convertFormerStores,
@@ -413,5 +497,6 @@ export {
   privateProjectRoot,
   privateStatePath,
   readConvertedStores,
+  removeFormerStores,
   requirePrivateFolder
 };
