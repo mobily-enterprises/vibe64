@@ -347,7 +347,11 @@ function inspectConnectedCopies({ copies = [], derivedArtifactPaths = [], projec
       });
       return {
         ...listed,
+        // The main commit (and base) this read measured the copy against, as the session records them: a page tells
+        // by them whether an update check it holds found what this answer shows.
+        baseCommit: normalizeText(copy.baseCommit),
         behind: Number(inspected.behind || 0),
+        canonicalCommit: normalizeText(copy.canonicalCommit),
         changedPathCount: inspected.changedPaths?.length || 0,
         status: "ready",
         unsaved: inspected.unsaved === true

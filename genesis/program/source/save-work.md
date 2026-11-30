@@ -301,7 +301,8 @@ session's own.
 The update probe reads each copy's main head with the session heads, grouped by
 repository and branch, and rechecks a session when any of them moved; the check
 records each copy's observed main. Work inspection includes every copy
-(`inspectConnectedCopies`), and `vibe64-helper session status --json`
+(`inspectConnectedCopies`), each with the main commit and base it was measured
+against (`canonicalCommit`, `baseCommit`), and `vibe64-helper session status --json`
 (`readAgentSessionStatus`) lists them
 under `repository.connected` with `name`, `path`, `behind` and `unsaved`, and
 each pin Save would move under `repository.pinsToRecord` (`fullName`, `from`,
@@ -749,9 +750,10 @@ HTTP response and realtime notification carry the same dated result; the shared
 registry applies it once and schedules one background work inspection, unless the
 session's latest work answer, or the one being read, already shows what the
 check found: the same saved version, head and versions behind, with the newer
-versions named, and for a current session the base the check moves there. A
-session with connected copies is always read again, since its answer does not
-name each copy's saved version. The check's session change reads none of the
+versions named, and for a current session the base the check moves there; and
+each connected copy the check names the same: read against the main commit the
+check found, as many versions behind, and when current, on the base the check
+moves it to. The check's session change reads none of the
 session's detail, list or AI access, which do not show the check; one that moved
 the session's base reads its detail, which shows the base. Older
 check results cannot replace a newer confirmation, and pending incoming work
