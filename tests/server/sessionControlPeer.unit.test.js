@@ -37,7 +37,7 @@ request.end(body);
 `;
 
 async function controlFixture(t) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-control-peer-"));
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-session-control-peer-"));
   const ran = [];
   const servers = createSessionCommandServers({
     routePrefix: "/proof",
