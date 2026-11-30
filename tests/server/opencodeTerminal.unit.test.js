@@ -205,12 +205,12 @@ test("OpenCode changeover delivers one combined prompt, retains authored text, a
 test("OpenCode waits for a cold event connection before submitting a prompt", { timeout: 10_000 }, async (t) => {
   let ready = false;
   const connecting = Promise.withResolvers();
+  const connected = Promise.withResolvers();
   const harness = await controllerHarness({
     async *events(_id, { onReady, signal }) {
-      // jskit-test: fixed-wait - the 5.1 s a cold event connection takes, which this stand-in simulates on the test's mock clock
-      const connected = new Promise((resolve) => setTimeout(resolve, 5_100));
       connecting.resolve();
-      await connected;
+      // It connects once the test has moved its clock through the 5.1 s the connection takes.
+      await connected.promise;
       signal.throwIfAborted();
       ready = true;
       onReady();
@@ -224,6 +224,7 @@ test("OpenCode waits for a cold event connection before submitting a prompt", { 
   assert.equal(harness.promptCalls.length, 0);
   await connecting.promise;
   t.mock.timers.tick(5_100);
+  connected.resolve();
   t.mock.timers.reset();
   const result = await pending;
   assert.equal(ready, true);
@@ -1497,7 +1498,7 @@ test("OpenCode close waits for the main turn's final durable write", { timeout: 
   let closed = false;
   const closing = harness.controller.closeAllForSession("session-1").then((result) => { closed = true; return result; });
   await writing.promise;
-  // jskit-test: fixed-wait - the window in which close, the turn's final write held, must not return
+  // jskit-test: fixed-wait - the window in which close, the turn's final write held, must not return: close (JSKIT assistant-core's closeSession in openCodeProcessOwner.js, through the fixture's conversations.disposeNative) closes the session's terminals and then releases its OpenCode server process, and reports neither step's end, so a close that did not wait for the held write would return after work the test cannot see the end of; only an event for the release's end would let a test wait for it
   await new Promise((resolve) => setTimeout(resolve, 25));
   assert.equal(closed, false, "close must retain the session until its final write settles");
   release.resolve();
