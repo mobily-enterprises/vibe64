@@ -378,7 +378,7 @@ test('cancelled test', async ({page}) => {
   await page.goto('/');
   console.log('TARGET_TEST_READY_TO_CANCEL');
   await writeFile('test-started', 'ready');
-  // jskit-test: fixed-wait - a long test, still running when its run is cancelled; it would pass inside Playwright's timeout, so a run not cancelled succeeds and the launcher's failure shows the cancellation
+  // jskit-test: fixed-wait - a long test, still running when its run is cancelled: the outer test cancels it on its ready marker and never waits these 25 s out; it must outlast the cancellation yet pass inside Playwright's 30 s timeout, so a run whose cancellation did nothing succeeds and "interrupted launcher must fail" catches it, where a gate the test never opens would fail the run by timeout and hide that
   await new Promise(resolve => setTimeout(resolve, 25000));
 });
 `);
@@ -1249,7 +1249,7 @@ for (const n of [0, 1, 2, 3]) {
 }
 test('parallel slow test', async () => {
   await writeFile('parallel-slow.json', JSON.stringify({ targets }));
-  // jskit-test: fixed-wait - a long test, still running when its run is cancelled; it would pass inside Playwright's timeout, so only the cancellation fails the run
+  // jskit-test: fixed-wait - a long test, still running when its run is cancelled: the outer test cancels it on its ready marker and never waits these 25 s out; it must outlast the cancellation yet pass inside Playwright's 30 s timeout, so only the cancellation fails the run and "a cancelled run fails" catches a cancellation that did nothing, where a gate the test never opens would fail the run by timeout and hide that
   await new Promise(resolve => setTimeout(resolve, 25000));
 });
 `);
