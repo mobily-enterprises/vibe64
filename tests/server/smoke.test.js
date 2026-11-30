@@ -241,6 +241,26 @@ test("server first start records the release baseline only for a fresh state roo
   }
 });
 
+// A local installation's state an editor before 1 Dec 2026 wrote keeps its ledger in upgrades/: the next editor's start
+// moves it into the private state, where this release's upgrade command reads it, before anything else.
+test("server start moves a ledger an editor before 1 Dec 2026 left in upgrades/ into the private state, and records no baseline over it", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64-ledger-start-"));
+  const systemRoot = path.join(root, "existing");
+  const ledger = `${JSON.stringify({ version: 1, applied: [{ id: "20260923-codex-login-id", completedAt: "2026-11-20T00:00:00.000Z" }] })}\n`;
+  await mkdir(path.join(systemRoot, "upgrades"), { recursive: true });
+  await writeFile(path.join(systemRoot, "upgrades/applied.json"), ledger);
+  await mkdir(path.join(systemRoot, "users"), { recursive: true });
+  await writeFile(path.join(systemRoot, "users/owner.json"), "{}\n");
+  try {
+    const app = await createServer({ runtimeMode: "local", startupSlug: "local-target", systemRoot, targetRoot: root });
+    await app.close();
+    assert.equal(await readFile(path.join(systemRoot, "editor-private/upgrades/applied.json"), "utf8"), ledger);
+    await assert.rejects(lstat(path.join(systemRoot, "upgrades/applied.json")), { code: "ENOENT" });
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test("composed server startup removes the private state of a project whose namespace is gone", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-orphan-sweep-"));
   const systemRoot = path.join(root, "system");
