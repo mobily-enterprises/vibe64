@@ -3,7 +3,10 @@
 The existing session repository-state projection reads the session's work
 inspection, whose `unsaved` and `updateAvailable` include its connected copies
 and the pins Save would move in the connections lock, so a session whose only
-work is in a copy, or is a pin, shows unsaved work. A pin move is a change:
+work is in a copy, or is a pin, shows unsaved work. It reads the session's own
+repository, its copies and the pin plan at the same time
+(`inspectSessionWorkToSave`): each repository is read by its own process, so
+the answer waits for the slowest read, not their sum. A pin move is a change:
 `sessionWorkChanges` (`@local/vibe64-terminals/shared/sessionWorkChanges`) is
 the one count of a session's changes, the session's own changed files, each
 copy's (`changedPathCount`) and each pin in `pinsToRecord`, and the one way to

@@ -47,14 +47,17 @@ async function planCopyPins({ copies, project, session }) {
  */
 async function inspectSessionWorkToSave({ project, projectRecord, session }) {
   const copies = sessionConnectedCopies(session);
-  const own = await inspectSessionWork({ derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS, project: projectRecord, session });
-  const connected = await inspectConnectedCopies({
-    copies,
-    derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS,
-    project: projectRecord,
-    session
-  });
-  const pins = await planCopyPins({ copies, project, session });
+  // Separate repositories, each read by its own process: the answer waits for the slowest read, not for their sum.
+  const [own, connected, pins] = await Promise.all([
+    inspectSessionWork({ derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS, project: projectRecord, session }),
+    inspectConnectedCopies({
+      copies,
+      derivedArtifactPaths: GENESIS_DERIVED_ARTIFACT_PATHS,
+      project: projectRecord,
+      session
+    }),
+    planCopyPins({ copies, project, session })
+  ]);
   return {
     connected,
     own,
