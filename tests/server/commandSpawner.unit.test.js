@@ -594,6 +594,7 @@ test("a request made long after the spawner's last answer gets its full time to 
   // An answered request leaves nothing outstanding; a later one, made just before the first one's timer would have
   // struck, is not counted stuck for the time the spawner sat idle.
   const spawner = await spawnerPid();
+  // jskit-test: fixed-wait - the spawner's idle time, up to just before the moment the first request's timer would have struck: the spawner's watchdog (commandSpawner.js) measures with performance.now(), which t.mock.timers does not fake, and startCommandSpawner takes only stuckAfterMs, so only an injectable clock would let a test move to that moment without waiting it out
   await new Promise((resolve) => setTimeout(resolve, STUCK_MS - 300));
   process.kill(spawner, "SIGSTOP");
   const next = runCaptureCommand("sh", ["-c", "echo $PPID"], { env, timeout: 30_000 });
