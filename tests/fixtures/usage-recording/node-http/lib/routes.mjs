@@ -7,7 +7,7 @@ const { legacyTotal } = require("./legacy.cjs");
 
 let housekeepingRuns = 0;
 
-const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+let waiting = []; // the batched requests held at their current meeting: see meet, below
 
 function alphaStep(name) {
   return formatGreeting(name);
@@ -34,27 +34,41 @@ async function readBody(request) {
   return length;
 }
 
-// Each handler's waits are the time a real handler's work would take, so that requests made at once overlap and the
-// recorder must keep each one's calls apart across them. (The tracer test counts `delay` by its line, 10, and the
-// steps by theirs: what is added here stays below them.)
+// A request sent with x-stand-in-batch: <size> meets the rest of its batch before and after its step: each waits there
+// until all <size> have arrived, so every step runs while the whole batch is in flight and the recorder must keep each
+// request's calls apart across the others. A request on its own does not wait. Only native calls are made while a
+// request waits, so it records the same functions in a batch as alone. (The tracer test reads lines 12, 20, 24 and 27
+// above, and meet's own: what is added here stays below them.)
+async function meet(size) {
+  if (!size) return;
+  const { promise, resolve } = Promise.withResolvers();
+  waiting.push(resolve);
+  if (waiting.length === size) {
+    const met = waiting;
+    waiting = [];
+    for (const release of met) release();
+  }
+  await promise;
+}
+
 const routes = {
-  async "/alpha"() {
-    // jskit-test: fixed-wait - the latency of the alpha handler's work, which this stand-in application simulates, so that the tracer test's three requests made at once are in flight together; from this app a solo request and the first of that batch look the same, so a gate in place of it needs vibe64UsageNodeTracer.unit.test.js to let the batch go once all three have arrived
-    await delay(40);
-    return alphaStep("alpha");
+  async "/alpha"(size) {
+    await meet(size);
+    const text = alphaStep("alpha");
+    await meet(size);
+    return text;
   },
-  async "/beta"() {
-    // jskit-test: fixed-wait - the latency of the beta handler's work before its step, which this stand-in simulates, so that the tracer test's three requests made at once are in flight together; from this app a solo request and the first of that batch look the same, so a gate in place of it needs vibe64UsageNodeTracer.unit.test.js to let the batch go once all three have arrived
-    await delay(20);
+  async "/beta"(size) {
+    await meet(size);
     const total = betaStep([1, 2, 3]);
-    // jskit-test: fixed-wait - the latency of the beta handler's work after its step, which this stand-in simulates, so that the tracer test's three requests made at once are in flight together; from this app a solo request and the first of that batch look the same, so a gate in place of it needs vibe64UsageNodeTracer.unit.test.js to let the batch go once all three have arrived
-    await delay(20);
+    await meet(size);
     return `total ${total}`;
   },
-  async "/gamma"() {
-    // jskit-test: fixed-wait - the latency of the gamma handler's work, which this stand-in application simulates, so that the tracer test's three requests made at once are in flight together; from this app a solo request and the first of that batch look the same, so a gate in place of it needs vibe64UsageNodeTracer.unit.test.js to let the batch go once all three have arrived
-    await delay(10);
-    return gammaStep("gamma");
+  async "/gamma"(size) {
+    await meet(size);
+    const text = gammaStep("gamma");
+    await meet(size);
+    return text;
   },
   async "/boom"() {
     try {
@@ -81,7 +95,7 @@ const routes = {
 export async function handleRequest(request, response) {
   const bytes = await readBody(request);
   const route = routes[new URL(request.url, "http://localhost").pathname];
-  const body = route ? await route() : `not found (${bytes})`;
+  const body = route ? await route(Number(request.headers["x-stand-in-batch"]) || 0) : `not found (${bytes})`;
   response.statusCode = route ? 200 : 404;
   response.setHeader("content-type", "text/plain");
   response.end(body);

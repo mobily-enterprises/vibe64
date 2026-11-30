@@ -82,9 +82,9 @@ async function stopServer(server) {
   clearTimeout(timer);
 }
 
-function request(port, pathname, { method = "GET", headers = {}, body = "" } = {}) {
+function request(port, pathname, { method = "GET", headers = {}, body = "", signal } = {}) {
   return new Promise((resolve, reject) => {
-    const outgoing = http.request({ host: "127.0.0.1", port, path: pathname, method, headers, agent: false }, (response) => {
+    const outgoing = http.request({ host: "127.0.0.1", port, path: pathname, method, headers, agent: false, signal }, (response) => {
       let text = "";
       response.setEncoding("utf8");
       response.on("data", (chunk) => { text += chunk; });
@@ -96,6 +96,12 @@ function request(port, pathname, { method = "GET", headers = {}, body = "" } = {
 }
 
 const proxied = (id) => ({ headers: { "x-vibe64-recording-request": id } });
+// One of three requests the stand-in holds until all three are in flight, before and after each one's step (its meet):
+// a batch that cannot all be in flight at once is aborted at the deadline instead of hanging.
+const batched = (id) => ({
+  headers: { ...proxied(id).headers, "x-stand-in-batch": "3" },
+  signal: AbortSignal.timeout(10_000)
+});
 
 function runCli(env) {
   const result = spawnSync(process.execPath, ["cli.mjs"], { cwd: CLI_FIXTURE, env, encoding: "utf8", timeout: 20_000 });
@@ -180,9 +186,9 @@ describe("a recorded web process", () => {
 
   test("concurrent requests record the same functions as each request alone", async () => {
     const concurrent = await Promise.all([
-      request(traced.port, "/alpha", proxied("r_000001")),
-      request(traced.port, "/beta", proxied("r_000002")),
-      request(traced.port, "/gamma", proxied("r_000003"))
+      request(traced.port, "/alpha", batched("r_000001")),
+      request(traced.port, "/beta", batched("r_000002")),
+      request(traced.port, "/gamma", batched("r_000003"))
     ]);
     assert.deepEqual(concurrent.map((response) => response.text), ["hello alpha", "total 6", "ammag"]);
     for (const [pathname, id] of [["/alpha", "r_000011"], ["/beta", "r_000012"], ["/gamma", "r_000013"]]) {
@@ -202,7 +208,7 @@ describe("a recorded web process", () => {
     const beta = countsOf(trace, "r_000002");
     assert.equal(beta["lib/legacy.cjs:4:3:legacyTotal"], 1);
     assert.equal(beta["lib/legacy.cjs:5:26:"], 3);
-    assert.equal(beta["lib/routes.mjs:10:15:delay"], 2);
+    assert.equal(beta["lib/routes.mjs:42:1:meet"], 2);
     assert.equal(countsOf(trace, "r_000003")["lib/routes.mjs:20:19:gammaStep"], 1);
 
     const format = [...trace.files.values()].find((file) => file.path === "lib/format.ts");
