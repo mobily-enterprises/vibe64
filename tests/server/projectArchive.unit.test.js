@@ -18,6 +18,7 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
+import { saveEnvUserValues } from "@local/vibe64-core/server/envUserValues";
 import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
 import { prepareSessionTempFolder } from "@local/vibe64-runtime/server/sessionTempFolder";
 import { createProjectArchiveService } from "../../packages/vibe64-project/src/server/projectArchive.js";
@@ -568,7 +569,7 @@ test("a catalogue project named like a practice project, without a practice mark
     const service = createProjectArchiveService({ projectContext, closeProjectRuntime: async () => ({ ok: true }) });
     const archived = await service.archiveProject({ slug: PRACTICE_SLUG });
     assert.equal(archived.ok, true);
-    assert.equal(path.dirname(path.dirname(archived.bundlePath)), path.join(projectContext.systemRoot, "project-archives"));
+    assert.equal(path.dirname(path.dirname(archived.bundlePath)), path.join(projectContext.systemRoot, "editor-private", "project-archives"));
     await assert.rejects(() => access(namespace), { code: "ENOENT" });
   });
 });
@@ -670,5 +671,90 @@ test("deleting a project removes each active session's temporary folder, with th
     } finally {
       for (const source of sources) await rm(sessionTempPath(source), { force: true, recursive: true });
     }
+  });
+});
+
+// A catalogue project's archive is built below the state root's project-archives, where the commands that write and
+// list its archives run, and kept, once finished, in the editor's private state, which no session, agent or Preview
+// reads: its Env values and its database dumps may hold secrets.
+async function archivedInPrivateState(projectContext, slug, { runs = [] } = {}) {
+  await projectContext.createWorkspaceProjectRecord({ slug });
+  const { projectRuntimeRoot } = await projectContext.readWorkspaceProjectState({ slug });
+  await saveEnvUserValues({ projectRuntimeRoot, environment: "dev",
+    values: { API_KEY: { secret: true, value: "fixture-archived-secret" } } });
+  const service = createProjectArchiveService({ projectContext, closeProjectRuntime: async () => ({ ok: true }),
+    runCommand: (input) => {
+      runs.push(input.command);
+      return runVibe64Command(input);
+    } });
+  const archived = await service.archiveProject({ slug });
+  return { archived, projectRuntimeRoot, service };
+}
+
+test("a catalogue project's finished archive is kept in the editor's private state, with its Env values, and replays there", async () => {
+  await withArchiveTest(async ({ projectContext }) => {
+    const slug = "private-archive";
+    const runs = [];
+    const { archived, projectRuntimeRoot, service } = await archivedInPrivateState(projectContext, slug, { runs });
+    const kept = path.join(projectContext.systemRoot, "editor-private", "project-archives", slug);
+    assert.equal(path.dirname(archived.bundlePath), kept);
+    assert.equal(archived.manifestPath, path.join(archived.bundlePath, "manifest.json"));
+    assert.equal(archived.archivePath, archived.bundlePath);
+    await assert.rejects(access(path.join(projectContext.systemRoot, "project-archives", slug)), { code: "ENOENT" },
+      "nothing is left where it was built");
+    const entries = await readdir(archived.bundlePath);
+    for (const name of ["lifecycle.json", "manifest.json", "private-state", "runtime-state.tgz", "source.tgz"]) {
+      assert.ok(entries.includes(name), name);
+    }
+    for (const artifact of archived.artifacts) await access(path.join(archived.bundlePath, artifact.path));
+    // The project's private state is kept in its bundle, and goes with the project.
+    const key = path.basename(projectRuntimeRoot);
+    const values = JSON.parse(await readFile(path.join(archived.bundlePath, "private-state", key, "env", "user-values.json"), "utf8"));
+    assert.equal(values.environments.dev.API_KEY.value, "fixture-archived-secret");
+    await assert.rejects(access(path.join(projectContext.systemRoot, "editor-private", "projects", key)), { code: "ENOENT" });
+    await assert.rejects(access(projectRuntimeRoot), { code: "ENOENT" });
+    // A replay reads the kept bundle in the editor alone: no command a host runs can read it there.
+    const before = runs.length;
+    const replayed = await service.archiveProject({ slug });
+    assert.equal(replayed.bundlePath, archived.bundlePath);
+    assert.deepEqual(replayed.artifacts, archived.artifacts);
+    assert.equal(runs.length, before);
+    // ...and still refuses a changed artifact.
+    await appendFile(path.join(archived.bundlePath, "runtime-state.tgz"), "changed", "utf8");
+    await assert.rejects(service.archiveProject({ slug }), { code: "vibe64_project_archive_artifact_changed" });
+  });
+});
+
+test("a finished archive left where it was built, whole or part moved, is moved into the private state by its replay", async () => {
+  await withArchiveTest(async ({ projectContext }) => {
+    // Finished by an editor before 1 Dec 2026, which kept it where it was built.
+    const { archived, service } = await archivedInPrivateState(projectContext, "built-before");
+    const built = path.join(projectContext.systemRoot, "project-archives", "built-before", path.basename(archived.bundlePath));
+    await mkdir(path.dirname(built), { recursive: true });
+    await rename(archived.bundlePath, built);
+    const moved = await service.archiveProject({ slug: "built-before" });
+    assert.equal(moved.bundlePath, archived.bundlePath);
+    assert.deepEqual(moved.artifacts, archived.artifacts);
+    await assert.rejects(access(path.dirname(built)), { code: "ENOENT" });
+
+    // A move that stopped after its manifest: the replay finishes it.
+    await mkdir(path.dirname(built), { recursive: true });
+    await rename(archived.bundlePath, built);
+    await mkdir(archived.bundlePath, { recursive: true });
+    await rename(path.join(built, "manifest.json"), path.join(archived.bundlePath, "manifest.json"));
+    const resumed = await service.archiveProject({ slug: "built-before" });
+    assert.equal(resumed.bundlePath, archived.bundlePath);
+    assert.deepEqual(resumed.artifacts, archived.artifacts);
+    await assert.rejects(access(built), { code: "ENOENT" });
+
+    // A different file already in the private bundle is never replaced: the replay refuses, naming it.
+    await mkdir(path.dirname(built), { recursive: true });
+    await rename(archived.bundlePath, built);
+    await mkdir(archived.bundlePath, { recursive: true });
+    await writeFile(path.join(archived.bundlePath, "source.tgz"), "another archive");
+    await assert.rejects(service.archiveProject({ slug: "built-before" }),
+      (error) => error.code === "vibe64_project_archive_private_conflict" && error.message.includes("source.tgz"));
+    assert.equal(await readFile(path.join(archived.bundlePath, "source.tgz"), "utf8"), "another archive");
+    await access(path.join(built, "source.tgz"));
   });
 });
