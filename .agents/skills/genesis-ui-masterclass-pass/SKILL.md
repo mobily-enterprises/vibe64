@@ -142,6 +142,14 @@ customer/user configuration. Put this rule in the rubric and both briefs.
   still could not open (a round with unopened screenshots is incomplete). Give
   each expert few enough screens to see them all; split large or generated
   screens across several expert pairs.
+- The experts judge visual quality as well as compliance. A screen that
+  follows every rule but looks flat, lifeless or text-only is a finding: one
+  neutral surface everywhere, no icons, no colour role carrying hierarchy,
+  identity or state, no focal point, or plainer than a well-made app on the
+  same design system. The Stack's UI guidance says how its design system
+  carries these (Material 3, for example, with its container colour roles,
+  icons and type roles). Put this rule in the rubric, as a check of its own,
+  and in both briefs.
 - A screen gets its tick only when BOTH fresh experts find ZERO problems. Fix
   every finding between rounds, then run a brand-new pair. Repeat until zero.
 

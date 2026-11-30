@@ -89,6 +89,13 @@ do not invent a new one.
 - **Fix at the owner.** When the framework itself blocks an exact result,
   report the exact framework change under "Outside this scope" instead of
   compensating with app CSS, `!important`, or a copied framework file.
+- **Finished, not only compliant.** A screen that follows every rule but looks
+  flat, lifeless or text-only is a finding, fixed like any other: one neutral
+  surface everywhere, no icons, no colour role carrying hierarchy, identity or
+  state, no focal point, or plainer than a well-made app on the same design
+  system. Judge every screenshot for visual quality as well as compliance;
+  the Stack's UI guidance says how its design system carries these (Material
+  3, for example, with its container colour roles, icons and type roles).
 - **Prove it.** Run the conformance checks the Stack guidance names on the
   scope until they pass. Take screenshots of every affected screen at 390, 768
   and 1280 pixels wide, in light and dark, through the host's managed browser

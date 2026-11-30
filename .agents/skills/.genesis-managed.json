@@ -1,5 +1,5 @@
 {
-  "genesisVersion": "1.10.37",
+  "genesisVersion": "1.10.38",
   "schemaVersion": 1,
   "skills": {
     "genesis-data-pass": {
@@ -47,11 +47,11 @@
       "source": "genesis:skills/genesis-test-pass"
     },
     "genesis-ui-masterclass-pass": {
-      "hash": "sha256:63cdbeb4407e3710520e6b2c991f4e69951cf48b6749b90de1f1ba091d577c14",
+      "hash": "sha256:8289d8a1a3f69cf9f5b1513d32a055744c3968176e6e6db2867882c9d7bc83e6",
       "source": "genesis:skills/genesis-ui-masterclass-pass"
     },
     "genesis-ui-pass": {
-      "hash": "sha256:d79fa3214cd5e794cfdf3d427e0d2e216d9323705af26b6811c3e926f41bde82",
+      "hash": "sha256:aa3d4918763f4e2ea3ceb82559fd3f3a3b51064edc485784dd9e9b54ad089039",
       "source": "genesis:skills/genesis-ui-pass"
     },
     "genesis-ux-pass": {
