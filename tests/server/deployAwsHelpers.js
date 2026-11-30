@@ -44,10 +44,11 @@ function awsWorld({ gateway = false, issued = true, record: given = null } = {})
   // The owner put the domain's records in place before deploying.
   if (issued) standIn.issue(DOMAIN);
   const pause = () => standIn.advance();
-  const run = async ({ stack = workersStack(), record: current, commit, env, records, choices = {}, decisions = {}, maxSteps = 400 }) => {
+  const run = async ({ stack = workersStack(), record: current, commit, env, records, choices = {}, decisions = {}, maxSteps = 400, secrets, report }) => {
     const plan = planOf({ needs: stack.needs, record: current, observed: await adapter.inventory(), offer: await adapter.offer(), choices, decisions });
     const result = await deploy({
-      adapter, needs: stack.needs, record: current, choices, decisions, planHash: plan.hash, release: releaseOf(commit, stack, env, records), holder: "Vibe64 on laptop", pause, maxSteps
+      adapter, needs: stack.needs, record: current, choices, decisions, planHash: plan.hash, release: releaseOf(commit, stack, env, records), holder: "Vibe64 on laptop", pause, maxSteps,
+      ...(secrets ? { secrets } : {}), ...(report ? { report } : {})
     });
     return { ...result, plan };
   };

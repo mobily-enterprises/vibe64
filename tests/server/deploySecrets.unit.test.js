@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { needsProblem } from "../../packages/vibe64-deploy/src/needs.js";
 import {
-  SECRET_ERRORS, ensureGenerated, generatedSecretValue, missingSecrets, moveSealed, productionSecretsOf, secretNameProblem,
+  SECRET_ERRORS, ensureGenerated, generatedSecretValue, maskingReport, missingSecrets, moveSealed, productionSecretsOf, secretNameProblem,
   secretValueProblem, secretsHash
 } from "../../packages/vibe64-deploy/src/secrets.js";
 import { refuseNetwork } from "./deployNoNetwork.js";
@@ -185,26 +185,41 @@ test("the names a Deploy stops on: required, supplied but not allowed empty, hel
   assert.deepEqual(missingSecrets({ needs: NEEDS, settings, envRecords, listed: [{ name: "SMTP_PASSWORD", revision: "1" }, { name: "SHOP_LICENCE", revision: "2" }] }), []);
 });
 
-test("ensureGenerated makes each secret the provider lacks once, tells the mask, and answers names alone", async () => {
+test("ensureGenerated makes each secret the provider lacks once, tells the mask, and answers the names and the list with them, never a value", async () => {
   const provider = fakeProvider();
   const secrets = productionSecretsOf(provider.raw);
   const masked = [];
   let made = 0;
   const makers = { SESSION_SECRET: () => `generated-${++made}-${SENTINEL}`, SETUP_CODE: () => `setup-${SENTINEL}` };
   const first = await ensureGenerated({ secrets, listed: [], makers, idempotencyKeyOf: (name) => `run1-${name}`, mask: (value) => masked.push(value) });
-  assert.deepEqual(first, { made: ["SESSION_SECRET", "SETUP_CODE"] });
+  assert.deepEqual(first.made, ["SESSION_SECRET", "SETUP_CODE"]);
+  // The list with what it made, from the sets' answers (a provider's list may lag a set: AWS's ListSecrets).
+  assert.deepEqual(first.listed.map(({ name, revision }) => [name, revision]), (await secrets.list()).map(({ name, revision }) => [name, revision]));
   assert.ok(!JSON.stringify(first).includes(SENTINEL));
   assert.deepEqual(masked, [`generated-1-${SENTINEL}`, `setup-${SENTINEL}`]);
-  assert.deepEqual(provider.calls.map(([call, name, value, options]) => [call, name, value, options.idempotencyKey]),
+  assert.deepEqual(provider.calls.filter(([call]) => call === "set").map(([call, name, value, options]) => [call, name, value, options.idempotencyKey]),
     [["set", "SESSION_SECRET", `generated-1-${SENTINEL}`, "run1-SESSION_SECRET"], ["set", "SETUP_CODE", `setup-${SENTINEL}`, "run1-SETUP_CODE"]]);
   // Listed now: made again by nobody.
-  const again = await ensureGenerated({ secrets, listed: await secrets.list(), makers, idempotencyKeyOf: (name) => name });
-  assert.deepEqual(again, { made: [] });
+  const listed = await secrets.list();
+  const again = await ensureGenerated({ secrets, listed, makers, idempotencyKeyOf: (name) => name });
+  assert.deepEqual(again, { made: [], listed });
   assert.equal(made, 1);
   // A generated value is 32 random bytes as base64url.
   const value = generatedSecretValue();
   assert.match(value, /^[A-Za-z0-9_-]{43}$/u);
   assert.notEqual(generatedSecretValue(), value);
+});
+
+test("a Deploy's report masks each value it generated, as sent and as JSON quotes it, from the moment it is told", () => {
+  const events = [];
+  const { report, mask } = maskingReport((event) => events.push(event));
+  report({ kind: "step", words: "Making secrets" });
+  mask(`gen-"${SENTINEL}`);
+  report({ kind: "retry", message: `refused gen-"${SENTINEL}`, details: { body: JSON.stringify({ value: `gen-"${SENTINEL}` }) } });
+  assert.equal(events.length, 2);
+  assert.ok(!JSON.stringify(events).includes(SENTINEL), JSON.stringify(events));
+  assert.equal(events[1].message, "refused [secret]");
+  assert.deepEqual(events[0], { kind: "step", words: "Making secrets" });
 });
 
 test("the secrets' hash is their names and revisions, in any order", () => {

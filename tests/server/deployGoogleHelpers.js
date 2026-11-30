@@ -35,11 +35,11 @@ function googleWorld({ gateway = false } = {}) {
   const client = createGoogleClient({ ...(gateway ? { baseUrl: standIn.gateway } : {}), credential: standIn.token(), fetch: standIn.fetch });
   const adapter = createGoogleAdapter({ client, project: standIn.project, region: standIn.region, nixpkgs: NIXPKGS, pause: async () => standIn.advance() });
   const record = newRecord({ app: "shop", environment: "production", provider: { id: "google", project: standIn.project } });
-  const run = async ({ stack = workersStack(), record: given, commit, env, choices = {}, decisions = {}, maxSteps = 300 }) => {
+  const run = async ({ stack = workersStack(), record: given, commit, env, choices = {}, decisions = {}, maxSteps = 300, secrets, report }) => {
     const plan = planOf({ needs: stack.needs, record: given, observed: await adapter.inventory(), offer: await adapter.offer(), choices, decisions });
     const result = await deploy({
       adapter, needs: stack.needs, record: given, choices, decisions, planHash: plan.hash, release: releaseOf(commit, stack, env), holder: "Vibe64 on laptop",
-      pause: () => standIn.advance(), maxSteps
+      pause: () => standIn.advance(), maxSteps, ...(secrets ? { secrets } : {}), ...(report ? { report } : {})
     });
     return { ...result, plan };
   };
