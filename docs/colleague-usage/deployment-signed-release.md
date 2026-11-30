@@ -62,11 +62,17 @@ signer on the computer that holds it (registered once with `mn signer add`,
 then `mn signer run`). The request offers three codes there; picking the one
 the host shows approves it, and the signer signs the manifest it downloaded.
 
+- Away from that computer, `mn signer approve` in a terminal on it, over SSH
+  too, answers the same prompts: run it as the key's account, or as the one
+  `mn signer desktop --pair` paired.
 - A request lasts 10 minutes. One refused on the device, approved with the
   wrong code, or not approved in time ends with nothing signed and says why;
   ask again for a new one.
 - With no signer of the key registered, or none connected, the request waits
   and the host says so; sign by hand meanwhile.
+- Only the signers of the project's own mobilynet organisation see its
+  request, never one registered in another organisation, even by the same
+  person; with none registered there, the host names that organisation.
 - A pasted signature always works, and cancels a request still open.
 - A key without `signatures:request` files none: the paste is the way to sign.
 
