@@ -899,12 +899,15 @@ protocol, the managed app identity list, how a session runs browser suites
 (`browser-tests`) and managed Git (`managed-git`), what a check gets wherever a
 host runs it and how the Stack's Verification declares the whole suite, part by
 part (`checks`), tidying the main ERD and keeping `data-overview.json` current
-(`database-diagrams`), the integration setup command and the teaching content format. The always-loaded session guidance names a
-spec for detail it does not carry, so Genesis's host-contribution bound keeps
-room for new rules: `tests/server/genesisHostContextRegistry.unit.test.js`
-requires every capability combination to stay 2 KiB under that bound and leave
-4 KiB more for the next rules, and a rule that takes that room moves detail into
-a spec the guidance names. It runs the release's `vibe64 spec` command, which
+(`database-diagrams`), the integration setup command and the teaching content format. The always-loaded session guidance
+carries the browser-suite, managed-Git and Database diagram rules whole, the
+same texts those specs list (`promptContext.js` owns them), and names a spec for
+the rest. `tests/server/genesisHostContextRegistry.unit.test.js` requires every
+capability combination to stay 2 KiB under Genesis's host-contribution bound
+and leave 4 KiB more for the next rules. A rule that takes that room raises the
+bound rather than moving detail out of the guidance: rules moved out only to
+keep the room came back on 30 Nov 2026, when the owner chose richer guidance
+over squeezing it. It runs the release's `vibe64 spec` command, which
 `bin/run.js` routes to `server/lib/agentSpecCli.js`. That root module only joins
 the specs owned by vibe64-genesis, vibe64-terminals and vibe64-source-editor; it
 reads no session state and needs no control socket. Without a name it lists the

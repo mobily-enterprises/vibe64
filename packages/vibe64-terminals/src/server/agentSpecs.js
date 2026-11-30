@@ -1,7 +1,8 @@
 // Agent-readable specs of the Preview identity protocol and the managed app identity list, generated from the limits
 // this package, vibe64-core and vibe64-genesis enforce, and of how an agent runs browser suites, what a check gets,
-// managed Git and the Database view's diagrams: the detail the always-loaded session guidance points to instead of
-// carrying.
+// managed Git and the Database view's diagrams. The rules the always-loaded session guidance also carries whole are
+// vibe64-genesis's own texts (VIBE64_BROWSER_SUITE_RULES, VIBE64_MANAGED_GIT_RULES, VIBE64_DATABASE_DIAGRAM_RULES),
+// listed here as bullets, so a spec read alone is complete and never says other words than the guidance.
 import {
   PREVIEW_APPLICATION_IDENTITY_LIMIT,
   PREVIEW_APPLICATION_IDENTITY_RESERVED_NAMES,
@@ -10,6 +11,11 @@ import {
   PREVIEW_IDENTITY_SELECTOR_TYPES
 } from "@local/vibe64-core/server/previewAuth";
 import { VIBE64_PREVIEW_IDENTITY_COMMAND_PROTOCOL } from "@local/vibe64-genesis/server";
+import {
+  VIBE64_BROWSER_SUITE_RULES,
+  VIBE64_DATABASE_DIAGRAM_RULES,
+  VIBE64_MANAGED_GIT_RULES
+} from "@local/vibe64-genesis/server/promptContext";
 
 import {
   PREVIEW_IDENTITY_COMMAND_MAX_COOKIE_BYTES,
@@ -21,6 +27,7 @@ import {
 import { VIBE64_LAUNCH_ALIAS_PATTERN } from "./launchPreviewHeaders.js";
 
 const json = (value) => JSON.stringify(value, null, 2);
+const bullets = (rules) => rules.map((rule) => `- ${rule}`).join("\n");
 const types = PREVIEW_IDENTITY_SELECTOR_TYPES.map((type) => `\`${type}\``).join(", ");
 
 const EXAMPLE_REQUEST_ID = "6f1c2a7e-3d4b-4c55-9a10-2b7d8e9f0a11";
@@ -123,16 +130,14 @@ How a coding agent writes, runs and reports a project's own Playwright suite in 
 
 - Never start Playwright directly in a session, even when the repository's own instructions or scripts say to: not \`npx playwright\`, not \`playwright test\`, and not an npm or package script that runs it, such as a repository's \`test:e2e\`. Run the same suite and arguments with \`vibe64-helper playwright test <args>\` (a package script: \`vibe64-helper playwright npm-run <script>\`), and run the project's own Playwright only when \`vibe64-helper playwright\` says this computer has no managed browser runtime.
 - Before a suite, \`vibe64-helper playwright readiness\` reports its dependencies and whether this computer has a managed browser runtime; when it does, install no browser.
-- Pin \`@playwright/test\` exactly to the \`platformVersion\` that \`vibe64-helper playwright readiness\` reports.
-- The login state belongs to the host: pass \`process.env.PLAYWRIGHT_STORAGE_STATE\` unchanged to \`use.storageState\`, and never read, parse or edit that file or its cookies in the Playwright config (\`vibe64-helper playwright\` refuses such a config). If tests run signed out with it, that is a host defect: report it with the evidence; do not work around it.
+${bullets(VIBE64_BROWSER_SUITE_RULES.setup)}
 
 ## Suites that write data: test targets
 
-- For browser tests that write or reset data, inspect \`vibe64-helper preview targets --json\` and the project's \`genesis/stack.md\` Outputs. Run \`vibe64-helper playwright --target <declared-test-target> test <suite arguments>\` (or \`npm-run <script>\` in place of \`test\`). Each such target is a test server the project declares: Vibe64 starts it with the project's own Run command and disposable data (its harness, not a bypass) and points \`PLAYWRIGHT_BASE_URL\` at it, waits for readiness, uses its declared application identity, and restores the previous Preview when your turn ends or Preview is next ensured, not between repeated runs; report restoration failures. Specs create the data they need in fixtures; tests that write never use the person's development target.
-- A target name is not proof of test isolation. Before running a destructive suite, the application must verify the server's actual test database and suppress real email, invoices, payments, and other external effects. Keep managed Env unchanged. The test launcher and its preview-identity command must use the same database. Follow the application's declared test resources and never invent a database name. Never spoof safety checks by changing only the test runner's environment.
+${bullets(VIBE64_BROWSER_SUITE_RULES.testTargets)}
 - A suite's own process, a spec or fixture that opens the database itself, gets every name the Stack's databases bind from Vibe64, whatever the application's \`.env\` says: on a test-data target (\`- Data: test\`) its browser-test database (\`BROWSER_TEST_DB_NAME\`, the first app server's copy) on the session's server; on development data (the person's Preview or a development target) a database that cannot connect, \`vibe64_no_database_in_browser_runs\`. Run such a suite with \`--target <test-target>\`; on development data change data only through the application.
 - A test target serves the application's production build, never a development server: built once per tree and reused while a digest of its sources is unchanged, one app server per worker (its Run step takes \`{workers}\`), so the suite tests the code Staging and Production run. JSKIT's \`jskit browser-test-server {host} {port} {workers}\` is one. A declared test target that starts a development server is a defect to fix (or report) before a suite relies on it.
-- If no suitable test target exists, add one through the project's existing Outputs contract (\`vibe64-helper spec outputs\`) and application-owned test scripts within authorized scope; normal Preview stays the default. Validate the exact disposable database before resetting it, prepare fixtures before reporting readiness, and make Playwright use PLAYWRIGHT_BASE_URL (the started target's URL) without starting another server. If test resources or external-effect controls are missing, report that blocker. \`vibe64-helper preview ensure --target <id> --wait --json\` deliberately selects an interactive target until changed. If browser startup is slow, measure migrations, fixtures and server startup before retrying or extending deadlines.
+${bullets(VIBE64_BROWSER_SUITE_RULES.newTestTarget)}
 
 
 ## Parallel test targets
@@ -143,15 +148,11 @@ How a coding agent writes, runs and reports a project's own Playwright suite in 
 - A target without \`{workers}\`, or a run of one worker, runs as before: one app server, kept until the turn ends.
 ## One suite at a time
 
-- Batch related browser tests in one managed suite (one Preview switch and restore). Suites and live Preview actions are sequential: no browser actions, ensure/restart or target changes during a suite or restoration.
-- Wait on the original execution, including background runs, through cleanup/restoration (empty polls: yield_time_ms: 30000 where supported; shorter only for interactive input); read-only status/logs stay available.
-- Before live inspection, confirm \`vibe64-helper playwright status\` shows no active run and \`vibe64-helper preview status\` is ready on the restored target.
-- To stop, run \`vibe64-helper playwright cancel <run-id>\`, which waits for cleanup/restoration; retry if cleanup needs attention. Never kill test/Preview PIDs or change locks; launcher exit alone does not prove tests stopped. Recheck status before reporting a busy blocker.
+${bullets(VIBE64_BROWSER_SUITE_RULES.oneSuiteAtATime)}
 
 ## Reporting
 
-- Keep test output small: run relevant files/cases, save stdout/stderr to local artifacts and keep exit status. Report counts, duration, failed cases, actionable errors and artifact paths, reading only needed failure excerpts.
-- Retain startup, resource and Preview-restoration errors even if tests pass, and trailing wrapper diagnostics separately from JSON. Do not rerun for output or reread unchanged logs.
+${bullets(VIBE64_BROWSER_SUITE_RULES.reporting)}
 `
   },
   {
@@ -191,23 +192,19 @@ Wherever it runs, a check gets this and nothing more, so write checks that need 
     title: "Managed Git and gh: what carries the token, attachments, reporting a failure",
     text: () => `# Managed Git and gh
 
-A session's \`git\` and \`gh\` on PATH are Vibe64's managed commands. The always-loaded session guidance says which repository they act on; this is the rest.
+A session's \`git\` and \`gh\` on PATH are Vibe64's managed commands. The always-loaded session guidance says which repository they act on and carries these rules too; a failed command's own output names this spec.
 
 ## Commands that carry the session's GitHub token
 
-- In the source, \`git fetch\`, \`pull\`, \`push\`, \`ls-remote\`, \`clone\` and \`remote\`, and every \`gh\` command, carry this session's GitHub token, so they run no hooks, reach GitHub over HTTPS only and refuse what names a program: \`-c\` settings such as credential helpers, \`--config-env\`, \`--exec-path\`, \`--upload-pack\`, signing, submodule recursion, shell variables such as GIT_SSH_COMMAND, repository config such as filters or merge drivers for a pull, and \`gh auth\`, \`alias\`, \`extension\`, \`config\` or a command that is not gh's own.
-- Follow the refusal's advice, and ask the person before removing a repository setting you did not add; Save and Update refuse the same repository config. Every other Git command runs without the token.
+${bullets(VIBE64_MANAGED_GIT_RULES.token)}
 
 ## Attachments
 
-- For attachments and inline images that GitHub stores for issues (tickets), pull requests or comments, use authenticated managed \`gh api\` with the original attachment URL, save the response to a local file and inspect it before reporting its contents.
-- Never use unauthenticated curl/wget, User-Agent experiments or extracted credentials; an unauthenticated 404 does not prove a private attachment is missing.
+${bullets(VIBE64_MANAGED_GIT_RULES.attachments)}
 
 ## When a command fails
 
-- Tell the user which requested action failed, which earlier work is confirmed complete, what remains undone or unconfirmed, and the next safe action. Retain the reported failure stage, execution budget and execution reference when provided; do not expose credentials or dump raw output unnecessarily.
-- A timeout or transport failure does not establish invalid authentication, exhausted AI quota, a GitHub outage or a suspension problem. Separate recorded facts from hypotheses; say the cause is unknown when it is unproven. Recommend reconnection only when the reported error explicitly calls for it.
-- If the diagnostic says commandSubmitted=false, the requested Git/GitHub action was not attempted. After an execution timeout, lost response or unreadable response, its effects are unconfirmed: use a read-only check of the affected Git/GitHub state before repeating any write. Never claim that a comment was posted or not posted, or that a push succeeded or failed, from those errors alone. If verification is unavailable, report the outcome as unknown and stop; do not repeat the write or claim a safe rollback.
+${bullets(VIBE64_MANAGED_GIT_RULES.failure)}
 `
   },
   {
@@ -215,20 +212,15 @@ A session's \`git\` and \`gh\` on PATH are Vibe64's managed commands. The always
     title: "The Database view's diagrams: tidying the main ERD and keeping data-overview.json current",
     text: () => `# The Database view's diagrams
 
-Vibe64's Database view draws the main ERD and the Data overview from the session's schema. The always-loaded session guidance says when to refresh the schema and that data-overview.json follows it; this is the rest. Each command below prints its own format and complete instructions with its result.
+Vibe64's Database view draws the main ERD and the Data overview from the session's schema. The always-loaded session guidance says when to refresh the schema and carries these rules too. Each command below prints its own format and complete instructions with its result.
 
 ## Tidying the main ERD
 
-- To inspect or tidy the main ERD, run \`vibe64-helper database erd --json\` for table rectangles, pins, routed connections and metrics, then send a revision-checked batch of table moves on stdin to \`vibe64-helper database erd apply --json\`; it changes only diagram presentation.
-- Inspect the resulting paths before claiming improvement.
+${bullets(VIBE64_DATABASE_DIAGRAM_RULES.erd)}
 
 ## data-overview.json
 
-- When the project source has data-overview.json, maintain its main actors and explicit supporting-table groups as the schema changes.
-- Use \`vibe64-helper database overview --json\` for the current schema, grouping, coverage and exact format instructions.
-- Preserve authored groupings, classify new tables, fix renamed/removed references, and check coverage afterward.
-- When asked to create a Data overview, use the same command and relevant application source; no one-hop membership rule applies.
-- Never invent foreign keys or cardinalities.
+${bullets(VIBE64_DATABASE_DIAGRAM_RULES.overview)}
 `
   }
 ]);
