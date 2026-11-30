@@ -42,6 +42,11 @@ suite does: then follow them. Each finding links the guide section that
 explains it: fix it in the code, and excuse one only with the guide's
 `readable-check: allow` comment and reason prefix.
 
+To fix a slow or failing suite, first run it whole, keeping each file's and
+test's time, and read that run, as the test pass guide above says, unless this
+project's own rules say when the whole suite runs: then follow them. A check
+that passed on the exact tree is never run again.
+
 Where the host provides a managed browser runner, such as Vibe64's, every
 Playwright suite runs through it from the first run, on a declared test target:
 give the runner the package script (on Vibe64,
