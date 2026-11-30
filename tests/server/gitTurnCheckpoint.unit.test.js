@@ -417,12 +417,18 @@ test("whole-worktree checkpoint staging is serialized per worktree", async () =>
   const root = await createRepository();
   let activeAdds = 0;
   let maximumConcurrentAdds = 0;
-  const runCommand = async (request) => {
+  // Each staging runs its git commands through its own runner, so the test sees how far each has got.
+  const commandsRun = [0, 0];
+  const atAdd = [Promise.withResolvers(), Promise.withResolvers()];
+  const runCommandFor = (staging) => async (request) => {
+    commandsRun[staging] += 1;
     if (request.args?.[0] === "add") {
       activeAdds += 1;
       maximumConcurrentAdds = Math.max(maximumConcurrentAdds, activeAdds);
-      // jskit-test: fixed-wait - the latency of a slow git add this stand-in simulates, in which an unserialized second add would start
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      atAdd[staging].resolve();
+      // An add holds until the other staging is at its own add too, so unserialized adds always overlap; a staging
+      // that has run no git command yet waits behind this one, as its first command comes before any wait of its own.
+      if (commandsRun[1 - staging] > 0) await atAdd[1 - staging].promise;
       try {
         return await runVibe64Command(request);
       } finally {
@@ -435,8 +441,8 @@ test("whole-worktree checkpoint staging is serialized per worktree", async () =>
     await writeFile(path.join(root, "tracked.txt"), "serialized\n", "utf8");
 
     const trees = await Promise.all([
-      writeGitWorktreeTree({ runCommand, worktreePath: root }),
-      writeGitWorktreeTree({ runCommand, worktreePath: root })
+      writeGitWorktreeTree({ runCommand: runCommandFor(0), worktreePath: root }),
+      writeGitWorktreeTree({ runCommand: runCommandFor(1), worktreePath: root })
     ]);
 
     assert.equal(maximumConcurrentAdds, 1);
