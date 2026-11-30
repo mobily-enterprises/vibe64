@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdir, readFile, writeFile, access } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile, access, utimes } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { isDeepStrictEqual } from "node:util";
@@ -8,6 +9,7 @@ import { createConversationRuntime } from "@jskit-ai/assistant-core/server/conve
 import { assistantModePrompt } from "@local/vibe64-runtime/shared/assistantRouting";
 import { resolveVibe64AssistantSelection, serializeVibe64AssistantSelection } from "@local/vibe64-runtime/shared";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
+import { conversationFiles } from "@local/vibe64-runtime/server/sessionConversationFiles";
 import { runVibe64AgentWriteExclusive } from "@local/vibe64-runtime/server/agentWriteLock";
 import { createSessionAgentManager } from "../../packages/vibe64-terminals/src/server/agent/sessionAgentManager.js";
 import { createSessionConversations } from "../../packages/vibe64-terminals/src/server/sessionConversations.js";
@@ -473,6 +475,11 @@ test("temporary conversation reads page backwards by stable message identity wit
     const latest = await f.service.readTemporaryConversation("one", { conversationId: "chat", messageLimit: 4 });
     assert.deepEqual(latest.messages.map((message) => message.id), ["question-6", "answer-6", "question-7", "answer-7"]);
     assert.equal(latest.earlierMessages, true);
+    // Without a limit a read holds the newest twelve, as its action describes.
+    const newest = await f.service.readTemporaryConversation("one", { conversationId: "chat" });
+    assert.deepEqual(newest.messages.map((message) => message.id), Array.from({ length: 6 }, (_, index) =>
+      [`question-${index + 2}`, `answer-${index + 2}`]).flat());
+    assert.equal(newest.earlierMessages, true);
     const earlier = await f.service.readTemporaryConversation("one", { conversationId: "chat", beforeMessageId: "question-6", messageLimit: 12 });
     assert.equal(earlier.messages.length, 12);
     assert.equal(earlier.messages.at(-1).id, "answer-5");
@@ -480,6 +487,132 @@ test("temporary conversation reads page backwards by stable message identity wit
     await assert.rejects(f.service.readTemporaryConversation("one", { conversationId: "chat", beforeMessageId: "absent" }), { code: "vibe64_conversation_cursor_missing" });
     assert.equal((await f.store.readConversationLog("one")).length, 0);
   });
+});
+
+test("a read that only moves a temporary chat's native output cursor tells no view, and the browser's read never shows it", async () => {
+  await withTemporaryRoot(async (root) => {
+    const f = await conversationFixture(root);
+    const phases = [];
+    const service = f.restart({ publishConversation: async ({ event }) => { if (event.type === "phase") phases.push(event); } });
+    await service.createTemporaryConversation("one", { conversationId: "chat" });
+    await service.startTemporaryConversationTurn("one", { conversationId: "chat", messageId: "first", message: "Begin" });
+    phases.length = 0;
+    for (const [index, text] of ["Looking at it.", "Here it is."].entries()) {
+      f.native.messages.push({ id: `output-${index}`, role: "assistant", text, complete: true });
+      await service.readTemporaryConversation("one", { conversationId: "chat" });
+      assert.deepEqual((await f.store.readSessionConversation("one", "chat")).nativeOutput,
+        { conversationId: "native", settled: index + 1, lastId: `output-${index}`, admittedMessageId: "first" });
+    }
+    assert.deepEqual(phases, [], "the chat's status never changed");
+    const binding = await service.conversationBinding("one", { temporaryConversationId: "chat",
+      runtime: f.runtime, session: await f.runtime.getSession("one") });
+    assert.equal(Object.hasOwn(await binding.read({}), "nativeOutput"), false);
+    await service.close();
+  });
+});
+
+// A send to a long temporary chat, its turn's end and its screen's read read what is new since the chat's native
+// output cursor and the newest turns, never the chat: about the same bytes at 50 turns as at 5,000 and 12,000. The
+// bytes are what this process read (/proc/self/io), files of every kind included (the session's and routing's too),
+// each operation run as the first after another writer changed the chat.
+const TURN_START_SIZES = [50, 5_000, 12_000];
+// What 11,950 more turns may add, a larger message-id shard and index among it: nothing of what they hold.
+const TURN_START_GROWTH = 256 * 1024;
+
+const turnStartWords = "the page shows what the person asked and the assistant answered while it worked on the project files ".split(" ");
+function turnStartText(seed, length) {
+  let value = "";
+  for (let index = 0; value.length < length; index += 1) value += `${turnStartWords[(seed + index) % turnStartWords.length]} `;
+  return value.slice(0, length);
+}
+
+/** A chat of `count` answered turns at the measured shape of a long-lived one: 3.35 messages and 1.85 KB a turn. */
+function longChatRecord(count) {
+  const turns = new Map();
+  let made = 0;
+  const start = Date.UTC(2026, 8, 26);
+  for (let turn = 1; turn <= count; turn += 1) {
+    const roles = ["user", "commentary", ...(turn % 20 < 7 ? ["commentary"] : []), "assistant"];
+    const messages = roles.map((role) => {
+      made += 1;
+      const length = role === "user" ? 260 : role === "assistant" ? 620 : 380;
+      return { role, text: turnStartText(made, length), at: new Date(start + made * 60_000).toISOString(),
+        messageId: createHash("sha256").update(String(made)).digest("hex").slice(0, 32) };
+    });
+    turns.set(String(turn).padStart(6, "0"), { messages, metadata: { actorDisplayName: "Ada", actorId: "ada", engineId: "codex" } });
+  }
+  return { turns, metadata: {}, rewound: [] };
+}
+
+async function processBytesRead() {
+  return Number(/^rchar: (\d+)$/mu.exec(await readFile("/proc/self/io", "utf8"))[1]);
+}
+
+test("a send to a long temporary chat, its turn's end and its screen's read read the same bounded bytes at 50 turns as at 12,000", async (context) => {
+  const results = {};
+  const shown = {};
+  // The 20-turn chat loads every module the operations use before anything is counted.
+  for (const count of [20, ...TURN_START_SIZES]) {
+    await withTemporaryRoot(async (root) => {
+      const f = await conversationFixture(root);
+      // Codex admits each request it was sent, and only those.
+      const admitted = new Set();
+      const start = f.sessionAgent.startConversationTurn;
+      f.sessionAgent.startConversationTurn = async (id, input, options) => {
+        const result = await start(id, input, options);
+        admitted.add(input.messageId);
+        return result;
+      };
+      f.sessionAgent.readConversation = async (_id, input) => ({ ok: true, ...f.native, admitted: admitted.has(input.messageId) });
+      await f.service.createTemporaryConversation("one", { conversationId: "chat" });
+      const logRoot = path.join(f.store.paths("one").conversationsRoot, "chat", "conversation-log");
+      for (const [relative, contents] of conversationFiles(longChatRecord(count), 4)) {
+        await mkdir(path.dirname(path.join(logRoot, relative)), { recursive: true });
+        await writeFile(path.join(logRoot, relative), contents);
+      }
+      const transcriptFile = path.join(logRoot, "transcript.jsonl");
+      let touched = Date.UTC(2026, 10, 30) / 1000;
+      const measure = async (operation) => {
+        touched += 1;
+        await utimes(transcriptFile, touched, touched);
+        const before = await processBytesRead();
+        const started = performance.now();
+        const result = await operation();
+        return { result, bytes: await processBytesRead() - before, ms: performance.now() - started };
+      };
+      // The chat's first send binds its native conversation; its answer is saved when the turn ends.
+      await f.service.startTemporaryConversationTurn("one", { conversationId: "chat", messageId: "first", message: "Begin" });
+      f.native.messages.push({ id: "answer-1", role: "assistant", text: "Begun.", complete: true });
+      f.native.status = "completed";
+      await f.service.afterTemporaryTurn("one", { conversationId: "native", temporaryRun: { state: "completed", providerTurnId: "turn-1" } });
+      const send = await measure(() => f.service.startTemporaryConversationTurn("one", {
+        conversationId: "chat", messageId: "second", message: "And the next check?" }));
+      assert.equal(f.native.starts, 2);
+      f.native.messages.push({ id: "answer-2", role: "assistant", text: "Checked.", complete: true });
+      f.native.status = "completed";
+      const end = await measure(() => f.service.afterTemporaryTurn("one", {
+        conversationId: "native", temporaryRun: { state: "completed", providerTurnId: "turn-2" } }));
+      const screen = await measure(() => f.service.readTemporaryConversation("one", { conversationId: "chat" }));
+      shown[count] = screen.result.messages;
+      results[count] = { "a send": send, "its turn's end": end, "its screen's read": screen };
+      await f.service.close();
+    });
+  }
+  const names = Object.keys(results[TURN_START_SIZES[0]]);
+  for (const name of names) {
+    context.diagnostic(`${name}: ${TURN_START_SIZES.map((size) =>
+      `${results[size][name].bytes} B in ${results[size][name].ms.toFixed(1)} ms at ${size} turns`).join(", ")}`);
+  }
+  for (const name of names) {
+    for (const size of TURN_START_SIZES.slice(1)) {
+      assert.ok(results[size][name].bytes - results[TURN_START_SIZES[0]][name].bytes < TURN_START_GROWTH,
+        `${name} read ${results[size][name].bytes - results[TURN_START_SIZES[0]][name].bytes} B more at ${size} turns than at ${TURN_START_SIZES[0]}`);
+    }
+  }
+  for (const size of TURN_START_SIZES) {
+    assert.equal(shown[size].length, 12, "the screen's read holds the newest twelve messages");
+    assert.equal(shown[size].at(-1).text, "Checked.");
+  }
 });
 
 test("temporary chats reject Auto at creation, preference updates and request admission", async () => {
@@ -2050,6 +2183,12 @@ test("temporary canonical facade uses the original logical record, actions, stre
     f.store.readConversationLog = async (...args) => {
       if (revokeDuringRead) allowed = false;
       return readConversationLog(...args);
+    };
+    // A read of a chat's newest messages reads its newest page of turns.
+    const readConversationLogPage = f.store.readConversationLogPage;
+    f.store.readConversationLogPage = async (...args) => {
+      if (revokeDuringRead) allowed = false;
+      return readConversationLogPage(...args);
     };
     let service;
     common = createConversationRuntime({
