@@ -344,6 +344,45 @@ test("mobilynet: a machine's app's secrets are the names its release declares se
   assert.ok(!JSON.stringify([person.standIn.requests(), person.standIn.events(), person.entries]).includes(SENTINEL));
 });
 
+test("mobilynet: each refused name says its own true reason: a name the app doesn't declare, one it declares but not as a secret, one its release fixes or a link fills, and a restore-only one", async () => {
+  const person = personOver({ parts: await runningShop(world(), { ...SHOP, settings: { ...SHOP.settings, region: { type: "string", value: "eu" } } }) });
+  const vps = person.standIn.machines.add(person.projectId, { name: "control" });
+  person.standIn.machines.addApp(vps, {
+    name: "control",
+    version: "1",
+    declaredSettings: [
+      { name: "SECRETS_KEY", secret: true, required: true, operatorOnly: true },
+      { name: "SITE_NAME", value: "Control" },
+      { name: "SUPPORT_EMAIL" }
+    ]
+  });
+  person.standIn.secrets.restore(vps, "control", "SECRETS_KEY", SENTINEL);
+  const machine = person.adapter.secretsOf({ vps, app: "control" });
+  const app = person.adapter.secretsOf({ app: "shop" });
+  const said = async (promise, code) => (await refusedWith(promise, code)).message;
+  const set = (secrets, name) => secrets.set(name, "said-value", { idempotencyKey: `said-${name}` });
+  assert.deepEqual(
+    [
+      await said(set(machine, "NOT_DECLARED"), "secret_name_taken"),
+      await said(set(machine, "SUPPORT_EMAIL"), "secret_name_taken"),
+      await said(set(machine, "SITE_NAME"), "secret_name_taken"),
+      await said(set(app, "region"), "secret_name_taken"),
+      await said(set(app, "DB_PASSWORD"), "secret_name_taken"),
+      await said(set(machine, "SECRETS_KEY"), "secret_restore_only"),
+      await said(machine.remove("SECRETS_KEY", { idempotencyKey: "said-drop" }), "secret_restore_only")
+    ],
+    [
+      "mobilynet refused NOT_DECLARED: The app declares no such setting.",
+      "mobilynet refused SUPPORT_EMAIL: Not a secret: give it in the app's settings (PATCH /v1/vps/{vpsId}/apps/{app}).",
+      "mobilynet refused SITE_NAME: Set by its release, which gives it a value: change the release instead.",
+      "mobilynet refused region: Set by its release, which gives it a value: change the release instead.",
+      "mobilynet refused DB_PASSWORD: Set by the link of its need DB to a hosted service alone: link or unlink it instead.",
+      "SECRETS_KEY is restore only at mobilynet: only a restore writes it.",
+      "SECRETS_KEY is restore only at mobilynet: only a restore writes it."
+    ]
+  );
+});
+
 test("mobilynet: a machine's app's secret set answers as mobilynet's PATCH of the app does, with the secret; a removal answers the app and its operation, refusing a restore-only setting 422 under its name, which the adapter says is restore only, and a required one only once it is held", async () => {
   const person = personOver();
   const vps = person.standIn.machines.add(person.projectId, { name: "control" });
