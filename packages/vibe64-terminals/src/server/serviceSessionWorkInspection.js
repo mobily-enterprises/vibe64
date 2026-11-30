@@ -21,6 +21,7 @@ import {
 } from "./repositoryHistory.js";
 import { GENESIS_DERIVED_ARTIFACT_PATHS } from "@local/vibe64-genesis/server";
 import { connectedCopyExecution } from "./serviceSessionConnectedCopies.js";
+import { settledInOrder } from "./sessionConnectedCopies.js";
 
 /** @typedef {import("./types.js").ServiceSessionAccess} ServiceSessionAccess */
 /** @typedef {import("./types.js").ServiceSessionWork} ServiceSessionWork */
@@ -68,9 +69,9 @@ function createServiceSessionWorkInspection({
     if (!copies.length) return ownCheck(runProjectSourceExclusive);
     // Each copy is a repository of its own, fetched by its own process, so one hold of the project source lock
     // covers the session's check and every copy's, side by side: the check waits for its slowest fetch, not for
-    // their sum, and no Save starts between them.
+    // their sum, and no Save starts between them. A failure is the session's own first, then the copies' in order.
     return runProjectSourceExclusive(async () => {
-      const [check, connected] = await Promise.all([
+      const [check, connected] = await settledInOrder([
         ownCheck(undefined),
         checkConnectedCopies({
           copies,

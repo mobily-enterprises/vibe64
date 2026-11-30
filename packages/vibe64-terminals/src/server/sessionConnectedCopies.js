@@ -358,6 +358,15 @@ function inspectConnectedCopies({ copies = [], derivedArtifactPaths = [], projec
   }));
 }
 
+// The values of work started together once all of it has ended, or else its first failure in the given order, as the
+// same work run one after another would have stopped on it.
+async function settledInOrder(work) {
+  const outcomes = await Promise.allSettled(work);
+  const failed = outcomes.find((outcome) => outcome.status === "rejected");
+  if (failed) throw failed.reason;
+  return outcomes.map((outcome) => outcome.value);
+}
+
 /**
  * Each copy against its main, as the session's own update check: whether it
  * is behind and the main commit it saw. The copies are separate repositories,
@@ -372,7 +381,7 @@ function inspectConnectedCopies({ copies = [], derivedArtifactPaths = [], projec
  * @param {object} input.session
  */
 async function checkConnectedCopies({ copies = [], executionFor, operationId, project, runProjectSourceExclusive, session }) {
-  return Promise.all(copies.map(async (copy) => {
+  return settledInOrder(copies.map(async (copy) => {
     const work = connectedCopyWork(session, project, copy);
     try {
       const execution = await executionFor(copy);
@@ -734,6 +743,7 @@ export {
   recoverConnectedCopySaves,
   recoverConnectedCopyUpdate,
   saveConnectedCopies,
+  settledInOrder,
   shortCommit,
   updateConnectedCopies
 };
