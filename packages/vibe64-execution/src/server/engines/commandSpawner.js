@@ -36,12 +36,13 @@
 //
 // What the spawner refuses. Its channel is the IPC socketpair Node creates when this module starts it: no path names
 // it, Linux cannot reopen it through /proc/<pid>/fd, and no command inherits it or the spawner's pipe of start records
-// (every command gets its own stdin, stdout and stderr, and Node opens both close-on-exec). It runs as the editor (the
-// same user, groups, cgroup, umask and limits, nothing set or raised) with an environment holding only the editor's
-// NODE_OPTIONS, so a command gets only the env sent with it. It refuses any message it does not know by exiting. The
-// editor refuses a call it cannot carry out (a command or argument that is not a string, input that is neither text
-// nor bytes, a relative working directory, an option or stdio it does not take, an unknown signal) by throwing to that
-// caller, before anything is sent.
+// (every command gets its own stdin, stdout and stderr, and Node marks both close-on-exec as the spawner starts), nor
+// any descriptor the editor inherited (the spawner closes, as it starts, each one open across exec that Node's own
+// marking missed; commandSpawnerProcess.js says why). It runs as the editor (the same user, groups, cgroup, umask and
+// limits, nothing set or raised) with an environment holding only the editor's NODE_OPTIONS, so a command gets only
+// the env sent with it. It refuses any message it does not know by exiting. The editor refuses a call it cannot carry
+// out (a command or argument that is not a string, input that is neither text nor bytes, a relative working directory,
+// an option or stdio it does not take, an unknown signal) by throwing to that caller, before anything is sent.
 //
 // The spawner's lifecycle. Started at boot, while the editor is small, and checked there: the editor runs one command
 // through it (assertCommandSpawnerRuns) and refuses to start when it cannot, since an editor whose spawner runs nothing

@@ -195,9 +195,22 @@ password) fails instead of waiting for an answer no one can give. The stop and t
   creates when the editor starts the spawner; its start records go over a
   second socketpair, which only the editor reads. No path names either, and
   Linux refuses to reopen a socket through `/proc/<pid>/fd` (`ENXIO`). No
-  command inherits them: Node opens both close-on-exec, and every command gets
-  its own stdin, stdout and stderr. A command's environment, credentials
-  included, crosses only the private channel, never argv or a file.
+  command inherits them: Node marks both close-on-exec as the spawner starts,
+  and every command gets its own stdin, stdout and stderr. A command's
+  environment, credentials included, crosses only the private channel, never
+  argv or a file.
+- **A command holds only its stdin, stdout and stderr.** Node marks
+  close-on-exec, as it starts, only descriptors 0 to 15 and those after them up
+  to the first one not open, so a descriptor the editor's own parent left it
+  above a gap (as a CI runner's did) stays open across exec, and on Linux, where
+  libuv starts a command with `fork` and `exec`, every command would get it.
+  The spawner closes, before it reads its first message, each descriptor it
+  holds beyond its stdio, channel and start records that is open across exec
+  (read from `/proc/self/fdinfo`): Node and libuv open their own close-on-exec,
+  so each of those was inherited, and the spawner uses none. On macOS libuv
+  starts a command with `posix_spawn` and `POSIX_SPAWN_CLOEXEC_DEFAULT`, which
+  passes it only its stdio. A spawner that cannot read its descriptors says so
+  and exits, so the editor's boot check fails.
 - **No new reach, no new privileges.** The spawner runs as the editor, with the
   same user, groups, cgroup, umask, resource limits and no-new-privileges flag,
   all inherited. It sets and raises nothing: no setuid, no uid or gid of its

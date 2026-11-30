@@ -613,6 +613,46 @@ test("a started command holds no channel to the spawner: its only open files are
   assert.deepEqual(stdout.split(/\s+/u).filter(Boolean).sort(), ["0", "1", "2"]);
 });
 
+test("a started command gets no descriptor its editor inherited open across exec, even one above those Node marks close-on-exec as it starts", { ...linux, timeout: 30_000 }, async () => {
+  // Node marks only the descriptors from 0 to 15, and those after them up to the first one not open, so a descriptor
+  // an editor's parent leaves it above a gap stays open across exec in the editor, as a CI runner's did.
+  const inherited = 40;
+  const stdio = Array.from({ length: inherited + 1 }, () => "ignore");
+  stdio[1] = "pipe";
+  stdio[2] = "inherit";
+  stdio[inherited] = "pipe";
+  const editorSource = `
+    import { readFileSync } from "node:fs";
+    import { execFileCommand, startCommandSpawner } from ${JSON.stringify(SPAWNER_MODULE)};
+    const flags = /^flags:\\s*([0-7]+)$/mu.exec(readFileSync("/proc/self/fdinfo/${inherited}", "utf8"))[1];
+    startCommandSpawner();
+    const { stdout } = await execFileCommand("sh", ["-c", "ls /proc/$$/fd"], { env: { PATH: process.env.PATH } });
+    process.stdout.write(JSON.stringify({
+      editorHoldsItOpenAcrossExec: (Number.parseInt(flags, 8) & 0o2000000) === 0,
+      commandDescriptors: stdout.split(/\\s+/u).filter(Boolean).sort()
+    }));
+  `;
+  const editor = spawn(process.execPath, ["--input-type=module", "-e", editorSource], { env, stdio });
+  try {
+    let output = "";
+    editor.stdout.on("data", (chunk) => {
+      output += chunk;
+    });
+    const [code] = await Promise.all([
+      new Promise((resolve) => editor.once("exit", resolve)),
+      new Promise((resolve) => editor.stdout.once("end", resolve))
+    ]);
+    assert.deepEqual({ code, ...JSON.parse(output) }, {
+      code: 0,
+      editorHoldsItOpenAcrossExec: true,
+      commandDescriptors: ["0", "1", "2"]
+    });
+  } finally {
+    editor.kill("SIGKILL");
+    editor.stdio[inherited].destroy();
+  }
+});
+
 test("no other process can open the spawner's channel through /proc, and the spawner's environment holds only its channel's names and the editor's NODE_OPTIONS", linux, async () => {
   const pid = await spawnerPid();
   const channel = readdirSync(`/proc/${pid}/fd`).find((fd) => fd === "3");
