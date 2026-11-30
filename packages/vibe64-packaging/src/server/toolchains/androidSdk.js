@@ -142,6 +142,28 @@ async function findAndroidSdk({ directory = null, baseEnvironment }) {
 }
 
 /**
+ * sdkmanager installs SDK_PACKAGES with a private HOME and no stdin: it can never be answered "yes" on the person's
+ * behalf, and leaves nothing in their home folder.
+ */
+async function runSdkManager({ baseEnvironment, commandLineTools, directory, javaHome, runCommand }) {
+  const home = await mkdtemp(path.join(os.tmpdir(), "vibe64-sdkmanager-"));
+  try {
+    await runOrFail([
+      path.join(commandLineTools, "bin", "sdkmanager"),
+      `--sdk_root=${directory}`,
+      ...SDK_PACKAGES
+    ], {
+      cwd: home,
+      env: toolchainEnvironment(baseEnvironment, { HOME: home, JAVA_HOME: javaHome, ANDROID_USER_HOME: path.join(home, ".android") }),
+      label: "Installing the Android SDK",
+      runCommand
+    });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
+/**
  * Installs command-line tools and SDK_PACKAGES into `directory` after checking
  * the acceptance against the licence Google publishes right now.
  * @param {object} input
@@ -185,29 +207,13 @@ async function installAndroidSdk({
     acceptedBy: acceptance.acceptedBy,
     acceptedAt: acceptance.acceptedAt
   }, null, 2)}\n`, { mode: 0o644 });
-  // sdkmanager runs with a private HOME and no stdin: it can never be answered
-  // "yes" on the person's behalf, and leaves nothing in their home folder.
-  const home = await mkdtemp(path.join(os.tmpdir(), "vibe64-sdkmanager-"));
-  try {
-    await runOrFail([
-      path.join(commandLineTools, "bin", "sdkmanager"),
-      `--sdk_root=${directory}`,
-      ...SDK_PACKAGES
-    ], {
-      cwd: home,
-      env: toolchainEnvironment(baseEnvironment, { HOME: home, JAVA_HOME: javaHome, ANDROID_USER_HOME: path.join(home, ".android") }),
-      label: "Installing the Android SDK",
-      runCommand
-    });
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
+  await runSdkManager({ baseEnvironment, commandLineTools, directory, javaHome, runCommand });
   const description = await describeAndroidSdk({ androidHome: directory });
   if (!description.ok) throw publishError("VIBE64_PUBLISH_SDK_INSTALL_INCOMPLETE", description.message);
   return { ...description, licence: { id: licence.id, hash: licence.hash }, commandLineTools: tools.version };
 }
 
-const __testables = Object.freeze({ licenceFromRepository });
+const __testables = Object.freeze({ licenceFromRepository, runSdkManager });
 
 export {
   ANDROID_TERMS_URL,
