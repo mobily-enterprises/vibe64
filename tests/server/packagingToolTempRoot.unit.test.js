@@ -16,6 +16,7 @@ import {
   withStageCredentials
 } from "../../packages/vibe64-packaging/src/server/stages.js";
 import { __testables as androidSdk } from "../../packages/vibe64-packaging/src/server/toolchains/androidSdk.js";
+import * as toolchainDownload from "../../packages/vibe64-packaging/src/server/toolchains/download.js";
 import { fakeToolchains } from "./packagingAndroidTestTools.js";
 
 // A publishing tool gets a throwaway home for its configuration, a registry token among it (twine's pypirc, npm's user
@@ -27,6 +28,16 @@ import { fakeToolchains } from "./packagingAndroidTestTools.js";
 // Each test plays that host: the process's TMPDIR is the folder sessions read, the caller names its own, and each tool,
 // a stand-in, records where its home is, which credential files it was handed, and what the sessions' folder held while
 // it ran.
+//
+// A JVM ignores TMPDIR on Linux, so a Java tool (sdkmanager, apksigner, keytool) also records where its own temporary
+// files go, read as the JVM reads it.
+
+// java.io.tmpdir as a JVM on Linux sets it: /tmp whatever TMPDIR says, unless JAVA_TOOL_OPTIONS (split on whitespace,
+// the last one naming it winning) names another.
+function jvmTemporaryFolder(env) {
+  const named = String(env.JAVA_TOOL_OPTIONS || "").split(/\s+/u).filter((option) => option.startsWith("-Djava.io.tmpdir="));
+  return named.length ? named.at(-1).slice("-Djava.io.tmpdir=".length) : "/tmp";
+}
 
 function inside(folder, file) {
   const relative = path.relative(folder, file);
@@ -46,13 +57,15 @@ async function managedHost(t) {
   folders.tool = path.join(folders.work, "tool.mjs");
   await writeFile(folders.tool, `
 import { appendFileSync, copyFileSync, readdirSync, writeFileSync } from "node:fs";
+${jvmTemporaryFolder}
 const [name, ...args] = process.argv.slice(2);
 const after = (flag) => args[args.indexOf(flag) + 1];
 const credentials = [process.env.npm_config_userconfig, args.includes("--config-file") && after("--config-file"),
   args.includes("--ks") && after("--ks"), args.includes("--ks-pass") && after("--ks-pass").replace(/^file:/u, ""),
   args.includes("-keystore") && after("-keystore")].filter(Boolean);
 appendFileSync(${JSON.stringify(folders.log)}, JSON.stringify({
-  name, args, credentials, home: process.env.HOME, sessions: readdirSync(${JSON.stringify(folders.sessions)}, { recursive: true })
+  name, args, credentials, home: process.env.HOME, javaTemporaryFolder: jvmTemporaryFolder(process.env),
+  sessions: readdirSync(${JSON.stringify(folders.sessions)}, { recursive: true })
 }) + "\\n");
 if (name === "zipalign") copyFileSync(args.at(-2), args.at(-1));
 if (name === "java" && args.includes("sign")) copyFileSync(args.at(-1), after("--out"));
@@ -106,11 +119,14 @@ async function storedBuild(directory, files) {
   return { directory, manifest, digest: artifactsDigest(manifest) };
 }
 
-// Every tool ran with its home, and was handed its credential files, in the caller's folder; the sessions' folder held
-// nothing while it ran; and nothing is left in either once the operation is done.
+// Every tool ran with its home, and was handed its credential files, in the caller's folder, and a Java tool kept its
+// temporary files there too; the sessions' folder held nothing while it ran; and nothing is left in either once the
+// operation is done.
 async function assertKeptFromSessions(folders, expectedTools) {
   const runs = (await readFile(folders.log, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
   assert.deepEqual(runs.map((run) => run.name), expectedTools);
+  assert.deepEqual(runs.filter((run) => ["java", "keytool"].includes(run.name) && !inside(folders.tempRoot, run.javaTemporaryFolder))
+    .map((run) => `${run.name} kept its Java temporary files in ${run.javaTemporaryFolder}`), []);
   for (const run of runs) {
     assert.ok(inside(folders.tempRoot, run.home), `${run.name} ran with its home at ${run.home}`);
     assert.deepEqual(run.sessions, [], `${run.name} ran while the sessions' folder held ${run.sessions.join(", ")}`);
@@ -238,8 +254,27 @@ test("sdkmanager runs with a home in the caller's own temporary folder", async (
   assert.ok(inside(folders.tempRoot, ran[0].env.HOME), ran[0].env.HOME);
   assert.equal(ran[0].cwd, ran[0].env.HOME);
   assert.equal(ran[0].env.ANDROID_USER_HOME, path.join(ran[0].env.HOME, ".android"));
+  const javaTemporaryFolder = jvmTemporaryFolder(ran[0].env);
+  assert.ok(inside(folders.tempRoot, javaTemporaryFolder), `sdkmanager kept its Java temporary files in ${javaTemporaryFolder}`);
   assert.deepEqual(ran[0].sessions, []);
   assert.deepEqual(await readdir(folders.tempRoot), []);
+});
+
+// The private folder comes after any JAVA_TOOL_OPTIONS a Java tool's environment already holds, which stay, so a
+// java.io.tmpdir they name never wins over it.
+test("a Java tool's temporary folder joins its JAVA_TOOL_OPTIONS last, so it wins", () => {
+  const { javaToolEnvironment } = toolchainDownload;
+  assert.equal(typeof javaToolEnvironment, "function");
+  const env = javaToolEnvironment({ PATH: "/usr/bin:/bin", JAVA_TOOL_OPTIONS: "-Xmx512m -Djava.io.tmpdir=/tmp" }, "/editor-private/tool-home");
+  assert.deepEqual(env, {
+    PATH: "/usr/bin:/bin",
+    JAVA_TOOL_OPTIONS: "-Xmx512m -Djava.io.tmpdir=/tmp -Djava.io.tmpdir=/editor-private/tool-home"
+  });
+  assert.equal(jvmTemporaryFolder(env), "/editor-private/tool-home");
+  assert.deepEqual(javaToolEnvironment({ PATH: "/usr/bin:/bin" }, "/editor-private/tool-home"), {
+    PATH: "/usr/bin:/bin",
+    JAVA_TOOL_OPTIONS: "-Djava.io.tmpdir=/editor-private/tool-home"
+  });
 });
 
 // A host's own publishing code (its toolchains) makes tool homes the same way, from the package's server entry.
