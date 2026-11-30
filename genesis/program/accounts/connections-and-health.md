@@ -761,8 +761,8 @@ account row at once (`showAccount` in `useVibe64Accounts.js`) and reloads the
 other rows in the background. The project page holds one account status
 (`src/pages/app/project/[slug].vue`): the account settings in its app bar show
 it, and its sessions greet the person by its personal profile's name unless a
-host (Online) names them itself, so a page load reads it once and each account
-change once.
+host names them itself (`VIBE64_WELCOME_NAME_KEY`), so a page load reads it once
+and each account change once.
 The CLI's signed-out JSON response is a normal disconnected state even though
 its exit code is nonzero.
 Account status reads share one native query and keep its public result until

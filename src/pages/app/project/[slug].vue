@@ -77,7 +77,8 @@ const {
 useShellPageTitle(() => projectTitle.value || "Project");
 
 // The page's one account status: the account settings in its app bar show it, and its sessions greet the person by
-// its personal profile's name, unless a host (Online) names the person itself. A page load reads it once.
+// its personal profile's name, unless a host names the person itself (VIBE64_WELCOME_NAME_KEY). A page load reads
+// it once.
 const accounts = useVibe64Accounts();
 /** @type {import("vue").Ref<string | undefined>} */
 const welcomeName = inject(VIBE64_WELCOME_NAME_KEY,

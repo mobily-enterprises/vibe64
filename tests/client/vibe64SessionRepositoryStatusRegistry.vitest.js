@@ -481,7 +481,7 @@ describe("session repository status registry", () => {
     });
   }
 
-  // A session with a connected copy, as every Online session with public Vibe64 connected: the work answer names the
+  // A session with a connected copy, as every session of a host that connects public Vibe64: the work answer names the
   // main commit and base each copy was read against, and the check what it found in each copy's main.
   for (const [title, copyRead, copyCheck, reads] of [
     ["once when its work answer shows what the check found in each copy",
