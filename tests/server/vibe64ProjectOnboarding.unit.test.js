@@ -149,7 +149,7 @@ test("onboarding preserves described, incomplete and incompatible Genesis source
   }
 });
 
-test("a ready session's setup reads its Env declaration from the session's own source without starting Git", async () => {
+test("a ready session's setup reads its Env declaration from the session's own source without starting Git, and inspects the project there without asking Git for its root", async () => {
   await withTemporaryRoot(async (targetRoot) => {
     const inspections = [];
     const { root, service } = await fixture(targetRoot, {
@@ -169,9 +169,16 @@ test("a ready session's setup reads its Env declaration from the session's own s
     await writeFile(path.join(root, "application.js"), "console.log('existing application');\n");
     await exec("git", ["add", "-A"], { cwd: root });
     await exec("git", ["-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--quiet", "-m", "Existing application"], { cwd: root });
-    const opening = await service.readOnboarding({ sessionId });
+    const reading = recordChildProcessStarts();
+    let opening;
+    try {
+      opening = await service.readOnboarding({ sessionId });
+    } finally {
+      reading.stop();
+    }
     assert.equal(opening.inspection.state, "ready", JSON.stringify(opening));
     assert.deepEqual(opening.environmentSetup, { missingKeys: [], warning: "" });
+    assert.deepEqual(reading.starts.filter(({ args }) => args.includes("--show-toplevel")), []);
     assert.equal(inspections.length, 1);
     // The session's source is its clone's own root: Genesis reads its Stack there, as Git would have found it.
     assert.deepEqual(inspections[0].declaration.components, ["nodejs"]);

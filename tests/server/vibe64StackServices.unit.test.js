@@ -14,6 +14,7 @@ import { createProjectActions } from "../../packages/vibe64-project/src/server/p
 import { registerRoutes } from "../../packages/vibe64-project/src/server/registerRoutes.js";
 import { createService } from "../../packages/vibe64-project/src/server/service.js";
 import { STACK_SERVICE_KINDS } from "../../packages/vibe64-project/src/server/stackServices.js";
+import { recordChildProcessStarts } from "./childProcessStarts.js";
 import { findRegisteredRoute, routeProjectParams, testReply, testRouteApp, withRouteProject } from "./vibe64RouteTestHelpers.js";
 import { projectServiceCollaborators, sourceMetadata, sourcePath, withTemporaryRoot } from "./vibe64TestHelpers.js";
 
@@ -46,8 +47,16 @@ const choice = (answer, kind) => answer.choices.find((entry) => entry.kind === k
 test("a JSKIT session offers each kind through the catalogue's piece, with the Env names the app reads", async () => {
   await withTemporaryRoot(async (targetRoot) => {
     const { service } = await fixture(targetRoot, ["jskit"]);
-    const answer = await service.readStackServiceChoices({ sessionId: SESSION });
+    const reading = recordChildProcessStarts();
+    let answer;
+    try {
+      answer = await service.readStackServiceChoices({ sessionId: SESSION });
+    } finally {
+      reading.stop();
+    }
     assert.equal(answer.ok, true, JSON.stringify(answer));
+    // The session's source is its clone's own root: Genesis reads its Stack there without asking Git where it is.
+    assert.deepEqual(reading.starts, []);
     assert.deepEqual(answer.choices.map(({ kind }) => kind), [...STACK_SERVICE_KINDS, "service"]);
     assert.equal(answer.managed, false, "a local editor supplies no development values");
     assert.match(answer.stackHash, /\S/u);

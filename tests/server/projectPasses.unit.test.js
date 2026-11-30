@@ -80,7 +80,8 @@ test("the Passes list is Genesis's passes, each with its last completed run from
   assert.equal(result.byId.deslop.lastRun, null, "a pass that never ran shows none");
   assert.equal(result.byId.deslop.commitsSince, 120, "a pass that never ran counts the whole history");
   assert.deepEqual(f.counted.sort(), ["", ago(3)], "passes that last ran at the same time share one count");
-  assert.deepEqual(f.listed, [{ projectRoot: "", connectedRoots: [] }], "Genesis lists the passes for the session's source, which has no connected copies");
+  // A session's source is its clone's own root, so Genesis takes it as the project root without asking Git.
+  assert.deepEqual(f.listed, [{ projectRoot: "", connectedRoots: [], rootMode: "directory" }], "Genesis lists the passes for the session's source, which has no connected copies");
   assert.equal(result.unavailable, null, "the Genesis serving the project runs passes");
   assert.deepEqual(result.byId.deslop.runs, GENESIS_PASSES[0].runs, "each pass carries the runs Genesis offers");
   assert.deepEqual(result.master, { passes: GENESIS_MASTER_PASS.passes }, "Genesis's Master pass gives only the order several passes run in");
@@ -105,7 +106,7 @@ test("the Passes list and a suggestion's Later give Genesis the session's connec
   assert.equal((await f.read()).ok, true);
   assert.equal((await f.passes.changePassRecommendation("session-1", { passId: "deslop", action: "snooze" })).ok, true);
   // The list lists once; Later lists to check the pass, then for the list it answers with.
-  assert.deepEqual(f.listed, [1, 2, 3].map(() => ({ projectRoot: "", connectedRoots: connected })));
+  assert.deepEqual(f.listed, [1, 2, 3].map(() => ({ projectRoot: "", connectedRoots: connected, rootMode: "directory" })));
 });
 
 test("a project whose own Genesis runs no pass lists its passes with Genesis's reason and suggests none", async (t) => {

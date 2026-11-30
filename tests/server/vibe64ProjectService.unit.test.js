@@ -54,6 +54,8 @@ function project(targetRoot, options = {}) {
 
 function collaborationHarness() {
   const states = new Map();
+  // How Genesis was asked to find each project root it read the collaboration approach of.
+  const rootModes = [];
   const defaults = Object.freeze({
     experience: "comfortable",
     explanationStyle: "concise",
@@ -62,13 +64,15 @@ function collaborationHarness() {
     tone: "encouraging"
   });
   return {
-    async inspectCollaboration({ projectRoot }) {
+    async inspectCollaboration({ projectRoot, rootMode }) {
+      rootModes.push(rootMode);
       return {
         ...(states.get(projectRoot) || defaults),
         choices: {},
         status: states.has(projectRoot) ? "configured" : "defaulted"
       };
     },
+    rootModes,
     state(projectRoot) {
       return states.get(projectRoot) || null;
     },
@@ -1106,6 +1110,9 @@ test("catalogue collaboration follows the selected session source while prompt h
     assert.equal(second.collaboration.requirements, "Second only");
     assert.equal(first.promptHints.enabled, false);
     assert.equal(second.promptHints.enabled, false);
+    // A session's source is its clone's own root, so Genesis takes it as the project root without asking Git.
+    assert.ok(collaboration.rootModes.length > 0);
+    assert.deepEqual(collaboration.rootModes.filter((mode) => mode !== "directory"), []);
   });
 });
 
@@ -1378,6 +1385,8 @@ test("standalone collaboration is keyed to the exact local source folder", async
 
     assert.equal((await firstService.readSettings({})).collaboration.requirements, "First folder");
     assert.equal((await secondService.readSettings({})).collaboration.requirements, "");
+    // A standalone folder may sit inside a repository whose root Git finds.
+    assert.deepEqual(collaboration.rootModes.filter((mode) => mode !== undefined), []);
     await assert.rejects(stat(path.join(firstRoot, "settings", "ai-policy.json")), {
       code: "ENOENT"
     });

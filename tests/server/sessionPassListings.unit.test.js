@@ -13,13 +13,15 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const CALLS = /(?<!function\s)\b(listPasses|listGenesisPasses|renderGenesisPrompt|promptRenderer)\(/gu;
 const ALLOWED = new Map([
   ["packages/vibe64-terminals/src/server/planPasses.js",
-    ["listPasses({ projectRoot: sessionSourcePath(session), connectedRoots: sessionConnectedRoots(session) })"]],
+    ["listPasses({ projectRoot: sessionSourcePath(session), connectedRoots: sessionConnectedRoots(session), rootMode: \"directory\" })"]],
   ["packages/vibe64-runtime/src/server/runtime.js", ["promptRenderer({"]]
 ]);
 
 test("every listing of a session's passes is listSessionPasses and every prompt the runtime's, so each takes in the connected copies", () => {
-  const files = execFileSync("git", ["ls-files", "-z", "--", "packages/*/src"], { cwd: REPO_ROOT, encoding: "utf8" })
-    .split("\0").filter((file) => /\.(?:c?js|mjs|vue)$/u.test(file));
+  // Git's pathspec packages/*/src names no file below src, so the packages are listed whole and filtered here.
+  const files = execFileSync("git", ["ls-files", "-z", "--", "packages"], { cwd: REPO_ROOT, encoding: "utf8" })
+    .split("\0").filter((file) => /^packages\/[^/]+\/src\/.+\.(?:c?js|mjs|vue)$/u.test(file));
+  assert.ok(files.includes("packages/vibe64-terminals/src/server/planPasses.js"), "the guard reads the packages' sources");
   const found = [];
   for (const file of files) {
     const source = readFileSync(path.join(REPO_ROOT, file), "utf8");
