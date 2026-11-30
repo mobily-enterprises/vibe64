@@ -4,6 +4,7 @@ import { fixture, planCommands, publishPlanFixture, reportOutcome } from "../fix
 import { readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { NO_SERVER_RUN } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 import { requestWasWorking } from "../../packages/vibe64-terminals/src/server/serviceTurnRecovery.js";
+import { eventually } from "./eventually.js";
 
 // A live session's case, in Auto through the real routing service. Junior's turn built every item of the plan and
 // handed it to Senior's review. A message from another session (delivered as the owner's message) had its own answer
@@ -149,11 +150,17 @@ test("Junior's turn ends while another operation holds the session's lock past t
   const hold = f.holdLock();
   await hold.started;
   f.lockWait(20);
+  // Each wait for the lock sets the timer of its usual 20 ms wait: counting those timers counts the waits.
+  const timers = t.mock.method(globalThis, "setTimeout");
+  const lockWaits = () => timers.mock.calls.filter((call) => call.arguments[1] === 20).length;
+  let settled = false;
   // What the turn's end leaves: null once it has run, or the error it gave up with.
-  const ended = f.service.afterTurn("session-1", end(f.state().turnId), f.context).then(() => null, (error) => error);
+  const ended = f.service.afterTurn("session-1", end(f.state().turnId), f.context).then(() => null, (error) => error)
+    .finally(() => { settled = true; });
   try {
-    // jskit-test: fixed-wait - the window, five usual 20 ms lock waits long, in which the turn's end must neither give up nor send while the lock is held
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Its first usual wait ended with the lock still held: the turn's end queues for the lock again, never giving up.
+    await eventually(() => settled || lockWaits() >= 2, "the turn's end waits for the lock");
+    assert.equal(settled, false, "the turn's end is not given up while the lock is held");
     assert.equal(f.sends.length, 1, "nothing is sent while the lock is held");
   } finally {
     hold.release();
