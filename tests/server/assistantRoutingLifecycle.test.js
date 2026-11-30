@@ -16,6 +16,7 @@ import { assistantRoutingStatusLabel, assistantModePrompt, assistantGoalObjectiv
 import { createCodexSessionAgentProvider } from "../fixtures/codexProviderAdapter.js";
 import { createWritesWhileAssistantWorks } from "../../packages/vibe64-terminals/src/server/writesWhileAssistantWorks.js";
 import { fixture, planDocument, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
+import { eventually } from "./eventually.js";
 
 const request = { messageId: "request-1", message: "Yes, implement it.", submissionKind: "send" };
 // Every pass ticked After a plan, with automatic save: none of it runs after a turn that completes no plan.
@@ -2023,8 +2024,10 @@ test("A Stop already applied under the lock is not applied again when a Save or 
       const before = f.events.length;
       write = f.holdLock({ whileAssistantWorks: true });
       await write.started;
-      // jskit-test: fixed-wait - the window in which nothing may record the Stop again while the Save holds the lock
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      // The Save taking the lock wakes a Stop still waiting for it at once (writesWhileAssistantWorks.hold), and a Stop
+      // applied again would be recorded through promise jobs alone, as the routing fixture's store and publish are in
+      // memory: all of them run before an immediate does.
+      await new Promise((resolve) => setImmediate(resolve));
       recorded = f.events.slice(before);
     }
     finish.resolve();
@@ -2069,14 +2072,18 @@ test("Reconciling gives up after the usual wait while a Save or Update holds the
   const write = f.holdLock({ whileAssistantWorks: true });
   await write.started;
   f.lockWait(50);
+  // Each wait for the lock sets the timer of its usual 50 ms wait: counting those timers counts the waits.
+  const timers = t.mock.method(globalThis, "setTimeout");
+  const lockWaits = () => timers.mock.calls.filter((call) => call.arguments[1] === 50).length;
   let settled = false;
   let finished;
   try {
     await assert.rejects(promptly(f.service.reconcile("session-1", f.context)), { code: "vibe64_agent_write_mode_busy" });
+    const before = lockWaits();
     finished = f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed" } } }, f.context)
       .finally(() => { settled = true; });
-    // jskit-test: fixed-wait - the window, four times the usual 50 ms lock wait, in which a finished turn's routing must keep waiting
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // A finished turn's routing queues again each time its usual wait ends: its fifth wait means four have ended.
+    await eventually(() => settled || lockWaits() - before >= 5, "a finished turn's routing waits for the lock");
     assert.equal(settled, false, "a finished turn's routing waits for the write to end");
   } finally {
     f.lockWait(Infinity);
