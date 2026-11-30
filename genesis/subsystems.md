@@ -816,6 +816,14 @@ vibe64-helper command and the person raises, answers and clears it through the
 session's routes; an optional host forwards each raised flag, and an answer is
 told to the Main chat's AI.
 
+Owns each session's secret questions (its `secret_questions` metadata of names,
+labels and states, written through the Runtime session store, and the 0600
+files below a 0700 `secrets` folder of the session's temporary folder that
+hold the values given): the AI asks, lists and forgets them through its
+vibe64-helper command, Colleague may ask for one, and the person gives or
+declines each through the session's routes; the Main chat's AI is told a given
+value's file, never the value.
+
 Owns each Main turn's count of its repeated shell commands
 (`agentCommandRepeats.js`), in memory and for the running turn only: a turn
 that clearly reruns too much tells its AI once through Main chat's note and
@@ -831,6 +839,7 @@ shows the person its numbers when it ends, never stopping or slowing a command.
 - `genesis/program/execution/workspace-setup.md`
 - `genesis/program/operations/need-help.md`
 - `genesis/program/operations/problem-reports.md`
+- `genesis/program/operations/secret-questions.md`
 - `genesis/program/preview/managed-application.md`
 - `genesis/program/source/save-work.md`
 

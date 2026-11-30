@@ -32,7 +32,10 @@ marker is written on the project record and these steps run once each, recorded
 both on the marker and in the bundle's `lifecycle.json`, so an interrupted
 archive resumes from the failed step: `runtime-closed`, `source-archived`,
 `state-archived`, `resources-archived`, `bundle-validated`, `resources-removed`,
-`source-removed`, `state-removal-started` and `state-removed`.
+`source-removed`, `state-removal-started` and `state-removed`. `source-removed`
+first removes each active session's temporary folder (its AI's TMPDIR, outside
+the namespace, with the private values its secret questions hold), as archiving
+one session does; nothing in it is archived.
 
 The bundle is `<archiveRoot>/<slug>/<UTC>-<slug>/` (default archive root
 `<systemRoot>/project-archives`), private to the daemon (0700, files 0600):

@@ -101,7 +101,10 @@ list **Status**, **Assistant**, **Model**, **Need help** (while it has one),
 **Work**, **Saves to**, **Session**, **Session branch** and **Created**, with
 **Rename session** and **Ask for help** (**Open Need help** while it has one; see
 [Need help](need-help.md)). A session that needs help also shows a lifebuoy icon
-after its name, and its header a **Need help** chip. **Saves to**
+after its name, and its header a **Need help** chip. While the session's AI waits
+for a private value, such as a password or token, its header shows a **Private
+value asked** chip (see [Private values a session asks for](secret-questions.md)).
+**Saves to**
 always names where that session's **Save** puts its work: the repository in
 short form (`owner/name` for GitHub, the project's short name for Vibe64 Git,
 or **Project repository** for a project folder on this computer, never a

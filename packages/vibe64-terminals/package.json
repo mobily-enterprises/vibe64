@@ -51,6 +51,7 @@
     "./server/problemReportHost": "./src/server/problemReport/problemReportHost.js",
     "./server/needHelpHost": "./src/server/needHelp/needHelpHost.js",
     "./shared/needHelp": "./src/shared/needHelp.js",
+    "./shared/secretQuestions": "./src/shared/secretQuestions.js",
     "./server/types": "./src/server/types.js"
   },
   "jskit": {
@@ -59,7 +60,8 @@
       "provides": [
         "vibe64.terminals",
         "vibe64.problem-reports",
-        "vibe64.need-help"
+        "vibe64.need-help",
+        "vibe64.secret-questions"
       ],
       "requires": [
         "runtime.actions",
@@ -86,6 +88,10 @@
           {
             "entrypoint": "src/server/needHelp/NeedHelpFeature.js",
             "export": "NeedHelpFeature"
+          },
+          {
+            "entrypoint": "src/server/secretQuestions/SecretQuestionsFeature.js",
+            "export": "SecretQuestionsFeature"
           }
         ]
       },
@@ -112,7 +118,8 @@
         "capabilities": [
           "vibe64.terminals",
           "vibe64.problem-reports",
-          "vibe64.need-help"
+          "vibe64.need-help",
+          "vibe64.secret-questions"
         ]
       }
     }

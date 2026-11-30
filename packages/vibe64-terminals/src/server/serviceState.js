@@ -67,6 +67,7 @@ function createServiceState({ readClaudeAccountStatus }) {
     slots: Object.seal({
       databaseToolsProvider: null,
       needHelp: null,
+      secretQuestions: null,
       pagesProvider: null,
       planCompleted: null,
       sessionSave: null,

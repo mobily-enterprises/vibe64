@@ -8,9 +8,9 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 import { manageWorkPlan } from "./assistantWorkPlan.js";
 import { planPassItemsCheck, planPassListing, withAfterPlanPasses } from "./planPasses.js";
-import { listGenesisPasses } from "@local/vibe64-genesis/server";
 import { planCommandSource } from "./agentPlanCommand.js";
 import { createAgentNeedHelpCommand, needHelpCommandSource } from "./needHelp/agentNeedHelpCommand.js";
+import { createAgentSecretCommand, secretCommandSource } from "./secretQuestions/agentSecretCommand.js";
 import { loadProjectExecutionEnv } from "./projectExecutionEnv.js";
 import { readAgentSessionStatus } from "./agentSessionStatus.js";
 import { runAgentSessionSave } from "./agentSessionSave.js";
@@ -36,10 +36,7 @@ import {
   VIBE64_INTERACTIVE_RUNTIME_PACKS,
   writeAgentControlFile
 } from "@local/vibe64-execution/server";
-import {
-  genesisParserEnvironment,
-  withGenesisCommandShim
-} from "@local/vibe64-genesis/server";
+import { genesisParserEnvironment, listGenesisPasses, withGenesisCommandShim } from "@local/vibe64-genesis/server";
 import { createAgentCommandProjectBinding } from "./agentCommandProjectBinding.js";
 import { createSessionCommandRuns } from "./sessionCommandRuns.js";
 import {
@@ -49,10 +46,7 @@ import {
   streamHelperGroup,
   writeHelperGroupClient
 } from "./helperCommandGroups.js";
-import {
-  createSessionCommandServers,
-  shortCommandHash
-} from "./unixJsonCommand.js";
+import { createSessionCommandServers, shortCommandHash } from "./unixJsonCommand.js";
 import { writeExecutableFileIfChanged } from "./writeExecutableFileIfChanged.js";
 import {
   AGENT_SESSION_COMMAND_CONTRACT_VERSION,
@@ -125,6 +119,7 @@ const commandServers = createSessionCommandServers({
     "/agent-session-command/save": controlRoute("saveSession"),
     "/agent-session-command/plan": controlRoute("managePlan"),
     "/agent-session-command/need-help": controlRoute("manageNeedHelp"),
+    "/agent-session-command/secret": controlRoute("manageSecrets"),
     [HELPER_GROUP_ROUTE]: { handle: streamHelperGroup, token: "controlToken" },
     "/agent-session-command/run": {
       handle({ commandService, input, request, response }) {
@@ -176,6 +171,7 @@ const commandServers = createSessionCommandServers({
  * @param {(sessionId: string, time: string) => boolean} dependencies.previewStartedBefore whether the session's
  * Preview runs in a process started before `time`
  * @param {() => NeedHelpService | null} dependencies.readNeedHelp Need help, or null while Vibe64 starts or stops
+ * @param {() => import("./types.js").SecretQuestionsService | null} dependencies.readSecretQuestions secret questions, or null while Vibe64 starts or stops
  * @param {RuntimeLogger} dependencies.logger
  * @param {ProjectService} dependencies.project
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
@@ -201,6 +197,7 @@ function createAgentSessionCommandService({
   saveSessionWork,
   previewStartedBefore,
   readNeedHelp,
+  readSecretQuestions,
   logger,
   project,
   publishSessionChanged,
@@ -480,6 +477,7 @@ function createAgentSessionCommandService({
   }
 
   const manageNeedHelp = createAgentNeedHelpCommand({ readNeedHelp, runInSessionProject, requestActor });
+  const manageSecrets = createAgentSecretCommand({ readSecretQuestions, runInSessionProject, requestActor });
 
   async function execute(input = {}, context = {}) {
     input.signal?.throwIfAborted();
@@ -680,6 +678,7 @@ function createAgentSessionCommandService({
     saveSession,
     managePlan,
     manageNeedHelp,
+    manageSecrets,
     run,
     summarizeTurnCommands: repeats.summarize,
     helperGroups: helperGroups.listing,
@@ -712,6 +711,7 @@ async function prepareAgentSessionCommand({
   await Promise.all([
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-plan"), planCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-need-help"), needHelpCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
+    writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-secret"), secretCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-session"), sessionRenameCommandSource(controlFilePath)),
     writeExecutableFileIfChanged(wrapperHostPath(normalizedWrapperHostDir), commandWrapperSource()),
     writeExecutableFileIfChanged(runnerHostPath(normalizedWrapperHostDir), commandRunnerSource()),

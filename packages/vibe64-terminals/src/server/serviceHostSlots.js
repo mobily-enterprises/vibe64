@@ -103,6 +103,17 @@ function createServiceHostSlots({ state }) {
   }
 
   /**
+   * Fills or, at its owner's shutdown, clears secret questions, which `vibe64-helper secret` asks, lists and forgets.
+   * @param {object | null} service
+   */
+  function setSecretQuestions(service) {
+    if (service !== null && typeof service !== "object") {
+      throw new TypeError("The secret questions service must be an object or null.");
+    }
+    state.slots.secretQuestions = service;
+  }
+
+  /**
    * Fills or, at its owner's shutdown, clears the pages service the agent's pages command publishes through.
    * @param {object | null} provider
    */
@@ -121,6 +132,8 @@ function createServiceHostSlots({ state }) {
     setDatabaseToolsProvider,
     // readable-check: allow setter-seam - cycle: vibe64.need-help requires vibe64.terminals
     setNeedHelp,
+    // readable-check: allow setter-seam - cycle: vibe64.secret-questions requires vibe64.terminals
+    setSecretQuestions,
     // readable-check: allow setter-seam - cycle: vibe64.pages requires vibe64.terminals
     setPagesProvider,
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals

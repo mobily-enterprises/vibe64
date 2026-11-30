@@ -10,6 +10,7 @@ answers or clears it, and a host may forward it to whoever can help.
 
 - Main: `packages/vibe64-terminals/src/server/needHelp/needHelpService.js`
 - `packages/vibe64-terminals/src/shared/needHelp.js`
+- `packages/vibe64-terminals/src/shared/metadataValues.js`
 - `packages/vibe64-terminals/src/server/needHelp/needHelpHost.js`
 - `packages/vibe64-terminals/src/server/needHelp/needHelpActions.js`
 - `packages/vibe64-terminals/src/server/needHelp/registerNeedHelpRoutes.js`

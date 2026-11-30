@@ -60,6 +60,11 @@ not a successful login. Because the coding agent receives every Development
 value, use test credentials there (for example Stripe test or restricted keys);
 live credentials do not belong in Development Env.
 
+A private value only the coding agent needs for its own work, not one the
+application reads, such as a password for a tool it runs, it asks for on the
+session's card instead of in the chat: see
+[Private values a session asks for](secret-questions.md).
+
 When the application needs a generated secret, such as an application key, the
 coding agent generates it with the framework's own command and stores it as a
 **Secret** Development value through `vibe64-helper env set`. It never writes the

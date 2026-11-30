@@ -185,6 +185,8 @@ function createServiceCommandServices({
     previewStartedBefore,
     // The Need help feature fills it; while it is absent, as Vibe64 starts or stops, need-help is unavailable.
     readNeedHelp: () => state.slots.needHelp,
+    // The secret questions feature fills it; while it is absent, as Vibe64 starts or stops, secret is unavailable.
+    readSecretQuestions: () => state.slots.secretQuestions,
     listProjectSessions: input => listProjectSessions(input, {
       project,
       authorize: authorizeProjectMessage,

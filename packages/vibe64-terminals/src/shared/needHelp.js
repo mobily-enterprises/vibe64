@@ -4,6 +4,8 @@
 // session's metadata NEED_HELP_METADATA, one JSON document, so it outlasts a restart; this file reads it the one way
 // the server, the AI's command and the session's pages all read it.
 
+import { isRecord, isTime, text } from "./metadataValues.js";
+
 const NEED_HELP_METADATA = "need_help";
 const NEED_HELP_SCHEMA = "vibe64.need-help.v1";
 const NEED_HELP_LIMITS = Object.freeze({
@@ -18,10 +20,6 @@ const NEED_HELP_LIMITS = Object.freeze({
 const NEED_HELP_STILL_OPEN_MS = 15 * 60 * 1000;
 const NEED_HELP_SENDERS = Object.freeze(["agent", "person"]);
 const NEED_HELP_KINDS = Object.freeze(["request", "answer"]);
-
-const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-const text = (value) => (typeof value === "string" ? value : "");
-const isTime = (value) => typeof value === "string" && !Number.isNaN(Date.parse(value));
 
 /** @typedef {{ at: string, from: "agent" | "person", author: string, kind: "request" | "answer", text: string }} NeedHelpMessage */
 /** @typedef {{ state: "sent" | "failed", at: string, to: string, reference: string, message: string }} NeedHelpForward */

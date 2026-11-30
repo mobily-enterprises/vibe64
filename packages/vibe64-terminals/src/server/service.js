@@ -186,12 +186,7 @@ function createService({
     logger,
     project,
     // The Git commands are built with the command services below; a missing copy is made through them.
-    connectedPreparation: options => prepareConnectedRepositories({
-      ...options,
-      codexGitCommand: commands.codexGitCommand,
-      env,
-      project
-    })
+    connectedPreparation: options => prepareConnectedRepositories({ ...options, codexGitCommand: commands.codexGitCommand, env, project })
   });
   const sessionAccess = createServiceSessionAccess({ logger, project, publishSessionChanged });
   // The authority a Main turn Vibe64 sends for a person carries for its application tools (mainTurnAuthority.js).
@@ -562,6 +557,8 @@ function createService({
     setDatabaseToolsProvider: hostSlots.setDatabaseToolsProvider,
     // readable-check: allow setter-seam - cycle: vibe64.need-help requires vibe64.terminals
     setNeedHelp: hostSlots.setNeedHelp,
+    // readable-check: allow setter-seam - cycle: vibe64.secret-questions requires vibe64.terminals
+    setSecretQuestions: hostSlots.setSecretQuestions,
     // readable-check: allow setter-seam - cycle: vibe64.pages requires vibe64.terminals
     setPagesProvider: hostSlots.setPagesProvider,
     prepareWorkspaceSetup: workspacePreparation.prepareWorkspaceSetup,

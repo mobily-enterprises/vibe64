@@ -7,6 +7,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
+import { removeSessionTempFolder } from "@local/vibe64-runtime/server/sessionTempFolder";
 import {
   assertProjectDirectoryUsable,
   normalizeProjectSlug,
@@ -177,11 +178,27 @@ function createProjectArchiveService({
   }
 
   /**
+   * Removes each active session's temporary folder, its AI's TMPDIR in the editor's own temporary folder, outside the
+   * namespace: with it go the private values its secret questions hold, as archiving one session removes them.
+   */
+  async function removeSessionTempFolders(projectContextRoot) {
+    const activeRoot = path.join(projectContextRoot, "sessions", "active");
+    const entries = await readdir(activeRoot, { withFileTypes: true }).catch((error) => {
+      if (error?.code === "ENOENT") return [];
+      throw error;
+    });
+    for (const entry of entries.filter((value) => value.isDirectory())) {
+      await removeSessionTempFolder(path.join(activeRoot, entry.name, "source"));
+    }
+  }
+
+  /**
    * The final deletion steps shared by archival and removeProject.
    */
   async function removeProjectNamespaceAndState({ completed, markComplete, namespace, projectRuntimeRoot, slug, metadata }) {
     const { projectContextRoot } = namespace;
     if (!completed("source-removed")) {
+      await removeSessionTempFolders(projectContextRoot);
       if (await pathExists(projectContextRoot)) {
         await removePath(projectContextRoot, {
           force: true,

@@ -22,6 +22,7 @@ const VIBE64_HELPER_GROUPS = Object.freeze([
   [SERVICES_GROUP_NAME, SERVICES_GROUP_SUMMARY],
   ["plan", "Read and maintain the current plan and archived plans"],
   ["need-help", "Ask for help with what this session can't fix itself, read the answer, clear it"],
+  ["secret", "Ask the person for a private value (a password, token or key) kept in a file, never the chat"],
   ["training", "Validate, bundle and pin local teaching content"],
   ["spec", "Exact Vibe64 contracts: Stack sections and command protocols"]
 ]);

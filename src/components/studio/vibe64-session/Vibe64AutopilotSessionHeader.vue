@@ -88,6 +88,28 @@
       @close="needHelpOpen = false"
       @changed="props.refreshSessionData()"
     />
+    <!-- The private values the session's AI asks for, until each is given or declined. -->
+    <v-chip
+      v-if="secretQuestions"
+      class="studio-autopilot__secret-questions-chip studio-autopilot__header-fixed"
+      color="warning"
+      variant="tonal"
+      size="small"
+      prepend-icon="$passkey"
+      :aria-label="`${secretQuestions.label}. ${secretQuestions.title}`"
+      :title="secretQuestions.title"
+      data-vibe64-secret-questions
+      @click="secretQuestionsOpen = true"
+    >
+      {{ secretQuestions.label }}
+    </v-chip>
+    <Vibe64SecretQuestionDialog
+      v-if="secretQuestionsOpen && props.session?.sessionId && readRefOrGetterValue(props.sessionsApiPath)"
+      :session="props.session"
+      :sessions-api-path="readRefOrGetterValue(props.sessionsApiPath)"
+      @close="secretQuestionsOpen = false"
+      @changed="props.refreshSessionData()"
+    />
     <!-- After Save, actions keep the header in priority order; the lowest move into Session actions first. -->
     <div class="studio-autopilot__header-actions">
       <v-badge
@@ -242,6 +264,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Vibe64NeedHelpDialog from "./Vibe64NeedHelpDialog.vue";
+import Vibe64SecretQuestionDialog from "./Vibe64SecretQuestionDialog.vue";
 import Vibe64SessionPin from "./Vibe64SessionPin.vue";
 import Vibe64SessionToolbar from "@/components/studio/vibe64-session/Vibe64SessionToolbar.vue";
 import { splitVibe64SessionHeaderActions, vibe64SessionNameStripWidth } from "@/lib/vibe64SessionToolbarVisibility.js";
@@ -249,6 +272,7 @@ import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { vibe64SessionSaveTarget } from "@/lib/vibe64SessionSaveTarget.js";
 import { saveWorkButtonPress } from "@/lib/vibe64SaveWorkButton.js";
 import { vibe64NeedHelpPresentation, vibe64SessionNeedHelp } from "@/lib/vibe64NeedHelp.js";
+import { vibe64SecretQuestionsPresentation, vibe64SessionSecretQuestions } from "@/lib/vibe64SecretQuestions.js";
 
 // The session header: the session names, Save, this session's actions and
 // Session actions, which holds whatever does not fit.
@@ -293,6 +317,9 @@ onMounted(() => {
 });
 const needHelp = computed(() => vibe64NeedHelpPresentation(needHelpFlag.value, needHelpNow.value));
 const needHelpOpen = ref(false);
+// The private values the session's AI asks for: a chip while any waits, which opens their card.
+const secretQuestions = computed(() => vibe64SecretQuestionsPresentation(vibe64SessionSecretQuestions(props.session)));
+const secretQuestionsOpen = ref(false);
 const temporaryAiHasUnreadMessages = computed(() => temporaryAiWorkspace.value?.hasUnreadMessages === true);
 // Session names get the header's room first, then Save, then these actions in
 // priority order; whatever does not fit moves into Session actions.
@@ -426,6 +453,7 @@ watch(() => [
   (props.sessionToolbar?.sessions || []).map((session) => session?.sessionName || session?.sessionId).join("\n"),
   headerActionsAvailable.value.join(),
   needHelp.value?.label || "",
+  secretQuestions.value?.label || "",
   saveWorkHeaderVisible.value,
   mainChatApprovals.waitingCount
 ].join("|"), () => nextTick(measureHeaderActionRoom));
@@ -506,7 +534,8 @@ watch(() => [
 }
 
 .studio-autopilot__approvals-chip,
-.studio-autopilot__need-help-chip {
+.studio-autopilot__need-help-chip,
+.studio-autopilot__secret-questions-chip {
   align-self: center;
   flex-shrink: 0;
 }
