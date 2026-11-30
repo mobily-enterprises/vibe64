@@ -14,6 +14,7 @@ import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectR
 import { createPagesActions } from "../../packages/vibe64-pages/src/server/pagesActions.js";
 import { registerRoutes } from "../../packages/vibe64-pages/src/server/registerRoutes.js";
 import { createPagesService } from "../../packages/vibe64-pages/src/server/service.js";
+import { isPageFilesRequest } from "@local/vibe64-pages/server/link-authority";
 import { createAgentPagesCommandService, prepareAgentPagesCommand } from "../../packages/vibe64-terminals/src/server/agentPagesCommand.js";
 import { prepareAgentHelperCommand } from "../../packages/vibe64-terminals/src/server/agentHelperCommand.js";
 import { assistantStatusServer, relayConversation } from "./support/assistant-status-server";
@@ -61,7 +62,10 @@ function nodeReply(response: ServerResponse) {
 // A Vibe64 origin whose page routes are the real ones, over real HTTP with
 // their real headers; everything else reaches the Playwright server. Pages are
 // published by the real agent command, as an AI would, and refresh from the
-// project's saved Git commit.
+// project's saved Git commit. requireSignIn puts a host's sign-in in front of
+// its API, as a hosted editor has: an /api request without the session cookie
+// is refused, with the editor's framing headers, unless Pages says the host lets
+// it through.
 async function pagesWorld(frontend: string) {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-pages-browser-"));
   const projectRuntimeRoot = path.join(root, "state", "projects", WORKSPACE_SLUG);
@@ -97,11 +101,13 @@ async function pagesWorld(frontend: string) {
   actions.register({ contributorId: "pages", domain: "pages", actions: createPagesActions({ pages })
     .map((action) => ({ channels: ["api"], surfaces: ["app"], ...action })) });
   registerVibe64ActionContext(actions, { projectContext, resolveUser: async () => member, authorizeProject: async () => {} });
-  const routes: { method: string; pattern: RegExp; handler: (request: unknown, reply: unknown) => Promise<unknown> }[] = [];
+  const routes: { method: string; path: string; pattern: RegExp; handler: (request: unknown, reply: unknown) => Promise<unknown> }[] = [];
   registerRoutes({ router: { register(method: string, routePath: string, _options: unknown, handler) {
     const pattern = routePath.replace(/:([A-Za-z]+)/gu, "(?<$1>[^/]+)").replace(/\/\*$/u, "/(?<wildcard>.*)");
-    routes.push({ method, pattern: new RegExp(`^${pattern}$`, "u"), handler });
+    routes.push({ method, path: routePath, pattern: new RegExp(`^${pattern}$`, "u"), handler });
   } } }, { localhostCheckBypassed: true, projectContext, pages });
+  let sessionCookie = "";
+  const signedOutApiRequests: string[] = [];
 
   const fileRequests: { path: string; cookie: string }[] = [];
   const server = createServer(async (request, response) => {
@@ -109,6 +115,15 @@ async function pagesWorld(frontend: string) {
     try {
       const route = routes.find((entry) => entry.method === request.method && entry.pattern.test(url.pathname));
       const body = await readBody(request);
+      // The server's own routing, as Fastify gives it to a host's hooks.
+      const routed = { method: request.method, url: request.url, headers: request.headers, routeOptions: { url: route?.path } };
+      if (sessionCookie && url.pathname.startsWith("/api/") && !String(request.headers.cookie || "").split(/;\s*/u).includes(sessionCookie)
+        && !isPageFilesRequest(routed)) {
+        signedOutApiRequests.push(url.pathname.replace(/[A-Za-z0-9_-]{43}/u, "<token>"));
+        response.writeHead(401, { "content-type": "application/json", "content-security-policy": "frame-ancestors 'self'", "x-frame-options": "SAMEORIGIN" });
+        response.end(JSON.stringify({ ok: false, code: "vibe64_auth_required", error: "Log in to Vibe64." }));
+        return;
+      }
       if (!route) {
         const upstream = await fetch(new URL(`${url.pathname}${url.search}`, frontend), {
           method: request.method,
@@ -161,7 +176,8 @@ async function pagesWorld(frontend: string) {
     return { link, pageId: link.split("/").at(-1)! };
   }
   return {
-    origin, pages, inProject, fileRequests, pagesCommand, writePage, publish,
+    origin, pages, inProject, fileRequests, signedOutApiRequests, pagesCommand, writePage, publish,
+    requireSignIn(cookie: string) { sessionCookie = cookie; },
     pageFolder: (pageId: string) => path.join(projectRuntimeRoot, "pages", pageId),
     async close() {
       pages.closeRefreshes();
@@ -380,6 +396,47 @@ test.describe("Vibe64 pages", () => {
     await expect(cards.nth(0)).toContainText("This page no longer exists.");
     await expect(cards.nth(0).locator('[data-test="page-link-card-open"]')).toBeDisabled();
     await expect(cards.nth(1)).toContainText("Test results");
+  });
+
+  test("behind a host's sign-in, a page shows beside the chat and in its own tab: its sandboxed frame asks for its files without the cookie, by its link alone", async ({ page, context }, testInfo) => {
+    world.requireSignIn("vibe64_session=signed-in-member");
+    await context.addCookies([{ name: "vibe64_session", value: "signed-in-member", url: world.origin, httpOnly: true, sameSite: "Lax" }]);
+    await world.writePage("summary", SUMMARY("Signed in", 7));
+    const summary = await world.publish("summary");
+
+    await page.goto(`${world.origin}${summary.link}`);
+    await expect(page.locator('[data-test="page-viewer-title"]')).toHaveText("Project summary");
+    await expect(pageFrame(page).locator("#files li")).toHaveText(["JavaScript: 7", "Vue: 17"]);
+    await expect(pageFrame(page).locator("#version")).toHaveText("Signed in");
+    expect(await filesFrame(page)!.evaluate(() => ({
+      primary: getComputedStyle(document.documentElement).getPropertyValue("--v64-primary").trim(),
+      listStyle: getComputedStyle(document.getElementById("files")!).listStyleType,
+      logo: (document.getElementById("logo") as HTMLImageElement).naturalWidth
+    }))).toEqual({ primary: "#1867c0", listStyle: "square", logo: 8 });
+    await page.screenshot({ path: testInfo.outputPath("signed-in-page-beside-chat.png") });
+
+    const [tab] = await Promise.all([context.waitForEvent("page"), page.locator('[data-test="page-open-new-tab"]').click()]);
+    await tab.waitForURL(/\/api\/vibe64\/pages\/view\/[A-Za-z0-9_-]{43}$/u);
+    await expect(tab.frameLocator("iframe").locator("#files li")).toHaveText(["JavaScript: 7", "Vue: 17"]);
+    const viewPath = new URL(tab.url()).pathname;
+    await tab.close();
+
+    // Every file came without the cookie (index.html, Vibe64's stylesheet, the page's own CSS, script, data
+    // and image), and only those reached the routes without it.
+    const asked = world.fileRequests.map((entry) => entry.path.replace(/[A-Za-z0-9_-]{43}/u, "<token>"));
+    for (const file of ["index.html", "_vibe64/page.css", "css/summary.css", "js/summary.js", "data.json", "logo.svg"]) {
+      expect(asked).toContain(`/api/vibe64/pages/files/<token>/${file}`);
+    }
+    expect(world.fileRequests.filter((entry) => entry.cookie !== "")).toEqual([]);
+    expect(world.signedOutApiRequests).toEqual([]);
+
+    // The sign-in still guards everything else of Pages, the frame host included.
+    const without = async (requestPath: string, init: RequestInit = {}) => (await fetch(`${world.origin}${requestPath}`, init)).status;
+    expect(await without(viewPath.replace("/view/", "/files/") + "/index.html")).toBe(200);
+    expect(await without(viewPath)).toBe(401);
+    expect(await without(`/api/app/${WORKSPACE_SLUG}/vibe64/pages`)).toBe(401);
+    expect(await without(`/api/app/${WORKSPACE_SLUG}/vibe64/pages/${summary.pageId}/view`, { method: "POST", body: "{}", headers: { "content-type": "application/json" } })).toBe(401);
+    expect(await without(viewPath, { headers: { cookie: "vibe64_session=signed-in-member" } })).toBe(200);
   });
 
   for (const width of [390, 1280]) {

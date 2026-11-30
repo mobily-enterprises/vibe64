@@ -15,6 +15,7 @@ import { registerRoutes } from "../../packages/vibe64-pages/src/server/registerR
 import { createPagesService } from "../../packages/vibe64-pages/src/server/service.js";
 import { pageContentSecurityPolicy, requestOrigin } from "../../packages/vibe64-pages/src/server/pageSandbox.js";
 import { pageAppPath, pageLinksInText } from "../../packages/vibe64-pages/src/shared/pageLinks.js";
+import { isPageFilesRequest, PAGE_FILES_ROUTE_PATH } from "@local/vibe64-pages/server/link-authority";
 import { findRegisteredRoute, testRouteApp } from "./vibe64RouteTestHelpers.js";
 
 const SLUG = "unit_project";
@@ -384,6 +385,48 @@ test("in production a published page reaches its viewer byte for byte, past the 
       assert.equal(response.headers["content-type"], "text/html; charset=utf-8");
       assert.equal(response.body, html, "the page is the person's own bytes");
       assert.equal(response.headers["content-length"], String(Buffer.byteLength(html)));
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+test("a host's sign-in lets through a viewing link's files alone, which the page's sandboxed frame asks for without a cookie", async () => {
+  await withPages(async ({ pages, inProject, root }) => {
+    const { page } = await inProject(() => pages.publishPage({ title: "Progress", files: files("<p>Progress</p>"), by: alice, sessionId: "s" }));
+    const routes = testRouteApp();
+    registerRoutes(routes.http, { localhostCheckBypassed: true, projectContext: { projectsRoot: root, currentPracticeProjectScope: () => null }, pages });
+    const filesRoute = findRegisteredRoute(routes, { method: "GET", path: PAGE_FILES_ROUTE_PATH });
+    const frameRoute = findRegisteredRoute(routes, { method: "GET", path: "/api/vibe64/pages/view/:token" });
+    assert.ok(filesRoute, "the route Pages names is the files route it registers");
+    const token = (await inProject(() => pages.openPageView({ pageId: page.id, theme: "light" }))).viewPath.split("/").at(-1);
+    // A host that admits its API by a session cookie, as a hosted editor's sign-in does, asking Pages what to let through.
+    const app = Fastify();
+    try {
+      app.addHook("preHandler", async (request, reply) => {
+        if (isPageFilesRequest(request) || request.headers.cookie === "session=member") return;
+        return reply.code(401).send({ ok: false, code: "vibe64_auth_required" });
+      });
+      app.get(filesRoute.path, filesRoute.handler);
+      app.get(frameRoute.path, frameRoute.handler);
+      app.post(filesRoute.path, async () => ({ ok: true }));
+      app.get("/api/vibe64/pages/files/:token", async () => ({ ok: true }));
+      const ask = (method, url, cookie = "") => app.inject({ method, url, headers: { host: "127.0.0.1:4173", ...(cookie ? { cookie } : {}) } });
+      const filesUrl = `/api/vibe64/pages/files/${token}/index.html`;
+
+      const index = await ask("GET", filesUrl);
+      assert.equal(index.statusCode, 200, "the files, without a cookie, by their link alone");
+      assert.equal(index.body, "<p>Progress</p>");
+      assert.equal((await ask("HEAD", filesUrl)).statusCode, 200);
+      assert.equal((await ask("GET", `/api/vibe64/pages/files/${"x".repeat(43)}/index.html`)).statusCode, 404, "an unknown link meets the route's own refusal");
+
+      assert.equal((await ask("GET", `/api/vibe64/pages/view/${token}`)).statusCode, 401, "the frame host stays signed in: the editor and a tab open it with the cookie");
+      assert.equal((await ask("GET", `/api/vibe64/pages/view/${token}`, "session=member")).statusCode, 200);
+      assert.equal((await ask("POST", filesUrl)).statusCode, 401, "only reads of the files");
+      assert.equal((await ask("GET", `/api/vibe64/pages/files/${token}`)).statusCode, 401, "a route beside the files is not them");
+      assert.equal((await ask("GET", "/api/vibe64/pages/files")).statusCode, 401, "nor a path with no route");
+      assert.equal(isPageFilesRequest({ method: "GET", url: filesUrl }), false, "a path the server did not route to the files is not them");
+      assert.equal(isPageFilesRequest(null), false);
     } finally {
       await app.close();
     }
