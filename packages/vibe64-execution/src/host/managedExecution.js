@@ -58,6 +58,7 @@ import {
   managedWorkflowState
 } from "./managedWorkflows.js";
 import { editorPrivateStateLines, ensureEditorPrivateState } from "./editorPrivateState.js";
+import { ensureManagedExecutionPayloadFolder, managedExecutionPayloadFolderLines } from "./helperPayload.js";
 import { linuxProcessStat, processEnded } from "../server/runtime/processEnded.js";
 import { accountUnitLines, NO_NEW_PRIVILEGES_COMMAND } from "./systemdUnits.js";
 
@@ -225,7 +226,10 @@ function handleManagedExecutionOperation(payload = {}) {
   }, { privateDirectory: mode === "detached" });
   // The runner reads its command as the target user, with no privilege to lend.
   const runnerPayloadPath = path.join(receiptRoot, "command.json");
-  if (!stagingAccount) ensureEditorPrivateState(owner, groupId);
+  if (!stagingAccount) {
+    ensureEditorPrivateState(owner, groupId);
+    ensureManagedExecutionPayloadFolder(owner, groupId);
+  }
 
   const helperPath = helperCommand();
   const systemdArgs = [
@@ -239,6 +243,8 @@ function handleManagedExecutionOperation(payload = {}) {
     // The daemon's and a person's executions never see the daemon's private state, nor move a folder above it out of
     // their next unit's view (editorPrivateStateLines); a staging account's sandbox has no home at all.
     ...(stagingAccount ? [] : editorPrivateStateLines(owner)).map((line) => `--property=${line}`),
+    // Nor the editor's payload folder, where root reads the editor's requests (managedExecutionPayloadFolderLines).
+    ...(stagingAccount ? [] : managedExecutionPayloadFolderLines(owner)).map((line) => `--property=${line}`),
     `--property=WorkingDirectory=${cwd}`,
     "--property=KillMode=control-group",
     `--property=ExitType=${managedExecutionExitType(kind, mode)}`,

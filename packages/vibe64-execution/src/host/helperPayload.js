@@ -9,8 +9,9 @@ import {
 } from "node:fs";
 import path from "node:path";
 
+import { pinnedHiddenFolderLines } from "./editorPrivateState.js";
 import { MANAGED_ROOT, safeUsername, workspaceFromDaemonUsername } from "./hostAccounts.js";
-import { openDirectoryBelow, openedPath, readOwnedFile } from "./hostFiles.js";
+import { ensureOwnedFolders, openDirectoryBelow, openedPath, readOwnedFile } from "./hostFiles.js";
 
 // The largest payload, read from standard input or a payload file, is a JSON
 // envelope carrying a command's standard input as base64. The largest such input
@@ -33,10 +34,45 @@ const EXEC_HELPER_PAYLOAD_SCHEMA_VERSION = 1;
 // That directory sits in the workspace's shared temporary directory, which
 // other users can rearrange, so root opens it without following links, reads
 // only the daemon's own regular file there and removes it through the same
-// open directory.
+// open directory. The daemon's own file is the editor's alone because no
+// session reaches the directory: every session runs as the daemon, so every
+// unit the helper starts for the daemon or a person hides it, and pins the
+// workspace's tmp above it, which the daemon could rename
+// (managedExecutionPayloadFolderLines), and root makes both, where they are
+// missing, before it starts such a unit (ensureManagedExecutionPayloadFolder).
+const MANAGED_EXECUTION_PAYLOAD_PARTS = Object.freeze(["tmp", "managed-execution-payloads"]);
+
+function managedExecutionWorkspaceRoot(owner = {}, managedRoot = MANAGED_ROOT) {
+  return path.join(managedRoot, workspaceFromDaemonUsername(safeUsername(owner.username)));
+}
+
+/**
+ * The unit lines that keep the workspace's payload folder from what a unit runs: the workspace's tmp pinned, and the
+ * folder hidden.
+ * @param {{ username?: string }} owner the workspace daemon's account
+ */
+function managedExecutionPayloadFolderLines(owner = {}) {
+  return pinnedHiddenFolderLines(managedExecutionWorkspaceRoot(owner), MANAGED_EXECUTION_PAYLOAD_PARTS);
+}
+
+/**
+ * Makes the workspace's tmp (the shared group's, 2770) and its payload folder (the daemon's alone, 0700) where they
+ * are missing, never through a link, and refuses either as anything else. Root runs it before it starts each unit for
+ * the daemon or a person.
+ * @param {{ username?: string, uid: number }} owner the workspace daemon's account
+ * @param {number} gid the shared group
+ */
+function ensureManagedExecutionPayloadFolder(owner, gid) {
+  ensureOwnedFolders(managedExecutionWorkspaceRoot(owner), MANAGED_EXECUTION_PAYLOAD_PARTS, {
+    gid,
+    modes: [0o2770, 0o700],
+    uid: owner.uid
+  });
+}
+
 function consumeManagedExecutionRequestPayload(payloadPath = "", owner = {}, { managedRoot = MANAGED_ROOT } = {}) {
-  const workspaceRoot = path.join(managedRoot, workspaceFromDaemonUsername(safeUsername(owner.username)));
-  const parts = ["tmp", "managed-execution-payloads"];
+  const workspaceRoot = managedExecutionWorkspaceRoot(owner, managedRoot);
+  const parts = MANAGED_EXECUTION_PAYLOAD_PARTS;
   const name = path.basename(String(payloadPath));
   if (payloadPath !== path.join(workspaceRoot, ...parts, name) || !MANAGED_EXECUTION_REQUEST_PAYLOAD_NAME_PATTERN.test(name)) {
     throw new Error("Vibe64 exec helper rejected an unsafe managed execution payload path.");
@@ -123,6 +159,8 @@ function readStdin() {
 export {
   assertNormalizedPayload,
   consumeManagedExecutionRequestPayload,
+  ensureManagedExecutionPayloadFolder,
+  managedExecutionPayloadFolderLines,
   INPUT_LIMIT_BYTES,
   readPayload
 };

@@ -35,6 +35,7 @@ import {
   relativePathParts
 } from "./hostFiles.js";
 import { ensureEditorPrivateState } from "./editorPrivateState.js";
+import { ensureManagedExecutionPayloadFolder } from "./helperPayload.js";
 import { helperCommand, helperRuntimePackRoot, helperSystemdUnitRoot, SYSTEMD_UNIT_ROOT } from "./hostSettings.js";
 import {
   assertSafeManagedServicePath,
@@ -187,8 +188,10 @@ function handleManagedServiceOperation(payload = {}) {
     pidFile,
     unitName
   });
-  // Its unit hides the daemon's private state and pins the folders above it, which must be there to be hidden.
+  // Its unit hides the daemon's private state and the editor's payload folder, and pins the folders above each, which
+  // must be there to be hidden.
   ensureEditorPrivateState(owner, groupId);
+  ensureManagedExecutionPayloadFolder(owner, groupId);
   // Started on demand only: a staging service that Requires= it starts it at
   // boot, and every other use starts it through this action again.
   installSystemdUnit({

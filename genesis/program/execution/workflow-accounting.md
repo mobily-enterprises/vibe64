@@ -492,6 +492,14 @@ file still names the process it found stopped. A payload arrives on standard
 input, except that a managed execution whose terminal holds standard input
 passes it as the daemon's own file directly in the workspace's payload
 directory; the helper accepts no other file, and removes that one once read.
+The daemon's own file there is the editor's alone because no session reaches
+the directory: every session runs as the daemon, so every unit the helper
+starts for the daemon or a person hides it and pins the workspace's `tmp` above
+it (`managedExecutionPayloadFolderLines` in `helperPayload.js`), and root makes
+both, where they are missing, before it starts such a unit; a session that
+reached it could read a pending request and replace it before root read it.
+`tests/server/sessionEscapesHost.unit.test.js` makes that read and swap from a
+unit on a real systemd.
 
 The helper acts as another account only for a person of the calling daemon's
 workspace. Root keeps that workspace's people in its own registry, one
