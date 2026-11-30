@@ -4922,9 +4922,9 @@ test("an error after the commit marker write recovers forward without restoring 
 });
 
 test("post-commit maintenance failures stay completed, visible, and retry each cleanup boundary", async (t) => {
-  async function reachFailedMaintenance(context) {
-    const reviewed = await reviewedRenewal(context);
-    await context.controller.confirmSessionRenewal(OLD_SESSION_ID, {
+  async function reachFailedMaintenance(context, controller = context.controller) {
+    const reviewed = await reviewedRenewal({ controller, runtime: context.runtime });
+    await controller.confirmSessionRenewal(OLD_SESSION_ID, {
       expectedHash: reviewed.draft.hash,
       expectedRevision: reviewed.draft.revision,
       operationKey: reviewed.operationKey
@@ -4971,15 +4971,38 @@ test("post-commit maintenance failures stay completed, visible, and retry each c
 
   await t.test("source-stage removal", async () => {
     const context = fixture({ cleanupFailure: true, workflowLockRetryMs: 10 });
-    const failedMaintenance = await reachFailedMaintenance(context);
+    // The scheduler's retry timers, which this test runs itself: the one still armed is the next retry.
+    const timers = [];
+    const controller = context.newController({
+      clearTimeoutFn(timer) {
+        timer.cleared = true;
+      },
+      setTimeoutFn(callback, delayMs) {
+        const timer = { callback, cleared: false, delayMs, fired: false, unref() {} };
+        timers.push(timer);
+        return timer;
+      }
+    });
+    const armedRetry = () => timers.find((timer) => !timer.cleared && !timer.fired);
+    const runRetry = (timer) => {
+      timer.fired = true;
+      timer.callback();
+    };
+    const failedMaintenance = await reachFailedMaintenance(context, controller);
     assert.equal(failedMaintenance.maintenance.error.code, "source_cleanup_failed");
-    // jskit-test: fixed-wait - the window, about three 10 ms lock retries, in which failed maintenance retries but backs off to at most four cleanups
-    await new Promise((resolve) => setTimeout(resolve, 35));
-    const backedOff = await readSessionRenewalState(context.runtime, OLD_SESSION_ID);
+    // Failed maintenance arms its retry, which runs it again; each failure waits twice as long as the one before.
+    const firstRetry = await eventually(armedRetry, Boolean);
+    assert.equal(firstRetry.delayMs, 10);
+    runRetry(firstRetry);
+    const backedOff = await eventually(
+      () => readSessionRenewalState(context.runtime, OLD_SESSION_ID),
+      (state) => state?.maintenance?.attempt >= 2 && armedRetry()
+    );
     assert.equal(backedOff.status, SESSION_RENEWAL_STATUS.COMPLETED);
-    assert.ok(backedOff.maintenance.attempt >= 2);
+    assert.equal(armedRetry().delayMs, 20, "the second retry backs off to twice the first's wait");
     assert.ok(context.calls.cleanup <= 4);
     context.setCleanupFailure(false);
+    runRetry(armedRetry());
 
     const completed = await waitForAutomaticMaintenance(context);
     assert.equal(context.currentSessionId, completed.successor.sessionId);
