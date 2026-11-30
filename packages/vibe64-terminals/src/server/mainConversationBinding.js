@@ -566,8 +566,9 @@ function distinctTurnMessages(messages) {
 function createMainConversationHistory(store, sessionId) {
   const read = (operation) => store.conversationStorage.read(sessionId, operation);
   const messagesOf = (turn) => (turn?.messages?.length ? distinctTurnMessages(mainTurnMessages(turn)) : []);
-  return Object.freeze({
-    readChangesAfter: (after) => read(async (transaction) => {
+
+  function readChangesAfter(after) {
+    return read(async (transaction) => {
       const { revision, turns } = await transaction.readChangesAfter(after);
       const messages = [];
       const removed = [];
@@ -577,15 +578,17 @@ function createMainConversationHistory(store, sessionId) {
         }
         // A reply replaceAssistant dropped had the identity distinctTurnMessages gave it in its turn.
         for (const removal of turn.messages.flatMap((message) => message.transcriptRemovals || [])) {
-          if (removal.removed > after) {
-            removed.push({ addedSequence: removal.added,
-              id: `${conversationMessageIdentity(turn.turnId, removal)}${removal.messageId || removal.position + 1}` });
-          }
+          if (removal.removed <= after) continue;
+          const id = `${conversationMessageIdentity(turn.turnId, removal)}${removal.messageId || removal.position + 1}`;
+          removed.push({ addedSequence: removal.added, id });
         }
       }
       return { sequence: revision, messages, removed };
-    }),
-    readRecentMessages: (limit) => read(async (transaction) => {
+    });
+  }
+
+  function readRecentMessages(limit) {
+    return read(async (transaction) => {
       const sequence = await transaction.readRevision();
       const ids = await transaction.listTurnIds();
       const messages = [];
@@ -593,11 +596,20 @@ function createMainConversationHistory(store, sessionId) {
         messages.unshift(...messagesOf(await transaction.readTurn(ids[index])));
       }
       return { sequence, messages: limit ? messages.slice(-limit) : [] };
-    }),
-    readMessage: (messageId) => read(async (transaction) => {
+    });
+  }
+
+  function readMessage(messageId) {
+    return read(async (transaction) => {
       const turnId = await transaction.findMessageTurnId(messageId);
       return (turnId && messagesOf(await transaction.readTurn(turnId)).find((message) => message.messageId === messageId)) || null;
-    })
+    });
+  }
+
+  return Object.freeze({
+    readChangesAfter,
+    readRecentMessages,
+    readMessage
   });
 }
 

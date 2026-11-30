@@ -3,11 +3,11 @@
 // segment's, found by reading each segment once (sessionTranscriptHistory.js). Staged through the stopped session store
 // for Core's publisher.
 
-import { stat } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { stagedUpgradeFile } from "@local/vibe64-core/server/stateUpgradeFiles";
+import { movedNote } from "./sessionHistorySegmentsUpgrade.js";
 import { CONVERSATION_TURN_ID_PATTERN } from "./sessionRecordRules.js";
 import {
   HISTORY_DIRECTORY,
@@ -22,7 +22,6 @@ import {
 } from "./sessionTranscriptHistory.js";
 import {
   LEGACY_TRANSCRIPT_FILE,
-  MOVED_TRANSCRIPT_NOTE,
   PREVIOUS_TRANSCRIPT_LOG_VERSION,
   TRANSCRIPT_LOG_FILE,
   TRANSCRIPT_LOG_VERSION,
@@ -36,12 +35,6 @@ import {
 // Where a current file says its version: its writer puts the version first.
 const VERSION_START = /^\{"version":(\d+),/u;
 const HISTORY_GENERATION = /^(?:index|segment-\d{6})-(\d+)\.json$/u;
-
-/** Whether a chat's old transcript.json is the note 20261124 left, read only when it is the note's size. */
-async function movedNote(filePath, readRegularText) {
-  return (await stat(filePath)).size === Buffer.byteLength(MOVED_TRANSCRIPT_NOTE) &&
-    await readRegularText(filePath) === MOVED_TRANSCRIPT_NOTE;
-}
 
 /**
  * @param {{ recordFiles: SessionRecordFiles, prepareSessionStateUpgrade: PrepareSessionStateUpgrade }} dependencies
@@ -160,7 +153,8 @@ function createSessionHistoryRevisionsUpgrade({ recordFiles, prepareSessionState
                 throw new Error("its history index differs from the chat's");
               }
             });
-            staged.push(await stagedUpgradeFile({ temporaryRoot, stage, filePath: path.join(historyRoot, indexName(generation)), original: null, contents }));
+            const filePath = path.join(historyRoot, indexName(generation));
+            staged.push(await stagedUpgradeFile({ temporaryRoot, stage, filePath, original: null, contents }));
           }
           const { history: _previous, ...rest } = record;
           const next = history ? { ...rest, history } : rest;

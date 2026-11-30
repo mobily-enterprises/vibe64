@@ -15,7 +15,7 @@ import {
 import { LOCAL_PROJECT_RESOURCES } from "@local/vibe64-project/server/resourceEnvironment";
 import { NO_SAVED_ENV_VALUES } from "@local/vibe64-project/server/savedEnvValues";
 import { upgradeChatHistoryRevisions, upgradeChatHistorySegments, upgradeChatTranscriptLogs } from "@local/vibe64-runtime/server/chatTranscriptLogUpgrade";
-import { conversationFiles } from "@local/vibe64-runtime/server/sessionTranscriptHistory";
+import { conversationFiles } from "@local/vibe64-runtime/server/sessionConversationFiles";
 import { parseTranscriptLog, transcriptLogContents } from "@local/vibe64-runtime/server/sessionTranscriptLog";
 
 async function withTemporaryRoot(callback) {

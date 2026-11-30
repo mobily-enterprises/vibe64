@@ -9,7 +9,7 @@ import {
   createConversationStorage
 } from "@jskit-ai/assistant-core/server/conversation";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
-import { conversationFiles } from "@local/vibe64-runtime/server/sessionTranscriptHistory";
+import { conversationFiles } from "@local/vibe64-runtime/server/sessionConversationFiles";
 import {
   parseWholeTranscriptLog,
   readTranscriptLog,

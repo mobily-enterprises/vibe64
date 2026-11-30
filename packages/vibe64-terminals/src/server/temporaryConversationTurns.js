@@ -64,6 +64,33 @@ const turnWithoutReceipt = turn => turn.metadata?.assistantRouting ? turn : {
   messages: turn.messages.map(message => message.role === "user" ? { ...message, receipt: false } : message)
 };
 
+/**
+ * A temporary chat's transcript as the store's session-id methods, which the scoped store gives the shared runtime:
+ * its log and tail, its user messages, and its transcript transactions, all read as its routing reads its log. The
+ * changeover's history reader (createMainConversationHistory) reads what an engine missed through the transactions.
+ */
+function scopedTranscript(store, scope) {
+  return {
+    readConversationTail: (_id, options) => store.readConversationTail(scope, options),
+    readConversationLog: async () => (await store.readConversationLog(scope)).map(turnWithoutReceipt),
+    writeConversationUserMessage: (_id, ...args) => store.writeConversationUserMessage(scope, ...args),
+    conversationStorage: Object.freeze({
+      read: (_id, operation) => store.conversationStorage.read(scope, (transaction) => operation({
+        ...transaction,
+        async readTurn(turnId) {
+          const turn = await transaction.readTurn(turnId);
+          return turn && turnWithoutReceipt(turn);
+        },
+        async readChangesAfter(after) {
+          const changes = await transaction.readChangesAfter(after);
+          return { ...changes, turns: changes.turns.map(turnWithoutReceipt) };
+        }
+      })),
+      write: (_id, operation) => store.conversationStorage.write(scope, operation)
+    })
+  };
+}
+
 // The turn a person's message started, found through the transcript's message
 // index rather than by reading the whole log; null for any other message.
 const userTurn = (turn, messageId) => (turn?.user?.messageId === messageId ? turn : null);
@@ -295,25 +322,7 @@ function createTemporaryConversationTurns({
         metadata[key] = value;
       })
     };
-    scopedStore.readConversationTail = (_id, options) => store.readConversationTail(scope, options);
-    scopedStore.readConversationLog = async () => (await store.readConversationLog(scope)).map(turnWithoutReceipt);
-    // This chat's transcript transactions, read as its routing reads its log: the changeover's history reader
-    // (createMainConversationHistory) reads what an engine missed through them.
-    scopedStore.conversationStorage = Object.freeze({
-      read: (_id, operation) => store.conversationStorage.read(scope, (transaction) => operation({
-        ...transaction,
-        async readTurn(turnId) {
-          const turn = await transaction.readTurn(turnId);
-          return turn && turnWithoutReceipt(turn);
-        },
-        async readChangesAfter(after) {
-          const changes = await transaction.readChangesAfter(after);
-          return { ...changes, turns: changes.turns.map(turnWithoutReceipt) };
-        }
-      })),
-      write: (_id, operation) => store.conversationStorage.write(scope, operation)
-    });
-    scopedStore.writeConversationUserMessage = (_id, ...args) => store.writeConversationUserMessage(scope, ...args);
+    Object.assign(scopedStore, scopedTranscript(store, scope));
     const context = {
       ...selected,
       routingConversationId: conversationId,

@@ -7,7 +7,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { upgradeChatHistoryRevisions } from "@local/vibe64-runtime/server/chatTranscriptLogUpgrade";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
-import { conversationFiles } from "@local/vibe64-runtime/server/sessionTranscriptHistory";
+import { conversationFiles } from "@local/vibe64-runtime/server/sessionConversationFiles";
 import { wholeTranscriptLogContents } from "@local/vibe64-runtime/server/sessionTranscriptLog";
 
 // 20261130-chat-history-revisions: every chat's release 12 current file (version 3) becomes version 4, whose history

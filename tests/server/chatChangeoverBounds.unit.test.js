@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { createConversationChangeover } from "@jskit-ai/assistant-core/server/conversation";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
-import { conversationFiles } from "@local/vibe64-runtime/server/sessionTranscriptHistory";
+import { conversationFiles } from "@local/vibe64-runtime/server/sessionConversationFiles";
 import { serializeVibe64AssistantSelection } from "@local/vibe64-runtime/shared";
 import { rememberAssistantBeforeChangeover, sendWithAssistantChangeover } from "../../packages/vibe64-terminals/src/server/assistantChangeover.js";
 import {

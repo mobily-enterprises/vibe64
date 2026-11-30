@@ -7,7 +7,8 @@ import path from "node:path";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { stagedUpgradeFile } from "@local/vibe64-core/server/stateUpgradeFiles";
 import { CONVERSATION_TURN_ID_PATTERN } from "./sessionRecordRules.js";
-import { HISTORY_DIRECTORY, checkConversationFiles, conversationFiles } from "./sessionTranscriptHistory.js";
+import { checkConversationFiles, conversationFiles } from "./sessionConversationFiles.js";
+import { HISTORY_DIRECTORY } from "./sessionTranscriptHistory.js";
 import {
   LEGACY_TRANSCRIPT_FILE,
   MOVED_TRANSCRIPT_NOTE,
@@ -141,4 +142,4 @@ function createSessionHistorySegmentsUpgrade({ recordFiles, prepareSessionStateU
   return Object.freeze({ prepareChatHistorySegmentsUpgrade });
 }
 
-export { createSessionHistorySegmentsUpgrade };
+export { createSessionHistorySegmentsUpgrade, movedNote };

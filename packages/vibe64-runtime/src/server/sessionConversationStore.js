@@ -44,7 +44,6 @@ import {
   TRANSCRIPT_LOG_FILE,
   conversationUpgradeRequired,
   emptyTranscriptRecord,
-  historyLastTurnNumber,
   readTranscriptLog,
   unsupportedTranscript
 } from "./sessionTranscriptLog.js";
@@ -380,10 +379,9 @@ function createSessionConversationStore({
    * The session lease owns cross-process exclusion; JSKIT owns the transaction,
    * over the current turns. History turns are read and written through JSKIT's
    * own transaction over the segment that holds them (createChatHistory), so
-   * every turn has JSKIT's shape and rules wherever it is kept, and all of them
-   * take revisions on the chat's one scale. One appended line (or the current
-   * file saved whole, with history's new files first) commits messages, native
-   * receipts and runtime metadata together.
+   * every turn has JSKIT's shape and rules wherever it is kept. One appended
+   * line (or the current file saved whole, with history's new files first)
+   * commits messages, native receipts and runtime metadata together.
    */
   function conversationRecordTransaction(sessionPaths, callback, write = false, newTurnMetadata = null, changes = {}) {
     if (write) return recordTransaction(sessionPaths, callback, true, newTurnMetadata, changes);
@@ -411,8 +409,6 @@ function createSessionConversationStore({
       async readRecord() {
         loaded = await readConversationRecord(sessionPaths);
         history = createChatHistory(sessionPaths.conversationLogRoot, loaded.record, loaded.saved?.identity || "");
-        // The chat's revision, history's included, which JSKIT takes as the record's: the current turns' stamps alone
-        // would give a write a revision a history turn already has. A copy, so the shared saved record stays as read.
         return { ...loaded.record, revision: await history.chatRevision() };
       },
       async writeRecord(_scope, next) {
@@ -448,26 +444,9 @@ function createSessionConversationStore({
           const facts = [...await history.facts(), ...current];
           return loaded.record.rewound.length ? facts.filter((fact) => !rewound(fact.turnId)) : facts;
         },
-        async nextTurnId() {
-          const next = Number(await transaction.nextTurnId());
-          return String(Math.max(next, historyLastTurnNumber(loaded.record.history) + 1)).padStart(6, "0");
-        },
-        /** The chat's revision, this transaction's writes included, wherever they are. */
-        async readRevision() {
-          return Math.max(await transaction.readRevision(), await history.revision());
-        },
-        /**
-         * The visible turns a write changed after `after` (-1 is every turn), history's first, with their revision
-         * stamps, and the chat's revision: what a chat holds since a saved revision costs those turns, not the chat.
-         */
-        async readChangesAfter(after) {
-          const current = await transaction.readChangesAfter(after);
-          const turns = [...await history.readChangesAfter(after), ...current.turns];
-          return {
-            revision: Math.max(current.revision, await history.revision()),
-            turns: loaded.record.rewound.length ? turns.filter((turn) => !rewound(turn.turnId)) : turns
-          };
-        },
+        nextTurnId: () => history.nextTurnId(transaction),
+        readRevision: () => history.readRevision(transaction),
+        readChangesAfter: (after) => history.readChangesAfter(transaction, after, rewound),
         /**
          * Identity lookups see the same turns as listTurnIds.
          */
