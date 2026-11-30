@@ -371,7 +371,10 @@ authorized project or selected session. It resolves fresh actor/project context
 for both HTTP and direct calls; discovery never falls back to a different project.
 
 Vibe64 lists only targets in the strict Markdown `vibe64.outputs.v1` contract
-transported as an opaque Stack section by Genesis. Each target declares exact
+transported as an opaque Stack section by Genesis, which reads the session's
+source, its clone's own root, as a directory (`rootMode: "directory"`): the
+Outputs, workspace setup and connected inputs reads that Preview's status polls
+and Project settings make start no Git process to find the worktree. Each target declares exact
 Prepare, Build, and Run argv, a working directory and runtime requirements,
 plus either an interactive presentation or finite downloadable results. Vibe64
 never guesses a framework command or substitutes an unknown runtime. After

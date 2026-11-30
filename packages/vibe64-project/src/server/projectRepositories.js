@@ -104,10 +104,11 @@ function createProjectRepositories({
     });
   }
 
-  async function inspectWorkspaceSetup({ session, projectRoot = sessionSourcePath(session), environment = env } = {}) {
+  /** `rootMode` is Genesis's: "directory" for a root it need not ask Git for, such as a session's source. */
+  async function inspectWorkspaceSetup({ session, projectRoot = sessionSourcePath(session), environment = env, rootMode } = {}) {
     const [setup, inspection] = await Promise.all([
-      inspectVibe64WorkspaceSetup({ projectRoot, environment }),
-      inspectVibe64ConnectedDevelopment({ projectRoot, environment })
+      inspectVibe64WorkspaceSetup({ projectRoot, environment, rootMode }),
+      inspectVibe64ConnectedDevelopment({ projectRoot, environment, rootMode })
     ]);
     return inspectConnectedWorkspaceSetup({ session, setup, inspection, env: environment });
   }
@@ -115,7 +116,9 @@ function createProjectRepositories({
   async function inspectSessionConnectedInputs({ session, environment = env } = {}) {
     const inspection = await inspectVibe64ConnectedDevelopment({
       projectRoot: sessionSourcePath(session),
-      environment
+      environment,
+      // A session's source is its clone's own root.
+      rootMode: "directory"
     });
     if (!connectedDevelopmentApplies(inspection, await readSessionConnectedRepositories(session))) {
       return { status: "unconfigured" };

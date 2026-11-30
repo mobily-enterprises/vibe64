@@ -118,7 +118,9 @@ async function inspectVibe64ForContext(context, inspect, unconfigured) {
         ...(await context.runtime.resolvePromptEnvironment()),
         ...(context.projectEnvironment || {})
       },
-      projectRoot: sourceRoot
+      projectRoot: sourceRoot,
+      // A session's source is its clone's own root, so Genesis reads it without asking Git where the worktree is.
+      rootMode: "directory"
     });
   } catch (error) {
     if (String(error?.code || "").trim() === "STACK_REQUIRED") {
