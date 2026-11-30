@@ -24,6 +24,15 @@ import {
 } from "../../packages/vibe64-core/src/server/sessionSourcePath.js";
 import { __testables as runtimePacksTestables } from "../../packages/vibe64-execution/src/server/runtime/runtimePacks.js";
 import {
+  addGenesisStack,
+  initializeGenesisProject,
+  inspectVibe64Outputs,
+  inspectVibe64WorkspaceSetup
+} from "../../packages/vibe64-genesis/src/server/index.js";
+import { createProjectRepositories } from "../../packages/vibe64-project/src/server/projectRepositories.js";
+import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
+import { recordChildProcessStarts } from "./childProcessStarts.js";
+import {
   __testables as outputTargetLaunchContextTestables,
   listOutputTargets
 } from "../../packages/vibe64-terminals/src/server/outputTargetLaunchContext.js";
@@ -482,6 +491,39 @@ test("missing Genesis Stack leaves Outputs and workspace setup unconfigured", as
     status: "unconfigured",
     steps: []
   });
+});
+
+// Preview's status and Project settings read them on every poll and load, and each process a request starts holds up
+// the whole server.
+test("a session's Outputs, workspace setup and connected inputs read its source as Genesis's root, starting no process", async (t) => {
+  const context = await outputContext(t);
+  const projectRoot = context.session.metadata.source_path;
+  execFileSync("git", ["init", "-q", "--initial-branch=main"], { cwd: projectRoot });
+  await initializeGenesisProject({ projectRoot });
+  await addGenesisStack({ pieces: ["jskit"], projectRoot });
+  const environment = { ...(await context.runtime.resolvePromptEnvironment()), ...context.projectEnvironment };
+  const [expectedOutputs, expectedSetup] = await Promise.all([
+    inspectVibe64Outputs({ environment, projectRoot }),
+    inspectVibe64WorkspaceSetup({ environment, projectRoot })
+  ]);
+  const project = createProjectRepositories({ env: {}, logger: silentLogger, publishProjectChanged: async () => {}, selection: {} });
+  const processes = recordChildProcessStarts();
+  let outputs;
+  let setup;
+  let adapters;
+  try {
+    [outputs, setup, adapters] = await Promise.all([
+      inspectVibe64OutputsForContext(context),
+      inspectVibe64WorkspaceSetupForContext({ ...context, project }),
+      project.inspectConnectedAdapters({ environment, session: context.session })
+    ]);
+  } finally {
+    processes.stop();
+  }
+  assert.deepEqual(processes.starts, []);
+  assert.deepEqual(adapters, []);
+  assert.deepEqual([outputs.status, outputs.stackHash], [expectedOutputs.status, expectedOutputs.stackHash]);
+  assert.deepEqual([setup.status, setup.recipeHash], [expectedSetup.status, expectedSetup.recipeHash]);
 });
 
 test("workspace setup disables outputs only for a failed current recipe", () => {
