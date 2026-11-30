@@ -27,7 +27,7 @@ import {
 } from "@local/vibe64-core/server/studioProjectContext";
 import { closeTerminalSessionsForNamespacePrefix } from "@local/vibe64-execution/server/terminalSessions";
 import { beginServerStop, resetServerStop } from "@local/vibe64-execution/server/serverStop";
-import { GITHUB_ACCOUNT_MODE_LOCAL, VIBE64_GITHUB_ACCOUNT_MODE_ENV, assertManagedEditorGroup, normalizeGithubAccountMode } from "@local/vibe64-execution/server";
+import { GITHUB_ACCOUNT_MODE_LOCAL, VIBE64_GITHUB_ACCOUNT_MODE_ENV, assertManagedEditorGroup, closeInheritedDescriptors, normalizeGithubAccountMode } from "@local/vibe64-execution/server";
 import { assertCommandSpawnerRuns, startCommandSpawner } from "@local/vibe64-execution/server/commandSpawner";
 import {
   assertLocalhostCheckBypassAllowed,
@@ -364,6 +364,7 @@ function targetRootForRuntimeProfile(options = {}, runtimeProfile = {}) {
 }
 
 async function createServer(options = {}) {
+  closeInheritedDescriptors();
   // This process's server starts unstopped, even after an earlier one in the same process stopped.
   resetServerStop();
   // From now on this process sends every command to its spawner, started now while the editor is small; one that cannot

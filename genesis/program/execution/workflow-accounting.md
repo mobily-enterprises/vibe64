@@ -91,9 +91,9 @@ cannot carry out throws to its caller alone. The spawner talks only through its
 private IPC channel and a pipe of start records only the editor reads, runs as
 the editor with only the editor's `NODE_OPTIONS` in its environment, and ends
 with the editor. Every command leads its own process group and holds only its
-stdin, stdout and stderr: the spawner closes, as it starts, every descriptor it
-inherited open across exec, which Node leaves open above the first gap after
-descriptor 15. Every started
+stdin, stdout and stderr: the editor as it boots, and the spawner as it starts,
+close every descriptor they inherited open across exec, which Node leaves open
+above the first gap after descriptor 15. Every started
 command's pid is in that pipe before the spawner does anything else, so when
 it dies, stops answering or sends what the editor does not know, every command
 it started fails naming it and has its process group ended, and the next

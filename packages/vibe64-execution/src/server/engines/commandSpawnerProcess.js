@@ -9,47 +9,21 @@
 // stop) do not end it, so the commands running while the editor stops are still reported until the editor exits. A
 // message it does not know makes it say so on its stderr and exit, so the editor fails the commands it was running.
 //
-// A command gets no other descriptor either. Node marks close-on-exec, as it starts, only the descriptors from 0 to 15
-// and those after them up to the first one not open (libuv's uv_disable_stdio_inheritance), so a descriptor the
-// editor's own parent left it above a gap, as a CI runner's did, stays open across exec in the editor and in this
-// process, and on Linux, where libuv starts a command with fork and exec, every command would get it. Before it reads
-// its first message, the spawner closes each descriptor it holds beyond its stdio, channel and start records that is
-// open across exec: Node and libuv open every one of their own close-on-exec, so each of those is one it inherited, and
-// it uses none of them. On macOS libuv starts a command with posix_spawn and POSIX_SPAWN_CLOEXEC_DEFAULT, which passes
-// it only its stdio. A spawner that cannot read its descriptors says so on its stderr and exits, so the editor's boot
-// check fails instead of its commands holding what they should not.
+// A command gets no other descriptor either. A descriptor the editor's own launcher left it open across exec would reach
+// this process and every command it starts (inheritedDescriptors.js says how). The editor closes those as it boots,
+// before it starts this process (server.js), and before it reads its first message the spawner closes each one it
+// holds beyond its stdio and channel all the same, for an editor that starts it without booting, as tests do. A spawner
+// that cannot read its descriptors says so on its stderr and exits, so the editor's boot check fails instead of its
+// commands holding what they should not.
 
-import { closeSync, readFileSync, readdirSync, writeSync } from "node:fs";
+import { writeSync } from "node:fs";
 
+import { closeInheritedDescriptors } from "../runtime/inheritedDescriptors.js";
 import { START_RECORD_BYTES, createCommandExecutor, describeMessage } from "./commandExecutor.js";
 
 const START_RECORDS_FD = 4;
 // The detached reaper's grace: a command gets as long after SIGTERM as an ordinary stop gives it.
 const END_GRACE_MS = 3_000;
-// O_CLOEXEC as Linux shows it in the octal flags of /proc/<pid>/fdinfo/<fd>.
-const O_CLOEXEC = 0o2000000;
-
-/**
- * Closes every descriptor above the start records' that stays open across exec, on Linux. The one this spawner reads
- * /proc/self/fd through is closed by the time its flags are read, and is skipped.
- */
-function closeInheritedDescriptors() {
-  if (process.platform !== "linux") return;
-  for (const name of readdirSync("/proc/self/fd")) {
-    const fd = Number(name);
-    if (fd <= START_RECORDS_FD) continue;
-    let info;
-    try {
-      info = readFileSync(`/proc/self/fdinfo/${name}`, "utf8");
-    } catch (error) {
-      if (error?.code === "ENOENT") continue;
-      throw error;
-    }
-    const flags = /^flags:\s*([0-7]+)$/mu.exec(info);
-    if (!flags) throw new Error(`descriptor ${fd} shows no flags`);
-    if ((Number.parseInt(flags[1], 8) & O_CLOEXEC) === 0) closeSync(fd);
-  }
-}
 
 try {
   closeInheritedDescriptors();

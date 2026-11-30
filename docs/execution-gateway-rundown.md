@@ -201,16 +201,20 @@ password) fails instead of waiting for an answer no one can give. The stop and t
   argv or a file.
 - **A command holds only its stdin, stdout and stderr.** Node marks
   close-on-exec, as it starts, only descriptors 0 to 15 and those after them up
-  to the first one not open, so a descriptor the editor's own parent left it
+  to the first one not open, so a descriptor the editor's launcher left it
   above a gap (as a CI runner's did) stays open across exec, and on Linux, where
-  libuv starts a command with `fork` and `exec`, every command would get it.
-  The spawner closes, before it reads its first message, each descriptor it
-  holds beyond its stdio, channel and start records that is open across exec
+  libuv and node-pty start a child with `fork` and `exec`, every child would get
+  it. The editor closes, first thing as it boots (`createServer`), each
+  descriptor it holds beyond its stdio and IPC channel that is open across exec
   (read from `/proc/self/fdinfo`): Node and libuv open their own close-on-exec,
-  so each of those was inherited, and the spawner uses none. On macOS libuv
-  starts a command with `posix_spawn` and `POSIX_SPAWN_CLOEXEC_DEFAULT`, which
-  passes it only its stdio. A spawner that cannot read its descriptors says so
-  and exits, so the editor's boot check fails.
+  so each of those was inherited, and no launcher passes one on purpose. That
+  covers every child the editor starts: the spawner, terminals, detached
+  services and their reaper, SQLite workers and the Git identity read. The
+  spawner does the same before it reads its first message, for an editor that
+  starts it without booting. On macOS libuv and node-pty start a child with
+  `posix_spawn` and `POSIX_SPAWN_CLOEXEC_DEFAULT`, which passes it only its
+  stdio. An editor or spawner that cannot read its descriptors says so, and the
+  editor does not start.
 - **No new reach, no new privileges.** The spawner runs as the editor, with the
   same user, groups, cgroup, umask, resource limits and no-new-privileges flag,
   all inherited. It sets and raises nothing: no setuid, no uid or gid of its
