@@ -1927,16 +1927,20 @@ test("routing's close waits for a Cancel's deferred settle, so it writes nothing
   let closing;
   try {
     await promptly(f.service.cancelMessage("session-1", { messageId: request.messageId }, f.context));
-    closing = f.service.close().then(() => { closed = true; });
-    // jskit-test: fixed-wait - the window in which close, its Cancel's settle queued behind the held lock, must not return
-    await new Promise(resolve => setTimeout(resolve, 50));
+    // What the settle has done when close returns: nothing, had close returned while the settle queued behind the
+    // held lock.
+    closing = f.service.close().then(() => {
+      closed = true;
+      return { discards: [...f.discards], settled: JSON.parse(f.metadata.assistant_cancelled_messages)[0].settled };
+    });
+    // With no routing task running, close's own work is promise jobs alone, which all run before an immediate does:
+    // a close that did not wait for the settle has returned by then.
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(closed, false, "close waits for the settle still queued behind the lock");
   } finally {
     startup.release();
   }
-  await closing;
-  assert.deepEqual(f.discards, [request.messageId], "the settle ran before close returned");
-  assert.equal(JSON.parse(f.metadata.assistant_cancelled_messages)[0].settled, true);
+  assert.deepEqual(await closing, { discards: [request.messageId], settled: true }, "the settle ran before close returned");
 });
 
 test("Cancel during classification stops the classifier without the write lock", async t => {
