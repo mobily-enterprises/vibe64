@@ -46,8 +46,8 @@ test("a Claude goal whose turn a sign-out ended continues once, by itself, when 
     assert.equal(read.error, undefined, "the wait no longer shows");
     // A later account set finds nothing marked.
     await h.service.continueTurnsAfterAccountSet();
-    // jskit-test: fixed-wait - the window in which a later account set, finding nothing marked, must send no second goal command
-    await delay(300);
+    // The sweep awaits every continuation it starts, and a goal command's start waits for Claude to acknowledge it,
+    // which Claude's trace records first: a goal command this account set sent is counted once it has returned.
     assert.equal(await h.goalCommands(), commandsBefore + 1, "it continues once");
   });
 });
@@ -76,7 +76,7 @@ test("a Claude goal whose turn the AI ends as signed out while AI Accounts shows
     assert.match(waiting.system.text, /\nNot resumed yet: the AI still says it isn't signed in, although AI Accounts shows the account connected\. Sign in to it again in AI Accounts, and Vibe64 continues it, or choose Continue to try again now\.$/u);
     assert.equal((await h.intent()).error, "The AI still says it isn't signed in, although AI Accounts shows the account connected. " +
       "Sign in to it again in AI Accounts, and Vibe64 continues the goal, or choose Continue to try again now.");
-    // jskit-test: fixed-wait - the window in which a goal refused the sign-in again must not be continued by itself
+    // jskit-test: fixed-wait - the window, after the notice that it waits, in which the follow-up of the turn the sign-in was refused again in must not continue the goal: the service announces that follow-up's end (conversationTurns.settled, after followMainTurn), but goalHarness gives it a publisher that drops it
     await delay(300);
     assert.equal(await h.goalCommands(), commandsBefore + 1, "it is not continued again by itself");
     // The person signs in again in AI Accounts: it continues once.
@@ -99,8 +99,8 @@ test("a Claude goal its person stopped is not continued when an account is set, 
     await h.setAccount({ loggedIn: false });
     await h.setAccount(OWNER);
     await h.service.continueTurnsAfterAccountSet();
-    // jskit-test: fixed-wait - the window in which an account set must send nothing for a goal its person stopped
-    await delay(300);
+    // The sweep awaits every continuation it starts, and a goal command's start waits for Claude to acknowledge it,
+    // which Claude's trace records first: a goal command this account set sent is counted once it has returned.
     assert.equal(await h.goalCommands(), commandsBefore, "nothing is sent");
     assert.deepEqual(await goalNotices(h), [], "nothing is said");
     assert.equal(await h.turnActive(), false);
@@ -121,8 +121,8 @@ test("a Claude goal its person paused while it waited for an account stays pause
       expectedSegmentId: read.target.segmentId, expectedGoalId: read.goal.id });
     assert.equal(paused.status, "paused", JSON.stringify(paused));
     await h.service.continueTurnsAfterAccountSet();
-    // jskit-test: fixed-wait - the window in which an account set must send nothing for a goal its person paused
-    await delay(300);
+    // The sweep awaits every continuation it starts, and a goal command's start waits for Claude to acknowledge it,
+    // which Claude's trace records first: a goal command this account set sent is counted once it has returned.
     assert.equal(await h.goalCommands(), commandsBefore, "nothing is sent");
     assert.equal((await h.service.readCanonicalAgentGoal("test", h.options)).goal.status, "paused");
   });
@@ -157,8 +157,8 @@ test("a Claude goal a restart found signed out waits for an account, through lat
     // It continues as the restart's continuation would have, the earlier server's run verified stopped first.
     assert.match((await goalNotices(h)).at(-1).system.text, /^Vibe64 was restarted at \d\d:\d\d UTC; the goal carried on\.$/u);
     await h.service.continueTurnsAfterAccountSet();
-    // jskit-test: fixed-wait - the window in which a later account set, finding nothing marked, must send no second goal command
-    await delay(300);
+    // The sweep awaits every continuation it starts, and a goal command's start waits for Claude to acknowledge it,
+    // which Claude's trace records first: a goal command this account set sent is counted once it has returned.
     assert.equal(await h.goalCommands(), commandsBefore + 1, "it continues once");
   });
 });
