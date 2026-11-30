@@ -2,6 +2,7 @@
 // mode, and the practice session and progress it leaves.
 
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
@@ -514,16 +515,28 @@ test("preparation exclusion waits for a short holder instead of refusing a concu
   const input = { actor: f.actor, attemptId: reserved.attempt.attemptId };
   const entered = Promise.withResolvers();
   const order = [];
-  // A Preview output start holds the barrier briefly while a presentation ACK arrives.
+  // The receipt's timers are its waits for the barrier's next try, the exclusion's only timer: the first says it met
+  // the held barrier and waits instead of refusing.
+  const receiptScope = new AsyncLocalStorage();
+  const receiptWaits = Promise.withResolvers();
+  const realSetTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (callback, ms, ...rest) => {
+    if (receiptScope.getStore()) receiptWaits.resolve();
+    return realSetTimeout(callback, ms, ...rest);
+  });
+  // A receipt that ends without waiting lets the holder go too, so the test fails on its answer.
+  const receiptEnded = Promise.withResolvers();
+  // A Preview output start holds the barrier while a presentation ACK arrives, until the receipt has met it.
   const holder = f.state.runPreparationExclusive(input, async () => {
     entered.resolve();
-    // jskit-test: fixed-wait - the brief hold of a Preview output start this stand-in simulates, which the receipt meets
-    await new Promise(resolve => setTimeout(resolve, 300));
+    await Promise.race([receiptWaits.promise, receiptEnded.promise]);
     order.push("holder");
   });
   await entered.promise;
   const started = Date.now();
-  assert.equal(await f.state.runPreparationExclusive(input, () => { order.push("receipt"); return "receipt"; }), "receipt");
+  const receipt = receiptScope.run(true, () => f.state.runPreparationExclusive(input, () => { order.push("receipt"); return "receipt"; }));
+  void receipt.finally(receiptEnded.resolve).catch(() => {});
+  assert.equal(await receipt, "receipt");
   await holder;
   assert.deepEqual(order, ["holder", "receipt"]);
   assert.ok(Date.now() - started < 5000);
