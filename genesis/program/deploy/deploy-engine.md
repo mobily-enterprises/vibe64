@@ -1308,9 +1308,9 @@ each going as far as it can: building, waiting for the signature, handing over
 or following. A release goes `building` → `signature` → `releasing` →
 `following` → `live`, or `failed`, or `replaced` by a new start while it waited
 for its signature; the record (`vibe64.signed-release-record.v1`, its newest 20
-releases, each its name, commit, target `{ vps, app }`, key, state, folder,
-manifest and output `{ sha256, bytes }`, sign request, signature, version and
-message) is saved at each step through the caller's `save`, so a restarted
+releases, each its name, commit, target `{ vps, app }`, key, the names of the
+settings it sends (never their values), state, folder, manifest and output
+`{ sha256, bytes }`, sign request, signature, version and message) is saved at each step through the caller's `save`, so a restarted
 editor given it again waits again or goes on where it was. A record kept before
 sign requests has no `request`, which reads as none.
 
@@ -1320,14 +1320,35 @@ a full hash, the target names a machine and an app and the key a fingerprint
 (`_start_invalid`), the key is one of the project's release keys (`_key_unknown`,
 the adapter's `listReleaseKeys`) and the machine runs that app of the project's
 releases (`_target_missing`, `readVpsApp`, a catalogue package's app being
-none); a release being handed over or followed refuses another (`_busy`). The
-host's runner (`build`) runs the line's command at the commit in a checkout of
-its own, with `V64_COMMIT`, `V64_RELEASE_KEY` and `V64_RELEASE_DIR` (a folder it
-makes and answers), its output reported as it comes. What it leaves is checked
-before anything waits for a signature: a `manifest.json` and an `output.tar`,
-the manifest mobilynet's (`readReleaseManifest`), naming the key chosen, and the
-output of the size and SHA-256 it names; anything else fails the release in
-words naming the fix, as a command that fails does. The manifest the key's
+none); a release being handed over or followed refuses another (`_busy`).
+
+A start may send `settings`, the Production Env's plain settings by name (the
+owner's decision of 30 Nov 2026): at most 100, each a setting's name with text,
+else `_settings_invalid` (`422`). Every secret is set at the provider, never in
+Vibe64, and the provider's own marks decide which names are: before anything is
+built, the adapter's `releaseSettingsProblem` judges them by the marks of the
+release the app runs (`readVpsApp`'s `declaredSettings`, each `{ name, secret,
+operatorOnly }`), refusing a secret (set in the app's settings at mobilynet,
+`mn app set <machine> <app> --secret NAME=…`) or one the installation's operator
+alone sets (`operatorOnly`, set only through `mng control restore --env`) with
+`_settings_refused` (`422`), every such name in its own sentence and no value
+in the words. A name the app's release doesn't declare isn't refused there: the
+release built may add it.
+
+The host's runner (`build`) runs the line's command at the commit in a checkout
+of its own, with `V64_COMMIT`, `V64_RELEASE_KEY`, `V64_RELEASE_SETTINGS` (the
+settings sent as one JSON object by name, `{}` for none) and `V64_RELEASE_DIR`
+(a folder it makes and answers), its output reported as it comes. What it
+leaves is checked before anything waits for a signature: a `manifest.json` and
+an `output.tar`, the manifest mobilynet's (`readReleaseManifest`), naming the
+key chosen, and the output of the size and SHA-256 it names; with settings sent,
+the output's declaration (`readReleaseDeclaration`: its first entry after the
+root folder, `mobilynet.json`, of the SHA-256 the manifest names) must declare
+each, not mark it secret or `operatorOnly`, and fix it as its `value` at exactly
+the text given (a number or boolean as its text), so the release key signs the
+settings with the rest and mobilynet takes each as the release's alone.
+Anything else fails the release in words naming the fix, as a command that
+fails does. The manifest the key's
 holder signs is `manifestOf(record)`: `{ fileName, bytes, sha256 }`, its name the
 app's and the commit's.
 

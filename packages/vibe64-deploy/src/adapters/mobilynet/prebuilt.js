@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { open } from "node:fs/promises";
 
 import { deployError } from "../../failures.js";
 
@@ -13,14 +15,34 @@ import { deployError } from "../../failures.js";
 // app to the release, its host switching it back to the version it ran when the release's check fails.
 // What this module holds: the upload's body (a plain tar of manifest.json, manifest.sig and output.tar, in that order,
 // each member written as mn's tarMember writes it, the output read from its file as it is sent), the manifest's reading,
-// and the adapter's calls, which a host's Production of a signed release (signedRelease.js) makes, the sign request's
-// among them.
+// the output's declaration's reading, the settings a release may send, and the adapter's calls, which a host's
+// Production of a signed release (signedRelease.js) makes, the sign request's among them.
+//
+// A release's settings (the owner's decision of 30 Nov 2026): a signed release sends the app's plain settings, the
+// Production Env's, each fixed in the release's own declaration as a `value`, which mobilynet takes as the release's
+// alone (its docs/stages/app-environment.md, "The settings": no settings call may change one), so the release key signs
+// them with the rest of the release (the manifest names the declaration's SHA-256). Every secret is set only at mobilynet:
+// an ordinary one in the app's settings, one the installation's operator keeps (`operatorOnly`) through mng control
+// restore --env. mobilynet's own marks on each setting decide which is which (releaseSettingsProblem); Vibe64 lists none.
 
 const BLOCK = 512;
 const MANIFEST_FORMAT = "mobilynet-release-manifest-1";
 const HEX64 = /^[0-9a-f]{64}$/u;
 const MANIFEST_WORDS = `A prebuilt release's manifest is JSON of format ${MANIFEST_FORMAT}, naming its key's fingerprint, its output's `
   + "SHA-256 and size in bytes, and its declaration's SHA-256: { \"format\", \"key\", \"output\": { \"sha256\", \"bytes\" }, \"declaration\": { \"sha256\" } }.";
+// A prebuilt output's declaration: its first entry after its root folder, the file its manifest's declaration.sha256
+// names (mobilynet's prebuiltRelease.js declarationOf), a few KB, never over mobilynet's 1 MiB.
+const DECLARATION_FILE = "mobilynet.json";
+const DECLARATION_MAX_BYTES = 1024 * 1024;
+const DECLARATION_WORDS = `A prebuilt release's output holds its ${DECLARATION_FILE} first, after its root folder: the JSON object its manifest's `
+  + "declaration.sha256 names.";
+
+const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const isRecord = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+/** A tar header's field as text, up to its first NUL. @param {Buffer} header @param {number} at @param {number} length */
+const fieldOf = (header, at, length) => header.subarray(at, at + length).toString("utf8").replace(/\0[\s\S]*$/u, "");
+/** A fixed value as the app's process reads it (a string as is, a number or true/false as its text), or null for none. */
+const valueText = (value) => (typeof value === "string" ? value : ["number", "boolean"].includes(typeof value) ? String(value) : null);
 
 /** A tar member's header as mn's tarMember writes one: ustar, mode 0644, owner 0, time 0. @param {string} name @param {number} size */
 function memberHeader(name, size) {
@@ -84,7 +106,83 @@ function readReleaseManifest(bytes) {
   return { key: parsed.key, output: { sha256: parsed.output.sha256, bytes: parsed.output.bytes }, declaration: { sha256: parsed.declaration.sha256 } };
 }
 
-/** A machine's app as a host reads it: what it runs, what it moves to, and why it last failed. @param {any} app */
+/**
+ * A prebuilt output's declaration, read from the start of its file: the first entry after its root folder, which must
+ * be mobilynet.json, a JSON object whose SHA-256 is the one its manifest names; else a `prebuilt_declaration_invalid`
+ * error saying what it must be.
+ * @param {string} file the output's @param {string} sha256 the manifest's declaration.sha256
+ */
+async function readReleaseDeclaration(file, sha256) {
+  const handle = await open(file, "r");
+  try {
+    let offset = 0;
+    for (;;) {
+      const header = Buffer.alloc(BLOCK);
+      const { bytesRead } = await handle.read(header, 0, BLOCK, offset);
+      if (bytesRead < BLOCK || header.every((byte) => byte === 0)) break;
+      const size = Number.parseInt(fieldOf(header, 124, 12).trim() || "0", 8);
+      const name = fieldOf(header, 0, 100).replace(/^\.?\//u, "");
+      const type = fieldOf(header, 156, 1) || "0";
+      if (type === "5" && (name === "" || name === ".")) {
+        offset += BLOCK;
+        continue;
+      }
+      if (name !== DECLARATION_FILE || type !== "0" || !Number.isSafeInteger(size) || size > DECLARATION_MAX_BYTES) break;
+      const bytes = Buffer.alloc(size);
+      if ((await handle.read(bytes, 0, size, offset + BLOCK)).bytesRead !== size) break;
+      if (sha256Of(bytes) !== sha256) {
+        throw deployError("prebuilt_declaration_invalid", `The output's ${DECLARATION_FILE} has the SHA-256 ${sha256Of(bytes)}; its manifest names ${sha256}.`, 422);
+      }
+      let parsed = null;
+      try {
+        parsed = JSON.parse(bytes.toString("utf8"));
+      } catch {
+        parsed = null;
+      }
+      if (!isRecord(parsed)) break;
+      return parsed;
+    }
+  } finally {
+    await handle.close();
+  }
+  throw deployError("prebuilt_declaration_invalid", DECLARATION_WORDS, 422);
+}
+
+/**
+ * Why a signed release can't send these settings, every name in one sentence each, or "": by mobilynet's marks, one
+ * its installation's operator keeps (`operatorOnly`) is set only through mng control restore --env and a secret one in
+ * the app's settings at mobilynet, never in the Production Env. Before a build, the marks are those of the release the
+ * app runs (its `declaredSettings`), so a name the new release adds isn't refused there; after it, they are the built
+ * release's own (`declaration`), which must also declare each name and fix it at exactly the value given, as its
+ * command writes V64_RELEASE_SETTINGS into it.
+ * @param {{ vps: string, app: { name: string, declaredSettings?: ReadonlyArray<{ name: string, secret?: boolean, operatorOnly?: boolean }> },
+ *   settings: Record<string, string>, declaration?: Record<string, any> | null }} input
+ */
+function releaseSettingsProblem({ vps, app, settings, declaration = null }) {
+  const declared = declaration
+    ? new Map(Object.entries(isRecord(declaration.settings) ? declaration.settings : {}))
+    : new Map((app.declaredSettings ?? []).map((setting) => [setting.name, setting]));
+  const problems = [];
+  for (const [name, value] of Object.entries(settings)) {
+    const setting = declared.get(name) ?? null;
+    if (setting?.operatorOnly === true) {
+      problems.push(`${name} is the installation operator's alone at mobilynet: it is set only through mng control restore --env, never in the Production Env.`);
+    } else if (setting?.secret === true) {
+      problems.push(`${name} is a secret of ${app.name}: set it at mobilynet, in the app's settings (mn app set ${vps} ${app.name} --secret ${name}=…), never in the Production Env.`);
+    } else if (declaration && !setting) {
+      problems.push(`${name} isn't a setting ${app.name}'s release declares: remove it from the Production Env.`);
+    } else if (declaration && valueText(setting.value) !== value) {
+      problems.push(`The release doesn't fix ${name} at the value the Production Env gives: its command must write V64_RELEASE_SETTINGS into the release's ${DECLARATION_FILE}.`);
+    }
+  }
+  return problems.join(" ");
+}
+
+/**
+ * A machine's app as a host reads it: what it runs, what it moves to, why it last failed, and the settings the release
+ * it runs (or moves to) declares, each with mobilynet's marks: whether it is secret, and whether the installation's
+ * operator alone sets it (`operatorOnly`). @param {any} app
+ */
 const appOf = (app) => ({
   name: app.name,
   package: app.package ?? null,
@@ -93,7 +191,10 @@ const appOf = (app) => ({
   previousVersion: app.previousVersion ?? null,
   state: app.state,
   lastFailure: app.lastFailure ?? null,
-  changedAt: app.changedAt ?? null
+  changedAt: app.changedAt ?? null,
+  declaredSettings: (Array.isArray(app.declaredSettings) ? app.declaredSettings : []).map((setting) => ({
+    name: String(setting.name), secret: setting.secret === true, operatorOnly: setting.operatorOnly === true
+  }))
 });
 
 /**
@@ -118,6 +219,8 @@ const signRequestOf = (request) => ({
 function createPrebuiltCalls({ client, calls }) {
   return Object.freeze({
     readReleaseManifest,
+    readReleaseDeclaration,
+    releaseSettingsProblem,
     /**
      * Hands a machine's app one signed prebuilt release (`vps:manage`): `{ version, app }`, the release's version and
      * the app moving to it. A release mobilynet refuses is a `prebuilt_refused` error carrying mobilynet's `field` and

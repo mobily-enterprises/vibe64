@@ -133,10 +133,10 @@ test("a secret or a root key in the Production Env is refused before anything is
   // An ordinary secret: the app's settings at mobilynet.
   assert.equal(await refusal({ ...SETTINGS, SHOP_API_KEY: "sk_live_x" }),
     `SHOP_API_KEY is a secret of shop: set it at mobilynet, in the app's settings (mn app set ${vps} shop --secret SHOP_API_KEY=…), never in the Production Env.`);
-  // A root key, secret or not: the installation's operator's alone.
+  // A root key, secret or not: the installation's operator's alone. Each name in its own sentence, by name.
   assert.equal(await refusal({ SHOP_ROOT_KEY: "x", SHOP_OWNERS: "owner@example.com" }),
-    "SHOP_ROOT_KEY is the installation operator's alone at mobilynet: it is set only through mng control restore --env, never in the Production Env. "
-      + "SHOP_OWNERS is the installation operator's alone at mobilynet: it is set only through mng control restore --env, never in the Production Env.");
+    "SHOP_OWNERS is the installation operator's alone at mobilynet: it is set only through mng control restore --env, never in the Production Env. "
+      + "SHOP_ROOT_KEY is the installation operator's alone at mobilynet: it is set only through mng control restore --env, never in the Production Env.");
   // The values given never reach the refusal.
   assert.doesNotMatch(await refusal({ SHOP_API_KEY: "sk_live_x" }), /sk_live_x/u);
 

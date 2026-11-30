@@ -13,9 +13,15 @@ import { reporterOf } from "./report.js";
 //
 // A release goes building → signature → releasing → following → live, or failed (or replaced, by a new start while it
 // waited for its signature). Building runs the line's command at the saved commit through the host's runner, which
-// gives it V64_COMMIT, V64_RELEASE_KEY (the fingerprint of the release key the person chose) and V64_RELEASE_DIR (a
-// folder of its own), and must leave there output.tar and manifest.json, which are checked against each other and the
-// key. Then it waits for the key's holder to sign the manifest where the key is: Vibe64 never holds the key. Where the
+// gives it V64_COMMIT, V64_RELEASE_KEY (the fingerprint of the release key the person chose), V64_RELEASE_SETTINGS (the
+// plain settings the release sends, the Production Env's: one JSON object of names and text, `{}` for none) and
+// V64_RELEASE_DIR (a folder of its own), and must leave there output.tar and manifest.json, which are checked against
+// each other and the key. A release that sends settings must fix each in its own declaration at exactly the value given
+// (the provider's releaseSettingsProblem), so the release key signs them with the rest; a secret, or a setting the
+// provider's installation's operator alone sets, is refused before anything is built and again in the release built,
+// by the provider's own marks, naming where the provider sets it (the owner's decision of 30 Nov 2026: every secret is
+// set at the provider, never in Vibe64). Then it waits for the key's holder to sign the manifest where the key is:
+// Vibe64 never holds the key. Where the
 // host's key may (`signRequests`), the engine asks the holder through the provider's sign request (the adapter's
 // fileSignRequest), which they approve on their own device by picking the code the host shows; each call reads the
 // request again (readSignRequest), and an approved one's signature is taken as a pasted one is, with no paste. A
@@ -35,6 +41,10 @@ const FINGERPRINT = /^[0-9a-f]{64}$/u;
 const SIGNATURE = /^[A-Za-z0-9+/]{86}==$/u;
 const MANIFEST_FILE = "manifest.json";
 const OUTPUT_FILE = "output.tar";
+// A setting's name, as the provider's declarations take one, and how many one release sends at most (a declaration
+// holds at most 100).
+const SETTING_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/u;
+const SETTINGS_MAX = 100;
 // A record keeps its newest releases, never the whole history.
 const RELEASES_KEPT = 20;
 // How many times a release the provider doesn't answer is sent in one call before the call returns, still releasing.
@@ -84,10 +94,24 @@ async function bytesOrNull(file) {
 }
 
 /**
- * What a release's command left, checked: `{ manifest, output }`, each `{ sha256, bytes }`, or the problem in words.
- * @param {any} adapter @param {string} releaseDir @param {string} key the release key the person chose
+ * The settings a release sends, by name in order, or null when they aren't settings' names with text, at most 100.
+ * @param {unknown} given
+ * @returns {Record<string, string> | null}
  */
-async function releaseFiles(adapter, releaseDir, key) {
+function sentSettings(given) {
+  if (!given || typeof given !== "object" || Array.isArray(given)) return null;
+  const entries = Object.entries(given);
+  if (entries.length > SETTINGS_MAX || entries.some(([name, value]) => !SETTING_NAME.test(name) || typeof value !== "string")) return null;
+  return Object.fromEntries(entries.sort(([one], [other]) => (one < other ? -1 : 1)));
+}
+
+/**
+ * What a release's command left, checked: `{ manifest, output }`, each `{ sha256, bytes }`, or the problem in words.
+ * A release that sends settings must fix each in its declaration at the value given, by the provider's marks.
+ * @param {any} adapter @param {string} releaseDir @param {string} key the release key the person chose
+ * @param {{ vps: string, app: string, settings: Record<string, string> }} sends what it sends, and to which app
+ */
+async function releaseFiles(adapter, releaseDir, key, { vps, app, settings }) {
   const manifestBytes = await bytesOrNull(path.join(releaseDir, MANIFEST_FILE));
   if (!manifestBytes) return { problem: `The release's command left no ${MANIFEST_FILE} in V64_RELEASE_DIR.` };
   const outputFile = path.join(releaseDir, OUTPUT_FILE);
@@ -103,6 +127,16 @@ async function releaseFiles(adapter, releaseDir, key) {
   const output = { sha256: await sha256Of(outputFile), bytes };
   if (output.bytes !== named.output.bytes || output.sha256 !== named.output.sha256) {
     return { problem: `${OUTPUT_FILE} is ${output.bytes} bytes with the SHA-256 ${output.sha256}; its manifest names ${named.output.bytes} bytes with ${named.output.sha256}.` };
+  }
+  if (Object.keys(settings).length > 0) {
+    let declaration;
+    try {
+      declaration = await adapter.readReleaseDeclaration(outputFile, named.declaration.sha256);
+    } catch (error) {
+      return { problem: error.message };
+    }
+    const problem = adapter.releaseSettingsProblem({ vps, app: { name: app }, settings, declaration });
+    if (problem) return { problem };
   }
   return { manifest: { sha256: sha256(manifestBytes), bytes: manifestBytes.length }, output };
 }
@@ -166,11 +200,15 @@ async function manifestOf(record) {
  *   `signedRelease`), needed to start one
  * @param {any} [options.record] the record saved before, or null
  * @param {(record: any) => unknown} [options.save] keeps the record, at each step
- * @param {(run: { argv: string[], commit: string, env: { V64_COMMIT: string, V64_RELEASE_KEY: string }, log: (text: string) => void }) => Promise<{ releaseDir: string }>} [options.build]
+ * @param {(run: { argv: string[], commit: string, env: { V64_COMMIT: string, V64_RELEASE_KEY: string, V64_RELEASE_SETTINGS: string },
+ *   log: (text: string) => void }) => Promise<{ releaseDir: string }>} [options.build]
  *   the host's runner: the command run at the commit in a checkout of its own, with V64_RELEASE_DIR a folder it made
  *   and answers
  * @param {{ commit: string, target: { vps: string, app: string }, key: string }} [options.start] a new release: built
  *   at the saved commit for a machine's app, with one of the project's release keys by its fingerprint
+ * @param {Record<string, string>} [options.settings] the plain settings a new release sends, by name (the Production
+ *   Env's): given to its command as V64_RELEASE_SETTINGS, each fixed in the release it builds; the record keeps their
+ *   names, never their values
  * @param {string} [options.signature] the pasted signature of the manifest of the release waiting for it
  * @param {boolean} [options.signRequests] whether the host's key may file sign requests at the provider (the adapter's
  *   fileSignRequest, readSignRequest and cancelSignRequest): a release that comes to wait for its signature asks its
@@ -189,8 +227,8 @@ async function manifestOf(record) {
  *   waiting?: { kind: "signature", manifest: { sha256: string, bytes: number }, key: string, request: any } }>}
  */
 async function signedRelease({
-  adapter, release = null, record = null, save = (kept) => kept, build, start, signature, signRequests = false, askAgain = false, wait = 0,
-  signal, report = () => {}, pause = () => {}, maxReads = FOLLOW_READS
+  adapter, release = null, record = null, save = (kept) => kept, build, start, settings = {}, signature, signRequests = false, askAgain = false,
+  wait = 0, signal, report = () => {}, pause = () => {}, maxReads = FOLLOW_READS
 }) {
   const tell = reporterOf(report);
   const kept = record ? structuredClone(record) : { format: SIGNED_RELEASE_RECORD_FORMAT, releases: [] };
@@ -246,6 +284,10 @@ async function signedRelease({
     if (!startValid(start)) {
       throw deployError("production_signed_release_start_invalid", "A signed release starts at a saved commit (its full hash), for a machine's app ({ vps, app }), with one of the project's release keys by its fingerprint.", 422);
     }
+    const sends = sentSettings(settings);
+    if (!sends) {
+      throw deployError("production_signed_release_settings_invalid", `A signed release sends at most ${SETTINGS_MAX} settings, each a name (a letter, then up to 63 letters, digits and _) with text.`, 422);
+    }
     const current = kept.releases.at(-1);
     if (current && ["releasing", "following"].includes(current.state)) {
       throw deployError("production_signed_release_busy", `The release of ${current.commit.slice(0, 12)} is being handed to ${current.target.app}: build another once it runs or fails.`, 409);
@@ -258,11 +300,16 @@ async function signedRelease({
     if (!app || app.package) {
       throw deployError("production_signed_release_target_missing", `No app ${start.target.app} of the project's releases runs on that machine: choose one it runs.`, 404);
     }
+    // A secret, or a setting the provider's operator alone sets, by the marks of the release the app runs: refused
+    // before anything is built (a name only the new release declares is judged once it is built).
+    const refused = Object.keys(sends).length > 0 ? adapter.releaseSettingsProblem({ vps: start.target.vps, app, settings: sends }) : "";
+    if (refused) throw deployError("production_signed_release_settings_refused", refused, 422);
     if (current?.state === "signature") await cancelOpen(current, "A new build replaced it: nothing was signed.");
     if (current?.state === "signature" || current?.state === "building") await keep(current, { state: "replaced" });
     const entry = {
-      name: release.name, commit: start.commit, target: { vps: start.target.vps, app: start.target.app }, key: start.key, state: "building",
-      releaseDir: null, manifest: null, output: null, signature: null, request: null, version: null, message: "", startedAt: at(), changedAt: at()
+      name: release.name, commit: start.commit, target: { vps: start.target.vps, app: start.target.app }, key: start.key, settings: Object.keys(sends),
+      state: "building", releaseDir: null, manifest: null, output: null, signature: null, request: null, version: null, message: "", startedAt: at(),
+      changedAt: at()
     };
     kept.releases = [...kept.releases, entry].slice(-RELEASES_KEPT);
     await save(kept);
@@ -270,13 +317,13 @@ async function signedRelease({
     let releaseDir;
     try {
       ({ releaseDir } = await build({
-        argv: [...release.argv], commit: start.commit, env: { V64_COMMIT: start.commit, V64_RELEASE_KEY: start.key },
+        argv: [...release.argv], commit: start.commit, env: { V64_COMMIT: start.commit, V64_RELEASE_KEY: start.key, V64_RELEASE_SETTINGS: JSON.stringify(sends) },
         log: (text) => tell({ kind: "output", step: "build", text: String(text) })
       }));
     } catch (error) {
       return fail(entry, "build", `The release's command failed: ${error.message}`);
     }
-    const files = await releaseFiles(adapter, releaseDir, start.key);
+    const files = await releaseFiles(adapter, releaseDir, start.key, { vps: start.target.vps, app: start.target.app, settings: sends });
     if (files.problem) {
       await keep(entry, { releaseDir });
       return fail(entry, "build", files.problem);

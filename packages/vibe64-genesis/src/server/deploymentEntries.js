@@ -57,9 +57,9 @@ const PRODUCTION_MANAGER_URL_MAX = 2048;
 // output.tar and manifest.json in the folder V64_RELEASE_DIR names, which the release key's holder signs where the key is.
 const SIGNED_RELEASE_PREFIX = "- Signed release";
 const SIGNED_RELEASE_LINE = /^- Signed release `([^`\r\n]+)`:[ \t]+(.+)$/u;
-// What the host gives the release's command: the saved commit, the folder it leaves the release in, and the release
-// key's fingerprint its manifest names.
-const SIGNED_RELEASE_ENVIRONMENT = Object.freeze(["V64_COMMIT", "V64_RELEASE_DIR", "V64_RELEASE_KEY"]);
+// What the host gives the release's command: the saved commit, the folder it leaves the release in, the release key's
+// fingerprint its manifest names, and the plain settings the release sends (the Production Env's, one JSON object).
+const SIGNED_RELEASE_ENVIRONMENT = Object.freeze(["V64_COMMIT", "V64_RELEASE_DIR", "V64_RELEASE_KEY", "V64_RELEASE_SETTINGS"]);
 // RFC 3986's characters, so the address is shown and linked exactly as written.
 const URL_CHARACTERS = /^[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+$/u;
 // What an application's own commands and service may do beyond an ordinary
