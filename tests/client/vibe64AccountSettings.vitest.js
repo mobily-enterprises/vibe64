@@ -161,6 +161,28 @@ describe("standalone personal AI profile settings", () => {
     vi.unstubAllGlobals();
   });
 
+  it("shows the account status its page holds rather than reading its own", () => {
+    vi.stubGlobal("window", new EventTarget());
+    const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
+    const pageAccounts = { status: ref({ personalProfile: { available: true, preferredName: "Ada" } }),
+      savePersonalAiProfileCommand: {}, refresh: vi.fn(), reloadLocalStatus: vi.fn() };
+    const onProjectPage = renderer.createApp({ ...Vibe64AuthSettingsButton, render: () => null }, { accounts: pageAccounts });
+    onProjectPage.provide(ssrContextKey, { modules: new Set() });
+    onProjectPage.mount({});
+    expect(onProjectPage._instance.setupState.accounts).toBe(pageAccounts);
+    expect(onProjectPage._instance.setupState.personalProfile.preferredName).toBe("Ada");
+    onProjectPage.unmount();
+
+    // A page that holds none (the projects list) leaves the account settings their own read.
+    const onList = renderer.createApp({ ...Vibe64AuthSettingsButton, render: () => null });
+    onList.provide(ssrContextKey, { modules: new Set() });
+    onList.mount({});
+    expect(onList._instance.setupState.accounts).not.toBe(pageAccounts);
+    expect(onList._instance.setupState.accounts.status.value).toBeNull();
+    onList.unmount();
+    vi.unstubAllGlobals();
+  });
+
   it("opens AI Accounts on the requested provider through the setup screen", async () => {
     vi.stubGlobal("window", new EventTarget());
     const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });

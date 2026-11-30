@@ -353,6 +353,25 @@ test("Save refuses before any push while a copy is behind its main, even a copy 
   assert.equal(await remoteMain(tools), toolsPeer);
 });
 
+test("a copy's work names the main commit and base it was measured against, so a page can tell what an update check changed", async (t) => {
+  const f = await fixture(t);
+  const library = await githubRepository(f, "library");
+  const tools = await githubRepository(f, "tools");
+  await prepare(f, ["library", "tools"]);
+  const inspect = async () => (await inspectConnectedCopies({
+    copies: f.copies(), project: f.project, runCommand: f.github(), session: f.session
+  })).map(copy => [copy.name, copy.canonicalCommit, copy.baseCommit, copy.behind]);
+  assert.deepEqual(await inspect(), [["library", library.base, library.base, 0], ["tools", tools.base, tools.base, 0]]);
+
+  // A check finds tools' main moved and records it: the next read is measured against that main, and says so.
+  const toolsPeer = await pushPeer(tools, "peer.txt", "peer\n");
+  const checks = await checkConnectedCopies({
+    copies: f.copies(), executionFor: f.executionFor, operationId: "check-1", project: f.project, session: f.session
+  });
+  await f.recordCommits(Object.fromEntries(checks.map(check => [check.name, { canonicalCommit: check.canonicalCommit }])));
+  assert.deepEqual(await inspect(), [["library", library.base, library.base, 0], ["tools", toolsPeer, tools.base, 1]]);
+});
+
 test("Save pushes each copy in order and records it before the next; the session's own check runs first and a refusal stops it", async (t) => {
   const f = await fixture(t);
   const library = await githubRepository(f, "library");
