@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ChildProcess } from "node:child_process";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
@@ -604,6 +605,36 @@ test("Save refuses before any copy is pushed while the session's own repository,
   assert.equal(await remoteMain(library), library.base);
   assert.equal(await remoteMain(service.own), ownPeer);
   assert.equal(await readFile(path.join(copyPath(f, "library"), "work.txt"), "utf8"), "library work\n");
+});
+
+// Every session page load reads the session's work. Its own repository and each copy are separate repositories, each
+// read by its own process, so the answer waits for the slowest of them, not for their sum.
+test("a session's work reads its own repository and its copies at the same time", async (t) => {
+  const f = await fixture(t);
+  await githubRepository(f, "library");
+  await prepare(f, ["library"]);
+  const service = await sessionService(f);
+  const reads = { [path.resolve(f.session.sourcePath)]: "own", [path.resolve(copyPath(f, "library"))]: "library" };
+  const events = [];
+  const spawn = ChildProcess.prototype.spawn;
+  ChildProcess.prototype.spawn = function recordedSpawn(options) {
+    const started = spawn.call(this, options);
+    const read = reads[path.resolve(String(options?.cwd || ""))];
+    if (read && (options?.args || []).some(arg => String(arg).endsWith("sessionWorkOperationCommand.js"))) {
+      events.push(`start ${read}`);
+      this.once("exit", () => events.push(`exit ${read}`));
+    }
+    return started;
+  };
+  let work;
+  try {
+    work = await service.inspection.inspectSessionWork(SESSION_ID);
+  } finally {
+    ChildProcess.prototype.spawn = spawn;
+  }
+  assert.deepEqual(work.connected.map(copy => [copy.name, copy.status, copy.unsaved]), [["library", "ready", false]]);
+  assert.equal(work.unsaved, false);
+  assert.deepEqual(events.slice(0, 2).sort(), ["start library", "start own"], events.join(", "));
 });
 
 test("an interrupted Save of copies alone recovers as saved once every copy it pushed is recorded", async (t) => {
