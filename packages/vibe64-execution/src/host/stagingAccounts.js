@@ -56,6 +56,7 @@ import {
 import { removeStagingAccess, STAGING_LOGIN_SHELL, stagingAccessGranted, stagingLoginShells } from "./stagingAccess.js";
 import { helperAccountDatabase, helperAccountNumberOptions, helperSystemdUnitRoot } from "./hostSettings.js";
 import { STAGING_SANDBOX_ALLOWANCES } from "./systemdUnits.js";
+import { stagingAreaRoot } from "./workspaceHiddenFolders.js";
 
 const STAGING_ACCOUNT_USERNAME_PATTERN = new RegExp(`^${STAGING_ACCOUNT_USERNAME_PREFIX}[a-f0-9]{12}$`, "u");
 const STAGING_ACCOUNT_REGISTRY_ROOT = path.join(HOST_SETTINGS_ROOT, "staging-accounts");
@@ -70,18 +71,6 @@ const PRACTICE_ID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9
 // Each registration holds a system uid for as long as it lasts, and the host's
 // system uid range is small (100-999 by default).
 const STAGING_ACCOUNT_LIMIT_PER_WORKSPACE = 100;
-
-/**
- * The folder staging accounts have their areas below, which only the host's helper settings name.
- * @param {Record<string, string>} [settings] the host's helper settings
- */
-function stagingAreaRoot(settings = helperSettings()) {
-  const configured = String(settings.VIBE64_STAGING_AREA_ROOT || "").trim();
-  if (!path.isAbsolute(configured) || path.resolve(configured) !== configured || configured === "/") {
-    throw new Error("This host's Vibe64 exec helper settings name no staging area (VIBE64_STAGING_AREA_ROOT).");
-  }
-  return configured;
-}
 
 // What an application's execution or staging service may do beyond its
 // ordinary sandbox: what its release's Deployment section asks for, each
@@ -291,10 +280,12 @@ function openAreaDirectory(parent, name = "", { gid, mode, uid }, { verify = tru
   }
 }
 
-function openStagingProjectRoot(identity = {}, { areaGid = 0, areaUid = 0, create = true } = {}) {
-  let descriptor = openSync(path.dirname(identity.areaRoot), fsConstants.O_RDONLY | fsConstants.O_DIRECTORY);
+// Root's directories of the area, from the area itself down through `names`, opened one through the other and made
+// where they are missing (unless `create` is false), never through a link.
+function openAreaDirectories(areaRoot = "", names = [], { areaGid = 0, areaUid = 0, create = true } = {}) {
+  let descriptor = openSync(path.dirname(areaRoot), fsConstants.O_RDONLY | fsConstants.O_DIRECTORY);
   try {
-    for (const name of [path.basename(identity.areaRoot), identity.workspace, identity.project]) {
+    for (const name of [path.basename(areaRoot), ...names]) {
       let next;
       if (create) {
         next = openAreaDirectory(descriptor, name, { gid: areaGid, mode: 0o711, uid: areaUid }).descriptor;
@@ -309,6 +300,20 @@ function openStagingProjectRoot(identity = {}, { areaGid = 0, areaUid = 0, creat
     closeSync(descriptor);
     throw error;
   }
+}
+
+function openStagingProjectRoot(identity = {}, options = {}) {
+  return openAreaDirectories(identity.areaRoot, [identity.workspace, identity.project], options);
+}
+
+/**
+ * Makes the workspace's own folder of the staging area (root's, 0711, as each account's area is made), and the area
+ * itself, where they are missing. Root runs it before it starts each unit for the daemon or a person, which hides that
+ * folder (workspaceHiddenFolders.js) and must find it there to hide it.
+ * @param {{ username?: string }} owner the workspace daemon's account
+ */
+function ensureStagingWorkspaceArea(owner = {}, { areaRoot = stagingAreaRoot(), areaGid = 0, areaUid = 0 } = {}) {
+  closeSync(openAreaDirectories(areaRoot, [stagingAccountWorkspace(owner)], { areaGid, areaUid }));
 }
 
 function ensureStagingArea(identity = {}, owner = {}, user = {}, {
@@ -698,6 +703,7 @@ export {
   assertStagingAreaNosuid,
   assertStagingUnitClaim,
   ensureStagingAccount,
+  ensureStagingWorkspaceArea,
   handleStagingAccountOperation,
   installedStagingUnits,
   readStagingAccountRegistration,

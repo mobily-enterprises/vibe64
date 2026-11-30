@@ -72,12 +72,15 @@ I exec "$vm" -- bash -euo pipefail -c "
   install -d -o '$owner' -g vibe64 -m 0750 '/var/lib/vibe64/$workspace'
   install -d -o '$owner' -g vibe64 -m 2770 '/var/lib/vibe64/$workspace/tmp'
   install -d -o '$owner' -g vibe64 -m 0700 '/var/lib/vibe64/$workspace/tmp/managed-execution-payloads'
-  # A managed database's folder below the workspace's services, with its administrator's password and its data.
-  for folder in services services/postgresql services/postgresql/data; do
+  # Two managed databases' folders below the workspace's services, each with its administrator's password, one with
+  # its data.
+  for folder in services services/postgresql services/postgresql/data services/mariadb; do
     install -d -o '$owner' -g vibe64 -m 0700 \"/var/lib/vibe64/$workspace/\$folder\"
   done
   install -o '$owner' -g vibe64 -m 0600 /dev/null '/var/lib/vibe64/$workspace/services/postgresql/admin-password'
   echo service-admin-secret > '/var/lib/vibe64/$workspace/services/postgresql/admin-password'
+  install -o '$owner' -g vibe64 -m 0600 /dev/null '/var/lib/vibe64/$workspace/services/mariadb/admin-password'
+  echo other-service-secret > '/var/lib/vibe64/$workspace/services/mariadb/admin-password'
   # A Staging application's area, as the helper makes it: root's folders down to the project's, and the daemon's
   # handover folder there, holding the application's environment and start script.
   install -d -o root -g root -m 0755 /etc/vibe64

@@ -12,9 +12,10 @@ import {
   stagingSandboxAllowances,
   assertStagingAreaNosuid,
   assertStagingUnitClaim,
+  ensureStagingWorkspaceArea,
   registeredStagingAccount
 } from "./stagingAccounts.js";
-import { helperCommandPath, javaTemporaryOptions, readEnvironmentFile } from "./commandEnvironment.js";
+import { helperCommandPath, helperSettings, javaTemporaryOptions, readEnvironmentFile } from "./commandEnvironment.js";
 import {
   ensureGroup,
   MANAGED_ROOT,
@@ -36,6 +37,12 @@ import {
 } from "./hostFiles.js";
 import { ensureEditorPrivateState } from "./editorPrivateState.js";
 import { ensureManagedExecutionPayloadFolder } from "./helperPayload.js";
+import {
+  assertManagedServiceFolder,
+  ensureManagedServicesFolder,
+  hostHasStagingArea,
+  stagingAreaRoot
+} from "./workspaceHiddenFolders.js";
 import { helperCommand, helperRuntimePackRoot, helperSystemdUnitRoot, SYSTEMD_UNIT_ROOT } from "./hostSettings.js";
 import {
   assertSafeManagedServicePath,
@@ -43,6 +50,7 @@ import {
   assertValidManagedServiceProcessModel,
   assertValidManagedServiceUnitName,
   stagingUnitFile,
+  managedServiceFolder,
   managedServiceUnit,
   managedSystemdUnitPath,
   stagingUnitPort,
@@ -171,6 +179,9 @@ function handleManagedServiceOperation(payload = {}) {
   const pidFile = processModel === "forking"
     ? resolveAllowedManagedServicePath(payload.pidFile, owner)
     : "";
+  // Its own folder of the workspace's services, which its unit alone gets back: the one its paths all lie in.
+  const serviceFolder = assertManagedServiceFolder(owner, managedServiceFolder(owner, [workingDirectory, startScript, pidFile]));
+  const settings = helperSettings();
   const unitRoot = helperSystemdUnitRoot();
   const unitPath = managedSystemdUnitPath(unitName, owner, unitRoot);
   const unit = managedServiceUnit({
@@ -178,7 +189,9 @@ function handleManagedServiceOperation(payload = {}) {
     pidFile,
     processModel,
     runtimePackRoot: helperRuntimePackRoot(),
+    serviceFolder,
     servicePath: helperCommandPath(),
+    settings,
     startScript,
     unitName,
     workingDirectory
@@ -188,10 +201,12 @@ function handleManagedServiceOperation(payload = {}) {
     pidFile,
     unitName
   });
-  // Its unit hides the daemon's private state and the editor's payload folder, and pins the folders above each, which
-  // must be there to be hidden.
+  // Its unit hides the daemon's private state, the editor's payload folder, the workspace's Staging area and its
+  // services folder, and pins the folders above the first two, which must all be there to be hidden.
   ensureEditorPrivateState(owner, groupId);
   ensureManagedExecutionPayloadFolder(owner, groupId);
+  ensureManagedServicesFolder(owner, groupId);
+  if (hostHasStagingArea(settings)) ensureStagingWorkspaceArea(owner, { areaRoot: stagingAreaRoot(settings) });
   // Started on demand only: a staging service that Requires= it starts it at
   // boot, and every other use starts it through this action again.
   installSystemdUnit({

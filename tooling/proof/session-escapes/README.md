@@ -33,8 +33,8 @@ Inside the VM, `run.sh` makes by hand what a managed host's setup would make:
   private state below them, holding a secret the tests look for, and the
   workspace's folders (`/var/lib/vibe64/proof`, its `tmp` and the editor's
   payload folder there), with a managed host's owners and modes.
-- **A managed database's folder** below the workspace's `services`, with an
-  administrator's password and a `data` folder.
+- **Two managed databases' folders** below the workspace's `services`, each
+  with an administrator's password, one with a `data` folder.
 - **A Staging application's area**, named by the helper's settings
   (`/etc/vibe64/exec-helper.env`'s `VIBE64_STAGING_AREA_ROOT`): root's folders
   down to the project's, and the daemon's handover folder there, holding the

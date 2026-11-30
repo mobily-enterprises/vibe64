@@ -11,12 +11,14 @@ import process from "node:process";
 
 import {
   checkedStagingEnvironmentFile,
+  ensureStagingWorkspaceArea,
   stagingSandboxAllowances,
   resolveStagingAccountCwd
 } from "./stagingAccounts.js";
 import {
   ALLOWED_COMMANDS,
   helperChildEnv,
+  helperSettings,
   managedExecutionRuntimeBase,
   readEnvironmentFile,
   resolveAllowedCwd,
@@ -59,6 +61,14 @@ import {
 } from "./managedWorkflows.js";
 import { editorPrivateStateLines, ensureEditorPrivateState } from "./editorPrivateState.js";
 import { ensureManagedExecutionPayloadFolder, managedExecutionPayloadFolderLines } from "./helperPayload.js";
+import {
+  assertManagedServiceFolder,
+  ensureManagedServicesFolder,
+  hostHasStagingArea,
+  managedServicesLines,
+  stagingAreaRoot,
+  stagingWorkspaceAreaLines
+} from "./workspaceHiddenFolders.js";
 import { linuxProcessStat, processEnded } from "../server/runtime/processEnded.js";
 import { accountUnitLines, NO_NEW_PRIVILEGES_COMMAND } from "./systemdUnits.js";
 
@@ -165,6 +175,13 @@ function handleManagedExecutionOperation(payload = {}) {
     throw new Error("Sandbox allowances require a staging account's own execution.");
   }
   const sandboxAllowances = stagingAccount ? stagingSandboxAllowances(payload.sandboxAllowances) : [];
+  // The one folder of the workspace's services an operation the editor runs for that service may see (its
+  // administration over its socket, a SQLite database's operation): only the daemon's own executions ever see one.
+  const serviceFolder = payload.serviceFolder === undefined || payload.serviceFolder === "" ? "" : payload.serviceFolder;
+  if (serviceFolder && (stagingAccount || targetUser.username !== owner.username)) {
+    throw new Error("A managed service's folder is seen only by the workspace daemon's own executions.");
+  }
+  if (serviceFolder) assertManagedServiceFolder(owner, serviceFolder);
   const memoryMaxBytes = managedExecutionInteger(
     payload.memoryMaxBytes,
     MANAGED_EXECUTION_MEMORY_MIN_BYTES,
@@ -226,9 +243,12 @@ function handleManagedExecutionOperation(payload = {}) {
   }, { privateDirectory: mode === "detached" });
   // The runner reads its command as the target user, with no privilege to lend.
   const runnerPayloadPath = path.join(receiptRoot, "command.json");
+  const settings = helperSettings();
   if (!stagingAccount) {
     ensureEditorPrivateState(owner, groupId);
     ensureManagedExecutionPayloadFolder(owner, groupId);
+    ensureManagedServicesFolder(owner, groupId);
+    if (hostHasStagingArea(settings)) ensureStagingWorkspaceArea(owner, { areaRoot: stagingAreaRoot(settings) });
   }
 
   const helperPath = helperCommand();
@@ -245,6 +265,11 @@ function handleManagedExecutionOperation(payload = {}) {
     ...(stagingAccount ? [] : editorPrivateStateLines(owner)).map((line) => `--property=${line}`),
     // Nor the editor's payload folder, where root reads the editor's requests (managedExecutionPayloadFolderLines).
     ...(stagingAccount ? [] : managedExecutionPayloadFolderLines(owner)).map((line) => `--property=${line}`),
+    // Nor the workspace's own folder of the Staging area, where the editor hands each application its environment and
+    // start script (stagingWorkspaceAreaLines).
+    ...(stagingAccount ? [] : stagingWorkspaceAreaLines(owner, settings)).map((line) => `--property=${line}`),
+    // Nor its managed services' folders, but for the one the editor named for its own operation (managedServicesLines).
+    ...(stagingAccount ? [] : managedServicesLines(owner, serviceFolder)).map((line) => `--property=${line}`),
     `--property=WorkingDirectory=${cwd}`,
     "--property=KillMode=control-group",
     `--property=ExitType=${managedExecutionExitType(kind, mode)}`,

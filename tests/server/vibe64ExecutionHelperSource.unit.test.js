@@ -35,7 +35,11 @@ import {
   stopManagedServiceUnit
 } from "../../packages/vibe64-execution/src/host/serviceOperations.js";
 import { editorPrivateStateLine, editorPrivateStateLines } from "../../packages/vibe64-execution/src/host/editorPrivateState.js";
-import { stagingUnitFile, managedServiceUnit } from "../../packages/vibe64-execution/src/host/systemdUnits.js";
+import { stagingUnitFile, managedServiceFolder, managedServiceUnit } from "../../packages/vibe64-execution/src/host/systemdUnits.js";
+import {
+  managedServicesLines,
+  stagingWorkspaceAreaLines
+} from "../../packages/vibe64-execution/src/host/workspaceHiddenFolders.js";
 import {
   RUNTIME_PACKS,
   VIBE64_INTERACTIVE_RUNTIME_PACKS
@@ -488,8 +492,8 @@ test("release and managed service units name the runtime pack folder beside thei
 test("execution helper gives daemon-owned services the shared primary group, and staging services their application's", async () => {
   const source = await helperSource();
 
-  assert.match(source, /function serviceAccountUnitLines\(owner = \{\}\)/u);
-  assert.equal(source.match(/\.\.\.serviceAccountUnitLines\(owner\)/gu)?.length, 1, "managed services");
+  assert.match(source, /function serviceAccountUnitLines\(owner = \{\}, \{ serviceFolder = "", settings = \{\} \} = \{\}\)/u);
+  assert.equal(source.match(/\.\.\.serviceAccountUnitLines\(owner, \{ serviceFolder, settings \}\)/gu)?.length, 1, "managed services");
   const release = source.slice(source.indexOf("function stagingUnitFile("), source.indexOf("function managedServiceUnit("));
   assert.match(release, /\.\.\.accountUnitLines\(user, \{ sandboxAllowances \}\),/u);
   assert.match(source, /`Group=\$\{VIBE64_GROUP\}`/u);
@@ -1264,4 +1268,55 @@ test("every unit hides the editor's payload folder and pins the folder above it"
   const source = await helperSource();
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedExecutionPayloadFolderLines\(owner\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+});
+
+// Two more folders of the workspace hold what the editor alone may read, and both are the daemon's, as every session
+// is: its own folder of the Staging area (each application's environment and start script, in its handover folder) and
+// its services folder (each database's administrator's password and data). Every unit for the daemon or a person
+// hides both; a managed service's unit, and an operation the editor runs for one service, gets that one service's
+// folder back in an empty, read-only services folder. tests/server/sessionEscapesHost.unit.test.js makes the reads,
+// the move and the rewrite on a real systemd.
+test("no unit sees the workspace's Staging area, and a managed service sees its own folder of the services alone", async () => {
+  const owner = { home: "/home/v64d_acme", username: "v64d_acme" };
+  const settings = { VIBE64_STAGING_AREA_ROOT: "/var/lib/vibe64-staging" };
+  const unit = managedServiceUnit({ owner, serviceFolder: "postgresql", servicePath: "/usr/bin", settings,
+    startScript: "/var/lib/vibe64/acme/services/postgresql/start", unitName: "vibe64-managed-acme-postgresql.service",
+    workingDirectory: "/var/lib/vibe64/acme/services/postgresql" }).split("\n");
+  for (const line of [
+    "InaccessiblePaths=-/var/lib/vibe64-staging/acme",
+    "TemporaryFileSystem=/var/lib/vibe64/acme/services:ro",
+    "BindPaths=/var/lib/vibe64/acme/services/postgresql"
+  ]) assert.ok(unit.includes(line), `${line}\n${unit.join("\n")}`);
+  assert.ok(!unit.includes("InaccessiblePaths=-/var/lib/vibe64/acme/services"), unit.join("\n"));
+  // An execution sees no service's folder, unless the editor names one for its own operation for that service.
+  assert.deepEqual(managedServicesLines(owner), ["InaccessiblePaths=-/var/lib/vibe64/acme/services"]);
+  assert.deepEqual(managedServicesLines(owner, "mariadb"), [
+    "TemporaryFileSystem=/var/lib/vibe64/acme/services:ro",
+    "BindPaths=/var/lib/vibe64/acme/services/mariadb"
+  ]);
+  for (const name of ["..", ".", "a/b", "-x", "a b"]) {
+    assert.throws(() => managedServicesLines(owner, name), /managed service folder name/u, name);
+  }
+  // A host without a Staging area has nothing of one to hide.
+  assert.deepEqual(stagingWorkspaceAreaLines(owner, {}), []);
+  assert.deepEqual(stagingWorkspaceAreaLines(owner, settings), ["InaccessiblePaths=-/var/lib/vibe64-staging/acme"]);
+  const source = await helperSource();
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : stagingWorkspaceAreaLines\(owner, settings\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedServicesLines\(owner, serviceFolder\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+});
+
+// A managed service's unit gets back the one folder all its paths lie in, directly below the services folder: never
+// the services folder itself, nor a service whose paths name two folders.
+test("a managed service's own folder is the one folder all its paths lie in", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-services-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const owner = { username: "v64d_acme" };
+  const at = (...parts) => path.join(root, ...parts);
+  assert.equal(managedServiceFolder(owner, [at("postgresql"), at("postgresql", "start"), ""], root), "postgresql");
+  assert.equal(managedServiceFolder(owner, [at("mariadb", "run"), at("mariadb", "start"), at("mariadb", "run", "pid")], root),
+    "mariadb");
+  for (const paths of [[root, at("postgresql", "start")], [at("postgresql"), at("mariadb", "start")], [], ["/elsewhere/start"]]) {
+    assert.throws(() => managedServiceFolder(owner, paths, root), /one folder of its own/u, paths.join(" "));
+  }
 });

@@ -438,9 +438,21 @@ function normalizeVibe64CommandRequest(input = {}) {
       "vibe64_command_temp_directory_invalid"
     );
   }
+  // The one folder of the workspace's managed services (a database's) that an operation the editor runs for that
+  // service sees: on a managed host every other unit sees none of them. Only the daemon's own commands name one, never
+  // a person's or an application's.
+  const serviceFolder = request.serviceFolder ?? "";
+  if (typeof serviceFolder !== "string" || (serviceFolder && (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(serviceFolder) ||
+      (request.actor ?? "daemon") !== "daemon" || stagingAccount))) {
+    throw commandRequestError(
+      "A managed service's folder belongs only to the workspace daemon's own commands, named by one plain folder name.",
+      "vibe64_command_service_folder_invalid"
+    );
+  }
   return {
     actor: normalizeEnum(request.actor, VIBE64_COMMAND_ACTORS, "daemon", "actor"),
     stagingAccount,
+    serviceFolder,
     allowedRoots: normalizeAbsolutePaths(request.allowedRoots),
     args: normalizeCommandArgs(request.args, {
       mode

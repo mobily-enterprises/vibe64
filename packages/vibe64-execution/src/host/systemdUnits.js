@@ -16,6 +16,7 @@ import { editorPrivateStateLines } from "./editorPrivateState.js";
 import { managedExecutionPayloadFolderLines } from "./helperPayload.js";
 import { canonicalPath, relativePathParts } from "./hostFiles.js";
 import { helperSystemdUnitRoot, RUNTIME_PACK_ROOT_ENV } from "./hostSettings.js";
+import { managedServicesLines, stagingWorkspaceAreaLines } from "./workspaceHiddenFolders.js";
 
 // The host provider's runtime folder: where the agent of the provider that made the machine hands the editor's own
 // service what it alone may read, credentials among them, as files of the workspace's own account, which every agent,
@@ -226,8 +227,9 @@ function managedSystemdUnitPath(unitName = "", owner = {}, unitRoot = helperSyst
 }
 
 // A managed service runs as the daemon, without the daemon's private state (whose folders it cannot move, either),
-// the editor's payload folder or the host provider's runtime folder.
-function serviceAccountUnitLines(owner = {}) {
+// the editor's payload folder, the workspace's Staging area, any other service's folder or the host provider's runtime
+// folder: of the workspace's services folder it sees its own folder alone (workspaceHiddenFolders.js).
+function serviceAccountUnitLines(owner = {}, { serviceFolder = "", settings = {} } = {}) {
   return [
     `User=${systemdUnitSafeValue(owner.username)}`,
     `Group=${VIBE64_GROUP}`,
@@ -235,8 +237,22 @@ function serviceAccountUnitLines(owner = {}) {
     "UMask=0007",
     ...editorPrivateStateLines(owner),
     ...managedExecutionPayloadFolderLines(owner),
+    ...stagingWorkspaceAreaLines(owner, settings),
+    ...managedServicesLines(owner, serviceFolder),
     HOST_PROVIDER_RUNTIME_LINE
   ];
+}
+
+// The one folder directly below the workspace's services folder that all of a managed service's paths lie in: the
+// folder its unit alone gets back. A service whose paths name the services folder itself, or two folders, has none.
+function managedServiceFolder(owner = {}, paths = [], root = canonicalPath(managedServiceRoot(owner))) {
+  const folders = new Set(paths.filter(Boolean).map((candidate) => relativePathParts(root, candidate)[0] || ""));
+  const [folder = ""] = folders;
+  if (folders.size !== 1 || !folder) {
+    throw new Error("Vibe64 exec helper rejected a managed service whose paths are not all in one folder of its own " +
+      "below the workspace's services folder.");
+  }
+  return folder;
 }
 
 function serviceResourceUnitLines(owner = {}) {
@@ -332,7 +348,9 @@ function managedServiceUnit({
   pidFile = "",
   processModel = "simple",
   runtimePackRoot = "",
+  serviceFolder = "",
   servicePath = "",
+  settings = {},
   startScript = "",
   unitName = "",
   workingDirectory = ""
@@ -346,7 +364,7 @@ function managedServiceUnit({
     "",
     "[Service]",
     `Type=${normalizedProcessModel}`,
-    ...serviceAccountUnitLines(owner),
+    ...serviceAccountUnitLines(owner, { serviceFolder, settings }),
     ...serviceResourceUnitLines(owner),
     `WorkingDirectory=${systemdUnitSafeValue(workingDirectory)}`,
     ...serviceEnvironmentLines({ runtimePackRoot, servicePath }),
@@ -381,6 +399,7 @@ export {
   assertValidManagedServiceProcessModel,
   assertValidManagedServiceUnitName,
   stagingUnitFile,
+  managedServiceFolder,
   managedServiceUnit,
   managedSystemdUnitPath,
   stagingUnitPort,

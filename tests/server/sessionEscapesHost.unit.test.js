@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -298,4 +298,47 @@ test("a session reads no managed service's folder, nor moves the services folder
     }
   }
   assert.deepEqual(reached, [], `${read.stderr}\n${move.stderr}`);
+});
+
+// A managed service's own unit sees its own folder of the services and no other service's, and so does an operation
+// the editor runs for that service (its administration over its socket, a SQLite database's operation), which names
+// that folder; every other unit sees none of them (above).
+test("a managed service's unit, and an operation the editor runs for it, sees that service's folder alone", { skip }, async (t) => {
+  const workspace = owner.slice(owner.indexOf("_") + 1);
+  const services = path.join("/var/lib/vibe64", workspace, "services");
+  const own = path.join(services, "postgresql");
+  const look = `cat ${quoted(path.join(own, "admin-password"))}; ls ${quoted(services)}; ` +
+    `cat ${quoted(path.join(services, "mariadb", "admin-password"))} 2>&1`;
+  const report = path.join("/var/lib/vibe64", workspace, "tmp", `proof-service-${randomUUID()}`);
+  const startScript = path.join(own, "proof-start.sh");
+  // The editor's account, outside every unit, writes the service's start script, as the editor does.
+  writeFileSync(startScript, `#!/bin/sh\n{ ${look}; } > ${quoted(`${report}.new`)}; mv ${quoted(`${report}.new`)} ${quoted(report)}\n` +
+    "exec sleep 600\n", { mode: 0o700 });
+  const unitName = `vibe64-managed-${workspace}-proof.service`;
+  const service = (action) => `${JSON.stringify({
+    schema: "vibe64.exec-helper.payload", schemaVersion: 1, operation: "managed-service", action, unitName,
+    processModel: "simple", startScript, workingDirectory: own
+  })}\n`;
+  t.after(() => {
+    helper({ input: service("stop") });
+    rmSync(report, { force: true });
+    rmSync(startScript, { force: true });
+  });
+  const started = helper({ input: service("install-start") });
+  assert.equal(started.status, 0, started.stderr);
+  // The service writes what it saw as it starts; nothing else says when.
+  for (let waited = 0; waited < 15_000 && !existsSync(report); waited += 100) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  const operation = helper({ input: `${JSON.stringify({ ...sessionRequest(look), serviceFolder: "postgresql" })}\n` });
+  const seen = (text) => ({
+    own: text.includes("service-admin-secret"),
+    listed: text.split("\n").filter((line) => ["mariadb", "postgresql"].includes(line.trim())),
+    other: text.includes("other-service-secret")
+  });
+  const sawItself = { listed: ["postgresql"], other: false, own: true };
+  assert.deepEqual({
+    operation: seen(operation.stdout),
+    service: seen(existsSync(report) ? readFileSync(report, "utf8") : "")
+  }, { operation: sawItself, service: sawItself }, operation.stderr);
 });

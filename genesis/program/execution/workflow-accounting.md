@@ -30,6 +30,7 @@ can measure their simultaneous memory use and retain a trustworthy final peak.
 - `packages/vibe64-execution/src/host/stagingLogin.js`
 - `packages/vibe64-execution/src/host/hostSettings.js`
 - `packages/vibe64-execution/src/host/editorPrivateState.js`
+- `packages/vibe64-execution/src/host/workspaceHiddenFolders.js`
 - `packages/vibe64-execution/src/host/executionReceipts.js`
 - `packages/vibe64-execution/src/host/executionState.js`
 - `packages/vibe64-execution/src/server/policy/cwdPolicy.js`
@@ -586,7 +587,26 @@ path where nothing is, with the private state readable where the rename put it.
 Inside the unit each pinned folder, and the hidden folder, is a mount point,
 which `rename(2)` and `rmdir(2)` refuse (`EBUSY`) from any path and in any
 namespace the unit makes (`pinnedHiddenFolderLines`); the home's own parent is
-the host's, which the daemon cannot write. Every unit the helper starts, executions, managed services and
+the host's, which the daemon cannot write. Two more folders of the workspace
+are the daemon's and hold what the editor alone reads, so the same units hide
+them too (`workspaceHiddenFolders.js`): the workspace's own folder of the
+Staging area, where the editor hands each application its environment and
+start script in its handover folder (`stagingWorkspaceAreaLines`, on a host
+whose helper settings name a Staging area; root's folders lead down to it and
+it is root's, so nothing moves it), and the workspace's services folder, where
+each managed database keeps its administrator's password and its data
+(`managedServicesLines`; hidden, it is a mount point inside the unit, so no
+session moves it either). Root makes both, where they are missing, before it
+starts such a unit. A managed service's own unit sees the one folder below the
+services folder that its working folder, start script and PID file all lie in
+(`managedServiceFolder`), and no other: the services folder is an empty,
+read-only folder there (`TemporaryFileSystem=`) with that folder bound back,
+since nothing bound below an `InaccessiblePaths=` folder can be reached. An
+operation the editor runs for one service (its administration over its socket,
+a SQLite database's operation) names that folder as its command's
+`serviceFolder`, which only the daemon's own commands may name, and gets it back
+the same way; root refuses a name that is not a plain folder of the daemon's
+directly below the services folder, reached without a link. Every unit the helper starts, executions, managed services and
 staging services alike, also hides the host provider's runtime folder
 (`HOST_PROVIDER_RUNTIME_LINE` in `systemdUnits.js`), where the agent of the
 provider that made the machine hands the editor's own service credentials as
