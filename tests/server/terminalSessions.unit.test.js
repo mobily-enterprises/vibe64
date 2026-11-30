@@ -771,9 +771,19 @@ test("terminal sessions do not close subscribed terminals during detached cleanu
     });
     assert.equal(subscription.ok, true);
 
-    // jskit-test: fixed-wait - the window, ten of its 25 ms idle timeouts, in which the subscribed terminal must stay open
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    assert.equal(readTerminalSession(session.id, { namespace }).ok, true);
+    // An unsubscribed terminal beside it, idle past its threshold as well: the cleanup that closes it goes through
+    // every detached terminal of the namespace, the subscribed one included.
+    const sentinel = startTerminalSession({
+      args: longRunningNodeArgs(),
+      command: process.execPath,
+      commandPreview: "node unsubscribed",
+      detachedIdleTimeoutMs: 25,
+      namespace
+    });
+    await waitFor(() => readTerminalSession(sentinel.id, { namespace }).ok === false);
+    const subscribed = readTerminalSession(session.id, { namespace });
+    assert.equal(subscribed.ok, true);
+    assert.equal(subscribed.status, "running");
     subscription.unsubscribe();
     await waitFor(() => readTerminalSession(session.id, { namespace }).ok === false);
   } finally {
