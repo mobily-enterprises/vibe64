@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { connect as netConnect } from "node:net";
 import os from "node:os";
@@ -130,9 +131,9 @@ test("a peer's reset of any editor connection, or an address that is not one, le
     const socket = netConnect({ host: "127.0.0.1", port: editor.port });
     socket.on("error", () => {});
     await once(socket, "connect");
-    socket.write(`GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:${editor.port}\r\n`);
-    // jskit-test: fixed-wait - the window in which the editor reads the unfinished head, which it answers nothing to, before the reset arrives
-    await delay(50);
+    await new Promise((resolve) => socket.write(`GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:${editor.port}\r\n`, resolve));
+    // The editor answers nothing to an unfinished head: the reset comes once it has read it.
+    await waitFor(() => editorReadAll(socket.localPort, editor.port), "the editor read the unfinished head");
     socket.resetAndDestroy();
     await editor.settle();
     editor.assertRunning();
@@ -274,6 +275,26 @@ async function echo(socket, text) {
   const reply = once(socket, "message");
   socket.send(text);
   return String((await withTimeout(reply, "the Preview's app answered"))[0]);
+}
+
+/**
+ * Whether the editor has read all a loopback client sent it, from the kernel's TCP socket table (Linux): the client's
+ * end holds no byte the editor's end has not acknowledged, so all of it reached the editor's end, and the editor's end
+ * holds none the editor has not read.
+ * @param {number} clientPort
+ * @param {number} editorPort
+ */
+function editorReadAll(clientPort, editorPort) {
+  const end = (local, remote) => `0100007F:${local.toString(16).toUpperCase().padStart(4, "0")} ` +
+    `0100007F:${remote.toString(16).toUpperCase().padStart(4, "0")}`;
+  const queues = (local, remote) => {
+    const row = readFileSync("/proc/net/tcp", "utf8").split("\n").find((line) => line.includes(end(local, remote)));
+    const [unacknowledged, unread] = (row?.trim().split(/\s+/u)[4] || "").split(":").map((value) => Number.parseInt(value, 16));
+    return row ? { unacknowledged, unread } : null;
+  };
+  const client = queues(clientPort, editorPort);
+  const editorEnd = queues(editorPort, clientPort);
+  return client?.unacknowledged === 0 && editorEnd?.unread === 0;
 }
 
 async function waitFor(check, description) {
