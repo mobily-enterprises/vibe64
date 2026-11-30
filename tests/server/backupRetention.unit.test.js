@@ -52,9 +52,9 @@ test("copied old timestamps get a fresh retention window and symlink roots are r
 
 test("upgrade retention requires a valid completion ledger, age and an idle upgrade lock", async (t) => {
   const systemRoot = await fixture(t);
-  const root = path.join(systemRoot, "upgrades");
-  // The ledger and the lock are in the editor's private state; the backups beside the state they copy.
+  // The ledger, the lock and the backups are all in the editor's private state.
   const ledgerRoot = path.join(systemRoot, "editor-private/upgrades");
+  const root = ledgerRoot;
   await mkdir(ledgerRoot, { recursive: true });
   const id = "20260923-codex-login-id";
   for (const name of [id, "20260923-routing-v2", "manual-recovery"]) {

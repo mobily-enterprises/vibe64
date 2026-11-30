@@ -118,13 +118,13 @@ test("an apply reads every chat once, at either size, and a start after it reads
     const f = await workspace(t, size);
     let started = await bytesRead();
     // A host's check before its apply (a standalone check) reads every chat once, and repacks no archive.
-    assert.deepEqual((await f.run(false)).pending, [chatUpgradeId, "20261125-agent-run-history", "20261129-chat-history-segments", "20261130-chat-history-revisions"]);
+    assert.deepEqual((await f.run(false)).pending, [chatUpgradeId, "20261125-agent-run-history", "20261129-chat-history-segments", "20261130-chat-history-revisions", "20261201-private-secret-stores"]);
     assert.equal(f.preparations(), 2, "one read of each project's chats");
     const check = await bytesRead() - started;
     started = await bytesRead();
     // The apply reads them once more, in its check, and publishes what that check prepared: before, its apply read them
     // all a third time.
-    assert.deepEqual((await f.run(true)).applied, [chatUpgradeId, "20261125-agent-run-history", "20261129-chat-history-segments", "20261130-chat-history-revisions"]);
+    assert.deepEqual((await f.run(true)).applied, [chatUpgradeId, "20261125-agent-run-history", "20261129-chat-history-segments", "20261130-chat-history-revisions", "20261201-private-secret-stores"]);
     assert.equal(f.preparations(), 2, "the apply reads each project's chats once");
     const apply = await bytesRead() - started;
     for (const store of f.stores) {
@@ -235,8 +235,11 @@ test("an apply prepares again what changed since its check, and never publishes 
       prepareUpdates: unstaged }), /left a file unstaged for a preparation that is published/u);
   }
   assert.equal(await readFile(path.join(input, "one.txt"), "utf8"), before, "nothing published");
-  await assert.rejects(publishStateUpgradeFiles({ systemRoot, apply: false, backupRoot, plan: createStateUpgradePlan(), report() {},
-    inputs: async () => [path.join(systemRoot, "upgrades")], async prepareUpdates() { return []; } }), /inputs must be folders of its own state/u);
+  // The upgrades' own folders, where earlier editors kept them and in the private state, are never an upgrade's input.
+  for (const own of ["upgrades", "editor-private/upgrades", "editor-private/upgrades/backups"]) {
+    await assert.rejects(publishStateUpgradeFiles({ systemRoot, apply: false, backupRoot, plan: createStateUpgradePlan(), report() {},
+      inputs: async () => [path.join(systemRoot, own)], async prepareUpdates() { return []; } }), /inputs must be folders of its own state/u, own);
+  }
 });
 
 test("a chat still in the per-turn layout is refused by the apply even after a check that counted it", async t => {
