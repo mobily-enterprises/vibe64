@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -45,6 +46,25 @@ async function until(read, description, timeout = 15_000) {
     if (Date.now() - started > timeout) throw new Error(`Timed out waiting for ${description}.`);
     await delay(25);
   }
+}
+
+// A refresh starts on its own only when the scheduler's timer fires (pageRefreshes.js arm, the one caller of fire), and a
+// pickup arms it for the due times it keeps, so the timers a pickup armed in its own async context say whether a due
+// time it read can start a refresh: a pass-through setTimeout records them.
+async function timersArmedBy(t, work) {
+  const scope = new AsyncLocalStorage();
+  const armed = [];
+  const realSetTimeout = globalThis.setTimeout;
+  const spy = t.mock.method(globalThis, "setTimeout", (callback, wait, ...values) => {
+    if (scope.getStore()) armed.push(wait);
+    return realSetTimeout(callback, wait, ...values);
+  });
+  try {
+    await scope.run(true, work);
+  } finally {
+    spy.mock.restore();
+  }
+  return armed;
 }
 
 function alive(pid) {
@@ -276,9 +296,7 @@ test("a failing refresh keeps the last good version and says why, with its log, 
 
   // A paused schedule starts nothing when its time comes.
   world.skew = Date.parse(paused.refresh.nextAt) - Date.now() + MINUTE;
-  await world.pages.resumeRefreshes();
-  // jskit-test: fixed-wait - the window in which the paused page's due time must start no refresh
-  await delay(300);
+  assert.deepEqual(await timersArmedBy(t, () => world.pages.resumeRefreshes()), [], "the paused page's due time arms no refresh");
   assert.equal((await world.runs(page.id)).length, 4);
 
   const resumed = (await world.inProject(() => world.pages.resumeRefresh({ pageId: page.id, by: bob }))).page;
@@ -315,9 +333,7 @@ test("a running refresh can always be cancelled, and archiving a page stops its 
   await until(() => !alive(second), "the archived page's script to stop", 5000);
   await assert.rejects(world.refreshNow(page.id), { code: "vibe64_pages_archived" });
   world.skew = Date.parse(stopped.refresh.nextAt) - Date.now() + MINUTE;
-  await world.pages.resumeRefreshes();
-  // jskit-test: fixed-wait - the window in which the archived page's due time must start no refresh
-  await delay(300);
+  assert.deepEqual(await timersArmedBy(t, () => world.pages.resumeRefreshes()), [], "the archived page's due time arms no refresh");
   assert.equal((await world.runs(page.id)).length, 2, "an archived page's time comes and goes");
 
   const restored = (await world.inProject(() => world.pages.restorePage({ pageId: page.id }))).page;
@@ -347,7 +363,7 @@ test("a schedule refreshes on time, and turns missed while Vibe64 was stopped co
   world.startPages();
   await world.pages.resumeRefreshes();
   const caughtUp = await world.settled(page.id, 2);
-  // jskit-test: fixed-wait - the window in which the turns missed while stopped must start no second catch-up
+  // jskit-test: fixed-wait - the window in which the turns missed while stopped must start no second catch-up: the scheduler arms its timer for the due time it keeps (pageRefreshes.js arm, from the private `due` map), which the catch-up's run, its finish and its next turn each re-arm, so no armed timer alone says the next turn is in the future, and nothing reads that due time; an accessor for it (createPageRefreshes returning the earliest due time it holds) would let the test check it against the clock instead
   await delay(300);
   assert.equal((await world.runs(page.id)).length, 2);
   assert.equal(caughtUp.version, 3);
