@@ -156,7 +156,7 @@ async function commitInCopy(f, name, file, content) {
  * `sessionAccess(runtime)` gives the service a real session access (its agent-write lock) in place of
  * one that runs every write at once. `ownFiles` are on the project's main before the session clones it;
  * `connectedSaveRunner` and `bumpConnectedDependencies` stand in for the workspace recipe's Save
- * commands and Project's published-version moves.
+ * commands and Project's published-version moves; `runProjectSourceExclusive` for Project's source lock.
  */
 async function sessionService(f, {
   bumpConnectedDependencies = async () => ({ lines: [], bumped: [] }),
@@ -164,6 +164,7 @@ async function sessionService(f, {
   invalidateWorkspaceSetup = async () => {},
   ownFiles = {},
   requirePullRequest = false,
+  runProjectSourceExclusive = (operation) => operation(),
   sessionAccess: accessFor = null,
   workspacePreparation = null
 } = {}) {
@@ -198,7 +199,7 @@ async function sessionService(f, {
     readCurrentProject: async () => projectRecord,
     recordCompositionPins: async ({ pins }) => recordCompositionPins({ sourceRoot: f.session.sourcePath, connections: await connections(), pins }),
     readRepositoryWorkflow: async () => ({ requirePullRequest }),
-    runProjectSourceExclusive: (operation) => operation()
+    runProjectSourceExclusive
   };
   const sessionAccess = accessFor ? accessFor(runtime) : {
     runMainAgentWrite: (_sessionId, _options, operation) => operation({ runtime, session: f.session }),

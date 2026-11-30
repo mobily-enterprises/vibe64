@@ -637,6 +637,56 @@ test("a session's work reads its own repository and its copies at the same time"
   assert.deepEqual(events.slice(0, 2).sort(), ["start library", "start own"], events.join(", "));
 });
 
+// Every session page load checks the session for updates, and the first check after a restart (or after its 25 s)
+// fetches each repository from GitHub: on a hosted workspace about 2 s each, 4.6 s for a session with one copy. Its own
+// repository and each copy are separate repositories, so one hold of the project source lock covers them all, fetched
+// at the same time: the check waits for the slowest fetch, not for their sum, and no Save starts between them.
+test("an update check fetches its own repository and its copies at the same time, under one hold of the source lock", async (t) => {
+  const f = await fixture(t);
+  await githubRepository(f, "library");
+  await githubRepository(f, "tools");
+  await prepare(f, ["library", "tools"]);
+  let holds = 0;
+  let holding = 0;
+  const service = await sessionService(f, {
+    runProjectSourceExclusive: async (operation) => {
+      holds += 1;
+      holding += 1;
+      try {
+        return await operation();
+      } finally {
+        holding -= 1;
+      }
+    }
+  });
+  const github = f.github;
+  let checking = 0;
+  let mostAtOnce = 0;
+  let checksOutsideHold = 0;
+  f.github = (requests) => {
+    const run = github(requests);
+    return async (request = {}) => {
+      if (!String(request.input || "").includes('"operation":"check-updates"')) return run(request);
+      if (!holding) checksOutsideHold += 1;
+      checking += 1;
+      mostAtOnce = Math.max(mostAtOnce, checking);
+      try {
+        return await run(request);
+      } finally {
+        checking -= 1;
+      }
+    };
+  };
+
+  const check = await service.inspection.checkSessionUpdates(SESSION_ID, {});
+
+  assert.equal(check.updateAvailable, false);
+  assert.deepEqual(check.connected.map(copy => [copy.name, copy.updateAvailable]), [["library", false], ["tools", false]]);
+  assert.equal(holds, 1, "the check holds the project source lock once");
+  assert.equal(checksOutsideHold, 0);
+  assert.equal(mostAtOnce, 3, "the session's own repository and both copies are checked at the same time");
+});
+
 test("an interrupted Save of copies alone recovers as saved once every copy it pushed is recorded", async (t) => {
   const f = await fixture(t);
   const library = await githubRepository(f, "library");
