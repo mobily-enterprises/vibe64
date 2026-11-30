@@ -33,7 +33,11 @@ function createProjectOnboarding({
       return { ok: true, available: false, templates: [], source: { sessionId: source.sessionId } };
     }
     await assertProjectDirectoryUsable(source.sourceRoot);
-    const inspection = await inspectProject({ projectRoot: source.sourceRoot });
+    const inspection = await inspectProject({
+      projectRoot: source.sourceRoot,
+      // A session's source is its clone's own root, so Genesis reads it without asking Git where the worktree is.
+      ...(source.rootKind === "session-source" ? { rootMode: "directory" } : {})
+    });
     const catalogue = inspection.templateEligible
       ? await listTemplates({ projectRoot: source.sourceRoot })
       : { templates: [] };

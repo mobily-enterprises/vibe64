@@ -157,7 +157,9 @@ function createProjectSettings({
     let collaboration;
     try {
       collaboration = await inspectCollaboration({
-        projectRoot: source.sourceRoot
+        projectRoot: source.sourceRoot,
+        // A session's source is its clone's own root, so Genesis reads it without asking Git where the worktree is.
+        ...(source.rootKind === "session-source" ? { rootMode: "directory" } : {})
       });
     } catch (error) {
       // The settings, which the session page reads too, still load without Genesis.

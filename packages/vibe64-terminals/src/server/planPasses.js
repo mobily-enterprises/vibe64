@@ -67,11 +67,12 @@ function unknownPlanPassesError(items, listing) {
 /**
  * Genesis's passes for a session: over its source and its connected copies, the repositories its app is built from,
  * which a deep run is sized over and a run over the whole app covers. Every listing of a session's passes is this one.
+ * A session's source is its clone's own root, so Genesis reads it without asking Git where the worktree is.
  * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} listPasses
  * @param {object} session
  */
 function listSessionPasses(listPasses, session) {
-  return listPasses({ projectRoot: sessionSourcePath(session), connectedRoots: sessionConnectedRoots(session) });
+  return listPasses({ projectRoot: sessionSourcePath(session), connectedRoots: sessionConnectedRoots(session), rootMode: "directory" });
 }
 
 /**

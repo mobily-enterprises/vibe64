@@ -133,12 +133,13 @@ function createStackServices({
   inspectDeployment = inspectVibe64Deployment,
   listStackPieces = listGenesisStackPieces
 }) {
+  /** @param {string} projectRoot a session's source, its clone's own root, so Genesis reads it without asking Git where it is */
   async function choicesFor(projectRoot) {
     // Only the declarations are read: the values stay the Env's.
     const [environment, pieces, deployment] = await Promise.all([
-      inspectEnvironment({ projectRoot, environment: {} }),
+      inspectEnvironment({ projectRoot, environment: {}, rootMode: "directory" }),
       listStackPieces({ projectRoot }),
-      inspectDeployment({ projectRoot, environment: {} }).catch((error) => ({ error }))
+      inspectDeployment({ projectRoot, environment: {}, rootMode: "directory" }).catch((error) => ({ error }))
     ]);
     const stack = {
       declared: (environment.resources || []).filter(({ resource }) => resource && typeof resource === "object"),
