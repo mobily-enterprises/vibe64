@@ -150,13 +150,14 @@ so before the plan starts, as a question for the person.
 
 ## The checklist (one plan)
 
-Keep the plan in the file
-`git rev-parse --git-path genesis/passes/ui-masterclass-pass.md` names (a deep
-run's checklist is the same file): outside the project's tracked files, where
-an interrupted run finds it again. Keep the rubric, the briefs, every expert's
-output and the screenshots beside it, in the folder
-`git rev-parse --git-path genesis/passes/ui-masterclass-pass` names, never in
-the repository's tracked files.
+When the host keeps a plan of its own that the person sees, this pass's plan
+is that plan, with no second copy; otherwise it is the file
+`git rev-parse --git-path genesis/passes/ui-masterclass-pass.md` names,
+outside the project's tracked files. Either way an interrupted run finds it
+again, and a deep run's checklist is the same plan. Its working files always
+stay in the folder `git rev-parse --git-path genesis/passes/ui-masterclass-pass`
+names, never in the repository's tracked files: the rubric, the briefs, every
+expert's output and the screenshots.
 
 - **Ground rules and set-up:** write the rubric and briefs; build the full
   screen inventory (every route, every generated screen and its variants, the
@@ -250,14 +251,14 @@ The Stack guidance gives the design system's own values for each of these.
   ledger at the end. Flag anything that changes behaviour (for example a new
   notification) clearly in the ledger. The whole-suite question stays the
   person's.
-- **Progress:** in the plan file, keep the plan's progress notes current (done,
-  running, each commit, each decision), so the work can continue after any
-  interruption.
+- **Progress:** keep the plan's progress notes current (done, running, each
+  commit, each decision), so the work can continue after any interruption.
 - **These rules last:** so they survive an interruption and reach every
   helper, put these working rules in long-term memory, where the host keeps
   one, and in the project's agent instructions file (such as `AGENTS.md`), as
-  one short section that names this pass, this skill and the plan's path and
-  says the rules hold while the pass runs. The closing step removes them.
+  one short section that names this pass, this skill and where its plan is
+  kept and says the rules hold while the pass runs. The closing step removes
+  them.
 
 The sanity checks guide
 (`.agents/skills/genesis-project/references/sanity-checks.md`) sections
