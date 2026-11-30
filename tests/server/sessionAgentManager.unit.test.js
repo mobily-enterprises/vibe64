@@ -2598,21 +2598,36 @@ test("beginning the server's shutdown reaches every engine before it returns and
 
 test("all-provider operations keep every provider's outcome and name the provider that threw", async () => {
   let opencodeFinished = false;
+  // The slower engine holds its work until the test lets it finish: entered when the operation reached it.
+  let slowEngine = null;
+  const slowly = async (result) => {
+    slowEngine.entered.resolve();
+    await slowEngine.release.promise;
+    opencodeFinished = true;
+    return result;
+  };
   const providers = [
     { id: "claude", transportId: "claude_test", closeProject() { throw new Error("Claude requires a prepared session workspace."); },
       invalidateRuntimes() { throw Object.assign(new Error("Claude shutdown failed."), { code: "fixture_claude_stop" }); } },
     { id: "codex", transportId: "codex_test", closeProject: async () => ({ ok: true, closed: 2, stopped: 2 }),
       invalidateRuntimes: async () => ({ ok: true, stopped: 2 }) },
     { id: "opencode", transportId: "opencode_test",
-      // jskit-test: fixed-wait - the latency of a slower engine's project close, which this stand-in simulates
-      async closeProject() { await new Promise((resolve) => setTimeout(resolve, 50)); opencodeFinished = true; return { ok: true, closed: 1, stopped: 1 }; },
-      // jskit-test: fixed-wait - the latency of a slower engine's runtime stop, which this stand-in simulates
-      async invalidateRuntimes() { await new Promise((resolve) => setTimeout(resolve, 50)); opencodeFinished = true; return { ok: true, stopped: 1 }; } }
+      closeProject: () => slowly({ ok: true, closed: 1, stopped: 1 }),
+      invalidateRuntimes: () => slowly({ ok: true, stopped: 1 }) }
   ];
   const manager = createSessionAgentManager({ ...sessionAgentManagerDefaults, providers });
   for (const run of [() => manager.closeProject({}), () => manager.invalidateRuntimes({ reason: "server-shutdown" })]) {
     opencodeFinished = false;
-    const result = await run();
+    slowEngine = { entered: Promise.withResolvers(), release: Promise.withResolvers() };
+    let settled = false;
+    const running = run().finally(() => { settled = true; });
+    await Promise.race([slowEngine.entered.promise, running]);
+    // The other engines' outcomes, Claude's failure among them, settle in promise turns; one turn of the event loop
+    // drains them all, so a caller that resumed without the held engine would have settled by now.
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, false, "the caller waits for the engine still working");
+    slowEngine.release.resolve();
+    const result = await running;
     assert.equal(opencodeFinished, true, "the caller resumes only after every provider settled");
     assert.equal(result.ok, false);
     assert.equal(result.stopped, 3);
