@@ -80,13 +80,18 @@ async function fileSignature(root, relativePath) {
   return info ? `${info.mtimeMs}:${info.size}` : "deleted";
 }
 
+/**
+ * One repository now: its HEAD and each file Git reports changed or untracked there, with its signature; cut past
+ * RECORDED_FILES files, unreadable when Git does not answer.
+ * @param {{ name: string, root: string }} repository
+ */
 async function repositoryState({ name, root }) {
   const result = await git(root, ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--no-renames"]);
   if (!result.ok) return { name, unreadable: true };
   const { head, paths } = parseStatus(result.stdout);
   const recorded = paths.slice(0, RECORDED_FILES);
-  const files = {};
-  for (const file of recorded) files[file] = await fileSignature(root, file);
+  const signatures = await Promise.all(recorded.map((file) => fileSignature(root, file)));
+  const files = Object.fromEntries(recorded.map((file, index) => [file, signatures[index]]));
   return { name, head, files, ...(paths.length > recorded.length ? { cut: true } : {}) };
 }
 
@@ -213,4 +218,4 @@ async function planChangesSinceMark(context) {
   return read;
 }
 
-export { readSourceState, sessionSourceState, sourceChangesSince, planChangesSinceMark, parseStatus };
+export { readSourceState, repositoryState, sessionSourceState, sourceChangesSince, planChangesSinceMark, parseStatus };

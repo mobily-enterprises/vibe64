@@ -133,7 +133,7 @@ function createClaudeConversationHost({
       }
     }
   });
-  const { prepareConfiguration, prepareProcess, configureProcess, configureTerminal, createTerminalAccess } =
+  const { prepareConfiguration, refreshGuidance, prepareProcess, configureProcess, configureTerminal, createTerminalAccess } =
     createClaudeConversationEnvironment({
       env,
       logger,
@@ -224,6 +224,8 @@ function createClaudeConversationHost({
     return accounts.prepareAccount(entry);
   }
   function publishTurnEvent(entry, event) {
+    // Nothing waits for it: a refresh that fails leaves the next idle admission to render.
+    if (event.type === "state" && !event.active) refreshGuidance(entry).catch(() => undefined);
     return turnEvents(entry, event);
   }
   const terminalAccess = createTerminalAccess(conversations, recordGitActor);

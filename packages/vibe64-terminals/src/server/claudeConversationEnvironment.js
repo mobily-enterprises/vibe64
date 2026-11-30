@@ -5,7 +5,6 @@ import { claudeModelConfiguration } from "@jskit-ai/assistant-core/server/claude
 import { codexAppServerRuntimeBaseDir } from "@local/vibe64-runtime/server/codexAppServerAgent";
 import { vibe64AgentExecutionProfileAuditSnapshot } from "@local/vibe64-runtime/shared";
 import {
-  vibe64ConversationInstructions,
   vibe64HostContextEnvironment,
   vibe64HostContextRegistry,
   withGenesisCommandShim
@@ -14,6 +13,7 @@ import { AI_PURPOSE_AGENT_TURN, AI_PURPOSE_HELPER_SHARED, aiHelperPurpose } from
 import { claudeFlagSettings } from "./claudeCodeProcess.js";
 import { loadProjectExecutionEnv } from "./projectExecutionEnv.js";
 import { reportGenesisGuidanceUnavailable, reportHostGuidanceCut, sessionGuidanceInput } from "./sessionGuidanceInput.js";
+import { settledSessionGuidance } from "./settledSessionGuidance.js";
 import { claudeConversationError, claudeTerminalNamespace } from "./terminalShared.js";
 import { sessionIsClosing } from "@local/vibe64-runtime/server/sessionLifecycle";
 import { learningSessionExecutionRoot } from "./mainConversationContext.js";
@@ -116,7 +116,7 @@ function createClaudeConversationEnvironment({
   agentSessionCommand
 }) {
   function guidanceInstructions(entry, workdir) {
-    return vibe64ConversationInstructions({ workdir, promptContext: sessionGuidance(entry) }, {
+    return settledSessionGuidance({ workdir, promptContext: sessionGuidance(entry) }, {
       onGenesisUnavailable: reportGenesisGuidanceUnavailable(logger, { engineId: ENGINE, sessionId: entry.context.sessionId }),
       onHostGuidanceCut: reportHostGuidanceCut(logger, { engineId: ENGINE, sessionId: entry.context.sessionId })
     });
@@ -211,6 +211,17 @@ function createClaudeConversationEnvironment({
       selection,
       ...(applicationTools ? { applicationTools: true } : {})
     };
+  }
+
+  /**
+   * A finished turn renders the guidance its changes need while the person reads its answer, so the next idle
+   * admission takes it (prepareConfiguration's guidance, for the conversations that carry the project's).
+   * @param {object} entry
+   */
+  async function refreshGuidance(entry) {
+    if (entry.profile || entry.context.assistantScope || sessionIsClosing(entry.context.session)) return;
+    if (await learningSessionExecutionRoot(entry.context.runtime, entry.context.sessionId)) return;
+    await guidanceInstructions(entry, entry.context.workdir);
   }
 
   async function prepareProcess(_entry, { profile }, ctx) {
@@ -398,6 +409,7 @@ function createClaudeConversationEnvironment({
 
   return Object.freeze({
     prepareConfiguration,
+    refreshGuidance,
     prepareProcess,
     configureProcess,
     configureTerminal,
