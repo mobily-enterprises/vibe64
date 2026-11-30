@@ -12688,12 +12688,21 @@ test("Main browser facade uses the original native owner and action authority wi
       const sent = await request("POST", "/messages", input);
       firstTurn.resolve();
       captures.sendTurnWait = null;
+      // So the send answers held, as genesis/program/conversation/direct-chat.md documents a send whose delivery has not
+      // settled within two seconds: the product's own status and the stage it waits on, nothing of the native owner.
       assert.equal(sent.statusCode, 202, sent.body);
-      assert.equal(sent.json().ok, true, sent.body);
-      assert.equal(sent.json().delivered, true, sent.body);
-      for (const field of ["session", "turnId", "threadId", "nativeIdentity", "status", "workdir"]) {
+      assert.deepEqual(sent.json(), { ok: true, delivered: false, messageId: input.messageId, status: "queued",
+        waitingFor: "assistant" });
+      for (const field of ["session", "turnId", "threadId", "nativeIdentity", "workdir"]) {
         assert.equal(Object.hasOwn(sent.json(), field), false, `Product acceptance must not fabricate or expose ${field}`);
       }
+      assert.equal(sent.json().status, "queued", "the held answer's status is the product's, never the native turn's");
+      // The message's own delivery check follows it until the native owner has it, as the page follows a held send.
+      const delivery = `/deliveries/${encodeURIComponent(input.messageId)}/inspect`;
+      const receipt = await waitForSessionValue(async () => (await request("POST", delivery, {})).json(),
+        value => value.status !== "pending", "the held send's delivery to settle");
+      assert.deepEqual(receipt, { status: "accepted", messageId: input.messageId });
+      // A delivered answer projects delivery alone: no status, as no native field.
       const duplicate = await request("POST", "/messages", input);
       assert.equal(duplicate.statusCode, 202, duplicate.body);
       assert.deepEqual(duplicate.json(), { ok: true, delivered: true, messageId: input.messageId, refreshRecommended: false },
