@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { convertFormerStores } from "@local/vibe64-core/server/privateStores";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -626,7 +627,7 @@ test("partial application tool arguments are never shown or executed", async t =
   await f.send("Do it");
   await until(() => f.observations.starts.length === 1);
   stream.write({ tool_calls: [{ index: 0, id: "partial-call", type: "function", function: { name: "vibe64_test_operate", arguments: '{"value":' } }] });
-  // jskit-test: fixed-wait - the window in which the partial tool arguments must be neither shown nor executed
+  // jskit-test: fixed-wait - the window in which the partial tool arguments must be neither shown nor executed: the conversation runtime (@jskit-ai/assistant-core createConversationRuntime, which colleagueWorker.js subscribes to) reads a tool call's partial arguments with no event, so nothing says they were read; a subscriber event per streamed delta read would let the test wait for it
   await new Promise(resolve => setTimeout(resolve, 25));
   assert.equal((await f.service.read({}, f.context)).streamingReply, null);
   assert.deepEqual(f.observations.mutations, []);
@@ -742,6 +743,46 @@ const changed = (f, overrides = {}) => f.events.publish({ type: "entity.changed"
 // server suite's testMs) bounds it.
 async function until(predicate) {
   while (!await predicate()) await new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+// A change reaches a watch only through the poll it arms: the attention handler's colleagueWorker.js scheduleWatches
+// is the one caller of pollWatches, and its timer, armed in the change's own async context, runs the poll there. A
+// pass-through setTimeout records every timer, whether it was armed in a change's context, and when it fired, so a
+// test reads whether a change armed a poll, and when that poll has ended, instead of waiting a window.
+function watchTimers(t) {
+  const scope = new AsyncLocalStorage();
+  const timers = [];
+  const realSetTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (callback, delay, ...values) => {
+    const timer = { delay, scoped: scope.getStore() === true, firedAt: -1 };
+    timers.push(timer);
+    return realSetTimeout((...args) => {
+      timer.firedAt = timers.length;
+      return callback(...args);
+    }, delay, ...values);
+  });
+  return {
+    mark: () => timers.length,
+    /** The delays of the timers armed since a mark. */
+    armedSince: (mark) => timers.slice(mark).map((timer) => timer.delay),
+    /** The delays of the timers a change armed, once its handler, which schedules in a promise turn, has had it. */
+    async armedBy(change) {
+      const from = timers.length;
+      await scope.run(true, change);
+      await new Promise((resolve) => setImmediate(resolve));
+      return timers.slice(from).filter((timer) => timer.scoped).map((timer) => timer.delay);
+    },
+    /**
+     * Runs a change; resolves once a watch poll it armed has fired and a poll since has armed the next regular poll
+     * (pollWatches arms it as it ends), or once `instead` holds.
+     */
+    async pollEnded(change, pollMs, instead) {
+      const from = timers.length;
+      await scope.run(true, change);
+      await until(() => instead() || timers.slice(from).some((armed) => armed.scoped && armed.firedAt >= 0 &&
+        timers.slice(armed.firedAt).some((next) => next.delay === pollMs)));
+    }
+  };
 }
 
 const assignmentTool = (name, input) => JSON.stringify({ kind: "tool", text: "", toolName: `vibe64_colleague_${name.replaceAll(".", "_")}`, arguments: JSON.stringify(input) });
@@ -864,9 +905,9 @@ test("a completed answer from before assignment dispatch cannot be treated as it
   await f.send("Implement the new task.");
   const result = await f.service.wait(f.context);
   assert.equal(result.status, "ready", result.error);
-  await changed(f);
-  // jskit-test: fixed-wait - the window in which the change for the answer from before dispatch must start no further model request
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  // The change's poll reads the answer from before dispatch; once it has ended, any turn it woke has run.
+  await watchTimers(t).pollEnded(() => changed(f), 30000, () => f.observations.starts.length > 3);
+  await f.service.wait(f.context);
   assert.equal(f.observations.starts.length, 3);
   assert.equal(result.assignments[0].status, "waiting");
 });
@@ -982,7 +1023,7 @@ test("assignment restart waits for fresh authentication, retains targets and doe
   resumed.observations.target = structuredClone(f.observations.target);
   resumed.observations.target.status = "completed";
   resumed.observations.target.messages.push({ id: "after-restart", role: "assistant", text: "The implementation needs another check." });
-  // jskit-test: fixed-wait - the window, two of the resumed watch's 15 ms polls, in which no model request may start before fresh authentication
+  // jskit-test: fixed-wait - the window, two of the resumed watch's 15 ms polls, in which no model request may start before fresh authentication: a restarted Colleague loads a saved thread, and arms its watch polls, only on a request (colleagueThreads.js stateFor and loadState), so before one no Colleague code runs that a test could wait on; a startup hook (createColleagueService reporting when any startup restore it began has settled) would let it
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(resumed.observations.starts.length, 0);
   await resumed.service.read({}, resumed.context);
@@ -1317,17 +1358,16 @@ for (const native of [false, true]) test(`${native ? "native completed envelope:
 
 test("watches consume no model turns for idle, unrelated, duplicate or partial updates and deliver one retained answer", async (t) => {
   const f = await fixture(t, [reply("Alpha's agent has answered: it is ready.")], { watching: true });
+  const timers = watchTimers(t);
   await f.service.read({}, f.context);
-  await changed(f);
-  // jskit-test: fixed-wait - the window in which a change with no watch must cause no read
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(await timers.armedBy(() => changed(f)), [], "a change with no watch arms no poll");
   assert.equal(f.observations.reads, 0);
   await watchAction(f, "watch.create", watchInput);
   assert.equal(f.observations.reads, 1);
-  await changed(f, { entityId: "unrelated-session" });
-  await changed(f, { realtime: { payload: { projectSlug: "other-project" } } });
-  // jskit-test: fixed-wait - the window in which changes of another session and another project must cause no read
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(await timers.armedBy(async () => {
+    await changed(f, { entityId: "unrelated-session" });
+    await changed(f, { realtime: { payload: { projectSlug: "other-project" } } });
+  }), [], "changes of another session and another project arm no poll");
   assert.equal(f.observations.reads, 1);
   f.observations.target.messages.push({ id: "answer", role: "assistant", complete: false, text: "Part" });
   await Promise.all(Array.from({ length: 20 }, () => changed(f)));
@@ -1344,9 +1384,7 @@ test("watches consume no model turns for idle, unrelated, duplicate or partial u
   assert.equal(prompt.readOnly, true);
   assert.equal(prompt.observations[0].answerId, "answer");
   assert.equal(prompt.observations[0].focus.projectSlug, "alpha");
-  await changed(f);
-  // jskit-test: fixed-wait - the window in which a change after delivery must start no second model request
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(await timers.armedBy(() => changed(f)), [], "a change after delivery arms no poll");
   assert.equal(f.observations.starts.length, 1);
 });
 
@@ -1441,7 +1479,7 @@ test("workspace conversation watch identity survives restart and waits for curre
   registerWorkspaceConversation(restored);
   restored.observations.target.status = "completed";
   restored.observations.target.messages.push({ id: "answer", role: "assistant", text: "Ready for review." });
-  // jskit-test: fixed-wait - the window, past the restored watch's 15 ms poll, in which it must read nothing before current authentication
+  // jskit-test: fixed-wait - the window, past the restored watch's 15 ms poll, in which it must read nothing before current authentication: a restarted Colleague loads a saved thread, and arms its watch polls, only on a request (colleagueThreads.js stateFor and loadState), so before one no Colleague code runs that a test could wait on; a startup hook (createColleagueService reporting when any startup restore it began has settled) would let it
   await new Promise(resolve => setTimeout(resolve, 25));
   assert.equal(restored.observations.reads, 0);
   await restored.service.read({}, restored.context);
@@ -1528,7 +1566,7 @@ test("restart restores watch cursors but waits for fresh authentication before r
   const restored = await fixture(t, [reply("The answer arrived while the server was restarting.")], { systemRoot: f.root, watching: true, watchPollMs: 15 });
   restored.observations.target.status = "completed";
   restored.observations.target.messages.push({ id: "answer", role: "assistant", text: "Ready." });
-  // jskit-test: fixed-wait - the window, past the restored watch's 15 ms poll, in which it must read nothing before fresh authentication
+  // jskit-test: fixed-wait - the window, past the restored watch's 15 ms poll, in which it must read nothing before fresh authentication: a restarted Colleague loads a saved thread, and arms its watch polls, only on a request (colleagueThreads.js stateFor and loadState), so before one no Colleague code runs that a test could wait on; a startup hook (createColleagueService reporting when any startup restore it began has settled) would let it
   await new Promise((resolve) => setTimeout(resolve, 25));
   assert.equal(restored.observations.reads, 0);
   await restored.service.read({}, restored.context);
@@ -3679,9 +3717,7 @@ for (const role of ["commentary", "assistant"]) {
     assert.equal(observation.settled, false);
     assert.equal(observation.answer, "Roughly 30–70 hours; I am continuing the goal.");
     assert.deepEqual(f.observations.session.agentSession.turn, nativeTurn, "The watched goal remains untouched");
-    await changed(f);
-    // jskit-test: fixed-wait - the window in which a change after the one completed output must start no second notification
-    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(await watchTimers(t).armedBy(() => changed(f)), [], "a change after the one completed output arms no poll");
     assert.equal(f.observations.starts.length, 1, "One completed output produces one notification");
   });
 }
@@ -6098,6 +6134,13 @@ function registerDeploymentSource(f) {
       input: { schema: createSchema({}), mode: "create" }, output: null,
       async execute(_input, context) {
         f.observations.deploymentReads.push(context.projectSlug);
+        // A test may hold the next read: its poll is then under way, at its read, until the test lets it go.
+        const hold = f.observations.holdDeploymentRead;
+        if (hold) {
+          f.observations.holdDeploymentRead = null;
+          hold.entered.resolve();
+          await hold.released.promise;
+        }
         return { ok: true, ...structuredClone(f.observations.deployment) };
       }
     })
@@ -6171,9 +6214,8 @@ test("a registered state source is watched by code, reads under project access, 
   assert.deepEqual(Object.fromEntries(["source", "reason", "summary", "conditionsMet", "question"].map(key => [key, prompt.observations[0][key]])),
     { source: "deployment", reason: "live", summary: "Live (r1).", conditionsMet: ["live"], question: "Tell me when my app is live." });
   assert.equal(prompt.observations[0].focus.projectSlug, "alpha");
-  f.events.publish({ type: "entity.changed", source: "deployment-observer", entity: "deployment", entityId: "alpha" });
-  // jskit-test: fixed-wait - the window in which a change after delivery must start no second model request
-  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(await watchTimers(t).armedBy(() => f.events.publish({ type: "entity.changed", source: "deployment-observer",
+    entity: "deployment", entityId: "alpha" })), [], "a change after delivery arms no poll");
   assert.equal(f.observations.starts.length, 1, "a delivered one-shot watch reads no more");
 });
 
@@ -6201,12 +6243,20 @@ test("a lesson's teacher watches only its attempt's practice project, and the wa
   assert.deepEqual((await f.service.read({}, f.context)).watches, [], "Develop keeps its own watches");
 
   learning.learn();
-  await f.service.releaseLearnThread({ learnerKey: "NDI", attemptId: LESSON_ATTEMPT });
-  // jskit-test: fixed-wait - the window for a watch poll already under way when the attempt closed to reach its read, which is not a later read
-  await new Promise(resolve => setTimeout(resolve, 30));
+  // A watch poll is under way when the attempt closes, held at its read (the release does not wait for it); let go
+  // after the release, it ends in promise turns, and a poll is only ever started by the 15 ms poll timer
+  // scheduleWatches arms, so a closed attempt's watch that arms none reads nothing more.
+  const timers = watchTimers(t);
+  const hold = { entered: Promise.withResolvers(), released: Promise.withResolvers() };
+  f.observations.holdDeploymentRead = hold;
+  await hold.entered.promise;
   const reads = f.observations.deploymentReads.length;
-  // jskit-test: fixed-wait - the window, four of the watch's 15 ms polls, in which the closed attempt's watch must read nothing more
-  await new Promise(resolve => setTimeout(resolve, 60));
+  const released = timers.mark();
+  await f.service.releaseLearnThread({ learnerKey: "NDI", attemptId: LESSON_ATTEMPT });
+  hold.released.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(timers.armedSince(released).filter((delay) => delay === 15 || delay === 1), [],
+    "a closed attempt's watch arms no further poll");
   assert.equal(f.observations.deploymentReads.length, reads, "a closed attempt's watch reads nothing more");
   assert.equal(await exists(path.join(f.root, "colleague", "NDI", "learn", LESSON_ATTEMPT)), false);
 });
