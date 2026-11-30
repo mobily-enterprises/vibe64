@@ -550,8 +550,11 @@ test("a long check shows the step it is on while it runs, Save's only once it sa
     assert.equal(done.phase, "done");
     assert.equal(done.progress, null, "the answer ends the step");
     hooks.late({ step: "Too late" });
-    // jskit-test: fixed-wait - the window in which a step reported after the check answered must not be saved
-    await new Promise(resolve => setTimeout(resolve, 50));
+    // A report's save queues its write on the session's store by promise jobs alone (this fixture's runtime is at
+    // hand), so it is queued once one turn of the event loop has passed; the store runs a session's writes first in,
+    // first out, so a write queued after it ends after it.
+    await new Promise(resolve => setImmediate(resolve));
+    await f.store.mutateSession(SESSION, async () => null, { changed: () => false });
     assert.deepEqual(await f.task(task.id), done, "a report after the check answered is never saved");
     running.aiTasks.closeRunner();
   }, { updateFailure: null, hostKinds: [hostProgressKind(hooks)] });
