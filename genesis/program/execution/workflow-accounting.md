@@ -13,6 +13,7 @@ can measure their simultaneous memory use and retain a trustworthy final peak.
 - `packages/vibe64-execution/src/server/engines/capture.js`
 - `packages/vibe64-execution/src/server/engines/captureProcess.js`
 - `packages/vibe64-execution/src/server/engines/commandSpawner.js`
+- `packages/vibe64-execution/src/server/editorGroup.js`
 - `packages/vibe64-execution/src/server/engines/commandExecutor.js`
 - `packages/vibe64-execution/src/server/engines/commandSpawnerProcess.js`
 - `packages/vibe64-execution/src/server/engines/detached.js`
@@ -62,6 +63,15 @@ runs Node's spawn with exactly the options it is given. The editor server sends
 every finite command to its spawner, started at boot, where the server runs one
 command (`node --version`) through it and refuses to start when it cannot, so
 an editor whose spawner runs nothing never answers while every command fails;
+a managed editor then refuses to start with the sessions' group (`vibe64`) as its
+real, effective, saved or filesystem group (`editorGroup.js`), since that group
+alone keeps every session, which runs as the same account, out of the editor's
+`/proc` (its environment and memory), and a supplementary one is how it shares
+project files (`editorGroup.unit.test.js`; the host proof reads a daemon process
+started with the shared group from a session, and is refused the editor's);
+a command's stdin may be a connected Unix socket, which the spawner receives a
+copy of over its channel and hands the command as that descriptor
+(`sessionPeer.js` reads a control's caller this way);
 small short-lived
 processes (the session work child, CLIs, tests) run the same executor in
 themselves, because a spawner there costs more than their own fork. So the

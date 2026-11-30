@@ -243,3 +243,19 @@ test("a session reads a daemon process's environment when, and only when, it run
   assert.deepEqual({ editor: read(process.pid), sharedGroup: read(pid) }, { editor: "refused", sharedGroup: "read" });
 });
 
+
+// So a managed editor refuses to start with the sessions' group as its own (editorGroup.js), and starts with its own.
+test("a managed editor refuses to start with the sessions' group, and starts with the daemon's own", { skip }, () => {
+  const modules = ["hostProfile.js", "editorGroup.js"].map((name) =>
+    new URL(`../../packages/vibe64-execution/src/server/${name}`, import.meta.url).href);
+  const start = `import { configureVibe64Host } from ${JSON.stringify(modules[0])};
+    import { assertManagedEditorGroup } from ${JSON.stringify(modules[1])};
+    configureVibe64Host({ execHelperPath: "/usr/local/libexec/vibe64-exec" });
+    await assertManagedEditorGroup();
+    console.log("started");`;
+  const node = [process.execPath, "--input-type=module", "-e", start];
+  const own = spawnSync(node[0], node.slice(1), { encoding: "utf8", timeout: 60_000 });
+  const shared = spawnSync("sudo", ["-n", "-g", "vibe64", ...node], { encoding: "utf8", timeout: 60_000 });
+  assert.deepEqual({ own: own.stdout.trim(), shared: shared.stdout.trim() }, { own: "started", shared: "" }, own.stderr);
+  assert.match(shared.stderr, /vibe64_editor_sessions_group|sessions' group \(vibe64, \d+\)/u);
+});

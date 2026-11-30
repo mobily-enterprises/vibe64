@@ -59,6 +59,7 @@ export {
   vibe64ManagedExecutionRequired
 } from "./managedExecution.js";
 export { admitSessionControlCaller } from "./sessionPeer.js";
+export { assertManagedEditorGroup } from "./editorGroup.js";
 export {
   checkpointRefRoot,
   checkpointRefs,
