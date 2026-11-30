@@ -1,0 +1,295 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { MobilynetError, createMobilynetClient } from "../../packages/vibe64-deploy/src/adapters/mobilynet/client.js";
+import { createMobilynetAdapter } from "../../packages/vibe64-deploy/src/adapters/mobilynet/index.js";
+import { ENGINE_SCOPES } from "../../packages/vibe64-deploy/src/adapters/mobilynet/standIn.js";
+import { labelsFor } from "../../packages/vibe64-deploy/src/record.js";
+import { refuseNetwork } from "./deployNoNetwork.js";
+import { CONTRACT_SENTINEL, secretsContract } from "./deploySecretsContract.js";
+import { SHOP, runningShop, settle, upload, world } from "./vibe64DeployStandInHelpers.js";
+
+// Production's secrets at mobilynet (adapters/mobilynet/secrets.js) against its stand-in (standIn/secrets.js): the
+// shared contract, then mobilynet's own rules. An app's secrets reach its App Services as their next release or
+// settings refresh starts, and a restart or a scale-out keeps the copy taken; every App Service the adapter makes, or
+// one made before at its next refresh, takes the deployment's app's; one writer per name. A value is read only with
+// secrets:read and a person's fresh code, or on a short-lived read key; the code goes with a read alone; no value is
+// in a list, a service, an event, the request log, an onRequest entry or a refusal.
+
+const network = refuseNetwork();
+const SENTINEL = "sentinel-app-secret-91c4";
+const OWNER = "owner@example.com";
+// The scopes of a person's own key: the engine's, a machine's, and reading a secret's value.
+const PERSON_SCOPES = Object.freeze([...ENGINE_SCOPES, "vps:read", "vps:manage", "secrets:read"]);
+
+/**
+ * The stand-in with a client and adapter over one key of its project: the engine's (no secrets:read), or one made
+ * with `scopes` and `creator`. `entries` are the client's onRequest entries.
+ * @param {{ scopes?: ReadonlyArray<string>, creator?: string | null, lifeSeconds?: number | null, parts?: any }} [options]
+ */
+function personOver({ scopes = PERSON_SCOPES, creator = OWNER, lifeSeconds = null, parts = world() } = {}) {
+  const token = parts.standIn.addKey({ projectId: parts.projectId, scopes, creator, lifeSeconds });
+  return { ...parts, token, ...over(parts, token) };
+}
+
+/** A client and adapter over a key of the stand-in, keeping each onRequest entry. */
+function over(parts, token) {
+  const entries = [];
+  const client = createMobilynetClient({ baseUrl: parts.standIn.baseUrl, credential: token, fetch: parts.standIn.fetch, onRequest: (entry) => entries.push(entry) });
+  return { client, entries, adapter: createMobilynetAdapter({ client, project: parts.projectId }) };
+}
+
+/** The refusal a call is due, with its code, status and details. */
+async function refusedWith(promise, code) {
+  const error = await promise.then(() => assert.fail(`taken where ${code} was due`), (thrown) => thrown);
+  assert.equal(error.code, code, error.stack);
+  return error;
+}
+
+secretsContract("mobilynet", async () => {
+  const person = personOver();
+  const app = person.adapter.secretsOf({ app: "shop", deploymentId: "dep_contract" });
+  // A person's key reads with their fresh code, each read its own.
+  const secrets = { ...app, read: (name, proof) => app.read(name, { authenticatorCode: person.standIn.authenticatorCode(person.token), ...proof }) };
+  return {
+    secrets,
+    requests: () => person.standIn.requests().length,
+    down: (on) => {
+      person.standIn.faults.down = on;
+    }
+  };
+});
+
+test("mobilynet: an app's secrets go by name and revision in a list, a service and an event, the value in a read alone; the code goes with a read alone", async () => {
+  const person = personOver();
+  const secrets = person.adapter.secretsOf({ app: "shop" });
+  const set = await secrets.set("STRIPE_KEY", SENTINEL, { idempotencyKey: "set-stripe" });
+  assert.match(set.revision, /^asr_/u);
+  const read = await secrets.read("STRIPE_KEY", { authenticatorCode: person.standIn.authenticatorCode(person.token) });
+  assert.deepEqual([read.value, read.revision], [SENTINEL, set.revision]);
+  await secrets.remove("STRIPE_KEY", { idempotencyKey: "remove-stripe" });
+
+  const asked = person.standIn.requests().filter((one) => one.path.includes("/apps/shop/secrets"));
+  assert.deepEqual(asked.map((one) => [one.method, one.authenticatorCode]), [["PUT", null], ["GET", "[code]"], ["DELETE", null]], "the code goes with the read alone");
+  assert.equal(asked[0].body.value, "[secret]");
+  assert.equal(asked[0].idempotencyKey, "set-stripe");
+  const events = person.standIn.events().filter((one) => one.type.startsWith("app.secret_"));
+  assert.deepEqual(events.map((one) => [one.type, one.details.name, one.details.app]), [
+    ["app.secret_set", "STRIPE_KEY", "shop"], ["app.secret_read", "STRIPE_KEY", "shop"], ["app.secret_removed", "STRIPE_KEY", "shop"]
+  ]);
+  assert.equal(events[1].details.provedBy, OWNER);
+  for (const [what, held] of [["the stand-in's request log", person.standIn.requests()], ["the events", person.standIn.events()], ["onRequest's entries", person.entries]]) {
+    assert.ok(!JSON.stringify(held).includes(SENTINEL), `no value in ${what}`);
+  }
+  assert.ok(person.entries.every((entry) => !("body" in entry)), "onRequest is told of no body");
+});
+
+test("mobilynet: a read is refused without secrets:read, without the creator's fresh code, with a wrong or used one, and once the codes lock", async () => {
+  const person = personOver();
+  await person.adapter.secretsOf({ app: "shop" }).set("STRIPE_KEY", SENTINEL, { idempotencyKey: "set" });
+  const reason = async (secrets, proof, code = "secret_read_refused") => {
+    const error = await refusedWith(secrets.read("STRIPE_KEY", proof), code);
+    assert.equal(error.status, 403);
+    assert.notEqual(error.retryable, true, "a refused read waits for the person, never tried again");
+    assert.ok(!JSON.stringify({ message: error.message, details: error.details, stack: error.stack }).includes(SENTINEL));
+    return [error.details.reason, error.details.mobilynetCode];
+  };
+  const engine = over(person, person.standIn.key).adapter.secretsOf({ app: "shop" });
+  assert.deepEqual(await reason(engine, {}), ["scope_missing", "scope_missing"], "the engine's key holds no secrets:read");
+  const secrets = person.adapter.secretsOf({ app: "shop" });
+  assert.deepEqual(await reason(secrets, {}), ["authenticator_code_required", "authenticator_code_required"]);
+  for (const [proof, code] of [[{}, "authenticator_code_required"], [{ authenticatorCode: "000001" }, "authenticator_code_refused"]]) {
+    const raw = await refusedWith(person.client.project(person.projectId).readAppSecret("shop", "STRIPE_KEY", proof), code);
+    assert.deepEqual([raw instanceof MobilynetError, raw.retryable], [true, false], `the client tries ${code} no more`);
+  }
+  assert.deepEqual(await reason(secrets, { authenticatorCode: "000000" }), ["authenticator_code_refused", "authenticator_code_refused"]);
+  const code = person.standIn.authenticatorCode(person.token);
+  assert.equal((await secrets.read("STRIPE_KEY", { authenticatorCode: code })).value, SENTINEL);
+  assert.deepEqual(await reason(secrets, { authenticatorCode: code }), ["authenticator_code_used", "authenticator_code_refused"], "a code proves one read");
+  for (let wrong = 3; wrong <= 5; wrong += 1) await reason(secrets, { authenticatorCode: `00000${wrong}` });
+  const locked = await refusedWith(secrets.read("STRIPE_KEY", { authenticatorCode: person.standIn.authenticatorCode(person.token) }), "secret_read_refused");
+  assert.deepEqual([locked.details.reason, locked.details.mobilynetCode, locked.details.retryAfterSeconds], ["authenticator_code_refused", "authenticator_locked", 30]);
+});
+
+test("mobilynet: a key no person made reads only holding secrets:read alone and living at most 10 minutes, until it ends", async () => {
+  let clock = Date.parse("2026-11-20T09:00:00.000Z");
+  const parts = world({ now: () => new Date(clock) });
+  const person = personOver({ parts });
+  await person.adapter.secretsOf({ app: "shop" }).set("STRIPE_KEY", SENTINEL, { idempotencyKey: "set" });
+  const readWith = (token) => over(parts, token).adapter.secretsOf({ app: "shop" }).read("STRIPE_KEY");
+
+  const minted = parts.standIn.mintKey(person.token, { projectId: parts.projectId, scopes: ["secrets:read"], lifeSeconds: 600 });
+  assert.equal((await readWith(minted.token)).value, SENTINEL, "a minted read key reads without a code");
+  const event = parts.standIn.events().filter((one) => one.type === "app.secret_read").at(-1);
+  assert.match(event.details.provedBy, /^key_/u, "its read names the minting key");
+  assert.deepEqual(parts.standIn.mintKey(person.token, { projectId: parts.projectId, scopes: ["secrets:read"], lifeSeconds: 601 }).refusal.code, "validation_failed");
+  assert.deepEqual(parts.standIn.mintKey(person.token, { projectId: parts.projectId, scopes: ["secrets:read", "services:read"], lifeSeconds: 600 }).refusal.code, "validation_failed");
+
+  // A key no person made that holds more, or lives longer, is refused; so is one past its life.
+  for (const key of [{ scopes: ["secrets:read", "services:read"], lifeSeconds: 600 }, { scopes: ["secrets:read"], lifeSeconds: 601 }, { scopes: ["secrets:read"], lifeSeconds: null }]) {
+    const error = await refusedWith(readWith(parts.standIn.addKey({ projectId: parts.projectId, creator: null, ...key })), "secret_read_refused");
+    assert.deepEqual([error.details.reason, error.details.mobilynetCode], ["read_key_refused", "secret_read_key_refused"], JSON.stringify(key));
+  }
+  clock += 601 * 1000;
+  const ended = await refusedWith(readWith(minted.token), "key_expired");
+  assert.ok(ended instanceof MobilynetError);
+});
+
+test("mobilynet: a project reads at most 60 values an hour, the 61st tried again later", async () => {
+  const person = personOver();
+  const secrets = person.adapter.secretsOf({ app: "shop" });
+  await secrets.set("STRIPE_KEY", SENTINEL, { idempotencyKey: "set" });
+  for (let read = 1; read <= 60; read += 1) await secrets.read("STRIPE_KEY", { authenticatorCode: person.standIn.authenticatorCode(person.token) });
+  const limited = await refusedWith(secrets.read("STRIPE_KEY", { authenticatorCode: person.standIn.authenticatorCode(person.token) }), "rate_limited");
+  assert.deepEqual([limited.status, limited.retryable], [429, true]);
+});
+
+test("mobilynet: a name the release of a service taking the app's secrets gives a link or fixes is secret_name_taken; nothing is set", async () => {
+  const shop = await runningShop(world(), { ...SHOP, settings: { ...SHOP.settings, region: { type: "string", value: "eu" } } });
+  const person = personOver({ parts: shop });
+  const secrets = person.adapter.secretsOf({ app: "shop" });
+  for (const name of ["DB_PASSWORD", "region"]) {
+    const error = await refusedWith(secrets.set(name, SENTINEL, { idempotencyKey: `taken-${name}` }), "secret_name_taken");
+    assert.equal(error.status, 422);
+    assert.ok(!JSON.stringify({ message: error.message, details: error.details }).includes(SENTINEL));
+  }
+  assert.deepEqual(await secrets.list(), []);
+  // Another app's secrets aren't the shop's: no service takes them, so no release fixes their names.
+  assert.equal((await person.adapter.secretsOf({ app: "other" }).set("region", "x", { idempotencyKey: "other-region" })).name, "region");
+});
+
+test("mobilynet: an App Service takes the app's secrets as its next refresh starts and keeps that copy through a scale-out; a removal reaches it at the next", async () => {
+  const shop = await runningShop();
+  const adapter = createMobilynetAdapter({ client: shop.client, project: shop.projectId });
+  const secrets = adapter.secretsOf({ app: "shop" });
+  const web = shop.serviceId;
+  const values = (instance) => instance.secrets.STRIPE_KEY ?? null;
+  const live = () => shop.standIn.services.instances(web).filter((one) => one.rotation !== "gone");
+  const revisions = async () => (await adapter.inventory()).find((one) => one.id === web).secretRevisions;
+
+  const first = await secrets.set("STRIPE_KEY", `first-${SENTINEL}`, { idempotencyKey: "first" });
+  assert.deepEqual(live().map(values), [null, null], "a set reaches no running instance");
+  assert.deepEqual(await revisions(), {});
+
+  await adapter.putSettings(web, { settings: { mode: "web" }, secrets: { sessionKey: "session-1" }, secretRefs: [], hash: "h1" }, { idempotencyKey: "settings-1" });
+  shop.standIn.advance();
+  assert.equal(shop.standIn.services.refreshes(web).at(-1).state, "building", "the refresh started");
+  await secrets.set("STRIPE_KEY", `second-${SENTINEL}`, { idempotencyKey: "second" });
+  settle(shop.standIn);
+  assert.deepEqual(live().map(values), [`first-${SENTINEL}`, `first-${SENTINEL}`], "the refresh took the value it started with");
+  assert.deepEqual(await revisions(), { STRIPE_KEY: first.revision });
+  assert.equal(live()[0].environment.STRIPE_KEY, `first-${SENTINEL}`, "its processes get it");
+
+  await adapter.changeService(web, { instances: 3 }, { idempotencyKey: "scale" });
+  settle(shop.standIn);
+  assert.deepEqual(live().map(values), Array(3).fill(`first-${SENTINEL}`), "a scale-out starts with the copy taken");
+
+  const read = await shop.client.readService(web);
+  assert.ok(!JSON.stringify(read).includes(SENTINEL), "a service names its app secrets' revisions, never a value");
+  shop.standIn.services.setLogs(live()[0].id, `booted with first-${SENTINEL}`);
+  await shop.client.readServiceLogs(web);
+  shop.standIn.advance();
+  const logged = await shop.client.readServiceLogs(web);
+  assert.ok(logged.lines.some((line) => line.text === "booted with [secret]"), JSON.stringify(logged.lines));
+  assert.ok(!JSON.stringify(logged).includes(SENTINEL), "a value an instance prints is masked");
+
+  await secrets.remove("STRIPE_KEY", { idempotencyKey: "remove" });
+  assert.deepEqual(await revisions(), { STRIPE_KEY: first.revision }, "it keeps its copy until its next refresh");
+  await adapter.putSettings(web, { settings: { mode: "web" }, secrets: { sessionKey: "session-1" }, secretRefs: [], hash: "h2" }, { idempotencyKey: "settings-2" });
+  settle(shop.standIn);
+  assert.deepEqual(live().map(values), Array(3).fill(null));
+  assert.deepEqual(await revisions(), {});
+});
+
+test("mobilynet: one writer per name: a service's own value under an app secret's name is refused unless its release removes it", async () => {
+  const shop = await runningShop();
+  const adapter = createMobilynetAdapter({ client: shop.client, project: shop.projectId });
+  await adapter.secretsOf({ app: "shop" }).set("sessionKey", "from-the-app", { idempotencyKey: "app-session" });
+  const web = shop.serviceId;
+  const own = { settings: { mode: "web" }, secrets: { sessionKey: "session-1" }, secretRefs: [], hash: "h" };
+  const clash = await refusedWith(adapter.putSettings(web, own, { idempotencyKey: "clash" }), "validation_failed");
+  assert.deepEqual(Object.keys(clash.details.fieldErrors), ["secrets.sessionKey"]);
+
+  const { release } = await shop.production.createRelease("shop", upload(SHOP, "2"));
+  const kept = await refusedWith(adapter.releaseService(web, null, { app: "shop", version: release.version, values: own, remove: [], idempotencyKey: "kept" }), "validation_failed");
+  assert.deepEqual(Object.keys(kept.details.fieldErrors), ["secrets.sessionKey"]);
+  await adapter.releaseService(web, null, { app: "shop", version: release.version, values: { ...own, secrets: {} }, remove: ["sessionKey"], idempotencyKey: "moved" });
+  settle(shop.standIn);
+  const live = shop.standIn.services.instances(web).filter((one) => one.rotation !== "gone");
+  assert.deepEqual(live.map((one) => one.secrets.sessionKey), ["from-the-app", "from-the-app"]);
+  assert.deepEqual(shop.standIn.services.service(web).secrets, {}, "the service holds no value of its own under it");
+});
+
+test("mobilynet: an app secret set after a refresh was asked for, under a name the service holds, fails that refresh as it builds; the service runs on as it was", async () => {
+  const shop = await runningShop();
+  const adapter = createMobilynetAdapter({ client: shop.client, project: shop.projectId });
+  const web = shop.serviceId;
+  const before = shop.standIn.services.instances(web).filter((one) => one.rotation !== "gone").map((one) => one.id);
+  await adapter.putSettings(web, { settings: { mode: "web" }, secrets: { sessionKey: "session-1" }, secretRefs: [], hash: "h" }, { idempotencyKey: "own" });
+  await adapter.secretsOf({ app: "shop" }).set("sessionKey", "from-the-app", { idempotencyKey: "late" });
+  settle(shop.standIn);
+  const refresh = shop.standIn.services.refreshes(web).at(-1);
+  assert.deepEqual([refresh.state, refresh.error.code, Object.keys(refresh.error.details.fieldErrors)], ["failed", "validation_failed", ["secrets.sessionKey"]]);
+  const live = shop.standIn.services.instances(web).filter((one) => one.rotation !== "gone");
+  assert.deepEqual([live.map((one) => one.id), live.map((one) => one.secrets.sessionKey)], [before, ["session-1", "session-1"]]);
+  assert.deepEqual((await adapter.inventory()).find((one) => one.id === web).secretRevisions, {}, "it took nothing");
+});
+
+test("mobilynet: every App Service the adapter makes takes the deployment's app's secrets; one made before names that app once, at its next refresh", async () => {
+  const shop = await runningShop(world(), SHOP);
+  const adapter = createMobilynetAdapter({ client: shop.client, project: shop.projectId });
+  const record = { deploymentId: "dep_abc", app: "shopapp", environment: "production" };
+  const labels = labelsFor(record, { kind: "service", name: "jobs" });
+  const made = await adapter.createService({
+    name: "jobs", exposure: "internal", size: "a-2", instances: 1, app: "shop", version: shop.release.version,
+    settings: { mode: "jobs" }, secrets: {}, domain: null, connections: [], labels
+  }, { idempotencyKey: "create-jobs" });
+  assert.equal(shop.standIn.services.service(made.id).secretsApp, "shopapp");
+
+  // The web service was made before (no secretsApp): it took its own app's.
+  await shop.client.changeService(shop.serviceId, { tags: labelsFor(record, { kind: "service", name: "web" }) }, { idempotencyKey: "tag-web" });
+  await adapter.secretsOf({ app: "shopapp" }).set("STRIPE_KEY", SENTINEL, { idempotencyKey: "set" });
+  const values = { settings: { mode: "web" }, secrets: { sessionKey: "session-1" }, secretRefs: [], hash: "h" };
+  const named = () => shop.standIn.requests().filter((one) => one.method === "PATCH" && one.body?.secretsApp !== undefined);
+  await adapter.putSettings(shop.serviceId, values, { idempotencyKey: "settings-1" });
+  settle(shop.standIn);
+  await adapter.putSettings(shop.serviceId, values, { idempotencyKey: "settings-2" });
+  settle(shop.standIn);
+  assert.deepEqual(named().map((one) => [one.path, one.body.secretsApp]), [[`/v1/services/${shop.serviceId}`, "shopapp"]], "named once");
+  const live = shop.standIn.services.instances(shop.serviceId).filter((one) => one.rotation !== "gone");
+  assert.deepEqual(live.map((one) => one.secrets.STRIPE_KEY), [SENTINEL, SENTINEL]);
+});
+
+test("mobilynet: a machine's app's secrets apply now; a restore-only one is listed, never read, set or removed", async () => {
+  const person = personOver();
+  const vps = person.standIn.machines.add(person.projectId, { name: "control" });
+  person.standIn.machines.addApp(vps, { name: "control", version: "1" });
+  person.standIn.secrets.declare(vps, "control", { SECRETS_KEY: { required: true, restoreOnly: true }, MAIL_PASSWORD: { required: true } });
+  person.standIn.secrets.restore(vps, "control", "SECRETS_KEY", SENTINEL);
+  const secrets = person.adapter.secretsOf({ vps, app: "control" });
+  assert.equal(secrets.applies, "now");
+
+  const set = await secrets.set("MAIL_PASSWORD", "mail-1", { idempotencyKey: "mail" });
+  assert.equal(set.revision, set.setAt);
+  assert.deepEqual((await secrets.list()).map((one) => [one.name, one.restoreOnly, one.setAt === null]), [["MAIL_PASSWORD", false, false], ["SECRETS_KEY", true, true]]);
+  for (const call of [
+    () => secrets.read("SECRETS_KEY", { authenticatorCode: person.standIn.authenticatorCode(person.token) }),
+    () => secrets.set("SECRETS_KEY", "replaced", { idempotencyKey: "replace" }),
+    () => secrets.remove("SECRETS_KEY", { idempotencyKey: "drop" })
+  ]) {
+    const error = await refusedWith(call(), "secret_restore_only");
+    assert.equal(error.status, 409);
+  }
+  assert.equal(person.standIn.secrets.machine(vps, "control").SECRETS_KEY.value, SENTINEL, "a restore-only value stays as the restore wrote it");
+  const required = await refusedWith(secrets.remove("MAIL_PASSWORD", { idempotencyKey: "drop-mail" }), "validation_failed");
+  assert.equal(required.status, 422);
+  assert.equal((await secrets.read("MAIL_PASSWORD", { authenticatorCode: person.standIn.authenticatorCode(person.token) })).value, "mail-1");
+  await refusedWith(secrets.read("NEVER_SET", { authenticatorCode: person.standIn.authenticatorCode(person.token) }), "secret_not_found");
+  assert.ok(!JSON.stringify([person.standIn.requests(), person.standIn.events(), person.entries]).includes(SENTINEL));
+});
+
+test("mobilynet: no test of these reached the network", () => {
+  network.restore();
+  assert.deepEqual(network.attempts, []);
+  assert.ok(CONTRACT_SENTINEL);
+});
