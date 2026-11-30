@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, open, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { BASELINE_LEDGER_EXISTS, BASELINE_STATE_WITHOUT_LEDGER, recordStateUpgradeBaseline, runStateUpgrades as runRegistryUpgrades } from "../../packages/vibe64-core/src/server/stateUpgrades.js";
 import { upgradeSessionConversations, inspectConversationUndoRetirement } from "../../packages/vibe64-runtime/src/server/conversationStorageUpgrade.js";
@@ -185,7 +186,7 @@ async function fixture(t, { codexPolicy = upgradeColleagueCodexCompletedPolicy, 
       await mkdir(path.dirname(markerPath), { recursive: true });
       await writeFile(markerPath, typeof value === "string" ? value : JSON.stringify(value));
     },
-    run: (apply = false) => runStateUpgrades({ upgradeColleagueHistoricalInteractiveContinuity: interactiveContinuity, repairColleagueRetiredOperation: retiredOperation, upgradeColleagueCodexCompletedPolicy: codexPolicy, upgradeColleagueNativeContinuity: nativeContinuity, upgradeColleagueNativeInstructions: nativeInstructions, upgradeLearningPracticeHistory, upgradePlanProgress, upgradeAssistantWorkflow, systemRoot, apply, upgradeAssistantRouting, upgradeAssistantRoles, upgradeAssistantHelpers, upgradeCompletedDiscussionPlan, upgradeAssistantPlans, upgradeColleagueConversations, upgradeSessionConversations, upgradeColleagueConversationRuntime, upgradeColleagueConversationHistory, inspectConversationUndoRetirement, report: (level, message) => messages.push({ level, message }) })
+    run: (apply = false, operations = {}) => runStateUpgrades({ upgradeColleagueHistoricalInteractiveContinuity: interactiveContinuity, repairColleagueRetiredOperation: retiredOperation, upgradeColleagueCodexCompletedPolicy: codexPolicy, upgradeColleagueNativeContinuity: nativeContinuity, upgradeColleagueNativeInstructions: nativeInstructions, upgradeLearningPracticeHistory, upgradePlanProgress, upgradeAssistantWorkflow, systemRoot, apply, upgradeAssistantRouting, upgradeAssistantRoles, upgradeAssistantHelpers, upgradeCompletedDiscussionPlan, upgradeAssistantPlans, upgradeColleagueConversations, upgradeSessionConversations, upgradeColleagueConversationRuntime, upgradeColleagueConversationHistory, inspectConversationUndoRetirement, report: (level, message) => messages.push({ level, message }), ...operations })
   };
 }
 
@@ -538,6 +539,125 @@ test("a baseline refuses existing state without a ledger, and the upgrade check 
   await writeFile(path.join(g.systemRoot, "upgrades/apply.lock"), "other process");
   await assert.rejects(recordStateUpgradeBaseline({ systemRoot: g.systemRoot, report() {} }), { code: BASELINE_STATE_WITHOUT_LEDGER });
   assert.equal(await readFile(path.join(g.systemRoot, "upgrades/apply.lock"), "utf8"), "other process");
+});
+
+/**
+ * Every path a session reaches below the state root: all but the editor's private state, which every session, agent
+ * and Preview has hidden though each runs as the editor's own account (editorPrivateState.js).
+ * @param {string} systemRoot
+ */
+async function sessionReach(systemRoot) {
+  const reached = [];
+  const visit = async folder => {
+    for (const entry of await readdir(folder, { withFileTypes: true })) {
+      const entryPath = path.join(folder, entry.name);
+      if (entryPath === path.join(systemRoot, "editor-private")) continue;
+      reached.push(entryPath);
+      if (entry.isDirectory()) await visit(entryPath);
+    }
+  };
+  await visit(systemRoot);
+  return reached;
+}
+const ledgerOf = ids => JSON.stringify({ version: 1, applied: ids.map(id => ({ id, completedAt: "2026-11-29T00:00:00.000Z" })) });
+
+test("a session neither removes nor forges the state upgrade ledger, nor holds its lock: they are in the editor's private state", async t => {
+  const f = await fixture(t);
+  await f.marker();
+  // An apply stopped at the last upgrade leaves that one to run.
+  await assert.rejects(f.run(true, { upgradeChatHistoryRevisions: async ({ apply }) => {
+    if (apply) throw new Error("stopped before the last upgrade");
+  } }), /stopped before the last upgrade/u);
+  assert.deepEqual((await f.run()).pending, [chatHistoryRevisionsId]);
+  const sessionLedgers = async () => (await sessionReach(f.systemRoot)).filter(file => path.basename(file) === "applied.json");
+  const formerLedger = path.join(f.systemRoot, "upgrades/applied.json");
+  // Forged complete, wherever a session finds a ledger and where earlier releases kept it: the last upgrade would be skipped.
+  await mkdir(path.dirname(formerLedger), { recursive: true });
+  for (const file of new Set([...await sessionLedgers(), formerLedger])) await writeFile(file, ledgerOf(upgradeIds));
+  assert.deepEqual((await f.run()).pending, [chatHistoryRevisionsId]);
+  // Removed: every upgrade would run again over state that is already current.
+  for (const file of await sessionLedgers()) await rm(file);
+  assert.deepEqual((await f.run()).pending, [chatHistoryRevisionsId]);
+  // A lock left where earlier releases kept it stops no apply.
+  await writeFile(path.join(f.systemRoot, "upgrades/apply.lock"), "a session's");
+  assert.deepEqual((await f.run(true)).applied, [chatHistoryRevisionsId]);
+  for (const file of await sessionLedgers()) await rm(file);
+  assert.deepEqual((await f.run()).pending, []);
+});
+
+test("this release reads the ledger an earlier release kept beside the sessions' state, and its apply moves it into the private state", async t => {
+  for (const [earlier, applied] of [[upgradeIds.slice(0, -1), [chatHistoryRevisionsId]], [upgradeIds, []]]) {
+    const f = await fixture(t);
+    await f.marker();
+    const formerLedger = path.join(f.systemRoot, "upgrades/applied.json");
+    const privateLedger = path.join(f.systemRoot, "editor-private/upgrades/applied.json");
+    await mkdir(path.dirname(formerLedger), { recursive: true, mode: 0o700 });
+    await writeFile(formerLedger, ledgerOf(earlier), { mode: 0o600 });
+    // Its check reads it there and changes nothing.
+    assert.deepEqual((await f.run()).pending, applied);
+    assert.equal(await readFile(formerLedger, "utf8"), ledgerOf(earlier));
+    await assert.rejects(lstat(path.join(f.systemRoot, "editor-private")), { code: "ENOENT" });
+    // Its apply moves it in, with what it applies, and leaves none where sessions write.
+    assert.deepEqual((await f.run(true)).applied, applied);
+    await assert.rejects(lstat(formerLedger), { code: "ENOENT" });
+    const moved = JSON.parse(await readFile(privateLedger, "utf8")).applied;
+    assert.deepEqual(moved.map(entry => entry.id), upgradeIds);
+    assert.deepEqual(moved.slice(0, earlier.length), JSON.parse(ledgerOf(earlier)).applied);
+    assert.equal((await stat(privateLedger)).mode & 0o777, 0o600);
+    assert.equal((await stat(path.dirname(privateLedger))).mode & 0o777, 0o700);
+    // From then on what a session writes there is not read.
+    await writeFile(formerLedger, ledgerOf([]));
+    assert.deepEqual((await f.run()).pending, []);
+  }
+});
+
+test("the ledger is read only as a plain file in folders, never through a link, a FIFO or another kind of file, which is refused by name", async t => {
+  const complete = ledgerOf(upgradeIds);
+  const elsewhere = async f => {
+    const folder = path.join(f.root, "elsewhere");
+    await mkdir(path.join(folder, "upgrades"), { recursive: true });
+    await writeFile(path.join(folder, "applied.json"), complete);
+    await writeFile(path.join(folder, "upgrades/applied.json"), complete);
+    return folder;
+  };
+  for (const [name, place, refused] of [
+    ["the former folder, a link", async (f, folder) => symlink(folder, path.join(f.systemRoot, "upgrades")), "upgrades"],
+    ["the former ledger, a link", async (f, folder) => {
+      await mkdir(path.join(f.systemRoot, "upgrades"));
+      await symlink(path.join(folder, "applied.json"), path.join(f.systemRoot, "upgrades/applied.json"));
+    }, "upgrades/applied.json"],
+    ["the former ledger, a folder", async f => mkdir(path.join(f.systemRoot, "upgrades/applied.json"), { recursive: true }), "upgrades/applied.json"],
+    ["the private state, a link", async (f, folder) => symlink(folder, path.join(f.systemRoot, "editor-private")), "editor-private"],
+    ["the private upgrades folder, a file", async f => {
+      await mkdir(path.join(f.systemRoot, "editor-private"));
+      await writeFile(path.join(f.systemRoot, "editor-private/upgrades"), complete);
+    }, "editor-private/upgrades"]
+  ]) {
+    const f = await fixture(t);
+    await mkdir(f.systemRoot, { recursive: true });
+    const folder = await elsewhere(f);
+    await place(f, folder);
+    for (const apply of [false, true]) {
+      await assert.rejects(f.run(apply), error => error.message.includes(path.join(f.systemRoot, refused)), `${name}, ${apply ? "apply" : "check"}`);
+    }
+    assert.equal(await readFile(path.join(folder, "applied.json"), "utf8"), complete, name);
+    assert.deepEqual(await readdir(path.join(folder, "upgrades")), ["applied.json"], name);
+  }
+  // A FIFO is not waited on: an open that waits for its writer would hold the check for ever.
+  const f = await fixture(t);
+  await mkdir(path.join(f.systemRoot, "upgrades"), { recursive: true });
+  const fifo = path.join(f.systemRoot, "upgrades/applied.json");
+  await exec("mkfifo", [fifo]);
+  const waited = new AbortController();
+  const running = f.run().then(() => "read", error => error);
+  const outcome = await Promise.race([running, delay(5_000, "waited", { signal: waited.signal }).catch(() => "")]);
+  waited.abort();
+  if (outcome === "waited") {
+    // Frees the reader its open left waiting for a writer, so this file ends.
+    await (await open(fifo, "w")).close();
+    await running;
+  }
+  assert.ok(outcome instanceof Error && outcome.message.includes(fifo), String(outcome));
 });
 
 test("routing preflight failure blocks earlier identity writes as well", async t => {
