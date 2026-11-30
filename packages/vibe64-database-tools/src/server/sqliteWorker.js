@@ -1,5 +1,9 @@
 import { lstat } from "node:fs/promises";
 import { DatabaseSync, constants } from "node:sqlite";
+import { closeInheritedDescriptors } from "@local/vibe64-execution/server/inheritedDescriptors";
+
+// Whatever the editor left this worker open across exec, such as an open terminal's pty master, it holds no longer.
+closeInheritedDescriptors();
 
 let database;
 const forbiddenPragmas = new Set(["temp_store_directory", "data_store_directory", "writable_schema"]);

@@ -12,7 +12,7 @@ const PROBE = fileURLToPath(new URL("fixtures/editorInheritedDescriptorProbe.mjs
 // so a descriptor a launcher leaves the editor above a gap stays open across exec in it, as a CI runner's did.
 const INHERITED = 40;
 
-test("an editor's boot closes each descriptor it inherited open across exec, so no child it starts itself gets one", {
+test("an editor's boot closes each descriptor it inherited open across exec, so no child it starts itself gets one, and its Node children close an open terminal's pty master as they start", {
   skip: process.platform !== "linux",
   timeout: 120_000
 }, async () => {
@@ -42,9 +42,11 @@ test("an editor's boot closes each descriptor it inherited open across exec, so 
       editorStillHoldsIt: false,
       terminal: [],
       detachedService: [],
-      reaperHoldsIt: false,
       gitIdentityRead: [],
-      sqliteWorkerHoldsIt: false
+      editorHoldsPtyMasterOpenAcrossExec: true,
+      nodeChildGivenMasterAtFd5Holds: [],
+      reaperHolds: [],
+      sqliteWorkerHolds: []
     }, stderr);
   } finally {
     editor.kill("SIGKILL");

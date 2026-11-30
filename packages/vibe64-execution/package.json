@@ -19,6 +19,7 @@
     "./server/connectedGradleEnv": "./src/server/env/connectedGradleEnv.js",
     "./server/editorPrivateState": "./src/host/editorPrivateState.js",
     "./server/hostSettings": "./src/host/hostSettings.js",
+    "./server/inheritedDescriptors": "./src/server/runtime/inheritedDescriptors.js",
     "./server/processEnded": "./src/server/runtime/processEnded.js",
     "./server/serverStop": "./src/server/serverStop.js",
     "./server/terminalSessions": "./src/server/engines/terminalSessions.js",
@@ -62,6 +63,10 @@
           {
             "subpath": "./server/hostSettings",
             "summary": "Where the privileged helper keeps the accounts, service units and sudo rules it makes, and the command its later runs start it with, as the host's helper settings name them."
+          },
+          {
+            "subpath": "./server/inheritedDescriptors",
+            "summary": "Closes, once as a process starts, each descriptor its parent left it open across exec, so no child it starts gets one; the editor's own Node children use it to drop an open terminal's pty master."
           },
           {
             "subpath": "./server/processEnded",

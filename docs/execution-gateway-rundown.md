@@ -215,6 +215,15 @@ password) fails instead of waiting for an answer no one can give. The stop and t
   `posix_spawn` and `POSIX_SPAWN_CLOEXEC_DEFAULT`, which passes it only its
   stdio. An editor or spawner that cannot read its descriptors says so, and the
   editor does not start.
+- **A terminal's pty master.** node-pty 1.1.0
+  leaves each terminal's master open across exec in the editor, which cannot
+  mark it. The spawner, the detached reaper and each SQLite worker close every
+  pty master as they start, so they and the spawner's commands hold none.
+  Terminals, detached services, the Git identity read and the browser opener,
+  which the editor starts directly (`commandSpawnerOwnership.unit.test.js` says
+  why each does), still get the master of each terminal open at the time.
+  Terminals wait for node-pty 1.2.0's stable release, which marks every
+  descriptor above stderr close-on-exec in the child before exec.
 - **No new reach, no new privileges.** The spawner runs as the editor, with the
   same user, groups, cgroup, umask, resource limits and no-new-privileges flag,
   all inherited. It sets and raises nothing: no setuid, no uid or gid of its

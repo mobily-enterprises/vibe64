@@ -6,6 +6,11 @@
 // SIGTERM, then SIGKILL after the same grace an ordinary stop gives. The server
 // closes the pipe itself once it holds no group, so this process ends with the
 // last detached execution.
+import { closeInheritedDescriptors } from "../runtime/inheritedDescriptors.js";
+
+// Whatever the server left this process open across exec, such as an open terminal's pty master, it holds no longer.
+closeInheritedDescriptors();
+
 const TERM_GRACE_MS = 3_000;
 const groups = new Set();
 let pending = "";
