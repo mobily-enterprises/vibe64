@@ -359,8 +359,9 @@ function useVibe64MountedSessionData({
       // back, until the assistant is ready. A cancelled check stops repeating, at once during a wait.
       const result = await followHeldRequest(async () => {
         if (controller.signal.aborted) throw new Error("The assistant check was cancelled.");
+        // The session on screen goes first among those a restart left at work, also once the person switches to it.
         const answer = await getHttpWebClient().request(preparePath, {
-          body: {},
+          body: mountedActive.value ? { onScreen: true } : {},
           method: "POST",
           signal: controller.signal
         });

@@ -241,7 +241,7 @@ function registerRoutes(http, { fastify, localhostCheckBypassed, projectContext,
 
   routes.actionRoute("POST", "/sessions/:sessionId/agent-session", {
     actionId: ACTION_PREPARE_AGENT_SESSION,
-    buildInput: sessionInput,
+    buildInput: (request) => withoutVibe64User(bodyWithSessionId(request)),
     summary: "Prepare the Vibe64 assistant session."
   });
 

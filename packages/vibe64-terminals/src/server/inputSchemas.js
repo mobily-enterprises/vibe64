@@ -243,6 +243,8 @@ const terminalControlKeyInputValidator = validator({
 const emptyInputValidator = validator({});
 const projectRuntimeInputValidator = validator({ reason: optionalText });
 const sessionInputValidator = validator({ sessionId: sessionIdField });
+// The page says whether the session is the one it has on screen, which goes first among those a restart left at work.
+const agentSessionPrepareInputValidator = validator({ sessionId: sessionIdField, onScreen: { type: "boolean", required: false } });
 const workPlanProgressRevision = { type: "string", pattern: "^(?:[a-f0-9]{64})?$", maxLength: 64, noTrim: true };
 const workPlanReadInputValidator = validator({
   sessionId: sessionIdField,
@@ -325,6 +327,7 @@ export {
   emptyInputValidator,
   projectRuntimeInputValidator,
   sessionInputValidator,
+  agentSessionPrepareInputValidator,
   outputStatusInputValidator,
   outputResultInputValidator,
   agentGoalInputValidator,

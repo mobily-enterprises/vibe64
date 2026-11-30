@@ -17,6 +17,7 @@ import {
   mainGoalBlockInputValidator,
   projectRuntimeInputValidator,
   sessionInputValidator,
+  agentSessionPrepareInputValidator,
   workPlanReadInputValidator,
   workPlanArchiveInputValidator,
   workPlanRestoreInputValidator,
@@ -293,7 +294,7 @@ function createTerminalActions({ terminals }) {
     Object.freeze({
       ...VIBE64_COMMAND,
       id: ACTION_PREPARE_AGENT_SESSION,
-      input: sessionInputValidator,
+      input: agentSessionPrepareInputValidator,
       extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
       execute: (input) => terminals.prepareAgentSession(input.sessionId, input)
     }),

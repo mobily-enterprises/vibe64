@@ -92,10 +92,10 @@ restart and ended its turn before it, as an AI does once it has written where
 it is: its chat goes on once, with the same note, as the person who sent the
 request. A turn you stopped yourself before the restart stays stopped;
 choose **Continue** or send a message when you want it to go on. Each chat is
-resumed once, never twice. The sessions resume one at a time, in turn, so with
-many sessions working the last ones go on a little later; none is skipped, and
-a session you have open stays connecting until its turn comes. Commands that
-were stopped are not rerun for you;
+resumed once, never twice. The sessions resume two at a time, the one you have
+on screen first, so with many sessions working the last ones go on a little
+later; none is skipped, and a session you switch to while it waits goes next.
+Commands that were stopped are not rerun for you;
 the AI reruns what it needs. **Dismiss** hides the message.
 When the editor itself changed in the update, the message ends with **Reload
 to get the latest version.** and has **Reload**: reload then to use the new
