@@ -73,18 +73,23 @@ I exec "$vm" -- bash -euo pipefail -c "
   install -d -o '$owner' -g vibe64 -m 2770 '/var/lib/vibe64/$workspace/tmp'
   install -d -o '$owner' -g vibe64 -m 0700 '/var/lib/vibe64/$workspace/tmp/managed-execution-payloads'
   # Two managed databases' folders below the workspace's services, each with its administrator's password, one with
-  # its data.
-  for folder in services services/postgresql services/postgresql/data services/mariadb; do
+  # its data, and the folder of a project's SQLite database, which its sessions open.
+  for folder in services services/postgresql services/postgresql/data services/mariadb services/sqlite; do
     install -d -o '$owner' -g vibe64 -m 0700 \"/var/lib/vibe64/$workspace/\$folder\"
   done
+  install -o '$owner' -g vibe64 -m 0600 /dev/null '/var/lib/vibe64/$workspace/services/sqlite/shop.sqlite'
+  echo project-database > '/var/lib/vibe64/$workspace/services/sqlite/shop.sqlite'
   install -o '$owner' -g vibe64 -m 0600 /dev/null '/var/lib/vibe64/$workspace/services/postgresql/admin-password'
   echo service-admin-secret > '/var/lib/vibe64/$workspace/services/postgresql/admin-password'
   install -o '$owner' -g vibe64 -m 0600 /dev/null '/var/lib/vibe64/$workspace/services/mariadb/admin-password'
   echo other-service-secret > '/var/lib/vibe64/$workspace/services/mariadb/admin-password'
+  install -d -o root -g root -m 0755 /etc/vibe64
+  # The helper's settings, which root alone writes: the Staging area, and which folders of a workspace's services its
+  # sessions use and which its managed services own.
+  printf '%s\\n' VIBE64_STAGING_AREA_ROOT=/srv/vibe64-staging VIBE64_SESSION_SERVICE_FOLDERS=sqlite \\
+    'VIBE64_MANAGED_SERVICE_FOLDERS=mariadb postgresql' > /etc/vibe64/exec-helper.env
   # A Staging application's area, as the helper makes it: root's folders down to the project's, and the daemon's
   # handover folder there, holding the application's environment and start script.
-  install -d -o root -g root -m 0755 /etc/vibe64
-  echo VIBE64_STAGING_AREA_ROOT=/srv/vibe64-staging > /etc/vibe64/exec-helper.env
   for folder in /srv/vibe64-staging /srv/vibe64-staging/$workspace /srv/vibe64-staging/$workspace/shop; do
     install -d -o root -g root -m 0711 \"\$folder\"
   done

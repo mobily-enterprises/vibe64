@@ -34,11 +34,15 @@ Inside the VM, `run.sh` makes by hand what a managed host's setup would make:
   workspace's folders (`/var/lib/vibe64/proof`, its `tmp` and the editor's
   payload folder there), with a managed host's owners and modes.
 - **Two managed databases' folders** below the workspace's `services`, each
-  with an administrator's password, one with a `data` folder.
-- **A Staging application's area**, named by the helper's settings
-  (`/etc/vibe64/exec-helper.env`'s `VIBE64_STAGING_AREA_ROOT`): root's folders
-  down to the project's, and the daemon's handover folder there, holding the
-  application's environment and start script.
+  with an administrator's password, one with a `data` folder, and a project's
+  SQLite database in `services/sqlite`.
+- **The helper's settings** (`/etc/vibe64/exec-helper.env`): the Staging area
+  (`VIBE64_STAGING_AREA_ROOT`), the services folders sessions use
+  (`VIBE64_SESSION_SERVICE_FOLDERS=sqlite`) and those managed services own
+  (`VIBE64_MANAGED_SERVICE_FOLDERS=mariadb postgresql`).
+- **A Staging application's area** below it: root's folders down to the
+  project's, and the daemon's handover folder there, holding the application's
+  environment and start script.
 - **A sudo rule** that lets that account run the helper's `execute` alone, as a
   managed host's root command does. The tests run as that account, as the
   editor does: its own group first, the shared group beside it.

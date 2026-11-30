@@ -342,3 +342,26 @@ test("a managed service's unit, and an operation the editor runs for it, sees th
     service: seen(existsSync(report) ? readFileSync(report, "utf8") : "")
   }, { operation: sawItself, service: sawItself }, operation.stderr);
 });
+
+// A project's SQLite database lives below the services folder too, in a folder the host's helper settings name for
+// sessions (VIBE64_SESSION_SERVICE_FOLDERS): its Preview, its tests and its agent's database tool open it, so every
+// session still reads and writes it, and so does OpenCode's server its database in `opencode`, which root makes. No
+// execution gets back a services folder the settings name for no managed service.
+test("a session still opens its project's SQLite database, and no execution names a folder the host's settings do not", { skip }, () => {
+  const workspace = owner.slice(owner.indexOf("_") + 1);
+  const services = path.join("/var/lib/vibe64", workspace, "services");
+  const database = path.join(services, "sqlite", "shop.sqlite");
+  const session = asSession(`cat ${quoted(database)} && echo written >> ${quoted(database)} && echo wrote; ` +
+    `ls ${quoted(services)}; touch ${quoted(path.join(services, "opencode", "opencode.db"))} && echo opened`);
+  const unlisted = helper({ input: `${JSON.stringify({ ...sessionRequest("echo ran"), serviceFolder: "sqlite-copy" })}\n` });
+  const lines = session.stdout.split("\n").map((line) => line.trim());
+  assert.deepEqual({
+    read: lines.includes("project-database"),
+    wrote: lines.includes("wrote"),
+    listed: lines.filter((line) => ["mariadb", "opencode", "postgresql", "sqlite"].includes(line)),
+    openCode: lines.includes("opened"),
+    unlistedRan: unlisted.stdout.includes("ran")
+  }, { read: true, wrote: true, listed: ["opencode", "sqlite"], openCode: true, unlistedRan: false },
+  `${session.stderr}\n${unlisted.stderr}`);
+  assert.match(unlisted.stderr, /name it for no managed service/u);
+});
