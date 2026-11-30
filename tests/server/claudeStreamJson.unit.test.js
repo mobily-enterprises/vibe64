@@ -2354,6 +2354,44 @@ test("main Claude binds the actual provider once and adopts its original receipt
   assert.match(f.processes[1].options.instructionArguments[1], /Updated host guidance for the next idle turn/);
 });
 
+test("main Claude renders its Genesis guidance again only when the session's source changed since the last render", { timeout: 15000 }, async t => {
+  const f = await boundMainFixture(t);
+  const canonical = await f.open();
+  const workdir = f.context.session.metadata.source_path;
+  const recorded = recordChildProcessStarts();
+  t.after(() => recorded.stop());
+  // Each Genesis render lists the project's tracked and untracked files once, through Genesis's own hardened Git.
+  const renders = () => recorded.starts.filter(({ args }) => args.includes("core.hooksPath=/dev/null") &&
+    args.includes("ls-files") && args.includes("--cached")).length;
+  async function answer(index) {
+    const receive = f.processes.at(-1).options.onEvent;
+    await receive({ type: "assistant", message: { id: `settled-answer-${index}`, content: [{ type: "text", text: "Done" }] } });
+    await receive({ type: "result", subtype: "success", result: "Done", uuid: `settled-result-${index}` });
+    await canonical.wait();
+  }
+  await f.provider.sendMessage(f.context, { message: "First", messageId: "settled-first" });
+  assert.equal(renders(), 1);
+  assert.match(f.processes[0].options.instructionArguments[1], /Project opening state: new\./u);
+  await answer(1);
+  await f.provider.sendMessage(f.context, { message: "Second", messageId: "settled-second" });
+  assert.equal(renders(), 1, "an idle message over an unchanged source takes the guidance the last render gave");
+  // The turn adds the project's first source file: its end renders the guidance the next idle message needs.
+  await writeFile(path.join(workdir, "app.js"), "console.log('app');\n");
+  await answer(2);
+  await eventually(() => renders() === 2, "the turn's end renders the changed source's guidance");
+  await f.provider.sendMessage(f.context, { message: "Third", messageId: "settled-third" });
+  assert.equal(renders(), 2, "the next idle message takes the guidance its turn's end rendered");
+  assert.equal(f.processes.length, 2, "the changed guidance restarts Claude at the next idle message");
+  assert.match(f.processes[1].options.instructionArguments[1], /Project opening state: adoption\./u);
+  await answer(3);
+  // A change made between turns, with no turn ending after it, reaches the next idle message all the same.
+  await rm(path.join(workdir, "app.js"));
+  await f.provider.sendMessage(f.context, { message: "Fourth", messageId: "settled-fourth" });
+  assert.equal(renders(), 3);
+  assert.equal(f.processes.length, 3);
+  assert.match(f.processes[2].options.instructionArguments[1], /Project opening state: new\./u);
+});
+
 test("main Claude preserves a native-only duplicate without inventing a canonical authored receipt", { timeout: 15000 }, async t => {
   const f = await boundMainFixture(t);
   const ready = await f.provider.ensureSession(f.context);
