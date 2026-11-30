@@ -226,6 +226,34 @@ test("the browser-tests and managed-git specs carry every rule the session guida
   assert.doesNotMatch(everything, /commandSubmitted|unauthenticated 404/u);
 });
 
+// The Database view's diagrams are rare work: a turn tidies the main ERD or writes data-overview.json only when asked,
+// or when a schema change meets a source that has that file. Their rules moved into a spec the guidance names
+// (2026-11-30), which made room under Genesis's bound for the rule that a Genesis pass's checklist is the plan it runs
+// in; the commands they name print their own format and instructions.
+test("the database-diagrams spec carries every ERD and Data overview rule the session guidance points to it for", async () => {
+  const everything = vibe64Driver({ conversationKind: "main", scope: "session", session: {
+    managedDatabaseRefresh: true, managedEnvironment: true, managedGit: true, managedPreview: true, managedPages: true
+  } });
+  assert.match(everything, /After a database migration or schema change, run `vibe64-helper database refresh` once/u);
+  assert.match(everything,
+    /When the source has data-overview\.json, keep it current as the schema changes; read `vibe64-helper spec database-diagrams` before you update or create a Data overview, or inspect or tidy the main ERD\./u);
+  const { code, stdout: diagrams } = await cli(["database-diagrams"]);
+  assert.equal(code, 0);
+  for (const required of [
+    "run `vibe64-helper database erd --json` for table rectangles, pins, routed connections and metrics",
+    "send a revision-checked batch of table moves on stdin to `vibe64-helper database erd apply --json`",
+    "it changes only diagram presentation", "Inspect the resulting paths before claiming improvement",
+    "When the project source has data-overview.json, maintain its main actors and explicit supporting-table groups as the schema changes",
+    "Use `vibe64-helper database overview --json` for the current schema, grouping, coverage and exact format instructions",
+    "Preserve authored groupings, classify new tables, fix renamed/removed references, and check coverage afterward",
+    "When asked to create a Data overview, use the same command and relevant application source; no one-hop membership rule applies",
+    "Never invent foreign keys or cardinalities"
+  ]) assert.ok(diagrams.includes(required), required);
+  for (const moved of ["database erd", "routed connections", "database overview --json", "Preserve authored groupings", "one-hop membership", "cardinalities"]) {
+    assert.equal(everything.includes(moved), false, `${moved} lives in the spec, not the always-loaded guidance`);
+  }
+});
+
 // A project's browser suite tests the code Staging and Production run: its Data test target serves the production build,
 // built once and reused while its sources are unchanged, one app server per worker. A test target that ran a development
 // server tested other code, slower, and an agent that read "use the development server for routine checks" offered one.

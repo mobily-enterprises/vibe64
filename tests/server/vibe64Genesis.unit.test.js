@@ -323,9 +323,9 @@ test("the Vibe64 driver contributes stable session rules and no turn context", (
     conversationKind: "main", scope: "session",
     session: { managedDatabaseRefresh: false, managedEnvironment: false, managedGit: false, managedPreview: false }
   }), /vibe64-helper github|preview-identity\.command\.v1/u);
-  assert.match(session, /data-overview\.json/u);
-  assert.match(session, /vibe64-helper database overview --json/u);
-  assert.match(session, /Preserve authored groupings, classify new tables/u);
+  // data-overview.json's upkeep and the main ERD's tidying are rare: the guidance names the spec that carries their
+  // rules, and vibe64AgentSpecs.unit.test.js checks it holds every rule the guidance gave up.
+  assert.match(session, /When the source has data-overview\.json, keep it current as the schema changes; read `vibe64-helper spec database-diagrams`/u);
 
   assert.match(session, /fenced `vibe64-integration` block/u);
   assert.doesNotMatch(vibe64Driver({
