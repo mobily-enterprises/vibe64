@@ -1,6 +1,7 @@
 import vm from "node:vm";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { chmod, lstat, mkdir, mkdtemp, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { request as httpRequest } from "node:http";
@@ -1848,7 +1849,7 @@ test("launch preview proxy keeps idle WebSocket upgrades alive until proxy close
       const accepted = await connectWebSocket(previewWebSocketHref(preview.href));
       assert.equal(accepted.ok, true);
 
-      // jskit-test: fixed-wait - the window, twice the proxy's 50 ms socket idle timeout, in which the idle upgrade must stay open
+      // jskit-test: fixed-wait - the window, twice the proxy's 50 ms socket idle timeout, in which the idle upgrade must stay open: the timer that would close it is the proxy's net.Socket#setTimeout (launchPreviewConnections.js) on a socket the test cannot reach, which runs on Node's internal timers that t.mock.timers does not fake, and a socket left open fires no event, so only real time past the timeout shows it was never armed
       await delay(100);
       assert.equal(accepted.socket.readyState, WebSocket.OPEN);
       const update = new Promise((resolve, reject) => {
@@ -2116,7 +2117,14 @@ test("launch preview proxy records a page load that got the starting page and th
   }
 });
 
-test("a module the page asks for while its app restarts is answered by the restarted app", async () => {
+test("a module the page asks for while its app restarts is answered by the restarted app", async (t) => {
+  // Each path the app, away, refused the Preview, as Node's HTTP client reports it.
+  const refused = [];
+  const onError = ({ error, request }) => {
+    if (error?.code === "ECONNREFUSED") refused.push(new URL(request.path, "http://app").pathname);
+  };
+  subscribe("http.client.request.error", onError);
+  t.after(() => unsubscribe("http.client.request.error", onError));
   const seen = [];
   let dropNext = false;
   const target = createServer((request, response) => {
@@ -2160,9 +2168,10 @@ test("a module the page asks for while its app restarts is answered by the resta
 
     // The app stops listening for a moment, as Vite does when `.env` changes.
     await stop();
+    refused.length = 0;
     const waiting = load("/src/main.js");
-    // jskit-test: fixed-wait - the restart's downtime that the stand-in app simulates, which the proxy must wait out
-    await new Promise(resolve => setTimeout(resolve, 300));
+    // The app comes back once the Preview, waiting the restart out, has been refused by it.
+    await waitForCondition(() => refused.includes("/src/main.js"), "the Preview tried the app while it was away", { timeoutMs: 5000 });
     await listen(port);
     const restarted = await waiting;
     assert.equal(restarted.status, 200);
@@ -2200,7 +2209,7 @@ test("launch preview proxy gives reused HTTP connections the configured request 
   const sockets = [];
   const server = createServer(async (request, response) => {
     sockets.push(request.socket.remotePort);
-    // jskit-test: fixed-wait - the latency of a slow save that this stand-in app simulates, past five seconds, which the reused connection must outlast
+    // jskit-test: fixed-wait - the latency of a slow save that this stand-in app simulates, past five seconds, which the reused connection must outlast: the five seconds are the socket timeout Node's global HTTP agent gives a pooled socket (the proxy passes no agent), a net.Socket#setTimeout on Node's internal timers that t.mock.timers does not fake, which the proxy must replace with its configured window when it reuses the socket; only a save that really outlasts it shows the replacement
     if (request.method === "POST") await delay(6200);
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end('{"ok":true}');
@@ -2245,7 +2254,7 @@ test("launch preview proxy handles aborted upstream response bodies", async () =
     await fetch(preview.href).then(async (response) => {
       await response.arrayBuffer();
     }).catch(() => null);
-    // jskit-test: fixed-wait - the window in which the proxy's handling of the aborted body must raise no uncaught error
+    // jskit-test: fixed-wait - the window in which the proxy's handling of the aborted body must raise no uncaught error: the proxy's last word on a forwarded body is its request.done debug event, logged before the pipe starts (pipePreviewResponseBody in launchPreviewForwarding.js), and nothing reports when the pipe's error and close listeners have run, so only an event for the pipe's end would let a test wait for it
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.ok(true);
   } finally {
