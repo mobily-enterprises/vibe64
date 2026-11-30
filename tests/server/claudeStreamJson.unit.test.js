@@ -57,6 +57,13 @@ const { sessionRenewalHandoverHash } = sessionRenewalHandoverTestables;
 const { claudeCapabilities } = claudeConversationAccountsTestables;
 const { VIBE64_ASSISTANT_SELECTION_ERROR_CODES } = assistantSelectionTestables;
 
+/** A provider's key, where the editor keeps it: in its private state, which no session, agent or Preview reads. */
+async function writeKey(f, engineId, providerId, connection) {
+  const file = path.join(f.providerOptions.systemRoot, "editor-private", "ai-connections", engineId, providerId, "connection.json");
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify(connection));
+}
+
 test("Claude subscription launch preserves native auth and makes helper tools unavailable", () => {
   const args = claudeCodeArguments({ sessionId: "session", resume: true, model: "sonnet", effort: "high", toolFree: true });
   assert.ok(args.includes("--resume"));
@@ -1914,7 +1921,7 @@ test("Claude shared API access requires native verification and reports connecti
   for (const providerId of ["deepseek", "zai-coding-plan"]) {
     const root = path.join(f.providerOptions.systemRoot, "ai-connections", "codex", providerId);
     await mkdir(path.join(root, "auth", "codex"), { recursive: true });
-    await writeFile(path.join(root, "connection.json"), JSON.stringify({ apiKey: "private-key", claudeReady: false }));
+    await writeKey(f, "codex", providerId, { apiKey: "private-key", claudeReady: false });
     await writeFile(path.join(root, "auth", "codex", "status.json"), JSON.stringify({ connected: true, generation: "fixture-generation" }));
     const context = { ...f.context, assistantSelection: { ...f.context.assistantSelection, modelProviderId: providerId } };
     const unchecked = await f.provider.assistantAccess(context);
@@ -1922,7 +1929,7 @@ test("Claude shared API access requires native verification and reports connecti
     assert.equal(unchecked.ownerOnly, providerId !== "deepseek");
     const claudeRoot = path.join(f.providerOptions.systemRoot, "ai-connections", "claude", providerId);
     await mkdir(path.join(claudeRoot, "auth", "codex"), { recursive: true });
-    await writeFile(path.join(claudeRoot, "connection.json"), JSON.stringify({ apiKey: "claude-private-key" }));
+    await writeKey(f, "claude", providerId, { apiKey: "claude-private-key" });
     await writeFile(path.join(claudeRoot, "auth", "codex", "status.json"), JSON.stringify({ connected: true, generation: "fixture-generation" }));
     const verified = await f.provider.assistantAccess(context);
     assert.equal(verified.available, true);
@@ -2111,7 +2118,7 @@ test("Claude changes provider controls before model and keeps the native convers
   const f = await fixture(t);
   const home = path.join(f.providerOptions.systemRoot, "ai-connections", "claude", "deepseek");
   await mkdir(path.join(home, "auth", "codex"), { recursive: true });
-  await writeFile(path.join(home, "connection.json"), JSON.stringify({ apiKey: "fixture-deepseek-secret" }));
+  await writeKey(f, "claude", "deepseek", { apiKey: "fixture-deepseek-secret" });
   await writeFile(path.join(home, "auth", "codex", "status.json"), JSON.stringify({ connected: true, generation: "fixture-controls" }));
   const first = await f.provider.sendMessage(f.context, { message: "Plan this", messageId: "plan" });
   const native = f.processes[0];
@@ -2149,7 +2156,7 @@ test("Claude-only keys work in the catalogue, access check, chat and native term
   const f = await fixture(t);
   const root = path.join(f.providerOptions.systemRoot, "ai-connections", "claude", "deepseek");
   await mkdir(path.join(root, "auth", "codex"), { recursive: true });
-  await writeFile(path.join(root, "connection.json"), JSON.stringify({ apiKey: "claude-only-key" }));
+  await writeKey(f, "claude", "deepseek", { apiKey: "claude-only-key" });
   await writeFile(path.join(root, "auth", "codex", "status.json"), JSON.stringify({ connected: true, generation: "test" }));
   f.context.assistantSelection = { ...f.context.assistantSelection, modelProviderId: "deepseek", modelId: "deepseek-flash" };
   const access = await f.provider.assistantAccess(f.context);

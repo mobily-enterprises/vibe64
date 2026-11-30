@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -88,7 +88,13 @@ test("standalone connects an OpenCode provider and reopens its existing credenti
       assert.equal(findRegisteredRoute(app, { method, path }), null, `${method} ${path} is not registered`);
     }
   }
+  // OpenCode's providers and their keys are in the editor's private state, which no session, agent or Preview reads.
+  assert.equal(aiConnections.filePath, path.join(systemRoot, "editor-private", "ai-connections", "connections.json"));
+  assert.equal((await stat(aiConnections.filePath)).mode & 0o777, 0o600);
   const storedBefore = await readFile(aiConnections.filePath, "utf8");
+  // What a session writes where editors before 1 Dec 2026 kept them is never read.
+  await mkdir(path.join(systemRoot, "ai-connections"), { recursive: true });
+  await writeFile(path.join(systemRoot, "ai-connections", "connections.json"), storedBefore.replaceAll("fixture-deepseek-private-key", "planted-key"));
   const reopened = createAiConnectionRuntime({ publishConnectionChanged: async () => null, systemRoot, terminals });
   assert.equal((await reopened.resolveConnection("deepseek")).apiKey, "fixture-deepseek-private-key");
   assert.equal(await readFile(aiConnections.filePath, "utf8"), storedBefore);

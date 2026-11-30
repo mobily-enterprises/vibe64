@@ -32,7 +32,8 @@ async function fixture(t) {
   await write(subscription, [...pluginCaches, ...runtimeOnly, ...state]);
   await write(connected.codexHome, [...pluginCaches, ...runtimeOnly, ...state]);
   await write(removed.codexHome, [...pluginCaches, ...runtimeOnly, ...state.filter((entry) => entry !== "config.toml")]);
-  await writeFile(connected.connectionPath, JSON.stringify({ apiKey: "fixture-secret" }));
+  // State from before the stores' move (20261201-private-secret-stores): the key is below the state root.
+  await writeFile(connected.formerConnectionPath, JSON.stringify({ apiKey: "fixture-secret" }));
   const messages = [];
   const run = (apply) => upgrade.run({ systemRoot, apply, home, backupRoot: path.join(systemRoot, "upgrades/backups", upgrade.id),
     report: (level, message) => messages.push({ level, message }), removeUnusedCodexCaches });
@@ -60,7 +61,7 @@ test("check reports and apply removes plugin and app caches everywhere and a rem
   for (const entry of ["auth.json", "models.json", "state_5.sqlite", "goals_1.sqlite", "sessions/2026/10/09/rollout.jsonl", "plugins/cache/installed/plugin.json"]) {
     assert.equal(await readFile(path.join(f.removed.codexHome, entry), "utf8"), "native", `removed keeps ${entry}`);
   }
-  assert.equal(await readFile(f.connected.connectionPath, "utf8"), JSON.stringify({ apiKey: "fixture-secret" }));
+  assert.equal(await readFile(f.connected.formerConnectionPath, "utf8"), JSON.stringify({ apiKey: "fixture-secret" }));
   f.messages.length = 0;
   await f.run(true);
   assert.ok(f.messages.some(({ message }) => /No unused Codex caches/u.test(message)), "a retry has nothing left to do");

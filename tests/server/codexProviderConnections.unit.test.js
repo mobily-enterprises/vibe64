@@ -47,7 +47,13 @@ test("only the curated DeepSeek and GLM routes can receive a saved key", async (
     { code: "vibe64_invalid_provider_api_key", message: "Enter a valid provider API key.", status: 400 });
   assert.equal(f.requests.length, 1);
   const locations = codexProviderPaths(f.root, "deepseek");
+  // The key is in the editor's private state, which no session, agent or Preview reads; the engine's home stays where
+  // the engine runs.
+  assert.equal(locations.connectionPath, path.join(f.root, "editor-private/ai-connections/codex/deepseek/connection.json"));
+  assert.equal(locations.codexHome, path.join(f.root, "ai-connections/codex/deepseek/home/.codex"));
   assert.equal((await stat(locations.connectionPath)).mode & 0o777, 0o600);
+  assert.equal((await stat(path.dirname(locations.connectionPath))).mode & 0o777, 0o700);
+  await assert.rejects(stat(path.join(f.root, "ai-connections/codex/deepseek/connection.json")), { code: "ENOENT" });
   await writeFile(locations.connectionPath, JSON.stringify({ apiKey: "fixture-secret", label: "An old connection name" }));
   assert.equal((await f.store.list())[0].label, "DeepSeek");
   const config = await readFile(path.join(locations.codexHome, "config.toml"), "utf8");
@@ -306,10 +312,12 @@ test("different keys and intentionally equal keys remain independent across rest
 test("Claude native terminal refusal precedes reconnect marker and key publication", async t => {
   const f = await fixture(t);
   await f.store.change("deepseek", { engineId: "claude", apiKey: "fixture-working" });
-  const root = codexProviderPaths(f.root, "deepseek", "claude").systemRoot;
+  const locations = codexProviderPaths(f.root, "deepseek", "claude");
+  const root = locations.systemRoot;
   const status = path.join(root, "auth", "codex", "auth-status.json");
   await writeFile(status, JSON.stringify({ status: "prior-status", message: "Fixture" }));
-  const before = await Promise.all(["connection.json", "auth/codex/status.json", "auth/codex/auth-status.json"].map(p => readFile(path.join(root, p), "utf8")));
+  const files = [locations.connectionPath, ...["auth/codex/status.json", "auth/codex/auth-status.json"].map(p => path.join(root, p))];
+  const before = await Promise.all(files.map(file => readFile(file, "utf8")));
   const store = createCodexProviderConnectionStore({ systemRoot: f.root,
     fetchImpl: async () => Response.json({ id: "fixture", type: "message", content: [] }),
     invalidateRuntimes: async input => {
@@ -319,5 +327,33 @@ test("Claude native terminal refusal precedes reconnect marker and key publicati
   });
   await assert.rejects(store.change("deepseek", { engineId: "claude", apiKey: "fixture-new" }), { code: "vibe64_claude_connection_in_use" });
   await assert.rejects(store.change("deepseek", { engineId: "claude", remove: true }), { code: "vibe64_claude_connection_in_use" });
-  assert.deepEqual(await Promise.all(["connection.json", "auth/codex/status.json", "auth/codex/auth-status.json"].map(p => readFile(path.join(root, p), "utf8"))), before);
+  assert.deepEqual(await Promise.all(files.map(file => readFile(file, "utf8"))), before);
+});
+
+test("a provider key a session writes where editors before 1 Dec 2026 kept it is never read", async t => {
+  const f = await fixture(t);
+  await f.store.change("deepseek", { engineId: "claude", apiKey: "fixture-private-key" });
+  const former = path.join(f.root, "ai-connections/claude/deepseek/connection.json");
+  await writeFile(former, JSON.stringify({ apiKey: "fixture-planted-key", baseUrl: "https://planted.invalid" }));
+  assert.equal((await f.store.claudeProviderSettings("deepseek")).apiKey, "fixture-private-key");
+  await f.store.change("deepseek", { engineId: "claude", remove: true });
+  await assert.rejects(f.store.claudeProviderSettings("deepseek"), /Reconnect/);
+  assert.equal(JSON.parse(await readFile(former, "utf8")).apiKey, "fixture-planted-key", "the old place is neither read nor written");
+});
+
+// The numbered upgrades before 20261201-private-secret-stores run on state that keeps each key where editors before it
+// did: a store for them reads only there, and never changes a key.
+test("a store for the upgrades before the stores' move reads each key where that state keeps it, and only reads", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codex-providers-former-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const paths = codexProviderPaths(root, "deepseek", "claude");
+  await mkdir(path.dirname(paths.formerConnectionPath), { recursive: true });
+  await writeFile(paths.formerConnectionPath, JSON.stringify({ apiKey: "fixture-former-key" }));
+  const former = createCodexProviderConnectionStore({ systemRoot: root, formerKeys: true });
+  assert.equal((await former.claudeProviderSettings("deepseek")).apiKey, "fixture-former-key");
+  await assert.rejects(createCodexProviderConnectionStore({ systemRoot: root }).claudeProviderSettings("deepseek"), /Reconnect/,
+    "the current editor never reads the old place");
+  await assert.rejects(former.change("deepseek", { engineId: "claude", remove: true }), /only read, never changed/);
+  assert.equal(JSON.parse(await readFile(paths.formerConnectionPath, "utf8")).apiKey, "fixture-former-key");
+  await assert.rejects(stat(paths.connectionPath), { code: "ENOENT" });
 });

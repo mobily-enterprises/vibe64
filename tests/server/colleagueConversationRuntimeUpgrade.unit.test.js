@@ -631,7 +631,9 @@ async function externalClaudeContinuityFixture(t) {
   const { codexProviderPaths } = await import("../../packages/vibe64-core/src/server/codexProviderConnections.js");
   const providerId = "deepseek", apiKey = "fixture-original-private-provider-key";
   const configRoot = path.join(f.env.HOME, ".claude");
-  const connectionPath = codexProviderPaths(f.systemRoot, providerId, "claude").connectionPath;
+  // State from before the stores' move (20261201-private-secret-stores), which this upgrade precedes: the key is
+  // below the state root, beside its sign-in status.
+  const connectionPath = codexProviderPaths(f.systemRoot, providerId, "claude").formerConnectionPath;
   await mkdir(path.dirname(connectionPath), { recursive: true });
   await writeFile(connectionPath, JSON.stringify({ apiKey, claudeReady: true }));
   const saved = JSON.parse(await readFile(f.filePath, "utf8"));
@@ -705,8 +707,8 @@ async function codexContinuityFixture(t, { providerId = "openai" } = {}) {
     const { codexProviderPaths } = await import("../../packages/vibe64-core/src/server/codexProviderConnections.js");
     const paths = codexProviderPaths(f.systemRoot, providerId);
     nativeRoot = paths.codexHome;
-    await mkdir(path.dirname(paths.connectionPath), { recursive: true });
-    await writeFile(paths.connectionPath, JSON.stringify({ apiKey: "fixture-existing-codex-provider-key" }));
+    await mkdir(path.dirname(paths.formerConnectionPath), { recursive: true });
+    await writeFile(paths.formerConnectionPath, JSON.stringify({ apiKey: "fixture-existing-codex-provider-key" }));
   }
   await mkdir(path.join(nativeRoot, "sessions", "2026", "10", "10"), { recursive: true });
   await mkdir(sqliteHome);
