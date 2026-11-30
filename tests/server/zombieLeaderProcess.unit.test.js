@@ -75,11 +75,20 @@ async function zombieLeader(t) {
       }
       return true;
     },
-    /** Its second thread's counter stays where it was. */
+    /**
+     * Its second thread's counter stays where it was until the process has ended (its exit, once Node has reaped it):
+     * false as soon as the counter moves, which a running second thread does every 20 ms.
+     */
     async stopped() {
       const before = await count();
-      // jskit-test: fixed-wait - the window, seven of the second thread's 20 ms beats long, in which an ended process must count no further
-      await delay(150);
+      let ended = false;
+      void exited.then(() => {
+        ended = true;
+      });
+      while (!ended) {
+        if (await count() !== before) return false;
+        await delay(10);
+      }
       return await count() === before;
     }
   };
