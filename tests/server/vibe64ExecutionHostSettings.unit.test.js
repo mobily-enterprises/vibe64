@@ -21,6 +21,12 @@ import {
   helperSystemdUnitRoot
 } from "../../packages/vibe64-execution/src/host/hostSettings.js";
 import { installSystemdUnit, relinkSystemdUnits } from "../../packages/vibe64-execution/src/host/serviceOperations.js";
+import {
+  accountUnitLines,
+  managedServiceUnit,
+  stagingSandboxLines,
+  stagingUnitFile
+} from "../../packages/vibe64-execution/src/host/systemdUnits.js";
 import { execHelperSource } from "../fixtures/execHelperSource.js";
 import { assertDurablyReplaced, traceDurableWrites } from "./durableWriteTrace.js";
 
@@ -150,6 +156,34 @@ test("every path the helper keeps in its settings folder derives from the folder
   // No other module names the default folder: each takes its paths from the one it was read into.
   const source = await execHelperSource();
   assert.equal(source.match(/"\/etc\/vibe64[/"]/gu)?.length, 1);
+});
+
+// A host provider's runtime folder holds what its agent hands the editor's own service alone, credentials among them,
+// as files of the workspace's own account, which an agent, a terminal and a Preview run as. Every unit the helper starts
+// hides the folder (the provider replaces the files in it), and still starts on a host without one.
+test("no execution, managed service or staging service sees the host provider's runtime folder", async () => {
+  const hidden = "InaccessiblePaths=-/run/mobilynet";
+  const owner = { home: "/home/daemon", username: "daemon" };
+  const identity = { appRoot: "/area/app", databaseRoot: "/area/database" };
+  const staging = { stagingAccount: identity, username: "shop" };
+  const managed = managedServiceUnit({ owner, servicePath: "/usr/bin", startScript: "/home/daemon/services/db/start",
+    unitName: "vibe64-managed-test-db.service", workingDirectory: "/home/daemon/services/db" }).split("\n");
+  const release = stagingUnitFile({ environmentFile: "/area/handover/r1/environment", helperPath: "/helper/vibe64-exec-helper",
+    loopbackPort: 4100, owner, servicePath: "/usr/bin", startScript: "/area/handover/r1/start.sh",
+    unitName: RELEASE_UNIT, user: staging, workingDirectory: "/area/app/releases/r1/workspace" }).split("\n");
+  const units = {
+    "a person's or the daemon's execution": accountUnitLines({ username: "alice" }),
+    "an application's execution": accountUnitLines(staging, { receiptRoot: "/receipts/test/run" }),
+    "a managed service": managed,
+    "a staging service": release,
+    "the staging sandbox": stagingSandboxLines(identity, ["/receipt"], ["fuse", "gvisor"])
+  };
+  for (const [unit, lines] of Object.entries(units)) {
+    assert.equal(lines.filter((line) => line === hidden).length, 1, unit);
+  }
+  // Every execution's properties start with its account's lines.
+  const execution = await readFile(new URL("../../packages/vibe64-execution/src/host/managedExecution.js", import.meta.url), "utf8");
+  assert.match(execution, /\.\.\.accountUnitLines\(targetUser, \{ receiptRoot, sandboxAllowances \}\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 
 test("later runs start the helper by the command the host's settings name, else by the file it runs from", () => {
