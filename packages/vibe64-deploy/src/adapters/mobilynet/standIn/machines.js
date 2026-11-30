@@ -11,8 +11,11 @@ import { pageOf } from "./catalogue.js";
 // build that runs nothing), the one after attaches it, and its check passes, or fails while `switchBack` is on, when
 // the host switches the app back to the version it ran, saying why in its `lastFailure`, as mobilynet's B4 does. The
 // same output again answers the release it made.
-// STAND-IN ONLY: no operations, data paths, settings or logs; an app takes only a prebuilt release here, and is put on a
-// machine only by the stand-in's controls; a destroyed machine's apps are none.
+// An app reports the settings its release declares (`declaredSettings`, mobilynet's machineApps.js appView), each with
+// its marks: secret, and operatorOnly for one the installation's operator alone sets.
+// STAND-IN ONLY: no operations, data paths, setting values or logs; an app takes only a prebuilt release here, and is put
+// on a machine only by the stand-in's controls, its declared settings given there and kept through its releases; a
+// destroyed machine's apps are none.
 
 const RELEASE_KEYS_MAX = 5;
 // The moves of an app to its wanted version, one a step: its output checked and kept, then attached and checked.
@@ -41,6 +44,7 @@ function createStandInMachines(world, { releases }) {
     previousVersion: app.previousVersion,
     state: app.state,
     lastFailure: app.lastFailure ? { ...app.lastFailure } : null,
+    declaredSettings: app.declaredSettings.map((setting) => ({ ...setting })),
     operationId: null,
     createdAt: app.createdAt,
     changedAt: app.changedAt
@@ -132,14 +136,22 @@ function createStandInMachines(world, { releases }) {
       return id;
     },
     /**
-     * An app on a machine, running a version of the project's releases, or a catalogue package (`package`).
-     * @param {string} machineId @param {{ name: string, version?: string | null, package?: string | null }} app
+     * An app on a machine, running a version of the project's releases, or a catalogue package (`package`), with the
+     * settings its release declares, as mobilynet reports them: `{ name, type, secret, required, description,
+     * operatorOnly }`, type string, nothing secret, required or kept for the operator unless given.
+     * @param {string} machineId
+     * @param {{ name: string, version?: string | null, package?: string | null,
+     *   declaredSettings?: ReadonlyArray<{ name: string, type?: string, secret?: boolean, required?: boolean, description?: string, operatorOnly?: boolean }> }} app
      */
-    addApp: (machineId, { name, version = null, package: catalogued = null }) => {
+    addApp: (machineId, { name, version = null, package: catalogued = null, declaredSettings = [] }) => {
       const held = apps.get(machineId);
       if (!held) throw new Error(`The stand-in has no machine ${machineId}.`);
       held.set(name, {
         name, package: catalogued, version, wantedVersion: null, previousVersion: null, state: "running", lastFailure: null, moving: null,
+        declaredSettings: declaredSettings.map((setting) => ({
+          name: setting.name, type: setting.type ?? "string", secret: setting.secret === true, required: setting.required === true,
+          description: setting.description ?? "", operatorOnly: setting.operatorOnly === true
+        })),
         createdAt: at(), changedAt: at()
       });
     },

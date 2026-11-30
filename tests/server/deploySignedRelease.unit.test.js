@@ -101,7 +101,8 @@ test("a signed release is built at the saved commit, waits for its signature thr
   const waiting = { kind: "signature", manifest: { sha256: made.manifestSha256, bytes: made.manifest.length }, key: key.fingerprint, request: null };
   assert.equal(built.outcome, "signature");
   assert.deepEqual(built.waiting, waiting);
-  assert.deepEqual(builds, [{ argv: SIGNED.argv, commit: COMMIT, env: { V64_COMMIT: COMMIT, V64_RELEASE_KEY: key.fingerprint } }]);
+  // The command is given the commit, the key and the settings the release sends: none here (deploySignedReleaseSettings).
+  assert.deepEqual(builds, [{ argv: SIGNED.argv, commit: COMMIT, env: { V64_COMMIT: COMMIT, V64_RELEASE_KEY: key.fingerprint, V64_RELEASE_SETTINGS: "{}" } }]);
   assert.deepEqual(kept.record, built.record, "the record is saved as it stands");
   assert.equal(kept.record.format, SIGNED_RELEASE_RECORD_FORMAT);
   assert.deepEqual(kept.record.releases.map(({ name, commit, target: where, key: chosen, state, version }) => ({ name, commit, target: where, key: chosen, state, version })), [

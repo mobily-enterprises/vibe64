@@ -144,7 +144,7 @@ test("the mobilynet project's machines' apps of releases, one app and the projec
   ]);
   assert.deepEqual(await adapter.readVpsApp({ vps, app: "shop" }), {
     name: "shop", package: null, version: OLD_VERSION, wantedVersion: null, previousVersion: null, state: "running", lastFailure: null,
-    changedAt: AT.toISOString()
+    changedAt: AT.toISOString(), declaredSettings: []
   });
   assert.equal(await adapter.readVpsApp({ vps, app: "blog" }), null, "an app the machine doesn't run is none");
   assert.equal(await adapter.readVpsApp({ vps: "vps_unknown", app: "shop" }), null, "nor one of a machine the project hasn't");
@@ -178,7 +178,7 @@ test("a release one of the project's keys signed is taken at once, its app moves
   settle(standIn);
   assert.deepEqual(await adapter.readVpsApp({ vps, app: "shop" }), {
     name: "shop", package: null, version, wantedVersion: null, previousVersion: OLD_VERSION, state: "running", lastFailure: null,
-    changedAt: AT.toISOString()
+    changedAt: AT.toISOString(), declaredSettings: []
   });
   assert.equal((await adapter.releasePrebuilt(asked)).version, version, "the same output answers the release it made");
   const uploads = standIn.requests().filter((one) => one.method !== "GET");
@@ -310,4 +310,45 @@ test("the adapter reads a prebuilt manifest's key, output and declaration as mob
       return true;
     }, wrong);
   }
+});
+
+test("the adapter reads an app's declared settings by mobilynet's marks alone, and a prebuilt output's declaration from the start of its file", async (t) => {
+  const { standIn, adapter, vps, key, projectId } = machineWorld();
+  const admin = standIn.machines.add(projectId, { name: "admin1" });
+  standIn.machines.addApp(admin, {
+    name: "admin",
+    version: OLD_VERSION,
+    declaredSettings: [
+      { name: "ADMIN_BANNER", type: "string", required: true, description: "The banner." },
+      { name: "ADMIN_KEY", type: "string", secret: true, description: "A provider's key." },
+      { name: "ADMIN_OWNERS", type: "string", operatorOnly: true, description: "Who owns it." }
+    ]
+  });
+  // Only what a release's settings are judged by: each name, whether it is secret, whether the operator alone sets it.
+  assert.deepEqual((await adapter.readVpsApp({ vps: admin, app: "admin" })).declaredSettings, [
+    { name: "ADMIN_BANNER", secret: false, operatorOnly: false },
+    { name: "ADMIN_KEY", secret: true, operatorOnly: false },
+    { name: "ADMIN_OWNERS", secret: false, operatorOnly: true }
+  ]);
+  assert.deepEqual((await adapter.readVpsApp({ vps, app: "shop" })).declaredSettings, [], "an app that declares none");
+
+  // The declaration is the output's first entry after its root folder, the one its manifest names.
+  const folder = folderFor(t);
+  const declaration = { ...prebuiltDeclaration("shop"), settings: { SHOP_BANNER: { type: "string", value: "Winter sale" } } };
+  const release = prebuiltRelease({ key: key.fingerprint, declaration });
+  const named = JSON.parse(release.manifest.toString("utf8")).declaration.sha256;
+  const file = outputFile(folder, release).path;
+  assert.deepEqual(await adapter.readReleaseDeclaration(file, named), declaration);
+  // After its root folder, as Nix's output.tar starts.
+  const root = Buffer.from(plainTarOf({ "./": "" }).subarray(0, 512));
+  root.write("5", 156, "ascii");
+  const rooted = path.join(folder, "rooted.tar");
+  writeFileSync(rooted, Buffer.concat([root, release.output]));
+  assert.deepEqual(await adapter.readReleaseDeclaration(rooted, named), declaration);
+  await assert.rejects(adapter.readReleaseDeclaration(file, sha256("another")), (error) => error.code === "prebuilt_declaration_invalid"
+    && /^The output's mobilynet\.json has the SHA-256 [0-9a-f]{64}; its manifest names [0-9a-f]{64}\.$/u.test(error.message));
+  const first = path.join(folder, "first.tar");
+  writeFileSync(first, plainTarOf({ "release.txt": "release 1\n", "mobilynet.json": JSON.stringify(declaration) }));
+  await assert.rejects(adapter.readReleaseDeclaration(first, named), (error) => error.code === "prebuilt_declaration_invalid"
+    && error.message === "A prebuilt release's output holds its mobilynet.json first, after its root folder: the JSON object its manifest's declaration.sha256 names.");
 });

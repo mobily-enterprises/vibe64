@@ -99,9 +99,9 @@ test("a malformed Signed release line is refused at its line, naming the fix", (
   refusedAt([`- Signed release \`${NAME}\`: \`sh\` \`release.sh\` \`--port={port}\``], 1,
     /Deployment Signed release's command takes no \{host\} or \{port\} placeholders: it builds a release and serves nothing\./u);
   refusedAt([`- Signed release \`${NAME}\`: \`APP_ENV=production\` \`sh\` \`release.sh\``], 1, /Deployment never sets APP_ENV/u);
-  for (const own of ["V64_COMMIT", "V64_RELEASE_DIR", "V64_RELEASE_KEY"]) {
+  for (const own of ["V64_COMMIT", "V64_RELEASE_DIR", "V64_RELEASE_KEY", "V64_RELEASE_SETTINGS"]) {
     refusedAt([`- Signed release \`${NAME}\`: \`${own}=x\` \`sh\` \`release.sh\``], 1,
-      new RegExp(`Deployment Signed release never sets ${own}: the host gives the command V64_COMMIT, V64_RELEASE_DIR and V64_RELEASE_KEY\\.`, "u"));
+      new RegExp(`Deployment Signed release never sets ${own}: the host gives the command V64_COMMIT, V64_RELEASE_DIR, V64_RELEASE_KEY and V64_RELEASE_SETTINGS\\.`, "u"));
   }
 
   refusedAt([LINE, ...STEPS, LINE], 6, /Duplicate Deployment Signed release\./u);
