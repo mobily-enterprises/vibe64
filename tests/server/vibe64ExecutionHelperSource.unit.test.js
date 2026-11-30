@@ -13,6 +13,7 @@ import {
   parseEnvironmentFile
 } from "../../packages/vibe64-execution/src/host/commandEnvironment.js";
 import { openManagedExecutionReceipts } from "../../packages/vibe64-execution/src/host/executionReceipts.js";
+import { ensureOwnedFolders } from "../../packages/vibe64-execution/src/host/hostFiles.js";
 import {
   managedExecutionOomBoundary,
   managedExecutionState,
@@ -33,7 +34,7 @@ import {
   restartManagedServiceUnit,
   stopManagedServiceUnit
 } from "../../packages/vibe64-execution/src/host/serviceOperations.js";
-import { editorPrivateStateLine } from "../../packages/vibe64-execution/src/host/editorPrivateState.js";
+import { editorPrivateStateLine, editorPrivateStateLines } from "../../packages/vibe64-execution/src/host/editorPrivateState.js";
 import { stagingUnitFile, managedServiceUnit } from "../../packages/vibe64-execution/src/host/systemdUnits.js";
 import {
   RUNTIME_PACKS,
@@ -1194,9 +1195,8 @@ test("the daemon's and a person's executions and managed services never see the 
   const unit = managedServiceUnit({ owner, servicePath: "/usr/bin", startScript: "/home/daemon/services/db/start",
     unitName: "vibe64-acme-db.service", workingDirectory: "/home/daemon/services/db" });
   assert.ok(unit.split("\n").includes(line), unit);
-  const source = await helperSource();
-  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
-  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : \[`--property=\$\{editorPrivateStateLine\(owner\)\}`\]\),/u);
+  assert.ok(editorPrivateStateLines(owner).includes(line));
+  // Every execution's arguments: the next test.
   // Without the daemon's home there is nothing to hide, so nothing starts.
   assert.throws(() => editorPrivateStateLine({ username: "daemon" }), /daemon's home/u);
   assert.throws(() => managedServiceUnit({ owner: { username: "daemon" }, servicePath: "/usr/bin", startScript: "/s",
@@ -1221,4 +1221,31 @@ test("every unit pins the folders above the daemon's private state, so no sessio
   const source = await helperSource();
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : editorPrivateStateLines\(owner\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+});
+
+// A unit hides and pins folders only while they are there, so root makes them, where they are missing, before it
+// starts a unit: else a session could make the folder itself, keep it open, and read what the editor later writes in
+// it. A link in the chain, or a chain below a parent the daemon could write, is refused.
+test("root makes the folders a unit pins and hides, never through a link, below a parent only root changes", async (t) => {
+  const { uid, gid } = os.userInfo();
+  const top = await mkdtemp(path.join(os.tmpdir(), "vibe64-hidden-folders-"));
+  t.after(() => rm(top, { force: true, recursive: true }));
+  const home = path.join(top, "home");
+  await mkdir(home, { mode: 0o700 });
+  const options = { gid, modes: [0o700, 0o700, 0o2770], parentUid: uid, uid };
+  ensureOwnedFolders(home, [".local", "state", "shared"], options);
+  assert.equal((await stat(path.join(home, ".local", "state"))).mode & 0o7777, 0o700);
+  assert.equal((await stat(path.join(home, ".local", "state", "shared"))).mode & 0o7777, 0o2770);
+  // Again, with all of it there, nothing changes.
+  ensureOwnedFolders(home, [".local", "state", "shared"], options);
+  const linked = path.join(top, "linked");
+  await mkdir(linked, { mode: 0o700 });
+  await symlink(path.join(home, ".local"), path.join(linked, ".local"));
+  assert.throws(() => ensureOwnedFolders(linked, [".local", "state"], options), { code: "ELOOP" });
+  await chmod(top, 0o777);
+  try {
+    assert.throws(() => ensureOwnedFolders(home, [".local"], options), /only root can change/u);
+  } finally {
+    await chmod(top, 0o700);
+  }
 });

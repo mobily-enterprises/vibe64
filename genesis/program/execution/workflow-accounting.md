@@ -559,8 +559,16 @@ Env and the key that seals it, which the editor's own service alone reads) is
 hidden from every execution and managed service the helper starts for the
 daemon or a person (`InaccessiblePaths=`), so an agent, a terminal or a Preview
 running as the daemon's own user is refused by the filesystem; the leading `-`
-lets a unit start before the editor first makes the folder, which it does when
-it starts. Every unit the helper starts, executions, managed services and
+lets a unit start on a host whose setup has not made the folder yet. Each of
+those units also pins every folder between the daemon's home and its private
+state (`~/.local`, `~/.local/state`, `~/.local/state/vibe64`, each bound onto
+itself with `BindPaths=`), because the daemon owns them and every session runs
+as the daemon: a session that renamed one would leave the next unit hiding a
+path where nothing is, with the private state readable where the rename put it.
+Inside the unit each pinned folder, and the hidden folder, is a mount point,
+which `rename(2)` and `rmdir(2)` refuse (`EBUSY`) from any path and in any
+namespace the unit makes (`pinnedHiddenFolderLines`); the home's own parent is
+the host's, which the daemon cannot write. Every unit the helper starts, executions, managed services and
 staging services alike, also hides the host provider's runtime folder
 (`HOST_PROVIDER_RUNTIME_LINE` in `systemdUnits.js`), where the agent of the
 provider that made the machine hands the editor's own service credentials as
@@ -575,7 +583,11 @@ it.
 `add-person` and their refusals; `tests/server/vibe64ExecutionHostSettings.unit.test.js`
 covers how a person is made and that every unit hides the host provider's
 runtime folder, and `tests/server/vibe64ExecutionHelperSource.unit.test.js`
-that the daemon's `create-system-user` and `enable-system-user` are refused.
+that the daemon's `create-system-user` and `enable-system-user` are refused and
+that every unit pins the folders above the private state.
+`tests/server/sessionEscapesHost.unit.test.js` makes the rename on a real
+systemd, from a unit the helper starts, in a VM
+(`tooling/proof/session-escapes/run.sh`).
 
 Each project published to staging runs as its own staging account, which the
 helper's `staging-account` operation makes and retires; the daemon names only the

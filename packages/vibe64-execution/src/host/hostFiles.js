@@ -4,6 +4,8 @@
 import {
   closeSync,
   constants as fsConstants,
+  fchmodSync,
+  fchownSync,
   fstatSync,
   fsyncSync,
   lstatSync,
@@ -117,6 +119,40 @@ function readOwnedFile(directory, name = "", { maxBytes = 0, othersMayWrite = tr
   }
 }
 
+// Makes each of `parts` below `root` a folder of `uid` where it is missing (group `gid`, mode `modes[i]`), never
+// through a link, and refuses one that is anything else, or a `root` that is not `uid`'s folder below a parent only
+// `parentUid` (root) can change. A unit hides a folder there only while it exists, and pins the folders above it
+// only while each is a real folder whose path no one but root can move.
+function ensureOwnedFolders(root = "", parts = [], { gid, modes = [], parentUid = 0, uid }) {
+  const parent = lstatSync(path.dirname(root));
+  if (!parent.isDirectory() || parent.uid !== parentUid || (parent.mode & 0o022) !== 0) {
+    throw new Error(`Vibe64 exec helper needs ${path.dirname(root)} to be a folder only root can change.`);
+  }
+  let descriptor = openSync(root, DIRECTORY_NO_FOLLOW);
+  try {
+    let folder = root;
+    for (const [index, part] of ["", ...parts].entries()) {
+      if (part) {
+        folder = path.join(folder, part);
+        const entry = openedPath(descriptor, directoryEntryName(part));
+        const made = makeDirectory(entry, 0o700);
+        const next = openSync(entry, DIRECTORY_NO_FOLLOW);
+        closeSync(descriptor);
+        descriptor = next;
+        if (made) {
+          fchownSync(descriptor, uid, gid);
+          fchmodSync(descriptor, modes[index - 1]);
+        }
+      }
+      if (fstatSync(descriptor).uid !== uid) {
+        throw new Error(`Vibe64 exec helper refused ${folder}: it is not the workspace daemon's folder.`);
+      }
+    }
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
 function relativePathParts(parentPath = "", childPath = "") {
   const parent = String(parentPath || "").trim();
   const child = String(childPath || "").trim();
@@ -147,6 +183,7 @@ export {
   canonicalPath,
   DIRECTORY_NO_FOLLOW,
   directoryEntryName,
+  ensureOwnedFolders,
   fsyncDirectory,
   makeDirectory,
   NEW_FILE_NO_FOLLOW,
