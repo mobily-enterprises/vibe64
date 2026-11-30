@@ -56,33 +56,40 @@ function createServiceSessionWorkInspection({
     );
     const projectRecord = await project.readCurrentProject();
     const runProjectSourceExclusive = project.runProjectSourceExclusive.bind(project);
-    const check = await checkManagedSessionUpdates({
+    const ownCheck = (sourceExclusive) => checkManagedSessionUpdates({
       commandOptions: execution.commandOptions,
       operationId: input.operationId,
       project: projectRecord,
       runCommand: execution.runCommand,
-      runProjectSourceExclusive,
+      runProjectSourceExclusive: sourceExclusive,
       session
     });
     const copies = sessionConnectedCopies(session);
-    if (!copies.length) return check;
-    const connected = await checkConnectedCopies({
-      copies,
-      executionFor: (copy) => connectedCopyExecution({
-        codexGitCommand,
-        copy,
-        env,
-        reason: "session-update-check",
-        runtime,
-        session,
-        vibe64User: input.vibe64User || null
-      }),
-      operationId: input.operationId,
-      project: projectRecord,
-      runProjectSourceExclusive,
-      session
-    });
-    return { ...check, connected, updateAvailable: check.updateAvailable === true || connected.some(copy => copy.updateAvailable) };
+    if (!copies.length) return ownCheck(runProjectSourceExclusive);
+    // Each copy is a repository of its own, fetched by its own process, so one hold of the project source lock
+    // covers the session's check and every copy's, side by side: the check waits for its slowest fetch, not for
+    // their sum, and no Save starts between them.
+    return runProjectSourceExclusive(async () => {
+      const [check, connected] = await Promise.all([
+        ownCheck(undefined),
+        checkConnectedCopies({
+          copies,
+          executionFor: (copy) => connectedCopyExecution({
+            codexGitCommand,
+            copy,
+            env,
+            reason: "session-update-check",
+            runtime,
+            session,
+            vibe64User: input.vibe64User || null
+          }),
+          operationId: input.operationId,
+          project: projectRecord,
+          session
+        })
+      ]);
+      return { ...check, connected, updateAvailable: check.updateAvailable === true || connected.some(copy => copy.updateAvailable) };
+    }, { operation: `check-session-updates:${sessionId}` });
   }
 
   /**

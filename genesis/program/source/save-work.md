@@ -182,6 +182,12 @@ Git commands run as the session's recorded Git actor for that repository
 The terminals service supplies those commands, the commit records and workspace
 preparation's connected step from `serviceSessionConnectedCopies.js`.
 
+The update check (`checkSessionUpdates` in `serviceSessionWorkInspection.js`)
+checks the session's own repository and every copy (`checkConnectedCopies`) at
+the same time, under one hold of the project source lock: each fetches a
+repository of its own in its own process, so the check waits for its slowest
+fetch rather than their sum, and no Save starts between them.
+
 Prepare (`prepareConnectedCopies`) clones each missing copy from the repository's
 default branch with the person's GitHub credentials, through `--reference` to a
 registered project's verified GitHub mirror of the same repository when one

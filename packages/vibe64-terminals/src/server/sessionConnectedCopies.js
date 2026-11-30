@@ -360,7 +360,9 @@ function inspectConnectedCopies({ copies = [], derivedArtifactPaths = [], projec
 
 /**
  * Each copy against its main, as the session's own update check: whether it
- * is behind and the main commit it saw.
+ * is behind and the main commit it saw. The copies are separate repositories,
+ * so they are checked at the same time; with no `runProjectSourceExclusive`
+ * the caller already holds the project source lock for all of them.
  * @param {object} input
  * @param {object[]} input.copies
  * @param {(copy: object) => Promise<{ commandOptions: object, runCommand: Function }>} input.executionFor
@@ -370,8 +372,7 @@ function inspectConnectedCopies({ copies = [], derivedArtifactPaths = [], projec
  * @param {object} input.session
  */
 async function checkConnectedCopies({ copies = [], executionFor, operationId, project, runProjectSourceExclusive, session }) {
-  const checks = [];
-  for (const copy of copies) {
+  return Promise.all(copies.map(async (copy) => {
     const work = connectedCopyWork(session, project, copy);
     try {
       const execution = await executionFor(copy);
@@ -383,7 +384,7 @@ async function checkConnectedCopies({ copies = [], executionFor, operationId, pr
         runProjectSourceExclusive,
         session: work.session
       });
-      checks.push({
+      return {
         ahead: check.ahead,
         behind: check.behind,
         canonicalCommit: check.canonicalCommit,
@@ -392,12 +393,11 @@ async function checkConnectedCopies({ copies = [], executionFor, operationId, pr
         repository: copy.repository,
         sessionCurrent: check.sessionCurrent === true,
         updateAvailable: check.updateAvailable === true
-      });
+      };
     } catch (error) {
       throw connectedCopyError(copy.name, error);
     }
-  }
-  return checks;
+  }));
 }
 
 /**
