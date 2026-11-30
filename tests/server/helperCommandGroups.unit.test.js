@@ -139,7 +139,8 @@ async function fixture(t, groups) {
 /** The host's example group: what it was asked, and gates the test opens. */
 function inventoryGroup() {
   const calls = [];
-  const gates = { streamed: Promise.withResolvers() };
+  // streamed: the stream's second output may go; deafAnswers: the deaf host may answer, once its session has closed.
+  const gates = { streamed: Promise.withResolvers(), deafAnswers: Promise.withResolvers() };
   const group = {
     name: "inventory",
     summary: "Count and list the shop's stock",
@@ -159,7 +160,7 @@ function inventoryGroup() {
         return { exit: 0 };
       }
       if (action === "quiet") {
-        // jskit-test: fixed-wait - a host quiet for 5.5 s, past an HTTP agent's five-second idle limit in the caller's own process
+        // jskit-test: fixed-wait - a host quiet for 5.5 s, past the 5 s socket timeout of Node's global HTTP agent (keepAlive, timeout 5000), which a caller without agent: false would hit: a timer inside the vibe64-helper child process, which no mock clock of this test process reaches
         await new Promise((resolve) => setTimeout(resolve, 5500));
         output.stdout("still here\n");
         return { exit: 0 };
@@ -168,10 +169,9 @@ function inventoryGroup() {
         await new Promise((resolve) => request.signal.addEventListener("abort", resolve, { once: true }));
         return { exit: 0 };
       }
-      // A host that never listens to its signal, and answers only long after.
+      // A host that never listens to its signal, and answers only once the test lets it, after its session closed.
       if (action === "deaf") {
-        // jskit-test: fixed-wait - the long delay of a host that ignores its signal and answers only well after its session closed
-        await new Promise((resolve) => setTimeout(resolve, 15_000).unref());
+        await gates.deafAnswers.promise;
         return { exit: 0 };
       }
       // A host asking the caller to run something itself: there is no such answer.
@@ -308,7 +308,7 @@ test("a host's group runs only after the session's binding and refuses a field i
 });
 
 test("SIGINT, SIGTERM or a hangup of the caller, or the session closing, cancels the host's run", async (t) => {
-  const { calls, group } = inventoryGroup();
+  const { calls, gates, group } = inventoryGroup();
   const f = await fixture(t, [group]);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     const before = calls.length;
@@ -333,6 +333,8 @@ test("SIGINT, SIGTERM or a hangup of the caller, or the session closing, cancels
   const ended = await deaf.closed;
   assert.equal(ended.code, 1);
   assert.match(ended.stderr, /The command was cancelled: its caller went away or its session closed\./u);
+  // The deaf host answers at last, long after its session closed.
+  gates.deafAnswers.resolve();
 });
 
 test("the caller never runs a command itself: a host's answer asking it to is refused, and nothing after -- runs", async (t) => {
