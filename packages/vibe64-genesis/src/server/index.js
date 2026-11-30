@@ -18,6 +18,7 @@ import {
   genesisProjectFileUnreadable
 } from "./projectContractAttention.js";
 import * as genesisCompiler from "genesis-compiler";
+import { spawnCommand } from "@local/vibe64-execution/server/commandSpawner";
 import { createVibe64HostContextRegistry } from "./hostContextRegistry.js";
 import { normalizeText } from "./text.js";
 
@@ -112,6 +113,10 @@ const {
   PROGRAM_CITY_SCHEMA,
   CITY_SCHEMA_VERSION
 } = genesisCompiler;
+
+// Genesis's commands (Git above all, several per inspection) start as this process's own do: from the editor's spawner
+// once it has one, so they never fork the editor's heap (commandSpawner.js).
+genesisCompiler.setProcessStarter(spawnCommand);
 
 async function vibe64HostContextEnvironment(runtimeRoot) {
   const registry = await vibe64HostContextRegistry(runtimeRoot);

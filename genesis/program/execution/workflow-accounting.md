@@ -66,7 +66,10 @@ small short-lived
 processes (the session work child, CLIs, tests) run the same executor in
 themselves, because a spawner there costs more than their own fork. So the
 editor never forks its own heap for a command, which held its main thread for
-10 ms at 158 MB and 33 ms at 1.5 GB per start. Neither decides anything: for a
+10 ms at 158 MB and 33 ms at 1.5 GB per start. Genesis's commands (Git above
+all, several for each inspection a session page runs) start there too: the
+Genesis boundary hands Genesis `spawnCommand` as its process starter. Neither
+decides anything: for a
 gateway command, the gateway, cwd and permission policy and managed execution
 approve it before it gets there, and the few direct callers of the starters
 (Vibe64's own fixed tools) are listed in a test with their reasons. A call it

@@ -33,6 +33,9 @@ const DIRECT_EXECUTION_ALLOWLIST = new Map([
   ["packages/vibe64-packaging/src/server/stages.js", {
     "command starter import": { count: 1, reason: "Packaging stages run Vibe64's pinned signing, upload and toolchain tools with an exact environment; the project's own build goes through the gateway." }
   }],
+  ["packages/vibe64-genesis/src/server/index.js", {
+    "command starter import": { count: 1, reason: "Genesis starts its own fixed commands (Git above all) with the starter Vibe64 hands it, spawnCommand, so they start where the process's other commands do and never fork the editor's heap; it started them itself before, outside the gateway as now." }
+  }],
   ["packages/vibe64-terminals/src/server/sessionWorkOperationCommand.js", {
     "command starter import": { count: 1, reason: "The session work child is its own process, started through the gateway in the session's execution scope; it runs its stage's fixed Git commands itself, each in its own process group." }
   }]
