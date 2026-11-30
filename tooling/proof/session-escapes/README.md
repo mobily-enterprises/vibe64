@@ -1,0 +1,42 @@
+# The session escape proof on a real systemd
+
+A session (an agent, an AI terminal, a Preview, a project's own packages) runs
+as the workspace's own account, the account the editor runs as, in a unit the
+exec helper starts. `tests/server/sessionEscapesHost.unit.test.js` plays one:
+each test starts a unit through the helper, as a managed host's editor does
+(`sudo -n` the helper, for that account), and attacks the editor's state from
+inside it. Every other run, CI included, skips those tests, because none has
+root's systemd, the helper's `sudo -n` rule or a workspace account.
+
+`run.sh` runs them where they can run: inside a disposable Incus VM it
+launches, then deletes by its exact name on every exit, failures and
+interruptions included, and checks the VM is gone. It needs a machine whose
+Incus runs VMs (its own `incus`, else `sudo -n incus`), `node` on PATH and the
+tree's dependencies installed (`npm ci`), which the VM gets with the tree:
+
+```sh
+tooling/proof/session-escapes/run.sh
+```
+
+`VIBE64_PROOF_VM_IMAGE` names the image (default `images:ubuntu/26.04`). It
+prints the VM's systemd and kernel versions, and exits 0 only when the tests ran
+and passed; a skip fails it.
+
+## What it covers, and what is a stand-in
+
+Inside the VM, `run.sh` makes by hand what a managed host's setup would make:
+
+- **The workspace's own account** (the helper's `DAEMON_USERNAME_PREFIX` and
+  `proof`), the shared `vibe64` group and `nix-users`, which every daemon unit
+  joins.
+- **The account's state folders** (`~/.local/state/vibe64`) and the editor's
+  private state below them, holding a secret the tests look for, and the
+  workspace's folders (`/var/lib/vibe64/proof`, its `tmp` and the editor's
+  payload folder there), with a managed host's owners and modes.
+- **A sudo rule** that lets that account run the helper's `execute` alone, as a
+  managed host's root command does. The tests run as that account, as the
+  editor does.
+
+The proof covers public's helper and the units it starts on a real systemd and
+kernel. It does not prove how a host makes the account, its folders or its sudo
+rule.

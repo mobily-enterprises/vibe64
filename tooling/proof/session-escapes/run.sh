@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# The real-host proof that a session cannot reach the editor's privileges (README.md beside this file): the tests every
+# other run skips in tests/server/sessionEscapesHost.unit.test.js, run inside a disposable Incus VM this launches, as
+# the workspace's own account, which may run the exec helper through `sudo -n` as a managed host's editor does. Each
+# test plays a session: a command in a unit the helper starts, as that account, attacking the editor's state. The VM
+# is deleted by its exact name on every exit, a failed or interrupted proof included, and its deletion is checked.
+#
+# Run from any directory, on a machine whose Incus runs VMs (its own `incus`, else `sudo -n incus`), with node and
+# python3 on PATH and the tree's dependencies installed (npm ci):
+#   tooling/proof/session-escapes/run.sh
+# VIBE64_PROOF_VM_IMAGE names the image (default images:ubuntu/26.04). Exit 0 only when the proof ran and passed.
+set -euo pipefail
+
+tree=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd -P)
+image=${VIBE64_PROOF_VM_IMAGE:-images:ubuntu/26.04}
+workspace=proof
+if incus list --format csv > /dev/null 2>&1; then incus=(incus); else incus=(sudo -n incus); fi
+I() { "${incus[@]}" "$@" < /dev/null; }
+vm=vibe64-escapes-proof-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')
+
+cleanup() {
+  local status=$?
+  trap - EXIT INT TERM
+  "${incus[@]}" delete --force "$vm" > /dev/null 2>&1 < /dev/null || true
+  if I list "^${vm}\$" --columns n --format csv | grep -q .; then
+    echo "proof: $vm was not deleted" >&2
+    exit 1
+  fi
+  echo "proof: deleted $vm"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+[ -e "$tree/node_modules/@local/vibe64-atomic-file/package.json" ] || {
+  echo "proof: install the tree's dependencies first (npm ci in $tree)" >&2; exit 2; }
+
+prefix=$(node --input-type=module -e \
+  "process.stdout.write((await import('$tree/packages/vibe64-execution/src/host/hostAccounts.js')).DAEMON_USERNAME_PREFIX)")
+owner=$prefix$workspace
+helper=$tree/packages/vibe64-execution/src/host/execHelper.js
+
+echo "proof: launching $vm from $image"
+I launch "$image" "$vm" --vm -c limits.cpu=2 -c limits.memory=4GiB -d root,size=12GiB > /dev/null
+up=0
+for _ in $(seq 1 90); do I exec "$vm" -- true 2> /dev/null && { up=1; break; }; sleep 2; done
+[ "$up" = 1 ] || { echo "proof: $vm's agent never answered" >&2; exit 1; }
+
+# This machine's node, and the tree (its node_modules included, never .git) at the same path, root's and read-only to
+# the workspace's account, as a host's release is. The helper is run as a file, as a host's installed helper is.
+"${incus[@]}" file push --mode 0755 "$(command -v node)" "$vm/usr/local/bin/node"
+tar -C "$tree" --exclude=./.git -cf - . | "${incus[@]}" exec "$vm" -- bash -c \
+  "mkdir -p '$tree' && tar -C '$tree' --no-same-owner -xf - && chmod -R go-w '$tree' && chmod 0755 '$helper'"
+
+# Stand-ins for what a managed host's setup makes (README.md, "What is a stand-in"): the shared group and nix-users,
+# the workspace's own account with its state folders and the editor's private state (holding a secret the proof looks
+# for), the workspace's folders with the editor's payload folder, and a sudo rule that lets that account run the
+# helper alone, as a managed host's root command does.
+I exec "$vm" -- bash -euo pipefail -c "
+  command -v python3 > /dev/null
+  getent group vibe64 > /dev/null || groupadd --system vibe64
+  getent group nix-users > /dev/null || groupadd --system nix-users
+  useradd --system --user-group --groups vibe64 --home-dir '/home/$owner' --shell /bin/bash '$owner'
+  for folder in '/home/$owner' '/home/$owner/.local' '/home/$owner/.local/state' '/home/$owner/.local/state/vibe64' \
+      '/home/$owner/.local/state/vibe64/editor-private'; do
+    install -d -o '$owner' -g vibe64 -m 0700 \"\$folder\"
+  done
+  install -o '$owner' -g vibe64 -m 0600 /dev/null '/home/$owner/.local/state/vibe64/editor-private/secret'
+  echo editor-private-secret > '/home/$owner/.local/state/vibe64/editor-private/secret'
+  install -d -o root -g vibe64 -m 0750 /var/lib/vibe64
+  install -d -o '$owner' -g vibe64 -m 0750 '/var/lib/vibe64/$workspace'
+  install -d -o '$owner' -g vibe64 -m 2770 '/var/lib/vibe64/$workspace/tmp'
+  install -d -o '$owner' -g vibe64 -m 0700 '/var/lib/vibe64/$workspace/tmp/managed-execution-payloads'
+  echo '$owner ALL=(root) NOPASSWD: /usr/local/bin/node $helper execute, /usr/local/bin/node $helper execute *' \
+    > /etc/sudoers.d/90-$owner
+  chmod 0440 /etc/sudoers.d/90-$owner
+  visudo -cq
+"
+
+echo "proof: systemd $(I exec "$vm" -- systemctl --version | head -1), kernel $(I exec "$vm" -- uname -r)"
+uid=$(I exec "$vm" -- id -u "$owner")
+gid=$(I exec "$vm" -- id -g "$owner")
+log=$(mktemp)
+echo "proof: running the session escape proof as $owner"
+set +e
+I exec "$vm" --user "$uid" --group "$gid" --cwd "$tree" --env HOME="/home/$owner" \
+  --env PATH=/usr/local/bin:/usr/bin:/bin --env VIBE64_SESSION_ESCAPES_TEST_OWNER="$owner" -- \
+  node --test --test-timeout=240000 --test-reporter=spec tests/server/sessionEscapesHost.unit.test.js \
+  > "$log" 2>&1
+status=$?
+set -e
+cat "$log"
+passed=$(sed -n 's/^ℹ pass \([0-9]*\)$/\1/p' "$log")
+skipped=$(sed -n 's/^ℹ skipped \([0-9]*\)$/\1/p' "$log")
+rm -f "$log"
+[ "$status" = 0 ] || { echo "proof: failed (exit $status)" >&2; exit 1; }
+[ "${passed:-0}" -ge 1 ] && [ "${skipped:-1}" = 0 ] || { echo "proof: did not run (pass ${passed:-?}, skipped ${skipped:-?})" >&2; exit 1; }
+echo "proof: passed ($passed tests, none skipped)"

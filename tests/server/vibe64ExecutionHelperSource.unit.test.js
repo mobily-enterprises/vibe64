@@ -1202,3 +1202,23 @@ test("the daemon's and a person's executions and managed services never see the 
   assert.throws(() => managedServiceUnit({ owner: { username: "daemon" }, servicePath: "/usr/bin", startScript: "/s",
     unitName: "vibe64-acme-db.service", workingDirectory: "/w" }), /daemon's home/u);
 });
+
+// The daemon owns every folder from its home down to its private state, so a session, which runs as the daemon, could
+// rename one of them, and the next unit's InaccessiblePaths= would hide a path where nothing is. Every unit pins each of
+// those folders (a bind mount onto itself, which rename(2) and rmdir(2) refuse to move), so the private state stays
+// where every unit hides it. tests/server/sessionEscapesHost.unit.test.js makes the attack on a real systemd.
+test("every unit pins the folders above the daemon's private state, so no session can move it out of view", async () => {
+  const owner = { home: "/home/daemon", username: "daemon" };
+  const pins = [
+    "BindPaths=-/home/daemon/.local",
+    "BindPaths=-/home/daemon/.local/state",
+    "BindPaths=-/home/daemon/.local/state/vibe64"
+  ];
+  const unit = managedServiceUnit({ owner, servicePath: "/usr/bin", startScript: "/home/daemon/services/db/start",
+    unitName: "vibe64-acme-db.service", workingDirectory: "/home/daemon/services/db" }).split("\n");
+  for (const pin of pins) assert.ok(unit.includes(pin), `${pin}\n${unit.join("\n")}`);
+  assert.ok(unit.includes("InaccessiblePaths=-/home/daemon/.local/state/vibe64/editor-private"), unit.join("\n"));
+  const source = await helperSource();
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : editorPrivateStateLines\(owner\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+});
