@@ -323,9 +323,11 @@ test("the Vibe64 driver contributes stable session rules and no turn context", (
     conversationKind: "main", scope: "session",
     session: { managedDatabaseRefresh: false, managedEnvironment: false, managedGit: false, managedPreview: false }
   }), /vibe64-helper github|preview-identity\.command\.v1/u);
-  // data-overview.json's upkeep and the main ERD's tidying are rare: the guidance names the spec that carries their
-  // rules, and vibe64AgentSpecs.unit.test.js checks it holds every rule the guidance gave up.
-  assert.match(session, /When the source has data-overview\.json, keep it current as the schema changes; read `vibe64-helper spec database-diagrams`/u);
+  // data-overview.json's upkeep and the main ERD's tidying: the guidance carries their rules, which
+  // vibe64AgentSpecs.unit.test.js checks are the database-diagrams spec's own text.
+  assert.match(session, /To inspect or tidy the main ERD, run `vibe64-helper database erd --json`/u);
+  assert.match(session, /When the project source has data-overview\.json, maintain its main actors and explicit supporting-table groups as the schema changes\./u);
+  assert.match(session, /Never invent foreign keys or cardinalities\./u);
 
   assert.match(session, /fenced `vibe64-integration` block/u);
   assert.doesNotMatch(vibe64Driver({
@@ -342,7 +344,7 @@ test("the Vibe64 driver contributes stable session rules and no turn context", (
   );
 });
 
-test("managed Git failures point to the managed-git spec, which keeps the reporting rules", () => {
+test("managed Git reporting rules distinguish confirmed work, unattempted actions and unknown effects, as the managed-git spec lists them", () => {
   for (const conversationKind of ["main", "temporary"]) {
     const input = {
       conversationKind,
@@ -350,11 +352,19 @@ test("managed Git failures point to the managed-git spec, which keeps the report
       session: { managedDatabaseRefresh: false, managedEnvironment: false, managedGit: true, managedPreview: false }
     };
     const context = vibe64Driver(input);
-    // The rules themselves (confirmed work, unattempted actions, unknown effects) are in `vibe64-helper spec
-    // managed-git`, whose text vibe64AgentSpecs.unit.test.js checks, and a failed command's own output names it.
-    assert.match(context, /When a managed Git\/GitHub command fails or times out, read `vibe64-helper spec managed-git` before you report it or repeat a write/u);
-    assert.match(context, /checked read-only first, never repeated blind, and never claimed done or not done from the error alone/u);
-    assert.doesNotMatch(vibe64Driver({ ...input, session: { ...input.session, managedGit: false } }), /managed-git|commandSubmitted/u);
+    // The rules (confirmed work, unattempted actions, unknown effects) are always loaded, and `vibe64-helper spec
+    // managed-git`, which a failed command's own output names, lists them as vibe64AgentSpecs.unit.test.js checks.
+    assert.match(context, /which requested action failed, which earlier work is confirmed complete, what remains undone or unconfirmed, and the next safe action/u);
+    assert.match(context, /failure stage, execution budget and execution reference/u);
+    assert.match(context, /does not establish invalid authentication, exhausted AI quota, a GitHub outage or a suspension problem/u);
+    assert.match(context, /Separate recorded facts from hypotheses; say the cause is unknown/u);
+    assert.match(context, /Recommend reconnection only when the reported error explicitly calls for it/u);
+    assert.match(context, /commandSubmitted=false, the requested Git\/GitHub action was not attempted/u);
+    assert.match(context, /read-only check.*before repeating any write/u);
+    assert.match(context, /Never claim that a comment was posted or not posted/u);
+    assert.match(context, /If verification is unavailable, report the outcome as unknown and stop/u);
+    assert.match(context, /`vibe64-helper spec managed-git` lists these Git and gh rules/u);
+    assert.doesNotMatch(vibe64Driver({ ...input, session: { ...input.session, managedGit: false } }), /managed-git|commandSubmitted|which requested action failed/u);
   }
 });
 
@@ -437,6 +447,9 @@ test("the Genesis boundary composes source-owned collaboration once with Vibe64 
     assert.match(output, /Vibe64 gives this session `development` and the host gives a deployment its own/u);
     assert.match(output, /vibe64-helper database refresh/u);
     assert.match(output, /vibe64-helper spec managed-git/u);
+    assert.match(output, /which earlier work is confirmed complete/u);
+    assert.match(output, /commandSubmitted=false/u);
+    assert.match(output, /Separate recorded facts from hypotheses/u);
     assert.doesNotMatch(output, /do not edit files or run state-changing commands|only for inspection/u);
   });
 });

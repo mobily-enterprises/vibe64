@@ -36,8 +36,8 @@ test("shared assistant instructions point browser suites at the browser-tests sp
     conversationKind: "main", scope: "session",
     session: { managedPreview: true, managedEnvironment: true, managedDatabaseRefresh: false, managedGit: false }
   });
-  // Target discovery, safe setup, invocation and restoration are in `vibe64-helper spec browser-tests`, whose text
-  // vibe64AgentSpecs.unit.test.js checks; the always-loaded guidance names it and keeps the one rule for writes.
+  // Target discovery, safe setup, invocation and restoration are always loaded and listed again, with parallel
+  // workers and the rest, in `vibe64-helper spec browser-tests`, which the guidance names (vibe64AgentSpecs.unit.test.js).
   for (const required of [
     "vibe64-helper spec browser-tests", "declared test targets (`vibe64-helper playwright --target <id>`)",
     "Tests that write never use the person's development target"

@@ -22,7 +22,12 @@ import { __testables as stackOperationTestables } from "../../packages/vibe64-ge
 import { STAGING_DATA_ENTRY_FORMS, parseVibe64StagingDataLines } from "../../packages/vibe64-genesis/src/server/stagingData.js";
 import { parseVibe64WorkspaceSetupLines } from "../../packages/vibe64-genesis/src/server/workspaceSetup.js";
 import { PREVIEW_APPLICATION_IDENTITY_LIMIT } from "../../packages/vibe64-core/src/server/previewAuth.js";
-import { vibe64Driver } from "../../packages/vibe64-genesis/src/server/promptContext.js";
+import {
+  VIBE64_BROWSER_SUITE_RULES,
+  VIBE64_DATABASE_DIAGRAM_RULES,
+  VIBE64_MANAGED_GIT_RULES,
+  vibe64Driver
+} from "../../packages/vibe64-genesis/src/server/promptContext.js";
 import { __testables as previewIdentityCommandTestables } from "../../packages/vibe64-terminals/src/server/previewIdentityCommand.js";
 
 const { VIBE64_AGENT_SPECS } = agentSpecCliTestables;
@@ -181,9 +186,19 @@ test("the Deployment spec gives a host's production mode to Serve only and lets 
   assert.doesNotMatch(example.split("\n").filter((line) => !line.startsWith("- Serve ")).join("\n"), /NODE_ENV/u);
 });
 
-// Detail moved out of the always-loaded session guidance (which keeps room for new rules under Genesis's bound) stays
-// reachable: the guidance names each spec, and each spec carries every rule it took.
-test("the browser-tests and managed-git specs carry every rule the session guidance points to them for", async () => {
+// Each rule the always-loaded guidance carries whole is one text that its spec also lists as a bullet: a spec read alone
+// is complete, and the two never say different things.
+function assertOneText(rules, spec, everything) {
+  for (const rule of Object.values(rules).flat()) {
+    assert.ok(spec.includes(`- ${rule}\n`), `the spec lists "${rule.slice(0, 60)}" as a bullet`);
+    assert.ok(everything.includes(rule), `the always-loaded guidance carries "${rule.slice(0, 60)}"`);
+  }
+}
+
+// The browser-suite and managed-Git rules moved out of the always-loaded guidance into these specs on 27 Nov 2026, only
+// to keep room under Genesis's bound; on 30 Nov 2026 the owner chose richer guidance over squeezing it, so they are
+// back in the guidance, word for word as the specs list them, and the specs keep them with the rest.
+test("the session guidance carries the browser-suite and managed-Git rules whole, as the browser-tests and managed-git specs list them", async () => {
   const everything = vibe64Driver({ conversationKind: "main", scope: "session", session: {
     managedDatabaseRefresh: true, managedEnvironment: true, managedGit: true, managedPreview: true, managedPages: true
   } });
@@ -203,12 +218,13 @@ test("the browser-tests and managed-git specs carry every rule the session guida
     "Batch related browser tests in one managed suite", "Never kill test/Preview PIDs or change locks",
     "vibe64-helper playwright cancel <run-id>", "Keep test output small", "Do not rerun for output or reread unchanged logs"
   ]) assert.ok(browser.includes(required), required);
-  for (const moved of ["Pin `@playwright/test`", "Batch related browser tests", "Keep test output small", "A target name is not proof"]) {
-    assert.equal(everything.includes(moved), false, `${moved} lives in the spec, not the always-loaded guidance`);
+  for (const kept of ["Pin `@playwright/test`", "Batch related browser tests", "Keep test output small", "A target name is not proof"]) {
+    assert.ok(everything.includes(kept), `${kept} is in the always-loaded guidance as well as the spec`);
   }
+  assertOneText(VIBE64_BROWSER_SUITE_RULES, browser, everything);
   const git = (await cli(["managed-git"])).stdout;
-  assert.match(everything, /read `vibe64-helper spec managed-git` before you report it or repeat a write/u);
-  assert.match(everything, /Fetch GitHub attachments with managed `gh api`/u);
+  assert.match(everything, /`vibe64-helper spec managed-git` lists these Git and gh rules, and a failed command's own output names it\./u);
+  assertOneText(VIBE64_MANAGED_GIT_RULES, git, everything);
   for (const pattern of [
     /which requested action failed, which earlier work is confirmed complete, what remains undone or unconfirmed, and the next safe action/u,
     /failure stage, execution budget and execution reference/u,
@@ -222,21 +238,21 @@ test("the browser-tests and managed-git specs carry every rule the session guida
     /use authenticated managed `gh api` with the original attachment URL/u,
     /an unauthenticated 404 does not prove a private attachment is missing/u,
     /`--config-env`, `--exec-path`, `--upload-pack`, signing, submodule recursion/u
-  ]) assert.match(git, pattern);
-  assert.doesNotMatch(everything, /commandSubmitted|unauthenticated 404/u);
+  ]) {
+    assert.match(git, pattern);
+    assert.match(everything, pattern);
+  }
 });
 
-// The Database view's diagrams are rare work: a turn tidies the main ERD or writes data-overview.json only when asked,
-// or when a schema change meets a source that has that file. Their rules moved into a spec the guidance names
-// (2026-11-30), which made room under Genesis's bound for the rule that a Genesis pass's checklist is the plan it runs
-// in; the commands they name print their own format and instructions.
-test("the database-diagrams spec carries every ERD and Data overview rule the session guidance points to it for", async () => {
+// The Database view's diagrams: a turn tidies the main ERD or writes data-overview.json when asked, or when a schema
+// change meets a source that has that file. Their rules moved into a spec the guidance named (30 Nov 2026), only to make
+// room under Genesis's bound for the rule that a Genesis pass's checklist is the plan it runs in; the owner chose richer
+// guidance over squeezing it that day, so they are back in the guidance, as the spec lists them.
+test("the session guidance carries every ERD and Data overview rule whole, as the database-diagrams spec lists them", async () => {
   const everything = vibe64Driver({ conversationKind: "main", scope: "session", session: {
     managedDatabaseRefresh: true, managedEnvironment: true, managedGit: true, managedPreview: true, managedPages: true
   } });
   assert.match(everything, /After a database migration or schema change, run `vibe64-helper database refresh` once/u);
-  assert.match(everything,
-    /When the source has data-overview\.json, keep it current as the schema changes; read `vibe64-helper spec database-diagrams` before you update or create a Data overview, or inspect or tidy the main ERD\./u);
   const { code, stdout: diagrams } = await cli(["database-diagrams"]);
   assert.equal(code, 0);
   for (const required of [
@@ -248,10 +264,11 @@ test("the database-diagrams spec carries every ERD and Data overview rule the se
     "Preserve authored groupings, classify new tables, fix renamed/removed references, and check coverage afterward",
     "When asked to create a Data overview, use the same command and relevant application source; no one-hop membership rule applies",
     "Never invent foreign keys or cardinalities"
-  ]) assert.ok(diagrams.includes(required), required);
-  for (const moved of ["database erd", "routed connections", "database overview --json", "Preserve authored groupings", "one-hop membership", "cardinalities"]) {
-    assert.equal(everything.includes(moved), false, `${moved} lives in the spec, not the always-loaded guidance`);
+  ]) {
+    assert.ok(diagrams.includes(required), required);
+    assert.ok(everything.includes(required), `${required} is in the always-loaded guidance too`);
   }
+  assertOneText(VIBE64_DATABASE_DIAGRAM_RULES, diagrams, everything);
 });
 
 // A project's browser suite tests the code Staging and Production run: its Data test target serves the production build,
