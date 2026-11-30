@@ -59,8 +59,9 @@ With mobilynet, a host whose key for the project also holds the
 `signatures:request` scope files a **sign request** for each release's
 manifest, for the release key chosen. The holder of that key runs mobilynet's
 signer on the computer that holds it (registered once with `mn signer add`,
-then `mn signer run`). The request offers three codes there; picking the one
-the host shows approves it, and the signer signs the manifest it downloaded.
+then `mn signer run`). The request offers six 2-digit codes there; picking
+the one the host shows approves it, and the signer signs the manifest it
+downloaded.
 
 - Away from that computer, `mn signer approve` in a terminal on it, over SSH
   too, answers the same prompts: run it as the key's account, or as the one

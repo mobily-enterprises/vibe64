@@ -6,7 +6,8 @@ import { verifiedBy } from "./releases.js";
 // requester holding `signatures:request` files a release's manifest for the signature of one of its project's release
 // keys (`POST /v1/sign-requests`, `{ kind: "release-manifest", key, project, subject, sha256, name? }`), reads it
 // (`GET /v1/sign-requests/{id}?wait=`, its `signature` once approved) and cancels it (`POST …/cancel`). mobilynet
-// answers its id, its 6-character match code (from 23456789ABCDEFGHJKMNPQRSTVWXYZ) and how many of the organisation's
+// answers its id, its match code (a number from 10 to 99, as its signers show six different ones since mobilynet's
+// docs/stages/numeric-match-codes.md) and how many of the organisation's
 // signers hold the key and are online. A request is `waiting` until the key's holder picks a code on their device:
 // the right one makes it `chosen`, any other ends it `refused` (`wrong_code`); a chosen one's signature is checked
 // against the signer's registered key before it is `approved`, one that doesn't verify ends it `refused`
@@ -20,8 +21,6 @@ import { verifiedBy } from "./releases.js";
 // STAND-IN ONLY: `wait` answers at once, whatever it asks; no list of requests, no signers' API (registration, the
 // long poll, the subject's download), no base's request; `signers:manage` reads nothing here.
 
-const MATCH_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
-const CODE_LENGTH = 6;
 const EXPIRES_MS = 10 * 60_000;
 const MOST_SUBJECT_BYTES = 1024 * 1024;
 const MOST_WAIT_SECONDS = 25;
@@ -31,13 +30,14 @@ const OPEN = Object.freeze(["waiting", "chosen"]);
 const DEVICE_REASONS = Object.freeze(["refused", "digest_mismatch", "subject_refused"]);
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const randomCode = () => Array.from({ length: CODE_LENGTH }, () => MATCH_ALPHABET[randomInt(MATCH_ALPHABET.length)]).join("");
+/** One random code: a number from 10 to 99, as text. */
+const randomCode = () => String(10 + randomInt(90));
 
-/** A match code and the three codes a signer shows, the two others fresh, in a random order. */
+/** A match code and the six different codes a signer shows, the five others fresh, in a random order. */
 function matchCodes() {
   const matchCode = randomCode();
   const codes = new Set([matchCode]);
-  while (codes.size < 3) codes.add(randomCode());
+  while (codes.size < 6) codes.add(randomCode());
   const choices = [...codes];
   for (let at = choices.length - 1; at > 0; at -= 1) {
     const other = randomInt(at + 1);
@@ -223,7 +223,7 @@ function createStandInSignRequests(world, { releaseKeysOf, projectName }) {
   });
 
   const requestControls = Object.freeze({
-    /** Every request as its filer reads it, oldest first, with the three codes a signer shows. */
+    /** Every request as its filer reads it, oldest first, with the six codes a signer shows. */
     all: () => [...requests.values()].map((row) => ({ ...view(row), choices: [...row.choices] })),
     /** The bytes an open request asks to be signed, as a signer downloads them. @param {string} id */
     subject: (id) => {
@@ -277,4 +277,4 @@ function createStandInSignRequests(world, { releaseKeysOf, projectName }) {
   return Object.freeze({ request, signers: controls, requests: requestControls });
 }
 
-export { MATCH_ALPHABET, createStandInSignRequests };
+export { createStandInSignRequests };

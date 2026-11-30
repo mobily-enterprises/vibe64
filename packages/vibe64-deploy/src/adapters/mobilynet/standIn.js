@@ -518,7 +518,7 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
     /** The organisation's signers: `add({ publicKey, name?, online? })` answering its id, `setOnline(id, online)`, `revoke(id)`. */
     signers: signing.signers,
     /**
-     * Sign requests, as the key's holder's device acts on them: `all()` (each with its match code and the three codes a
+     * Sign requests, as the key's holder's device acts on them: `all()` (each with its match code and the six codes a
      * signer shows), `subject(id)` (the bytes to sign), `choose(id, code)`, `sign(id, signature)` and `refuse(id, reason?)`.
      */
     signRequests: signing.requests,

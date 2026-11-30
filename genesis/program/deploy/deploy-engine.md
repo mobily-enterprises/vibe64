@@ -1120,8 +1120,8 @@ the machine's server takes a prebuilt release once mobilynet updates it, which
 sending the output again doesn't hasten. Its sign requests
 (`standIn/signRequests.js`) are filed, read and cancelled in mobilynet's
 checks and words: the project's own (another's `404`), a release key of it that
-the manifest names, at most 1 MiB, the SHA-256 sent; a 6-character match code
-and the codes a signer shows; `waiting` until a code is picked (`chosen`, or
+the manifest names, at most 1 MiB, the SHA-256 sent; a match code, a number
+from 10 to 99, and the six different numbers a signer shows; `waiting` until a code is picked (`chosen`, or
 `refused` with `wrong_code`), `approved` once the signature verifies with the
 signer's registered key (else `refused`, `signature_invalid`), `refused` by
 the device, `expired` 10 minutes after filing, `cancelled`. Its controls stand
