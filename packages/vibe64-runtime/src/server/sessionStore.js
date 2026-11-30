@@ -30,6 +30,7 @@ import { createSessionStateUpgrades } from "./sessionStateUpgrades.js";
 import { createSessionTemporaryConversationRemoval } from "./sessionTemporaryConversationRemoval.js";
 import { createSessionTranscriptLogUpgrade } from "./sessionTranscriptLogUpgrade.js";
 import { createSessionHistorySegmentsUpgrade } from "./sessionHistorySegmentsUpgrade.js";
+import { createSessionHistoryRevisionsUpgrade } from "./sessionHistoryRevisionsUpgrade.js";
 import { createSessionAgentRunHistoryUpgrade } from "./sessionAgentRunHistoryUpgrade.js";
 
 /**
@@ -130,6 +131,10 @@ function createVibe64SessionStore(options = {}) {
     recordFiles,
     prepareSessionStateUpgrade: upgrades.prepareSessionStateUpgrade
   });
+  const historyRevisionsUpgrade = createSessionHistoryRevisionsUpgrade({
+    recordFiles,
+    prepareSessionStateUpgrade: upgrades.prepareSessionStateUpgrade
+  });
   const agentRunHistoryUpgrade = createSessionAgentRunHistoryUpgrade({
     prepareSessionStateUpgrade: upgrades.prepareSessionStateUpgrade
   });
@@ -152,6 +157,7 @@ function createVibe64SessionStore(options = {}) {
     prepareRenewalSessionArchive: renewalArchives.prepareRenewalSessionArchive,
     prepareAgentRunHistoryUpgrade: agentRunHistoryUpgrade.prepareAgentRunHistoryUpgrade,
     prepareAssistantRoutingStateUpgrade: upgrades.prepareAssistantRoutingStateUpgrade,
+    prepareChatHistoryRevisionsUpgrade: historyRevisionsUpgrade.prepareChatHistoryRevisionsUpgrade,
     prepareChatHistorySegmentsUpgrade: historySegmentsUpgrade.prepareChatHistorySegmentsUpgrade,
     prepareChatTranscriptLogUpgrade: transcriptLogUpgrade.prepareChatTranscriptLogUpgrade,
     prepareConversationStorageUpgrade: upgrades.prepareConversationStorageUpgrade,

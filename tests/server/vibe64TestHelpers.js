@@ -14,7 +14,7 @@ import {
 } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
 import { LOCAL_PROJECT_RESOURCES } from "@local/vibe64-project/server/resourceEnvironment";
 import { NO_SAVED_ENV_VALUES } from "@local/vibe64-project/server/savedEnvValues";
-import { upgradeChatHistorySegments, upgradeChatTranscriptLogs } from "@local/vibe64-runtime/server/chatTranscriptLogUpgrade";
+import { upgradeChatHistoryRevisions, upgradeChatHistorySegments, upgradeChatTranscriptLogs } from "@local/vibe64-runtime/server/chatTranscriptLogUpgrade";
 import { conversationFiles } from "@local/vibe64-runtime/server/sessionTranscriptHistory";
 import { parseTranscriptLog, transcriptLogContents } from "@local/vibe64-runtime/server/sessionTranscriptLog";
 
@@ -103,7 +103,7 @@ async function seedConversationRecord(store, sessionId, record) {
 /**
  * Converts the previous releases' transcript.json chats as deployment's ordered
  * upgrades do after 20261002-session-conversations: 20261124-chat-transcript-log,
- * then 20261129-chat-history-segments.
+ * 20261129-chat-history-segments, then 20261130-chat-history-revisions.
  * @param {string} systemRoot
  */
 async function upgradeChatTranscripts(systemRoot) {
@@ -111,6 +111,8 @@ async function upgradeChatTranscripts(systemRoot) {
     backupRoot: path.join(systemRoot, "upgrades/backups/20261124-chat-transcript-log") });
   await upgradeChatHistorySegments({ systemRoot, apply: true, report: () => {},
     backupRoot: path.join(systemRoot, "upgrades/backups/20261129-chat-history-segments") });
+  await upgradeChatHistoryRevisions({ systemRoot, apply: true, report: () => {},
+    backupRoot: path.join(systemRoot, "upgrades/backups/20261130-chat-history-revisions") });
 }
 
 /**

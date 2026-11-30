@@ -41,12 +41,29 @@ async function harness(t) {
         await store.writeMetadataValue(sessionId, name, value);
       }
     },
-    async context() { return { runtime: { store: { ...store, ...api.storeDoubles, ...(api.provisional.size ? {
-      readConversationLog: async id => (await store.readConversationLog(id)).map(turn => !api.provisional.has(turn.user?.messageId) ? turn : {
+    // A provisional message (its native receipt unconfirmed) reads as one, whether the whole chat is read or only
+    // the turns the changeover asks for.
+    async context() {
+      const unconfirmed = turn => !turn || !api.provisional.has(turn.user?.messageId) ? turn : {
         ...turn, user: { ...turn.user, receipt: false },
         messages: turn.messages.map(message => message.role === "user" ? { ...message, receipt: false } : message)
-      })
-    } : {}) } }, session: await store.readSession(sessionId) }; },
+      };
+      const conversationStorage = {
+        ...store.conversationStorage,
+        read: (scope, operation) => store.conversationStorage.read(scope, transaction => operation({
+          ...transaction,
+          readTurn: async (...args) => unconfirmed(await transaction.readTurn(...args)),
+          readChangesAfter: async after => {
+            const changes = await transaction.readChangesAfter(after);
+            return { ...changes, turns: changes.turns.map(unconfirmed) };
+          }
+        }))
+      };
+      return { runtime: { store: { ...store, ...api.storeDoubles, ...(api.provisional.size ? {
+        readConversationLog: async id => (await store.readConversationLog(id)).map(unconfirmed),
+        conversationStorage
+      } : {}) } }, session: await store.readSession(sessionId) };
+    },
     async select(engineId, providerId) {
       const context = await api.context();
       const old = sessionConversationKey(context.session);

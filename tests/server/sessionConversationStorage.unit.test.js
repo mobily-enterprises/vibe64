@@ -150,7 +150,7 @@ test("unchanged transcripts are parsed once, written compactly and reread after 
   const realParse = JSON.parse;
   let transcriptParses = 0;
   JSON.parse = (source, ...rest) => {
-    if (typeof source === "string" && /^\[?\{"version":3/u.test(source)) transcriptParses += 1;
+    if (typeof source === "string" && /^\[?\{"version":4/u.test(source)) transcriptParses += 1;
     return realParse(source, ...rest);
   };
   try {

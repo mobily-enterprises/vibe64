@@ -1,6 +1,7 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import {
   createMainConversationBinding,
+  createMainConversationHistory,
   readMainConversationHistory,
   MAIN_CONVERSATION_PRESENTATION,
   requireCompletedConversationRewind
@@ -48,6 +49,8 @@ export async function replaceNativeConversation(sessionId, input, context, agent
       briefing: handover
     });
   }
+  // JSKIT's replace reads the history only to start a changeover record the chat has never saved, and takes it as a
+  // list.
   const messages = await readMainConversationHistory(store, sessionId);
   return changeoverFor(store, sessionId, { agent, context }).replace({
     engineId,
@@ -77,8 +80,30 @@ function changeoverFor(store, sessionId, { agent, context, log, maximumInitialMe
 
 export async function rememberAssistantBeforeChangeover({ runtime, session }, engineId) {
   requireCompletedConversationRewind(session);
-  const messages = await readMainConversationHistory(runtime.store, session.sessionId);
-  await changeoverFor(runtime.store, session.sessionId).remember({ engineId, messages });
+  const history = createMainConversationHistory(runtime.store, session.sessionId);
+  await changeoverFor(runtime.store, session.sessionId).remember({ engineId, history });
+}
+
+/**
+ * A chat's history reader after the fixed messages it was started with (a temporary chat's recent Main context),
+ * which are part of its whole history and never of what changed after a revision: they come before every change.
+ * @param {ReturnType<typeof createMainConversationHistory>} history
+ * @param {object[]} initialMessages
+ */
+function withInitialMessages(history, initialMessages) {
+  if (!initialMessages.length) return history;
+  return Object.freeze({
+    async readChangesAfter(after) {
+      const changes = await history.readChangesAfter(after);
+      if (after >= 0) return changes;
+      return { ...changes, messages: [...initialMessages.map((message) => ({ ...message, addedSequence: 0 })), ...changes.messages] };
+    },
+    async readRecentMessages(limit) {
+      const recent = await history.readRecentMessages(limit);
+      return { ...recent, messages: limit ? [...initialMessages, ...recent.messages].slice(-limit) : [] };
+    },
+    readMessage: (messageId) => history.readMessage(messageId)
+  });
 }
 
 /**
@@ -113,7 +138,7 @@ export async function sendWithAssistantChangeover(sessionId, input, context, age
   requireCompletedConversationRewind(context.session);
   const store = context.runtime.store;
   const engineId = sessionConversationKey(context.session);
-  const messages = [...initialMessages, ...await readMainConversationHistory(store, sessionId)];
+  const history = withInitialMessages(createMainConversationHistory(store, sessionId), initialMessages);
   return requireOwnDeliveryResult(await changeoverFor(store, sessionId, {
     agent,
     context,
@@ -121,7 +146,7 @@ export async function sendWithAssistantChangeover(sessionId, input, context, age
     ...(initialMessages.length ? { maximumInitialMessages: 40 } : {})
   }).send({
     engineId,
-    messages,
+    history,
     input,
     turnMetadata: { engineId: engineId.split("/")[0] }
   }), input.messageId);

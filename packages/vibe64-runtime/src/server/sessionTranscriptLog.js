@@ -10,11 +10,12 @@ import { CONVERSATION_MESSAGE_ROLES, CONVERSATION_TURN_ID_PATTERN } from "./sess
  * older ones are its history (sessionTranscriptHistory.js), which this file's
  * snapshot only describes.
  *
- * - The first line is a snapshot: `{"version":3,"metadata":{...},"rewound":[...],
+ * - The first line is a snapshot: `{"version":4,"metadata":{...},"rewound":[...],
  *   "turns":[[turnId,{messages,metadata?}],...],"summary"?:{...},"history"?:{...}}`,
  *   where `turns` are the current turns and `history`, when the chat has any, is
  *   its fixed-size header (HISTORY_FIELDS: how many turns, their ids as runs,
- *   how many message ids, the id shards' bits and the generation of its files).
+ *   how many message ids, the id shards' bits, the generation of its files and
+ *   its revision, the largest revision stamp of any history turn).
  * - Every later line is what one committed transaction changed, and nothing else:
  *   `{"turns":[[turnId,{"keep"?:n,"messages"?:[...],"metadata"?:PATCH}],...],
  *   "metadata"?:PATCH,"summary"?:{...}|null}`. A turn it names that the chat
@@ -41,9 +42,16 @@ import { CONVERSATION_MESSAGE_ROLES, CONVERSATION_TURN_ID_PATTERN } from "./sess
  * ones to history), so loading it parses a bounded record and at most 64 KiB
  * more, at 50 turns as at 50,000.
  *
- * The previous release's file (version 2) held the whole chat in its snapshot;
- * this release refuses it until the offline state upgrade has converted it, and
- * the previous release refuses version 3.
+ * The chat's revision (JSKIT's: one more with each write that changes a turn,
+ * which stamps what it changed) is the larger of the history header's and the
+ * current turns' largest stamp, so it needs no history file.
+ *
+ * Version 3, release 12's file, is the same without the header's revision (and
+ * its history index without each segment's). This release reads it, finding
+ * the revision from its history turns, and saves it as version 4 at its next
+ * write; 20261130-chat-history-revisions converts every chat offline. Release
+ * 12 refuses version 4. The whole-chat file before it (version 2) is refused
+ * until the offline state upgrade has converted it.
  */
 
 const TRANSCRIPT_LOG_FILE = "transcript.jsonl";
@@ -57,12 +65,19 @@ const LEGACY_TRANSCRIPT_FILE = "transcript.json";
  * instead of opening it as an empty one and writing a second history beside it.
  */
 const MOVED_TRANSCRIPT_NOTE = `${JSON.stringify({ version: 2, movedTo: "transcript.jsonl" })}\n`;
-const TRANSCRIPT_LOG_VERSION = 3;
-/** The previous release's transcript.jsonl, the whole chat in its snapshot, which only the offline state upgrades read and write. */
-const PREVIOUS_TRANSCRIPT_LOG_VERSION = 2;
+const TRANSCRIPT_LOG_VERSION = 4;
+/**
+ * Release 12's current file: a history header without the revision. Read, and saved as version 4 at the chat's next
+ * write; the release after this one refuses it (docs/state-upgrades.md, 20261130-chat-history-revisions).
+ */
+const PREVIOUS_TRANSCRIPT_LOG_VERSION = 3;
+const READ_VERSIONS = [PREVIOUS_TRANSCRIPT_LOG_VERSION, TRANSCRIPT_LOG_VERSION];
+/** The transcript.jsonl before history, the whole chat in its snapshot, which only the offline state upgrades read and write. */
+const WHOLE_TRANSCRIPT_LOG_VERSION = 2;
 const NEWLINE = 0x0a;
 const SNAPSHOT_FIELDS = new Set(["version", "metadata", "rewound", "turns", "summary", "history"]);
-const HISTORY_FIELDS = ["turns", "runs", "ids", "bits", "generation"];
+const PREVIOUS_HISTORY_FIELDS = ["turns", "runs", "ids", "bits", "generation"];
+const HISTORY_FIELDS = [...PREVIOUS_HISTORY_FIELDS, "revision"];
 const CHANGE_FIELDS = new Set(["turns", "metadata", "summary"]);
 // The lines a chat keeps after its snapshot before it is saved whole again: the larger of these.
 const CHECKPOINT_SHARE = 64;
@@ -118,12 +133,15 @@ const safeCount = (value, least = 0) => Number.isSafeInteger(value) && value >= 
 
 /**
  * A history header: `turns` turns whose ids are the numbers of `runs` ([first, count] runs, ascending and apart),
- * `ids` message ids in its id shards, 2^`bits` shards, and the `generation` of its newest files.
+ * `ids` message ids in its id shards, 2^`bits` shards, the `generation` of its newest files and, from version 4, the
+ * `revision`, the largest revision stamp of its turns (0 for none).
  */
 function validHistory(history) {
   if (history === undefined) return true;
-  if (!isPlainObject(history) || Object.keys(history).length !== HISTORY_FIELDS.length ||
-      !HISTORY_FIELDS.every((key) => Object.hasOwn(history, key)) || !safeCount(history.turns, 1) ||
+  const fields = isPlainObject(history) && Object.hasOwn(history, "revision") ? HISTORY_FIELDS : PREVIOUS_HISTORY_FIELDS;
+  if (!isPlainObject(history) || Object.keys(history).length !== fields.length ||
+      !fields.every((key) => Object.hasOwn(history, key)) || !safeCount(history.turns, 1) ||
+      (history.revision !== undefined && !safeCount(history.revision)) ||
       !safeCount(history.ids) || !safeCount(history.generation, 1) || !Number.isSafeInteger(history.bits) ||
       history.bits < 0 || history.bits > 16 || !Array.isArray(history.runs) || !history.runs.length) {
     return false;
@@ -174,6 +192,8 @@ function emptyTranscriptRecord() {
 }
 
 function snapshotLine(record, version = TRANSCRIPT_LOG_VERSION) {
+  // A version 4 header holds the revision, which a version 3 one lacks: a write never saves one under the other's version.
+  if (record.history && Object.hasOwn(record.history, "revision") !== (version === TRANSCRIPT_LOG_VERSION)) throw unsupportedTranscript();
   return `${JSON.stringify({
     version,
     metadata: record.metadata,
@@ -184,11 +204,15 @@ function snapshotLine(record, version = TRANSCRIPT_LOG_VERSION) {
   })}\n`;
 }
 
-function recordFromSnapshot(value, version) {
-  if (version === TRANSCRIPT_LOG_VERSION && value?.version === PREVIOUS_TRANSCRIPT_LOG_VERSION) throw conversationUpgradeRequired();
-  if (!isPlainObject(value) || value.version !== version ||
+/** A snapshot of one of `versions`: a version 4 history header holds the revision, a version 3 one does not. */
+function recordFromSnapshot(value, versions) {
+  if (!versions.includes(WHOLE_TRANSCRIPT_LOG_VERSION) && value?.version === WHOLE_TRANSCRIPT_LOG_VERSION) {
+    throw conversationUpgradeRequired();
+  }
+  if (!isPlainObject(value) || !versions.includes(value.version) ||
       Object.keys(value).some((key) => !SNAPSHOT_FIELDS.has(key)) || !Array.isArray(value.turns) ||
-      (version === PREVIOUS_TRANSCRIPT_LOG_VERSION && value.history !== undefined)) {
+      (value.history !== undefined && (value.version === WHOLE_TRANSCRIPT_LOG_VERSION || !isPlainObject(value.history) ||
+        Object.hasOwn(value.history, "revision") !== (value.version === TRANSCRIPT_LOG_VERSION)))) {
     throw unsupportedTranscript();
   }
   const turns = new Map();
@@ -331,13 +355,13 @@ function transcriptLines(buffer) {
   return { lines, ends };
 }
 
-function parseLog(buffer, version) {
+function parseLog(buffer, versions) {
   const { lines, ends } = transcriptLines(buffer);
-  let record = recordFromSnapshot(lines[0], version);
+  let record = recordFromSnapshot(lines[0], versions);
   let snapshot = 0;
   for (let index = 1; index < lines.length; index += 1) {
     if (isPlainObject(lines[index]) && Object.hasOwn(lines[index], "version")) {
-      record = recordFromSnapshot(lines[index], version);
+      record = recordFromSnapshot(lines[index], versions);
       snapshot = index;
     } else {
       applyChange(record, lines[index]);
@@ -347,6 +371,7 @@ function parseLog(buffer, version) {
   const snapshotEnd = ends[snapshot];
   return {
     record: validateTranscriptRecord(record),
+    version: lines[snapshot].version,
     validBytes,
     snapshotBytes: snapshotEnd - (snapshot ? ends[snapshot - 1] : 0),
     changeBytes: validBytes - snapshotEnd
@@ -354,20 +379,21 @@ function parseLog(buffer, version) {
 }
 
 /**
- * The chat a current file's bytes hold: `{ record, validBytes, snapshotBytes,
- * changeBytes }`, where validBytes is how many of the bytes it is read from
- * (the rest are an unfinished append), snapshotBytes the length of its last
- * snapshot line and changeBytes the length of the lines after that one. A
- * previous release's file is refused: the offline upgrade converts it.
+ * The chat a current file's bytes hold: `{ record, version, validBytes,
+ * snapshotBytes, changeBytes }`, where version is its snapshot's (3 or 4),
+ * validBytes how many of the bytes it is read from (the rest are an unfinished
+ * append), snapshotBytes the length of its last snapshot line and changeBytes
+ * the length of the lines after that one. A whole-chat file (version 2) is
+ * refused: the offline upgrade converts it.
  * @param {Buffer} buffer
  */
 function parseTranscriptLog(buffer) {
-  return parseLog(buffer, TRANSCRIPT_LOG_VERSION);
+  return parseLog(buffer, READ_VERSIONS);
 }
 
-/** parseTranscriptLog for the previous release's file (version 2, the whole chat), which only the offline upgrades read. */
-function parsePreviousTranscriptLog(buffer) {
-  return parseLog(buffer, PREVIOUS_TRANSCRIPT_LOG_VERSION);
+/** parseTranscriptLog for the whole-chat file (version 2), which only the offline upgrades read. */
+function parseWholeTranscriptLog(buffer) {
+  return parseLog(buffer, [WHOLE_TRANSCRIPT_LOG_VERSION]);
 }
 
 /**
@@ -428,7 +454,7 @@ function remember(filePath, entry) {
 }
 
 /**
- * The saved chat at filePath: `{ identity, record, validBytes, snapshotBytes, changeBytes }`
+ * The saved chat at filePath: `{ identity, record, version, validBytes, snapshotBytes, changeBytes }`
  * (parseTranscriptLog says what the sizes are). Rejects with
  * ENOENT when there is none. The record is shared: never change it in place.
  * Concurrent readers of one unparsed file identity share its single read.
@@ -479,18 +505,26 @@ async function publishSnapshot(filePath, record) {
   const line = snapshotLine(validateTranscriptRecord(record));
   const bytes = Buffer.byteLength(line);
   const stats = await writeFileAtomic(filePath, line);
-  return remember(filePath, { identity: fileIdentity(stats), record, validBytes: bytes, snapshotBytes: bytes, changeBytes: 0 });
+  return remember(filePath, {
+    identity: fileIdentity(stats),
+    record,
+    version: TRANSCRIPT_LOG_VERSION,
+    validBytes: bytes,
+    snapshotBytes: bytes,
+    changeBytes: 0
+  });
 }
 
 /**
  * Saves the next record over the saved one: a new chat's first record, a
- * change no line can say, and the change that would take the lines after the
- * snapshot past their share are the chat whole, published in one step; every
+ * change no line can say, the first change to a version 3 file and the change
+ * that would take the lines after the snapshot past their share are the chat
+ * whole, published in one step; every
  * other one appends its change line at the end of the readable bytes and syncs
  * it. A failed append is cut off again, so the file keeps only whole records.
  * Callers hold the session's mutation lease.
  * @param {string} filePath
- * @param {{ identity: string, record: object, validBytes: number, snapshotBytes: number, changeBytes: number } | null} saved
+ * @param {{ identity: string, record: object, version: number, validBytes: number, snapshotBytes: number, changeBytes: number } | null} saved
  *   what readTranscriptLog returned; null for no file
  * @param {object} next
  */
@@ -499,7 +533,8 @@ async function writeTranscriptLog(filePath, saved, next) {
   const line = changeLine(saved.record, next);
   if (line === null) return remember(filePath, { ...saved, record: next });
   const bytes = line === undefined ? null : Buffer.from(line, "utf8");
-  const whole = !bytes || saved.changeBytes + bytes.length > Math.max(CHECKPOINT_FLOOR_BYTES, saved.snapshotBytes / CHECKPOINT_SHARE);
+  const whole = !bytes || saved.version !== TRANSCRIPT_LOG_VERSION ||
+    saved.changeBytes + bytes.length > Math.max(CHECKPOINT_FLOOR_BYTES, saved.snapshotBytes / CHECKPOINT_SHARE);
   const handle = await open(filePath, "r+");
   try {
     const current = await handle.stat({ bigint: true });
@@ -525,6 +560,7 @@ async function writeTranscriptLog(filePath, saved, next) {
     return remember(filePath, {
       identity: fileIdentity(stats),
       record: next,
+      version: TRANSCRIPT_LOG_VERSION,
       validBytes: saved.validBytes + bytes.length,
       snapshotBytes: saved.snapshotBytes,
       changeBytes: saved.changeBytes + bytes.length
@@ -539,10 +575,15 @@ function transcriptLogContents(record) {
   return snapshotLine(validateTranscriptRecord(record));
 }
 
-/** The previous release's transcript.jsonl for a whole chat record (version 2), which 20261124's upgrade writes. */
+/** Release 12's current file for a record whose history header has no revision (version 3), which 20261129's upgrade writes. */
 function previousTranscriptLogContents(record) {
-  if (record.history) throw unsupportedTranscript();
   return snapshotLine(validateTranscriptRecord(record), PREVIOUS_TRANSCRIPT_LOG_VERSION);
+}
+
+/** The whole-chat transcript.jsonl for a whole chat record (version 2), which 20261124's upgrade writes. */
+function wholeTranscriptLogContents(record) {
+  if (record.history) throw unsupportedTranscript();
+  return snapshotLine(validateTranscriptRecord(record), WHOLE_TRANSCRIPT_LOG_VERSION);
 }
 
 /**
@@ -592,7 +633,9 @@ function legacyTranscriptJson(record) {
 export {
   LEGACY_TRANSCRIPT_FILE,
   MOVED_TRANSCRIPT_NOTE,
+  PREVIOUS_TRANSCRIPT_LOG_VERSION,
   TRANSCRIPT_LOG_FILE,
+  TRANSCRIPT_LOG_VERSION,
   changedTranscript,
   conversationUpgradeRequired,
   damagedTranscript,
@@ -601,8 +644,8 @@ export {
   historyLastTurnNumber,
   legacyTranscriptJson,
   parseLegacyTranscript,
-  parsePreviousTranscriptLog,
   parseTranscriptLog,
+  parseWholeTranscriptLog,
   previousTranscriptLogContents,
   publishSnapshot,
   readTranscriptLog,
@@ -611,5 +654,6 @@ export {
   unsupportedTranscript,
   validTurn,
   validateTranscriptRecord,
+  wholeTranscriptLogContents,
   writeTranscriptLog
 };

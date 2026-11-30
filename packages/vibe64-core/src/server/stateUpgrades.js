@@ -78,6 +78,7 @@ import sessionTempFolders from "./stateUpgrades/20261124-session-temp-folders.js
 import chatTranscriptLog from "./stateUpgrades/20261124-chat-transcript-log.js";
 import agentRunHistory from "./stateUpgrades/20261125-agent-run-history.js";
 import chatHistorySegments from "./stateUpgrades/20261129-chat-history-segments.js";
+import chatHistoryRevisions from "./stateUpgrades/20261130-chat-history-revisions.js";
 
 const upgrades = [
   codexLoginId,
@@ -141,7 +142,8 @@ const upgrades = [
   sessionTempFolders,
   chatTranscriptLog,
   agentRunHistory,
-  chatHistorySegments
+  chatHistorySegments,
+  chatHistoryRevisions
 ];
 
 async function readLedger(ledgerPath) {

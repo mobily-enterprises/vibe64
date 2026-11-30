@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { CONVERSATION_LOG_PAGE_ROLES } from "@jskit-ai/assistant-core/shared/conversation";
 import { upgradeChatHistorySegments } from "@local/vibe64-runtime/server/chatTranscriptLogUpgrade";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
-import { MOVED_TRANSCRIPT_NOTE, previousTranscriptLogContents } from "@local/vibe64-runtime/server/sessionTranscriptLog";
+import { MOVED_TRANSCRIPT_NOTE, wholeTranscriptLogContents } from "@local/vibe64-runtime/server/sessionTranscriptLog";
 
 // 20261129-chat-history-segments: every chat's whole-record transcript.jsonl (the previous release's, version 2)
 // becomes a current file of its newest turns and the history files of the others.
@@ -66,7 +66,7 @@ function wholeChat(count, { summary = false } = {}) {
 async function writePreviousChat(logRoot, record, { note = false } = {}) {
   await mkdir(logRoot, { recursive: true });
   const file = path.join(logRoot, "transcript.jsonl");
-  const contents = previousTranscriptLogContents(record);
+  const contents = wholeTranscriptLogContents(record);
   await writeFile(file, contents);
   if (note) await writeFile(path.join(logRoot, "transcript.json"), MOVED_TRANSCRIPT_NOTE);
   return { file, contents };
@@ -154,10 +154,14 @@ test("the upgrade gives every chat (live, temporary, closing, archived, prepared
   assert.equal(await readFile(path.join(f.backupRoot, "manifest.json"), "utf8"), manifest);
   assert.equal(await readFile(liveFile, "utf8"), converted);
 
-  // The converted chat takes new messages by appending to its current file.
+  // The converted chat (release 12's current file) is saved as this release's, version 4, at its first write
+  // (20261130-chat-history-revisions converts it before then on a deployment), and takes later messages by appending.
   await store.writeConversationUserMessage("live", { text: "After the upgrade", messageId: "after" });
-  assert.equal((await readFile(liveFile, "utf8")).slice(0, converted.length), converted);
-  assert.equal((await f.createStore().readConversationLog("live")).at(-1).user.text, "After the upgrade");
+  const saved = await readFile(liveFile, "utf8");
+  assert.ok(saved.startsWith('{"version":4,'));
+  await store.writeConversationUserMessage("live", { text: "And another", messageId: "another" });
+  assert.equal((await readFile(liveFile, "utf8")).slice(0, saved.length), saved);
+  assert.deepEqual((await f.createStore().readConversationLog("live")).slice(-2).map((turn) => turn.user.text), ["After the upgrade", "And another"]);
 });
 
 test("an apply stopped between a chat's history and its current file leaves the chat refused rather than half read, and the next apply finishes it", async (t) => {
@@ -194,7 +198,7 @@ test("the upgrade refuses an unreadable chat before changing anything, and a cha
   const good = await writePreviousChat(f.store.paths("two").conversationLogRoot, wholeChat(80));
   const logRoot = f.store.paths("one").conversationLogRoot;
   await mkdir(logRoot, { recursive: true });
-  const lines = previousTranscriptLogContents(wholeChat(3)).split("\n");
+  const lines = wholeTranscriptLogContents(wholeChat(3)).split("\n");
   for (const contents of ["not json\n", `${lines[0]}\n{"turns":[["000001",{"keep"\n{"turns":[]}\n`]) {
     await writeFile(path.join(logRoot, "transcript.jsonl"), contents);
     await assert.rejects(f.run(true), /cannot be converted/u);

@@ -427,6 +427,8 @@ function createMainConversationBinding(store, sessionId, context) {
     },
     transcript: {
       history: () => readMainConversationHistory(store, sessionId),
+      // The changeover reads only what an engine missed through these, where the store keeps revisions.
+      ...(store.conversationStorage ? createMainConversationHistory(store, sessionId) : {}),
       readConversationLog: () => store.readConversationLog(sessionId),
       readConversationLogPage: query => store.readConversationLogPage(sessionId, query),
       hasMessage: (messageId) => store.conversationMessageIdExists(sessionId, messageId),
@@ -497,14 +499,12 @@ function turnConversationKey(turn) {
 }
 
 /**
- * The transcript remains authoritative. Delivery cursors and pending native
- * writes share one record so Send and AI changes use the same boundary.
- * @param {Vibe64SessionStore} store
- * @param {string} sessionId
+ * A turn's messages as the changeover reads them, thinking aside. A turn read with its revision stamps
+ * (readChangesAfter) also gives each message's `addedSequence` and `changedSequence`.
+ * @param {object} turn
  */
-async function readMainConversationHistory(store, sessionId) {
-  const turns = await store.readConversationLog(sessionId);
-  return turns.flatMap((turn) => (turn.messages || []).filter((message) => (
+function mainTurnMessages(turn) {
+  return (turn.messages || []).filter((message) => (
     message.role !== "thinking"
   )).map((message) => {
     const id = conversationMessageIdentity(turn.turnId, message);
@@ -517,9 +517,88 @@ async function readMainConversationHistory(store, sessionId) {
       engineId: turnConversationKey(turn) || "",
       assistantSelection: turn.metadata?.assistantSelection,
       originalVersion: turn.metadata?.nativeMessageVersions?.[id],
+      ...(message.transcriptRevision ? {
+        addedSequence: message.transcriptRevision.added,
+        changedSequence: message.transcriptRevision.changed
+      } : {}),
       version: conversationMessageVersion(content)
     };
-  }));
+  });
+}
+
+/**
+ * The transcript remains authoritative. Delivery cursors and pending native
+ * writes share one record so Send and AI changes use the same boundary.
+ * @param {Vibe64SessionStore} store
+ * @param {string} sessionId
+ */
+async function readMainConversationHistory(store, sessionId) {
+  return (await store.readConversationLog(sessionId)).flatMap(mainTurnMessages);
+}
+
+/**
+ * A turn's later replies repeat its first's identity. The first keeps it; each later one adds its own message id, or
+ * its place among them, and a repeated identity's original version (which names only the last reply written) is
+ * dropped. The changeover gives a list of messages these identities itself (JSKIT's continuity.js distinctMessages);
+ * a history reader's messages already have them, so a saved `seen` version means the same message either way.
+ * @param {object[]} messages one turn's
+ */
+function distinctTurnMessages(messages) {
+  const repeats = Map.groupBy(messages, (message) => message.id);
+  return messages.map((message) => {
+    const repeated = repeats.get(message.id);
+    if (repeated.length === 1) return message;
+    const { originalVersion: _lastWritten, ...distinct } = message;
+    const position = repeated.indexOf(message);
+    return position ? { ...distinct, id: `${message.id}${message.messageId || position + 1}` } : distinct;
+  });
+}
+
+/**
+ * The changeover's reads of a chat (JSKIT's ConversationHistoryReader), in readMainConversationHistory's message shape
+ * with the changeover's distinct identities, each one transaction that opens only the turns it returns: what changed
+ * after a revision (the chat's own, kept by its store), the newest messages and one message. A send to an engine
+ * therefore reads what that engine missed, not the chat. A chat whose engines have no saved revision yet is read whole
+ * once, and saves one.
+ * @param {Vibe64SessionStore} store
+ * @param {string} sessionId
+ */
+function createMainConversationHistory(store, sessionId) {
+  const read = (operation) => store.conversationStorage.read(sessionId, operation);
+  const messagesOf = (turn) => (turn?.messages?.length ? distinctTurnMessages(mainTurnMessages(turn)) : []);
+  return Object.freeze({
+    readChangesAfter: (after) => read(async (transaction) => {
+      const { revision, turns } = await transaction.readChangesAfter(after);
+      const messages = [];
+      const removed = [];
+      for (const turn of turns) {
+        for (const { changedSequence = 0, addedSequence = 0, ...message } of messagesOf(turn)) {
+          if (changedSequence > after) messages.push({ ...message, addedSequence });
+        }
+        // A reply replaceAssistant dropped had the identity distinctTurnMessages gave it in its turn.
+        for (const removal of turn.messages.flatMap((message) => message.transcriptRemovals || [])) {
+          if (removal.removed > after) {
+            removed.push({ addedSequence: removal.added,
+              id: `${conversationMessageIdentity(turn.turnId, removal)}${removal.messageId || removal.position + 1}` });
+          }
+        }
+      }
+      return { sequence: revision, messages, removed };
+    }),
+    readRecentMessages: (limit) => read(async (transaction) => {
+      const sequence = await transaction.readRevision();
+      const ids = await transaction.listTurnIds();
+      const messages = [];
+      for (let index = ids.length - 1; index >= 0 && messages.length < limit; index -= 1) {
+        messages.unshift(...messagesOf(await transaction.readTurn(ids[index])));
+      }
+      return { sequence, messages: limit ? messages.slice(-limit) : [] };
+    }),
+    readMessage: (messageId) => read(async (transaction) => {
+      const turnId = await transaction.findMessageTurnId(messageId);
+      return (turnId && messagesOf(await transaction.readTurn(turnId)).find((message) => message.messageId === messageId)) || null;
+    })
+  });
 }
 
 export {
@@ -543,5 +622,7 @@ export {
   openMainConversation,
   publishMainConversationEvent,
   createMainConversationBinding,
+  createMainConversationHistory,
+  distinctTurnMessages,
   readMainConversationHistory
 };

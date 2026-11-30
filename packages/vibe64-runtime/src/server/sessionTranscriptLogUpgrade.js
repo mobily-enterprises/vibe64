@@ -14,8 +14,8 @@ import {
   TRANSCRIPT_LOG_FILE,
   legacyTranscriptJson,
   parseLegacyTranscript,
-  parsePreviousTranscriptLog,
-  previousTranscriptLogContents
+  parseWholeTranscriptLog,
+  wholeTranscriptLogContents
 } from "./sessionTranscriptLog.js";
 
 /** @typedef {import("./types.js").SessionRecordFiles} SessionRecordFiles */
@@ -31,7 +31,7 @@ function transcriptLogFromLegacy(original) {
     const fields = Object.keys(turn).filter((key) => !["messages", "metadata"].includes(key));
     if (fields.length) throw new Error(`turn ${turnId} has fields this upgrade does not know (${fields.join(", ")})`);
   }
-  return previousTranscriptLogContents(record);
+  return wholeTranscriptLogContents(record);
 }
 
 /**
@@ -118,7 +118,7 @@ function createSessionTranscriptLogUpgrade({ recordFiles, prepareSessionStateUpg
           // The chat's text is let go before its new file is read back, so a chat is held as its new bytes and two
           // parsed copies at most, never its text as well.
           original = null;
-          if (!isDeepStrictEqual(legacyTranscriptJson(parsePreviousTranscriptLog(contents).record), expected)) {
+          if (!isDeepStrictEqual(legacyTranscriptJson(parseWholeTranscriptLog(contents).record), expected)) {
             throw new Error(`Chat transcript ${legacyPath} did not convert exactly, and nothing was changed. Inspect it before upgrading.`);
           }
           expected = null;

@@ -1,6 +1,6 @@
-// 20261129-chat-history-segments' preparation: each chat's transcript.jsonl of the previous release (version 2, the
-// whole chat in its snapshot) becomes this release's current file and history (sessionTranscriptHistory.js), staged
-// through the stopped session store for Core's publisher.
+// 20261129-chat-history-segments' preparation: each chat's whole-chat transcript.jsonl (version 2, the whole chat in
+// its snapshot) becomes release 12's current file and history (version 3, sessionTranscriptHistory.js), staged through
+// the stopped session store for Core's publisher; 20261130-chat-history-revisions then makes them version 4.
 
 import { stat } from "node:fs/promises";
 import path from "node:path";
@@ -11,14 +11,16 @@ import { HISTORY_DIRECTORY, checkConversationFiles, conversationFiles } from "./
 import {
   LEGACY_TRANSCRIPT_FILE,
   MOVED_TRANSCRIPT_NOTE,
+  PREVIOUS_TRANSCRIPT_LOG_VERSION,
   TRANSCRIPT_LOG_FILE,
-  parsePreviousTranscriptLog
+  parseWholeTranscriptLog
 } from "./sessionTranscriptLog.js";
 
 /** @typedef {import("./types.js").SessionRecordFiles} SessionRecordFiles */
 /** @typedef {import("./sessionTemporaryConversationRemoval.js").PrepareSessionStateUpgrade} PrepareSessionStateUpgrade */
 
-// What this release's current file starts with: its writer puts the version first.
+// What the current file this upgrade writes (version 3) starts with: its writer puts the version first. A later
+// release's (20261130-chat-history-revisions' version 4) comes only after it.
 const CURRENT_FILE_START = '{"version":3,';
 
 /** Whether a chat's old transcript.json is the note 20261124 left, read only when it is the note's size. */
@@ -94,7 +96,7 @@ function createSessionHistorySegmentsUpgrade({ recordFiles, prepareSessionStateU
           const originalDigest = sha256Hex(original);
           let record;
           try {
-            record = parsePreviousTranscriptLog(Buffer.from(original, "utf8")).record;
+            record = parseWholeTranscriptLog(Buffer.from(original, "utf8")).record;
           } catch (error) {
             throw new Error(`Chat transcript ${logPath} cannot be converted: ${error.message} Inspect it, or restore it from a backup, before upgrading.`);
           }
@@ -110,7 +112,7 @@ function createSessionHistorySegmentsUpgrade({ recordFiles, prepareSessionStateU
           };
           const remaining = new Set(leftovers);
           const staged = [];
-          for (const [relative, contents] of conversationFiles(record)) {
+          for (const [relative, contents] of conversationFiles(record, PREVIOUS_TRANSCRIPT_LOG_VERSION)) {
             verify(() => check.file(relative, contents));
             const filePath = path.join(logRoot, relative);
             const name = path.basename(relative);

@@ -1178,7 +1178,8 @@ lease and appends what each committed transaction changed to the current file as
 one synced line, so a message costs the same however long the chat is. The
 current file's first line is a snapshot of the newest turns, at most 64, with a
 fixed-size header describing the history (how many turns, their ids as runs, how
-many message ids, and the generation of its files); each later line names the
+many message ids, the generation of its files and the largest revision among its
+turns); each later line names the
 turns that changed, the messages each keeps and gains, and patches to turn and
 chat metadata and the summary. A change no line can say (a turn removed or moved,
 rewind markers or the history changed), and the change that would take the lines
@@ -1192,7 +1193,7 @@ holds 48 turns in order and is never rewritten by ordinary writes; a rare change
 to an old turn (a late receipt, a reply a background task adds to its original
 turn, the interrupted mark at open) saves that one segment again under the next
 generation. The index, `index-<generation>.json`, holds each segment's generation
-and one character per history turn saying which roles its messages have and
+and largest revision, and one character per history turn saying which roles its messages have and
 whether it is a completed envelope, so a page chooses its turns and counts them
 without opening a segment (`listTurnFacts`). Each turn's facts are JSKIT's for
 the turn as `readTurn` returns it: the page roles it holds (system, user,
@@ -1230,9 +1231,20 @@ names gone, starts once more from the newest current file, and only a second
 such refusal reaches the caller (`chatHistorySegments.unit.test.js`).
 A page, a turn count, a receipt, a status and a message therefore read the
 current file, at most one segment and one shard, at 500 turns as at 12,000
-(`chatHistoryBounds.unit.test.js`). Reading every turn stays correct and reads
-the whole chat: `readConversationLog`, which delivery still uses to build a
-request's history; JSKIT's page by messages and its presentation filter, until
+(`chatHistoryBounds.unit.test.js`). The chat's revision is JSKIT's: one more with
+each write that changes a turn, stamped on what it changed. It is the larger of
+the header's and the current turns', and every write in one transaction, history
+turns included, takes the same next one (`readRevision`). The turns changed after
+a revision (`readChangesAfter`) are read from the current file and the segments
+whose revision is above it, so an engine's send, an AI change and a delivery
+check read what that engine missed, the same bounded bytes at 500 turns as at
+12,000 (`chatChangeoverBounds.unit.test.js`); JSKIT's own storage and this one
+agree on both for every transaction (`chatHistorySegments.unit.test.js`).
+Release 12's chats (version 3) have no revisions in their history: this release
+reads them, finding each segment's revision by reading it once per process,
+and saves one as version 4 at its first write; `20261130-chat-history-revisions`
+converts them all offline. Reading every turn stays correct and reads
+the whole chat: `readConversationLog`; JSKIT's page by messages and its presentation filter, until
 they choose turns from `listTurnFacts`; JSKIT's open of a conversation, which
 marks a running turn interrupted; and its completion of a native Codex turn,
 which looks for that turn's other rows. The paths above use none of them.
@@ -1279,6 +1291,8 @@ chat empty; the next apply prepares again from what the chats then hold.
 history, read back and compared with the whole record before anything is staged,
 history's files published before the current file; the previous release refuses
 the new current file, and this release refuses the previous one's.
+`20261130-chat-history-revisions` then makes each release 12 current file
+(version 3) version 4, with a new index holding each segment's revision.
 Ordinary conversation reads require the upgrades instead of
 converting old state. Nested transcript writes
 share the mutation queue; AI changeover still compares content to preserve
@@ -4556,7 +4570,13 @@ original content fingerprints at message creation, so even an immediate edit
 before the engine's next Send is detectable. Corrections preserve those original
 fingerprints; existing answers acquire one before their first correction. One
 `assistant_changeover` metadata record tracks each engine's received content
-fingerprints. Edits to older bubbles therefore remain detectable across any
+fingerprints and the chat revision it has seen (`seenThrough`). The Main
+binding's transcript reads the changes after that revision, the newest messages
+and one message by id (`createMainConversationHistory`), so JSKIT's send, AI
+change and delivery check, and Vibe64's own changeover for temporary chats, read
+what the engine missed rather than the whole chat; an engine with no revision
+yet (every engine of a chat release 12 delivered to) reads it whole once and
+saves one. Edits to older bubbles therefore remain detectable across any
 number of switches and server restarts. Only the server reads that record:
 pages and the assistant's tools receive a session without it
 (`genesis/program/sessions/workspaces.md`).

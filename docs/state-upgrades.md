@@ -2444,6 +2444,126 @@ Focused evidence: `chatHistorySegmentsUpgrade.unit.test.js`,
 `chatHistorySegments.unit.test.js`, `stateUpgradePlan.unit.test.js` and
 `stateUpgrades.unit.test.js`.
 
+The format this upgrade writes (version 3, with no revisions) is release 12's:
+`20261130-chat-history-revisions` converts it next. The release after release 12
+still reads it; see there.
+
+## Chat history revisions (`20261130-chat-history-revisions`)
+
+JSKIT's conversation storage gives a chat a revision: one more with each write
+that changes a turn, stamped on what it changed (`transcriptRevision` on each
+message, a turn's metadata and a dropped reply). An engine coming back to a chat
+(an AI change, a temporary chat's engine, a delivery check after a lost answer)
+needs only what changed after the revision it saw, which the changeover saves as
+its `seenThrough`. Release 12's history (version 3) said nothing about its
+turns' revisions, so finding the history turns changed after a revision meant
+opening every segment: each send read the whole chat (4.3 MB and about 0.5 s at
+12,000 turns). Version 4 keeps them:
+
+- the current file's snapshot is version 4, and its `history` header adds
+  `"revision":n`, the largest revision among its history's turns;
+- `index-<generation>.json` is `{"version":4,"segments":[...],"revisions":[...],
+  "facts":"..."}`, with each segment's largest revision beside its generation;
+- segments and id shards are unchanged.
+
+The chat's revision is the larger of the header's and its current turns'. A
+history change saves its segment and the index with that segment's new revision,
+so every write in one transaction takes the same next revision, and the changes
+after a revision read the current file and only the segments whose revision is
+above it. An engine's send, an AI change and a delivery check read the same
+bounded bytes at 500 turns as at 12,000 (`chatChangeoverBounds.unit.test.js`).
+
+The upgrade follows `20261129-chat-history-segments`. The owner is Runtime's
+`chatTranscriptLogUpgrade.js` (`upgradeChatHistoryRevisions`), supplied by the
+candidate CLI; the script refuses to run without it. Through the stopped session
+store and Core's verified backup publisher, it converts each main and temporary
+chat of every project's active and closing sessions, archives and prepared
+renewal archives (`sessionHistoryRevisionsUpgrade.js`). For a chat with history
+it reads the index and each segment once, checks each segment holds the turns
+its header names, and writes a version 4 index under a generation none of the
+chat's history files uses (one more than the largest it finds, a stopped write's
+or a stopped apply's included); the current file then names that generation.
+Each new file is read back as this release reads it and compared with what the
+chat held (its record, the index's segments and facts, each segment's revision)
+before it is staged; an unreadable chat or a missing or wrong segment stops it
+before anything changes. The index is published before the current file, so a
+chat whose apply stopped between them is still the version 3 chat it was, with
+an index beside it that nothing names (the runtime removes it at the chat's next
+history change); the next apply converts it under a newer generation. The
+original current files are kept under
+`upgrades/backups/20261130-chat-history-revisions/` until backup retention
+removes them. A chat with 64 turns or fewer becomes a version 4 current file
+alone.
+
+Check is read-only and reports, per project, how many chats it would convert,
+counting the chats the upgrades before it still have to convert, which an apply
+refuses. A rerun after it finished changes nothing: a version 4 current file is
+converted already.
+
+This release reads both versions, so a workspace never depends on the order in
+which its chats are converted, and a version 3 chat met later (one restored from
+a backup, one an apply stopped before) is still read correctly. Every write saves
+the current format: a version 3 chat's first write saves it as version 4 (a new
+index with its segments' revisions, found by reading each segment once, or a
+whole current file without history), and a read changes nothing. Until that
+write, the changes after a revision in a version 3 chat read each of its
+segments once per process, memoised per file identity, so its first send after
+a restart costs what release 12's did, and every send after its first write is
+bounded. Release 12 reads version 3 only: a chat this release has written is
+refused there ("Conversation storage has an unsupported or damaged format"),
+never misread.
+
+Putting release 12 back:
+
+- After the upgrade is recorded, it does not start (the ledger is newer).
+- After an apply that stopped part way, it starts. A converted chat is version
+  4, which it refuses; a chat not converted yet is version 3, which it reads and
+  writes. The next apply converts what the chats hold then, in a backup folder of
+  its own.
+
+Run it as the OS user that owns the session state, with Vibe64 and every
+session process stopped. On a 25.4 MB release 12 chat (12,437 turns, 41,664
+messages, 258 segments) on a busy test host, check took 0.24 s (0.26 s CPU, 145
+MB peak resident memory against 106 MB before it started) and apply 0.25 s (0.28
+s CPU, 147 MB peak); afterwards a fresh process counted the chat's turns in 14 ms,
+wrote a message in 15 ms and read the changes after the revision before it in
+2 ms.
+Focused evidence: `chatHistoryRevisionsUpgrade.unit.test.js`,
+`chatHistorySegments.unit.test.js` (JSKIT's own storage and this one agree on
+every transaction's revision and changes after a revision; version 3 and
+version 4 chats read and write side by side), `chatChangeoverBounds.unit.test.js`,
+`stateUpgradePlan.unit.test.js` and `stateUpgrades.unit.test.js`.
+
+### What the release after this one removes
+
+Reading version 3 is kept for one release, the one that ships this upgrade, at
+the owner's request, so that every receiving workspace converts all its chats
+while each reader accepts either version. The next release reads version 4 only.
+It removes, in Runtime:
+
+- `sessionTranscriptLog.js`: `PREVIOUS_TRANSCRIPT_LOG_VERSION` from
+  `READ_VERSIONS` (version 3 then refused like version 2), the
+  `PREVIOUS_HISTORY_FIELDS` header shape in `validHistory`, and the
+  `saved.version !== TRANSCRIPT_LOG_VERSION` condition in `writeTranscriptLog`
+  that saves a version 3 file whole;
+- `sessionTranscriptHistory.js`: `PREVIOUS_INDEX_VERSION` in `validIndex`, the
+  version 3 branch of `savedRevisions` (each segment read for its revision) with
+  its `previousRevisions` memo, and the `unrevised` condition in
+  `writeConversationRecord` that converts a version 3 chat at its first write;
+- the tests of that reading: the mixed-version test in
+  `chatHistorySegments.unit.test.js` and the version 3 chat in
+  `chatChangeoverBounds.unit.test.js`, which become a test that version 3 is
+  refused with `vibe64_conversation_upgrade_required`.
+
+It keeps `previousTranscriptLogContents`, `previousIndexContents` and
+`conversationFiles(record, 3)`: `20261129-chat-history-segments` still publishes
+version 3, which this upgrade converts. A version 3 chat restored after that
+release (from a session backup) then needs this upgrade's conversion first.
+Project deletion bundles (`project-archives/<slug>/.../runtime-state.tgz`,
+sealed by their manifest's digests) are not converted by this upgrade or any
+chat upgrade before it; before that release, decide how a restore converts the
+chats inside one.
+
 ## Auto plan handoff (no upgrade)
 
 The saved Auto request (`assistant_routing_request`, schema version 7) may hold

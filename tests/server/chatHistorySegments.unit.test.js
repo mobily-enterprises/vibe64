@@ -11,10 +11,10 @@ import {
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { conversationFiles } from "@local/vibe64-runtime/server/sessionTranscriptHistory";
 import {
-  parsePreviousTranscriptLog,
-  previousTranscriptLogContents,
+  parseWholeTranscriptLog,
   readTranscriptLog,
-  transcriptLogContents
+  transcriptLogContents,
+  wholeTranscriptLogContents
 } from "@local/vibe64-runtime/server/sessionTranscriptLog";
 import { markHistoricalConversationRewound, seedConversationRecord } from "./vibe64TestHelpers.js";
 
@@ -421,16 +421,16 @@ test("a compaction summary through a turn in history is kept and read back", asy
   await assert.rejects(storage.write("one", (tx) => tx.writeSummary({ text: "Nowhere", throughTurnId: "000999" })), /does not exist/u);
 });
 
-test("a previous release's whole-chat file is refused until the offline upgrade, and the previous release refuses this one's", async (t) => {
+test("a whole-chat file (version 2) is refused until the offline upgrade, and the upgrades' whole-chat reader refuses this release's", async (t) => {
   const f = await fixture(t);
   await mkdir(f.logRoot, { recursive: true });
-  const previous = previousTranscriptLogContents(chatRecord(80));
+  const previous = wholeTranscriptLogContents(chatRecord(80));
   await writeFile(f.transcript, previous);
   await assert.rejects(f.store.readConversationLog("one"), { code: "vibe64_conversation_upgrade_required" });
   await assert.rejects(f.store.writeConversationUserMessage("one", { text: "Not yet" }), { code: "vibe64_conversation_upgrade_required" });
   assert.equal(await readFile(f.transcript, "utf8"), previous);
-  // The previous release's reader is parsePreviousTranscriptLog's version check.
-  assert.throws(() => parsePreviousTranscriptLog(Buffer.from(transcriptLogContents(chatRecord(3)))), { code: "vibe64_invalid_conversation_storage_format" });
+  // 20261124's and 20261129's reader of a whole chat reads version 2 only.
+  assert.throws(() => parseWholeTranscriptLog(Buffer.from(transcriptLogContents(chatRecord(3)))), { code: "vibe64_invalid_conversation_storage_format" });
   // History without the current file that names it is damage, never an empty chat.
   await rm(f.transcript);
   await mkdir(f.history);

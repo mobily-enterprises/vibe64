@@ -90,4 +90,23 @@ async function upgradeChatHistorySegments(context) {
   });
 }
 
-export { upgradeChatHistorySegments, upgradeChatTranscriptLogs };
+/**
+ * 20261130-chat-history-revisions: every chat's release 12 current file (version 3) becomes version 4, its history
+ * header and index holding the revisions found by reading each history segment once (sessionHistoryRevisionsUpgrade.js):
+ * a chat's new index is published first, its current file last.
+ * @param {{ systemRoot: string, apply: boolean, backupRoot: string, report: (level: string, message: string) => void }} context
+ */
+async function upgradeChatHistoryRevisions(context) {
+  return upgradeEveryChat(context, async (store, options) => {
+    const prepared = await store.prepareChatHistoryRevisionsUpgrade(options);
+    return {
+      updates: prepared.updates,
+      // A check before an earlier upgrade's apply sees chats that upgrade converts first, which an apply refuses.
+      reusable: prepared.earlierLayouts === 0,
+      message: `${prepared.chats} chat(s) to give their history's revisions${
+        prepared.earlierLayouts ? `; ${prepared.earlierLayouts} more in an earlier layout, which the upgrades before this one convert first` : ""}.`
+    };
+  });
+}
+
+export { upgradeChatHistoryRevisions, upgradeChatHistorySegments, upgradeChatTranscriptLogs };

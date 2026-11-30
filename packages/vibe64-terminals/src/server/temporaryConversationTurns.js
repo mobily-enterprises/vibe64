@@ -297,6 +297,22 @@ function createTemporaryConversationTurns({
     };
     scopedStore.readConversationTail = (_id, options) => store.readConversationTail(scope, options);
     scopedStore.readConversationLog = async () => (await store.readConversationLog(scope)).map(turnWithoutReceipt);
+    // This chat's transcript transactions, read as its routing reads its log: the changeover's history reader
+    // (createMainConversationHistory) reads what an engine missed through them.
+    scopedStore.conversationStorage = Object.freeze({
+      read: (_id, operation) => store.conversationStorage.read(scope, (transaction) => operation({
+        ...transaction,
+        async readTurn(turnId) {
+          const turn = await transaction.readTurn(turnId);
+          return turn && turnWithoutReceipt(turn);
+        },
+        async readChangesAfter(after) {
+          const changes = await transaction.readChangesAfter(after);
+          return { ...changes, turns: changes.turns.map(turnWithoutReceipt) };
+        }
+      })),
+      write: (_id, operation) => store.conversationStorage.write(scope, operation)
+    });
     scopedStore.writeConversationUserMessage = (_id, ...args) => store.writeConversationUserMessage(scope, ...args);
     const context = {
       ...selected,

@@ -405,11 +405,14 @@ async function chatUpgrade() {
   return upgradeChatTranscriptLogs;
 }
 
-// What deployment's ordered upgrades do next, before this release reads a chat: 20261129-chat-history-segments.
+// What deployment's ordered upgrades do next, before this release reads a chat: 20261129-chat-history-segments, then
+// 20261130-chat-history-revisions.
 async function historyUpgrade(f) {
-  const { upgradeChatHistorySegments } = await import("@local/vibe64-runtime/server/chatTranscriptLogUpgrade");
+  const { upgradeChatHistoryRevisions, upgradeChatHistorySegments } = await import("@local/vibe64-runtime/server/chatTranscriptLogUpgrade");
   await upgradeChatHistorySegments({ systemRoot: f.systemRoot, apply: true, report: () => {},
     backupRoot: path.join(f.systemRoot, "upgrades/backups/20261129-chat-history-segments") });
+  await upgradeChatHistoryRevisions({ systemRoot: f.systemRoot, apply: true, report: () => {},
+    backupRoot: path.join(f.systemRoot, "upgrades/backups/20261130-chat-history-revisions") });
 }
 
 test("the upgrade converts every old chat (live, temporary, closing, archived, prepared renewal) without losing a message", async t => {
