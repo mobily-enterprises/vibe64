@@ -262,7 +262,7 @@ test("a turn its AI account's usage limit ended continues by itself once the lim
 
   // The person chooses Continue before the reset. Claude can't compact its context while the limit holds and says the
   // prompt is too long: that is the limit, and the turn still continues once it resets.
-  await h.f.service.send("session-1", { messageId: "continue-1", reviewAction: "retry" }, h.f.context);
+  await h.f.service.send("session-1", { messageId: request.messageId, reviewAction: "retry" }, h.f.context);
   assert.equal(h.f.sends.length, 2);
   await ended(h.f.state().turnId, "Prompt is too long");
   const again = h.f.state();

@@ -40,9 +40,12 @@ import { useProblemReport } from "@/composables/useProblemReport.js";
 const props = defineProps({ entry: { type: Object, required: true } });
 const problemReport = useProblemReport();
 
-const localClock = at => {
+// A time, and its day when asked (a usage limit that resets days later, say).
+const localClock = (at, { date: withDay = false } = {}) => {
   const date = new Date(at);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (Number.isNaN(date.getTime())) return "";
+  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return withDay ? `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}` : time;
 };
 const carriedOn = computed(() => turnInterruptionCarriedOn(props.entry));
 const lines = computed(() => turnInterruptionLines(props.entry, localClock));

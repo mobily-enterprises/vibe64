@@ -239,25 +239,150 @@ const SEND_A_MESSAGE_HINT = /\s*(The conversation so far is saved|Saved file cha
 // A sign-in refused: also Claude Code's "· Please run /login" on each such refusal, and JSKIT's answer for a
 // conversation whose account signed out under it ("Claude isn't connected. Sign in to Claude, ...").
 const SIGN_IN = /not (signed|logged) in|sign in again|log in again|please (log|sign) in|please run \/login|isn't connected\. sign in|authentication (failed|error)|invalid (api key|credentials|token)|unauthori[sz]ed|\b401\b|oauth token (has )?expired/iu;
-const USAGE_LIMIT = /usage limit|limit reached|limit (was )?exceeded|out of credit|credit balance|insufficient (credit|quota|funds)|quota exceeded|hit your limit/iu;
+// An AI account's usage limit or exhausted credit, in each engine's words: Claude Code's ("You've hit your session
+// limit", "You've reached your Fable limit", "You've hit your monthly spend limit", "You're out of usage credits",
+// "You've hit your team's shared budget", "Your org is out of usage"), Codex's ("You’ve hit your usage limit", "You
+// hit your spend cap") and its providers' ("Insufficient Balance", "You exceeded your current quota"). The apostrophe
+// is either kind.
+const USAGE_LIMIT = new RegExp(["usage limit", "(?<!context )limit reached", "limit (was )?exceeded", "(hit|reached) your (\\S+ ){0,3}limit",
+  "spend (limit|cap)", "shared budget", "out of (usage )?credits?", "out of usage", "credit balance",
+  "insufficient (credit|quota|funds|balance)", "quota exceeded", "exceeded your (current )?quota"].join("|"), "iu");
+// The conversation no longer fits the model's context, in each engine's words: Claude Code's ("Prompt is too long",
+// "Context limit reached"), Codex's ("Codex ran out of room in the model's context window") and the providers'.
+const CONTEXT_TOO_LONG = new RegExp(["prompt is too long", "input is too long", "context limit reached",
+  "out of room in the model's context window", "context_length_exceeded", "contextwindowexceeded", "maximum context length",
+  "exceeds? (the )?(model's )?(maximum )?context (window|length)"].join("|"), "iu");
 const OVERLOADED = /overloaded|\b529\b|\b503\b|temporarily unavailable|service unavailable|rate.?limit|too many requests|\b429\b/iu;
 const CONNECTION = /connection (to|with) .* (was )?lost|observation was lost|econnreset|econnrefused|etimedout|socket hang up|network error|fetch failed|connection (closed|reset|error)/iu;
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const HOUR_MS = 3_600_000;
+// A reset Vibe64 waits for: from an hour before the turn ended (clocks differ) to a month after it (a monthly limit).
+const RESET_WINDOW_MS = { before: HOUR_MS, after: 31 * 24 * HOUR_MS };
+// Claude Code's reset after its limit, on its own clock and in its time zone: " · resets 3:30pm (UTC)", " · resets Dec
+// 4, 4pm (Europe/London)", the year too when it is not this one; also " · this limit resets …" and " · your session
+// limit resets …".
+const CLAUDE_RESET = /\s*·\s*(?:this limit |your [^·]*? )?resets (?:([a-z]{3}) (\d{1,2}), (?:(\d{4}), )?)?(\d{1,2})(?::(\d{2}))?(am|pm) \(([^)]+)\)/iu;
+// Codex's, on Vibe64's own clock, as it runs beside it: "… or try again at 3:30 PM." or "Try again at Dec 1st, 2026 3:30 PM."
+const CODEX_RESET = /,?\s*(?:or )?try again at (?:([a-z]{3}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}):(\d{2}) (am|pm)\.?/iu;
+// Claude Code's older words, its reset's epoch seconds after them: "Claude AI usage limit reached|1767225600".
+const EPOCH_RESET = /\|(\d{9,11})\s*$/u;
+
+/** The wall-clock fields of a time in a time zone (Vibe64's own when none is named); throws for an unknown zone. */
+function wallClock(ms, timeZone) {
+  const fields = ["year", "month", "day", "hour", "minute", "second"];
+  const format = Object.fromEntries(fields.map(field => [field, "numeric"]));
+  const parts = new Intl.DateTimeFormat("en-US", { ...format, timeZone, hourCycle: "h23" }).formatToParts(ms);
+  const field = type => Number(parts.find(part => part.type === type)?.value);
+  return {
+    year: field("year"),
+    month: field("month") - 1,
+    day: field("day"),
+    hour: field("hour"),
+    minute: field("minute"),
+    second: field("second")
+  };
+}
+
+/** The time a wall clock in a time zone reads (Vibe64's own when none is named), in milliseconds. */
+function fromWallClock({ year, month, day, hour, minute }, timeZone) {
+  const asUtc = Date.UTC(year, month, day, hour, minute);
+  const offset = at => {
+    const wall = wallClock(at, timeZone);
+    return Date.UTC(wall.year, wall.month, wall.day, wall.hour, wall.minute, wall.second) - Math.floor(at / 1000) * 1000;
+  };
+  // Twice, so a time across a daylight-saving change from asUtc takes the offset it has itself.
+  return asUtc - offset(asUtc - offset(asUtc));
+}
+
+/**
+ * When an engine says the limit resets, read from its words: a time alone is its next one, today or tomorrow (from an
+ * hour before `now`, as the clocks may differ); a date without a year is this year's. null for an unknown month or
+ * time zone.
+ * @param {{ month?: string, day?: string, year?: string, hour: string, minute?: string, meridiem: string,
+ *   timeZone?: string }} words
+ * @param {number} now
+ */
+function resetFromWords(words, now) {
+  try {
+    const today = wallClock(now, words.timeZone);
+    const hour = Number(words.hour) % 12 + (words.meridiem.toLowerCase() === "pm" ? 12 : 0);
+    const month = words.month ? MONTHS.indexOf(words.month.toLowerCase()) : today.month;
+    if (month < 0) return null;
+    const wall = {
+      year: words.year ? Number(words.year) : today.year,
+      month,
+      day: words.day ? Number(words.day) : today.day,
+      hour,
+      minute: Number(words.minute || 0)
+    };
+    let at = fromWallClock(wall, words.timeZone);
+    if (!words.day && at < now - HOUR_MS) at = fromWallClock({ ...wall, day: wall.day + 1 }, words.timeZone);
+    return at;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A usage limit's reset, as its engine names it, and its words without it (Claude Code's older epoch, which only a
+ * machine reads, goes in any case; a reset Vibe64 does not take keeps its words for the person to read).
+ * @param {string} detail
+ * @param {number} now
+ * @returns {{ detail: string, resetAt?: string }}
+ */
+function usageLimitReset(detail, now) {
+  const within = at => Number.isFinite(at) && at >= now - RESET_WINDOW_MS.before && at <= now + RESET_WINDOW_MS.after;
+  const epoch = detail.match(EPOCH_RESET);
+  if (epoch) {
+    const at = Number(epoch[1]) * 1000;
+    const words = detail.slice(0, epoch.index).trim();
+    return within(at) ? { detail: words, resetAt: new Date(at).toISOString() } : { detail: words };
+  }
+  // Both name the same fields in the same order; only Claude Code's names its time zone.
+  const match = detail.match(CLAUDE_RESET) || detail.match(CODEX_RESET);
+  const [, month, day, year, hour, minute, meridiem, timeZone] = match || [];
+  const at = match ? resetFromWords({ month, day, year, hour, minute, meridiem, timeZone }, now) : null;
+  if (!within(at)) return { detail };
+  return { detail: `${detail.slice(0, match.index)}${detail.slice(match.index + match[0].length)}`.trim(), resetAt: new Date(at).toISOString() };
+}
+
+/**
+ * The latest interruption's usage limit, while it holds: its reset is still to come.
+ * @param {Array<{ cause: string, resetAt?: string }> | undefined} history newest last
+ * @param {number} now
+ */
+function usageLimitHolding(history, now) {
+  const latest = Array.isArray(history) ? history.at(-1) : null;
+  return latest?.cause === INTERRUPTION_CAUSE.USAGE_LIMIT && Date.parse(latest.resetAt || "") > now ? latest : null;
+}
 
 /**
  * How a turn that ended while this run sent it ended, when it did not complete and was not cancelled: its engine died
  * or stopped it, its connection was lost, the AI service was overloaded, the account needs signing in or reached its
- * limit, or the AI reported another error. null for a turn that completed, was cancelled, or left nothing to say.
+ * limit (with when it resets, `resetAt`, when its engine says), or the AI reported another error. A conversation too
+ * long for the model's context while the turn before reached its limit, which has not reset yet, is that limit: the
+ * engine could not compact its context while its account refuses every request. null for a turn that completed, was
+ * cancelled, or left nothing to say.
  * @param {{ state?: string, error?: string, observationError?: string }} run the ended agent run
- * @returns {{ cause: string, detail: string } | null}
+ * @param {{ now?: number, history?: Array<{ cause: string, resetAt?: string }> }} [options] history: the request's
+ *   interruptions so far, newest last
+ * @returns {{ cause: string, detail: string, resetAt?: string } | null}
  */
-function turnEnding(run = {}) {
+function turnEnding(run = {}, { now = Date.now(), history = [] } = {}) {
   const state = String(run.state || "");
   if (!["interrupted", "failed", "timed_out"].includes(state)) return null;
   const error = String(run.error || "").trim();
   const detail = error.replace(SEND_A_MESSAGE_HINT, "").trim();
   const observation = String(run.observationError || "").trim();
   if (/stopped unexpectedly/iu.test(error)) return { cause: INTERRUPTION_CAUSE.ENGINE, detail };
-  if (USAGE_LIMIT.test(error)) return { cause: INTERRUPTION_CAUSE.USAGE_LIMIT, detail };
+  if (USAGE_LIMIT.test(error)) return { cause: INTERRUPTION_CAUSE.USAGE_LIMIT, ...usageLimitReset(detail, now) };
+  const limit = CONTEXT_TOO_LONG.test(error) ? usageLimitHolding(history, now) : null;
+  if (limit) {
+    const tooLong = detail.split(/[.·\n]/u)[0].trim();
+    const words = `${tooLong}, as the AI can't free room in its context until the limit resets`;
+    return { cause: INTERRUPTION_CAUSE.USAGE_LIMIT, detail: words, resetAt: limit.resetAt };
+  }
   if (SIGN_IN.test(error)) return { cause: INTERRUPTION_CAUSE.SIGN_IN, detail };
   if (observation || CONNECTION.test(error)) return { cause: INTERRUPTION_CAUSE.CONNECTION, detail: observation || detail };
   if (OVERLOADED.test(error)) return { cause: INTERRUPTION_CAUSE.OVERLOADED, detail };
@@ -269,15 +394,18 @@ function turnEnding(run = {}) {
 }
 
 /**
- * When Vibe64 resumes a turn this cause ended: at once, after the backoff, or never by itself (a turn signed out of
- * its AI account waits for the account to be set again, assistantRoutingInterruptions.js; one at its usage limit for
- * the limit; one the AI's error ended for the person to read it).
+ * When Vibe64 resumes a turn this cause ended: at once, later (after the backoff, or once a usage limit resets when
+ * its engine named the reset), or never by itself (a turn signed out of its AI account waits for the account to be set
+ * again, assistantRoutingInterruptions.js; one at a usage limit with no reset named for the person; one the AI's error
+ * ended for the person to read it).
  * @param {string} cause
+ * @param {{ resetAt?: string }} [interruption] resetAt: when its usage limit resets
  * @returns {"now" | "later" | "never"}
  */
-function resumePolicy(cause) {
+function resumePolicy(cause, { resetAt = "" } = {}) {
   if ([INTERRUPTION_CAUSE.CRASH, INTERRUPTION_CAUSE.RESTART, INTERRUPTION_CAUSE.UPDATE, INTERRUPTION_CAUSE.ENGINE].includes(cause)) return "now";
   if ([INTERRUPTION_CAUSE.CONNECTION, INTERRUPTION_CAUSE.OVERLOADED].includes(cause)) return "later";
+  if (cause === INTERRUPTION_CAUSE.USAGE_LIMIT && resetAt) return "later";
   return "never";
 }
 
@@ -294,7 +422,8 @@ function neverResumedOutcome(cause) {
  * The entry's system message: red, or one informational line for a planned stop what ran carried on through. Its id
  * names the interrupted turn, the interruption and the outcome, so each is written once however many processes or
  * passes see it (a conversation never stores a message id twice).
- * @param {{ key: string, cause: string, at: string, detail?: string, crashMessage?: string, unknownRun?: boolean }} interruption
+ * @param {{ key: string, cause: string, at: string, detail?: string, crashMessage?: string, unknownRun?: boolean,
+ *   resetAt?: string }} interruption resetAt: when its usage limit resets
  * @param {string} outcome resumed, resuming, loop, stopped, account, usage-limit, not-resumed, uncertain or failed
  * @param {{ error?: string, goal?: boolean, resumeAt?: string, newConnection?: boolean, connected?: boolean }} [options]
  *   newConnection: it continued on the AI account connected now, which changed since it ran; connected: it waits
@@ -308,6 +437,7 @@ function interruptionNotice(interruption, outcome, { error = "", goal = false, r
     ...(interruption.detail ? { detail: String(interruption.detail).slice(0, 500) } : {}),
     ...(interruption.crashMessage ? { crashMessage: String(interruption.crashMessage).slice(0, 500) } : {}),
     ...(interruption.unknownRun ? { unknownRun: true } : {}),
+    ...(interruption.resetAt ? { resetAt: interruption.resetAt } : {}),
     ...(error ? { error: String(error).slice(0, 500) } : {}),
     ...(goal ? { goal: true } : {}),
     ...(resumeAt ? { resumeAt } : {}),
@@ -399,8 +529,8 @@ function signInRefusedAgain(history, nowMs) {
  * work that stops Vibe64 itself, and it stops too.
  * The interruptions to save come back newest last and bounded; an interruption seen before (another pass, another
  * process) is `repeated` and decides nothing again.
- * @param {Array<{ key: string, at: string, cause: string, resumedAt?: string | null }> | undefined} history
- * @param {{ key: string, at: string, cause: string }} interruption
+ * @param {Array<{ key: string, at: string, cause: string, resumedAt?: string | null, resetAt?: string }> | undefined} history
+ * @param {{ key: string, at: string, cause: string, resetAt?: string }} interruption
  * @param {number} nowMs
  * @param {{ resumes?: boolean }} [options] whether the cause is one Vibe64 resumes at all
  */
@@ -412,11 +542,13 @@ function nextTurnInterruptions(history, interruption, nowMs, { resumes = true } 
   const limit = planned ? TURN_RESUME_PLANNED_LOOP_LIMIT : TURN_RESUME_LOOP_LIMIT;
   const loop = resumes && interruptionsInARow(previous, nowMs, planned) >= limit - 1;
   const resume = resumes && !loop;
+  // Its usage limit's reset stays, which tells a later turn's context error while the limit holds (turnEnding).
   const entry = {
     key: interruption.key,
     at: interruption.at,
     cause: interruption.cause,
-    resumedAt: resume ? new Date(nowMs).toISOString() : null
+    resumedAt: resume ? new Date(nowMs).toISOString() : null,
+    ...(interruption.resetAt ? { resetAt: interruption.resetAt } : {})
   };
   return { history: [...previous, entry].slice(-INTERRUPTIONS_KEPT), resume, loop, repeated: false, entry };
 }

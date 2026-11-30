@@ -1,6 +1,7 @@
 import { assistantRoutingRequestCanBeReplaced, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { WHOLE_CHECKS_QUESTION, assistantAsksWholeChecks, assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { workPlanStatusLine, workPlanTitleInText, workPlanWork } from "./assistantWorkPlan.js";
+import { TURN_INTERRUPTION_CAUSES, turnInterruptionNamesDay } from "./turnInterruptionText.js";
 
 // When an action held by other work becomes available: during the assistant's turn, while the person's message is
 // sent, or while their spoken message is taken.
@@ -32,10 +33,13 @@ const GOAL_WAITS = Object.freeze(["paused", "blocked", "usageLimited"]);
 const assistantGoalWaits = (goal) => GOAL_WAITS.includes(goal?.status);
 
 /** "13:32" in the viewer's own time, from ISO text or milliseconds. */
-function localClock(at) {
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function localClock(at, { date: withDay = false } = {}) {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return "";
-  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  const time = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  return withDay ? `${MONTHS[date.getMonth()]} ${date.getDate()}, ${time}` : time;
 }
 
 const sentence = (text) => text ? `${text[0].toUpperCase()}${text.slice(1)}` : "";
@@ -169,7 +173,8 @@ function nextLine(work, passes, freshness) {
  * @param {object | null} [input.selection] the chat's AI selection
  * @param {boolean} [input.accountUsable] whether the chat's AI account can be used now
  * @param {{ behind: boolean, changed: string } | null} [input.freshness] the plan's (workPlanFreshness)
- * @param {(at: string | number) => string} [input.clock] a time (ISO text or milliseconds) as the person reads it
+ * @param {(at: string | number, options?: { date?: boolean }) => string} [input.clock] a time (ISO text or milliseconds)
+ *   as the person reads it, with its day when `date`
  * @returns {{ state: string, icon: string, headline: string, supporting: string, next: string,
  *   primary: { kind: string, label: string, enabled: boolean, waits: string, progress: string } | null,
  *   secondary: { kind: "stop" | "skip" | "no" | "view-plan", label: string } | null,
@@ -256,6 +261,12 @@ function assistantNextStep({
       if (request.stopped) {
         const paused = "You stopped it. Continue carries it on, or send a message to do something else.";
         return card("paused", "$pending", `${Work} paused`, paused, own.action);
+      }
+      if (Number.isFinite(resumeAt) && interruption?.cause === TURN_INTERRUPTION_CAUSES.USAGE_LIMIT) {
+        // At its AI account's usage limit: it continues once the limit resets, days later for a weekly limit.
+        const when = clock(request.resumeAt, { date: Boolean(interruption.at) && turnInterruptionNamesDay(interruption.at, resumeAt) });
+        const waits = `${Work} waits for the usage limit`;
+        return card("resuming", "$update", waits, `Vibe64 continues it at ${when}, once the limit resets.`, own.action, stop);
       }
       if (Number.isFinite(resumeAt)) {
         return card("resuming", "$update", `${Work} stopped`, `Vibe64 continues it at ${clock(request.resumeAt)}.`, own.action, stop);

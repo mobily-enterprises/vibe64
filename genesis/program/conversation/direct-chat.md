@@ -5988,14 +5988,26 @@ then decide through its interruptions
 ([assistantRoutingInterruptions.js](../../../packages/vibe64-terminals/src/server/assistantRoutingInterruptions.js)), once per interruption (its request's message and turn), from what
 ended it: an earlier run's end, or a turn of this run that failed
 (`turnEnding`: the engine stopping, a lost connection, an overloaded service, a
-sign-in, a usage limit, any other error). A turn interrupted with a reason of
+sign-in, a usage limit with the reset its engine names, any other error). A turn interrupted with a reason of
 its own (the engine stopped it to change the signed-in account, say) is the
 engine stopping, never an AI error: the person's Stop interrupts with nothing to
 say and marks the request stopped. The AI is told nothing when the turn
 completed, was cancelled or was a plain Stop. A crash, restart, update or
 engine stop resumes at once; a lost connection or overloaded service after
-`TURN_RESUME_BACKOFF_MS` (30 s, Continue resumes sooner); a usage limit or other
-error is never resumed. The resume is a follow-up (`followup.resume`)
+`TURN_RESUME_BACKOFF_MS` (30 s, Continue resumes sooner); a usage limit whose
+reset its engine names (Claude Code's " · resets 3:30pm (UTC)" in its own time
+zone, Codex's "try again at 3:30 PM" on the server's clock, Claude Code's older
+"|<epoch>"; `resetAt`, taken from an hour before the end to 31 days after it)
+`LIMIT_RESET_MARGIN_MS` after that reset, as a goal at its limit waits, its
+entry reading "The limit resets at <time>; Vibe64 resumes it then." (with the
+day when the reset is more than 12 hours after the stop) and the next step "…
+waits for the usage limit"; a usage limit with no reset named, or any other
+error, is never resumed. While the latest interruption's limit holds (its
+`resetAt` is still to come), a turn that ends because its conversation no
+longer fits the context ("Prompt is too long", Codex's "ran out of room in the
+model's context window") is that limit, with the same reset: the engine could
+not compact its context while its account refuses every request. "Context limit
+reached" is never a usage limit. The resume is a follow-up (`followup.resume`)
 in the same conversation and engine session whose message leads with
 `resumeNoteForAi`. The request keeps its last nine interruptions
 (`interruptions`) for the loop rule (`nextTurnInterruptions`). A planned stop (an

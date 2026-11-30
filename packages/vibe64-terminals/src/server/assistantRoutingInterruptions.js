@@ -3,6 +3,7 @@ import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { turnInterruptionAccountWait } from "../shared/turnInterruptionText.js";
 import { read, activeMessage, owesStep, turnAtWork, waitsForAccount } from "./assistantRoutingRequests.js";
+import { LIMIT_RESET_MARGIN_MS } from "./serviceGoalLimitReset.js";
 import {
   ACCOUNT_REFUSALS,
   INTERRUPTION_CAUSE,
@@ -62,7 +63,8 @@ function createAssistantRoutingInterruptions({
   /**
    * What ended a turn that did not complete, or null when nothing did (it completed, was cancelled, or ended without
    * an error): the run that sent it ended (a crash, a stop or an update) or, while this run sent it, its engine died,
-   * its connection was lost, or the AI service failed.
+   * its connection was lost, or the AI service failed (read against the request's interruptions so far, so a context
+   * error while its usage limit holds is that limit).
    * @param {Record<string, any>} state the request
    * @param {Record<string, any>} run the ended agent run
    */
@@ -71,7 +73,7 @@ function createAssistantRoutingInterruptions({
     const key = `${activeMessage(state).messageId || state.messageId}:${state.turnId || ""}`;
     const ended = await serverRun.endOf(state.serverRunId || "");
     if (ended) return { key, ...ended };
-    const ending = turnEnding(run);
+    const ending = turnEnding(run, { history: state.interruptions });
     return ending ? { key, ...ending, at: new Date().toISOString() } : null;
   }
 
@@ -172,12 +174,14 @@ function createAssistantRoutingInterruptions({
   /**
    * The loop rule, then the resume: what the interruption decides for a request whose resume is prepared. The
    * loop stops it with Continue offered, in red; otherwise it is resumed now or, after a lost connection or an
-   * overloaded AI service, after the backoff. A sign-out it gets here goes on at once (afterInterruption decided it).
+   * overloaded AI service, after the backoff, or, at a usage limit whose reset its engine named, a minute after that
+   * reset (LIMIT_RESET_MARGIN_MS, against clocks that differ, as a goal at its limit waits). A sign-out it gets here
+   * goes on at once (afterInterruption decided it).
    * @param {{ newConnection?: boolean }} [options] newConnection: it goes on on an AI account set while it ran
    * @returns {Promise<void>}
    */
   async function decideResume(sessionId, context, state, interruption, routingOptions, { newConnection = false } = {}) {
-    const policy = interruption.cause === INTERRUPTION_CAUSE.SIGN_IN ? "now" : resumePolicy(interruption.cause);
+    const policy = interruption.cause === INTERRUPTION_CAUSE.SIGN_IN ? "now" : resumePolicy(interruption.cause, interruption);
     const decision = nextTurnInterruptions(state.interruptions, interruption, Date.now());
     if (decision.repeated) return;
     state.interruptions = decision.history;
@@ -191,9 +195,14 @@ function createAssistantRoutingInterruptions({
       return;
     }
     if (policy === "later") {
+      const limited = interruption.cause === INTERRUPTION_CAUSE.USAGE_LIMIT;
       state.status = "waiting";
-      state.resumeAt = new Date(Date.now() + TURN_RESUME_BACKOFF_MS).toISOString();
-      state.error = "Vibe64 resumes this turn shortly. Choose Continue to resume it now, or Stop to leave it.";
+      state.resumeAt = new Date(limited
+        ? Math.max(Date.now(), Date.parse(interruption.resetAt) + LIMIT_RESET_MARGIN_MS)
+        : Date.now() + TURN_RESUME_BACKOFF_MS).toISOString();
+      state.error = limited
+        ? "The AI account reached its usage limit. Vibe64 continues this turn once it resets: choose Continue to try sooner, or Stop to leave it."
+        : "Vibe64 resumes this turn shortly. Choose Continue to resume it now, or Stop to leave it.";
       await records.save(context, state);
       await records.writeNotice(context, state, interruptionNotice(interruption, "resuming", { resumeAt: state.resumeAt }));
       logOutcome(sessionId, context, interruption, "resume_scheduled", { resumeAt: state.resumeAt });
@@ -210,9 +219,10 @@ function createAssistantRoutingInterruptions({
    * can use is set already: it then goes on at once, once, as an account set after its end would continue it. The
    * account may have been set again while it ran (continueAfterAccountSet noted it), or the AI's refusal was its own
    * (AI Accounts shows the account connected). Refused again right after such a continuation, with no account set
-   * while it ran, it waits (signInRefusedAgain), so it never loops. A turn the person stopped, or one a usage limit or
-   * the AI's own error ended, is not resumed: its entry says why. A Main chat goal's turn is the goal's own recovery's;
-   * this leaves it.
+   * while it ran, it waits (signInRefusedAgain), so it never loops. One its usage limit ended goes on once the limit
+   * resets, when its engine said when (decideResume). A turn the person stopped, or one a usage limit with no reset
+   * named or the AI's own error ended, is not resumed: its entry says why. A Main chat goal's turn is the goal's own
+   * recovery's; this leaves it.
    * @returns {Promise<boolean>} whether the request was settled here
    */
   async function afterInterruption(sessionId, context, state, interruption, routingOptions) {
@@ -234,7 +244,7 @@ function createAssistantRoutingInterruptions({
     // An AI account was set while this turn ran: the account its end met may not be the one set now.
     const accountSet = signedOut && Boolean(state.turnId) && state.accountSetDuringTurn === state.turnId;
     delete state.accountSetDuringTurn;
-    if (!signedOut && resumePolicy(interruption.cause) === "never") {
+    if (!signedOut && resumePolicy(interruption.cause, interruption) === "never") {
       await records.writeNotice(context, state, interruptionNotice(interruption, neverResumedOutcome(interruption.cause)));
       logOutcome(sessionId, context, interruption, "skipped", { reason: interruption.cause });
       return false;

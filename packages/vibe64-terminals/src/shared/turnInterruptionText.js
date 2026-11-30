@@ -37,6 +37,18 @@ const TURN_RESUME_PLANNED_LOOP_LIMIT = 10;
 
 const trimEnd = value => String(value || "").trim().replace(/[.\s]+$/u, "");
 const times = count => ({ 2: "twice", 3: "three times" })[count] || `${count} times`;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// A later time this far from the stop, such as a weekly limit's reset, is read with its day.
+const SAME_DAY_MS = 12 * 3_600_000;
+
+/**
+ * Whether a later time is far enough from an earlier one that the person reads it with its day.
+ * @param {string | number} from
+ * @param {string | number} to
+ */
+function turnInterruptionNamesDay(from, to) {
+  return new Date(to).getTime() - new Date(from).getTime() > SAME_DAY_MS;
+}
 
 /** Whether Vibe64 stopped in order: a planned restart or an update. @param {string} cause */
 function turnInterruptionPlanned(cause) {
@@ -60,6 +72,7 @@ function causePhrase(cause) {
     case TURN_INTERRUPTION_CAUSES.OVERLOADED: return "the AI service was overloaded";
     case TURN_INTERRUPTION_CAUSES.FAILED: return "the AI's error";
     case TURN_INTERRUPTION_CAUSES.SIGN_IN: return "the AI account was signed out";
+    case TURN_INTERRUPTION_CAUSES.USAGE_LIMIT: return "the usage limit reset";
     default: return "Vibe64 restarted";
   }
 }
@@ -75,6 +88,7 @@ function causeRepeatedPhrase(cause) {
     case TURN_INTERRUPTION_CAUSES.CONNECTION: return `the connection to the AI was lost ${inARow}`;
     case TURN_INTERRUPTION_CAUSES.OVERLOADED: return `the AI service was overloaded ${inARow}`;
     case TURN_INTERRUPTION_CAUSES.SIGN_IN: return `the AI account was signed out ${inARow}`;
+    case TURN_INTERRUPTION_CAUSES.USAGE_LIMIT: return `the AI account reached its usage limit ${inARow}`;
     default: return `Vibe64 stopped unexpectedly ${inARow}`;
   }
 }
@@ -123,19 +137,26 @@ function turnInterruptionHeadline(entry, clock) {
 /**
  * The red entry's second line: resumed, or why not.
  * @param {{ cause: string, at: string, outcome: string, error?: string, goal?: boolean, resumeAt?: string,
- *   newConnection?: boolean, connected?: boolean }} entry newConnection: resumed on the AI account connected now, which
- *   changed since it ran; connected: it waits although AI Accounts shows its account connected
+ *   resetAt?: string, newConnection?: boolean, connected?: boolean }} entry newConnection: resumed on the AI account
+ *   connected now, which changed since it ran; connected: it waits although AI Accounts shows its account connected;
+ *   resetAt: when its usage limit resets, which it is resumed after
  *   outcome: resumed, resuming, loop, stopped, account (signed out, or its AI account can't be used: Vibe64 continues
  *   it once one is set), sign-in (before that), usage-limit, not-resumed, uncertain or failed (a resume that could not
  *   be sent)
- * @param {(at: string) => string} clock
+ * @param {(at: string, options?: { date?: boolean }) => string} clock a time's words, with its day when `date`
  */
 function turnInterruptionOutcomeLine(entry, clock) {
   const at = entry.at ? clock(entry.at) : "";
+  // The AI's error and the limit's reset have no time of the stop's: the turn stopped when it hit them.
+  const untimed = [TURN_INTERRUPTION_CAUSES.FAILED, TURN_INTERRUPTION_CAUSES.USAGE_LIMIT].includes(entry.cause);
   switch (entry.outcome) {
-    case "resumed": return `Resumed after ${causePhrase(entry.cause)}${at && entry.cause !== "failed" ? ` at ${at}` : ""}` +
+    case "resumed": return `Resumed after ${causePhrase(entry.cause)}${at && !untimed ? ` at ${at}` : ""}` +
       `${entry.newConnection ? ", with the AI account connected now" : ""}.`;
     case "resuming": {
+      if (entry.resetAt) {
+        const resets = clock(entry.resetAt, { date: Boolean(entry.at) && turnInterruptionNamesDay(entry.at, entry.resetAt) });
+        return `The limit resets at ${resets}; Vibe64 resumes it then.`;
+      }
       const later = entry.resumeAt ? clock(entry.resumeAt) : "";
       return `Vibe64 resumes it${later ? ` at ${later}` : " shortly"}.`;
     }
@@ -166,17 +187,23 @@ function turnInterruptionOutcomeLine(entry, clock) {
  * The entry's lines: what ended the turn and whether Vibe64 resumed it, or the one line of a planned stop it carried on
  * through.
  * @param {Parameters<typeof turnInterruptionOutcomeLine>[0]} entry
- * @param {(at: string) => string} clock
+ * @param {Parameters<typeof turnInterruptionOutcomeLine>[1]} clock
  */
 function turnInterruptionLines(entry, clock) {
   if (turnInterruptionCarriedOn(entry)) return [turnInterruptionCarriedOnLine(entry, clock)];
   return [turnInterruptionHeadline(entry, clock), turnInterruptionOutcomeLine(entry, clock)];
 }
 
-/** "04:18 UTC" for an ISO time; "" when it is not one. */
-function utcClock(at) {
-  const date = new Date(at);
-  return Number.isNaN(date.getTime()) ? "" : `${date.toISOString().slice(11, 16)} UTC`;
+/**
+ * "04:18 UTC" for a time, "Dec 4, 04:18 UTC" with its day; "" when it is not one.
+ * @param {string | number} at
+ * @param {{ date?: boolean }} [options]
+ */
+function utcClock(at, { date = false } = {}) {
+  const time = new Date(at);
+  if (Number.isNaN(time.getTime())) return "";
+  const day = date ? `${MONTHS[time.getUTCMonth()]} ${time.getUTCDate()}, ` : "";
+  return `${day}${time.toISOString().slice(11, 16)} UTC`;
 }
 
 /**
@@ -222,6 +249,7 @@ export {
   turnInterruptionHeadline,
   turnInterruptionLines,
   turnInterruptionLoopError,
+  turnInterruptionNamesDay,
   turnInterruptionOutcomeLine,
   turnInterruptionPlanned,
   utcClock

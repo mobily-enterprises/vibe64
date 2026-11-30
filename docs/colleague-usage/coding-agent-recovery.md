@@ -95,8 +95,24 @@ When Vibe64 cannot resume a chat's turn at all after a restart
 tries again a few times over about 12 minutes and then stops: the entry reads
 **Not resumed:** with the reason, then **Choose Continue to try again.**, and
 later restarts leave it alone until someone chooses **Continue** (in Main chat,
-above the message box) or sends a new message. At a usage limit, choose **Continue** or send a message once the
-limit resets. A goal resumes the same way, under the same rule (see
+above the message box) or sends a new message.
+
+When the AI account reaches its usage limit (Claude's session, weekly or
+model limit, Codex's usage limit, or a provider's quota) and the AI says when
+it resets, the entry says so on your clock, for example **The AI account
+reached its usage limit at 22:39: You've hit your session limit.** then **The
+limit resets at 23:30; Vibe64 resumes it then.** (with the day, such as **Dec
+4, 16:00**, for a limit that resets days later). Vibe64 continues the turn by
+itself about a minute after the reset, also after a server restart, and the
+next step above the message box reads **… waits for the usage limit** and
+**Vibe64 continues it at 23:31, once the limit resets.**, with **Continue** to
+try sooner and **Stop** to leave it. A Continue while the limit holds only
+meets the limit again: Claude can't compact a long conversation while its
+account refuses requests, so it may answer **Prompt is too long**, and the
+entry then names the limit and its reset, not a context error, and the turn
+still continues after the reset. When the AI names no reset (out of credit, a
+spend cap), the entry says **Not resumed: choose Continue, or send a message,
+once the limit resets.** A goal resumes the same way, under the same rule (see
 [Coding agent goals](coding-agent-goals.md)). In Main chat a Codex turn may also
 read **Codex was interrupted by a Vibe64 restart before it could finish**; the
 entry after it says what Vibe64 did. While a resumed turn runs, Save and

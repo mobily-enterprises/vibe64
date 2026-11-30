@@ -317,6 +317,10 @@ test("an AI account's usage limit in each engine's words, with when it resets, a
   assert.equal(tooLong("2026-11-30T15:31:00.000Z").cause, "failed", "once the limit has reset it is the AI's error");
   assert.equal(turnEnding({ state: "failed", error: "Prompt is too long" }, { now: at }).cause, "failed", "and without a limit");
   assert.equal(tooLong("2026-11-30T14:40:35.000Z", "Model refused the request.").cause, "failed");
+  // Its compaction refused by the limit, Claude Code names both: the limit, and its reset, is what it says.
+  assert.deepEqual(ended("Prompt is too long · automatic compaction failed: You've hit your session limit · resets 3:30pm (UTC)"),
+    { cause: "usage-limit", detail: "Prompt is too long · automatic compaction failed: You've hit your session limit",
+      resetAt: "2026-11-30T15:30:00.000Z" });
 });
 
 test("a usage limit's red entry says when the limit resets, on the viewer's clock, and that Vibe64 resumes the turn then", () => {
