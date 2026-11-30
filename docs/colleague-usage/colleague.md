@@ -60,14 +60,17 @@ These actions remain guarded during admission and sending. Taking current words
 may restart hands-free capture unless the microphone was paused. Recovery does
 not stop the existing spoken reply or replace your typed draft.
 
-Type, then click **Send**. Tab from a nonempty draft moves to Send; Enter sends.
-Typed and spoken follow-ups keep separate messages and their captured target.
-Codex, Claude and OpenCode save accepted follow-ups while the response finishes.
-New messages supersede proposed actions; actions already started are not undone.
-With an API model, follow-ups stay **Pending** until ready, then send in order.
-Speech uses the same conversation; queued messages stay separate.
-**Stop** stops current work and waiting follow-ups;
-saved messages remain. Stop is saved even when a summary Helper cannot be
+Type in the message box, then click **Send**. With a nonempty draft, Tab moves
+directly from the text field to Send and Enter sends the message. While
+Colleague is working, you can send typed or spoken follow-ups. Each keeps its
+own message and the page or conversation you were viewing when you sent it;
+later navigation does not redirect it. Codex, Claude and OpenCode save accepted
+follow-ups while the response finishes. New messages supersede proposed
+actions; actions already started are not undone. With an API model, follow-ups
+show as **Pending** until Colleague is ready for them, then are sent in order.
+Speech uses the same conversation; queued typed and spoken messages stay
+separate. **Stop** explicitly stops its current work and cancels follow-ups
+still waiting to be sent; saved messages remain. Stop is saved even when a summary Helper cannot be
 closed yet; its error names that Helper and its reason, and the next summary
 retries closing it. The message box keeps its original model button at the left and
 Stop/Send controls at the right. Avatar and voice buttons are outside that toolbar;
@@ -94,9 +97,11 @@ owner chose another; team members start on the team setup's Colleague model.
 Each person can pick their own model from Colleague's model menu, which lists
 only models they may use (team members never see personal plans). Your pick is
 yours alone and does not change Models or anyone else's Colleague.
-Model changes keep saved messages and replies, including between native and API.
-A changed engine, provider, model, agent or effort prepares the next conversation;
-the same selection retains it. Applying starts no model work.
+Changing its selection keeps this conversation and its saved messages and
+replies, including when you switch between a native assistant and an API model.
+A changed engine, provider, model, agent or effort prepares a fresh conversation
+for the next message; choosing the same selection retains the current one.
+Applying the selection does not send a message or start model work.
 The new native conversation receives recent saved messages as excerpts of up to
 2,000 characters each. Its 24-message window includes your current message,
 leaving up to 23 earlier excerpts. Your full saved replies remain in the chat,
@@ -170,11 +175,13 @@ steering clears the unfinished reply. Reopening the drawer while it is working
 shows the current reply again. Tool requests and their arguments are not
 displayed as chat text, in the chat or in its older-message pages.
 
-Completed replies are limited to 16,000 characters. Longer responses cannot be
-saved as complete; streamed previews stay within that bound. Native models can
-correct invalid responses automatically. If an error remains, ask for a shorter
-answer. Your request stays in history and is not resent after failure. Application
-actions retain their separate limits.
+Colleague accepts completed replies up to 16,000 characters. A longer reply
+reports a failure instead of silently cutting the answer short or saving it as
+complete; streamed previews stay within that bound. Native models can correct
+invalid responses automatically. If an error remains, your request remains in
+history: read the error, then ask for a shorter answer; the failed request is
+not automatically sent again. This reply limit does not reduce the separate
+limits for supported application actions.
 
 If updates cannot reconnect, the compact chat warning retains already loaded
 history and your draft. Use **Reload chat** in that warning to observe the same
@@ -199,9 +206,10 @@ when that exact output was observed under the admitted request. An unfinished
 sentence or an output without that verified request identity cannot supply it;
 the normal fallback remains available. A late sentence from earlier steering
 cannot become the current request's acknowledgement.
-Progress over 280 characters is rejected before its action starts. Native models
-can correct an invalid response automatically. If correction fails, your message
-and history remain; read the error before retrying.
+Progress longer than 280 characters is rejected before its requested action
+starts. Native models can correct an invalid response automatically. If
+correction fails, your message and history stay available for a follow-up; read
+the error before retrying.
 If no progress sentence is available when the first action starts, Colleague says
 “Let me check that.” The first acknowledgement stays available during the lookup,
 including when you reopen the conversation, until the answer replaces it.
