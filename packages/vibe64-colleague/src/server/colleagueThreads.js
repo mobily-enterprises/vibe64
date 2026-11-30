@@ -3,7 +3,8 @@ import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { authenticatedVibe64User } from "@local/vibe64-core/server/actionContext";
 import { readLearningModeFor } from "@local/vibe64-core/server/learningMode";
-import { learnThreadFile, learnThreadLearnerKey } from "@local/vibe64-core/server/learnThreads";
+import { learnThreadFile, learnThreadLearnerKey, learnThreadRuntimeRoot } from "@local/vibe64-core/server/learnThreads";
+import { privateStatePath } from "@local/vibe64-core/server/privateStores";
 import { createColleagueNavigationCoordination } from "./navigationCoordination.js";
 import { validateColleagueConversationRecord } from "./conversationRecord.js";
 import { failure, requireResult } from "./colleagueFailure.js";
@@ -141,14 +142,14 @@ function createColleagueThreads({
    * attempt), then Training moves or removes the thread file.
    */
   async function releaseLearnThread({ learnerKey, attemptId }) {
-    const file = learnThreadFile({ systemRoot, learnerKey, attemptId });
+    const runtimeRoot = learnThreadRuntimeRoot({ systemRoot, learnerKey, attemptId });
     // A closed Colleague has stopped every thread already.
     if (serviceState.lifecycle.closed) return;
     const key = learnThreadKey({ learnerKey, attemptId });
     serviceState.releasedThreads.add(key);
     const state = await serviceState.users.get(key)?.catch(() => null);
     serviceState.users.delete(key);
-    if (!state) return rm(file.slice(0, -".json".length), { recursive: true, force: true });
+    if (!state) return rm(runtimeRoot, { recursive: true, force: true });
     state.released = true;
     state.generation += 1;
     state.workerAbort?.abort();
@@ -177,10 +178,12 @@ function createColleagueThreads({
 
   async function loadState(key, owner, thread) {
     const develop = thread.kind === "develop";
-    const file = develop ? path.join(systemRoot, "colleague", owner, "conversation.json")
+    // The transcript is in the editor's private state, which no session, agent or Preview reads; the engines work in
+    // the thread's own folder below colleague/, where they run (a Learn thread's is released with it).
+    const file = develop ? privateStatePath(systemRoot, "colleague", owner, "conversation.json")
       : learnThreadFile({ systemRoot, learnerKey: thread.learnerKey, attemptId: thread.attemptId });
-    // A Learn thread keeps its runtime work beside its file, released with it.
-    const root = develop ? path.dirname(file) : file.slice(0, -".json".length);
+    const root = develop ? path.join(systemRoot, "colleague", owner)
+      : learnThreadRuntimeRoot({ systemRoot, learnerKey: thread.learnerKey, attemptId: thread.attemptId });
     let saved;
     try {
       saved = JSON.parse(await readFile(file, "utf8"));

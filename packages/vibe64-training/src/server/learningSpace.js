@@ -1,4 +1,5 @@
-import { lstat, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { copyFile, lstat, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { practiceSlug } from "@local/vibe64-core/server/learningSpace";
 import { learnThreadFile } from "@local/vibe64-core/server/learnThreads";
@@ -215,7 +216,13 @@ function createTrainingLearningSpace({
     if (!await lstat(file).then(() => true, missingAsFalse)) return;
     const destination = path.join(bundleRoot(actor, attemptId), "conversation.json");
     await mkdir(path.dirname(destination), { recursive: true, mode: PRIVATE.directoryMode });
-    await rename(file, destination);
+    // The thread's file is in the editor's private state, which a host may keep on a mount of its own: then it is
+    // copied into the bundle and removed.
+    await rename(file, destination).catch(async error => {
+      if (error.code !== "EXDEV") throw error;
+      await copyFile(file, destination, fsConstants.COPYFILE_EXCL);
+      await removePath(file, { force: true });
+    });
   }
 
   /**

@@ -1,5 +1,6 @@
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
+import { privateStatePath } from "@local/vibe64-core/server/privateStores";
 import { publishStateUpgradeFiles, readUpgradeFile, verifyUpgradeParents } from "@local/vibe64-core/server/stateUpgradeFiles";
 import { validateColleagueConversationRecord } from "./conversationRecord.js";
 import { parseConversationState } from "./parseConversationState.js";
@@ -16,7 +17,10 @@ const LEARN_THREAD_FILE = /^(lobby|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  * (old name -> new name) its new name, in the watch, in its cursor's
  * conditionsMet and in each queued observation it made. History and
  * everything else in the record are kept. It reads each person's Develop
- * record and their Learn threads, and checks each record's shape before and
+ * record and their Learn threads in the editor's private state, where they are
+ * since 20261201-private-secret-stores, which every upgrade that calls this
+ * follows; a record left where earlier editors kept them is never read. It
+ * checks each record's shape before and
  * after. Check reports how many watches move in each project; apply publishes
  * the changed records with a backup under backupRoot. Offline, with all
  * writers stopped; a second apply changes nothing. Returns { watches }: how
@@ -37,7 +41,7 @@ export async function renameColleagueWatchSource({
   }
   const renames = conditionRenames(conditions);
   const condition = name => renames.get(name) || name;
-  const root = path.join(systemRoot, "colleague");
+  const root = privateStatePath(systemRoot, "colleague");
   await verifyUpgradeParents(systemRoot, path.join(root, "placeholder"));
   const updates = [];
   const moved = new Map();

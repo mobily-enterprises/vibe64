@@ -1,6 +1,7 @@
 import path from "node:path";
 import { practiceLearnerKey } from "./learningSpace.js";
 import { currentOsUser } from "./osUserIdentity.js";
+import { privateStatePath } from "./privateStores.js";
 
 // Learn-mode assistant conversations. Each lesson attempt has its own teacher
 // thread, and Learn mode without a lesson has one learner-level lobby thread.
@@ -22,12 +23,23 @@ function assertLearnerKey(learnerKey) {
 }
 
 /**
- * <sys>/colleague/<learnerKey>/learn/<attemptId>.json, or learn/lobby.json.
+ * The Learn thread's transcript, colleague/<learnerKey>/learn/<attemptId>.json (or learn/lobby.json) in the editor's
+ * private state (privateStores.js), which no session, agent or Preview reads.
  */
 function learnThreadFile({ systemRoot, learnerKey, attemptId = "" } = {}) {
   if (!path.isAbsolute(systemRoot || "")) throw new TypeError("A Learn thread needs the application system root.");
   assertLearnerKey(learnerKey);
-  return path.join(systemRoot, "colleague", learnerKey, "learn", `${learnThreadName(attemptId)}.json`);
+  return privateStatePath(systemRoot, "colleague", learnerKey, "learn", `${learnThreadName(attemptId)}.json`);
+}
+
+/**
+ * The folder where a Learn thread's engines work, <sys>/colleague/<learnerKey>/learn/<attemptId> (or learn/lobby),
+ * which stays where they run: released with the thread.
+ */
+function learnThreadRuntimeRoot({ systemRoot, learnerKey, attemptId = "" } = {}) {
+  if (!path.isAbsolute(systemRoot || "")) throw new TypeError("A Learn thread needs the application system root.");
+  assertLearnerKey(learnerKey);
+  return path.join(systemRoot, "colleague", learnerKey, "learn", learnThreadName(attemptId));
 }
 
 /**
@@ -38,4 +50,4 @@ function learnThreadLearnerKey(actor = null) {
   return practiceLearnerKey(actor || currentOsUser());
 }
 
-export { learnThreadFile, learnThreadLearnerKey };
+export { learnThreadFile, learnThreadLearnerKey, learnThreadRuntimeRoot };
