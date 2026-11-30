@@ -878,13 +878,16 @@ test("the editor's own sign-in settings never reach what a session runs, and a p
   };
   const saved = Object.fromEntries(Object.keys(editor).map((name) => [name, process.env[name]]));
   Object.assign(process.env, editor);
-  const projectRuntimeRoot = await mkdtemp(path.join(os.tmpdir(), "v64-gateway-auth-env-"));
+  // The project's runtime root is below its state root's projects folder, as the editor keeps it, so its Development Env
+  // values are in that state's private folder (privateStores.js's privateProjectRoot).
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "v64-gateway-auth-env-"));
+  const projectRuntimeRoot = path.join(stateRoot, "projects", "shop");
   t.after(async () => {
     for (const [name, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
-    await rm(projectRuntimeRoot, { force: true, recursive: true });
+    await rm(stateRoot, { force: true, recursive: true });
   });
   const names = ["AUTH_PASS_PUBLIC_KEY", "AUTH_PASS_AUDIENCE", "AUTH_PASS_RESOURCE", "AUTH_GOOGLE_CLIENT_ID",
     "AUTH_LOCAL_STORE_DIR", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0"];
