@@ -508,7 +508,8 @@ publish plans and their hash, the credential-free build stage that snapshots
 checksummed artifacts, sign and upload with credentials supplied by the caller
 and always removed afterwards (staged, and each tool's throwaway home made, in
 the temporary folder the caller names, so a host keeps them where no session
-reaches), read-back proof, release tags on the saved
+reaches; a Java tool's own temporary files, which ignore TMPDIR, go to its home
+there through JAVA_TOOL_OPTIONS), read-back proof, release tags on the saved
 commit under the project source lock, one-shot person-only confirmation
 tokens, preflight checks, the packer and destination registries, the
 passphrase-locked publishing key store (an age file in a private folder its

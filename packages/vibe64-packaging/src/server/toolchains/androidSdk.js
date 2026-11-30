@@ -14,7 +14,7 @@ import path from "node:path";
 import { publishError } from "../errors.js";
 import { CAPACITOR_SHELL_TEMPLATE } from "../packers/capacitor/shellTemplate/index.js";
 import { runPackagingTool } from "../stages.js";
-import { downloadVerified, exists, runOrFail, toolchainEnvironment, unpackInto } from "./download.js";
+import { downloadVerified, exists, javaToolEnvironment, runOrFail, toolchainEnvironment, unpackInto } from "./download.js";
 
 const ANDROID_REPOSITORY_URL = "https://dl.google.com/android/repository/repository2-3.xml";
 const ANDROID_TERMS_URL = "https://developer.android.com/studio/terms";
@@ -142,8 +142,8 @@ async function findAndroidSdk({ directory = null, baseEnvironment }) {
 }
 
 /**
- * sdkmanager installs SDK_PACKAGES with a private HOME and no stdin: it can never be answered "yes" on the person's
- * behalf, and leaves nothing in their home folder.
+ * sdkmanager installs SDK_PACKAGES with a private HOME, which also holds its Java temporary files, and no stdin: it can
+ * never be answered "yes" on the person's behalf, and leaves nothing in their home folder or the shared /tmp.
  */
 async function runSdkManager({ baseEnvironment, commandLineTools, directory, javaHome, runCommand, tempRoot = os.tmpdir() }) {
   const home = await mkdtemp(path.join(tempRoot, "vibe64-sdkmanager-"));
@@ -154,7 +154,10 @@ async function runSdkManager({ baseEnvironment, commandLineTools, directory, jav
       ...SDK_PACKAGES
     ], {
       cwd: home,
-      env: toolchainEnvironment(baseEnvironment, { HOME: home, JAVA_HOME: javaHome, ANDROID_USER_HOME: path.join(home, ".android") }),
+      env: javaToolEnvironment(
+        toolchainEnvironment(baseEnvironment, { HOME: home, JAVA_HOME: javaHome, ANDROID_USER_HOME: path.join(home, ".android") }),
+        home
+      ),
       label: "Installing the Android SDK",
       runCommand
     });

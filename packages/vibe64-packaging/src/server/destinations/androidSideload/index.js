@@ -14,7 +14,7 @@ import { canonicalJson } from "../../canonical.js";
 import { publishError } from "../../errors.js";
 import { fileSha256Hex, runPackagingTool } from "../../stages.js";
 import { describeAndroidSdk } from "../../toolchains/androidSdk.js";
-import { toolchainEnvironment } from "../../toolchains/download.js";
+import { javaToolEnvironment, toolchainEnvironment } from "../../toolchains/download.js";
 import { artifactFiles, noReadBackCredentials, settingsOf, withToolHome } from "../registryCommon.js";
 import { SIDELOAD_KEY_ALIAS, exportCertificateSha256, generateSideloadKey } from "./key.js";
 
@@ -71,7 +71,8 @@ async function run(argv, { cwd, home, failure, code, runCommand = runPackagingTo
     command: argv[0],
     args: argv.slice(1),
     cwd,
-    env: toolchainEnvironment(process.env, { HOME: home, TMPDIR: home })
+    // apksigner is a Java tool, which reads its temporary folder from JAVA_TOOL_OPTIONS, not TMPDIR.
+    env: javaToolEnvironment(toolchainEnvironment(process.env, { HOME: home, TMPDIR: home }), home)
   });
   if (result?.ok !== true) {
     throw publishError(code, failure, {

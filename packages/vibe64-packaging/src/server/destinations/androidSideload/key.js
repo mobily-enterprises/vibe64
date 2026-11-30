@@ -10,7 +10,7 @@ import path from "node:path";
 
 import { publishError } from "../../errors.js";
 import { runPackagingTool } from "../../stages.js";
-import { toolchainEnvironment } from "../../toolchains/download.js";
+import { javaToolEnvironment, toolchainEnvironment } from "../../toolchains/download.js";
 
 const SIDELOAD_KEY_ALIAS = "vibe64-sideload";
 const SIDELOAD_KEY_VALIDITY_DAYS = 10_000;
@@ -33,7 +33,7 @@ async function runKeytool(javaHome, args, { cwd, password, runCommand = runPacka
     command: keytool(javaHome),
     args,
     cwd,
-    env: toolchainEnvironment(process.env, { HOME: cwd, TMPDIR: cwd, [PASSWORD_VARIABLE]: password })
+    env: javaToolEnvironment(toolchainEnvironment(process.env, { HOME: cwd, TMPDIR: cwd, [PASSWORD_VARIABLE]: password }), cwd)
   });
   if (result?.ok !== true) {
     // keytool never echoes the password; its output is still kept short.

@@ -83,6 +83,20 @@ function toolchainEnvironment(baseEnvironment, extra = {}) {
   return { ...passthroughEnvironment(baseEnvironment), ...extra };
 }
 
+/**
+ * A JVM ignores TMPDIR on Linux: its temporary files go to java.io.tmpdir, /tmp unless JAVA_TOOL_OPTIONS names another,
+ * which every account on the machine shares. A Java tool's environment names its own private folder there, after any
+ * JAVA_TOOL_OPTIONS the environment already holds, so a java.io.tmpdir they name never wins.
+ * @param {Record<string, string>} environment the tool's environment
+ * @param {string} folder the tool's own private folder
+ */
+function javaToolEnvironment(environment, folder) {
+  return {
+    ...environment,
+    JAVA_TOOL_OPTIONS: [environment.JAVA_TOOL_OPTIONS, `-Djava.io.tmpdir=${folder}`].filter(Boolean).join(" ")
+  };
+}
+
 async function runOrFail(argv, { cwd, env, label, runCommand = runPackagingTool }) {
   const result = await runCommand({ command: argv[0], args: argv.slice(1), cwd, env });
   if (result?.ok !== true) {
@@ -186,4 +200,4 @@ async function unpackInto(archiveFile, destination, options) {
   }
 }
 
-export { downloadVerified, exists, runOrFail, toolchainEnvironment, unpackInto };
+export { downloadVerified, exists, javaToolEnvironment, runOrFail, toolchainEnvironment, unpackInto };
