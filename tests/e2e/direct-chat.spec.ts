@@ -2728,6 +2728,10 @@ for (const [width, header] of [320, 360, 390, 540].flatMap(width => [[width, "se
       if (await title.isVisible()) {
         const label = await title.evaluate(element => element.getBoundingClientRect().width);
         expect(label, `the project name stays readable with the ${pane} pane`).toBeGreaterThanOrEqual(44);
+        // A phone's bar sets the name 0.375rem into its box, clear of what leads it.
+        const inset = await title.evaluate(element => ({ start: Number.parseFloat(getComputedStyle(element).paddingInlineStart),
+          rem: Number.parseFloat(getComputedStyle(document.documentElement).fontSize) }));
+        expect(inset.start, `the project name keeps its phone inset with the ${pane} pane`).toBeCloseTo(0.375 * inset.rem, 2);
       }
       for (const box of boxes) {
         expect(box.left, `${box.name} starts inside the phone app bar`).toBeGreaterThanOrEqual(0);
