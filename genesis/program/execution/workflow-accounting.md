@@ -580,8 +580,11 @@ the daemon's executions may change that script and end its process into a
 restart. A managed service unit installed before takes it when the editor next
 installs it. The daemon's private state
 (`editor-private` below its state root, `editorPrivateState.js`: Production's
-Env and the key that seals it, which the editor's own service alone reads, and
-the state upgrade ledger, which the state upgrade command keeps there) is
+Env and the key that seals it, which the editor's own service alone reads, the
+state upgrade ledger and backups, which the state upgrade command keeps there,
+and the other stores that may hold secrets, Core's `privateStores.js`: AI
+connection keys, Development Env values, Colleague's transcripts and finished
+project archives) is
 hidden from every execution and managed service the helper starts for the
 daemon or a person (`InaccessiblePaths=`), so an agent, a terminal or a Preview
 running as the daemon's own user is refused by the filesystem; the leading `-`

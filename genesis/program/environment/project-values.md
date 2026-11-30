@@ -85,7 +85,12 @@ that must end with a line break is piped with two. The project's shared
 `envValueWithoutFinalLineEnding` contract applies the same rule to Env's
 single-line **Value** field, which a prefill link can otherwise fill with one.
 Saved user values live in one private (`0600`) file per project that every
-session shares. Saves queue per file, so concurrent saves from different
+session shares: `projects/<key>/env/user-values.json` in the editor's private
+state (`<systemRoot>/editor-private`, `privateProjectRoot`), which no session,
+agent or Preview reads, so the editor alone reads and writes it, for the Env
+page, `vibe64-helper env` and the problem report's masking alike. Editors before
+1 Dec 2026 kept it in the project's runtime root, where every session writes;
+`20261201-private-secret-stores` copies it in, and the old copy is never read. Saves queue per file, so concurrent saves from different
 sessions keep each other's values, and each one replaces the file atomically:
 an interrupted save leaves the previous values readable.
 `@local/vibe64-atomic-file` is Vibe64's one temporary-file-and-rename writer,

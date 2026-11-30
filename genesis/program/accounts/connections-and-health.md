@@ -590,10 +590,17 @@ explanation dialog. Models marks available `ownerOnly` choices with the badge
 and shows one note per personal provider the owner draft routes to. The provider key editor and the GLM Coding Plan
 form use it too; hosts reuse it in the `connection-access` slot.
 
-OpenCode connections retain the existing versioned file at
-`<systemRoot>/ai-connections/connections.json`. Native Codex and Claude login
-keep using the existing host account context; curated Codex provider homes stay
-under `<systemRoot>/ai-connections/codex`. Moving the implementation does not
+OpenCode connections retain the existing versioned file, `ai-connections/connections.json`
+in the editor's private state (`<systemRoot>/editor-private`, Core's `privateStores.js`),
+which no session, agent or Preview reads; so is each curated provider's key,
+`ai-connections/<engine>/<provider>/connection.json` there
+(`codexProviderPaths(...).connectionPath`). Editors before 1 Dec 2026 kept both
+below the state root itself, and `20261201-private-secret-stores` copies them in
+(`formerConnectionPath` is read only by the historical upgrades). Native Codex
+and Claude login keep using the existing host account context; curated provider
+homes, with what each engine reads (Codex's `config.toml`) and their sign-in
+status, stay under `<systemRoot>/ai-connections/<engine>/<provider>`, where the
+engines run. Moving the implementation does not
 copy keys, change file formats or merge separate installations' account stores.
 The nested development editor preserves native credential context while keeping
 its own runtime state.
@@ -713,7 +720,8 @@ retained conversations read stay. The `20261029-codex-unused-caches` upgrade
 (owner `codexCacheUpgrade.js`, supplied by `bin/upgrade-state.js`) removes what
 earlier releases left: the plugin and app caches JSKIT lists in the managed
 `~/.codex` and every curated provider home, and the same runtime-only data in a
-provider home without `connection.json`. It reaches each home only through real
+provider home without `connection.json` (that upgrade reads the key file where
+editors then kept it, beside the home). It reaches each home only through real
 directories, warns about and skips a linked one, never reads a key, and keeps
 no backup because nothing it removes is saved state.
 

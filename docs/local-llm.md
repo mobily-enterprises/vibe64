@@ -76,7 +76,8 @@ below any connected cloud AI (score 1 in every role).
 ## 3. One more provider connection, not a new system
 
 - `custom` becomes a curated provider whose route facts come from its saved connection. It uses
-  the existing per-engine store, `<system>/ai-connections/<engine>/custom/connection.json`, which
+  the existing per-engine store, `ai-connections/<engine>/custom/connection.json` in the editor's
+  private state (`<system>/editor-private`, since `20261201-private-secret-stores`), which
   holds `{ baseUrl, model, contextWindow, apiKey }`. That store gains OpenCode for this provider
   only. No state upgrade is needed, because existing files keep their format.
 - **Codex** gets `config.toml` and `models.json` as for DeepSeek: `wire_api = "responses"`,

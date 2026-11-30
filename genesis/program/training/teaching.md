@@ -107,7 +107,8 @@ Sources: `packages/vibe64-training/src/server/stepChecks.js`,
 ### Teacher conversations
 
 Each lesson attempt has its own Colleague teacher thread, keyed by `attemptId`
-(`<sys>/colleague/<learnerKey>/learn/<attemptId>.json`), and Learn mode without
+(`colleague/<learnerKey>/learn/<attemptId>.json` in the editor's private state,
+`learnThreadFile`), and Learn mode without
 a lesson uses one learner-level lobby thread (`learn/lobby.json`). Colleague
 picks the thread on the server from the learner's mode (core
 `readLearningModeFor`: Develop, or Learn with `currentAttemptId`), so leaving

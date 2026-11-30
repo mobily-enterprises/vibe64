@@ -84,7 +84,12 @@ lock are in the editor's private state (`editor-private/upgrades/`,
 session has hidden, so no session removes or forges the ledger to make an
 upgrade run again or be skipped; this release reads a ledger an earlier one
 kept in `upgrades/` only while the private state has none, and its apply moves
-it in, refusing a link or another kind of file on the way. An apply checks every
+it in, refusing a link or another kind of file on the way. Each upgrade's
+backups are there too (`editor-private/upgrades/backups/`), with the other stores
+that may hold secrets (Core's `privateStores.js`: AI connection keys, Development
+Env values, Colleague's transcripts, finished project archives), which
+`20261201-private-secret-stores` copies in and the editor's start converts for a
+local installation whose ledger waits for that upgrade alone. An apply checks every
 pending upgrade before the first changes anything; an upgrade whose owner names
 its inputs (`publishStateUpgradeFiles`'s `inputs` in
 `packages/vibe64-core/src/server/stateUpgradeFiles.js`) then publishes what its

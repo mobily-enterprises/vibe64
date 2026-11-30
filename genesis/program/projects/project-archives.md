@@ -38,7 +38,20 @@ the namespace, with the private values its secret questions hold), as archiving
 one session does; nothing in it is archived.
 
 The bundle is `<archiveRoot>/<slug>/<UTC>-<slug>/` (default archive root
-`<systemRoot>/project-archives`), private to the daemon (0700, files 0600):
+`<systemRoot>/project-archives`), private to the daemon (0700, files 0600). A
+catalogue project's bundle is built there, where the commands that write and list
+its archives run, each in a unit that has the editor's private state hidden; once
+`state-removed` is recorded the editor moves it into
+`<systemRoot>/editor-private/project-archives/<slug>/<UTC>-<slug>/`
+(`privateArchiveBundles.js`), which no session, agent or Preview reads: its
+manifest first and its `lifecycle.json` last, so a replay finishes a move that
+stopped part way; a different file already there is refused
+(`vibe64_project_archive_private_conflict`), never replaced. Before
+`state-archived` is recorded, the editor copies the project's own private state
+(`privateProjectRoot`: its Development Env values) into that private bundle as
+`private-state/<key>/`, and the removal of the project's state removes it. A
+practice project's bundle stays in the archive root its caller names, without its
+private state. The bundle holds:
 
 - `source.tgz`: the project namespace, tarred with `--acls --xattrs
   --numeric-owner` from the namespace's parent. Rebuildable dependencies are
@@ -62,7 +75,11 @@ a resumed run validates again. One uninterrupted run therefore lists and hashes
 each tarball twice: once when created and once when validated.
 The record is removed last. Archiving a project whose record is gone returns its
 completed bundle again from the newest matching `lifecycle.json`, so a replay
-after the final step changes nothing.
+after the final step changes nothing: a kept bundle in the private state first,
+checked in the editor's process alone (each artifact's size and digest; no
+command can read it there), then one finished where it was built (by an editor
+before 1 Dec 2026, or a move that stopped), which is validated, moved in and
+returned from there.
 
 `checkHeadroom: true` calls the host's `assertArchiveHeadroom({slug,
 projectContextRoot, projectRuntimeRoot, archiveRoot})` before a fresh archive

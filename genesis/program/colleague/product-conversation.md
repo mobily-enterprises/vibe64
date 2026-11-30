@@ -115,8 +115,13 @@ registers current focus only, without replaying stale focus or resuming watches.
 
 ## Public contract
 
-Colleague has one conversation thread per mode. **Develop** keeps the person's
-one conversation (`<sys>/colleague/<key>/conversation.json`, owner key `<key>`)
+Colleague has one conversation thread per mode. Each thread's transcript is in
+the editor's private state (`<sys>/editor-private`, Core's `privateStores.js`),
+which no session, agent or Preview reads; its engines work in the thread's own
+folder below `<sys>/colleague/` (Develop's `colleague/<key>/`, a Learn thread's
+`colleague/<learnerKey>/learn/<attemptId|lobby>/`, `learnThreadRuntimeRoot`).
+**Develop** keeps the person's
+one conversation (`colleague/<key>/conversation.json` there, owner key `<key>`)
 with its previous conversations, watches and assignments unchanged. **Learn**
 has a teacher thread per lesson attempt (`colleague/<learnerKey>/learn/<attemptId>.json`,
 owner key `<learnerKey>:learn:<attemptId>`) and one learner-level lobby thread
@@ -823,7 +828,9 @@ map of old to new condition names) in the watch's `condition`, its cursor's
 `conditionsMet` and the `reason` of each queued observation it made, which
 also takes the new `source`; a watch on another source keeps its conditions,
 and a condition the map leaves out is kept. It reads each person's Develop
-record and Learn threads with their owner keys and keeps the rest of each
+record and Learn threads with their owner keys in the editor's private state
+(every upgrade that calls it follows `20261201-private-secret-stores`; a record
+left where earlier editors kept them is never read) and keeps the rest of each
 record. Each record is validated before and after, and a record of the wrong
 shape refuses the whole upgrade, naming its file, before anything is written.
 Check reports how many watches move in each project and writes nothing; apply
