@@ -26,7 +26,7 @@ test("a goal whose continuation fails right after a restart is tried again and c
     const read = await h.service.readCanonicalAgentGoal("test", h.options);
     assert.equal(read.goal.status, "active");
     assert.equal(read.error, undefined, "the earlier failure no longer shows");
-    // jskit-test: fixed-wait - the window, past the 200 ms retry delay, in which the goal's continuation must not be sent again
+    // jskit-test: fixed-wait - the window, past the 200 ms retry delay, in which no later recovery pass may send the goal's continuation again: recoverActiveGoals (serviceGoalRecovery.js) decides in retryAfter, once the retry pass has resolved, to arm no further retry, and says so nowhere (its timer and pass are internal to state.lifecycle), so only a log or promise for the end of its retry chain would let a test wait for that decision
     await new Promise(resolve => setTimeout(resolve, 500));
     assert.equal(await h.goalCommands(), commandsBefore + 1, "nothing is sent twice");
   });
