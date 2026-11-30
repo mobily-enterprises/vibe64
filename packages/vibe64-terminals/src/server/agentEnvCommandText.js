@@ -85,6 +85,10 @@ function usageText() {
     "and the person types it into the Production Env form on the Deploy page. --services=<id>,<id> names the services",
     "of genesis/stack.md that get the setting; a new one otherwise goes to the public service, and one the Production",
     "Env holds keeps its services. The host lets only the people who may deploy change it.",
+    "A host may keep Production's secrets at the provider Production runs on: a secret set goes straight there and",
+    "Vibe64 keeps no copy, env status production lists it as held by the provider with the time it was set, and it",
+    "goes to every service, so --services names a plain setting's services alone. It still reaches Production only",
+    "when the person deploys, except where the host says a Production takes a secret at once.",
     "When the host offers saved values, env saved lists their names, descriptions and fields (* marks a secret), never",
     "their values. env link fills the variable the application already reads from one field of a saved value; a linked",
     "row is not editable, and env unlink returns it to an ordinary empty row.",
@@ -95,6 +99,9 @@ function usageText() {
   ].join("\n") + "\n";
 }
 
+
+/** What a host's answer to a production set or removal says of where the value is: at the provider, or the host's. */
+const heldByOf = (answer = {}) => (answer.source === "provider" ? { heldBy: "provider" } : {});
 
 function assertOperationResult(result = {}, fallback = "Vibe64 Env operation failed.") {
   if (result.ok === false) {
@@ -319,7 +326,10 @@ function statusRecord(record, scope, isUserValueRecord) {
     // replaced, services or removed), which the Deploy page's Plan lists for the person.
     ...(production ? {
       change: toText(record.change),
-      services: Array.isArray(record.services) ? record.services.map(toText).filter(Boolean) : []
+      services: Array.isArray(record.services) ? record.services.map(toText).filter(Boolean) : [],
+      // A secret the provider holds: the time it was set there, never a value.
+      // readable-check: allow setter-seam - not a slot: setAt is the time a provider says a secret was set
+      ...(toText(record.setAt) ? { setAt: toText(record.setAt) } : {})
     } : {}),
     missing: record.missing === true || record.valuePresent !== true,
     owner: toText(record.owner),
@@ -400,7 +410,9 @@ function humanStatus(statuses = []) {
         record.secret ? "secret" : "plain",
         record.editable ? "editable" : "managed",
         record.requiredFor.length > 0 ? `required for ${record.requiredFor.join(", ")}` : "",
+        record.source === "provider" ? "held by the provider, goes to every service" : "",
         record.services?.length > 0 ? `goes to ${record.services.join(", ")}` : "",
+        record.setAt ? `set ${record.setAt}` : "",
         record.change ? `${record.change} since the last Deploy to production` : ""
       ].filter(Boolean);
       lines.push(`  ${record.key} — ${details.join(", ")}`);
@@ -413,6 +425,7 @@ function mutationStdout({
   action = "set",
   created = false,
   empty = false,
+  heldBy = "",
   key = "",
   scope = ""
 } = {}) {
@@ -421,6 +434,12 @@ function mutationStdout({
   const waits = scope === ENV_SCOPE_PRODUCTION
     ? "It reaches Production only when the person deploys to production; the Deploy page's Plan lists the change.\n"
     : "";
+  // A secret the host keeps at its provider: set or removed there, with no copy at Vibe64.
+  if (heldBy === "provider") {
+    return action === "remove"
+      ? `Removed Production secret ${key} at the provider.\n${waits}`
+      : `Set Production secret ${key} at the provider: Vibe64 keeps no copy, and the value was not printed.\n${waits}`;
+  }
   if (action === "remove") {
     return `Removed ${label} Env ${key}.\nStored Env state remains outside Git.\n${waits}`;
   }
@@ -449,6 +468,7 @@ function mutationPayload(input = {}, options = {}) {
     ok: true,
     scope: input.scope,
     storedOutsideGit: true,
+    ...(input.heldBy === "provider" ? { heldBy: "provider" } : {}),
     ...(input.action === "set" ? {
       created: input.created === true,
       empty: input.empty === true,
@@ -492,6 +512,7 @@ export {
   ENV_SCOPE_DEVELOPMENT,
   ENV_SCOPE_PRODUCTION,
   ENV_SCOPE_STAGING,
+  heldByOf,
   humanStatus,
   mutationPayload,
   notStoredFailure,

@@ -122,6 +122,21 @@ may change the Production Env (the people who may deploy); when it refuses, the
 agent reports its message instead of retrying. Colleague can explain this but
 does not change the Production Env.
 
+A host may keep Production's secrets at the provider Production runs on
+instead, keeping no copy of its own. The same `env set production <KEY>
+--secret` then sends the value straight to the provider ("Set Production secret
+APP_KEY at the provider: Vibe64 keeps no copy"), `env status production` lists
+the secret as held by the provider with the time it was set, and
+`env remove production <KEY>` removes it there. Such a secret goes to every
+service, so `--services` names a plain setting's services alone. A Deploy to
+production makes the Stack's generated secrets there once, gives the services
+references to the secrets as the provider holds them when it starts, never a
+value, and stops before changing anything when a setting a service needs is
+held neither by the Production Env nor by the provider, naming each ("Set these
+first: …"). A secret set between Deploys reaches Production at the next Deploy,
+unless the host says a Production takes a secret at once. Showing a value is
+the host's to allow, and it may require the person present.
+
 When the host publishes projects, `vibe64-helper staging status` shows the
 coding agent the session project's Staging: whether it is published, its
 public addresses, the current release with its commit, publish time and recorded

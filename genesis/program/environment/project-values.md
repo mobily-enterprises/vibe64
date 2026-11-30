@@ -265,7 +265,13 @@ back to an agent. `services` is null when not given (the host keeps an entry's
 own, or gives a new one to the public service). An empty Production secret is
 refused (`vibe64_agent_env_command_production_secret_empty`). A change reaches
 Production only when the person deploys from the host's Plan, which lists it;
-every reply says so. In every scope a value given as an argument
+every reply says so. A host may keep Production's secrets at the provider
+Production runs on (the deploy engine's `secretsOf`), with no copy of its own:
+its records of them carry `source: "provider"` and `setAt` (the time the
+provider says the value was set), which status shows as held by the provider,
+going to every service, and its answer to a set or removal it made there says
+`source: "provider"`, which the reply passes on as `heldBy: "provider"` ("Set
+Production secret KEY at the provider: Vibe64 keeps no copy"). In every scope a value given as an argument
 (`--secret=<value>`, `--value=<value>`, or after the KEY) is refused before
 anything is read or written, so a value is only ever stdin and never appears in
 a command line or transcript. Each operation reads only what `OPERATION_INPUTS`

@@ -38,6 +38,7 @@ import {
 import {
   assertOperationResult,
   assertRecordEditable,
+  heldByOf,
   ENV_SCOPE_ALL,
   ENV_SCOPE_DEVELOPMENT,
   ENV_SCOPE_PRODUCTION,
@@ -237,18 +238,19 @@ function createAgentEnvCommandService({
       );
       return Array.isArray(result?.records) ? result.records : [];
     },
+    // A host that keeps Production's secrets at its provider says so of each it set or removed there (`source`).
     async removeVariable({ actor = null, key = "", projectSlug = "", sessionId = "" } = {}) {
-      assertOperationResult(
+      return heldByOf(assertOperationResult(
         await productionEnvironmentProvider.removeVariable({ actor, key, projectSlug, sessionId }),
         `Production Env ${key} could not be removed.`
-      );
+      ));
     },
     // readable-check: allow setter-seam - not a slot: setVariable saves one Production Env variable
     async setVariable({ actor = null, key = "", projectSlug = "", secret = false, services = null, sessionId = "", value = "" } = {}) {
-      assertOperationResult(
+      return heldByOf(assertOperationResult(
         await productionEnvironmentProvider.setVariable({ actor, key, projectSlug, secret, services, sessionId, value }),
         `Production Env ${key} could not be saved.`
-      );
+      ));
     }
   });
 
@@ -411,7 +413,7 @@ function createAgentEnvCommandService({
         "vibe64_agent_env_command_production_secret_empty"
       );
     }
-    await environment.setVariable({
+    const answered = await environment.setVariable({
       actor,
       key,
       projectSlug,
@@ -421,6 +423,7 @@ function createAgentEnvCommandService({
       ...(production ? { services: parsed.services } : {})
     });
     return mutationPayload({
+      ...answered,
       action: "set",
       changed: true,
       created: !environment.isUserValueRecord(previous),
@@ -444,8 +447,9 @@ function createAgentEnvCommandService({
     if (!environment.isUserValueRecord(previous)) {
       return notStoredFailure(parsed.scope, key);
     }
-    await environment.removeVariable({ actor, key, projectSlug, sessionId });
+    const answered = await environment.removeVariable({ actor, key, projectSlug, sessionId });
     return mutationPayload({
+      ...answered,
       action: "remove",
       changed: true,
       created: false,
