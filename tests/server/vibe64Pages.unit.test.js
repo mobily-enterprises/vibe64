@@ -14,7 +14,7 @@ import { createPagesActions } from "../../packages/vibe64-pages/src/server/pages
 import { registerRoutes } from "../../packages/vibe64-pages/src/server/registerRoutes.js";
 import { createPagesService } from "../../packages/vibe64-pages/src/server/service.js";
 import { pageContentSecurityPolicy, requestOrigin } from "../../packages/vibe64-pages/src/server/pageSandbox.js";
-import { pageAppPath, pageLinksInText } from "../../packages/vibe64-pages/src/shared/pageLinks.js";
+import { pageAppPath, pageFromAppPath, pageLinksInText } from "../../packages/vibe64-pages/src/shared/pageLinks.js";
 import { isPageFilesRequest, PAGE_FILES_ROUTE_PATH } from "@local/vibe64-pages/server/link-authority";
 import { findRegisteredRoute, testRouteApp } from "./vibe64RouteTestHelpers.js";
 
@@ -226,6 +226,12 @@ test("page links are the app path of the page, found in chat text on this origin
   ]);
   assert.deepEqual(pageLinksInText(`${origin}${pageAppPath("demo", "other-000000")}`, { origin }).map((entry) => entry.pageId), ["other-000000"]);
   assert.deepEqual(pageLinksInText("/app/project/demo/dashboard/pages/Not_A_Page"), []);
+  assert.deepEqual(pageFromAppPath(link), { projectSlug: "demo", pageId: "status-0a1b2c" }, "an address names its page");
+  assert.deepEqual(pageFromAppPath(`${link}/`), { projectSlug: "demo", pageId: "status-0a1b2c" });
+  for (const other of ["/app/project/demo/dashboard/pages", "/app/project/demo/dashboard/pages/", `${link}/more`,
+    "/app/project/demo/dashboard/pages/Not_A_Page", "/app/project/demo/dashboard/files/status-0a1b2c", "", null]) {
+    assert.equal(pageFromAppPath(other), null, String(other));
+  }
 });
 
 test("project members' page routes run their actions behind the project access check, never as AI tools", async () => {

@@ -439,6 +439,100 @@ test.describe("Vibe64 pages", () => {
     expect(await without(viewPath, { headers: { cookie: "vibe64_session=signed-in-member" } })).toBe(200);
   });
 
+  test("the address names the open page however it opens, switches or closes, and a copied address opens Vibe64 on that page in a fresh browser, beside the chat and on a phone", async ({ page, browser }, testInfo) => {
+    await world.writePage("summary", SUMMARY("First version", 42));
+    const summary = await world.publish("summary");
+    await world.writePage(".", { "results.html": "<!doctype html><title>Test results</title><h1>All 12 tests pass</h1>" });
+    const results = await world.publish("results.html");
+    conversation!.state.conversationLog = [{
+      turnId: "000001",
+      user: { role: "user", at: "2026-11-06T09:00:00Z", text: "Make me a page summarising this project" },
+      assistant: { role: "assistant", at: "2026-11-06T09:01:00Z", text: `Here it is: [Project summary](${summary.link})` }
+    }];
+    const address = () => { const url = new URL(page.url()); return `${url.pathname}${url.search}`; };
+    const title = page.locator('[data-test="page-viewer-title"]');
+    const list = page.locator('[data-test="pages-list"]');
+
+    // (A host that keeps the chat in the address gives every other project address the session and chat on
+    // screen, never a page's: pageAddress.vitest.js.)
+    await page.goto(`${world.origin}${DASHBOARD_PATH}/pages`);
+    // Dash, All pages, a page's title: the page alone.
+    await list.locator(`tr[data-page-id="${summary.pageId}"]`).getByRole("link", { name: "Project summary" }).click();
+    await expect(pageFrame(page).locator("#version")).toHaveText("First version");
+    expect(address()).toBe(summary.link);
+    // Its Open button, and the page's star.
+    await page.getByRole("link", { name: "All pages" }).click();
+    await list.locator(`tr[data-page-id="${results.pageId}"]`).getByRole("button", { name: "Open", exact: true }).click();
+    await expect(pageFrame(page).locator("h1")).toHaveText("All 12 tests pass");
+    expect(address()).toBe(results.link);
+    await page.locator('[data-test="page-viewer"]').getByRole("button", { name: "Star page", exact: true }).click();
+    await expect(page.locator('[data-test="page-viewer"]').getByRole("button", { name: "Unstar page", exact: true })).toBeVisible();
+    // The chat card's Open switches to its page.
+    await page.locator('[data-test="page-link-card"]').locator('[data-test="page-link-card-open"]').click();
+    await expect(pageFrame(page).locator("#version")).toHaveText("First version");
+    expect(address()).toBe(summary.link);
+    // The chat's Starred menu switches back.
+    await page.getByRole("button", { name: "Starred (1)", exact: true }).click();
+    await page.getByRole("dialog", { name: "Starred", exact: true }).locator('[data-test="starred-page-open"]', { hasText: "Test results" }).click();
+    await expect(pageFrame(page).locator("h1")).toHaveText("All 12 tests pass");
+    expect(address()).toBe(results.link);
+    // Back and Forward move between the pages, and the viewer follows.
+    await page.goBack();
+    await expect(pageFrame(page).locator("#version")).toHaveText("First version");
+    expect(address()).toBe(summary.link);
+    await page.goForward();
+    await expect(pageFrame(page).locator("h1")).toHaveText("All 12 tests pass");
+    expect(address()).toBe(results.link);
+    await page.goBack();
+    await expect(title).toHaveText("Project summary");
+
+    // A version brought back, Archive and Restore keep the page's address: it always shows its newest version.
+    await world.writePage("summary", SUMMARY("Second version", 43));
+    await world.pagesCommand("update", summary.pageId, "summary");
+    await page.getByRole("button", { name: "Reload page" }).click();
+    await expect(pageFrame(page).locator("#version")).toHaveText("Second version");
+    await page.locator('[data-test="page-versions"]').click();
+    await page.locator('[data-test="page-version-restore-1"]').click();
+    await expect(pageFrame(page).locator("#version")).toHaveText("First version");
+    await expect(page.locator(".vibe64-page-viewer__meta").first()).toContainText("Version 3");
+    expect(address()).toBe(summary.link);
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    await expect(page.locator('[data-test="page-viewer-archived"]')).toBeVisible();
+    expect(address()).toBe(summary.link);
+    await page.getByRole("button", { name: "Restore", exact: true }).click();
+    await expect(page.locator('[data-test="page-viewer-archived"]')).toHaveCount(0);
+    await expect(pageFrame(page).locator("#version")).toHaveText("First version");
+    expect(address()).toBe(summary.link);
+    const copied = page.url();
+    await page.screenshot({ path: testInfo.outputPath("page-address.png") });
+    // Closing it (All pages) leaves the page's address.
+    await page.getByRole("link", { name: "All pages" }).click();
+    await expect.poll(() => new URL(page.url()).pathname).toBe(`${DASHBOARD_PATH}/pages`);
+    await expect(title).toHaveCount(0);
+
+    // The copied address, pasted into a fresh browser, beside the chat and on a phone: Vibe64 opens on the page.
+    for (const width of [1280, 390]) {
+      const context = await browser.newContext({ viewport: { width, height: 900 } });
+      const fresh = await context.newPage();
+      const freshErrors: string[] = [];
+      fresh.on("pageerror", (error) => freshErrors.push(error.message));
+      const freshConversation = await openSessionShell(fresh);
+      try {
+        await fresh.goto(copied);
+        await expect(fresh.locator('[data-test="page-viewer-title"]')).toHaveText("Project summary");
+        await expect(fresh.locator('[data-test="page-viewer-title"]')).toBeVisible();
+        await expect(pageFrame(fresh).locator("#version")).toHaveText("First version");
+        await expect(pageFrame(fresh).locator("#version")).toBeVisible();
+        expect(new URL(fresh.url()).pathname + new URL(fresh.url()).search).toBe(summary.link);
+        await fresh.screenshot({ path: testInfo.outputPath(`page-link-opened-${width}.png`) });
+        expect(freshErrors).toEqual([]);
+      } finally {
+        await freshConversation.close();
+        await context.close();
+      }
+    }
+  });
+
   for (const width of [390, 1280]) {
     test(`a page starred from its chat card opens at once from the chat's Starred menu, comes first in the Pages list and leaves the stars while archived at ${width}px`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 900 });
