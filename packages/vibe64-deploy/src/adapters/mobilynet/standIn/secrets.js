@@ -14,13 +14,16 @@ import { releaseNameProblem } from "./environment.js";
 //   below), `Cache-Control: no-store`. A name the release of a service taking them fixes or a link fills is refused
 //   `422` under `name`, as is a name mobilynet sets itself; a value empty, past 4096 characters or with a NUL under
 //   `value`.
-// - A machine app's secrets: `GET /v1/vps/{v}/apps/{app}/secrets` (`vps:read`) lists each held, with whether its
-//   declaration requires it and marks it restore only (mobilynet's `operatorOnly`); `GET …/{name}` reads one
-//   (`secrets:read`, the read rule); `PUT …/{name}` sets one (`vps:manage`), which the app takes at once (its start and
-//   check run again: a job), a name its release fixes refused `422` under `name`; the existing
-//   `DELETE /v1/vps/{v}/apps/{app}/settings/{name}` (`vps:manage`) removes one, refusing a required one. A restore-only
-//   name is refused `409 setting_restore_only` by each of them: only a restore writes it (the stand-in's `restore`
-//   control).
+// - A machine app's secrets (mobilynet's vpsAppSecrets.js): the values it holds under the names its release declares
+//   secret, neither fixed by the release nor filled by a link. `GET /v1/vps/{v}/apps/{app}/secrets` (`vps:read`) lists
+//   them, each with whether its declaration requires it and marks it restore only (mobilynet's `operatorOnly`), and
+//   none held under another name; `GET …/{name}` reads one (`secrets:read`), `404` for a name the list doesn't show
+//   before the read rule uses a code; `PUT …/{name}` sets one (`vps:manage`), which the app takes at once (its start
+//   and check run again: a job), refused in mobilynet's order: a malformed name or one mobilynet sets under `name`,
+//   `409` restore only, then under `value`, then under `name` a name the app doesn't declare, declares but not as a
+//   secret, or its release fixes; the existing `DELETE /v1/vps/{v}/apps/{app}/settings/{name}` (`vps:manage`) removes
+//   one, refusing a required one. A restore-only name is refused `409 setting_restore_only` by each of them: only a
+//   restore writes it (the stand-in's `restore` control).
 //
 // The read rule (the design's "owner present"): beside `secrets:read`, a key a person made (a creator) needs that
 // person's fresh authenticator code in `MobilyNet-Authenticator-Code`, each code good for one read, as mobilynet's
@@ -164,6 +167,19 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
   /** A machine app's release as a declaration, the settings it declares by name: which names it fixes. @param {any} app */
   const declarationOf = (app) => ({ settings: Object.fromEntries(app.declaredSettings.map((setting) => [setting.name, setting])) });
 
+  /**
+   * Why a machine app takes no secret under a name, in mobilynet's words (vpsAppSecrets.js set), or "": its release
+   * fixes it, it declares no such setting, or declares it but not as a secret. A held value under such a name is not
+   * one of its secrets (heldSecrets): never listed, never read.
+   * @param {any} app @param {string} name
+   */
+  function machineSecretNameProblem(app, name) {
+    const setting = app.declaredSettings.find((one) => one.name === name) ?? null;
+    return releaseNameProblem(name, [declarationOf(app)])
+      || (!setting ? "The app declares no such setting." : "")
+      || (setting.secret !== true ? "Not a secret: give it in the app's settings (PATCH /v1/vps/{vpsId}/apps/{app})." : "");
+  }
+
   /** `/v1/vps/{v}/apps/{app}/secrets(/{name})` and `DELETE /v1/vps/{v}/apps/{app}/settings/{name}`. */
   function machineRequest({ method, vpsId, appName, name, settings, body, caller, authenticatorCode }) {
     const reached = machineApp(caller, vpsId, appName);
@@ -174,7 +190,7 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
     const marks = (named) => marksOf(app, named);
     if (name === null) {
       if (method !== "GET") return null;
-      const items = [...held].sort(([one], [other]) => (one < other ? -1 : 1))
+      const items = [...held].filter(([named]) => !machineSecretNameProblem(app, named)).sort(([one], [other]) => (one < other ? -1 : 1))
         .map(([named, one]) => ({ name: named, setAt: one.setAt, required: marks(named).required, restoreOnly: marks(named).restoreOnly }));
       return answer(200, { items });
     }
@@ -190,19 +206,23 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
     }
     if (marks(name).restoreOnly) return restoreOnlyRefusal(name);
     if (method === "GET") {
+      // A name the list doesn't show is none, before a code is used.
+      const one = machineSecretNameProblem(app, name) ? null : held.get(name);
+      if (!one) return world.notFound("secret");
       const ruled = readRule(caller, machine.projectId, authenticatorCode);
       if (ruled.refusal) return ruled.refusal;
-      const one = held.get(name);
-      if (!one) return world.notFound("secret");
       emit(machine.projectId, "vps.app_secret_read", resource, { vpsId: machine.id, app: app.name, name, keyId: caller.id, provedBy: ruled.provedBy });
       return { ...answer(200, { secret: { name, value: one.value, setAt: one.setAt } }), headers: NO_STORE };
     }
     if (method === "PUT") {
-      // One writer per name: a name the release the app runs fixes is the release's alone.
-      const why = nameProblem(name) || releaseNameProblem(name, [declarationOf(app)]);
-      if (why) return invalid({ name: why });
+      // mobilynet's order: a malformed name (one restore only never is), restore only (above), the value, then the
+      // name by the release: one writer per name, a name the release fixes being the release's alone.
+      const malformed = nameProblem(name);
+      if (malformed) return invalid({ name: malformed });
       const valued = valueProblem(body?.value);
       if (valued) return invalid({ value: valued });
+      const why = machineSecretNameProblem(app, name);
+      if (why) return invalid({ name: why });
       const setAt = at();
       held.set(name, { value: body.value, setAt });
       emit(machine.projectId, "vps.app_secret_set", resource, { vpsId: machine.id, app: app.name, name, keyId: caller.id });

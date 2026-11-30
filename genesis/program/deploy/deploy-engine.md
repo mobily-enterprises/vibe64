@@ -936,11 +936,12 @@ named with why.
   most 10 minutes, at most 60 reads an hour. A service's own value under an app
   secret's name is refused unless its release removes it, and a name a release
   of a service taking the app's secrets fixes, or a link fills, is
-  `secret_name_taken`. A machine's app's secrets apply at once, marked by the
-  settings the release it runs declares (`readVpsApp`'s `declaredSettings`):
+  `secret_name_taken`. A machine's app's secrets are the names the release it
+  runs declares secret (`readVpsApp`'s `declaredSettings`), and apply at once:
   one its operator alone sets (`operatorOnly`, listed `restoreOnly`) is listed,
-  never read, set or removed, and a name the release fixes is
-  `secret_name_taken`.
+  never read, set or removed; a value held under another name is neither listed
+  nor read; a set is refused restore only first, then for its value, then for a
+  name the release doesn't declare a secret or fixes (`secret_name_taken`).
 - **AWS:** one Secrets Manager secret per name,
   `vibe64/<deployment id>/secrets/<NAME>`, tagged as the deployment's; a set
   makes the version named by a UUID of the engine's key, a removal tags it.
