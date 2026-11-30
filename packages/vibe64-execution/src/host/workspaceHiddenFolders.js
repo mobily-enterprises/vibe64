@@ -5,17 +5,26 @@
 //   Staging Env) and its start script, which the application runs as itself. Root's folders lead down to it and it is
 //   root's (stagingAccounts.js), so no session can move it out of view;
 // - the workspace's services folder, where each managed service (a database) keeps its administrator's password and
-//   its data. It is the daemon's, below the daemon's own workspace folder, below root's managed root. Hidden, it is a
-//   mount point inside the unit, which rename(2) refuses (EBUSY) from any path and in any namespace the unit makes.
+//   its data. It is the daemon's, below the daemon's own workspace folder, below root's managed root. Inside the unit
+//   it is a mount point (below), which rename(2) refuses (EBUSY) from any path and in any namespace the unit makes, and
+//   so is each folder bound back into it.
 // Root makes each, where it is missing, before it starts a unit, so none starts while there is nothing to hide, which
 // would let a session make the folder itself and keep it open.
 //
-// A managed service's own unit, and an execution the editor runs for one service (its administration over its socket,
-// a SQLite database's operation), sees that one service's folder and nothing else there: the services folder is an
-// empty, read-only folder in that unit (TemporaryFileSystem=), with that one folder bound back into it. Below a folder
-// hidden with InaccessiblePaths= nothing can be bound back: systemd binds it, but no one can reach it there.
+// Every such unit sees the services folder as an empty, read-only folder (TemporaryFileSystem=) with only some of its
+// folders bound back into it; below a folder hidden with InaccessiblePaths= nothing bound back could be reached. Only
+// public Vibe64 itself and the host's helper settings, which root alone writes, name those folders, never a daemon's
+// request:
+// - the folders sessions use directly: public Vibe64's own OpenCode server keeps its database in `opencode`
+//   (openCodeHostPreparation.js), and VIBE64_SESSION_SERVICE_FOLDERS names the host's (a project's SQLite database
+//   lives in one, which its Preview, its tests and its agent's database tool open). Every execution for the daemon or a
+//   person gets them back.
+// - VIBE64_MANAGED_SERVICE_FOLDERS: the folders of managed services (a database server's, with its administrator's
+//   password and its data). A managed service's own unit gets back its own folder alone, and an operation the editor
+//   runs for that service (its administration over its socket) gets it back by naming it.
+// Anything else there no unit sees.
 
-import { closeSync, fstatSync } from "node:fs";
+import { closeSync, fstatSync, lstatSync } from "node:fs";
 import path from "node:path";
 
 import { helperSettings } from "./commandEnvironment.js";
@@ -23,6 +32,9 @@ import { MANAGED_ROOT, safeUsername, workspaceFromDaemonUsername } from "./hostA
 import { ensureOwnedFolders, openDirectoryBelow } from "./hostFiles.js";
 
 const SERVICES_FOLDER = "services";
+// The folder of the services folder where public Vibe64's OpenCode server, which runs in an execution, keeps its
+// database (openCodeHostPreparation.js).
+const OPENCODE_SERVICE_FOLDER = "opencode";
 const SERVICE_FOLDER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 
 function workspaceOf(owner = {}) {
@@ -63,27 +75,62 @@ function serviceFolderName(name = "") {
   return name;
 }
 
-/**
- * The unit lines that keep the workspace's managed services' folders from what a unit runs: the services folder
- * hidden, or, for a unit of one service (`serviceFolder`, a folder directly below it), an empty read-only folder with
- * that one folder bound back into it.
- * @param {{ username?: string }} owner the workspace daemon's account
- * @param {string} [serviceFolder]
- */
-function managedServicesLines(owner = {}, serviceFolder = "") {
-  const services = path.join(MANAGED_ROOT, workspaceOf(owner), SERVICES_FOLDER);
-  if (!serviceFolder) return [`InaccessiblePaths=-${services}`];
-  return [`TemporaryFileSystem=${services}:ro`, `BindPaths=${path.join(services, serviceFolderName(serviceFolder))}`];
+function serviceFolderSetting(settings = {}, name = "") {
+  const names = String(settings[name] || "").split(/\s+/u).filter(Boolean);
+  for (const folder of names) {
+    if (!SERVICE_FOLDER_NAME.test(folder)) {
+      throw new Error(`This host's Vibe64 exec helper settings name an unsafe services folder in ${name}.`);
+    }
+  }
+  return [...new Set(names)];
 }
 
 /**
- * Root's check of the one service folder a unit gets back: a folder of the daemon's, directly below the workspace's
- * services folder, reached through real folders, never a link.
+ * The folders of the workspace's services folder that sessions use directly: OpenCode's, and those the host's helper
+ * settings name.
+ * @param {Record<string, string>} settings the host's helper settings
+ */
+function sessionServiceFolders(settings = {}) {
+  return [...new Set([OPENCODE_SERVICE_FOLDER, ...serviceFolderSetting(settings, "VIBE64_SESSION_SERVICE_FOLDERS")])];
+}
+
+/**
+ * The folders of the workspace's services folder that managed services own, as the host's helper settings name them.
+ * @param {Record<string, string>} settings the host's helper settings
+ */
+function managedServiceFolders(settings = {}) {
+  return serviceFolderSetting(settings, "VIBE64_MANAGED_SERVICE_FOLDERS");
+}
+
+/**
+ * The unit lines that keep the workspace's services folder from what a unit runs: an empty, read-only folder, with
+ * `sessionFolders` and `serviceFolder` (each a folder directly below it) bound back into it.
+ * @param {{ username?: string }} owner the workspace daemon's account
+ * @param {{ serviceFolder?: string, sessionFolders?: string[] }} [folders]
+ */
+function managedServicesLines(owner = {}, { serviceFolder = "", sessionFolders = [] } = {}) {
+  const services = path.join(MANAGED_ROOT, workspaceOf(owner), SERVICES_FOLDER);
+  const bound = [...new Set([...sessionFolders, ...(serviceFolder ? [serviceFolder] : [])])];
+  return [
+    `TemporaryFileSystem=${services}:ro`,
+    ...bound.map((name) => `BindPaths=${path.join(services, serviceFolderName(name))}`)
+  ];
+}
+
+/**
+ * Root's check of the one service folder a unit gets back for its service: one the host's helper settings name
+ * (`allowed`), a folder of the daemon's directly below the workspace's services folder, reached through real folders,
+ * never a link.
  * @param {{ username?: string, uid: number }} owner the workspace daemon's account
  * @param {string} name
+ * @param {string[]} allowed the folders the host's helper settings name for it
  */
-function assertManagedServiceFolder(owner, name) {
-  const descriptor = openDirectoryBelow(path.join(MANAGED_ROOT, workspaceOf(owner)), [SERVICES_FOLDER, serviceFolderName(name)]);
+function assertManagedServiceFolder(owner, name, allowed) {
+  if (!allowed.includes(serviceFolderName(name))) {
+    throw new Error(`Vibe64 exec helper refused the services folder ${name}: this host's helper settings name it for ` +
+      "no managed service (VIBE64_MANAGED_SERVICE_FOLDERS).");
+  }
+  const descriptor = openDirectoryBelow(path.join(MANAGED_ROOT, workspaceOf(owner)), [SERVICES_FOLDER, name]);
   try {
     if (fstatSync(descriptor).uid !== owner.uid) {
       throw new Error(`Vibe64 exec helper refused the managed service folder ${name}: it is not the workspace daemon's.`);
@@ -95,20 +142,29 @@ function assertManagedServiceFolder(owner, name) {
 }
 
 /**
- * Makes the workspace's services folder (the daemon's alone, 0700) where it is missing, never through a link, and
- * refuses it as another account's. Root runs it before it starts each unit for the daemon or a person.
+ * Makes the workspace's services folder (the daemon's alone, 0700) and the folders sessions use there (`sessionFolders`,
+ * in the services folder's group), where they are missing, never through a link, and refuses any as another account's.
+ * Root runs it before it starts each unit for the daemon or a person, which binds them back and must find them.
  * @param {{ username?: string, uid: number }} owner the workspace daemon's account
  * @param {number} gid the shared group
+ * @param {string[]} [sessionFolders]
  */
-function ensureManagedServicesFolder(owner, gid) {
-  ensureOwnedFolders(path.join(MANAGED_ROOT, workspaceOf(owner)), [SERVICES_FOLDER], { gid, modes: [0o700], uid: owner.uid });
+function ensureManagedServicesFolder(owner, gid, sessionFolders = []) {
+  const root = path.join(MANAGED_ROOT, workspaceOf(owner));
+  ensureOwnedFolders(root, [SERVICES_FOLDER], { gid, modes: [0o700], uid: owner.uid });
+  const servicesGid = lstatSync(path.join(root, SERVICES_FOLDER)).gid;
+  for (const name of sessionFolders) {
+    ensureOwnedFolders(root, [SERVICES_FOLDER, serviceFolderName(name)], { gid: servicesGid, modes: [0o700, 0o700], uid: owner.uid });
+  }
 }
 
 export {
   assertManagedServiceFolder,
   ensureManagedServicesFolder,
   hostHasStagingArea,
+  managedServiceFolders,
   managedServicesLines,
+  sessionServiceFolders,
   stagingAreaRoot,
   stagingWorkspaceAreaLines
 };

@@ -41,6 +41,8 @@ import {
   assertManagedServiceFolder,
   ensureManagedServicesFolder,
   hostHasStagingArea,
+  managedServiceFolders,
+  sessionServiceFolders,
   stagingAreaRoot
 } from "./workspaceHiddenFolders.js";
 import { helperCommand, helperRuntimePackRoot, helperSystemdUnitRoot, SYSTEMD_UNIT_ROOT } from "./hostSettings.js";
@@ -179,9 +181,11 @@ function handleManagedServiceOperation(payload = {}) {
   const pidFile = processModel === "forking"
     ? resolveAllowedManagedServicePath(payload.pidFile, owner)
     : "";
-  // Its own folder of the workspace's services, which its unit alone gets back: the one its paths all lie in.
-  const serviceFolder = assertManagedServiceFolder(owner, managedServiceFolder(owner, [workingDirectory, startScript, pidFile]));
+  // Its own folder of the workspace's services, which its unit alone gets back: the one its paths all lie in, which the
+  // host's helper settings must name as a managed service's.
   const settings = helperSettings();
+  const serviceFolder = assertManagedServiceFolder(owner, managedServiceFolder(owner, [workingDirectory, startScript, pidFile]),
+    managedServiceFolders(settings));
   const unitRoot = helperSystemdUnitRoot();
   const unitPath = managedSystemdUnitPath(unitName, owner, unitRoot);
   const unit = managedServiceUnit({
@@ -205,7 +209,7 @@ function handleManagedServiceOperation(payload = {}) {
   // services folder, and pins the folders above the first two, which must all be there to be hidden.
   ensureEditorPrivateState(owner, groupId);
   ensureManagedExecutionPayloadFolder(owner, groupId);
-  ensureManagedServicesFolder(owner, groupId);
+  ensureManagedServicesFolder(owner, groupId, sessionServiceFolders(settings));
   if (hostHasStagingArea(settings)) ensureStagingWorkspaceArea(owner, { areaRoot: stagingAreaRoot(settings) });
   // Started on demand only: a staging service that Requires= it starts it at
   // boot, and every other use starts it through this action again.

@@ -37,7 +37,10 @@ import {
 import { editorPrivateStateLine, editorPrivateStateLines } from "../../packages/vibe64-execution/src/host/editorPrivateState.js";
 import { stagingUnitFile, managedServiceFolder, managedServiceUnit } from "../../packages/vibe64-execution/src/host/systemdUnits.js";
 import {
+  assertManagedServiceFolder,
+  managedServiceFolders,
   managedServicesLines,
+  sessionServiceFolders,
   stagingWorkspaceAreaLines
 } from "../../packages/vibe64-execution/src/host/workspaceHiddenFolders.js";
 import {
@@ -1274,38 +1277,50 @@ test("every unit hides the editor's payload folder and pins the folder above it"
 
 // Two more folders of the workspace hold what the editor alone may read, and both are the daemon's, as every session
 // is: its own folder of the Staging area (each application's environment and start script, in its handover folder) and
-// its services folder (each database's administrator's password and data). Every unit for the daemon or a person
-// hides both; a managed service's unit, and an operation the editor runs for one service, gets that one service's
-// folder back in an empty, read-only services folder. tests/server/sessionEscapesHost.unit.test.js makes the reads,
-// the move and the rewrite on a real systemd.
-test("no unit sees the workspace's Staging area, and a managed service sees its own folder of the services alone", async () => {
+// its services folder (each database server's administrator's password and data). Every unit for the daemon or a
+// person hides the first and sees the second as an empty, read-only folder with only the folders the host's helper
+// settings name bound back: those sessions use (a project's SQLite database), and in a managed service's unit, or an
+// operation the editor runs for that service, that service's own. tests/server/sessionEscapesHost.unit.test.js makes
+// the reads, the move and the rewrite on a real systemd.
+test("no unit sees the workspace's Staging area, and of its services each sees only what the host's settings name for it", async () => {
   const owner = { home: "/home/v64d_acme", username: "v64d_acme" };
-  const settings = { VIBE64_STAGING_AREA_ROOT: "/var/lib/vibe64-staging" };
+  const settings = { VIBE64_SESSION_SERVICE_FOLDERS: "sqlite", VIBE64_STAGING_AREA_ROOT: "/var/lib/vibe64-staging" };
   const unit = managedServiceUnit({ owner, serviceFolder: "postgresql", servicePath: "/usr/bin", settings,
     startScript: "/var/lib/vibe64/acme/services/postgresql/start", unitName: "vibe64-managed-acme-postgresql.service",
     workingDirectory: "/var/lib/vibe64/acme/services/postgresql" }).split("\n");
-  for (const line of [
+  // A managed service's unit: its own folder alone, not even the folders sessions use.
+  assert.deepEqual(unit.filter((line) => /^(TemporaryFileSystem|BindPaths|InaccessiblePaths)=.*(services|staging)/u.test(line)), [
     "InaccessiblePaths=-/var/lib/vibe64-staging/acme",
     "TemporaryFileSystem=/var/lib/vibe64/acme/services:ro",
     "BindPaths=/var/lib/vibe64/acme/services/postgresql"
-  ]) assert.ok(unit.includes(line), `${line}\n${unit.join("\n")}`);
-  assert.ok(!unit.includes("InaccessiblePaths=-/var/lib/vibe64/acme/services"), unit.join("\n"));
-  // An execution sees no service's folder, unless the editor names one for its own operation for that service.
-  assert.deepEqual(managedServicesLines(owner), ["InaccessiblePaths=-/var/lib/vibe64/acme/services"]);
-  assert.deepEqual(managedServicesLines(owner, "mariadb"), [
+  ]);
+  // An execution: the folders sessions use, and the one service folder the editor names for its own operation.
+  assert.deepEqual(managedServicesLines(owner), ["TemporaryFileSystem=/var/lib/vibe64/acme/services:ro"]);
+  assert.deepEqual(managedServicesLines(owner, { serviceFolder: "mariadb", sessionFolders: ["opencode", "sqlite"] }), [
     "TemporaryFileSystem=/var/lib/vibe64/acme/services:ro",
+    "BindPaths=/var/lib/vibe64/acme/services/opencode",
+    "BindPaths=/var/lib/vibe64/acme/services/sqlite",
     "BindPaths=/var/lib/vibe64/acme/services/mariadb"
   ]);
   for (const name of ["..", ".", "a/b", "-x", "a b"]) {
-    assert.throws(() => managedServicesLines(owner, name), /managed service folder name/u, name);
+    assert.throws(() => managedServicesLines(owner, { serviceFolder: name }), /managed service folder name/u, name);
   }
+  // Public Vibe64 names its own OpenCode server's folder, which runs in an execution, and the host's settings name the
+  // rest, each a plain name.
+  assert.deepEqual(sessionServiceFolders({ VIBE64_SESSION_SERVICE_FOLDERS: " sqlite opencode sqlite " }), ["opencode", "sqlite"]);
+  assert.deepEqual(sessionServiceFolders({}), ["opencode"]);
+  assert.match(await readFile(new URL("../../packages/vibe64-terminals/src/server/openCodeHostPreparation.js", import.meta.url), "utf8"),
+    /dbPath: path\.join\(serviceDataRoot, "opencode", "opencode\.db"\)/u);
+  assert.deepEqual(managedServiceFolders({ VIBE64_MANAGED_SERVICE_FOLDERS: "mariadb postgresql" }), ["mariadb", "postgresql"]);
+  assert.throws(() => managedServiceFolders({ VIBE64_MANAGED_SERVICE_FOLDERS: "mariadb ../x" }), /unsafe services folder/u);
+  assert.throws(() => assertManagedServiceFolder({ uid: 1, username: "v64d_acme" }, "mariadb", ["postgresql"]),
+    /name it for no managed service/u);
   // A host without a Staging area has nothing of one to hide.
   assert.deepEqual(stagingWorkspaceAreaLines(owner, {}), []);
-  assert.deepEqual(stagingWorkspaceAreaLines(owner, settings), ["InaccessiblePaths=-/var/lib/vibe64-staging/acme"]);
   const source = await helperSource();
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : stagingWorkspaceAreaLines\(owner, settings\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
-  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedServicesLines\(owner, serviceFolder\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedServicesLines\(owner, \{ serviceFolder, sessionFolders \}\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 
 // A managed service's unit gets back the one folder all its paths lie in, directly below the services folder: never

@@ -595,18 +595,24 @@ start script in its handover folder (`stagingWorkspaceAreaLines`, on a host
 whose helper settings name a Staging area; root's folders lead down to it and
 it is root's, so nothing moves it), and the workspace's services folder, where
 each managed database keeps its administrator's password and its data
-(`managedServicesLines`; hidden, it is a mount point inside the unit, so no
-session moves it either). Root makes both, where they are missing, before it
-starts such a unit. A managed service's own unit sees the one folder below the
-services folder that its working folder, start script and PID file all lie in
-(`managedServiceFolder`), and no other: the services folder is an empty,
-read-only folder there (`TemporaryFileSystem=`) with that folder bound back,
-since nothing bound below an `InaccessiblePaths=` folder can be reached. An
-operation the editor runs for one service (its administration over its socket,
-a SQLite database's operation) names that folder as its command's
-`serviceFolder`, which only the daemon's own commands may name, and gets it back
-the same way; root refuses a name that is not a plain folder of the daemon's
-directly below the services folder, reached without a link. Every unit the helper starts, executions, managed services and
+(`managedServicesLines`). Root makes both, where they are missing, before it
+starts such a unit. Every such unit sees the services folder as an empty,
+read-only folder (`TemporaryFileSystem=`) with only the folders the host's
+helper settings name bound back, since nothing bound below an
+`InaccessiblePaths=` folder can be reached; inside the unit each is a mount
+point, so no session moves it. Every execution for the daemon or a person gets
+back the folders sessions use directly, which root makes where missing: public
+Vibe64's own OpenCode server keeps its database in `opencode`, and
+`VIBE64_SESSION_SERVICE_FOLDERS` names the host's (a project's SQLite database
+lives in one, which its Preview, tests and database tool open).
+`VIBE64_MANAGED_SERVICE_FOLDERS` names the managed services' folders: a managed
+service's own unit gets back the one its working folder, start script and PID
+file all lie in (`managedServiceFolder`), and nothing else, and an operation the
+editor runs for one service (its administration over its socket) names that
+folder as its command's `serviceFolder`, which only the daemon's own commands
+may name. Root refuses a folder the settings do not name for a managed service,
+or one that is not a plain folder of the daemon's directly below the services
+folder, reached without a link. Every unit the helper starts, executions, managed services and
 staging services alike, also hides the host provider's runtime folder
 (`HOST_PROVIDER_RUNTIME_LINE` in `systemdUnits.js`), where the agent of the
 provider that made the machine hands the editor's own service credentials as

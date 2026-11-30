@@ -238,7 +238,7 @@ function serviceAccountUnitLines(owner = {}, { serviceFolder = "", settings = {}
     ...editorPrivateStateLines(owner),
     ...managedExecutionPayloadFolderLines(owner),
     ...stagingWorkspaceAreaLines(owner, settings),
-    ...managedServicesLines(owner, serviceFolder),
+    ...managedServicesLines(owner, { serviceFolder }),
     HOST_PROVIDER_RUNTIME_LINE
   ];
 }
