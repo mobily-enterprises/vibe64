@@ -39,6 +39,21 @@ function over(parts, token) {
   return { client, entries, adapter: createMobilynetAdapter({ client, project: parts.projectId }) };
 }
 
+/**
+ * An adapter over a person's key whose refusals (`validation_failed`) pass through `change` first: mobilynet as another
+ * of its releases answers them. @param {any} person @param {(error: any) => any} change
+ */
+function rewritten(person, change) {
+  const fetch = async (input, init) => {
+    const answered = await person.standIn.fetch(input, init);
+    if (answered.status !== 422) return answered;
+    const { error } = await answered.json();
+    return new Response(JSON.stringify({ error: error.code === "validation_failed" ? change(error) : error }), { status: 422, headers: answered.headers });
+  };
+  const client = createMobilynetClient({ baseUrl: person.standIn.baseUrl, credential: person.token, fetch });
+  return createMobilynetAdapter({ client, project: person.projectId });
+}
+
 /** The refusal a call is due, with its code, status and details. */
 async function refusedWith(promise, code) {
   const error = await promise.then(() => assert.fail(`taken where ${code} was due`), (thrown) => thrown);
@@ -169,8 +184,8 @@ test("mobilynet: an app holds at most 100 secrets: a new name past them is refus
   // mobilynet's order (appSecrets.js put): a malformed name and a bad value are refused for themselves, the room last.
   assert.deepEqual(await put("1_MALFORMED", "v", "room-malformed"), [422, "validation_failed", { name: "A setting's name: a letter, then up to 63 letters, digits and underscores." }]);
   assert.deepEqual(await put("SECRET_102", "", "room-empty"), [422, "validation_failed", { value: "Text of 1 to 4096 characters." }]);
-  const taken = await refusedWith(secrets.set("SECRET_101", "v101", { idempotencyKey: "room-101-adapter" }), "secret_name_taken");
-  assert.equal(taken.message, "mobilynet refused SECRET_101: An app holds at most 100 secrets: remove one first.");
+  const full = await refusedWith(secrets.set("SECRET_101", "v101", { idempotencyKey: "room-101-adapter" }), "secret_limit_reached");
+  assert.equal(full.message, "mobilynet refused SECRET_101: An app holds at most 100 secrets: remove one first.");
   const listed = await secrets.list();
   assert.equal(listed.length, 100);
   assert.ok(!listed.some((one) => one.name === "SECRET_101"), "the refused one isn't held");
@@ -446,6 +461,51 @@ test("mobilynet: a machine's app's secret set answers as mobilynet's PATCH of th
   const required = await person.client.deleteVpsAppSetting(vps, "control", "MAIL_PASSWORD").then(() => assert.fail("removed"), (error) => error);
   assert.deepEqual([required.status, required.code, required.details.fieldErrors], [422, "validation_failed", { MAIL_PASSWORD: "The app requires it: give it a new value instead." }]);
   assert.ok(!JSON.stringify([person.standIn.requests(), person.standIn.events(), person.entries]).includes(SENTINEL));
+});
+
+test("mobilynet: a restore-only removal and a full app are known by mobilynet's field codes alone: setting_restore_only is secret_restore_only, app_secrets_full secret_limit_reached; without codes, as mobilynet answers before its release 3, each stays the generic refusal, which says why in mobilynet's words", async () => {
+  const person = personOver();
+  const vps = person.standIn.machines.add(person.projectId, { name: "control" });
+  person.standIn.machines.addApp(vps, {
+    name: "control",
+    version: "1",
+    declaredSettings: [{ name: "SECRETS_KEY", secret: true, required: true, operatorOnly: true }, { name: "MAIL_PASSWORD", secret: true, required: true }]
+  });
+  person.standIn.secrets.restore(vps, "control", "SECRETS_KEY", SENTINEL);
+  const app = person.adapter.secretsOf({ app: "shop" });
+  for (let index = 1; index <= 100; index += 1) await app.set(`SECRET_${index}`, "v", { idempotencyKey: `full-${index}` });
+  const refusal = (promise) => promise.then(() => assert.fail("taken"), (error) => [error.status, error.code, error.details?.fieldCodes]);
+  assert.deepEqual(await refusal(person.client.deleteVpsAppSetting(vps, "control", "SECRETS_KEY")), [422, "validation_failed", { SECRETS_KEY: "setting_restore_only" }]);
+  assert.deepEqual(await refusal(person.client.project(person.projectId).putAppSecret("shop", "ONE_MORE", "v", { idempotencyKey: "full-raw" })), [422, "validation_failed", { name: "app_secrets_full" }]);
+  // Other refusals carry no codes.
+  assert.deepEqual(await refusal(person.client.project(person.projectId).putAppSecret("shop", "SECRET_1", "", { idempotencyKey: "empty-raw" })), [422, "validation_failed", undefined]);
+
+  const words = { restoreOnly: "SECRETS_KEY is restore only at mobilynet: only a restore writes it.", full: "mobilynet refused ONE_MORE: An app holds at most 100 secrets: remove one first." };
+  const refusedBy = async (adapter, code) => {
+    const drop = await refusedWith(adapter.secretsOf({ vps, app: "control" }).remove("SECRETS_KEY", { idempotencyKey: `drop-${code}` }), code === "coded" ? "secret_restore_only" : "validation_failed");
+    const full = await refusedWith(adapter.secretsOf({ app: "shop" }).set("ONE_MORE", "one-more-value", { idempotencyKey: `full-${code}` }), code === "coded" ? "secret_limit_reached" : "secret_name_taken");
+    return [drop.status, drop.message, drop.details?.fieldErrors?.SECRETS_KEY ?? null, full.status, full.message];
+  };
+  assert.deepEqual(await refusedBy(person.adapter, "coded"), [409, words.restoreOnly, null, 422, words.full]);
+  // A removal refused without a code says why in mobilynet's words, as a required one's is.
+  const machine = person.adapter.secretsOf({ vps, app: "control" });
+  await machine.set("MAIL_PASSWORD", "mail-1", { idempotencyKey: "mail" });
+  const required = await refusedWith(machine.remove("MAIL_PASSWORD", { idempotencyKey: "drop-mail" }), "validation_failed");
+  assert.deepEqual([required.status, required.message], [422, "mobilynet refused MAIL_PASSWORD: The app requires it: give it a new value instead."]);
+  // The code alone decides: other words under it are the same refusals.
+  const reworded = rewritten(person, (error) => ({ ...error, details: { ...error.details, fieldErrors: Object.fromEntries(Object.keys(error.details.fieldErrors).map((field) => [field, "Other words."])) } }));
+  assert.deepEqual(await refusedBy(reworded, "coded"), [409, words.restoreOnly, null, 422, "mobilynet refused ONE_MORE: Other words."]);
+  // Without codes, mobilynet's words are never read for one: the removal is mobilynet's own refusal, the set a refused name.
+  const uncoded = rewritten(person, (error) => ({ ...error, details: { fieldErrors: error.details.fieldErrors } }));
+  assert.deepEqual(await refusedBy(uncoded, "uncoded"), [
+    422,
+    "mobilynet refused SECRETS_KEY: SECRETS_KEY is the installation operator's alone: it is set only through mng control restore --env, never by an API call.",
+    "SECRETS_KEY is the installation operator's alone: it is set only through mng control restore --env, never by an API call.",
+    422,
+    words.full
+  ]);
+  assert.equal(person.standIn.secrets.machine(vps, "control").SECRETS_KEY.value, SENTINEL);
+  assert.equal((await app.list()).length, 100);
 });
 
 test("mobilynet: an App Service's secretsApp is an app of its own project: another project's app of that name gives it nothing, and a secretsApp naming another project's app is refused on create and change", async () => {
