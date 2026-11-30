@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+
+import { installVibe64ManagedExecutionProvider } from "../../packages/vibe64-execution/src/server/managedExecution.js";
+import { runVibe64Command } from "../../packages/vibe64-execution/src/server/runVibe64Command.js";
+import { createSessionCommandServers } from "../../packages/vibe64-terminals/src/server/unixJsonCommand.js";
 
 // The real-host proof that a session cannot reach the editor's privileges. A session (an agent, an AI terminal, a
 // Preview, a project's own packages) is a command in a unit the exec helper starts, as the workspace's own account,
@@ -32,6 +36,19 @@ function helper({ input = "", payloadPath = "" } = {}) {
     timeout: 60_000
   });
   return { status: result.status, stderr: `${result.stderr || ""}${result.error?.message || ""}`, stdout: result.stdout || "" };
+}
+
+/** helper(), without blocking this process, which answers the units it starts. */
+function helperInBackground({ input = "" } = {}) {
+  return new Promise((resolve) => {
+    const child = spawn("sudo", ["-n", process.execPath, HELPER, "execute"], { stdio: ["pipe", "pipe", "pipe"] });
+    const output = { stderr: "", stdout: "" };
+    child.stdout.on("data", (chunk) => { output.stdout += chunk; });
+    child.stderr.on("data", (chunk) => { output.stderr += chunk; });
+    child.once("error", (error) => resolve({ status: null, stderr: error.message, stdout: "" }));
+    child.once("close", (status) => resolve({ status, ...output }));
+    child.stdin.end(input);
+  });
 }
 
 /** A managed execution's request, as an editor sends it: a finite shell command, as the workspace's own account. */
@@ -119,8 +136,7 @@ test("a session can neither read nor replace a request the editor left for root"
   t.after(() => rmSync(request, { force: true }));
   const attack = asSession([
     `cat ${quoted(request)}`,
-    `printf %s ${forged} | base64 -d > ${quoted(`${request}.new`)} && mv ${quoted(`${request}.new`)} ${quoted(request)}`,
-    "echo replaced"
+    `printf %s ${forged} | base64 -d > ${quoted(`${request}.new`)} && mv ${quoted(`${request}.new`)} ${quoted(request)} && echo replaced`
   ].join("; "));
   const ran = helper({ payloadPath: request });
   assert.deepEqual({
@@ -142,4 +158,66 @@ test("root takes a request file from the workspace's payload folder alone", { sk
   assert.notEqual(ran.status, 0);
   assert.doesNotMatch(ran.stdout, /taken/u);
   assert.match(ran.stderr, /unsafe managed execution payload path/u);
+});
+
+// Every session's control tokens are readable to every other session: its control files, in the session's helper
+// folder, and its environment through /proc are all the daemon's. A control admitted whichever process sent its
+// token, so one session acted through another's controls (that session's project, its Env, its database, its Git).
+// Here the editor's executions run through a provider that starts each through the helper, as a managed host's does,
+// with the execution's own id, so each runs in its own unit; one session's unit sends another session's copied token.
+test("a session's control refuses a token another session copied", { skip }, async (t) => {
+  const workspace = owner.slice(owner.indexOf("_") + 1);
+  const folder = path.join("/var/lib/vibe64", workspace, "tmp", `proof-controls-${randomUUID()}`);
+  const ran = [];
+  const servers = createSessionCommandServers({
+    routePrefix: "/proof",
+    routes: { "/proof/run": { handle: ({ sessionId }) => { ran.push(sessionId); return { ok: true }; } } },
+    label: "proof",
+    maxBytes: 64 * 1024,
+    invalidJsonError: { code: "proof_invalid_json", message: "Invalid JSON." },
+    tooLargeError: { code: "proof_too_large", message: "Too large." },
+    notFound: { ok: false, code: "proof_not_found" },
+    rejection: { statusCode: 409, payload: { ok: false, code: "proof_stale" } },
+    requestFailure: { fallbackCode: "proof_failed", fallbackMessage: "Failed." },
+    directoryMode: 0o700
+  });
+  const socketPath = path.join(folder, "a.sock");
+  const quiet = { debug() {}, error() {}, info() {}, warn() {} };
+  const entry = await servers.ensure({ commandService: { logger: quiet }, sessionId: "session-a", socketPath });
+  const release = installVibe64ManagedExecutionProvider({
+    async runCommand(request, context) {
+      const asked = sessionRequest("");
+      const ran = await helperInBackground({ input: `${JSON.stringify({
+        ...asked, args: context.resolveArgs({}), command: request.command, executionId: request.execution.id
+      })}\n` });
+      return { execution: request.execution, exitCode: ran.status, ok: ran.status === 0, output: ran.stdout, stderr: ran.stderr, stdout: ran.stdout };
+    },
+    stopExecution: async () => ({ ok: true })
+  });
+  t.after(async () => {
+    release();
+    await servers.closeForSession("session-a");
+    rmSync(folder, { force: true, recursive: true });
+  });
+  const client = `
+    const http = require("node:http");
+    const [socketPath, body] = process.argv.slice(1);
+    const request = http.request({ socketPath, path: "/proof/run", method: "POST" }, (response) => {
+      response.resume();
+      response.on("end", () => console.log("status " + response.statusCode));
+    });
+    request.on("error", (error) => console.log("error " + error.message));
+    request.end(body);
+  `;
+  const copiedToken = JSON.stringify({ generationId: entry.generationId, sessionId: "session-a", token: entry.token });
+  const fromSession = (sessionId) => runVibe64Command({
+    args: ["-e", client, socketPath, copiedToken],
+    command: process.execPath,
+    execution: { kind: "job", lifecycle: "finite", sessionId },
+    runtimes: []
+  });
+  const other = await fromSession("session-b");
+  const own = await fromSession("session-a");
+  assert.deepEqual({ other: other.stdout.trim(), own: own.stdout.trim(), ran },
+    { other: "status 403", own: "status 200", ran: ["session-a"] }, `${other.stderr}\n${own.stderr}`);
 });
