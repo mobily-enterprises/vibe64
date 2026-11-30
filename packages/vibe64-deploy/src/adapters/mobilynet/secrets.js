@@ -11,7 +11,8 @@
 // is a machine app's removal of a restore-only setting, which mobilynet refuses `422` under its name in words naming
 // `mng control restore --env` (it gives that refusal no code of its own); `422` under `name` secret_name_taken, saying
 // mobilynet's own reason (the release fixes it, a link fills it, a machine's app doesn't declare it, or not as a
-// secret), which no code tells apart, and under `value` secret_value_invalid;
+// secret, or an app holding 100 secrets is given a new name), which no code tells apart, and under `value`
+// secret_value_invalid;
 // a read's `403` (or `429 authenticator_locked`) secret_read_refused with its reason. Anything else is thrown as the
 // client threw it (an unanswered or `5xx` call tried again as every call is).
 import { productionSecretsOf, secretError } from "../../secrets.js";

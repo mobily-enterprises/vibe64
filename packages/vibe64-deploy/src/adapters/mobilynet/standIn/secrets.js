@@ -13,7 +13,8 @@ import { releaseNameProblem } from "./environment.js";
 //   removes it (`services:manage`), `404` when none; `GET …/{name}` reads one value (`secrets:read`, the read rule
 //   below), `Cache-Control: no-store`. A name the release of a service taking them fixes or a link fills is refused
 //   `422` under `name`, as is a name mobilynet sets itself; a value empty, past 4096 characters or with a NUL under
-//   `value`.
+//   `value`. An app holds at most 100 (mobilynet's requireRoom): a new name past them is refused `422` under `name`,
+//   nothing written, so a list and a refresh's take hold every one.
 // - A machine app's secrets (mobilynet's vpsAppSecrets.js): the values it holds under the names its release declares
 //   secret, neither fixed by the release nor filled by a link. `GET /v1/vps/{v}/apps/{app}/secrets` (`vps:read`) lists
 //   them, each with whether its declaration requires it and marks it restore only (mobilynet's `operatorOnly`), and
@@ -42,6 +43,7 @@ import { releaseNameProblem } from "./environment.js";
 
 const SECRET_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/u;
 const MAX_SECRET = 4096;
+// An app's secrets at most (mobilynet's LIST_MOST): a set of a new name past them is refused, so a list holds every one.
 const LIST_MAX = 100;
 const READS_AN_HOUR = 60;
 const HOUR_MS = 60 * 60 * 1000;
@@ -143,6 +145,7 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
         if (why) return invalid({ name: why });
         const valued = valueProblem(body?.value);
         if (valued) return invalid({ value: valued });
+        if (!held.has(name) && held.size >= LIST_MAX) return invalid({ name: `An app holds at most ${LIST_MAX} secrets: remove one first.` });
         const made = { id: nextId("asr"), value: body.value, setAt: at(), setBy: caller.id };
         held.set(name, made);
         emit(projectId, "app.secret_set", resource, { app, name, keyId: caller.id });
