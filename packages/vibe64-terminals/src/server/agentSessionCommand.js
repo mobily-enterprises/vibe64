@@ -636,12 +636,8 @@ function createAgentSessionCommandService({
     repeats.forget(normalizedSessionId);
     const executions = [...(sessionExecutions.get(normalizedSessionId) || [])];
     sessionExecutions.delete(normalizedSessionId);
-    const owned = await stopOwnedExecutions({
-      ownerId: normalizedSessionId,
-      sessionId: normalizedSessionId
-    }, {
-      reason: "session-close"
-    }).catch(() => ({ supported: false }));
+    const owned = await stopOwnedExecutions({ ownerId: normalizedSessionId, sessionId: normalizedSessionId }, { reason: "session-close" })
+      .catch(() => ({ supported: false }));
     const proofs = owned?.supported === true
       ? (Array.isArray(owned.processExitProofs) ? owned.processExitProofs : [owned])
       : await Promise.all(executions.map((executionId) => (

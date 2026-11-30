@@ -27,12 +27,7 @@ import {
 } from "@local/vibe64-core/server/studioProjectContext";
 import { closeTerminalSessionsForNamespacePrefix } from "@local/vibe64-execution/server/terminalSessions";
 import { beginServerStop, resetServerStop } from "@local/vibe64-execution/server/serverStop";
-import {
-  GITHUB_ACCOUNT_MODE_LOCAL,
-  VIBE64_GITHUB_ACCOUNT_MODE_ENV,
-  assertManagedEditorGroup,
-  normalizeGithubAccountMode
-} from "@local/vibe64-execution/server";
+import { GITHUB_ACCOUNT_MODE_LOCAL, VIBE64_GITHUB_ACCOUNT_MODE_ENV, assertManagedEditorGroup, normalizeGithubAccountMode } from "@local/vibe64-execution/server";
 import { assertCommandSpawnerRuns, startCommandSpawner } from "@local/vibe64-execution/server/commandSpawner";
 import {
   assertLocalhostCheckBypassAllowed,
@@ -378,10 +373,7 @@ async function createServer(options = {}) {
   // A managed editor with the sessions' group as its own would be readable by every session (editorGroup.js).
   await assertManagedEditorGroup();
   const runtimeEnv = resolveRuntimeEnv();
-  const loggerOptions = createVibe64FastifyLoggerOptions({
-    env: runtimeEnv,
-    level: options.logLevel
-  });
+  const loggerOptions = createVibe64FastifyLoggerOptions({ env: runtimeEnv, level: options.logLevel });
   const runtimeProfile = resolveServerRuntimeProfile(options);
   const requestedTargetRoot = targetRootForRuntimeProfile(options, runtimeProfile);
   const localhostCheckBypassed = isLocalhostCheckBypassEnabled({ env: runtimeEnv });

@@ -320,7 +320,7 @@ function createSessionCommandServers({
   async function admitCaller(entry, socket) {
     let caller;
     try {
-      caller = await admitSessionControlCaller(socket, entry.sessionId);
+      caller = await admitSessionControlCaller(socket, entry.sessionId, { env: process.env });
     } catch (cause) {
       throw new AppError(503, `Vibe64 could not tell which work sent this ${label} request, so it refused it: ${cause.message}`, {
         code: "vibe64_agent_control_peer_unverified"

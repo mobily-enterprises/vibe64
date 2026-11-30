@@ -14,6 +14,8 @@ import path from "node:path";
 import { execFileCommand } from "./engines/commandSpawner.js";
 import { vibe64ExecutionServesSession, vibe64ManagedExecutionProvider } from "./managedExecution.js";
 
+/** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
+
 const PEER_READ_TIMEOUT_MS = 10_000;
 // SO_PEERPIDFD (Linux 6.5); Python names no constant for it.
 const PEER_PROCESS_PROGRAM = `
@@ -53,8 +55,11 @@ async function onlyRootChanges(file) {
   }
 }
 
-/** The first python3 on the editor's PATH that only root can change, by its real path. */
-async function rootPython(env = process.env) {
+/**
+ * The first python3 on the editor's PATH that only root can change, by its real path.
+ * @param {RuntimeEnv} env the editor's environment
+ */
+async function rootPython(env) {
   for (const folder of String(env.PATH || "").split(path.delimiter).filter((entry) => path.isAbsolute(entry))) {
     const real = await realpath(path.join(folder, "python3")).catch(() => "");
     if (real && await onlyRootChanges(real).catch(() => false)) return real;
@@ -65,10 +70,11 @@ async function rootPython(env = process.env) {
 /**
  * The process at the other end of a connected Unix socket, and its cgroup.
  * @param {import("node:net").Socket} socket
+ * @param {RuntimeEnv} env the editor's environment, whose PATH names python3
  * @returns {Promise<{ pid: number, cgroup: string }>}
  */
-async function socketPeerProcess(socket) {
-  python ??= rootPython().catch((error) => {
+async function socketPeerProcess(socket, env) {
+  python ??= rootPython(env).catch((error) => {
     python = null;
     throw error;
   });
@@ -96,11 +102,12 @@ function executionOfCgroup(cgroup = "") {
  * a process in a unit of one of that session's executions (or of an engine runtime that serves every session).
  * @param {import("node:net").Socket} socket
  * @param {string} sessionId
+ * @param {{ env: RuntimeEnv }} options the editor's environment, whose PATH names python3
  * @returns {Promise<{ admitted: boolean, executionId?: string, pid?: number }>} throws when the caller cannot be read
  */
-async function admitSessionControlCaller(socket, sessionId) {
+async function admitSessionControlCaller(socket, sessionId, { env }) {
   if (!vibe64ManagedExecutionProvider()) return { admitted: true };
-  const peer = await socketPeerProcess(socket);
+  const peer = await socketPeerProcess(socket, env);
   if (peer.pid === process.pid) return { admitted: true, pid: peer.pid };
   const executionId = executionOfCgroup(peer.cgroup);
   return { admitted: vibe64ExecutionServesSession(executionId, sessionId), executionId, pid: peer.pid };

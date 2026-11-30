@@ -316,8 +316,9 @@ function startInProcess() {
     refuse: (message) => {
       throw new TypeError(`The command executor does not know this message (${describeMessage(message)}).`);
     },
-    // The editor is this process, which knows each command as spawn() returns.
-    recordStart: null
+    // The editor is this process, which knows each command as spawn() returns, and a handle it sends is its own.
+    recordStart: null,
+    releaseHandle: null
   });
   return table;
 }
