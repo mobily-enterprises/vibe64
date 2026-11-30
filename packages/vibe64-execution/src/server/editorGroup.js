@@ -4,7 +4,10 @@
 // or attach to it, only when its user and group match the other's real, effective and saved ones, and sessions run with
 // the sessions' shared group while the editor runs with the daemon's own, the shared group only a supplementary one.
 // An editor started with the shared group would be open to every session, so a managed editor refuses to start that
-// way, before it does anything else (server.js). A person's own computer has no sessions' group and checks nothing.
+// way, before it does anything else (server.js). A person's own computer checks nothing. Nor does a managed host without
+// the sessions' group (getent's "not found"): the helper runs every session with that group and refuses to run one
+// without it (hostAccounts.js's ensureGroup), so no session runs there to read the editor (a test machine, a CI runner,
+// a person's computer running the editor with a helper). Any other failure to read the group refuses, saying why.
 
 import { readFile } from "node:fs/promises";
 
@@ -14,33 +17,58 @@ import { hostIsManaged } from "./policy/permissionPolicy.js";
 // The group the helper runs sessions with (host/hostAccounts.js).
 const SESSIONS_GROUP = "vibe64";
 const GROUP_READ_TIMEOUT_MS = 10_000;
+// getent's exit status when the database has no such key (osUserIdentity.js reads a missing account the same way).
+const GETENT_NOT_FOUND = 2;
 
-async function sessionsGroupId() {
-  const { stdout } = await execFileCommand("getent", ["group", SESSIONS_GROUP], {
-    env: { PATH: process.env.PATH || "/usr/bin:/bin" },
-    timeout: GROUP_READ_TIMEOUT_MS
-  });
-  const gid = Number(stdout.split(":")[2]);
-  if (!Number.isSafeInteger(gid)) throw new Error(`The host's ${SESSIONS_GROUP} group has no group id.`);
-  return gid;
+function getentFailure(error) {
+  if (error.code === "ENOENT") return "getent is not on this host's PATH";
+  if (error.signal) return `getent was stopped by ${error.signal}`;
+  if (Number.isInteger(error.code)) {
+    const said = String(error.stderr || "").trim().split("\n")[0];
+    return `getent exited ${error.code}${said ? `: ${said}` : ""}`;
+  }
+  return `getent failed: ${error.message}`;
 }
 
-function refusal(message) {
-  return Object.assign(new Error(message), { code: "vibe64_editor_sessions_group" });
+// The sessions' group's id, or null when this host has no such group; any other answer throws, saying what it was.
+async function sessionsGroupId() {
+  const answer = await execFileCommand("getent", ["group", SESSIONS_GROUP], {
+    env: { PATH: process.env.PATH || "/usr/bin:/bin" },
+    timeout: GROUP_READ_TIMEOUT_MS
+  }).catch((error) => {
+    if (error.code === GETENT_NOT_FOUND) return null;
+    throw new Error(getentFailure(error), { cause: error });
+  });
+  if (answer === null) return null;
+  const gid = answer.stdout.split(":")[2];
+  if (!/^\d+$/u.test(gid || "")) throw new Error(`getent named the ${SESSIONS_GROUP} group without a group id`);
+  return Number(gid);
+}
+
+function refusal(message, options) {
+  return Object.assign(new Error(message, options), { code: "vibe64_editor_sessions_group" });
 }
 
 /**
- * On a managed host, throws unless none of this process's real, effective, saved and filesystem groups is the
- * sessions' group, or when it cannot tell.
- * @param {{ groupId?: () => Promise<number>, status?: () => Promise<string> }} [readers] where the group's id and this
- *   process's /proc status come from
+ * On a managed host that has the sessions' group, throws unless none of this process's real, effective, saved and
+ * filesystem groups is that group, or when it cannot tell; throws, too, when it cannot tell whether the host has it.
+ * @param {{ groupId?: () => Promise<number|null>, status?: () => Promise<string> }} [readers] where the group's id
+ *   (null for a host without the group) and this process's /proc status come from
  */
 async function assertManagedEditorGroup({
   groupId = sessionsGroupId,
   status = () => readFile("/proc/self/status", "utf8")
 } = {}) {
   if (!hostIsManaged()) return;
-  const shared = await groupId();
+  let shared;
+  try {
+    shared = await groupId();
+  } catch (error) {
+    throw refusal(`Vibe64 could not read the host's sessions' group (${SESSIONS_GROUP}): ${error.message}. ` +
+      "So it cannot tell whether every session could read the editor, and does not start.", { cause: error });
+  }
+  // No session runs on a host without the sessions' group, so none could read the editor.
+  if (shared === null) return;
   const line = (await status()).split("\n").find((entry) => entry.startsWith("Gid:")) || "";
   const gids = line.slice("Gid:".length).trim().split(/\s+/u).map(Number);
   if (gids.length !== 4 || !gids.every(Number.isSafeInteger)) {

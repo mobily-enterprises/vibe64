@@ -70,6 +70,9 @@ alone keeps every session, which runs as the same account, out of the editor's
 `/proc` (its environment and memory), and a supplementary one is how it shares
 project files (`editorGroup.unit.test.js`; the host proof reads a daemon process
 started with the shared group from a session, and is refused the editor's);
+a managed host without that group (getent's "not found") starts the editor
+unchecked, since the helper runs no session without it, and any other failure
+to read the group refuses, saying what getent did;
 a command's stdin may be a connected Unix socket, which the spawner receives a
 copy of over its channel and hands the command as that descriptor
 (`sessionPeer.js` reads a control's caller this way);
