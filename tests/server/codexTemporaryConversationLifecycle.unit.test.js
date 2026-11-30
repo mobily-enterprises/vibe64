@@ -12681,10 +12681,16 @@ test("Main browser facade uses the original native owner and action authority wi
       const input = { messageId: "main-browser-send", text: "Read the actual source", data: {
         displayMessage: "A visible request", originId: "main-browser-test"
       } };
+      // A busy host, as a whole run's other files beside this one make it: the first native turn is still running when
+      // a Main chat send's answer window (HELD_ANSWER_MS) ends. The turn goes on only once the send has answered.
+      const firstTurn = Promise.withResolvers();
+      captures.sendTurnWait = firstTurn.promise;
       const sent = await request("POST", "/messages", input);
+      firstTurn.resolve();
+      captures.sendTurnWait = null;
       assert.equal(sent.statusCode, 202, sent.body);
       assert.equal(sent.json().ok, true, sent.body);
-      assert.equal(sent.json().delivered, true);
+      assert.equal(sent.json().delivered, true, sent.body);
       for (const field of ["session", "turnId", "threadId", "nativeIdentity", "status", "workdir"]) {
         assert.equal(Object.hasOwn(sent.json(), field), false, `Product acceptance must not fabricate or expose ${field}`);
       }
