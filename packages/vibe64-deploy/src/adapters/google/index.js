@@ -5,6 +5,7 @@ import { createGoogleFrontends } from "./frontends.js";
 import { offerOf } from "./prices.js";
 import { createGoogleReleases } from "./releases.js";
 import { createGoogleResources } from "./resources.js";
+import { createGoogleSecrets } from "./secrets.js";
 import { createGoogleServices } from "./services.js";
 
 // The Google Cloud adapter: what the engine's plan and steps ask of a provider, in Google Cloud's REST calls
@@ -19,7 +20,8 @@ import { createGoogleServices } from "./services.js";
 // no tag an ingress rule matches). An internal Cloud Run service takes no firewall rule: its internal ingress lets in
 // every service of the project's network. A postgresql or mysql resource is a Cloud SQL instance on a
 // private address of the shared network; a bucket is Cloud Storage, reached through its S3-compatible XML API with an
-// HMAC key per service. Secrets are Secret Manager's, read by the service's account; logs are Cloud Logging's. The
+// HMAC key per service. Secrets are Secret Manager's, read by the service's account: Production's own one secret per
+// name and deployment, each service running the version its Deploy pinned (secrets.js); logs are Cloud Logging's. The
 // domain is a Certificate Manager certificate with a DNS authorisation, on the load balancer's address. Each service's
 // image is built by Cloud Build from its upload (image.js) into Artifact Registry.
 //
@@ -43,7 +45,8 @@ import { createGoogleServices } from "./services.js";
 //
 // Its parts: base.js (each API's calls, Google's operations, what the project's deployments share, accounts and
 // secrets), releases.js (builds), resources.js (Cloud SQL, Cloud Storage and their credentials), frontends.js (firewall
-// rules, load balancers, the domain) and services.js (Cloud Run services and groups of machines).
+// rules, load balancers, the domain), services.js (Cloud Run services and groups of machines) and secrets.js
+// (Production's secrets).
 
 // Where a request reaches a Cloud Run container from: Cloud Run's own front end, on a link-local address.
 const CLOUD_RUN_PEER = "169.254.0.0/16";
@@ -68,6 +71,7 @@ function createGoogleAdapter({ client, project, region, nixpkgs, buildServiceAcc
   const resources = createGoogleResources(base);
   const frontends = createGoogleFrontends(base);
   const services = createGoogleServices({ ...base, ...releases, ...resources, ...frontends });
+  const productionSecrets = createGoogleSecrets({ ...base, secretsInUse: services.secretsInUse });
 
   return Object.freeze({
     provider: "google",
@@ -99,6 +103,8 @@ function createGoogleAdapter({ client, project, region, nixpkgs, buildServiceAcc
     putSettings: services.putSettings,
     changeService: services.changeService,
     deleteService: services.deleteService,
+    /** Production's secrets of a deployment's app (`{ deploymentId, app }`), Secret Manager's: secrets.js's contract. */
+    secretsOf: productionSecrets.secretsOf,
     servicePort: SERVICE_PORT,
     lease: null
   });

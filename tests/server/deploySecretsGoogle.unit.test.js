@@ -37,6 +37,18 @@ function secretsWorld() {
 
 const secretNamed = (standIn, id) => standIn.platform.secrets().find((secret) => last(secret.name) === id) ?? null;
 
+/** A call tried again while its image builds, the stand-in moved on between, as the engine's next step does. */
+async function whenBuilt(standIn, call) {
+  for (let tries = 0; ; tries += 1) {
+    try {
+      return await call();
+    } catch (error) {
+      if (error?.code !== "build_running" || tries >= 20) throw error;
+      standIn.advance();
+    }
+  }
+}
+
 /** A service's rollout moved on until it ends: answers how it ended. */
 async function settle(standIn, adapter, id) {
   for (let tries = 0; tries < 40; tries += 1) {
@@ -122,6 +134,17 @@ test("Google: no value reaches the client's request reports or any request but t
   assert.ok(standIn.requests().some((request) => request.path.endsWith(":addVersion") && /^[0-9a-f]{64}$/u.test(request.body.payload.sha256)));
 });
 
+test("Google: once live, a secret keeps the version its Deploy pinned and the latest, though no service runs either, and a removed one goes", async () => {
+  const { standIn, secrets } = secretsWorld();
+  for (const value of ["one", "two", "three"]) await secrets.set("STRIPE_KEY", value, { idempotencyKey: `kept-${value}` });
+  await secrets.set("GONE_KEY", "gone", { idempotencyKey: "kept-gone" });
+  await secrets.remove("GONE_KEY", { idempotencyKey: "kept-gone-remove" });
+  await secrets.deployed([{ name: "STRIPE_KEY", revision: "2" }]);
+  assert.deepEqual(standIn.platform.secretVersions(idOf("STRIPE_KEY")).map((version) => [version.version, version.state]), [["1", "DESTROYED"], ["2", "ENABLED"], ["3", "ENABLED"]]);
+  assert.equal(secretNamed(standIn, idOf("GONE_KEY")), null);
+  assert.equal((await secrets.read("STRIPE_KEY")).value, "three");
+});
+
 test("Google: a service runs the version its Deploy pinned; a Set between Deploys changes nothing running, and the next refresh, release or create moves it", async () => {
   const { standIn, adapter, run, record } = googleWorld();
   const first = await run({ record, commit: "c1" });
@@ -159,9 +182,9 @@ test("Google: a service runs the version its Deploy pinned; a Set between Deploy
   // The next Deploy: web's release and the workers' refresh take the version it read.
   const next = await secrets.list();
   const release = releaseOf("c2", workersStack());
-  const released = await adapter.releaseService(ids["shop-web"], adapter.serviceUpload(release.archive, release.declarations.web), {
+  const released = await whenBuilt(standIn, () => adapter.releaseService(ids["shop-web"], adapter.serviceUpload(release.archive, release.declarations.web), {
     values: { settings: {}, secrets: {}, secretRefs: refsOf(next), hash: "pin-2" }
-  });
+  }));
   assert.equal((await settle(standIn, adapter, ids["shop-web"])).state, "succeeded");
   await adapter.putSettings(ids["shop-workers"], { settings: {}, secrets: {}, secretRefs: refsOf(next), hash: "pin-2" });
   assert.equal((await settle(standIn, adapter, ids["shop-workers"])).state, "succeeded");

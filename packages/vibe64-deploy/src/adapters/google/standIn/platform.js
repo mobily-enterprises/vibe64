@@ -4,7 +4,10 @@ import { gunzipSync } from "node:zlib";
 // The stand-in's service accounts (IAM v1), the project and its policy (Resource Manager v1), Secret Manager v1,
 // Certificate Manager v1, Artifact Registry v1 (Docker repositories, the images builds push, their policies), Cloud
 // Build v1 (regional builds from a Cloud Storage source) and Service Networking v1 (the private services connection
-// Cloud SQL's private addresses need). Secret Manager names a secret by the project's number, as Google does.
+// Cloud SQL's private addresses need). Secret Manager names a secret by the project's number, as Google does; its
+// versions are read (metadata, or a value with :access), listed newest first and destroyed, and a secret's labels are
+// changed with PATCH and updateMask=labels. A destroyed version keeps its metadata and no value: its access is refused,
+// as is a revision or machine that names it.
 
 const ACCOUNT_ID = /^[a-z]([-a-z0-9]{4,28}[a-z0-9])$/u;
 const RESOURCE_ID = /^[a-zA-Z0-9_-]{1,255}$/u;
@@ -122,6 +125,11 @@ function createStandInPlatform(world) {
   // --- Secret Manager -----------------------------------------------------------------------------------------------
 
   const secretView = (id) => structuredClone(secrets.get(id).secret);
+  const versionView = ({ name, createTime, state, destroyTime }) => ({ name, createTime, state, ...(destroyTime ? { destroyTime } : {}) });
+  /** A secret's version by number or `latest` (the most recently made), or null. */
+  const versionOf = (found, version) => (version === "latest" ? found.versions.at(-1) : /^[1-9][0-9]*$/u.test(String(version)) ? found.versions[Number(version) - 1] : null) ?? null;
+  const versionName = (id, version) => `projects/${projectNumber}/secrets/${id}/versions/${version}`;
+  const notEnabled = (made) => error(400, "FAILED_PRECONDITION", `Secret Version [${made.name}] is in ${made.state} state.`);
   function secretManager({ method, path, query, body }) {
     const list = /^v1\/projects\/([^/]+)\/secrets$/u.exec(path);
     if (list && world.isProject(list[1])) {
@@ -145,16 +153,42 @@ function createStandInPlatform(world) {
         return answer(200, secretView(id));
       }
     }
-    const one = /^v1\/projects\/([^/]+)\/secrets\/([^/:]+)(:addVersion|:getIamPolicy|:setIamPolicy|\/versions\/([^/:]+):access)?$/u.exec(path);
+    const one = /^v1\/projects\/([^/]+)\/secrets\/([^/:]+)(?::(addVersion|getIamPolicy|setIamPolicy)|(\/versions)(?:\/([^/:]+)(?::(access|destroy))?)?)?$/u.exec(path);
     if (!one || !world.isProject(one[1])) return null;
-    const [, , id, action, version] = one;
+    const [, , id, verb, versions, version, versionVerb] = one;
+    const action = verb ? `:${verb}` : undefined;
     const found = secrets.get(id);
     if (!found) return notFound(`Secret [projects/${projectNumber}/secrets/${id}]`);
-    if (!action && method === "GET") return answer(200, secretView(id));
-    if (!action && method === "DELETE") {
+    if (!action && !versions && method === "GET") return answer(200, secretView(id));
+    if (!action && !versions && method === "DELETE") {
       secrets.delete(id);
       world.setPolicy(`secrets/${id}`, { bindings: [] });
       return answer(200, {});
+    }
+    if (!action && !versions && method === "PATCH") {
+      const mask = String(query.get("updateMask") ?? "").split(",").filter(Boolean);
+      if (mask.length === 0 || mask.some((field) => !["labels", "annotations"].includes(field))) return invalid("updateMask must name the fields to update: labels, annotations.");
+      const problem = mask.includes("labels") ? labelsProblem(body?.labels) : null;
+      if (problem) return invalid(problem);
+      for (const field of mask) {
+        if (body?.[field] && Object.keys(body[field]).length > 0) found.secret[field] = { ...body[field] };
+        else delete found.secret[field];
+      }
+      found.secret.etag = `"${world.nextId()}"`;
+      return answer(200, secretView(id));
+    }
+    if (versions && !version && method === "GET") return page([...found.versions].reverse().map(versionView), query, "versions");
+    if (version !== undefined && !versionVerb && method === "GET") {
+      const made = versionOf(found, version);
+      return made ? answer(200, versionView(made)) : notFound(`Secret Version [${versionName(id, version)}]`);
+    }
+    if (versionVerb === "destroy" && method === "POST") {
+      const made = versionOf(found, version);
+      if (!made) return notFound(`Secret Version [${versionName(id, version)}]`);
+      if (made.state === "DESTROYED") return notEnabled(made);
+      Object.assign(made, { state: "DESTROYED", destroyTime: world.at() });
+      delete made.data;
+      return answer(200, versionView(made));
     }
     if (action === ":addVersion" && method === "POST") {
       const data = body?.payload?.data;
@@ -165,19 +199,29 @@ function createStandInPlatform(world) {
     }
     if (action === ":getIamPolicy" && method === "GET") return policyAnswer(`secrets/${id}`);
     if (action === ":setIamPolicy" && method === "POST") return setPolicyAnswer(`secrets/${id}`, body);
-    if (version !== undefined && method === "GET") {
-      const made = version === "latest" ? found.versions.at(-1) : found.versions[Number(version) - 1];
-      if (!made) return notFound(`Secret Version [projects/${projectNumber}/secrets/${id}/versions/${version}]`);
+    if (versionVerb === "access" && method === "GET") {
+      const made = versionOf(found, version);
+      if (!made) return notFound(`Secret Version [${versionName(id, version)}]`);
+      if (made.state !== "ENABLED") return notEnabled(made);
       return answer(200, { name: made.name, payload: { data: made.data, dataCrc32c: String(createHash("sha256").update(made.data).digest().readUInt32BE(0)) } });
     }
     return null;
   }
 
-  /** A secret version's value, or null: `version` a number or latest. */
+  /** A secret version's value, or null (none, or not enabled): `version` a number or latest. */
   function secretValue(id, version = "latest") {
     const found = secrets.get(id);
-    const made = found && (version === "latest" ? found.versions.at(-1) : found.versions[Number(version) - 1]);
-    return made ? Buffer.from(made.data, "base64").toString("utf8") : null;
+    const made = found ? versionOf(found, version) : null;
+    return made?.state === "ENABLED" ? Buffer.from(made.data, "base64").toString("utf8") : null;
+  }
+
+  /** Why a service can't read a secret's version (Google's words), or null. */
+  function secretVersionProblem(id, version = "latest") {
+    const found = secrets.get(id);
+    if (!found) return `Secret projects/${projectNumber}/secrets/${id} was not found.`;
+    const made = versionOf(found, version);
+    if (!made) return `Secret Version [${versionName(id, version)}] was not found.`;
+    return made.state === "ENABLED" ? null : `Secret Version [${made.name}] is in ${made.state} state.`;
   }
 
   // --- Certificate Manager ------------------------------------------------------------------------------------------
@@ -330,6 +374,7 @@ function createStandInPlatform(world) {
     accountExists: (email) => accounts.has(email),
     secretExists: (id) => secrets.has(id),
     secretValue,
+    secretVersionProblem,
     imageExists: (image) => images.has(image),
     /** The repository an image is in, or null. */
     repositoryOf: (image) => new RegExp(`^${region}-docker\\.pkg\\.dev/${project}/([^/]+)/`, "u").exec(image)?.[1] ?? null,
@@ -338,6 +383,8 @@ function createStandInPlatform(world) {
     controls: Object.freeze({
       accounts: () => [...accounts.values()].map((one) => structuredClone(one)),
       secrets: () => [...secrets.values()].map(({ secret, versions }) => ({ ...structuredClone(secret), versions: versions.length })),
+      /** A secret's versions, oldest first: `{ version, state, createTime }`, never a value. */
+      secretVersions: (id) => (secrets.get(id)?.versions ?? []).map((made) => ({ version: made.name.split("/").pop(), state: made.state, createTime: made.createTime })),
       secretValue,
       builds: () => structuredClone(builds),
       images: () => [...images],

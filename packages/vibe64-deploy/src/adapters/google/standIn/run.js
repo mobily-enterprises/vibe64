@@ -6,7 +6,7 @@ import { labelsProblem } from "./platform.js";
 // its template changed, none for its own fields, such as its scaling) and deleted, each answering a long-running
 // operation. A revision starts at the next advance and, at the one
 // after, as Cloud Run takes a while to start one, gets ready when it could start: its image built into the registry, its service account there and allowed to read every secret its settings
-// name, its Direct VPC egress network and subnet there; otherwise it fails, the revision before it still serving.
+// name (each version named there and enabled), its Direct VPC egress network and subnet there; otherwise it fails, the revision before it still serving.
 
 const SERVICE_ID = /^[a-z]([-a-z0-9]{0,47}[a-z0-9])?$/u;
 const INGRESS = new Set(["INGRESS_TRAFFIC_ALL", "INGRESS_TRAFFIC_INTERNAL_ONLY", "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER", "INGRESS_TRAFFIC_NONE"]);
@@ -70,8 +70,9 @@ function createStandInRun(world) {
     if (!world.platform.imageExists(container.image)) problems.push(`Image '${container.image}' not found.`);
     for (const entry of container.env ?? []) {
       if (!entry.valueSource) continue;
-      const { id } = secretOf(entry.valueSource.secretKeyRef);
-      if (!world.platform.secretExists(id)) problems.push(`Secret projects/${world.projectNumber}/secrets/${id} was not found.`);
+      const { id, version } = secretOf(entry.valueSource.secretKeyRef);
+      const unreadable = world.platform.secretVersionProblem(id, version);
+      if (unreadable) problems.push(unreadable);
       else if (!world.allows(`secrets/${id}`, member, "roles/secretmanager.secretAccessor")) {
         problems.push(`Permission denied on secret: projects/${world.projectNumber}/secrets/${id} for Revision service account ${template.serviceAccount}.`);
       }

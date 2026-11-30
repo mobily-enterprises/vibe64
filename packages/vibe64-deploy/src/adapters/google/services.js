@@ -1,12 +1,13 @@
 import { LABEL } from "../../record.js";
 import { CONSUMER_LABEL, DESCRIPTION, last, REPOSITORY, SERVICE_PORT } from "./base.js";
 import { envOfMetadata, metadataOf, OS_IMAGE, startupScript } from "./machine.js";
-import { engineLabels, googleLabels, hashOf, NETWORK, SERVICE_TAG, tagOf } from "./names.js";
+import { engineLabels, googleLabels, hashOf, NETWORK, secretIdOf, SERVICE_TAG, tagOf } from "./names.js";
 import { BOOT_DISK_GIB, MACHINES, SHAPES } from "./prices.js";
 
 // The Google Cloud adapter's services: each a Cloud Run service, or a regional managed instance group of Compute Engine
-// machines when its size is one of the offer's machine sizes, with its settings (Secret Manager's for the secret ones),
-// the resources' credentials, its firewall rule and its load balancer; read back as the engine's inventory reads them.
+// machines when its size is one of the offer's machine sizes, with its settings (Production's secrets as Secret
+// Manager's versions its Deploy pinned), the resources' credentials, its firewall rule and its load balancer; read back
+// as the engine's inventory reads them, with the version of each Production secret it runs (`secretRevisions`).
 
 const MACHINE_SIZES = new Set(MACHINES.map((machine) => machine.name));
 // A release's rollout, as the engine's refresh: its id is the release it moves to, read back from the service's image or
@@ -24,19 +25,39 @@ function ownLabels(labels) {
 function createGoogleServices(g) {
   const {
     call, listAll, orNull, orExisting, project, region, P, networkUrl, subnetUrl, runSubnet, compute, run, secrets, ids, kindOf, failed,
-    computeDone, ensureCompute, deleteCompute, network, emailOf, account, putSecret, secretsOf, projectRole, shareRegistry, uploadRelease,
+    computeDone, ensureCompute, deleteCompute, network, emailOf, account, shareSecret, putSecret, secretsOf, projectRole, shareRegistry, uploadRelease,
     builtImage, declarationOf, deleteBucketKey, linksEnv, putReaches, connectionsOf, frontend, deleteFrontend, internalFrontend,
     internalNameOf
   } = g;
 
-  /** A service's own settings: plain ones as they are, secret ones as new versions of its secrets. */
-  async function settingsEnv(name, { settings, secrets: values }, labels, email) {
+  /**
+   * A service's own settings: plain ones as they are; each of Production's secrets (`secretRefs`) as the version its
+   * Deploy read, its secret read by the service's account from then on; and a secret given by value (before
+   * Production's secrets were Secret Manager's own) as a new version of a secret of the service's own.
+   */
+  async function settingsEnv(name, { settings, secrets: values = {}, secretRefs = [] }, labels, email) {
     const env = Object.entries(settings).map(([key, value]) => ({ name: key, value }));
+    for (const ref of secretRefs) {
+      const id = secretIdOf(labels[LABEL.deployment], ref.name);
+      await shareSecret(id, email);
+      env.push({ name: ref.name, valueSource: { secretKeyRef: { secret: id, version: String(ref.revision) } } });
+    }
+    const referenced = new Set(secretRefs.map((ref) => ref.name));
     for (const [key, value] of Object.entries(values)) {
+      if (referenced.has(key)) continue;
       const id = `${name}-${key}`;
       env.push({ name: key, valueSource: { secretKeyRef: { secret: id, version: await putSecret(id, value, labels, email) } } });
     }
     return env;
+  }
+
+  /** The version of each Production secret of the deployment an environment names: `{ [name]: version }`. */
+  function secretRevisionsOf(env, deploymentId) {
+    if (!deploymentId) return {};
+    return Object.fromEntries((env ?? []).flatMap((entry) => {
+      const ref = entry.valueSource?.secretKeyRef;
+      return ref && last(ref.secret) === secretIdOf(deploymentId, entry.name) ? [[entry.name, String(ref.version)]] : [];
+    }));
   }
 
   // Every setting of a resource is V64_<RESOURCE>_<FIELD>, and no setting of a service's own starts with V64_.
@@ -184,6 +205,7 @@ function createGoogleServices(g) {
         internalName: one.uri ? new URL(one.uri).host : null,
         internalUrl: exposure === "internal" && one.uri ? one.uri : null,
         connections: connectionsOf(name, firewalls),
+        secretRevisions: secretRevisionsOf(container.env, one.labels?.[LABEL.deployment]),
         lastError: !working && one.terminalCondition?.state === "CONDITION_FAILED" ? { message: one.terminalCondition.message ?? "Cloud Run gave no reason." } : null
       };
     });
@@ -194,7 +216,7 @@ function createGoogleServices(g) {
       const labels = template?.properties?.labels ?? {};
       // A group Vibe64 did not make is named, so a service of the same name waits for it, and read no further.
       if (!labels[LABEL.deployment]) {
-        things.push({ id: ids.group(name), name, kind: "service", labels: {}, size: null, instances: group.targetSize, exposure: null, state: "running", refresh: null, healthy: 0 });
+        things.push({ id: ids.group(name), name, kind: "service", labels: {}, size: null, instances: group.targetSize, exposure: null, state: "running", refresh: null, healthy: 0, secretRevisions: {} });
         continue;
       }
       const { managedInstances = [] } = await compute("POST", `regions/${region}/instanceGroupManagers/${name}/listManagedInstances`);
@@ -211,6 +233,7 @@ function createGoogleServices(g) {
         refresh: working && errors.length === 0 ? rolloutOf(version) : null, healthy,
         internalName: exposure === "internal" ? internalNameOf(name) : null,
         connections: connectionsOf(name, firewalls),
+        secretRevisions: secretRevisionsOf(readTemplate(template).env, own[LABEL.deployment]),
         lastError: errors.length > 0 ? { message: `A machine of ${name} did not start: ${errors[0].message}` } : null
       });
     }
@@ -227,14 +250,17 @@ function createGoogleServices(g) {
     return { kind, state: "succeeded" };
   }
 
-  /** Makes a service, labelled: its account, settings, the resources' credentials, its rule, then Cloud Run or a group. */
-  async function createService({ name, exposure, size, instances, app, version, settings, secrets: values, domain, connections, labels }) {
+  /**
+   * Makes a service, labelled: its account, settings (Production's secrets as `secretRefs`' versions), the resources'
+   * credentials, its rule, then Cloud Run or a group.
+   */
+  async function createService({ name, exposure, size, instances, app, version, settings, secrets: values, secretRefs = [], domain, connections, labels }) {
     const image = await builtImage(app, version);
     const declaration = await declarationOf(app, version);
     await network();
     const written = googleLabels(labels);
     const email = await account(name, labels);
-    const env = [...await settingsEnv(name, { settings, secrets: values }, written, email), ...await linksEnv(declaration.needs, labels, name, email)];
+    const env = [...await settingsEnv(name, { settings, secrets: values, secretRefs }, written, email), ...await linksEnv(declaration.needs, labels, name, email)];
     await putReaches(name, connections, !MACHINE_SIZES.has(size));
     if (!MACHINE_SIZES.has(size)) {
       const id = ids.run(name);
@@ -265,8 +291,8 @@ function createGoogleServices(g) {
 
   /**
    * Hands a service a new release: its image once built, the resources its release needs, and `values`, its own
-   * settings and secrets in place of those it has, in the same rollout (without them it keeps its own).
-   * `{ version, refreshId }`.
+   * settings and secrets (Production's as `values.secretRefs`' versions) in place of those it has, in the same rollout
+   * (without them it keeps its own). `{ version, refreshId }`.
    */
   async function releaseService(id, upload, { values = null } = {}) {
     const app = upload.declaration.name;
@@ -294,7 +320,7 @@ function createGoogleServices(g) {
     return { version, refreshId: rolloutOf(version).id };
   }
 
-  /** Replaces a service's own settings and secrets, its resources' kept. */
+  /** Replaces a service's own settings and secrets (Production's as `values.secretRefs`' versions), its resources' kept. */
   async function putSettings(id, values) {
     const name = last(id);
     const email = emailOf(name);
@@ -377,7 +403,30 @@ function createGoogleServices(g) {
     return { removed: true };
   }
 
-  return { servicesNow, readRefresh, createService, releaseService, putSettings, changeService, deleteService };
+  /**
+   * Every secret a Cloud Run service or a group's machines run now (the service's template, the group's current
+   * template), whoever made them, with the versions each names: what a live Deploy's clean-up keeps.
+   * @returns {Promise<Map<string, Set<string>>>} by secret id
+   */
+  async function secretsInUse() {
+    const [services, groups] = await Promise.all([
+      listAll("run", `v2/${P}/locations/${region}/services`, "services"),
+      listAll("compute", `compute/v1/${P}/regions/${region}/instanceGroupManagers`, "items", {}, { pageSize: "maxResults" })
+    ]);
+    const templates = new Map((groups.length > 0 ? await templatesOf() : []).map((template) => [template.name, template]));
+    const envs = [
+      ...services.flatMap((one) => (one.template?.containers ?? []).map((container) => container.env ?? [])),
+      ...groups.map((group) => templates.get(last(group.instanceTemplate))).filter(Boolean).map((template) => readTemplate(template).env)
+    ];
+    const used = new Map();
+    for (const ref of envs.flat().map((entry) => entry.valueSource?.secretKeyRef).filter(Boolean)) {
+      const id = last(ref.secret);
+      used.set(id, (used.get(id) ?? new Set()).add(String(ref.version ?? "latest")));
+    }
+    return used;
+  }
+
+  return { servicesNow, readRefresh, createService, releaseService, putSettings, changeService, deleteService, secretsInUse };
 }
 
 export { createGoogleServices };

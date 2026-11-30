@@ -61,6 +61,16 @@ function engineLabels(labels) {
   return read;
 }
 
+// A Production secret: one Secret Manager secret per name and deployment, labelled with the deployment's labels and
+// SECRET_KIND; a removed one keeps its versions (a running service may run one) and is labelled REMOVED_LABEL until the
+// first live Deploy that no longer runs it.
+const KIND_LABEL = "vibe64-kind";
+const SECRET_KIND = "secret";
+const REMOVED_LABEL = "vibe64-removed";
+
+/** A Production secret's id: `<deploymentId>-<NAME>`. @param {string} deploymentId @param {string} name */
+const secretIdOf = (deploymentId, name) => `${deploymentId}-${name}`;
+
 /** The network tag of a service's machines and Cloud Run instances, which firewall rules name. @param {string} name */
 const tagOf = (name) => `v64-${name}`;
 
@@ -74,6 +84,6 @@ const bucketNameOf = (name, project) => `${name}-${hashOf(project, 8)}`;
 const domainNameOf = (domain) => `v64-${domain.toLowerCase().replace(/[^a-z0-9]+/gu, "-").slice(0, 40).replace(/-+$/u, "")}-${hashOf(domain, 6)}`;
 
 export {
-  NETWORK, SERVICE_TAG, SHARED_LABEL, accountIdOf, bucketNameOf, domainNameOf, engineLabels, googleLabels, hashOf, itemLabel, itemOfLabel, runSubnetOf,
-  subnetOf, tagOf
+  KIND_LABEL, NETWORK, REMOVED_LABEL, SECRET_KIND, SERVICE_TAG, SHARED_LABEL, accountIdOf, bucketNameOf, domainNameOf, engineLabels, googleLabels, hashOf,
+  itemLabel, itemOfLabel, runSubnetOf, secretIdOf, subnetOf, tagOf
 };

@@ -9,7 +9,7 @@ import { labelsProblem } from "./platform.js";
 //
 // A group's machines move at each advance: made (CREATING), started (VERIFYING), then running with their health, which
 // is HEALTHY only when the machine could start its service: its image built into the registry, its account allowed to
-// pull it, to read each secret its template names and to write logs. A group handed another template makes its new
+// pull it, to read each secret its template names (each version there and enabled) and to write logs. A group handed another template makes its new
 // machines first and removes the old once those are healthy.
 
 const NAME = /^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$/u;
@@ -273,8 +273,9 @@ function createStandInCompute(world) {
     if (!image || !world.platform.imageExists(image)) problems.push(`no image ${image}`);
     else if (!world.allows(`repositories/${world.platform.repositoryOf(image)}`, member, "roles/artifactregistry.reader")) problems.push(`${email} can't pull ${image}`);
     for (const line of String(items["vibe64-secrets"] ?? "").split("\n").filter(Boolean)) {
-      const secret = /\/secrets\/([^/]+)\/versions\//u.exec(line)?.[1];
-      if (!world.platform.secretExists(secret) || !world.allows(`secrets/${secret}`, member, "roles/secretmanager.secretAccessor")) problems.push(`${email} can't read secret ${secret}`);
+      const [, secret, version] = /\/secrets\/([^/]+)\/versions\/([^/]+)$/u.exec(line) ?? [];
+      const unreadable = world.platform.secretVersionProblem(secret, version);
+      if (unreadable || !world.allows(`secrets/${secret}`, member, "roles/secretmanager.secretAccessor")) problems.push(`${email} can't read secret ${secret}${unreadable ? `: ${unreadable}` : ""}`);
     }
     if (!world.allows(`projects/${project}`, member, "roles/logging.logWriter")) problems.push(`${email} can't write logs`);
     return problems;

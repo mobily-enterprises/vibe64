@@ -34,11 +34,20 @@ import { createStandInStorage } from "./standIn/storage.js";
 //   stockout           a group's machines can't be made: no capacity in the zone
 //
 // Every request is kept in order (`requests()`: its API, method, path, query, JSON body or upload's SHA-256, and the
-// status and error code it got).
+// status and error code it got); a secret version's payload is kept as its SHA-256 (`{ payload: { sha256 } }`), so no
+// value sits in the log.
 // STAND-IN ONLY: operations end at the next advance, never part way; IAM checks only the roles the adapter grants;
 // there is no traffic, so a firewall rule is read back (`reaches`) rather than tried; prices are examples.
 
 const FAULTS = Object.freeze(["down", "buildFails", "revisionFails", "machinesUnhealthy", "stockout"]);
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+/** A request's body as the log keeps it: an upload's digest, a secret version's payload's digest, else the body. */
+function loggedBody(path, body, bytes) {
+  if (bytes) return { upload: digest(bytes) };
+  if (path.endsWith(":addVersion") && typeof body?.payload?.data === "string") return { ...structuredClone(body), payload: { sha256: digest(body.payload.data) } };
+  return structuredClone(body ?? null);
+}
 const NEWER_APIS = new Set(["run", "artifactregistry", "certificatemanager", "servicenetworking", "cloudbuild"]);
 
 /**
@@ -194,7 +203,7 @@ function createGoogleStandIn({
       method,
       path: route.path,
       query: Object.fromEntries([...new Set(url.searchParams.keys())].map((name) => [name, url.searchParams.getAll(name)])),
-      body: upload ? { upload: createHash("sha256").update(bytes).digest("hex") } : structuredClone(body ?? null),
+      body: loggedBody(route.path, body, upload ? bytes : null),
       status: answered.status,
       errorCode: error ? String(error.errors?.[0]?.reason ?? error.status ?? error.code) : null
     });
