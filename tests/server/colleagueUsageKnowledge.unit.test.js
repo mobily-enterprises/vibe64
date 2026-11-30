@@ -73,6 +73,20 @@ test("missing releases and malformed or oversized guides give actionable failure
   await assert.rejects(usage.guide({ topicId: "untitled" }), /no title/u);
 });
 
+// The owner raised Colleague's complete guide read from 24,000 characters on 30 Nov 2026, so that guides keep their
+// detail instead of being trimmed or split to fit it. A guide of 32,000 characters is read whole, even one written in
+// three-byte characters, and one character more is refused.
+test("a guide of up to 32,000 characters is read whole, whatever its bytes, and a longer one is refused", async t => {
+  const { directory, usage } = await fixture(t);
+  const text = "# Whole\n\n" + "→".repeat(32000 - "# Whole\n\n".length);
+  await writeFile(path.join(directory, "whole.md"), text);
+  const guide = await usage.guide({ topicId: "whole" });
+  assert.equal(guide.text, text);
+  assert.equal(Array.from(guide.text).length, 32000);
+  await writeFile(path.join(directory, "whole.md"), `${text}→`);
+  await assert.rejects(usage.guide({ topicId: "whole" }), /The whole usage guide needs to be split into smaller/u);
+});
+
 test("an oversized, untitled or unreadable guide is listed as unavailable without hiding the other topics", async t => {
   const { directory, usage } = await fixture(t);
   await writeFile(path.join(directory, "alpha.md"), "# Alpha\n\nOpen Alpha.\n");
