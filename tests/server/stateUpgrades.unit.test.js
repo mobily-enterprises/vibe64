@@ -587,7 +587,11 @@ test("a session neither removes nor forges the state upgrade ledger, nor holds i
   assert.deepEqual((await f.run()).pending, []);
 });
 
-test("this release reads the ledger an earlier release kept beside the sessions' state, and its apply moves it into the private state", async t => {
+// From the release after the one that converted every receiver (a start, a restore, a dev machine's state, a local
+// editor's start), the ledger is read only in the private state. State whose ledger is still only in upgrades/ is
+// refused by the check, which reads nothing there, and by the baseline, naming it and the conversion; the apply, with
+// every writer stopped, converts it first and then brings the state up.
+test("a ledger left only in upgrades/ is never read: the check and the baseline refuse it, naming it, and the apply converts it first", async t => {
   for (const [earlier, applied] of [[upgradeIds.slice(0, -1), [chatHistoryRevisionsId]], [upgradeIds, []]]) {
     const f = await fixture(t);
     await f.marker();
@@ -595,19 +599,19 @@ test("this release reads the ledger an earlier release kept beside the sessions'
     const privateLedger = path.join(f.systemRoot, "editor-private/upgrades/applied.json");
     await mkdir(path.dirname(formerLedger), { recursive: true, mode: 0o700 });
     await writeFile(formerLedger, ledgerOf(earlier), { mode: 0o600 });
-    await assert.rejects(recordStateUpgradeBaseline({ systemRoot: f.systemRoot, report() {} }), { code: BASELINE_LEDGER_EXISTS });
-    // Its check reads it there and changes nothing.
-    assert.deepEqual((await f.run()).pending, applied);
+    const unconverted = error => error.message.includes(`${formerLedger} holds a state upgrade ledger`) &&
+      error.message.includes("convertFormerLedger");
+    await assert.rejects(recordStateUpgradeBaseline({ systemRoot: f.systemRoot, report() {} }), unconverted);
+    await assert.rejects(f.run(), unconverted);
     assert.equal(await readFile(formerLedger, "utf8"), ledgerOf(earlier));
     await assert.rejects(lstat(path.join(f.systemRoot, "editor-private")), { code: "ENOENT" });
-    // Its apply moves it in, with what it applies, and leaves none where sessions write.
+    // Its apply moves it in first, then applies what it has not recorded, and leaves none where sessions write.
     assert.deepEqual((await f.run(true)).applied, applied);
     await assert.rejects(lstat(formerLedger), { code: "ENOENT" });
     const moved = JSON.parse(await readFile(privateLedger, "utf8")).applied;
     assert.deepEqual(moved.map(entry => entry.id), upgradeIds);
     assert.deepEqual(moved.slice(0, earlier.length), JSON.parse(ledgerOf(earlier)).applied);
     assert.equal((await stat(privateLedger)).mode & 0o777, 0o600);
-    assert.equal((await stat(path.dirname(privateLedger))).mode & 0o777, 0o700);
     // From then on what a session writes there is not read.
     await writeFile(formerLedger, ledgerOf([]));
     assert.deepEqual((await f.run()).pending, []);

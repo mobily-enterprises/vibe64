@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { convertFormerLedger, readLedgerSource } from "../../packages/vibe64-core/src/server/stateUpgradeLedger.js";
+import { convertFormerLedger, ledgerExists, readLedgerSource } from "../../packages/vibe64-core/src/server/stateUpgradeLedger.js";
 
 const exec = promisify(execFile);
 const ledgerOf = ids => `${JSON.stringify({ version: 1, applied: ids.map(id => ({ id, completedAt: "2026-11-20T00:00:00.000Z" })) }, null, 2)}\n`;
@@ -47,7 +47,7 @@ test("a ledger left where editors before 1 Dec 2026 kept it moves into the priva
   assert.equal((await stat(path.dirname(f.current))).mode & 0o777, 0o700);
   assert.ok(await absent(f.former), "the old place holds no ledger");
   assert.deepEqual(await readdir(path.join(f.systemRoot, "upgrades")), ["backups"], "an upgrade's backups stay where they are");
-  assert.deepEqual(await readLedgerSource(f.systemRoot), { former: false, text: earlier });
+  assert.deepEqual(await readLedgerSource(f.systemRoot), { text: earlier });
   // Again: nothing to do.
   assert.equal(await convertFormerLedger(f.systemRoot), "current");
   assert.equal(await readFile(f.current, "utf8"), earlier);
@@ -115,4 +115,20 @@ test("the conversion refuses, naming it, a link, a FIFO or anything but a ledger
     const elsewhere = await readFile(path.join(f.root, "elsewhere/applied.json"), "utf8").catch(() => null);
     assert.ok(elsewhere === null || elsewhere === earlier || elsewhere === later, name);
   }
+});
+
+// From the release after the one that converted every receiver, the ledger is read only in the private state: one left
+// in upgrades/ is neither read nor taken for a ledger there, whatever it says; the conversion, which every receiver
+// keeps, still moves it in, and only then is it read.
+test("the readers take the ledger only from the private state: one left in upgrades/ is not read until the conversion moves it in", async t => {
+  const f = await state(t);
+  await f.put(f.former, earlier);
+  assert.equal(await readLedgerSource(f.systemRoot), null);
+  assert.equal(await ledgerExists(f.systemRoot), false);
+  assert.equal(await convertFormerLedger(f.systemRoot), "moved");
+  assert.deepEqual(await readLedgerSource(f.systemRoot), { text: earlier });
+  assert.equal(await ledgerExists(f.systemRoot), true);
+  // A session's ledger in upgrades/ beside it changes nothing.
+  await f.put(f.former, later);
+  assert.deepEqual(await readLedgerSource(f.systemRoot), { text: earlier });
 });
