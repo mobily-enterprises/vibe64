@@ -28,6 +28,7 @@ so the same command works without a source checkout in the relocated runtime.
 - `packages/vibe64-core/src/server/stateUpgrades/20260923-routing-v2.js`
 - `packages/vibe64-accounts/src/server/assistantRoutingUpgrade.js`
 - `packages/vibe64-core/src/server/stateUpgrades.js`
+- `packages/vibe64-core/src/server/stateUpgradeLedger.js`
 - `packages/vibe64-core/src/server/stateUpgradeFiles.js`
 - `tests/server/stateUpgradePlan.unit.test.js`
 - `tests/server/stateUpgradeFiles.unit.test.js`
@@ -77,7 +78,13 @@ retains private backups, and rejects unsupported upgrade history. Errors stop
 activation; interrupted scripts must be safe to retry. A new installation
 records its baseline (`--baseline`, or the server's first start of an empty
 state root) so its current-format state is never replayed through history;
-existing state without a ledger is refused for inspection. An apply checks every
+existing state without a ledger is refused for inspection. The ledger and its
+lock are in the editor's private state (`editor-private/upgrades/`,
+`stateUpgradeLedger.js`), which every
+session has hidden, so no session removes or forges the ledger to make an
+upgrade run again or be skipped; this release reads a ledger an earlier one
+kept in `upgrades/` only while the private state has none, and its apply moves
+it in, refusing a link or another kind of file on the way. An apply checks every
 pending upgrade before the first changes anything; an upgrade whose owner names
 its inputs (`publishStateUpgradeFiles`'s `inputs` in
 `packages/vibe64-core/src/server/stateUpgradeFiles.js`) then publishes what its

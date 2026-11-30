@@ -231,10 +231,11 @@ test("server first start records the release baseline only for a fresh state roo
       const app = await createServer({ runtimeMode: "local", startupSlug: "local-target", systemRoot, targetRoot: root });
       await app.close();
     }
-    const ledger = JSON.parse(await readFile(path.join(fresh, "upgrades/applied.json"), "utf8"));
+    const ledger = JSON.parse(await readFile(path.join(fresh, "editor-private/upgrades/applied.json"), "utf8"));
     assert.ok(ledger.applied.length > 0);
     assert.equal(ledger.applied.at(0).id, "20260923-codex-login-id");
     await assert.rejects(lstat(path.join(existing, "upgrades")), { code: "ENOENT" });
+    await assert.rejects(lstat(path.join(existing, "editor-private")), { code: "ENOENT" });
   } finally {
     await rm(root, { force: true, recursive: true });
   }

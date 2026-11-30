@@ -53,27 +53,30 @@ test("copied old timestamps get a fresh retention window and symlink roots are r
 test("upgrade retention requires a valid completion ledger, age and an idle upgrade lock", async (t) => {
   const systemRoot = await fixture(t);
   const root = path.join(systemRoot, "upgrades");
+  // The ledger and the lock are in the editor's private state; the backups beside the state they copy.
+  const ledgerRoot = path.join(systemRoot, "editor-private/upgrades");
+  await mkdir(ledgerRoot, { recursive: true });
   const id = "20260923-codex-login-id";
   for (const name of [id, "20260923-routing-v2", "manual-recovery"]) {
     await mkdir(path.join(root, "backups", name), { recursive: true });
     await writeFile(path.join(root, "backups", name, "copy.json"), "sensitive recovery bytes");
   }
   const ledger = JSON.stringify({ version: 1, applied: [{ id, completedAt: new Date().toISOString() }] });
-  await writeFile(path.join(root, "applied.json"), ledger);
+  await writeFile(path.join(ledgerRoot, "applied.json"), ledger);
   assert.equal((await maintainStateUpgradeBackups({ systemRoot })).reclaimedBytes, 0);
   const now = Date.now() + 15 * 86400000;
   const dry = await maintainStateUpgradeBackups({ systemRoot, now, dryRun: true });
   assert.ok(dry.eligibleBytes > 0);
   assert.equal((await readdir(path.join(root, "backups"))).length, 3);
-  await writeFile(path.join(root, "apply.lock"), "running");
+  await writeFile(path.join(ledgerRoot, "apply.lock"), "running");
   assert.equal((await maintainStateUpgradeBackups({ systemRoot, now })).status, "busy");
   assert.equal((await maintainStateUpgradeBackups({ systemRoot, now, dryRun: true })).status, "busy");
-  await rm(path.join(root, "apply.lock"));
+  await rm(path.join(ledgerRoot, "apply.lock"));
   const applied = await maintainStateUpgradeBackups({ systemRoot, now });
   assert.equal(applied.reclaimedBytes, dry.eligibleBytes);
   assert.deepEqual((await readdir(path.join(root, "backups"))).sort(), ["20260923-routing-v2", "manual-recovery"]);
-  assert.equal(await readFile(path.join(root, "applied.json"), "utf8"), ledger);
-  await writeFile(path.join(root, "applied.json"), "invalid");
+  assert.equal(await readFile(path.join(ledgerRoot, "applied.json"), "utf8"), ledger);
+  await writeFile(path.join(ledgerRoot, "applied.json"), "invalid");
   await assert.rejects(maintainStateUpgradeBackups({ systemRoot, now }), /not valid JSON/);
-  await assert.rejects(readFile(path.join(root, "apply.lock")), { code: "ENOENT" });
+  await assert.rejects(readFile(path.join(ledgerRoot, "apply.lock")), { code: "ENOENT" });
 });

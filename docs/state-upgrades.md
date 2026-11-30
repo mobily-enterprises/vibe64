@@ -54,9 +54,24 @@ after inspection. It inspects every
 pending upgrade and prints INFO and WARNING diagnostics. `--apply` holds an
 exclusive lock, checks pending work again, then applies it in order. It records
 each completed script atomically and durably in
-`<systemRoot>/upgrades/applied.json`: the ledger's data and its folder are
-synced to disk, so a power cut never leaves an empty ledger.
+`<systemRoot>/editor-private/upgrades/applied.json`: the ledger's data and its
+folder are synced to disk, so a power cut never leaves an empty ledger.
 Completed entries are never run again during normal deployment.
+
+The ledger and its lock are in the editor's private state (`editor-private`
+below the state root, Execution's `editorPrivateState.js`), which every
+session, agent and Preview has hidden on a managed host though each runs as the
+editor's own account. So none can remove the ledger to make every upgrade run
+again over current state, forge it to skip one, or leave a lock that stops
+every apply. Each upgrade's backups stay in `upgrades/backups/`, beside the
+state they copy. Editors before 1 Dec 2026 kept the ledger and lock in
+`upgrades/`, where every session writes: this release reads a ledger there only
+while the private state has none, its `--check` counts from it, and its
+`--apply` moves it into the private state (and removes it there) once every
+pending upgrade's check has passed. The next release reads only the private
+ledger. Neither place is read or written through a link: a link or another kind
+of file where a folder on the way should be, or where the ledger should be a
+plain file (a FIFO included, which is never waited on), is refused, naming it.
 
 An apply reads the state an upgrade converts once, not once to check and again
 to apply, when the upgrade names its inputs (below): its check keeps what it
@@ -145,7 +160,7 @@ node /release/bin/upgrade-state.js --system-root=/absolute/vibe64/state --baseli
 
 `--baseline` (`recordStateUpgradeBaseline` in Core) records every upgrade known
 to that release as completed, without running them, under the same
-`upgrades/apply.lock`, with the same private modes (directory `0700`, ledger
+`editor-private/upgrades/apply.lock`, with the same private modes (directory `0700`, ledger
 `0600`) and atomic publication as `--apply`. It accepts only a fresh state root:
 one that is missing or holds nothing but empty directories. It refuses, writing
 nothing, when:
@@ -175,7 +190,7 @@ own write and the ledger write. There is no automatic downgrade: never restart
 an older executable against partly upgraded state without assessing schema
 compatibility and restoring a consistent backup where necessary.
 
-`upgrades/apply.lock` excludes other apply processes. It names the process
+`editor-private/upgrades/apply.lock` excludes other apply processes. It names the process
 that holds it (its pid and, on Linux, its boot id and start time), and the next
 apply takes over a lock whose process is provably gone: one from an earlier
 boot (a power cut), one whose pid names no process (a start step killed at its
@@ -1285,7 +1300,7 @@ durable cleanup lifetimes are unchanged.
 ## Upgrade backup retention
 
 The registry's `maintainStateUpgradeBackups` operation provides read-only dry run
-and cleanup under the same `upgrades/apply.lock` used by upgrades and explicit
+and cleanup under the same `editor-private/upgrades/apply.lock` used by upgrades and explicit
 repairs. Scheduled daily maintenance may remove a known completed upgrade's backup
 tree only after 14 days from both ledger completion and the latest filesystem
 change anywhere in that tree. New repair copies extend that window. Invalid

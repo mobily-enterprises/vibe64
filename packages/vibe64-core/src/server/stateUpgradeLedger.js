@@ -1,0 +1,143 @@
+// Where the state upgrade ledger lives, and how it is read, written and moved; stateUpgrades.js checks what it says
+// against the registry.
+//
+// The ledger, and the lock that lets one apply run at a time, are in the editor's private state (editor-private below
+// the state root, editorPrivateState.js), which every session, agent and Preview has hidden though each runs as the
+// editor's own account: none removes or forges the ledger to make an upgrade run again or be skipped, or leaves a lock
+// that stops every apply. Each upgrade's backups stay in upgrades/backups, beside the state they copy. Editors before
+// 1 Dec 2026 kept the ledger and lock in upgrades/, where every session writes: this release reads a ledger there only
+// while the private state has none, and its apply moves it in; the next release reads only the private one. Neither is
+// read or written through a link, and the ledger only as a plain file.
+
+import { constants as fsConstants } from "node:fs";
+import { lstat, mkdir, open, rm } from "node:fs/promises";
+import path from "node:path";
+import { EDITOR_PRIVATE_STATE_FOLDER } from "@local/vibe64-execution/server/editorPrivateState";
+import { writeJsonFileAtomic } from "./atomicFile.js";
+
+const LEDGER_FILE = "applied.json";
+
+function ledgerFolders(systemRoot) {
+  return [path.join(systemRoot, EDITOR_PRIVATE_STATE_FOLDER), path.join(systemRoot, EDITOR_PRIVATE_STATE_FOLDER, "upgrades")];
+}
+
+// The next release removes this place and every read of it.
+function formerLedgerFolders(systemRoot) {
+  return [path.join(systemRoot, "upgrades")];
+}
+
+/**
+ * The private folder that holds the ledger and the lock.
+ * @param {string} systemRoot
+ */
+function ledgerFolder(systemRoot) {
+  return ledgerFolders(systemRoot).at(-1);
+}
+
+/**
+ * Whether every folder is there, each a folder and none a link: false when one is missing. Refuses, naming it, the
+ * first that is a link or another kind of file.
+ * @param {string[]} folders
+ */
+async function folderChain(folders) {
+  for (const folder of folders) {
+    let info;
+    try {
+      info = await lstat(folder);
+    } catch (error) {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    }
+    if (!info.isDirectory()) {
+      throw new Error(`${folder} is not a folder (a link, or another kind of file); refusing to read or write the ` +
+        "state upgrade ledger through it. Inspect it: no session should change it.");
+    }
+  }
+  return true;
+}
+
+/**
+ * The ledger's text in the last of `folders`, or null where there is none: read through folders only, and opened as a
+ * plain file there, never through a link (O_NOFOLLOW) or waiting on a FIFO (O_NONBLOCK).
+ * @param {string[]} folders
+ */
+async function readLedgerText(folders) {
+  if (!await folderChain(folders)) return null;
+  const file = path.join(folders.at(-1), LEDGER_FILE);
+  const notPlain = () => new Error(`${file} is not a plain file; refusing to read it as the state upgrade ledger. ` +
+    "Inspect it: no session should change it.");
+  let handle;
+  try {
+    handle = await open(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    if (error.code === "ELOOP") throw notPlain();
+    throw error;
+  }
+  try {
+    if (!(await handle.stat()).isFile()) throw notPlain();
+    return await handle.readFile("utf8");
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * The ledger's text, or null when there is none, and `former`: whether it was read where earlier releases kept it.
+ * @param {string} systemRoot
+ */
+async function readLedgerSource(systemRoot) {
+  const current = await readLedgerText(ledgerFolders(systemRoot));
+  if (current !== null) return { former: false, text: current };
+  const former = await readLedgerText(formerLedgerFolders(systemRoot));
+  return former === null ? null : { former: true, text: former };
+}
+
+/**
+ * Whether there is a ledger in either place, whatever it is.
+ * @param {string} systemRoot
+ */
+async function ledgerExists(systemRoot) {
+  for (const folders of [ledgerFolders(systemRoot), formerLedgerFolders(systemRoot)]) {
+    const found = await lstat(path.join(folders.at(-1), LEDGER_FILE)).then(() => true, error => {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+      throw error;
+    });
+    if (found) return true;
+  }
+  return false;
+}
+
+/**
+ * Makes the private ledger's folder where it is missing, refusing a link or another kind of file on its way before
+ * anything is made through it. Returns the folder.
+ * @param {string} systemRoot
+ */
+async function makeLedgerFolder(systemRoot) {
+  const folders = ledgerFolders(systemRoot);
+  await folderChain(folders);
+  await mkdir(folders.at(-1), { recursive: true, mode: 0o700 });
+  await folderChain(folders);
+  return folders.at(-1);
+}
+
+/**
+ * Writes the ledger in the private state, atomically, durably and privately.
+ * @param {string} systemRoot
+ * @param {object} ledger
+ */
+function writeLedger(systemRoot, ledger) {
+  return writeJsonFileAtomic(path.join(ledgerFolder(systemRoot), LEDGER_FILE), ledger, { fileMode: 0o600 });
+}
+
+/**
+ * Writes a ledger read where earlier releases kept it into the private state, then removes it there.
+ * @param {string} systemRoot
+ * @param {object} ledger
+ */
+async function moveLedgerIn(systemRoot, ledger) {
+  await writeLedger(systemRoot, ledger);
+  await rm(path.join(formerLedgerFolders(systemRoot).at(-1), LEDGER_FILE), { force: true });
+}
+
+export { ledgerExists, ledgerFolder, makeLedgerFolder, moveLedgerIn, readLedgerSource, writeLedger };

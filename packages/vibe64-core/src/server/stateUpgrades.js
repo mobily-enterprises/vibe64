@@ -1,7 +1,7 @@
-import { lstat, mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
-import { writeJsonFileAtomic } from "./atomicFile.js";
 import { acquireUpgradeLock } from "./stateUpgradeLock.js";
+import { ledgerExists, ledgerFolder, makeLedgerFolder, moveLedgerIn, readLedgerSource, writeLedger } from "./stateUpgradeLedger.js";
 import { createStateUpgradePlan } from "./stateUpgradeFiles.js";
 import codexLoginId from "./stateUpgrades/20260923-codex-login-id.js";
 import routingV2 from "./stateUpgrades/20260923-routing-v2.js";
@@ -146,17 +146,21 @@ const upgrades = [
   chatHistoryRevisions
 ];
 
-async function readLedger(ledgerPath) {
-  let source;
-  try {
-    source = await readFile(ledgerPath, "utf8");
-  } catch (error) {
-    if (error.code === "ENOENT") return { version: 1, applied: [] };
-    throw error;
-  }
+/**
+ * The ledger, and `former`, the file it was read from when that is the place earlier releases kept it.
+ * @param {string} systemRoot
+ */
+/**
+ * The ledger (stateUpgradeLedger.js), checked against this registry, and `former`: whether it was read where earlier
+ * releases kept it.
+ * @param {string} systemRoot
+ */
+async function readLedger(systemRoot) {
+  const read = await readLedgerSource(systemRoot);
+  if (!read) return { former: false, ledger: { version: 1, applied: [] } };
   let ledger;
   try {
-    ledger = JSON.parse(source);
+    ledger = JSON.parse(read.text);
   } catch {
     throw new Error("State upgrade ledger is not valid JSON; inspect it before retrying.");
   }
@@ -165,7 +169,7 @@ async function readLedger(ledgerPath) {
         typeof entry?.completedAt !== "string" || !Number.isFinite(Date.parse(entry.completedAt)))) {
     throw new Error("State upgrade ledger has unsupported, unordered, or newer history; refusing to upgrade or downgrade.");
   }
-  return ledger;
+  return { former: read.former, ledger };
 }
 
 function requireSystemRoot(systemRoot) {
@@ -175,15 +179,15 @@ function requireSystemRoot(systemRoot) {
 }
 
 /**
- * One apply.lock excludes ordinary upgrades, explicit repairs, baselines and
- * backup retention. It names its process, and one whose process is provably
- * gone (an earlier boot's, or a killed one's) is taken over
- * (stateUpgradeLock.js). busy() answers for a held lock; without it, that is an
- * error.
+ * One apply.lock, beside the ledger in the private state, excludes ordinary
+ * upgrades, explicit repairs, baselines and backup retention. It names its
+ * process, and one whose process is provably gone (an earlier boot's, or a
+ * killed one's) is taken over (stateUpgradeLock.js). busy() answers for a held
+ * lock; without it, that is an error.
  */
-async function withUpgradeLock(upgradeRoot, operation, options = {}) {
+async function withUpgradeLock(ledgerRoot, operation, options = {}) {
   const { busy = null } = options;
-  const lockPath = path.join(upgradeRoot, "apply.lock");
+  const lockPath = path.join(ledgerRoot, "apply.lock");
   const release = await acquireUpgradeLock(lockPath);
   if (!release) {
     if (busy) return busy();
@@ -197,16 +201,6 @@ async function withUpgradeLock(upgradeRoot, operation, options = {}) {
   }
 }
 
-function writeLedger(ledgerPath, ledger) {
-  return writeJsonFileAtomic(ledgerPath, ledger, { fileMode: 0o600 });
-}
-
-function ledgerExists(ledgerPath) {
-  return lstat(ledgerPath).then(() => true, error => {
-    if (error.code === "ENOENT") return false;
-    throw error;
-  });
-}
 
 /**
  * Any non-directory entry (file, link, socket) is existing state; a tree of
@@ -239,10 +233,8 @@ const BASELINE_STATE_WITHOUT_LEDGER = "state_upgrade_state_without_ledger";
  */
 async function recordStateUpgradeBaseline({ systemRoot, report = (level, message) => console.log(`[${level}] ${message}`) } = {}) {
   requireSystemRoot(systemRoot);
-  const upgradeRoot = path.join(systemRoot, "upgrades");
-  const ledgerPath = path.join(upgradeRoot, "applied.json");
   const refuseUnlessFresh = async ignoredPath => {
-    if (await ledgerExists(ledgerPath)) {
+    if (await ledgerExists(systemRoot)) {
       throw Object.assign(
         new Error("State upgrade ledger already exists; a baseline is only for a new installation. Use --check/--apply."),
         { code: BASELINE_LEDGER_EXISTS }
@@ -257,11 +249,11 @@ async function recordStateUpgradeBaseline({ systemRoot, report = (level, message
     }
   };
   await refuseUnlessFresh();
-  await mkdir(upgradeRoot, { recursive: true, mode: 0o700 });
-  return withUpgradeLock(upgradeRoot, async lockPath => {
+  const ledgerRoot = await makeLedgerFolder(systemRoot);
+  return withUpgradeLock(ledgerRoot, async lockPath => {
     await refuseUnlessFresh(lockPath);
     const completedAt = new Date().toISOString();
-    await writeLedger(ledgerPath, { version: 1, applied: upgrades.map(upgrade => ({ id: upgrade.id, completedAt })) });
+    await writeLedger(systemRoot, { version: 1, applied: upgrades.map(upgrade => ({ id: upgrade.id, completedAt })) });
     report("info", `Recorded ${upgrades.length} state upgrade(s) as the baseline of a new installation.`);
     return { recorded: upgrades.map(upgrade => upgrade.id) };
   });
@@ -285,14 +277,14 @@ async function runStateUpgrades({
 }) {
   requireSystemRoot(systemRoot);
   const upgradeRoot = path.join(systemRoot, "upgrades");
-  const ledgerPath = path.join(upgradeRoot, "applied.json");
+  const ledgerRoot = ledgerFolder(systemRoot);
   const upgradeState = async () => {
     // Missing history normally means a legacy installation that predates the
     // ledger. State created by a current release without its baseline is not
     // one, and replaying old upgrades against it fails; say so with the error.
-    const ledgerMissingHint = await ledgerExists(ledgerPath) ? "" :
+    const ledgerMissingHint = await ledgerExists(systemRoot) ? "" :
       " This installation has no state upgrade ledger. If a release that already included these upgrades created its state (for example, provisioning that skipped the baseline), its data is current: inspect it and record that history deliberately as docs/state-upgrades.md describes instead of replaying the upgrades.";
-    const ledger = await readLedger(ledgerPath);
+    const { former, ledger } = await readLedger(systemRoot);
     const pending = upgrades.slice(ledger.applied.length);
     report("info", `${pending.length} pending state upgrade(s).`);
     // An apply's check and apply of one upgrade share its plan: an upgrade that names its inputs publishes what its
@@ -328,12 +320,16 @@ async function runStateUpgrades({
       // what it prepared and nothing it read has changed since.
       for (const upgrade of pending) await run(upgrade, false);
       if (!apply) return { pending: pending.map(upgrade => upgrade.id), applied: [] };
+      if (former) {
+        await moveLedgerIn(systemRoot, ledger);
+        report("info", "Moved the state upgrade ledger into the editor's private state.");
+      }
       const applied = [];
       for (const upgrade of pending) {
         await run(upgrade, true);
         await plans.get(upgrade.id).discard();
         ledger.applied.push({ id: upgrade.id, completedAt: new Date().toISOString() });
-        await writeLedger(ledgerPath, ledger);
+        await writeLedger(systemRoot, ledger);
         applied.push(upgrade.id);
         report("info", `${upgrade.id}: completed and recorded.`);
       }
@@ -344,7 +340,8 @@ async function runStateUpgrades({
   };
   if (!apply) return upgradeState();
   await mkdir(upgradeRoot, { recursive: true, mode: 0o700 });
-  return withUpgradeLock(upgradeRoot, upgradeState);
+  await makeLedgerFolder(systemRoot);
+  return withUpgradeLock(ledgerRoot, upgradeState);
 }
 
 /**
@@ -369,7 +366,7 @@ async function maintainStateUpgradeBackups({ systemRoot, dryRun = false, now = D
   }
   const busy = () => ({ ...result, status: "busy", issues: [{ code: "upgrade_backup_busy" }] });
   const maintain = async () => {
-    const ledger = await readLedger(path.join(upgradeRoot, "applied.json"));
+    const { ledger } = await readLedger(systemRoot);
     const completed = new Map(ledger.applied.map(entry => [entry.id, Date.parse(entry.completedAt)]));
     const cutoff = Number(now) - 14 * 86400000;
     if (!Number.isFinite(cutoff)) throw new Error("Invalid backup maintenance time.");
@@ -423,10 +420,10 @@ async function maintainStateUpgradeBackups({ systemRoot, dryRun = false, now = D
     if (result.issues.length) result.status = "partial";
     return result;
   };
-  if (!dryRun) return withUpgradeLock(upgradeRoot, maintain, { busy });
+  if (!dryRun) return withUpgradeLock(await makeLedgerFolder(systemRoot), maintain, { busy });
   // A dry run only reports: it never takes the lock, but respects one held.
   try {
-    await lstat(path.join(upgradeRoot, "apply.lock"));
+    await lstat(path.join(ledgerFolder(systemRoot), "apply.lock"));
     return busy();
   } catch (error) {
     if (error.code !== "ENOENT") throw error;

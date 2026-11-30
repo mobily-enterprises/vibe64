@@ -70,8 +70,8 @@ async function workspace(t, { active, archived, turns = 40 }) {
       await store.publishSessionArchive(sessionId);
     }
   }
-  await mkdir(path.join(systemRoot, "upgrades"), { recursive: true, mode: 0o700 });
-  await writeFile(path.join(systemRoot, "upgrades/applied.json"), JSON.stringify({ version: 1,
+  await mkdir(path.join(systemRoot, "editor-private/upgrades"), { recursive: true, mode: 0o700 });
+  await writeFile(path.join(systemRoot, "editor-private/upgrades/applied.json"), JSON.stringify({ version: 1,
     applied: (await upgradeIdsBefore(chatUpgradeId)).map((id) => ({ id, completedAt: "2026-11-24T00:00:00.000Z" })) }));
   const messages = [];
   return {
