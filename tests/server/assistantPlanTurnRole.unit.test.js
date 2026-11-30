@@ -92,7 +92,7 @@ test("a conversation turn works on the plan with its chat's role: Senior's in a 
   assert.deepEqual(f.handoffs.map(({ operation }) => operation), ["new", "handoff"]);
 });
 
-test("the plan command's check of a Passes item gives Genesis the session's connected copies' roots", async t => {
+test("the plan command's check of a Passes item gives Genesis the session's connected copies' roots and its source as the project root", async t => {
   const listed = [];
   const f = await planCommand(t, { connected: ["ui-kit", "billing"], listPasses: async (options) => {
     listed.push(options);
@@ -101,8 +101,10 @@ test("the plan command's check of a Passes item gives Genesis the session's conn
   f.turn({ mode: "senior", resolvedMode: "senior", reason: "conversation", stage: null });
   await f.write("write", `${PLAN}\n## Passes\n\n- [ ] Security pass: whole app\n`);
   assert.match(await f.planText(), /- \[ \] Security pass: whole app/u);
+  // A session's source is its clone's own root, so Genesis takes it as the project root without asking Git.
   assert.deepEqual(listed, [{ projectRoot: f.source,
-    connectedRoots: ["ui-kit", "billing"].map((name) => path.join(path.dirname(f.source), "connected", name)) }]);
+    connectedRoots: ["ui-kit", "billing"].map((name) => path.join(path.dirname(f.source), "connected", name)),
+    rootMode: "directory" }]);
 });
 
 test("a turn that may only read the plan says which turn it is, that it only reads, and how the person gets the change, never the scope refusal", async t => {
