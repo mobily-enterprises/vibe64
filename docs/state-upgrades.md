@@ -2683,17 +2683,48 @@ stopped. Focused evidence: `privateSecretStores.unit.test.js`,
 
 ### What the release after this one removes
 
-The next release's upgrade removes each old copy, only where its private copy is
-verified: an old file whose sha256 is the one recorded when it was copied, or
-the same as its private copy. Any other old file (one changed since it was
-copied, one never copied because a private copy differed, one that turned up
-after the copy) stops it, in check and apply alike, before anything is removed,
-naming each file and why, never a value: inspect each, keep what matters in the
-private state, and remove the old one by hand. It removes the store folders it
-empties, never an engine's home or a Colleague scope folder, and leaves a
-project archive still being built where it is. It keeps the private copies and
-`converted-stores.json`, and changes no reader: from this release every reader
+The next release's upgrade, `20261202-former-secret-stores-removed` (below),
+removes each old copy whose private copy is verified, and refuses, naming each
+file, where one is not. It changes no reader: from this release every reader
 already reads only the private state.
+
+## Old copies of the stores that may hold secrets removed (`20261202-former-secret-stores-removed`)
+
+The release before (`20261201-private-secret-stores`, above) copied each file of
+the stores that may hold secrets into the editor's private state and from then
+on read only that copy, leaving the old copies below the state root, unread, so
+a release put back still found them. This upgrade removes each old copy whose
+private copy is verified: its sha256 is the one
+`editor-private/converted-stores.json` recorded when it was copied, or its
+private copy's (Core's `privateStores.js`, `removeFormerStores`). A key the
+person removed since it was copied counts as verified: its old copy goes too.
+
+Any other old file stops it, in check and in apply, before anything is removed:
+one changed since it was copied (a release put back kept writing there), one
+never copied (one that turned up after the copy, which a session can write), one
+that differs from its private copy, and a link or another kind of file where a
+store's file or folder should be. The refusal names each file and why, never a
+value: inspect each, keep what matters in the private state, remove the old one
+by hand, and apply again. A check in the same run as `20261201` (state taken in
+from before it: a restore, a moved state root, a dev machine's state) counts the
+files that upgrade will copy as verified by its copy; the apply, which follows
+it, checks them again.
+
+It removes the folders a store held alone that it empties (a project's `env/`,
+`upgrades/backups/` and `upgrades/` itself, a finished archive's folders below
+`project-archives/`), never an engine's home, a Colleague scope folder or
+`project-archives/` itself. A project archive still being built, or finished
+where it was built and not yet moved into the private state, is the archiver's:
+it is left where it is, counted and never named as unverified, and the archiver
+moves it in itself. It keeps the private copies and `converted-stores.json`.
+Every file it removes has a verified private copy, so it keeps no backup; a
+retry removes what is left. Run it as the OS user that owns the state, with
+Vibe64 and every session process stopped. Focused evidence:
+`privateSecretStores.unit.test.js` and `stateUpgrades.unit.test.js`.
+
+Putting the release before back after this upgrade: it does not start (the
+ledger is newer). Putting back a release before `20261201` is not supported once
+this has run: its stores are gone from where it reads them.
 
 ## Auto plan handoff (no upgrade)
 
