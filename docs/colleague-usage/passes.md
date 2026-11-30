@@ -48,8 +48,9 @@ Under each pass is a button for each run Genesis offers for it:
 - **Deep (212 files, 18,450 lines)** runs the pass over the whole app item by
   item: the AI writes a checklist of every file of the project's own code and
   everything the pass adds, reads each one in full and ticks it only with
-  evidence you can check. The list says **Deep reads every file: it takes much
-  longer and uses far more of your AI's allowance.**
+  evidence you can check. The checklist is in the plan's **Progress** tab
+  (the plan icon), never in a separate file. The list says **Deep reads every
+  file: it takes much longer and uses far more of your AI's allowance.**
 
 When the project has connected repositories (**Project settings → Connected
 repositories**), every run covers this session's own copies of them too, at

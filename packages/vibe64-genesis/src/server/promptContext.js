@@ -29,11 +29,15 @@ const QUESTION_CONTRACT = Object.freeze([
 // The plan commands' inputs. Every session conversation has the plan command, and each engine builds this guidance as
 // its process starts or resumes a conversation, so every turn after a release has the current inputs, a plan's pass
 // included, whose message carries only its pass instructions. A Senior or Junior turn's plan guidance repeats them.
+// Genesis keeps a pass's checklist in the plan its host keeps for the person, when it keeps one; this answers that
+// for Vibe64, in Progress because a pass turn may change only its own Passes item in Plan, and also for a Genesis that
+// still names a file for it.
 const VIBE64_PLAN_COMMAND_INSTRUCTIONS = "Plans: each `vibe64-helper plan` operation takes a JSON object on stdin with only the fields `vibe64-helper plan --help` gives it. " +
   "Each document has one name both ways: a read returns the Plan as text and the Progress as progressText; new and write take the Plan as text, and progress-write takes the whole new Progress as progressText, the name a read returns it under; text is always the Plan. " +
   "Writes require expectedRevision and expectedProgressRevision from the latest paired read. write and progress-write replace the whole Plan or Progress, so build them from every page and pass readThrough: only the read's last page (hasMore false) returns it, and so does each write's answer. " +
   "A field an operation does not read, or a missing required one, is refused and changes nothing: correct the input as the refusal says. " +
-  "These are the plan commands' current inputs; they replace any different ones earlier in this conversation.";
+  "These are the plan commands' current inputs; they replace any different ones earlier in this conversation. " +
+  "A Genesis pass's checklist (a deep run's, or a UI masterclass pass's plan) is the plan it runs in, saved with `vibe64-helper plan` in that plan's Progress even where Genesis names a file for it, never as a second copy; the folder Genesis names in Git's own directory keeps only the pass's working files.";
 const MANAGED_PREVIEW_INSTRUCTIONS = Object.freeze([
   "The Vibe64-managed preview is the canonical application server; never start a duplicate or replacement server. If it is unavailable, report that blocker. Describe only rendered browser evidence.",
   "When adopting an authenticated app, or when its login blocks Preview inspection, inspect identity support/names with `vibe64-helper preview status`; prefer `vibe64-helper preview browser identity <configured-name>` to requesting passwords. If unconfigured, ask which existing accounts (email/login/user ID) represent admin, other required roles and the default; reuse prior answers and wait for their choices before configuring access. Never infer admin rights from names or the Vibe64 viewer.",

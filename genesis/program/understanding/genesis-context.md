@@ -225,6 +225,12 @@ contribution gives the plan commands' current inputs
 `progressText` both ways, the paired revisions, whole documents with
 `readThrough`, the refusal of a field an operation does not read or a missing
 one, and that these replace any different wording earlier in the conversation.
+It also answers Genesis's rule that a pass's checklist is the plan its host
+keeps for the person, when it keeps one: a Genesis pass's checklist (a deep
+run's, or a UI masterclass pass's plan) is the plan it runs in, even where an
+older Genesis names a file for it, kept in that plan's Progress, since a pass
+turn may change only its own Passes item in Plan; Git's own directory keeps
+only the pass's working files.
 Each engine builds this contribution as its process starts or resumes a
 conversation (Claude's appended system prompt, Codex's developer instructions on
 each thread start and resume, OpenCode's session context), so after a release
