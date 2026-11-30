@@ -7,7 +7,7 @@
 // by operations: the first ask answers `202` with them running; once the stand-in moved on (`advance()`) the same ask
 // answers `200` with the page, a first page for 30 seconds. Each line is `{ at, instance, name, unit, text, error }`,
 // `unit` its service or `start` (a release task's, which runs as its machine's start), `error` whether it reads as
-// one, each of the service's secrets masked as `[secret]`. What an instance printed is a test's (`set`), else one line
+// one, each of the service's secrets and its instances' (the app's secrets they took too) masked as `[secret]`. What an instance printed is a test's (`set`), else one line
 // naming its start.
 // STAND-IN ONLY: a line's time is when the stand-in first read or was given it, one microsecond after the last, and a
 // line is an error by its words alone (no journald priority); a cursor carries that time only; every instance's host
@@ -130,7 +130,9 @@ function createStandInServiceLogs({ failure, answer, nextId, at, now }, instance
       return answer(202, { instances: instancesView, units, lines: null, before: null, after: null, more: false, readAt: null, operations: operations.map((one) => ({ ...one })) });
     }
 
-    const secrets = Object.values(service.secrets ?? {}).filter(Boolean).map(String);
+    // The service's secrets, and each read instance's (the app's secrets it took among them: secrets.js).
+    const secrets = [...new Set([service.secrets, ...read.map((one) => one.secrets)].flatMap((held) => Object.values(held ?? {})).filter(Boolean).map(String))]
+      .sort((one, other) => other.length - one.length);
     const masked = (line) => secrets.reduce((done, secret) => done.split(secret).join("[secret]"), line);
     const all = read.flatMap((instance) => linesOf(instance).map((line, index) => ({ ...line, instance, index })))
       .filter((line) => (unit === null || line.unit === unit)

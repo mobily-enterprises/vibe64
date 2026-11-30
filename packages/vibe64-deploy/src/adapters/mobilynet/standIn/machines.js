@@ -184,7 +184,17 @@ function createStandInMachines(world, { releases }) {
   /** A project's release keys, oldest first, as a sign request checks its key against them. @param {string} projectId */
   const releaseKeysOf = (projectId) => (releaseKeys.get(projectId) ?? []).map(keyView);
 
-  return Object.freeze({ request, advance, controls, addReleaseKey, removeReleaseKey, releaseKeysOf });
+  /**
+   * A machine's app the caller's key reaches, with its machine, or null (a machine app's secrets, secrets.js).
+   * @param {any} caller @param {string} machineId @param {string} name
+   */
+  function appOf(caller, machineId, name) {
+    const machine = machineOf(caller, machineId);
+    const app = machine ? apps.get(machine.id)?.get(name) : null;
+    return app ? { machine, app } : null;
+  }
+
+  return Object.freeze({ request, advance, controls, addReleaseKey, removeReleaseKey, releaseKeysOf, appOf });
 }
 
 export { createStandInMachines };

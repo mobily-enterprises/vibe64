@@ -39,13 +39,16 @@ import { prebuiltTar } from "./prebuilt.js";
 
 // mobilynet's refusals that a retry of the same request would only repeat: the step waits for a person (a new key, a
 // raised quota, more capacity, a choice) rather than for time, or (`host_not_updated`) for mobilynet to update a
-// machine's server, which sending the request again, a prebuilt release's whole output with it, doesn't hasten.
+// machine's server, which sending the request again, a prebuilt release's whole output with it, doesn't hasten. A
+// secret's read refused for its proof (a code missing, wrong or used, a key that may not read) waits for the person's
+// next code: sent again, a wrong code only counts towards their lock (`authenticator_locked`, which waits for time).
 const REFUSALS = new Set([
   "unauthenticated", "key_expired", "key_revoked", "address_not_allowed", "payment_required", "organisation_suspended",
   "scope_missing", "no_capacity", "quota_exceeded", "name_taken", "size_unknown", "size_not_offered", "validation_failed",
   "invalid_request", "idempotency_key_reused", "settings_missing", "invalid_state", "need_linked", "hosted_service_linked",
   "no_previous_version", "domain_in_use", "no_backup_store", "lease_held", "spending_cap_reached", "refresh_not_running",
-  "host_not_updated"
+  "host_not_updated", "setting_restore_only", "authenticator_code_required", "authenticator_code_refused",
+  "authenticator_not_set_up", "key_creator_role_required", "secret_read_key_refused"
 ]);
 // The refusals a token source may answer by refreshing its access token, once.
 const TOKEN_REFUSALS = new Set(["unauthenticated", "key_expired"]);
@@ -195,7 +198,7 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
   }
 
   /** One exchange with mobilynet: its status, body and request id, or the failure that left no answer. */
-  async function exchange(method, path, { body, query, idempotencyKey, contentSha256, tar, release, signal, timeoutMs: givenMs }, token) {
+  async function exchange(method, path, { body, query, idempotencyKey, contentSha256, tar, release, authenticatorCode, signal, timeoutMs: givenMs }, token) {
     const upload = Buffer.isBuffer(body);
     const url = new URL(path, root);
     for (const [name, value] of Object.entries(query ?? {})) {
@@ -208,6 +211,7 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
     if (tar) Object.assign(headers, { "content-type": "application/x-tar", "mobilynet-release": release });
     if (upload || tar) headers["mobilynet-content-sha256"] = String(contentSha256 ?? "");
     if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
+    if (authenticatorCode) headers["mobilynet-authenticator-code"] = String(authenticatorCode);
     const response = await fetchImpl(url, {
       method,
       headers,
@@ -232,10 +236,11 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
    * one refresh and the same request again.
    * @param {string} method
    * @param {string} path
-   * @param {{ body?: unknown, query?: Record<string, unknown>, idempotencyKey?: string, contentSha256?: string, tar?: () => AsyncIterable<Buffer>, release?: string, signal?: AbortSignal, timeoutMs?: number }} [request]
+   * @param {{ body?: unknown, query?: Record<string, unknown>, idempotencyKey?: string, contentSha256?: string, tar?: () => AsyncIterable<Buffer>, release?: string, authenticatorCode?: string, signal?: AbortSignal, timeoutMs?: number }} [request]
    *   `body` as a Buffer is an upload, sent as it is with its SHA-256 (`contentSha256`); `tar` makes a plain tar's
-   *   body, streamed, each time it is sent, as a `release` (`prebuilt`) with its output's SHA-256; `signal` ends it early
-   *   (as no answer); `timeoutMs` gives a long poll longer than the client's own time
+   *   body, streamed, each time it is sent, as a `release` (`prebuilt`) with its output's SHA-256; `authenticatorCode`
+   *   goes as `MobilyNet-Authenticator-Code` (a secret's read); `signal` ends it early (as no answer); `timeoutMs` gives
+   *   a long poll longer than the client's own time
    */
   async function call(method, path, request = {}) {
     let refreshed = false;
@@ -331,6 +336,8 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
     const projectAt = `/v1/projects/${encodeURIComponent(projectId)}`;
     /** @param {string} kind @param {string} id */
     const at = (kind, id) => `${projectAt}/${kind}/${encodeURIComponent(id)}`;
+    /** @param {string} app @param {string} name */
+    const appSecretPath = (app, name) => `${projectAt}/apps/${encodeURIComponent(app)}/secrets/${encodeURIComponent(name)}`;
     return Object.freeze({
       projectId,
       /**
@@ -395,7 +402,9 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
        * the project to its instances. Its instances times its size count against the project's vCPU and memory quotas
        * (`429 quota_exceeded`), and a project at its spending cap makes none (`409 spending_cap_reached`). `task` names a
        * task of the release's declaration its first refresh runs once before any instance starts, as a release's.
-       * @param {{ name: string, region: string, exposure?: "public" | "internal", size: string, instances: number, app: { name?: string, version: string }, settings?: Record<string, unknown>, secrets?: Record<string, string>, routes?: Array<{ host: string, tls?: "edge", take?: boolean }>, connections?: Array<{ to: string, port: number }>, healthCheck?: object, drainSeconds?: number, tags?: Record<string, string>, task?: string }} spec
+       * `secretsApp` names the app of the project whose secrets (listAppSecrets) the service takes as each release or
+       * settings refresh starts, its own app's unless named (a PATCH names another).
+       * @param {{ name: string, region: string, exposure?: "public" | "internal", size: string, instances: number, app: { name?: string, version: string }, settings?: Record<string, unknown>, secrets?: Record<string, string>, routes?: Array<{ host: string, tls?: "edge", take?: boolean }>, connections?: Array<{ to: string, port: number }>, healthCheck?: object, drainSeconds?: number, tags?: Record<string, string>, secretsApp?: string, task?: string }} spec
        * @param {{ idempotencyKey: string }} context
        */
       createService: (spec, { idempotencyKey }) => call("POST", `${projectAt}/services`, { body: spec, idempotencyKey }),
@@ -431,6 +440,34 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
        * `[{ quota, unit, limit, used }]`, `machines`, `vcpus`, `memoryGib` and `diskGib` among them.
        */
       readQuotas: async () => (await call("GET", `${projectAt}/quotas`)).quotas,
+      /**
+       * The secrets of one app of the mobilynet project (`services:read`), at most 100 by name: each its name, `setAt`,
+       * `setBy` and `revision` (the `asr_…` id of the value it holds), never a value. Every App Service taking the
+       * app's secrets takes them as they are when its next release or settings refresh starts.
+       * @param {string} app
+       */
+      listAppSecrets: async (app) => (await call("GET", `${projectAt}/apps/${encodeURIComponent(app)}/secrets`)).items,
+      /**
+       * One app secret's value (`secrets:read`): `{ name, value, setAt, revision }`. A key a person made sends that
+       * person's fresh authenticator code (`authenticatorCode`, good for one read: `403 authenticator_code_required`,
+       * `authenticator_code_refused`, `429 authenticator_locked`); a key no person made reads only when it holds
+       * `secrets:read` alone and lives at most 10 minutes (`403 secret_read_key_refused`). `404` when none.
+       * @param {string} app @param {string} name @param {{ authenticatorCode?: string }} [proof]
+       */
+      readAppSecret: async (app, name, { authenticatorCode } = {}) => (await call("GET", appSecretPath(app, name), { authenticatorCode })).secret,
+      /**
+       * Sets one app secret (`services:manage`): `{ name, setAt, revision }`, a new revision each set. A name the
+       * release of a service taking them fixes, a link fills, or mobilynet sets is `422 validation_failed` under
+       * `name`; a value empty, past 4096 characters or with a NUL under `value`.
+       * @param {string} app @param {string} name @param {string} value @param {{ idempotencyKey: string }} context
+       */
+      putAppSecret: async (app, name, value, { idempotencyKey }) => (await call("PUT", appSecretPath(app, name), { body: { value }, idempotencyKey })).secret,
+      /**
+       * Removes one app secret (`services:manage`): `{ name, removed: true }`; `404` when none. Services keep the copy
+       * they took until their next refresh.
+       * @param {string} app @param {string} name
+       */
+      deleteAppSecret: (app, name) => call("DELETE", appSecretPath(app, name)),
       /**
        * One page of the mobilynet project's events after the id given, oldest first (`events:read`): `{ items, next }`.
        * @param {{ after?: string }} [cursor]
@@ -673,6 +710,19 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
     listVpsApps: async (vpsId) => (await call("GET", appsPath(vpsId))).items,
     /** A machine's app (`vps:read`), or null when the machine or the app is none. @param {string} vpsId @param {string} app */
     readVpsApp: async (vpsId, app) => (await orNull(() => call("GET", appsPath(vpsId, app))))?.app ?? null,
+    /**
+     * A machine's app's secrets (`vps:read`): each its name, `setAt` (null before mobilynet kept it), `required` and
+     * `restoreOnly`, never a value. Reading one (`secrets:read`) takes an app secret's proof; setting one (`vps:manage`)
+     * reaches the app at once (`{ secret, app, job }`); removing a setting (`vps:manage`) refuses a required one `422`.
+     * A restore-only one is `409 setting_restore_only` to each. @param {string} vpsId @param {string} app
+     */
+    listVpsAppSecrets: async (vpsId, app) => (await call("GET", `${appsPath(vpsId, app)}/secrets`)).items,
+    /** @param {string} vpsId @param {string} app @param {string} name @param {{ authenticatorCode?: string }} [proof] */
+    readVpsAppSecret: async (vpsId, app, name, { authenticatorCode } = {}) => (await call("GET", `${appsPath(vpsId, app)}/secrets/${encodeURIComponent(name)}`, { authenticatorCode })).secret,
+    /** @param {string} vpsId @param {string} app @param {string} name @param {string} value */
+    putVpsAppSecret: (vpsId, app, name, value) => call("PUT", `${appsPath(vpsId, app)}/secrets/${encodeURIComponent(name)}`, { body: { value } }),
+    /** @param {string} vpsId @param {string} app @param {string} name */
+    deleteVpsAppSetting: (vpsId, app, name) => call("DELETE", `${appsPath(vpsId, app)}/settings/${encodeURIComponent(name)}`),
     /**
      * Hands a machine's app a signed prebuilt release (`vps:manage`), as mn's app release --prebuilt sends it: a plain
      * tar of manifest.json, manifest.sig and output.tar, streamed from the output's file, with `MobilyNet-Release:

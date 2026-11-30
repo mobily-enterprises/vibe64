@@ -12,6 +12,8 @@ import { INSTANCE_SETTING, composedCount, ownOnReleaseNames } from "./environmen
 // processes' names are composed for the release it runs (environment.js), and which no declaration can name.
 
 const SERVICE_NAME = /^[a-z](?:[a-z0-9-]{0,38}[a-z0-9])?$/u;
+// An app's name, as mobilynet's releases name one.
+const APP_NAME = /^[a-z][a-z0-9-]{0,40}$/u;
 const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/u;
 const EXPOSURES = Object.freeze(["public", "internal"]);
 const LIMITS = Object.freeze({ instances: 100, routes: 20, connections: 20, minDrainSeconds: 30, maxDrainSeconds: 600, logsKeptDays: 2 });
@@ -24,6 +26,9 @@ const HEALTH_CHECK_BOUNDS = Object.freeze({ intervalSeconds: [2, 60], timeoutSec
 const MAX_SECRET = 4096;
 // The refreshes that keep the release a service runs (serviceEngine.js SAME_RELEASE; this stand-in has no base change).
 const SAME_RELEASE = Object.freeze(["settings", "size"]);
+// The refreshes that take the app's secrets as they start (secrets.js): a release's and a change of settings; a size
+// change, like a restart or a scale-out, starts its instances with the copy the service took.
+const TAKING_SECRETS = Object.freeze(["create", "release", "rollback", "settings"]);
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The first service of a release's declaration with a port: the one the load balancer sends to. @param {any} declaration */
@@ -122,6 +127,13 @@ function fieldsOf(invalid, input, current = {}) {
     const checked = connectionsOf(input.connections ?? []);
     if (checked.errors) return { refusal: invalid(checked.errors) };
     fields.connections = checked.connections;
+  }
+  // The app of the project whose secrets the service takes (secrets.js), its own unless named.
+  if (input.secretsApp !== undefined) {
+    if (typeof input.secretsApp !== "string" || !APP_NAME.test(input.secretsApp)) {
+      return { refusal: invalid({ secretsApp: "An app's name: a lowercase letter, then up to 40 lowercase letters, digits and hyphens." }) };
+    }
+    fields.secretsApp = input.secretsApp;
   }
   return { fields };
 }
@@ -256,14 +268,38 @@ function releaseRefusal(service, declaration, values, most) {
   return missing.length > 0 ? { code: "settings_missing", message: settingsMissingWords(missing), details: { settings: missing } } : null;
 }
 
-/** What a service's instances run now, or what a refresh moves them to. @param {any} service @param {any} [refresh] */
+/** The app whose secrets a service takes (secrets.js): the one it names, else its own. @param {any} service */
+const secretsAppOf = (service) => service.secretsApp ?? service.app;
+
+/**
+ * A service's own values under names it takes from its app's secrets (one writer per name: secrets.js), as field
+ * errors under `settings.<name>` or `secrets.<name>`, or null.
+ * @param {{ settings?: Record<string, unknown>, secrets?: Record<string, unknown> }} own @param {Iterable<string>} names
+ */
+function ownOnAppSecrets(own, names) {
+  const taken = new Set(names);
+  const errors = {};
+  for (const field of ["settings", "secrets"]) {
+    for (const name of Object.keys(own[field] ?? {}).filter((one) => !one.includes(".") && taken.has(one))) {
+      errors[`${field}.${name}`] = "Held by the service too: remove it with this release.";
+    }
+  }
+  return Object.keys(errors).length > 0 ? errors : null;
+}
+
+/**
+ * What a service's instances run now, or what a refresh moves them to: its own settings and secrets, and the app's
+ * secrets it took (secrets.js), or the ones the refresh took as it started.
+ * @param {any} service @param {any} [refresh]
+ */
 function specOf(service, refresh = null) {
   const target = refresh?.target ?? {};
+  const taken = Object.fromEntries(Object.entries(refresh?.appSecrets ?? service.appSecretsTaken ?? {}).map(([name, one]) => [name, one.value]));
   return {
     version: refresh ? refresh.toVersion : service.version,
     size: target.size ?? service.size,
     settings: target.settings ?? service.settings,
-    secrets: target.secrets ?? service.secrets
+    secrets: { ...(target.secrets ?? service.secrets), ...taken }
   };
 }
 
@@ -292,6 +328,17 @@ function createStandInServiceEngine(world, parts) {
   /** Whether an instance never gets healthy: every one, or those `instancesUnhealthy`'s function picks. @param {any} instance */
   const unhealthy = (instance) => (typeof faults.instancesUnhealthy === "function"
     ? faults.instancesUnhealthy(instance) === true : Boolean(faults.instancesUnhealthy));
+
+  /**
+   * A refresh's refusal when the service would hold a value of its own under a name of the app's secrets it took (one
+   * writer per name): `validation_failed` under `secrets.<name>`, or null.
+   * @param {any} service @param {any} refresh
+   */
+  function ownOnTaken(service, refresh) {
+    const own = { settings: refresh.target?.settings ?? service.settings, secrets: refresh.target?.secrets ?? service.secrets };
+    const errors = ownOnAppSecrets(own, Object.keys(refresh.appSecrets ?? {}));
+    return errors ? { code: "validation_failed", message: `Check ${Object.keys(errors).join(", ")}.`, details: { fieldErrors: errors } } : null;
+  }
 
   /** Starts one instance of a service with what it runs (`spec`) and its own `_mobilynet`, pending until healthy. */
   function startInstance(service, spec, refreshId) {
@@ -424,6 +471,7 @@ function createStandInServiceEngine(world, parts) {
       ...(target.size ? { size: target.size } : {}),
       ...(target.settings ? { settings: { ...target.settings } } : {}),
       ...(target.secrets ? { secrets: { ...target.secrets } } : {}),
+      ...(refresh.appSecrets ? { appSecretsTaken: structuredClone(refresh.appSecrets) } : {}),
       lastError: null
     });
     syncRoutes(service);
@@ -487,6 +535,8 @@ function createStandInServiceEngine(world, parts) {
       // currentRefresh): its instances and task start with them, the version it runs keeps its own, and the service
       // takes them only once it succeeded.
       if (refresh.brought) refresh.target = { ...refresh.target, ...withBrought(service, refresh.brought) };
+      // It takes the app's secrets as they are now; the service keeps that copy only once it succeeded.
+      if (TAKING_SECRETS.includes(refresh.kind)) refresh.appSecrets = hooks.appSecretsOf(service.projectId, secretsAppOf(service));
       Object.assign(refresh, { state: "building", startedAt: at(), buildId: release?.buildId ?? null });
       refresh.steps.push(stepOf("build_started", null, refresh.buildId));
       // A build done already passes in the same step (`instantBuilds`), as mobilynet's reconcile passes a reused one.
@@ -498,7 +548,7 @@ function createStandInServiceEngine(world, parts) {
       failRefresh(service, refresh, { code: "app_build_failed", message, details: { buildId: release.buildId } }, "build_failed");
       return;
     }
-    const refused = releaseRefusal(service, release.declaration, specOf(service, refresh), world.settingsMax(service.region));
+    const refused = ownOnTaken(service, refresh) ?? releaseRefusal(service, release.declaration, specOf(service, refresh), world.settingsMax(service.region));
     if (refused) {
       failRefresh(service, refresh, refused, "build_failed");
       return;
@@ -613,4 +663,7 @@ function createStandInServiceEngine(world, parts) {
   });
 }
 
-export { INSTANCE_SETTING, broughtOf, createStandInServiceEngine, fieldsOf, settingsMissing, settingsMissingWords, specOf, tooManySettings, valueErrors, valuesOf, withBrought };
+export {
+  APP_NAME, INSTANCE_SETTING, broughtOf, createStandInServiceEngine, fieldsOf, ownOnAppSecrets, secretsAppOf, settingsMissing, settingsMissingWords, specOf,
+  tooManySettings, valueErrors, valuesOf, withBrought
+};

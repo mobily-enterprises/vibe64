@@ -1,7 +1,8 @@
 import { INSTANCE_SIZES, isRecord, pageOf, projectLabel, tagsMatch, tagsOf, thingName } from "./catalogue.js";
 import { environmentOf, isLinkKey, ownOnReleaseNames, releaseNameProblem } from "./environment.js";
 import {
-  broughtOf, createStandInServiceEngine, fieldsOf, settingsMissing, settingsMissingWords, specOf, tooManySettings, valueErrors, valuesOf, withBrought
+  APP_NAME, broughtOf, createStandInServiceEngine, fieldsOf, ownOnAppSecrets, secretsAppOf, settingsMissing, settingsMissingWords, specOf, tooManySettings,
+  valueErrors, valuesOf, withBrought
 } from "./serviceEngine.js";
 import { createStandInServiceLogs } from "./serviceLogs.js";
 import { TASK_NAME } from "./releases.js";
@@ -34,11 +35,11 @@ import { TASK_NAME } from "./releases.js";
 // format (valueErrors); and it leaves its instances at most as many names as its region says (world.settingsMax),
 // composed for the release.
 // A refresh's values are checked again against its release once it built (serviceEngine.js releaseRefusal).
+// A service takes the secrets of its `secretsApp` (its own app unless named) as each refresh starts (secrets.js).
 // STAND-IN ONLY: ids are the stand-in's own (`svc_s000123`), a connection makes no allow rule (`ruleId` null), no
 // value is held to mobilynet's bytes for all of a service's settings, and unlinking a link made ahead queues a settings
 // refresh rather than changing its refresh ahead.
 
-const APP_NAME = /^[a-z][a-z0-9-]{0,40}$/u;
 const OPEN_REFRESH = Object.freeze(["queued", "building", "rolling", "aborting"]);
 const RUNNING_REFRESH = Object.freeze(["building", "rolling", "aborting"]);
 // The refreshes that move a service to another release; the others (settings, size) keep the one it runs.
@@ -116,6 +117,24 @@ function standInControls({ services, instances, refreshesOf, logs, view, instanc
   });
 }
 
+/** A refresh as mobilynet shows it. @param {any} refresh */
+const refreshView = (refresh) => (refresh ? {
+  id: refresh.id,
+  serviceId: refresh.serviceId,
+  kind: refresh.kind,
+  state: refresh.state,
+  fromVersion: refresh.fromVersion,
+  toVersion: refresh.toVersion,
+  buildId: refresh.buildId,
+  held: false,
+  task: refresh.task ?? null,
+  steps: structuredClone(refresh.steps),
+  error: refresh.error ? structuredClone(refresh.error) : null,
+  createdAt: refresh.createdAt,
+  startedAt: refresh.startedAt,
+  finishedAt: refresh.finishedAt
+} : null);
+
 /**
  * @param {any} world the stand-in's world
  * @param {object} parts
@@ -135,7 +154,7 @@ function createStandInServices(world, { releases, network }) {
     return service ? releaseOf(service, instance.version)?.declaration ?? null : null;
   });
   /** What else holds a name in a mobilynet project (its hosted services), and what a deleted service's links do. */
-  const hooks = { nameTaken: () => false, consumerGone: () => {}, refreshFailed: () => {} };
+  const hooks = { nameTaken: () => false, consumerGone: () => {}, refreshFailed: () => {}, appSecretsOf: () => ({}) };
 
   const { invalid } = releases;
   const { notFound } = world;
@@ -159,6 +178,8 @@ function createStandInServices(world, { releases, network }) {
   const releaseOf = (service, version) => (version ? releases.named(service.projectId, service.app, version) : null);
   /** The declaration of the release a service runs, or null before its first. @param {any} service */
   const declarationOf = (service) => releaseOf(service, service.version)?.declaration ?? null;
+  /** A service's own values under its app's secrets' names, as field errors, or null. @param {any} service @param {any} own */
+  const clashOf = (service, own) => ownOnAppSecrets(own, Object.keys(hooks.appSecretsOf(service.projectId, secretsAppOf(service))));
   /** A public service's own name, the thing's (not a DNS target); null for an internal one. @param {any} service */
   const targetOf = (service) => (service.exposure === "public" ? thingName(service) : null);
   /** The routes sending to a service. @param {any} service */
@@ -205,29 +226,13 @@ function createStandInServices(world, { releases, network }) {
       connections: service.connections.map((connection) => ({ ...connection, ruleId: null })),
       internalName: internalName(service),
       tags: { ...service.tags },
+      secretsApp: secretsAppOf(service),
+      appSecrets: Object.entries(service.appSecretsTaken ?? {}).map(([name, one]) => ({ name, revision: one.revision })).sort((one, other) => (one.name < other.name ? -1 : 1)),
       lastError: service.lastError ? structuredClone(service.lastError) : null,
       createdAt: service.createdAt,
       changedAt: service.changedAt
     };
   }
-
-  /** A refresh as mobilynet shows it. @param {any} refresh */
-  const refreshView = (refresh) => (refresh ? {
-    id: refresh.id,
-    serviceId: refresh.serviceId,
-    kind: refresh.kind,
-    state: refresh.state,
-    fromVersion: refresh.fromVersion,
-    toVersion: refresh.toVersion,
-    buildId: refresh.buildId,
-    held: false,
-    task: refresh.task ?? null,
-    steps: structuredClone(refresh.steps),
-    error: refresh.error ? structuredClone(refresh.error) : null,
-    createdAt: refresh.createdAt,
-    startedAt: refresh.startedAt,
-    finishedAt: refresh.finishedAt
-  } : null);
 
   /** An instance as mobilynet shows it. @param {any} service @param {any} instance */
   const instanceView = (service, instance) => ({
@@ -384,6 +389,8 @@ function createStandInServices(world, { releases, network }) {
     const refused = connectableRefusal(projectId, null, fields.connections) ?? routesRefusal(projectId, null, fields.routes)
       ?? world.admit(projectId, taking(fields.instances, fields.size));
     if (refused) return refused;
+    const clash = clashOf({ projectId, app, secretsApp: fields.secretsApp }, values.values);
+    if (clash) return invalid(clash);
     const { routes: asked, ...kept } = fields;
     const service = {
       id: nextId("svc"),
@@ -396,6 +403,7 @@ function createStandInServices(world, { releases, network }) {
       healthPath: null,
       ...values.values,
       tags: tagged.tags,
+      appSecretsTaken: {},
       state: "creating",
       lastError: null,
       createdAt: at(),
@@ -411,7 +419,7 @@ function createStandInServices(world, { releases, network }) {
     return answer(202, { service: view(service), refresh: refreshView(refresh) });
   }
 
-  /** `PATCH /v1/services/{id}` (changeService): its count, size, health check, drain, routes, connections or tags. */
+  /** `PATCH /v1/services/{id}` (changeService): its count, size, health check, drain, routes, connections, tags or secretsApp. */
   function change(service, body) {
     const input = isRecord(body) ? body : {};
     const checked = fieldsOf(invalid, input, service);
@@ -440,7 +448,8 @@ function createStandInServices(world, { releases, network }) {
     }
     const { size, routes: asked, ...rest } = fields;
     patch(service, { ...rest, ...(tagged ? { tags: tagged.tags } : {}) });
-    if (tagged) event(service, "service.changed", { fields: ["tags"] });
+    const named = [...(tagged ? ["tags"] : []), ...(rest.secretsApp !== undefined ? ["secretsApp"] : [])];
+    if (named.length > 0) event(service, "service.changed", { fields: named });
     if (asked) askRoutes(service, asked);
     let refresh = null;
     if (size && size !== service.size) {
@@ -468,6 +477,8 @@ function createStandInServices(world, { releases, network }) {
     const ahead = settingsAhead(service);
     const picked = (from) => Object.fromEntries(Object.entries(from).filter(([name]) => isLinkKey(name)));
     const target = { settings: { ...values.values.settings, ...picked(ahead.settings) }, secrets: { ...values.values.secrets, ...picked(ahead.secrets) } };
+    const clash = clashOf(service, values.values);
+    if (clash) return invalid(clash);
     const crowded = tooManySettings(target, world.settingsMax(service.region), declaration);
     if (crowded) return invalid(crowded);
     if (service.version) {
@@ -519,7 +530,7 @@ function createStandInServices(world, { releases, network }) {
     if (named) return { refusal: invalid(named) };
     if (refreshesOf(service.id).some((one) => OPEN_REFRESH.includes(one.state))) return read;
     const values = withBrought(service, read.brought);
-    const refused = tooManySettings(values, world.settingsMax(service.region), release.declaration) ?? ownOnReleaseNames(release.declaration, values)
+    const refused = clashOf(service, values) ?? tooManySettings(values, world.settingsMax(service.region), release.declaration) ?? ownOnReleaseNames(release.declaration, values)
       ?? valueErrors(release.declaration, values);
     if (refused) return { refusal: invalid(refused) };
     const missing = settingsMissing(release.declaration, values);
@@ -708,6 +719,10 @@ function createStandInServices(world, { releases, network }) {
     },
     linkConsumer,
     linkSettings,
+    /** The releases the live App Services taking an app's secrets run or move to: their names are theirs (secrets.js). */
+    declarationsTaking: (projectId, app) => [...services.values()]
+      .filter((one) => one.projectId === projectId && secretsAppOf(one) === app && !["deleting", "deleted"].includes(one.state))
+      .flatMap((one) => [declarationOf(one), refreshAhead(one)?.declaration]).filter(Boolean),
     linkSettingsAhead,
     dropLinkSettings,
     nameTaken,

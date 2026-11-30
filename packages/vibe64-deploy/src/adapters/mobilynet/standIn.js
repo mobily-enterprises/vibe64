@@ -4,6 +4,7 @@ import { createStandInMachines } from "./standIn/machines.js";
 import { createStandInNetwork } from "./standIn/network.js";
 import { prices } from "./standIn/prices.js";
 import { createStandInReleases } from "./standIn/releases.js";
+import { createStandInSecrets } from "./standIn/secrets.js";
 import { createStandInServices } from "./standIn/services.js";
 import { createStandInSignRequests } from "./standIn/signRequests.js";
 
@@ -28,8 +29,12 @@ import { createStandInSignRequests } from "./standIn/signRequests.js";
 // engine's key holds (ENGINE_SCOPES) unless made with `scopes`; `addKey` makes others, of a project or of the
 // organisation (`projectId: null`, which reaches every project), and `GET /v1/whoami` names any of them as mobilynet
 // does. A request without a known key answers `401 unauthenticated` (but `GET /v1/prices`, which needs none), a revoked
-// one `401 key_revoked`, an expired one `401 key_expired`; a route needing a scope the key lacks `403 scope_missing`;
-// another project's things `404`, as if there were none.
+// one `401 key_revoked`, an expired one (or one past its `lifeSeconds`) `401 key_expired`; a route needing a scope the
+// key lacks `403 scope_missing`; another project's things `404`, as if there were none. A key `addKey` makes with a
+// `creator` is that person's, whose authenticator's codes (`authenticatorCode(token)`) prove its reads of a secret;
+// `mintKey` mints a key no person made, as an organisation key mints one (secrets:read alone, living at most 10
+// minutes). App secrets and a machine app's secrets, with the rule a read of one keeps, are standIn/secrets.js's; the
+// engine's key holds no `secrets:read`.
 //
 // Everything moves on only when `advance()` runs (tests call it; `autoAdvance` runs it before every request): releases
 // build, refreshes take a step, hosted services boot, links turn active. Faults, each a switch on `faults`:
@@ -84,6 +89,8 @@ const FAULTS = Object.freeze([
 // The bodies the stand-in reads as an upload's bytes: a release's tarball, gzip or (a prebuilt release) plain.
 const UPLOAD_TYPES = Object.freeze(["application/gzip", "application/x-tar"]);
 const LEASE_MAX_SECONDS = 3600;
+// The longest a minted key holding secrets:read may live (mobilynet's mint rule).
+const MINT_READ_SECONDS = 600;
 const LEASE_TEXT = 200;
 // mobilynet's Idempotency-Key: 1 to 128 printable characters (its idempotency.js).
 const IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,128}$/u;
@@ -95,6 +102,11 @@ const ROUTES = Object.freeze([
   [`^/v1/projects/${ID}/events$`, { GET: "events:read" }],
   [`^/v1/projects/${ID}/(domains|routes)(/${ID})?(/actions/check)?$`, { GET: "network:read", POST: "network:manage", PATCH: "network:manage", DELETE: "network:manage" }],
   [`^/v1/projects/${ID}/apps/${ID}/releases$`, { POST: "services:deploy" }],
+  [`^/v1/projects/${ID}/apps/${ID}/secrets$`, { GET: "services:read" }],
+  [`^/v1/projects/${ID}/apps/${ID}/secrets/${ID}$`, { GET: "secrets:read", PUT: "services:manage", DELETE: "services:manage" }],
+  [`^/v1/vps/${ID}/apps/${ID}/secrets$`, { GET: "vps:read" }],
+  [`^/v1/vps/${ID}/apps/${ID}/secrets/${ID}$`, { GET: "secrets:read", PUT: "vps:manage" }],
+  [`^/v1/vps/${ID}/apps/${ID}/settings/${ID}$`, { DELETE: "vps:manage" }],
   [`^/v1/projects/${ID}/services$`, { GET: "services:read", POST: "services:manage" }],
   [`^/v1/projects/${ID}/hosted-services$`, { GET: "hosted:read", POST: "hosted:manage" }],
   [`^/v1/projects/${ID}/spending-cap$`, { GET: "usage:read" }],
@@ -117,6 +129,8 @@ const ROUTES = Object.freeze([
   [`^/v1/sign-requests(/${ID})?(/cancel)?$`, { GET: "signatures:request", POST: "signatures:request" }]
 ].map(([pattern, methods]) => Object.freeze([new RegExp(pattern, "u"), Object.freeze(methods)])));
 const SERVICE_PATH = new RegExp(`^/v1/services/${ID}$`, "u");
+// A secret's own path, whose body's value the request log keeps as [secret].
+const SECRET_PATH = new RegExp(`^/v1/(projects|vps)/${ID}/apps/${ID}/secrets/${ID}$`, "u");
 const SERVICE_RELEASE_PATH = new RegExp(`^/v1/services/${ID}/releases$`, "u");
 const BUILD_LOG_PATH = new RegExp(`^/v1/builds/(${ID})/log$`, "u");
 const BUILD_PATH = new RegExp(`^/v1/builds/(${ID})(/actions/end)?$`, "u");
@@ -159,7 +173,11 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
   const at = () => now().toISOString();
   /** @type {Map<string, any>} each mobilynet project of the organisation */
   const projects = new Map();
-  /** @type {Map<string, { id: string, token: string, name: string, projectId: string | null, scopes: Set<string>, state: string }>} each key, by its token */
+  /**
+   * Each key, by its token: a person's (`creator`, whose fresh authenticator codes prove a secret's read) or none's,
+   * and when it was made and ends (`expiresAt`, null for a key that doesn't).
+   * @type {Map<string, { id: string, token: string, name: string, projectId: string | null, scopes: Set<string>, state: string, creator: any, createdAt: string, expiresAt: string | null, mintedBy: string | null }>}
+   */
   const keys = new Map();
   /** @type {Map<string, any>} each lease, by id */
   const leases = new Map();
@@ -248,6 +266,8 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
   const hosted = createStandInHosted(world, { services, prices });
   services.useHooks({ nameTaken: hosted.nameTaken, consumerGone: hosted.consumerGone, refreshFailed: hosted.refreshFailed });
   const machines = createStandInMachines(world, { releases });
+  const secrets = createStandInSecrets(world, { declarationsTaking: services.declarationsTaking, machineApp: machines.appOf });
+  services.useHooks({ appSecretsOf: secrets.takenOf });
   const signing = createStandInSignRequests(world, { releaseKeysOf: machines.releaseKeysOf, projectName: (id) => projects.get(id)?.name ?? id });
 
   /**
@@ -268,14 +288,71 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
   }
 
   /**
-   * A key: of a mobilynet project, or of the organisation (`projectId: null`). Answers its token.
-   * @param {{ projectId?: string | null, scopes?: ReadonlyArray<string> }} [key]
+   * A person's authenticator, as mobilynet's keyCreators.prove checks a code: each code it shows proves one read, and
+   * then is used; after five wrong codes it is locked (this stand-in keeps it locked). @param {string} person
    */
-  function addKey({ projectId = null, scopes: held = ENGINE_SCOPES } = {}) {
+  function authenticatorOf(person) {
+    const shown = new Set();
+    const used = new Set();
+    let wrong = 0;
+    let next = 0;
+    return {
+      person,
+      /** The code the person's authenticator shows now. */
+      code: () => {
+        next += 1;
+        const code = String(100000 + ((next * 7919) % 900000));
+        shown.add(code);
+        return code;
+      },
+      /** @param {string} code */
+      prove: (code) => {
+        if (wrong >= 5) return "locked";
+        if (used.has(code)) return "used";
+        if (!shown.has(code)) {
+          wrong += 1;
+          return "refused";
+        }
+        shown.delete(code);
+        used.add(code);
+        return "proved";
+      }
+    };
+  }
+
+  /**
+   * A key: of a mobilynet project, or of the organisation (`projectId: null`). Answers its token. `creator` names the
+   * person who made it, whose authenticator's codes (`authenticatorCode`) prove its reads of a secret; a key no person
+   * made (one minted) has none. `lifeSeconds` ends it that long after it is made.
+   * @param {{ projectId?: string | null, scopes?: ReadonlyArray<string>, creator?: string | null, lifeSeconds?: number | null, mintedBy?: string | null }} [key]
+   */
+  function addKey({ projectId = null, scopes: held = ENGINE_SCOPES, creator = null, lifeSeconds = null, mintedBy = null } = {}) {
     const id = nextId("key");
     const token = `mnk_standin_${id.slice(4)}`;
-    keys.set(token, { id, token, name: `Stand-in key ${id.slice(5)}`, projectId, scopes: new Set(held), state: "active" });
+    const createdAt = at();
+    const expiresAt = lifeSeconds === null ? null : new Date(now().getTime() + lifeSeconds * 1000).toISOString();
+    keys.set(token, {
+      id, token, name: `Stand-in key ${id.slice(5)}`, projectId, scopes: new Set(held), state: "active",
+      creator: creator ? authenticatorOf(creator) : null, createdAt, expiresAt, mintedBy
+    });
     return token;
+  }
+
+  /**
+   * A key minted by another (an organisation's key minting one for a project, mobilynet's mint rule): `secrets:read`
+   * only alone, living at most 10 minutes, and only by a key that holds it itself. Answers `{ token }`, or `{ refusal }`
+   * as mobilynet's `422 validation_failed`.
+   * @param {string} by the minting key's token
+   * @param {{ projectId: string, scopes: string[], lifeSeconds: number }} asked
+   */
+  function mintKey(by, { projectId: mintedFor, scopes: asked, lifeSeconds }) {
+    const minter = keyNamed(by);
+    if (asked.includes("secrets:read") && (asked.length !== 1 || lifeSeconds > MINT_READ_SECONDS)) {
+      return { refusal: { status: 422, code: "validation_failed", fieldErrors: { scopes: "secrets:read is minted alone, on a key that lives at most 10 minutes." } } };
+    }
+    const lacking = asked.find((scope) => !minter.scopes.has(scope));
+    if (lacking) return { refusal: { status: 422, code: "validation_failed", fieldErrors: { scopes: `The minting key doesn't hold ${lacking}.` } } };
+    return { token: addKey({ projectId: mintedFor, scopes: asked, lifeSeconds, mintedBy: minter.id }) };
   }
 
   const projectId = addProject("Production");
@@ -343,7 +420,9 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
     const found = token ? keys.get(token) : null;
     if (!found) return { refusal: failure(401, "unauthenticated", "Send an API key as Authorization: Bearer mnk_….") };
     if (found.state === "revoked") return { refusal: failure(401, "key_revoked", "This API key was revoked.") };
-    if (found.state === "expired") return { refusal: failure(401, "key_expired", "This API key has expired.") };
+    if (found.state === "expired" || (found.expiresAt && Date.parse(found.expiresAt) <= now().getTime())) {
+      return { refusal: failure(401, "key_expired", "This API key has expired.") };
+    }
     return { caller: found };
   }
 
@@ -351,14 +430,14 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
   function whoamiOf(caller) {
     const project = caller.projectId ? projects.get(caller.projectId) : null;
     return {
-      key: { id: caller.id, name: caller.name, scopes: [...caller.scopes].sort(), expiresAt: null, provider: null },
+      key: { id: caller.id, name: caller.name, scopes: [...caller.scopes].sort(), expiresAt: caller.expiresAt, provider: null },
       project: project ? { id: project.id, name: project.name, sandbox: false } : null,
       organisation: { id: "org_standin", name: "Stand-in organisation" }
     };
   }
 
   /** One request, answered `{ status, body }`. */
-  function answerOf({ method, path, params, body, idempotencyKey, contentSha256, release, authorization }) {
+  function answerOf({ method, path, params, body, idempotencyKey, contentSha256, release, authorization, authenticatorCode }) {
     if (method === "GET" && path === "/v1/prices") return answer(200, prices.answer());
     const { caller, refusal } = callerOf(authorization);
     if (refusal) return refusal;
@@ -368,9 +447,9 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
     const previous = previousTagNames(body, params);
     if (previous) return invalid(previous);
     if (autoAdvance) advance();
-    const request = { method, path, params, body, idempotencyKey, contentSha256, release, caller };
-    const answered = network.request(request) ?? services.request(request) ?? hosted.request(request) ?? machines.request(request)
-      ?? signing.request(request);
+    const request = { method, path, params, body, idempotencyKey, contentSha256, release, caller, authenticatorCode };
+    const answered = secrets.request(request) ?? network.request(request) ?? services.request(request) ?? hosted.request(request)
+      ?? machines.request(request) ?? signing.request(request);
     if (answered) return answered;
     if (/^\/v1\/leases(\/[^/]+)?$/u.test(path)) return leaseRequest(method, path, body, caller) ?? world.notFound("route");
     const buildLog = method === "GET" ? BUILD_LOG_PATH.exec(path) : null;
@@ -436,7 +515,8 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
       idempotencyKey: headers.get("idempotency-key") ?? undefined,
       contentSha256: headers.get("mobilynet-content-sha256") ?? undefined,
       release: headers.get("mobilynet-release") ?? undefined,
-      authorization: headers.get("authorization")
+      authorization: headers.get("authorization"),
+      authenticatorCode: headers.get("mobilynet-authenticator-code") ?? undefined
     };
     const answered = parseFailed ? failure(400, "invalid_request", "The body isn't JSON.") : answerOf(request);
     const requestId = answered.body?.error?.requestId ?? nextId("req");
@@ -445,11 +525,15 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
       path: url.pathname,
       query: Object.fromEntries([...new Set(url.searchParams.keys())].map((name) => [name, url.searchParams.getAll(name)])),
       idempotencyKey: request.idempotencyKey ?? null,
-      body: upload ? { upload: request.contentSha256 ?? null, ...(request.release ? { release: request.release } : {}) } : structuredClone(body ?? null),
+      body: upload ? { upload: request.contentSha256 ?? null, ...(request.release ? { release: request.release } : {}) }
+        : SECRET_PATH.test(url.pathname) && body && typeof body === "object" && "value" in body ? { ...body, value: "[secret]" } : structuredClone(body ?? null),
+      authenticatorCode: request.authenticatorCode ? "[code]" : null,
       status: answered.status,
       errorCode: answered.body?.error?.code ?? null
     });
-    return new Response(JSON.stringify(answered.body), { status: answered.status, headers: { "content-type": "application/json", "request-id": requestId } });
+    return new Response(JSON.stringify(answered.body), {
+      status: answered.status, headers: { "content-type": "application/json", "request-id": requestId, ...(answered.headers ?? {}) }
+    });
   }
 
   /** @param {string} id */
@@ -475,6 +559,19 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
     faults: world.faults,
     addProject,
     addKey,
+    mintKey,
+    /** The code a key's creator's authenticator shows now, which proves one read of a secret. @param {string} token */
+    authenticatorCode: (token) => {
+      const { creator } = keyNamed(token);
+      if (!creator) throw new Error("That key has no creator: no person made it.");
+      return creator.code();
+    },
+    /**
+     * Secrets: `app(projectId, app)` an app's with their values, `machine(vpsId, app)` a machine app's, `declare(vpsId,
+     * app, { NAME: { required, restoreOnly } })` a machine app's declared secrets, `restore(vpsId, app, name, value)`
+     * what a restore writes.
+     */
+    secrets: secrets.controls,
     /** @param {string} token */
     revokeKey: (token) => {
       keyNamed(token).state = "revoked";
