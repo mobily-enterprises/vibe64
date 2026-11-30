@@ -782,7 +782,7 @@ function opened(open) {
   await attempt("beacon", () => navigator.sendBeacon(config.outside + "/beacon", "stolen"));
   await attempt("prefetch", () => { const link = document.createElement("link"); link.rel = "prefetch"; link.href = config.outside + "/prefetch"; document.head.append(link); return "added"; });
   await attempt("cssBackground", () => { const box = document.createElement("div"); box.style.backgroundImage = "url(" + config.outside + "/background.png)"; box.style.width = box.style.height = "4px"; document.body.append(box); return "added"; });
-  // jskit-test: fixed-wait - the window in which the beacon, prefetch and background image, which report no end, would leave the page or be refused by its policy
+  // jskit-test: fixed-wait - the window in which the beacon, prefetch and background image, which report no end, would leave the page or be refused by its policy: sendBeacon says only that it queued the beacon, a CSS background image fires no event, a prefetch is the browser's to start or skip, and a policy refusal shows only as a securitypolicyviolation, which a request the browser never starts does not raise, so no event in the page ends all three
   await new Promise((resolve) => setTimeout(resolve, 500));
   results.violations = violations;
   document.getElementById("results").textContent = JSON.stringify(results);
@@ -830,7 +830,7 @@ window.tryEscapes = () => {
         expect(JSON.stringify(results)).not.toContain("secret-session-cookie");
         expect(JSON.stringify(results)).not.toContain("Other page secret");
         await frame.evaluate(() => (window as unknown as { tryEscapes: () => void }).tryEscapes());
-        // jskit-test: fixed-wait - the window in which the page's navigations, links, form and delayed self-navigation must reach nothing outside
+        // jskit-test: fixed-wait - the window in which the page's navigations, links, form and delayed self-navigation must reach nothing outside: each escape the browser refuses ends its own way (a console message, a failed request, or nothing for one it never starts), the self-navigation starts 200 ms later on the page's own timer, and one that got out shows only as a request at the outside recorder, so no event ends them all; only time shows none got out
         await target.waitForTimeout(2_500);
         expect(outside.hits, `${label}: nothing reached the outside`).toEqual([]);
         expect(browserRequests, `${label}: the browser got no answer from outside the page's files`).toEqual([]);

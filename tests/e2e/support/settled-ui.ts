@@ -72,7 +72,7 @@ async function expectSteady<T>(read: () => T | Promise<T>, expected: T, duration
   const until = Date.now() + durationMs;
   do {
     expect(await read()).toEqual(expected);
-    // jskit-test: fixed-wait - the pause between reads of the quiet period in which read() must keep answering expected
+    // jskit-test: fixed-wait - the pause between reads of the quiet period in which read() must keep answering expected: it only paces the reads, the period itself being the caller's durationMs, a window in which something must not happen; callers read synchronously too (a counter in the test process), so reading without a pause would spin the test process for the whole period
     await new Promise((resolve) => setTimeout(resolve, 50));
   } while (Date.now() < until);
   expect(await read()).toEqual(expected);
