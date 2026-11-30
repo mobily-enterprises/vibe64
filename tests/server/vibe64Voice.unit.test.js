@@ -51,7 +51,7 @@ async function fixture(t, { inspection = { ok: true, sessionId: "session-one" },
     const { createSocketIoServer } = await import("@jskit-ai/realtime/server/runtime");
     realtime = createSocketIoServer({ fastify });
     fastify.addHook("preHandler", async () => {
-      // jskit-test: fixed-wait - the latency of a slow access check this stand-in simulates, past the 1 s after which Socket.IO's server ends an upgrade that is not its own
+      // jskit-test: fixed-wait - the latency of a slow access check this stand-in simulates, past the 1 s after which Socket.IO's server ends an upgrade that is not its own: engine.io's attach() 'upgrade' listener arms a real setTimeout of destroyUpgradeTimeout (1000 ms by default) for an upgrade off its path and ends the socket if nothing was written by then; that timer is engine.io's, in the server's own upgrade handling, and mock timers would stall the ws and Fastify timers of the same upgrade
       await new Promise(resolve => setTimeout(resolve, 1200));
     });
   }

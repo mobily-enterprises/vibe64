@@ -388,7 +388,7 @@ test("module and asset loads are counted, and a full request log says so", async
   await trace.idle();
   // A stop waits for the lines queued before it: while their append is held, past the stop's idle wait (150 ms here)
   // after which a stop that did not wait would have ended, the recording is still stopping.
-  // jskit-test: fixed-wait - the window, past the stop's 150 ms idle wait, in which a stop held behind its queued lines must still be stopping
+  // jskit-test: fixed-wait - the window, past the stop's 150 ms idle wait, in which a stop held behind its queued lines must still be stopping: service.js finish() awaits the queued appends (entry.writes) before its idle loop with no event or state saying it waits there, and a stop that did not wait would end through file reads and writes, not a timer a mock clock could hold; an event or recording state for "waiting for queued lines" would let the test wait for it
   await delay(500);
   assert.equal((await current()).state, "stopping");
   held.resolve();

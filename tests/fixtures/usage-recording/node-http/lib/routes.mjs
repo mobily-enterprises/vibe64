@@ -39,20 +39,20 @@ async function readBody(request) {
 // steps by theirs: what is added here stays below them.)
 const routes = {
   async "/alpha"() {
-    // jskit-test: fixed-wait - the latency of the alpha handler's work, which this stand-in application simulates
+    // jskit-test: fixed-wait - the latency of the alpha handler's work, which this stand-in application simulates, so that the tracer test's three requests made at once are in flight together; from this app a solo request and the first of that batch look the same, so a gate in place of it needs vibe64UsageNodeTracer.unit.test.js to let the batch go once all three have arrived
     await delay(40);
     return alphaStep("alpha");
   },
   async "/beta"() {
-    // jskit-test: fixed-wait - the latency of the beta handler's work before its step, which this stand-in simulates
+    // jskit-test: fixed-wait - the latency of the beta handler's work before its step, which this stand-in simulates, so that the tracer test's three requests made at once are in flight together; from this app a solo request and the first of that batch look the same, so a gate in place of it needs vibe64UsageNodeTracer.unit.test.js to let the batch go once all three have arrived
     await delay(20);
     const total = betaStep([1, 2, 3]);
-    // jskit-test: fixed-wait - the latency of the beta handler's work after its step, which this stand-in simulates
+    // jskit-test: fixed-wait - the latency of the beta handler's work after its step, which this stand-in simulates, so that the tracer test's three requests made at once are in flight together; from this app a solo request and the first of that batch look the same, so a gate in place of it needs vibe64UsageNodeTracer.unit.test.js to let the batch go once all three have arrived
     await delay(20);
     return `total ${total}`;
   },
   async "/gamma"() {
-    // jskit-test: fixed-wait - the latency of the gamma handler's work, which this stand-in application simulates
+    // jskit-test: fixed-wait - the latency of the gamma handler's work, which this stand-in application simulates, so that the tracer test's three requests made at once are in flight together; from this app a solo request and the first of that batch look the same, so a gate in place of it needs vibe64UsageNodeTracer.unit.test.js to let the batch go once all three have arrived
     await delay(10);
     return gammaStep("gamma");
   },

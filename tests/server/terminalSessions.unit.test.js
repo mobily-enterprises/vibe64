@@ -553,7 +553,7 @@ test("terminal close stops its process tree but stays pending until stop cleanup
     const concurrentClose = closeTerminalSession(session.id, { namespace });
     await waitFor(() => processIds.every((pid) => !processIsAlive(pid)));
     // Exceed the former five-second deadline while required cleanup is held.
-    // jskit-test: fixed-wait - the window, past the former five-second close deadline, in which the held close must stay pending
+    // jskit-test: fixed-wait - the window, past the former five-second close deadline, in which the held close must stay pending: the close's process-group drain (terminalSessionLifecycle.js beginTerminalScopeDrain, whose waitForProcessGroupEmpty in detached.js polls the real group every 25 ms) has no event or state saying it has ended and the close now waits only for its hook, and mock timers enabled before then would stall that drain; exposed (session.scopeDrainCompletion, read through readTerminalSession or an event), a test could move a mock clock past five seconds instead of waiting them
     await new Promise((resolve) => setTimeout(resolve, 5200));
     assert.equal(settled, false);
     const pending = readTerminalSession(session.id, { namespace });
@@ -634,7 +634,7 @@ test("terminal close stays pending until finalization completes, with no elapsed
     let settled = false;
     const closing = closeTerminalSession(session.id, { namespace }).finally(() => { settled = true; });
     await waitFor(() => !processIsAlive(pid));
-    // jskit-test: fixed-wait - the window, past the former five-second close deadline, in which the held close must stay pending
+    // jskit-test: fixed-wait - the window, past the former five-second close deadline, in which the held close must stay pending: the close's process-group drain (terminalSessionLifecycle.js beginTerminalScopeDrain, whose waitForProcessGroupEmpty in detached.js polls the real group every 25 ms) has no event or state saying it has ended and the close now waits only for its hook, and mock timers enabled before then would stall that drain; exposed (session.scopeDrainCompletion, read through readTerminalSession or an event), a test could move a mock clock past five seconds instead of waiting them
     await new Promise((resolve) => setTimeout(resolve, 5200));
     assert.equal(settled, false);
     const pending = readTerminalSession(session.id, { namespace });
@@ -1079,7 +1079,7 @@ test("terminal sessions report exited after close hooks finish", async () => {
     assert.equal(readTerminalSession(session.id, { namespace }).status, "closing");
     assert.equal(messages.some((message) => message.type === "status" && message.status === "exited"), false);
 
-    // jskit-test: fixed-wait - the window, past the former five-second close deadline, in which the held close hook must report no exit or error
+    // jskit-test: fixed-wait - the window, past the former five-second close deadline, in which the held close hook must report no exit or error: the close's process-group drain (terminalSessionLifecycle.js beginTerminalScopeDrain, whose waitForProcessGroupEmpty in detached.js polls the real group every 25 ms) has no event or state saying it has ended and the close now waits only for its hook, and mock timers enabled before then would stall that drain; exposed (session.scopeDrainCompletion, read through readTerminalSession or an event), a test could move a mock clock past five seconds instead of waiting them
     await new Promise((resolve) => setTimeout(resolve, 5200));
     assert.equal(readTerminalSession(session.id, { namespace }).status, "closing");
     assert.equal(messages.some((message) => message.type === "error" || message.status === "exited"), false);

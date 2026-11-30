@@ -180,7 +180,7 @@ test("execution helper waits for a delayed nonblocking stdin payload", async () 
     stderr += String(chunk || "");
   });
 
-  // jskit-test: fixed-wait - the latency of the late payload writer this test simulates, which leaves the helper's nonblocking stdin empty at first
+  // jskit-test: fixed-wait - the latency of the late payload writer this test simulates, which leaves the helper's nonblocking stdin empty at first: the helper process (helperPayload.js readStdin) gives no sign that its first readSync found stdin empty (EAGAIN) and it is waiting with Atomics.wait, so nothing tells the test when to write; a line on stderr, or a file the test names, on that first empty read would
   await new Promise((resolve) => setTimeout(resolve, 100));
   child.stdin.end("{}\n");
   const exitCode = await new Promise((resolve) => child.once("close", resolve));

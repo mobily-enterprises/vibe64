@@ -52,7 +52,7 @@ test("socket.io websocket upgrades are not handled by fastify websocket fallback
       });
     });
 
-    // jskit-test: fixed-wait - the window in which a second handler of the same upgrade would write its own answer into the socket and break it
+    // jskit-test: fixed-wait - the window in which a second handler of the same upgrade would write its own answer into the socket and break it: @jskit-ai/realtime's registerSocketIoUpgradeHandoff ends Fastify's handling of a /socket.io upgrade (its onRequest hook hijacks the reply) with no event, and Fastify's own route for it runs through async hooks no Socket.IO message is ordered after, so neither a frame nor a round trip marks that moment; an event or callback from the handoff when it hijacks would
     await delay(150);
 
     assert.equal(errors.length, 0);

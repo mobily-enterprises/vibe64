@@ -311,7 +311,7 @@ test("http.server requests are recorded per request, alone or concurrent, then i
   // Idle: later requests run untraced and the file stops growing.
   const size = readFileSync(path.join(directory, recording.files[0].name)).length;
   await request(port, "/catalog", proxied("r_000009"));
-  // jskit-test: fixed-wait - the window, past the tracer's one-second flush, in which a request after the stop must not grow the file
+  // jskit-test: fixed-wait - the window, past the tracer's one-second flush, in which a request after the stop must not grow the file: the flush is the traced Python process's own timer (vibe64_usage/tracer.py run_flusher, wake.wait(FLUSH_SECONDS) with FLUSH_SECONDS = 1.0, in its flusher thread), which no clock or signal from this test can drive
   await new Promise((resolve) => setTimeout(resolve, 1300));
   assert.equal(readFileSync(path.join(directory, recording.files[0].name)).length, size);
   assert.equal(child.exitCode, null);
