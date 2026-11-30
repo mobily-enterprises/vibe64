@@ -3863,7 +3863,7 @@ test("A Stop recorded as Save ends keeps the request stopped, so the finished tu
       stopping = terminals.interruptAgentTurn(sessionId, {}, options);
       await stopWriting.promise;
       write.release();
-      // jskit-test: fixed-wait - the latency of Stop's record write, which this stand-in holds past Save's end so the finished turn's routing runs first
+      // jskit-test: fixed-wait - the latency of Stop's record write, which this stand-in holds past Save's end so the finished turn's routing runs first: writesWhileAssistantWorks.hold (writesWhileAssistantWorks.js) keeps Save's lock until its lock-free work, this held Stop write, ends, and the routing queued in exclusiveAfterWrites says nothing while it waits, so no state shows the routing queued; only an event for a queued routing would let a test release the write once it is
       await new Promise((resolve) => setTimeout(resolve, 300));
     } finally {
       write.release();

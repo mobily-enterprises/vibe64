@@ -987,7 +987,7 @@ test("separate Codex session providers await one startup beyond the runtime lock
     const results = Promise.allSettled([starting, waiting]);
     try {
       // A separate lock waiter would time out on its first 100ms polling cycle.
-      // jskit-test: fixed-wait - the window, past a lock waiter's first 100 ms poll, in which the second provider must not time out
+      // jskit-test: fixed-wait - the window, past a lock waiter's first 100 ms poll, in which the second provider must not time out: JSKIT assistant-core's ensureCodexAppServerRuntime (codexRuntime.js) lets a provider that finds this process already preparing the runtime join that preparation (codexAppServerRuntimePreparations) and says nothing when it does, where a separate lock waiter would poll acquireRuntimeLock every 100 ms; only an event for the join would let a test wait for it
       await delay(250);
     } finally {
       release.resolve();
