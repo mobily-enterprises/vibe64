@@ -20,7 +20,7 @@ vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
   useCommand: (options) => ({ run: () => mocks.saveSelection(options.buildCommandOptions(), options.buildRawPayload().assistantRouting) })
 }));
 
-import { GENESIS_MASTER_PASS, GENESIS_PASSES } from "../fixtures/genesisPasses.js";
+import { GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS } from "../fixtures/genesisPasses.js";
 import { runKey, seriesMessage, useVibe64Passes } from "../../src/composables/useVibe64Passes.js";
 import Vibe64PassesMenu from "../../src/components/studio/vibe64-session/Vibe64PassesMenu.vue";
 import Vibe64PassSuggestion from "../../src/components/studio/vibe64-session/Vibe64PassSuggestion.vue";
@@ -207,6 +207,15 @@ it("Several passes runs the ticked passes in Genesis's order, with one run all o
   await menu.startSeries("whole");
   expect(await state.runSeries([], "whole")).toBe(false);
   expect(send).not.toHaveBeenCalled();
+});
+
+it("Several passes leaves out the UI masterclass pass, which runs only when a person names it, from its own row", () => {
+  mocks.resource.data.value.passes = [...listed(), { ...GENESIS_UI_MASTERCLASS_PASS, commitsSince: 12, snoozedUntil: "", dismissed: false }];
+  const { state } = passes();
+  const menu = mount(Vibe64PassesMenu, { passes: state, session: mainChat() });
+  expect(menu.list.find(({ id }) => id === "ui-masterclass-pass").runs.map(({ id }) => id), "its own row runs it").toEqual(["whole", "deep"]);
+  expect(state.order.value, "several passes run in Genesis's Master pass order, which leaves it out").toEqual(GENESIS_MASTER_PASS.passes);
+  expect(menu.runnable).toEqual(GENESIS_MASTER_PASS.passes);
 });
 
 it("the open plan's passes show each one's state; the plan's Continue (the chat's next step's), Run this pass again and Restart send the person's message for them", async () => {

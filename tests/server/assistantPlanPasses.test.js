@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 import { fixture, planCommands, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
-import { GENESIS_PASSES } from "../fixtures/genesisPasses.js";
+import { AFTER_PLAN_MANDATORY_PASSES, afterPlanChoiceProblem } from "@local/vibe64-runtime/shared/assistantFinishing";
+import { GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS } from "../fixtures/genesisPasses.js";
 import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { afterPlanBase, rememberAfterPlanBase } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
 import { passesInMessage, planPassesView } from "../../packages/vibe64-terminals/src/server/planPasses.js";
@@ -451,6 +452,36 @@ test("every listing of a session's passes gives Genesis its connected copies' ro
   // A session without connected repositories gives Genesis none.
   const own = await connected([]);
   await own.listed(() => own.f.service.send("session-1", request, own.f.context), "a Senior turn without copies");
+});
+
+test("the UI masterclass pass runs only when a person names it: never after a plan, in every pass or the Master pass, or over a plan's changes; named, it runs over the whole app", async (t) => {
+  const passes = [...GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS];
+  // After a plan can't tick it, so no new plan's Passes start with it.
+  assert.match(afterPlanChoiceProblem([...AFTER_PLAN_MANDATORY_PASSES, "ui-masterclass-pass"], []), /^After a plan takes the passes /u);
+  // Every pass and the Master pass run the passes Genesis's Master pass runs when none is named, which leave it out.
+  const listing = { passes, master: GENESIS_MASTER_PASS };
+  assert.deepEqual(passesInMessage("Run every pass", listing), { ids: GENESIS_MASTER_PASS.passes, run: "" });
+  assert.deepEqual(passesInMessage("Run the Master pass", listing), { ids: GENESIS_MASTER_PASS.passes, run: "deep" });
+  assert.deepEqual(passesInMessage("Run the UI masterclass pass", listing), { ids: ["ui-masterclass-pass"], run: "" });
+
+  // Genesis offers it no run over a base, so a plan's Passes item over the plan's changes holds the plan with the reason.
+  const held = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+  held.genesis.passes = passes;
+  await implementAndReview(held, ["UI masterclass pass: the plan's changes"]);
+  assert.equal(held.sends.length, 2, "it never runs over the plan's changes");
+  assert.match(held.state().error, /^UI masterclass pass can't run: UI masterclass pass has no run for “the plan's changes”\./u);
+
+  // Named with no run, in a session whose history has a base, it runs over the whole app, never the changes since the base.
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true });
+  f.genesis.passes = passes;
+  assert.ok(await afterPlanBase(f.context.session), "the session has a base the other passes would check the changes since");
+  await f.service.send("session-1", { ...request, message: "Run the UI masterclass pass" }, f.context);
+  const plan = await readWorkPlan(f.context);
+  assert.equal(plan.title, "Passes: UI masterclass pass, whole app");
+  assert.deepEqual(workPlanPassItems(plan.text).map(({ text }) => text), ["UI masterclass pass: whole app"]);
+  assert.equal(f.sends.length, 1);
+  assert.equal(f.sends[0].input.genesisTask, "ui-masterclass-pass");
+  assert.equal(requestOf(f.sends[0]), "UI masterclass pass the whole app.");
 });
 
 test("passes asked for while the plan is still being worked on join its Passes, and Senior says so without running one", async (t) => {

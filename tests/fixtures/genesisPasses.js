@@ -2,8 +2,9 @@
 // has completed and whose own Genesis runs them all, for the server, client and browser tests that
 // stand in for Genesis: each pass offers the whole app, with the pass's own request, and the whole
 // app deeply, sized in the project's own files and lines, with its requests over the changes since a
-// base commit (sinceBase); and the Master pass, which runs them deeply in its order.
-// genesisPasses.integration.test.js checks them against the installed Genesis, sizes aside.
+// base commit (sinceBase); the UI masterclass pass, which runs only when a person names it; and the Master pass,
+// which runs the others deeply in its order. genesisPasses.integration.test.js checks them against the installed
+// Genesis, sizes aside.
 const SIZE = Object.freeze({ files: 212, lines: 18450 });
 const sized = (label) => `${label} (212 files, 18,450 lines)`;
 const GENESIS_PASSES = Object.freeze([
@@ -95,6 +96,25 @@ const GENESIS_PASSES = Object.freeze([
   })
 })));
 
+// Genesis's UI masterclass pass, which runs only when a person names it: Genesis recommends it on request, offers no
+// run over a base commit (sinceBase), and a Master pass that names no passes leaves it out (onlyWhenNamed).
+const GENESIS_UI_MASTERCLASS_PASS = Object.freeze({
+  id: "ui-masterclass-pass",
+  title: "UI masterclass pass",
+  description: "Rebuilds the whole app's UI and UX to the design system's own standard, screen by screen, shared and generated screens first, until two fresh experts find nothing on each: rare, long and costly, so it runs only when you ask for it by name.",
+  recommend: Object.freeze({ when: "on-request", hint: "only when a person asks for it by name: it is rare, long and costly" }),
+  request: "UI masterclass pass the whole app.",
+  skill: "genesis-ui-masterclass-pass",
+  stackGuidance: false,
+  lastRun: null,
+  unavailable: null,
+  runs: Object.freeze([
+    Object.freeze({ id: "whole", label: "Whole app", request: "UI masterclass pass the whole app." }),
+    Object.freeze({ id: "deep", label: sized("Deep"), request: "UI masterclass pass the whole app deeply.", ...SIZE })
+  ]),
+  sinceBase: null
+});
+
 const GENESIS_MASTER_PASS = Object.freeze({
   id: "master-pass",
   title: "Master pass",
@@ -106,6 +126,7 @@ const GENESIS_MASTER_PASS = Object.freeze({
   unavailable: null,
   passes: Object.freeze(["review", "test-pass", "security-pass", "data-pass", "quality-pass", "speed-pass", "ux-pass", "identity-pass", "ui-pass",
     "deslop"]),
+  onlyWhenNamed: Object.freeze(["ui-masterclass-pass"]),
   runs: Object.freeze([Object.freeze({
     id: "whole",
     label: sized("Whole app"),
@@ -115,4 +136,4 @@ const GENESIS_MASTER_PASS = Object.freeze({
   })])
 });
 
-export { GENESIS_MASTER_PASS, GENESIS_PASSES };
+export { GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS };
