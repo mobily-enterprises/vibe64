@@ -1030,7 +1030,11 @@ Interface/Code, whose presentation their host records.
   inside its admitted child instead of paying managed-host admission cost for
   every individual Git command; `sessionWorkOperations.js` holds the operations
   it runs and the answer it writes. It loads the Genesis compiler only for Save,
-  so update checks and other inspections avoid that compiler startup cost.
+  so update checks and other inspections avoid that compiler startup cost, and
+  it loads neither a logger nor the kernel's server runtime: Git's command-line
+  parser has its own module (`gitInvocation.js`), and its refusals are the
+  kernel's `AppError` from its errors subpath, so the child starts on 60
+  modules instead of 122.
 - `refreshWorkState(observedWork)` accepts the complete work-state snapshot
   already returned by Current Changes. The runtime host also projects Save and
   Update task events directly from the mounted realtime session, so visible

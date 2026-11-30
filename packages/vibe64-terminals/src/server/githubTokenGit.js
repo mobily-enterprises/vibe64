@@ -15,7 +15,7 @@
 
 import { normalizeText } from "@local/vibe64-execution/server/normalize";
 import { commandFailure } from "./commandFailure.js";
-import { parseGitInvocation } from "./codexGitCommandOperations.js";
+import { parseGitInvocation } from "./gitInvocation.js";
 
 const TOKEN_REFUSED_CODE = "vibe64_codex_git_command_token_refused";
 const TOKEN_RULE = "Git or gh that carries this session's GitHub token, the AI's or Save's, runs no program and reads " +

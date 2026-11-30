@@ -17,7 +17,8 @@ import path from "node:path";
 
 import { pathInsideOrEqual } from "@local/vibe64-core/server/core";
 import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
-import { GIT_READ_ONLY_OPERATIONS, parseGitInvocation } from "./codexGitCommandOperations.js";
+import { GIT_READ_ONLY_OPERATIONS } from "./codexGitCommandOperations.js";
+import { parseGitInvocation } from "./gitInvocation.js";
 import { commandFailure } from "./commandFailure.js";
 
 // What the wrapper sends from the command's own environment: where its

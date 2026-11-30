@@ -14,7 +14,7 @@
 
 import { normalizeText } from "@local/vibe64-execution/server";
 import { commandFailure } from "./commandFailure.js";
-import { parseGitInvocation } from "./codexGitCommandOperations.js";
+import { parseGitInvocation } from "./gitInvocation.js";
 import { SUBCOMMAND_VALUE_OPTIONS, subcommandArguments } from "./codexGitCommandPlaces.js";
 import { configRefusalReason, TOKEN_RULE, tokenRefusal } from "./githubTokenGit.js";
 

@@ -116,6 +116,7 @@ Git commands.
 - `packages/vibe64-terminals/src/server/mainChatNote.js`
 - `packages/vibe64-terminals/src/server/sessionWorkCommands.js`
 - `packages/vibe64-terminals/src/server/githubTokenGit.js`
+- `packages/vibe64-terminals/src/server/gitInvocation.js`
 - `packages/vibe64-terminals/src/server/sessionWorkAuthority.js`
 - `packages/vibe64-terminals/src/server/githubRemoteHeads.js`
 - `packages/vibe64-terminals/src/server/sessionWorkUpdate.js`

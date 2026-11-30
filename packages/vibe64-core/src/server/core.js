@@ -1,7 +1,7 @@
 import { access } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
-import { AppError } from "@jskit-ai/kernel/server/runtime";
+import { AppError } from "@jskit-ai/kernel/server/runtime/errors";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { isPlainObject } from "./isPlainObject.js";
 import { vibe64StatusCode } from "./serverResponses.js";

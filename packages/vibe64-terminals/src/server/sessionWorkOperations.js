@@ -1,6 +1,6 @@
 // The session work child's operations, which sessionWorkOperationCommand.js runs one per process: each one's Git
 // work, through the runner the caller gives, and the answer the child writes for its parent.
-import { AppError } from "@jskit-ai/kernel/server/runtime";
+import { AppError } from "@jskit-ai/kernel/server/runtime/errors";
 import {
   applySessionWorkUpdateDirect,
   captureSessionWorkUpdateCheckpointDirect,
