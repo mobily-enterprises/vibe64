@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { convertFormerStores } from "@local/vibe64-core/server/privateStores";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { promises as fs } from "node:fs";
@@ -116,7 +117,7 @@ async function fixture(t, responses, { systemRoot, discovery = false, discoveryQ
     id: "test.selection-admission",
     async contribute({ actionId }) {
       if (actionId === "vibe64.colleague.context.read" && observations.blockSelectionAdmission) {
-        const saved = JSON.parse(await readFile(path.join(root, "colleague", "NDI", "conversation.json"), "utf8"));
+        const saved = JSON.parse(await readFile(path.join(root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
         if (saved.conversationMetadata.runtime.replacement) throw new Error("Selection admission unavailable.");
       }
       return {};
@@ -253,7 +254,7 @@ async function fixture(t, responses, { systemRoot, discovery = false, discoveryQ
     const last = body.messages.at(-1);
     let result = null;
     if (last.role === "tool") {
-      const saved = JSON.parse(await readFile(path.join(root, "colleague", "NDI", "conversation.json"), "utf8"));
+      const saved = JSON.parse(await readFile(path.join(root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
       // A durable receipt is the provider's call id under its step, reply-N. A call to an
       // action the model was not given is answered by the engine: nothing runs or is saved.
       const receipt = saved.conversationLog.flatMap(turn => turn.metadata?.applicationTools || [])
@@ -328,11 +329,21 @@ test("missing Colleague state stays non-destructive and repaired invalid state c
   const missingRoot = await mkdtemp(path.join(os.tmpdir(), "colleague-missing-test-"));
   const invalidRoot = await mkdtemp(path.join(os.tmpdir(), "colleague-invalid-test-"));
   t.after(async () => Promise.all([missingRoot, invalidRoot].map(root => rm(root, { force: true, recursive: true }))));
+  // A transcript a session writes where editors before 1 Dec 2026 kept it is never read: the editor reads only its
+  // private state.
+  const planted = { schemaVersion: 3, runtimeId: "NDI", previousConversations: [], scopeId: "colleague_planted",
+    assistantSelection: null, status: "ready", error: "", conversationLog: [{ turnId: "000001", messages: [
+      { messageId: "planted", role: "user", text: "Planted by a session.", at: "2026-11-01T00:00:00.000Z" }] }] };
+  await mkdir(path.join(missingRoot, "colleague", "NDI"), { recursive: true });
+  await writeFile(path.join(missingRoot, "colleague", "NDI", "conversation.json"), JSON.stringify(planted));
   const missing = await fixture(t, [], { systemRoot: missingRoot });
-  assert.equal((await missing.service.read({}, missing.context)).status, "ready");
-  await assert.rejects(readFile(path.join(missingRoot, "colleague", "NDI", "conversation.json"), "utf8"), { code: "ENOENT" });
+  const opened = await missing.service.read({}, missing.context);
+  assert.equal(opened.status, "ready");
+  assert.deepEqual(opened.messages, []);
+  assert.notEqual(opened.conversationId, planted.scopeId);
+  await assert.rejects(readFile(path.join(missingRoot, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"), { code: "ENOENT" });
 
-  const directory = path.join(invalidRoot, "colleague", "NDI");
+  const directory = path.join(invalidRoot, "editor-private", "colleague", "NDI");
   const file = path.join(directory, "conversation.json");
   const invalid = "{invalid saved history\n";
   await mkdir(directory, { recursive: true });
@@ -495,7 +506,7 @@ test("Colleague projects durable operation receipts with exact targets and safe 
     canPrepareRetry: false
   });
   assert.deepEqual(running.operations, [running.operation]);
-  const savedRunning = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const savedRunning = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   const savedRunningCall = savedRunning.conversationLog.flatMap(turn => turn.metadata?.applicationTools || []).at(-1);
   assert.match(savedRunningCall.productReceipt.runId, /^[0-9a-f-]{36}$/);
   assert.equal(Object.hasOwn(running.operation, "runId"), false, "The private worker identity is not browser presentation");
@@ -552,7 +563,7 @@ test("Colleague shows one completed progress sentence during tools, then replace
   assert.equal(checking.streamingReply.text, progress);
   assert.equal(checking.streamingReply.status, "completed", "speech can finish the short acknowledgement without waiting for the answer");
   assert.equal(checking.messages.filter(message => message.role === "assistant").length, 0);
-  const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   assert.equal(JSON.stringify(saved).includes(progress), false, "progress is transient, not another history format");
   assert.match(f.observations.starts[0].scope.stableContext, /first tool call/);
   assert.equal(f.observations.starts[0].data.progressInstructions, undefined);
@@ -631,7 +642,7 @@ test("Colleague retains canonical history and turn metadata directly across rest
   await first.send("Retain this request");
   await first.service.wait(first.context);
   await first.service.close();
-  const file = path.join(first.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(first.root, "editor-private", "colleague", "NDI", "conversation.json");
   const saved = JSON.parse(await readFile(file, "utf8"));
   saved.conversationLog[0].metadata = { application: { receipt: "retained" } };
   await writeFile(file, JSON.stringify(saved));
@@ -662,7 +673,7 @@ test("Colleague keeps the API engine's compaction summary across turns and a res
   assert.ok(compactedAt > 1 && compactedAt < 10, "The conversation is compacted before its last turn");
   assert.equal(first.observations.summaries.length, 1, "Later turns reuse the stored summary");
   await first.service.close();
-  const file = path.join(first.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(first.root, "editor-private", "colleague", "NDI", "conversation.json");
   const saved = JSON.parse(await readFile(file, "utf8"));
   const covered = saved.conversationLog.findIndex(turn => turn.turnId === saved.conversationSummary.throughTurnId);
   assert.equal(saved.conversationSummary.text, first.observations.summary);
@@ -687,7 +698,7 @@ test("a failed Colleague record write cannot admit an in-memory-only message", a
   const f = await fixture(t, [reply("Saved"), reply("Retried once")]);
   await f.send("First");
   await f.service.wait(f.context);
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const saved = await readFile(file, "utf8");
   await rm(file);
   await mkdir(file);
@@ -763,7 +774,7 @@ test("assignment retains the real request, follows a reply into same-session rev
   const f = await fixture(t, responses, { assigning: true });
   await f.send("Get the agent to add reset and reload persistence to the tally.");
   let result = await f.service.wait(f.context);
-  assert.equal(result.status, "ready", JSON.stringify(JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8")).operation));
+  assert.equal(result.status, "ready", JSON.stringify(JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8")).operation));
   assert.equal(result.assignments[0].turnsUsed, 1);
   assert.equal(result.assignments[0].request, "Get the agent to add reset and reload persistence to the tally.");
   responses.push(assignmentTool("assignment.review.create", { assignmentId: "assignment-1" }), assignmentSend("review-1", "reviewer"), reply("Implementation answered; its independent review is running."));
@@ -787,7 +798,7 @@ test("assignment retains the real request, follows a reply into same-session rev
   assert.equal(f.observations.sent.length, 2);
   assert.equal(result.messages.at(-1).role, "assistant");
   assert.match(result.messages.at(-1).text, /Ready for your testing/);
-  const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   assert.equal(saved.assignments[0].turns[1].answerId, "answer-2");
 });
 
@@ -905,7 +916,7 @@ test("explicit resume reconciles an observed but undelivered answer without repe
   await f.send("Implement the feature.");
   await f.service.wait(f.context);
   await f.service.close();
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const saved = JSON.parse(await readFile(file, "utf8"));
   saved.assignments[0].status = "needs-user";
   saved.watches[0].status = "paused";
@@ -1298,7 +1309,7 @@ for (const native of [false, true]) test(`${native ? "native completed envelope:
     assert.equal(trace.filter(row => row.method === "turn/start").length, 1);
     assert.deepEqual(completedColleagueNativeInputs(trace)[0].data.userMessages.map(message => message.messageId), ["user-1"]);
     assert.equal(trace.some(row => row.toolResponse), false, "Only the completed application envelope requests this effect");
-    const saved = JSON.parse(await readFile(path.join(oversized.root, "colleague", "NDI", "conversation.json"), "utf8"));
+    const saved = JSON.parse(await readFile(path.join(oversized.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
     assert.equal(saved.conversationLog.flatMap(turn => turn.metadata?.applicationTools || []).length, 0,
       "The existing byte bound rejects before a durable effect reservation");
   }
@@ -1387,7 +1398,7 @@ test("an idle watch poll does not rewrite the Colleague record; a changed one sa
   registerWorkspaceConversation(f);
   await f.service.watch(workspaceWatch, f.context);
   await until(() => f.observations.reads >= 3);
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   // A save replaces the file. Two saves can reuse the first inode, so the
   // modification time tells them apart too.
   const version = async () => {
@@ -1436,7 +1447,7 @@ test("workspace conversation watch identity survives restart and waits for curre
   await restored.service.read({}, restored.context);
   await until(() => restored.observations.starts.length === 1);
   assert.equal((await restored.service.wait(restored.context)).watches[0].status, "delivered");
-  const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   assert.equal(saved.watches[0].source, "workspace-repair");
   assert.equal(saved.watches[0].conversationId, "repair-1");
   assert.equal(JSON.stringify(saved).includes("requestMeta"), false);
@@ -1475,7 +1486,7 @@ test("autonomous watch notifications cannot execute a mutating tool", async (t) 
   assert.match(f.observations.starts[1].body.messages.at(-1).content, /unavailable tool 'vibe64_test_operate'/);
   assert.equal(f.observations.starts[0].body.tools.some(tool => tool.function.name === "vibe64_test_operate"), false,
     "The refused command must remain excluded from the autonomous schemas");
-  const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   assert.equal((saved.conversationLog.at(-1).metadata.applicationTools || []).some(call => call.name === "vibe64_test_operate"), false,
     "The refused command has no receipt");
 });
@@ -1523,7 +1534,7 @@ test("restart restores watch cursors but waits for fresh authentication before r
   await restored.service.read({}, restored.context);
   await until(() => restored.observations.starts.length === 1);
   assert.equal((await restored.service.wait(restored.context)).watches[0].status, "delivered");
-  const saved = await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8");
+  const saved = await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8");
   assert.equal(saved.includes("vibe64User"), false);
   assert.equal(saved.includes("requestMeta"), false);
 });
@@ -1588,7 +1599,7 @@ test("autonomous watch tools do not speak interactive progress", async (t) => {
   assert.equal(completed.conversationLog.some(turn => turn.metadata?.applicationTools), false);
   release();
   await f.service.close();
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const saved = JSON.parse(await readFile(file, "utf8"));
   const wake = saved.conversationLog.at(-1);
   saved.conversationLog.unshift({ turnId: "000000", metadata: { runtime: { ...wake.metadata.runtime } }, messages: [
@@ -1698,7 +1709,7 @@ test("watch tools use the native action catalogue and retry IDs retain one subsc
   const f = await fixture(t, [JSON.stringify({ kind: "tool", text: "", toolName: "vibe64_colleague_watch_create", arguments: JSON.stringify(watchInput) }), reply("The watch will tell you when it answers.")], { watching: true });
   await f.send("Watch the temporary conversation in Alpha.");
   const result = await f.service.wait(f.context);
-  assert.equal(result.status, "ready", await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  assert.equal(result.status, "ready", await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   assert.equal(f.observations.starts[1].result.ok, true);
   await Promise.all(Array.from({ length: 4 }, () => watchAction(f, "watch.create", watchInput)));
   assert.equal((await f.service.read({}, f.context)).watches.length, 1);
@@ -1722,7 +1733,7 @@ test("large authorized conversation ranges use the configured tool-free Helper a
   assert.equal(f.observations.helperCalls[0].purpose.purpose, "conversation_summary");
   assert.equal(f.observations.helperCalls.at(-1).cleanup.conversationId, "summary-thread");
   assert.equal(f.observations.helperCalls.at(-1).cleanup.cleanupExecutionId, "summary-execution");
-  const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   assert.equal(saved.summaryHelper, null);
 });
 
@@ -1767,7 +1778,7 @@ test("a summary receipt kept by a failed cleanup does not refuse Start fresh, an
   const f = await fixture(t, [], { watching: true });
   f.observations.log = largeLog();
   f.observations.cleanupFails = true;
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const summary = await watchAction(f, "conversation-summary.read", summarizeInput);
   assert.match(summary.error, /The summary Helper could not be closed: Summary cleanup unavailable\. Retry before starting another summary\./u);
   assert.equal(JSON.parse(await readFile(file, "utf8")).summaryHelper.conversationId, "summary-thread");
@@ -1807,7 +1818,7 @@ test("server shutdown leaves a thread whose only leftover is a retained summary 
 
   await f.service.close();
 
-  const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   assert.equal(saved.status, before.status, "a receipt alone is not running work to interrupt");
   assert.notEqual(saved.status, "interrupted");
   assert.ok(saved.summaryHelper, "the receipt stays for the next summary to retry");
@@ -1876,7 +1887,7 @@ test("Colleague holds a private, retained conversation with real catalogue execu
   await f.send("Do the requested thing.");
   await f.service.wait(f.context);
   assert.equal(f.observations.starts.length, 2, "A retried message must not execute twice");
-  const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   assert.equal(saved.conversationLog.at(-1).metadata.applicationTools[0].result.ok, true);
   assert.equal(JSON.stringify(saved).includes("requestMeta"), false);
   const restored = await fixture(t, [reply("Your previous result is saved.")], { systemRoot: f.root });
@@ -1918,7 +1929,7 @@ for (const engine of ["codex", "claude"]) {
     assert.equal(final.status, "ready", final.error);
     assert.deepEqual(f.observations.mutations, ["discovered"]);
     assert.equal(final.messages.at(-1).text, "Done through the discovered contract.");
-    const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+    const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
     const operations = saved.conversationLog.flatMap(turn => turn.metadata?.applicationTools || []);
     assert.deepEqual(operations.map(operation => [operation.name, operation.status, operation.result.ok]),
       [["assistant_action_contract", "complete", true], ["assistant_action_execute", "complete", true]]);
@@ -2075,7 +2086,7 @@ test("restart during tool execution retains uncertainty instead of resuming the 
   const f = await fixture(t, [reply("Ready")]);
   await f.send("Hello");
   await f.service.wait(f.context);
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const saved = JSON.parse(await readFile(file, "utf8"));
   saved.status = "working";
   saved.conversationLog[0].metadata.applicationTools = [{ id: "operation-1", status: "running", name: "vibe64_test_operate" }];
@@ -2774,7 +2785,7 @@ test("Colleague does not acknowledge a message when shutdown supersedes its prep
     assert.deepEqual(result, { ok: false, error: "Colleague stopped before this message was sent." });
     assert.equal(f.observations.creates, 1, "Preparation finished but did not admit the message");
     assert.equal(f.observations.starts.length, 0, "No model request was dispatched");
-    const recordPath = path.join(f.root, "colleague", Buffer.from("42").toString("base64url"), "conversation.json");
+    const recordPath = path.join(f.root, "editor-private", "colleague", Buffer.from("42").toString("base64url"), "conversation.json");
     const saved = JSON.parse(await readFile(recordPath, "utf8"));
     assert.deepEqual(saved.conversationLog, [], "An unsent request is not an authored receipt");
     assert.equal(saved.conversationMetadata.runtime.request, undefined);
@@ -2904,7 +2915,7 @@ test("Start fresh retains exact canonical history and unknown client input with 
   const f = await fixture(t, [reply("Original answer"), reply("Fresh answer")]);
   await f.send("Original request", "original-request", { focus: { projectSlug: "alpha" } });
   const original = await f.service.wait(f.context);
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const before = JSON.parse(await readFile(file, "utf8"));
   const input = { operationId: "recovery-1", expectedConversationId: original.conversationId,
     unconfirmedMessages: [{ messageId: "unknown-request", text: "Keep the exact unknown words.", clientId: "browser-1", focus: { projectSlug: "beta", sessionId: "saved-session" } }] };
@@ -2984,7 +2995,7 @@ test("fresh commit failure keeps the active identity and exact old history retry
   const f = await fixture(t, [reply("Kept answer")]);
   await f.send("Kept request");
   const old = await f.service.wait(f.context);
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const bytes = await readFile(file, "utf8");
   const input = { operationId: "failed-rotation", expectedConversationId: old.conversationId };
   await rm(file);
@@ -3009,7 +3020,7 @@ test("Start fresh preserves existing watches and assignments without stopping th
   const f = await fixture(t, [assignmentTool("assignment.create", { ...assignmentInput, requestMessageId: "assignment-request" }), assignmentSend("implement-1"), reply("Assignment is running")], { assigning: true });
   await f.send("Implement the requested tally change", "assignment-request");
   const old = await f.service.wait(f.context);
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const before = JSON.parse(await readFile(file, "utf8"));
   const fresh = await freshAction(f, { operationId: "assignment-rotation", expectedConversationId: old.conversationId });
   const saved = JSON.parse(await readFile(file, "utf8"));
@@ -3075,7 +3086,7 @@ test("original runtime retrySave failure leaves fresh pointer unchanged and can 
   await f.send("Keep this saved request", "saved-before-failure");
   await until(() => f.observations.starts.length === 1);
   const old = await f.service.read({}, f.context);
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const bytes = await readFile(file, "utf8");
   await rm(file);
   await mkdir(file);
@@ -3103,14 +3114,14 @@ test("invalid unconfirmed annotations fail before retiring the original chat", a
   await f.send("Retained request");
   const old = await f.service.wait(f.context);
   const browser = await f.service.browserConversations.open({ id: old.conversationId, context: f.context });
-  const before = await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8");
+  const before = await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8");
   const message = { messageId: "unknown", text: "Exact words", clientId: "browser-1" };
   for (const unconfirmedMessages of [[message, message], [{ ...message, text: "   " }],
     Array.from({ length: 9 }, (_, index) => ({ ...message, messageId: `unknown-${index}` }))]) {
     await assert.rejects(freshAction(f, { operationId: "invalid-recovery", expectedConversationId: old.conversationId, unconfirmedMessages }), { code: "ACTION_VALIDATION_FAILED" });
     assert.equal((await browser.read()).conversationLog[0].assistant.text, "Retained answer");
     assert.equal(f.observations.creates, 1, "Invalid input does not retire and reopen the original host");
-    assert.equal(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"), before);
+    assert.equal(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"), before);
   }
   assert.equal(f.observations.starts.length, 1);
 });
@@ -3152,7 +3163,7 @@ test("retained delivery projections require an unresolved original request and n
   await f.send("Accepted words", "accepted-retained-request");
   const old = await f.service.wait(f.context);
   await f.service.close();
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const saved = JSON.parse(await readFile(file, "utf8"));
   const request = { messageId: "accepted-retained-request", text: "Accepted words", attachments: [], at: new Date().toISOString() };
   for (const [index, pending] of [request, { ...request, messageId: "unknown-retained-request", text: "Unconfirmed words" },
@@ -3179,7 +3190,7 @@ for (const [key, value] of [["engineId", "claude"], ["modelProviderId", "deepsee
     const f = await fixture(t, [reply("Keep this discussion.")]);
     await f.send("Remember our discussion.");
     const before = await f.service.wait(f.context);
-    const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+    const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
     const savedBefore = JSON.parse(await readFile(file, "utf8"));
     const browser = await f.service.browserConversations.open({ id: before.conversationId, context: f.context });
     await browser.select({ assistantSelection: before.assistantSelection });
@@ -3210,7 +3221,7 @@ for (const key of ["agentId", "variantId"]) {
     const f = await fixture(t, [reply("Saved context.")]);
     await f.send("Keep this history.");
     const before = await f.service.wait(f.context);
-    const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+    const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
     const savedBefore = JSON.parse(await readFile(file, "utf8"));
     const browser = await f.service.browserConversations.open({ id: before.conversationId, context: f.context });
     const destination = { ...before.assistantSelection, [key]: key === "agentId" ? "reviewer" : "low" };
@@ -3241,7 +3252,7 @@ for (const policy of ["absent", false, true]) {
     const f = await fixture(t, [reply("Retained discussion.")]);
     await f.send("Keep our history.");
     const before = await f.service.wait(f.context);
-    const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+    const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
     const browser = await f.service.browserConversations.open({ id: before.conversationId, context: f.context });
     const destination = { ...before.assistantSelection, modelId: "another-model" };
     f.observations.blockSelectionAdmission = true;
@@ -3300,7 +3311,7 @@ test("Colleague native Codex retains its thread and tool receipt across restart 
   assert.deepEqual(replay.messages, completed.messages);
   assert.deepEqual(f.observations.mutations, ["requested"], "A retried message must not execute twice");
   assert.deepEqual((await f.native.trace()).filter(row => row.method === "turn/start"), firstTurns, "A retried message must not dispatch native inference again");
-  const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   const nativeRows = saved.conversationLog.filter(turn => turn.metadata?.runtime?.completedEnvelope === true);
   assert.equal(nativeRows.length, 2);
   assert.deepEqual(nativeRows.map(turn => turn.system.messageId), firstTurns.map(row => row.params.clientUserMessageId));
@@ -3338,7 +3349,7 @@ test("Colleague native Codex retains its thread and tool receipt across restart 
   const resumedTrace = await restored.native.trace();
   assert.equal(resumedTrace.filter(row => row.method === "thread/start").length, 1, "Restart must not create another native thread");
   const resumedTurns = resumedTrace.filter(row => row.method === "turn/start");
-  const afterSaved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const afterSaved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   const resumedRows = afterSaved.conversationLog.filter(turn => turn.metadata?.runtime?.completedEnvelope === true);
   assert.deepEqual(resumedTurns.map(row => [row.params.threadId, row.params.clientUserMessageId]),
     resumedRows.map(turn => [threadId, turn.system.messageId]));
@@ -3372,7 +3383,7 @@ test("Colleague native Codex to Claude selection retains exact written history a
   assert.equal(codexTrace.filter(row => row.method === "thread/start").length, 1);
   const codexTurn = codexTrace.find(row => row.method === "turn/start");
   const codexThreadId = codexTurn.params.threadId;
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const savedBefore = JSON.parse(await readFile(file, "utf8"));
   const codexRow = savedBefore.conversationLog.find(turn => turn.metadata?.runtime?.completedEnvelope === true);
   assert.ok(codexRow);
@@ -3488,7 +3499,7 @@ for (const mode of ["live-final", "history-final"]) {
     assert.equal(history.turns[0].status, "completed");
     assert.equal(history.turns[0].items[0].clientId, nativeMessageId);
     assert.equal(history.turns[0].items.find(item => item.type === "agentMessage").text, reply(answer));
-    const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+    const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
     assert.equal(saved.conversationMetadata.runtime.binding.threadId, history.id);
     const authored = saved.conversationLog.filter(turn => turn.user?.messageId === "user-1");
     assert.equal(authored.length, 1);
@@ -3545,7 +3556,7 @@ for (const mode of ["history-completed", "failed", "foreign-completed"]) {
     const authored = history.turns.filter(turn => turn.items.some(item => item.type === "userMessage" && item.clientId === nativeMessageId));
     assert.equal(authored.length, 1);
     assert.equal(authored[0].status, recovered ? "completed" : "failed");
-    const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+    const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
     assert.equal(saved.conversationMetadata.runtime.binding.threadId, history.id);
     const plain = saved.conversationLog.filter(turn => turn.user?.messageId === "user-1");
     assert.equal(plain.length, 1);
@@ -3636,7 +3647,7 @@ test("Colleague withholds a split high surrogate only from partial display and p
   assert.equal(final.messages.at(-1).text, text);
   assert.equal((await browser.read()).conversationLog.at(-1).assistant.text, text);
   assert.equal(events.findLast(event => event.type === "message" && event.role === "assistant" && event.status === "complete").text, text);
-  const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   assert.equal(saved.conversationLog.at(-1).assistant.text, text);
 });
 
@@ -3721,7 +3732,7 @@ test("a completed goal commentary wakes the original native Colleague once witho
     ["system", "An update from what you asked Colleague to watch."],
     ["assistant", "The estimate is 30–70 hours; the agent continues working."]
   ]);
-  const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   const notice = saved.conversationLog.at(-1);
   const carrier = saved.conversationLog.find(turn => turn.metadata?.runtime?.completedEnvelope === true);
   assert.equal(carrier.metadata.runtime.origin, "application");
@@ -3766,7 +3777,7 @@ test("Colleague requires explicit Stop before model selection after native provi
     const input = completedColleagueNativeInputs(trace)[0];
     assert.deepEqual(input.data.userMessages.map(message => message.messageId), ["user-1"]);
     assert.notEqual(starts[0].params.clientUserMessageId, "user-1");
-    const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+    const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
     assert.equal(saved.conversationLog.filter(turn => turn.user?.messageId === "user-1").length, 1);
     assert.equal(saved.conversationLog.find(turn => turn.system?.messageId === starts[0].params.clientUserMessageId)
       .metadata.runtime.nativeTurnId, history.turns[0].id);
@@ -3803,7 +3814,7 @@ async function disconnectedCodexColleagueWithoutRun(t, responses) {
   const before = await f.service.wait(f.context);
   assert.equal(before.status, "ready", before.error);
   await f.service.close();
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const saved = JSON.parse(await readFile(file, "utf8"));
   const { threadId, workdir, configRoot, toolSchemaIdentity } = saved.conversationMetadata.runtime.binding;
   saved.conversationMetadata.runtime.binding = { threadId, workdir, configRoot, executionId: "", processInstanceId: "", toolSchemaIdentity };
@@ -3958,7 +3969,7 @@ for (const mode of ["error-only-active", "error-only-completed"]) {
         "No live final or idle frame supplies the response");
       assert.equal(trace.slice(0, errorIndex).some(row => row.notification?.method === "turn/completed"), false,
         "The error arrives before any native completion frame");
-      const record = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+      const record = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
       const canonical = record.conversationLog.filter(turn => turn.user?.messageId === "user-1");
       const carrier = record.conversationLog.find(turn => turn.system?.messageId === starts[0].params.clientUserMessageId);
       assert.notEqual(carrier.system.messageId, "user-1");
@@ -4020,7 +4031,7 @@ test("Colleague native error without a turn ID recovers only its exact saved com
     assert.equal(Object.hasOwn(errors[0].notification.params, "turnId"), false);
     assert.equal(withoutUserMessageReceipts(trace).some(row => ["item/completed", "item/agentMessage/delta", "turn/completed", "thread/status/changed"]
       .includes(row.notification?.method)), false, "Only the error frame wakes exact saved-history recovery");
-    const record = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+    const record = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
     const canonical = record.conversationLog.filter(turn => turn.user?.messageId === "user-1");
     const carrier = record.conversationLog.find(turn => turn.system?.messageId === starts[0].params.clientUserMessageId);
     assert.notEqual(carrier.system.messageId, "user-1");
@@ -4083,7 +4094,7 @@ for (const mode of ["retrying-error", "foreign-turn-error", "late-old-turn-error
       const currentCompletion = trace.find(row => row.notification?.method === "turn/completed" &&
         row.notification.params.turn.id === authored.id).notification;
       assert.equal(currentCompletion.params.turn.status, "completed");
-      const record = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+      const record = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
       const canonical = record.conversationLog.filter(turn => turn.user?.messageId === messageId);
       const carrier = record.conversationLog.find(turn => turn.system?.messageId === starts.at(-1).params.clientUserMessageId);
       assert.notEqual(carrier.system.messageId, messageId);
@@ -4118,7 +4129,7 @@ test("Colleague native socket loss settles its accepted turn and a new request n
     assert.deepEqual(completedColleagueNativeInputs(trace)[0].data.userMessages.map(message => message.messageId), ["user-1"]);
     const lost = trace.find(row => row.socketClosed).socketClosed;
     assert.equal(lost.threadId, starts[0].params.threadId);
-    const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+    const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
     const before = JSON.parse(await readFile(file, "utf8"));
     const first = before.conversationLog.find(turn => turn.user?.messageId === "user-1");
     const firstCarrier = before.conversationLog.find(turn => turn.system?.messageId === starts[0].params.clientUserMessageId);
@@ -4162,7 +4173,7 @@ for (const delayMs of [200, 1500]) {
       const result = await f.service.wait(f.context);
       assert.equal(result.status, delayMs === 200 ? "ready" : "failed", result.error);
       if (delayMs === 1500) assert.match(result.error, /assistant result text was not received/);
-      const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+      const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
       assert.equal(saved.conversationLog.find(turn => turn.metadata?.runtime?.completedEnvelope === true).metadata.runtime.status,
         delayMs === 200 ? "complete" : "failed");
       assert.deepEqual(result.messages.filter(row => row.role === "user").map(row => row.text), ["Keep the exact request."]);
@@ -4193,7 +4204,7 @@ for (const delayMs of [1000, 2000]) {
       assert.deepEqual(result.messages.filter(row => row.role === "user").map(row => row.text), ["Keep the slow-read request."]);
       assert.deepEqual(result.messages.filter(row => row.role === "assistant").map(row => row.text),
         delayMs === 1000 ? ["Exact final after the slow read."] : []);
-      const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+      const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
       assert.equal(saved.conversationLog.find(turn => turn.metadata?.runtime?.completedEnvelope === true).metadata.runtime.status,
         delayMs === 1000 ? "complete" : "failed");
       assert.deepEqual(f.observations.mutations, []);
@@ -4233,7 +4244,7 @@ for (const { mode, delayMs } of [
       assert.deepEqual(result.messages.filter(row => row.role === "user").map(row => row.text), ["Retain the failed request."]);
       assert.deepEqual(result.messages.filter(row => row.role === "assistant"), []);
       assert.deepEqual(f.observations.mutations, []);
-      const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+      const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
       const authored = saved.conversationLog.filter(turn => turn.user?.messageId === "user-1");
       assert.equal(authored.length, 1);
       assert.equal(saved.conversationLog.find(turn => turn.metadata?.runtime?.completedEnvelope === true).metadata.runtime.status, "failed");
@@ -4270,7 +4281,7 @@ for (const native of [false]) for (const length of [16_000, 16_001]) {
       if (length === 16_000) assert.equal(assistants[0].text, answer, "Preserve the complete accepted answer without truncation");
       else assert.match(result.error, /(output|reply|response).*(limit|large)|size limit/i);
       assert.deepEqual(f.observations.mutations, []);
-      const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+      const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
       const canonical = saved.conversationLog.filter(turn => turn.user?.messageId === "user-1");
       assert.equal(canonical.length, 1, "Retain exactly one authored message");
       assert.equal(canonical[0].assistant?.text, length === 16_000 ? answer : undefined,
@@ -4296,7 +4307,7 @@ for (const length of [16_000, 16_001]) {
       if (length === 16_000) assert.equal(assistants[0].text, answer, "Preserve the complete accepted answer without truncation");
       else assert.equal(result.error, "The model did not return a valid Colleague response. Your message is kept; try another model or retry.");
       assert.deepEqual(f.observations.mutations, []);
-      const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+      const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
       const canonical = saved.conversationLog.filter(turn => turn.user?.messageId === "user-1");
       assert.equal(canonical.length, 1, "Retain exactly one authored message");
       assert.equal(canonical[0].assistant?.text, length === 16_000 ? answer : undefined,
@@ -4441,10 +4452,12 @@ async function r11LiteralLegacyFixture(t, responses) {
   assert.equal(await readFile(path.join(root, "backups", "0", "NDI", "conversation.json"), "utf8"), originalBytes);
   assert.equal(await readFile(nativeMarker, "utf8"), "Literal historical native bytes remain unchanged.\n");
   assert.deepEqual(await native.trace(), [], "published feature transformations do not run inference or native cleanup");
+  // Then 20261201-private-secret-stores copies the transcript into the editor's private state, the only place read.
+  await convertFormerStores(root, { stores: ["colleague"] });
   const f = await fixture(t, responses, { systemRoot: root, native });
   t.after(() => rm(root, { recursive: true, force: true }));
   t.after(() => rm(native.runtimeDirectory, { recursive: true, force: true }));
-  return { ...f, file, legacy, originalBytes, nativeMarker, upgraded };
+  return { ...f, file: path.join(root, "editor-private", "colleague", "NDI", "conversation.json"), legacy, originalBytes, nativeMarker, upgraded };
 }
 
 test("R11 literal schema1 upgrade carries retained history once into a current native successor and resumes it", async t => {
@@ -4562,7 +4575,7 @@ test("Colleague native Codex model-only selection carries exact history once and
   const before = await f.service.wait(f.context);
   assert.equal(before.status, "ready", before.error);
   assert.deepEqual(f.observations.mutations, ["seed-once"]);
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const savedBefore = JSON.parse(await readFile(file, "utf8"));
   const toolTurn = savedBefore.conversationLog.find(turn => turn.metadata?.applicationTools?.length);
   assert.equal(toolTurn.metadata.applicationTools.length, 1);
@@ -4754,6 +4767,8 @@ test("R11 original scoped Claude receipt survives stopped product upgrade and cu
   assert.equal(await readFile(nativeFile, "utf8"), stoppedReceipt);
   assert.equal(await readFile(historyFile, "utf8"), historyBytes);
   assert.deepEqual(await native.trace(), traceBefore, "Numbered upgrades send no native requests or cleanup");
+  // Then 20261201-private-secret-stores copies the transcript into the editor's private state, the only place read.
+  await convertFormerStores(root, { stores: ["colleague"] });
   const f = await fixture(t, [{ text: reply("The saved discussion continues.") }], { systemRoot: root, native });
   t.after(() => rm(root, { force: true, recursive: true }));
   t.after(() => rm(native.runtimeDirectory, { force: true, recursive: true }));
@@ -4804,7 +4819,7 @@ test("Colleague fresh native seed retains its message window and the 2000-charac
     const completed = await f.service.wait(f.context);
     assert.equal(completed.status, "ready", completed.error);
   }
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const before = JSON.parse(await readFile(file, "utf8"));
   const written = (await f.service.read({}, f.context)).messages;
   assert.equal(written.length, replies.length * 2);
@@ -4881,7 +4896,7 @@ test("native Colleague progress remains transient at the pending application eff
   const checking = await f.service.read({}, f.context);
   assert.equal(checking.status, "working");
   assert.equal(checking.operation.status, "executing");
-  const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   const nativeProgress = (await f.native.trace()).filter(row => row.notification?.method === "item/completed" &&
     row.notification.params.item?.id === "tool-progress").map(row => ({ threadId: row.notification.params.threadId,
       nativeTurnId: row.notification.params.turnId, itemId: row.notification.params.item.id }));
@@ -4913,7 +4928,7 @@ test("native Colleague progress remains transient at the pending application eff
   assert.deepEqual(f.observations.mutations, ["native-progress"]);
   assert.deepEqual(final.messages.filter(message => message.role === "assistant").map(message => message.text), ["One project is open."]);
   assert.equal((await browser.read()).interimReply, null);
-  const after = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const after = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   assert.equal(JSON.stringify(after.conversationLog.filter(turn => !turn.metadata?.runtime?.completedEnvelope)).includes(progress), false,
     "only the final answer is saved in product history, not the acknowledgement");
   assert.ok(after.conversationLog.some(turn => turn.metadata?.runtime?.completedEnvelope && turn.assistant?.text === envelope));
@@ -4945,7 +4960,7 @@ test("native Colleague transient progress storage preserves only the final answe
   assert.equal(checking.operation.status, "executing");
   assert.equal(checking.messages.filter(message => message.role === "assistant").length, 0);
   assert.deepEqual(checking.messages.filter(message => message.role === "commentary"), []);
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const saved = JSON.parse(await readFile(file, "utf8"));
   assert.equal(JSON.stringify(saved.conversationLog.filter(turn => !turn.metadata?.runtime?.completedEnvelope)).includes(progress), false,
     "native progress is absent from canonical storage at the real pending-effect barrier");
@@ -4997,7 +5012,7 @@ function holdCompletedColleagueAuthorization(t, f, ordinal = 1) {
     async contribute({ actionId, context }) {
       if (!used && actionId === "vibe64.colleague.context.read" && context.colleague?.generation) {
         let record;
-        try { record = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8")); }
+        try { record = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8")); }
         catch (error) { if (error.code !== "ENOENT") throw error; }
         const completed = record?.conversationLog.filter(turn => turn.metadata?.runtime?.completedEnvelope === true &&
           turn.metadata.runtime.status === "complete") || [];
@@ -5039,7 +5054,7 @@ test("native completed Colleague batches A B C before parsing without steering o
       if (held) {
         // The producer can hold its completion before the original input
         // receipt transaction finishes. Queue B/C only after that exact receipt.
-        const active = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+        const active = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
         const runtime = active.conversationMetadata.runtime;
         const run = runtime.binding.codexAppServerRun;
         if (runtime.binding.threadId === held.threadId && run?.providerTurnId === held.turnId) {
@@ -5079,7 +5094,7 @@ test("native completed Colleague batches A B C before parsing without steering o
     assert.equal(inputs[0].params.threadId, inputs[1].params.threadId);
     assert.equal(trace.filter(row => row.method === "thread/start").length, 1);
     assert.equal(trace.some(row => ["turn/interrupt", "turn/steer"].includes(row.method)), false);
-    const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+    const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
     const completedA = saved.conversationLog.find(turn => turn.turnId === internal.turnId);
     assert.equal(completedA.metadata.runtime.status, "complete", "The same admitted private A turn completes after release");
     assert.equal(completedA.metadata.runtime.completedEnvelope, true);
@@ -5166,7 +5181,7 @@ test("native completed Colleague shows only same-envelope first intent while a r
   assert.equal(current.operation.status, "executing");
   assert.equal(current.streamingReply.text, progress);
   assert.deepEqual(current.messages.filter(message => message.role === "assistant" || message.role === "commentary"), []);
-  const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   assert.equal(saved.conversationLog.some(turn => !turn.metadata?.runtime?.completedEnvelope && turn.messages.some(message => message.text === progress)), false,
     "Only the private raw envelope contains intent; no product reply/history row saves it");
   pending.resolve();
@@ -5232,7 +5247,7 @@ test("native completed Colleague continues a late admitted message after its ori
   });
   t.after(() => { release.resolve(); t.mock.restoreAll(); syncBuiltinESMExports(); });
   t.mock.method(fs, "rename", async (source, target) => {
-    if (!held && target === path.join(f.root, "colleague", "NDI", "conversation.json")) {
+    if (!held && target === path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json")) {
       const draft = JSON.parse(await readFile(source, "utf8"));
       const plain = draft.conversationLog.find(turn => turn.user?.messageId === "late-A");
       if (plain?.assistant?.text === "A is finished.") {
@@ -5412,7 +5427,7 @@ test("native completed Colleague never displays or executes a full streamed tool
     }
     assert.equal((await browser.read()).interimReply, null);
     assert.deepEqual(f.observations.mutations, []);
-    const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+    const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
     const internal = saved.conversationLog.find(turn => turn.metadata?.runtime?.completedEnvelope === true);
     assert.ok(internal);
     assert.equal(internal.system.messageId, input.params.clientUserMessageId);
@@ -5445,7 +5460,7 @@ test("native completed Colleague never displays or executes a full streamed tool
     assert.equal(after.filter(row => row.method === "thread/start").length, 1);
     assert.equal(after.some(row => ["turn/steer", "turn/interrupt"].includes(row.method)), false);
     assert.equal(after.filter(row => row.notification?.method === "turn/completed" && row.notification.params.turn.id === held.turnId).length, 1);
-    const completed = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+    const completed = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
     const same = completed.conversationLog.find(turn => turn.turnId === internal.turnId);
     assert.equal(same.metadata.runtime.status, "complete");
     assert.equal(same.assistant.text, text);
@@ -5492,7 +5507,7 @@ test("native completed Colleague preserves the original 280 and 281 character to
       assert.deepEqual(f.observations.mutations, length === 280 ? ["bounded"] : []);
       assert.deepEqual(final.messages.filter(message => message.role === "assistant").map(message => message.text), length === 280 ? ["Done."] : []);
       if (length === 281) assert.equal(final.error, "The model did not return a valid Colleague response. Your message is kept; try another model or retry.");
-      const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+      const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
       const envelopes = saved.conversationLog.filter(turn => turn.metadata?.runtime?.completedEnvelope === true);
       assert.equal(envelopes.length, length === 280 ? 2 : 3);
       for (const turn of envelopes.slice(0, length === 280 ? 1 : 3)) {
@@ -5532,7 +5547,7 @@ test("native completed Colleague accepts its final reply on response 24", { time
   assert.equal(inputs.length, 24);
   assert.equal(new Set(inputs.map(input => input.params.threadId)).size, 1);
   assert.deepEqual(inputs.at(-1).data.userMessageIds, ["user-1"]);
-  const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   const calls = saved.conversationLog.flatMap(turn => turn.metadata?.applicationTools || []);
   assert.equal(calls.length, 23);
   assert.equal(calls.every(call => call.status === "complete" && call.result.ok), true);
@@ -5550,7 +5565,7 @@ test("native completed Colleague retains 24 operations at exhaustion and admits 
   const firstTrace = await f.native.trace();
   const firstInputs = completedColleagueNativeInputs(firstTrace);
   assert.equal(firstInputs.length, 24, "Exhaustion never dispatches response 25");
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const before = JSON.parse(await readFile(file, "utf8"));
   const calls = before.conversationLog.flatMap(turn => turn.metadata?.applicationTools || []);
   assert.equal(calls.length, 24);
@@ -5599,7 +5614,7 @@ test("native completed Colleague unknown effect retains the original receipt thr
   const trace = await f.native.trace();
   const inputs = completedColleagueNativeInputs(trace);
   assert.equal(inputs.length, 1, "Unknown effects never request correction or recovery inference");
-  const file = path.join(f.root, "colleague", "NDI", "conversation.json");
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json");
   const before = JSON.parse(await readFile(file, "utf8"));
   const calls = before.conversationLog.flatMap(turn => turn.metadata?.applicationTools || []);
   assert.equal(calls.length, 1);
@@ -5676,7 +5691,7 @@ test("native completed Claude corrects an application-tool misroute before displ
   const inputs = completedColleagueClaudeInputs(trace);
   const args = trace.find(row => row.args?.includes("--session-id")).args;
   const toolUsage = args[args.indexOf("--system-prompt") + 1];
-  const saved = JSON.parse(await readFile(path.join(f.root, "colleague", "NDI", "conversation.json"), "utf8"));
+  const saved = JSON.parse(await readFile(path.join(f.root, "editor-private", "colleague", "NDI", "conversation.json"), "utf8"));
   assert.deepEqual(f.observations.mutations, ["verified"], JSON.stringify({
     finalReply: final.messages.at(-1)?.text,
     nativeToolAttempts: saved.conversationLog.filter(turn => turn.metadata?.runtime?.completedEnvelope)
@@ -5840,7 +5855,8 @@ function learnModeFixture(t) {
   learning.learn = (currentAttemptId = LESSON_ATTEMPT) => { learning.mode = { ...learning.mode, on: true, currentAttemptId }; };
   return learning;
 }
-const savedThread = async (root, file) => JSON.parse(await readFile(path.join(root, "colleague", "NDI", file), "utf8"));
+// Each thread's transcript, in the editor's private state.
+const savedThread = async (root, file) => JSON.parse(await readFile(path.join(root, "editor-private", "colleague", "NDI", file), "utf8"));
 const exists = file => fs.access(file).then(() => true, () => false);
 
 test("each lesson attempt keeps its own teacher thread across mode switches, Learn without a lesson has a lobby, and Develop is unchanged", async t => {
@@ -5957,9 +5973,12 @@ test("Training's release ends an attempt's thread, even mid-turn, and leaves its
   learning.learn();
   await f.send("Teach me", "learn-1");
   const taught = await f.service.wait(f.context);
-  const file = path.join(f.root, "colleague", "NDI", "learn", `${LESSON_ATTEMPT}.json`);
+  // The thread's transcript is in the editor's private state; its engines work where they run.
+  const file = path.join(f.root, "editor-private", "colleague", "NDI", "learn", `${LESSON_ATTEMPT}.json`);
   const workdir = path.join(f.root, "colleague", "NDI", "learn", LESSON_ATTEMPT);
-  assert.ok(await exists(workdir), "the thread's runtime work lives beside its file");
+  assert.ok(await exists(file), "the thread's transcript is in the private state");
+  assert.equal(await exists(path.join(f.root, "colleague", "NDI", "learn", `${LESSON_ATTEMPT}.json`)), false);
+  assert.ok(await exists(workdir), "the thread's runtime work lives where its engines run");
   await f.send("Finish my lesson", "learn-2");
   await until(() => f.observations.starts.length === 2);
   // Training releases the thread while that very turn runs, then moves the file.

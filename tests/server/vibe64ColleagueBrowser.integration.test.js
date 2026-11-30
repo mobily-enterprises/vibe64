@@ -182,8 +182,9 @@ test("the installed Public Colleague shares its canonical HTTP and private realt
   assert.equal(foreignEvents.length, 0, "A rejected foreign subscriber must not receive the local conversation's events");
 
   const localKey = Buffer.from("local").toString("base64url");
-  assert.deepEqual(await readdir(path.join(systemRoot, "colleague")), [localKey]);
-  const saved = JSON.parse(await readFile(path.join(systemRoot, "colleague", localKey, "conversation.json"), "utf8"));
+  // The transcript is in the editor's private state, which no session, agent or Preview reads.
+  assert.deepEqual(await readdir(path.join(systemRoot, "editor-private", "colleague")), [localKey]);
+  const saved = JSON.parse(await readFile(path.join(systemRoot, "editor-private", "colleague", localKey, "conversation.json"), "utf8"));
   assert.equal(saved.scopeId, id);
   assert.equal(saved.schemaVersion, 3);
   assert.equal(saved.runtimeId, localKey);

@@ -240,7 +240,9 @@ test("a chat on the retired free model is kept as a previous conversation and th
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), upgraded, "retry changes nothing more");
 });
 
-// A watch source renamed by its owner: the Develop record and Learn threads of each person, read with their owner keys.
+// A watch source renamed by its owner: the Develop record and Learn threads of each person, read with their owner keys,
+// in the editor's private state, where they are since 20261201-private-secret-stores (the numbered upgrades that call
+// it come after that one).
 const ATTEMPT = "0b6c2a8e-4f1d-4c3a-9e7b-1a2b3c4d5e6f";
 function sourceRename(f, { from = "deployment", to = "staging", conditions = { live: "running" }, backup = "20261119-rename" } = {}) {
   const backupRoot = path.join(f.systemRoot, `upgrades/backups/${backup}/colleague`);
@@ -251,8 +253,14 @@ function chat(runtimeId, scopeId, watches = [], observations = []) {
   return { schemaVersion: 3, scopeId, runtimeId, previousConversations: [],
     conversationLog: [{ turnId: "turn-1", messages: [{ role: "user", text: "Keep this history." }] }], watches, observations };
 }
+async function writeDevelop(f, person, value) {
+  const file = path.join(f.systemRoot, "editor-private", "colleague", person, "conversation.json");
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, typeof value === "string" ? value : JSON.stringify(value));
+  return file;
+}
 async function writeLearn(f, person, name, value) {
-  const file = path.join(f.systemRoot, "colleague", person, "learn", `${name}.json`);
+  const file = path.join(f.systemRoot, "editor-private", "colleague", person, "learn", `${name}.json`);
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, typeof value === "string" ? value : JSON.stringify(value));
   return file;
@@ -270,11 +278,14 @@ test("a renamed watch source moves every matching watch, its renamed conditions 
   const record = chat("42", "colleague_42", [shopWatch, changed, publication],
     [{ id: "observation-1", watchId: "shop-live", source: "deployment", reason: "live" },
       { id: "observation-2", watchId: "shop-published", source: "publication", reason: "live" }]);
-  const develop = await f.write("42", record);
+  const develop = await writeDevelop(f, "42", record);
   const lobby = await writeLearn(f, "42", "lobby", chat("42:learn", "colleague_lobby",
     [{ ...shopWatch, watchId: "practice-live", input: { projectSlug: "practice" }, projectSlug: "practice" }]));
   const attempt = await writeLearn(f, "42", ATTEMPT, chat(`42:learn:${ATTEMPT}`, "colleague_attempt", [publication]));
-  await mkdir(path.join(f.systemRoot, "colleague/42/learn", ATTEMPT), { recursive: true });
+  await mkdir(path.join(f.systemRoot, "editor-private/colleague/42/learn", ATTEMPT), { recursive: true });
+  // A record where earlier editors kept it, which a session can write, is never read.
+  const planted = await f.write("42", record);
+  const plantedBytes = await readFile(planted, "utf8");
   const before = await readFile(develop, "utf8");
   const untouched = await readFile(attempt, "utf8");
   assert.deepEqual(await run(false), { watches: 3 }, "a check counts what an apply renames");
@@ -292,7 +303,8 @@ test("a renamed watch source moves every matching watch, its renamed conditions 
   assert.deepEqual({ ...upgraded, watches: record.watches, observations: record.observations }, record, "the rest is kept");
   assert.deepEqual(JSON.parse(await readFile(lobby, "utf8")).watches.map(watch => [watch.source, watch.condition]), [["staging", "running"]]);
   assert.equal(await readFile(attempt, "utf8"), untouched, "a thread with no such watch is unchanged");
-  assert.equal(await readFile(path.join(backupRoot, "before/colleague/42/conversation.json"), "utf8"), before);
+  assert.equal(await readFile(path.join(backupRoot, "before/editor-private/colleague/42/conversation.json"), "utf8"), before);
+  assert.equal(await readFile(planted, "utf8"), plantedBytes);
 });
 
 test("renaming a watch source no record uses changes nothing and leaves no backup", async t => {
@@ -301,7 +313,7 @@ test("renaming a watch source no record uses changes nothing and leaves no backu
   await run(true);
   await assert.rejects(stat(f.systemRoot), { code: "ENOENT" }, "a new installation has nothing to rename");
   f.reports.length = 0;
-  const file = await f.write("42", chat("42", "colleague_42", [{ ...shopWatch, source: "publication" }]));
+  const file = await writeDevelop(f, "42", chat("42", "colleague_42", [{ ...shopWatch, source: "publication" }]));
   const before = await readFile(file, "utf8");
   assert.deepEqual(await run(true), { watches: 0 });
   assert.equal(await readFile(file, "utf8"), before);
@@ -319,9 +331,9 @@ test("a Colleague record of the wrong shape refuses the rename, naming its file,
     await t.test(name, async st => {
       const f = await fixture(st);
       const { backupRoot, run } = sourceRename(f);
-      const good = await f.write("42", chat("42", "colleague_42", [shopWatch]));
+      const good = await writeDevelop(f, "42", chat("42", "colleague_42", [shopWatch]));
       const before = await readFile(good, "utf8");
-      await f.write("43", value);
+      await writeDevelop(f, "43", value);
       await assert.rejects(run(true), refusal);
       assert.equal(await readFile(good, "utf8"), before);
       await assert.rejects(stat(backupRoot), { code: "ENOENT" });
@@ -347,7 +359,7 @@ test("a Colleague record of the wrong shape refuses the rename, naming its file,
 test("a second rename of the same watch source changes nothing", async t => {
   const f = await fixture(t);
   const first = sourceRename(f);
-  const file = await f.write("42", chat("42", "colleague_42", [shopWatch]));
+  const file = await writeDevelop(f, "42", chat("42", "colleague_42", [shopWatch]));
   await first.run(true);
   const upgraded = await readFile(file, "utf8");
   const manifest = await readFile(path.join(first.backupRoot, "manifest.json"), "utf8");

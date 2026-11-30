@@ -194,7 +194,7 @@ test("the daemon's generic commands admit only exact private Colleague workspace
 });
 
 test("the daemon's generic commands admit exact private Learn-mode Colleague workspaces", async (t) => {
-  // Colleague keeps each Learn thread's runtime beside its file:
+  // Colleague keeps each Learn thread's runtime where its engines run (its transcript is in the private state):
   // colleague/<learnerKey>/learn/<attemptId|lobby>/colleague_<scope>.
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-learn-colleague-path-security-"));
   t.after(() => rm(root, { recursive: true, force: true }));

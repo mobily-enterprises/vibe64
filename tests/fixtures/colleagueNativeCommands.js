@@ -400,7 +400,8 @@ export async function createControlledColleagueNativeCommands(root, responses) {
         env: { ...process.env, HOME: directory, CODEX_HOME: path.join(directory, "codex"),
           CLAUDE_CONFIG_DIR: path.join(directory, "claude"), ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_API_KEY: "",
           CLAUDE_CODE_OAUTH_TOKEN: "", TEST_ACCOUNT: account, TEST_TRACE: trace, TEST_RESPONSES: queue,
-          TEST_INPUT_RECEIPT: path.join(root, "colleague", "NDI", "conversation.json"),
+          // The durable transcript the stand-in waits on, in the editor's private state (where Colleague keeps it).
+          TEST_INPUT_RECEIPT: path.join(root, "editor-private", "colleague", "NDI", "conversation.json"),
           TEST_HISTORY: path.join(directory, "codex-history.json") },
         commands: { codex, claude } };
     },
