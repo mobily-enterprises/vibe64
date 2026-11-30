@@ -304,6 +304,46 @@ test("mobilynet: a machine's app's secrets apply now, marked by the settings its
   assert.ok(!JSON.stringify([person.standIn.requests(), person.standIn.events(), person.entries]).includes(SENTINEL));
 });
 
+test("mobilynet: a machine's app's secrets are the names its release declares secret: others are neither listed nor read, a set is refused restore only, then for its value, then for its name, as mobilynet's routes refuse it", async () => {
+  const person = personOver();
+  const vps = person.standIn.machines.add(person.projectId, { name: "control" });
+  person.standIn.machines.addApp(vps, {
+    name: "control",
+    version: "1",
+    declaredSettings: [
+      { name: "SECRETS_KEY", secret: true, required: true, operatorOnly: true },
+      { name: "MAIL_PASSWORD", secret: true },
+      { name: "SITE_NAME", value: "Control" },
+      { name: "SUPPORT_EMAIL" }
+    ]
+  });
+  // Values a restore wrote under names the release doesn't declare secret: held, never the app's secrets.
+  for (const name of ["SITE_NAME", "SUPPORT_EMAIL", "LEFT_OVER"]) person.standIn.secrets.restore(vps, "control", name, SENTINEL);
+  const secrets = person.adapter.secretsOf({ vps, app: "control" });
+  await secrets.set("MAIL_PASSWORD", "mail-1", { idempotencyKey: "mail" });
+  assert.deepEqual((await secrets.list()).map((one) => one.name), ["MAIL_PASSWORD"], "only what the release declares secret");
+
+  // A name the list doesn't show is secret_not_found before the code is used: the same code then reads a listed one.
+  const code = person.standIn.authenticatorCode(person.token);
+  for (const name of ["SITE_NAME", "SUPPORT_EMAIL", "LEFT_OVER"]) await refusedWith(secrets.read(name, { authenticatorCode: code }), "secret_not_found");
+  assert.equal((await secrets.read("MAIL_PASSWORD", { authenticatorCode: code })).value, "mail-1");
+
+  // mobilynet's order (vpsAppSecrets.js set): restore only, then the value, then the name.
+  const put = (name, value) => person.client.putVpsAppSecret(vps, "control", name, value).then(
+    () => assert.fail(`${name} was set`),
+    (error) => [error.status, error.code, Object.keys(error.details?.fieldErrors ?? {}), error.details?.fieldErrors?.name ?? ""]
+  );
+  assert.deepEqual(await put("SECRETS_KEY", ""), [409, "setting_restore_only", [], ""], "restore only before the value");
+  assert.deepEqual(await put("SITE_NAME", ""), [422, "validation_failed", ["value"], ""], "the value before the release's name");
+  assert.deepEqual(await put("NOT_DECLARED", ""), [422, "validation_failed", ["value"], ""], "the value before an undeclared name");
+  assert.deepEqual(await put("NOT_DECLARED", "v"), [422, "validation_failed", ["name"], "The app declares no such setting."]);
+  assert.deepEqual(await put("SUPPORT_EMAIL", "v"), [422, "validation_failed", ["name"], "Not a secret: give it in the app's settings (PATCH /v1/vps/{vpsId}/apps/{app})."]);
+  assert.deepEqual(await put("SITE_NAME", "v"), [422, "validation_failed", ["name"], "Set by its release, which gives it a value: change the release instead."]);
+  await refusedWith(secrets.set("NOT_DECLARED", "v", { idempotencyKey: "undeclared" }), "secret_name_taken");
+  assert.deepEqual(Object.keys(person.standIn.secrets.machine(vps, "control")).sort(), ["LEFT_OVER", "MAIL_PASSWORD", "SITE_NAME", "SUPPORT_EMAIL"], "nothing refused was set");
+  assert.ok(!JSON.stringify([person.standIn.requests(), person.standIn.events(), person.entries]).includes(SENTINEL));
+});
+
 test("mobilynet: no test of these reached the network", () => {
   network.restore();
   assert.deepEqual(network.attempts, []);
