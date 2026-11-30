@@ -66,7 +66,8 @@ function messageWorld({ preparing = true, deliver = async (input) => ({ ok: true
     }
   };
   const preparation = Promise.withResolvers();
-  const state = { preparing };
+  // Each delivery waits for the preparation once, before it reaches the assistant.
+  const state = { preparing, preparationWaits: 0 };
   const delivered = [];
   const publications = [];
   // The service's conversations read their access through the same catalogue the routes execute.
@@ -83,7 +84,10 @@ function messageWorld({ preparing = true, deliver = async (input) => ({ ok: true
         delivered.push({ sessionId, input, options });
         return deliver(input, options);
       },
-      waitForWorkspaceSetup: () => state.preparing ? preparation.promise : null,
+      waitForWorkspaceSetup: () => {
+        state.preparationWaits += 1;
+        return state.preparing ? preparation.promise : null;
+      },
       workspaceSetupIsRunning: () => state.preparing
     }
   });
@@ -91,7 +95,7 @@ function messageWorld({ preparing = true, deliver = async (input) => ({ ok: true
     state.preparing = false;
     preparation.resolve({ status: "succeeded" });
   }
-  return { actions, delivered, finishPreparation, publications, service };
+  return { actions, delivered, finishPreparation, publications, service, get preparationWaits() { return state.preparationWaits; } };
 }
 
 /** The sessions routes on a real Fastify server, over a real socket, as the browser reaches them. */
@@ -163,6 +167,7 @@ test("a message sent while the workspace is prepared answers at once, held, and 
       assert.equal(first.body.waitingFor, "workspace-preparation");
       assert.equal(first.body.messageId, message.messageId);
       assert.equal(world.delivered.length, 0, "the message waits for the preparation before it reaches the assistant");
+      assert.equal(world.preparationWaits, 1);
 
       const check = await within(server.inspect(message.messageId), ANSWER_WAIT_MS, "the delivery check did not answer");
       assert.deepEqual(check.body, { status: "pending", messageId: message.messageId, waitingFor: "workspace-preparation" });
@@ -170,7 +175,10 @@ test("a message sent while the workspace is prepared answers at once, held, and 
       // Retry, or a reload's Retry, while the first send still waits: it joins that send.
       const again = await within(server.send(message), ANSWER_WAIT_MS, "the second send did not answer");
       assert.equal(again.body.status, "queued");
+      assert.equal(again.body.waitingFor, "workspace-preparation");
       assert.equal(world.delivered.length, 0);
+      // A delivery of its own would be waiting for the preparation too, as its answer says the send waits for.
+      assert.equal(world.preparationWaits, 1, "the second send joins the first send's delivery and starts none");
 
       const preparedAt = Date.now();
       world.finishPreparation();
@@ -182,9 +190,8 @@ test("a message sent while the workspace is prepared answers at once, held, and 
       await eventually(() => world.publications.includes("session-agent-message-accepted"), "the delivery was not announced");
       const settled = await server.inspect(message.messageId);
       assert.deepEqual(settled.body, { status: "accepted", messageId: message.messageId });
-      // jskit-test: fixed-wait - the window in which the joined second send must not reach the assistant a second time
-      await new Promise((resolve) => setTimeout(resolve, 50));
       assert.equal(world.delivered.length, 1, "two sends of one message reach the assistant once");
+      assert.equal(world.preparationWaits, 1, "and only one delivery ever started");
     } finally {
       world.finishPreparation();
       await server.close();
