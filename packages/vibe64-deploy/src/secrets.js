@@ -22,8 +22,9 @@
 // environment takes (`secretNameProblem`) and a value of 1 to 4096 characters with no NUL (`secretValueProblem`, the
 // smallest of the three providers'). A refusal is a deployError with one of SECRET_ERRORS' codes, and no refusal or
 // failure carries the value it was given. A Deploy's own helpers are here too: the names it stops on before it changes
-// anything (`missingSecrets`), the secrets it makes (`ensureGenerated`), the hash of the list the owner saw
-// (`secretsHash`), and, while a host still holds sealed copies of its own, their move to the provider (`moveSealed`).
+// anything (`missingSecrets`), the secrets it makes (`ensureGenerated`) and its report that hides them (`maskingReport`),
+// the hash of the list the owner saw (`secretsHash`), and, while a host still holds sealed copies of its own, their move
+// to the provider (`moveSealed`).
 import { createHash, randomBytes } from "node:crypto";
 
 import { declaredNameProblem } from "./adapters/mobilynet/settingNames.js";
@@ -104,16 +105,24 @@ function checkName(name) {
 }
 
 /**
+ * What puts `[secret]` in a text in place of each value: as sent, and as JSON quotes it once and twice (a body echoed in
+ * a field, a field echoed in a message), the longest form first.
+ * @param {string[]} values
+ */
+function scrubberOf(values) {
+  const quoted = (text) => JSON.stringify(text).slice(1, -1);
+  const forms = [...new Set(values.flatMap((value) => [value, quoted(value), quoted(quoted(value))]))].sort((one, other) => other.length - one.length);
+  return (text) => forms.reduce((said, form) => said.split(form).join("[secret]"), String(text));
+}
+
+/**
  * The error as it is, but with every copy of the value (and its JSON form) in its message and details replaced by
  * `[secret]`: a provider that echoes what it was sent puts no value in a refusal, a log or the timeline.
  * @param {any} error @param {string} value
  */
 function withoutValue(error, value) {
   if (!value || typeof value !== "string") return error;
-  // The value as sent, and as JSON quotes it once and twice (a body echoed in a field, a field echoed in a message).
-  const quoted = (text) => JSON.stringify(text).slice(1, -1);
-  const forms = [...new Set([value, quoted(value), quoted(quoted(value))])].sort((one, other) => other.length - one.length);
-  const scrub = (text) => forms.reduce((said, form) => said.split(form).join("[secret]"), String(text));
+  const scrub = scrubberOf([value]);
   if (!error || typeof error !== "object") return new Error(scrub(error));
   if (typeof error.message === "string") error.message = scrub(error.message);
   if (error.details !== undefined && error.details !== null) {
@@ -219,8 +228,30 @@ function missingSecrets({ needs, envRecords = [], listed = [], settings = null }
 const generatedSecretValue = () => randomBytes(GENERATED_BYTES).toString("base64url");
 
 /**
+ * A Deploy's report that hides each value it is told of (`mask`, a value the Deploy made): every event after is passed
+ * on with each such value, in every text it holds, put as `[secret]` (scrubberOf).
+ * @param {(event: any) => unknown} report
+ * @returns {{ report: (event: any) => unknown, mask: (value: string) => void }}
+ */
+function maskingReport(report) {
+  const values = [];
+  let scrub = null;
+  const scrubbed = (one) => (typeof one === "string" ? scrub(one) : Array.isArray(one) ? one.map(scrubbed)
+    : one && typeof one === "object" ? Object.fromEntries(Object.entries(one).map(([key, inner]) => [key, scrubbed(inner)])) : one);
+  return {
+    report: (event) => report(scrub ? scrubbed(event) : event),
+    mask: (value) => {
+      if (typeof value !== "string" || value.length === 0) return;
+      values.push(value);
+      scrub = scrubberOf(values);
+    }
+  };
+}
+
+/**
  * Makes each secret of `makers` the provider doesn't list yet: its value made in memory (`makers[name]()`), set at the
- * provider, told to `mask` (the Deploy's log hides it) and dropped. Answers the names it made, never a value.
+ * provider, told to `mask` (the Deploy's log hides it) and dropped. Answers the names it made, never a value, and the
+ * list with them as the provider's sets answered (a provider's list may lag a set it answered: AWS's ListSecrets).
  * @param {object} options
  * @param {ReturnType<typeof productionSecretsOf>} options.secrets
  * @param {ReadonlyArray<{ name: string }>} options.listed what the provider lists now
@@ -228,20 +259,22 @@ const generatedSecretValue = () => randomBytes(GENERATED_BYTES).toString("base64
  *   the setup code's the host's, given on a first Deploy alone
  * @param {(name: string) => string} options.idempotencyKeyOf
  * @param {(value: string) => void} [options.mask]
- * @returns {Promise<{ made: string[] }>}
+ * @returns {Promise<{ made: string[], listed: Array<{ name: string, revision: string }> }>}
  */
 async function ensureGenerated({ secrets, listed, makers, idempotencyKeyOf, mask = () => {} }) {
   const held = new Set(listed.map((one) => one.name));
   const made = [];
+  const answers = [];
   for (const [name, maker] of Object.entries(makers)) {
     if (held.has(name)) continue;
     let value = maker();
     mask(value);
-    await secrets.set(name, value, { idempotencyKey: idempotencyKeyOf(name) });
+    answers.push(await secrets.set(name, value, { idempotencyKey: idempotencyKeyOf(name) }));
     value = null;
     made.push(name);
   }
-  return { made };
+  const now = [...listed.filter((one) => !made.includes(one.name)), ...answers];
+  return { made, listed: now.sort((one, other) => (one.name < other.name ? -1 : one.name > other.name ? 1 : 0)) };
 }
 
 /**
@@ -297,6 +330,7 @@ export {
   SECRET_VALUE_MAX,
   ensureGenerated,
   generatedSecretValue,
+  maskingReport,
   missingSecrets,
   moveSealed,
   productionSecretsOf,

@@ -16,8 +16,11 @@ mobilynet, Google Cloud and AWS.
 - `packages/vibe64-deploy/src/image.js`
 - `packages/vibe64-deploy/src/plan.js`
 - `packages/vibe64-deploy/src/steps.js`
+- `packages/vibe64-deploy/src/lease.js`
 - `packages/vibe64-deploy/src/failures.js`
 - `packages/vibe64-deploy/src/serviceValues.js`
+- `packages/vibe64-deploy/src/secrets.js`
+- `packages/vibe64-deploy/src/deploySecrets.js`
 - `packages/vibe64-deploy/src/address.js`
 - `packages/vibe64-deploy/src/lastRun.js`
 - `packages/vibe64-deploy/src/stop.js`
@@ -33,6 +36,7 @@ mobilynet, Google Cloud and AWS.
 - `packages/vibe64-deploy/src/adapters/mobilynet/client.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/standIn.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/prebuilt.js`
+- `packages/vibe64-deploy/src/adapters/mobilynet/secrets.js`
 - `packages/vibe64-deploy/src/adapters/google/index.js`
 - `packages/vibe64-deploy/src/adapters/google/base.js`
 - `packages/vibe64-deploy/src/adapters/google/releases.js`
@@ -41,6 +45,7 @@ mobilynet, Google Cloud and AWS.
 - `packages/vibe64-deploy/src/adapters/google/services.js`
 - `packages/vibe64-deploy/src/adapters/google/machine.js`
 - `packages/vibe64-deploy/src/adapters/google/names.js`
+- `packages/vibe64-deploy/src/adapters/google/secrets.js`
 - `packages/vibe64-deploy/src/adapters/google/prices.js`
 - `packages/vibe64-deploy/src/adapters/google/client.js`
 - `packages/vibe64-deploy/src/adapters/google/standIn.js`
@@ -53,6 +58,7 @@ mobilynet, Google Cloud and AWS.
 - `packages/vibe64-deploy/src/adapters/aws/services.js`
 - `packages/vibe64-deploy/src/adapters/aws/machine.js`
 - `packages/vibe64-deploy/src/adapters/aws/machine.sh`
+- `packages/vibe64-deploy/src/adapters/aws/secrets.js`
 - `packages/vibe64-deploy/src/adapters/aws/offer.js`
 - `packages/vibe64-deploy/src/adapters/aws/client.js`
 - `packages/vibe64-deploy/src/adapters/aws/sigv4.js`
@@ -74,6 +80,10 @@ mobilynet, Google Cloud and AWS.
   down and `deleteResource()` deletes a disconnected resource, each its own call;
   `setInstances()` and `moveDomain()` change a running App Service's count and
   domain (with the domain's other names) at its provider at once.
+- Each adapter's `secretsOf()` answers Production's secrets held by its
+  provider (Production's secrets at the provider): names and revisions listed,
+  one value read where the host may show it, set and removed. `deploy()` given
+  `secrets` gives every service references to them, never a value.
 - `createRecordStore()`, `newRecord()`, `labelsFor()` and `rebuildFromLabels()`
   are the record of what a deployment made, a file written against the revision
   it read. Everything the engine makes carries the deployment's labels
@@ -849,6 +859,96 @@ the provider holds the count (An App Service's count). A record written before
 steps and `setInstances()` ignore it, nothing reads or upgrades it, and the next
 Deploy that goes live or changes a size writes choices without it.
 
+## Production's secrets at the provider
+
+A host may keep no value of Production's secrets: the provider holds them
+(`secrets.js`), and a Deploy given `secrets` gives each service references to
+them (`deploySecrets.js`). Each adapter answers `secretsOf(where)`: the secrets
+of one deployment's app (`{ deploymentId, app }`), or, at mobilynet alone, of
+the app a machine runs (`{ vps, app }`, a signed release), as `{ applies, list,
+read, set, remove, deployed? }`. `applies` says when a change reaches
+Production: at the next Deploy (`deploy`), or at once (`now`, a machine's app).
+`list` answers names, set times and each value's `revision`, the provider's own
+word for the value it holds now (an AWS version id, a Google version's number,
+a mobilynet app secret's id), never a value; `read` answers one value, which a
+host may require the person present to show. A secret goes to every service of
+the app.
+
+The rules every provider shares are checked before any of its calls
+(`productionSecretsOf`): a name an environment takes and no name Production
+gives itself, a resource binds or the Stack fixes (`secretNameProblem`), and a
+value of 1 to 4096 characters with no NUL (`secretValueProblem`). A refusal is a
+deployError with one of `SECRET_ERRORS`' codes (`secret_name_invalid`,
+`secret_value_invalid`, `secret_not_found`, `secret_restore_only`,
+`secret_name_taken`, `secret_read_refused` with its reason, `secret_conflict`),
+never tried again, and no refusal, log or report carries a value
+(`withoutValue`); a set or removal refused for another writer is tried three
+times.
+
+A Deploy given `secrets`:
+
+1. lists the provider's secrets once, before it changes anything. It is refused
+   `production_plan_changed` where `secrets.hash` is not their `secretsHash`
+   (the list the owner saw), and `production_secrets_missing` ("Set these
+   first: A, B.", the names in `details.missing`) where a setting a service
+   requires, or a supplied resource needs, is held by neither a plain
+   Production Env entry nor the provider (`missingSecrets`);
+2. under its lease, makes each generated secret, and each the host makes
+   (`secrets.makers`: the setup code, on a first Deploy), that the provider
+   doesn't list, once (`ensureGenerated`, with the run's idempotency key): the
+   value lives in memory alone, every report event after hides it as
+   `[secret]` (`maskingReport`), and the names made are said (`{ kind:
+   "secrets", words, made }`);
+3. gives every service its plain settings alone, none a declared secret and
+   none under a listed name (one writer per name), and `secretRefs`, the list
+   it read (`[{ name, revision }]`): AWS and Google wire one reference per name,
+   pinned to its revision, and mobilynet's App Services take the app's secrets
+   as their refresh starts. The record keeps the plain settings' hash and names
+   alone, so the first such Deploy of a service that held its secrets as its own
+   brings `remove` of those names, once;
+4. gives a service its values again, with its release or as a settings refresh
+   (The steps, 6), where its plain settings differ from those it was given, or
+   the revisions it runs (the inventory's `secretRevisions`) differ from the
+   list and this Deploy has not given it that list yet: a Set while a Deploy
+   runs reaches a service whose refresh starts after it (mobilynet's) and is not
+   given again, so a Deploy ends; the next Deploy gives the new list;
+5. once live, tells the provider the revisions the services run (`deployed`):
+   AWS moves its own staging label `VIBE64DEPLOYED` onto them and deletes,
+   recoverable for a week, a removed secret and a service's JSON secret of
+   before that no service runs; Google destroys every version but the pinned
+   and the latest, and deletes what no service runs. A failure is said and
+   never fails the Deploy; the next live one tells it again.
+
+A Deploy without `secrets` gives the Production Env's values as each service's
+own, as before. A host that held sealed copies moves each to the provider
+(`moveSealed`, its idempotency key the project, the name and the copy's
+revision), deleting its copy once the provider answered; a copy refused stays,
+named with why.
+
+- **mobilynet:** the app's secrets, which every App Service naming the app as
+  its `secretsApp` takes as its next release or settings refresh starts and
+  keeps, once that refresh succeeded, through a scale-out. Every App Service the
+  adapter makes names the deployment's app, and one made before names it once,
+  before its next refresh. A value is read only with `secrets:read` and the key
+  creator's fresh code (the `MobilyNet-Authenticator-Code` header, sent with a
+  read alone; a wrong or used code and locked codes are refused, never tried
+  again), or with a key no person made that holds `secrets:read` alone for at
+  most 10 minutes, at most 60 reads an hour. A service's own value under an app
+  secret's name is refused unless its release removes it, and a name a release
+  of a service taking the app's secrets fixes, or a link fills, is
+  `secret_name_taken`. A machine's app's secrets apply at once; one declared
+  restore only is listed, never read, set or removed.
+- **AWS:** one Secrets Manager secret per name,
+  `vibe64/<deployment id>/secrets/<NAME>`, tagged as the deployment's; a set
+  makes the version named by a UUID of the engine's key, a removal tags it.
+  ECS references `arn:::versionId`; a machine's spec names each secret's ARN and
+  version with an empty key. Each is listed by its own DescribeSecret, as
+  ListSecrets may answer what it held minutes ago.
+- **Google:** one Secret Manager secret per name and deployment,
+  `<deployment id>-<NAME>`, labelled; a removal labels it and keeps its
+  versions. Cloud Run names the version, a machine's metadata names it, and
+  each service's own account reads it.
+
 ## An App Service's count
 
 How many instances an App Service runs is a running setting the provider holds,
@@ -1398,6 +1498,10 @@ reads, still following. Each call reports steps (`build`, `sign`, `release`,
 - `packArchive()` — the saved commit packed once with Vibe64's scripts, and the machine setup script at its root.
 - `planOf()` — the Plan with verbs, drift, the quote, the quotas and its hash.
 - `deploy()` — a whole Deploy, step by step, under the lease, stopped where `deployStopOf()` allows when asked.
+- `takeDeployLease()` — the lease a Deploy holds (`lease.js`).
+- `productionSecretsOf()` — the rules every provider's secrets share, around each adapter's `secretsOf()`.
+- `missingSecrets()`, `ensureGenerated()`, `secretsHash()`, `maskingReport()`, `moveSealed()` — a Deploy's and a host's helpers for Production's secrets at the provider.
+- `secretsBeforeDeploy()`, `secretsUnderLease()`, `secretsDeployed()` — what a Deploy given `secrets` does before its lease, under it, and once live.
 - `takeOffline()`, `deleteResource()` — Take Production offline and Delete (`offline.js`).
 - `domainStep()`, `addressChange()` — the domain routed to the public service, and its DNS target told once.
 - `aliasesProblem()` — why the domain's other names can't be routed and given to the app, or "".

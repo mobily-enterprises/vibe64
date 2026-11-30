@@ -18,6 +18,7 @@
     "./record": "./src/record.js",
     "./image": "./src/image.js",
     "./signed-release": "./src/signedRelease.js",
+    "./secrets": "./src/secrets.js",
     "./adapters/mobilynet": "./src/adapters/mobilynet/index.js",
     "./adapters/mobilynet/declaration": "./src/adapters/mobilynet/declaration.js",
     "./adapters/mobilynet/client": "./src/adapters/mobilynet/client.js",
@@ -57,6 +58,10 @@
           {
             "subpath": "./signed-release",
             "summary": "A Production the Stack releases as a signed release: built at the saved commit, signed where the release key is, handed to a provider machine's app as one prebuilt release and followed."
+          },
+          {
+            "subpath": "./secrets",
+            "summary": "Production's secrets held by the provider: the contract every adapter's secretsOf answers, its shared refusals, and a Deploy's and a host's helpers (the names a Deploy stops on, the list's hash, the move of a host's sealed copies)."
           },
           {
             "subpath": "./adapters/mobilynet",

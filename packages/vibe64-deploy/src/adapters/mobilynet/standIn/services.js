@@ -180,6 +180,8 @@ function createStandInServices(world, { releases, network }) {
   const declarationOf = (service) => releaseOf(service, service.version)?.declaration ?? null;
   /** A service's own values under its app's secrets' names, as field errors, or null. @param {any} service @param {any} own */
   const clashOf = (service, own) => ownOnAppSecrets(own, Object.keys(hooks.appSecretsOf(service.projectId, secretsAppOf(service))));
+  /** The settings a declaration requires that neither a service's values nor its app's secrets now give. */
+  const lacking = (declaration, service, { settings, secrets }) => settingsMissing(declaration, { settings, secrets: { ...hooks.appSecretsOf(service.projectId, secretsAppOf(service)), ...secrets } });
   /** A public service's own name, the thing's (not a DNS target); null for an internal one. @param {any} service */
   const targetOf = (service) => (service.exposure === "public" ? thingName(service) : null);
   /** The routes sending to a service. @param {any} service */
@@ -354,7 +356,7 @@ function createStandInServices(world, { releases, network }) {
       return { refresh: null };
     }
     if (kind === "settings") {
-      const missing = settingsMissing(declarationOf(service), target);
+      const missing = lacking(declarationOf(service), service, target);
       if (missing.length > 0) return { refusal: failure(422, "settings_missing", settingsMissingWords(missing), { settings: missing }) };
     }
     return { refresh: queueRefresh(service, { kind, toVersion: service.version, target }) };
@@ -533,7 +535,7 @@ function createStandInServices(world, { releases, network }) {
     const refused = clashOf(service, values) ?? tooManySettings(values, world.settingsMax(service.region), release.declaration) ?? ownOnReleaseNames(release.declaration, values)
       ?? valueErrors(release.declaration, values);
     if (refused) return { refusal: invalid(refused) };
-    const missing = settingsMissing(release.declaration, values);
+    const missing = lacking(release.declaration, service, values);
     return missing.length > 0 ? { refusal: failure(422, "settings_missing", settingsMissingWords(missing), { settings: missing }) } : read;
   }
 

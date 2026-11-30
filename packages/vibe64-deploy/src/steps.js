@@ -94,6 +94,10 @@
 // A Deploy the owner asks to stop (`stopAsked`) stops at its next step's boundary while nothing it did has reached what
 // Production serves, and otherwise says why not and goes on (stop.js).
 //
+// Where the host gives `secrets`, the provider holds Production's secrets (deploySecrets.js): each service is given
+// references to the list the Deploy read (`secretRefs`), never a value, and its values again where the revisions it
+// runs differ from that list (serviceValues.js valuesDue); the record keeps its plain settings' alone.
+//
 // Each call's idempotency key names this Deploy's run, so a call tried again within it gets the first answer, and a
 // later Deploy asking the same again (a count put back, a service made again after it was taken offline) is not
 // answered with an old one (mobilynet keeps a key's first answer for 7 days). A Deploy cut short between a create and
@@ -102,17 +106,19 @@ import { createHash, randomBytes } from "node:crypto";
 
 import { addressChange, addressWords, aliasesProblem, domainHolder, domainStep } from "./address.js";
 import { replacementName, sharedVersionOf } from "./builds.js";
+import { secretsBeforeDeploy, secretsDeployed, secretsUnderLease } from "./deploySecrets.js";
 import { backoffPauses, deployError, firstRead, retryable } from "./failures.js";
 import { settleLastRun } from "./lastRun.js";
+import { LEASE_SECONDS, takeDeployLease } from "./lease.js";
 import { MIGRATED_NOTE, migrationDue, migrationsOf, noteHandOver, noteTask } from "./migrations.js";
 import { planOf, stableJson } from "./plan.js";
 import { LABEL, keptChoices, labelsFor } from "./record.js";
 import { reporterOf, stepEvent, stepWords } from "./report.js";
 import { requiredWithoutValue } from "./package.js";
-import { broughtOf, connectionsAhead, connectionsOf, givenOf, unmadeReach, valuesOf } from "./serviceValues.js";
+import { maskingReport } from "./secrets.js";
+import { broughtOf, connectionsAhead, connectionsOf, givenOf, unmadeReach, valuesDue, valuesOf } from "./serviceValues.js";
 import { STOP_WORDS, stopAtBoundary } from "./stop.js";
 
-const LEASE_SECONDS = 600;
 // An adapter's refusal of a link its provider takes only with the service's new release under way: the release the
 // service runs doesn't name the resource, it runs none yet, or the refresh moving it hasn't read its release yet.
 const LINK_NEEDS_RELEASE = "link_needs_release";
@@ -150,6 +156,9 @@ function releaseDigest(upload, declaration) {
   return `sha256:${createHash("sha256").update(stableJson({ upload: upload.sha256, declaration })).digest("hex")}`;
 }
 
+/** What a call's idempotency key names of the secrets' list it gives (valuesOf's `secretsHash`), and what the run keeps. */
+const secretsAsked = (values) => (values?.secretsHash ? { secrets: values.secretsHash } : {});
+const secretsGiven = (values) => (values?.secretsHash ? { secretsGiven: values.secretsHash } : {});
 /** The App Service a service's new one is made in place of, for its record (the steps' 8 deletes it). */
 const replacesOf = (step) => (step.replaces ? { replaces: step.replaces } : {});
 /**
@@ -206,8 +215,9 @@ function nextStep({ plan, needs, record, observed, release }) {
 
   // A setting a service requires that the Production Env has no value for (a generated secret it doesn't hold) would
   // fail the release or the App Service requiring it, so the Deploy says so before it changes anything.
+  const held = { ...release.env, ...Object.fromEntries((release.secretRefs ?? []).map((ref) => [ref.name, ""])) };
   for (const service of needs.services) {
-    const missing = requiredWithoutValue(release.settings[service.id], release.env, service.reaches.map((reach) => reach.setting));
+    const missing = requiredWithoutValue(release.settings[service.id], held, service.reaches.map((reach) => reach.setting));
     if (missing.length > 0) {
       return { kind: "failed", message: `${service.id} requires ${missing.join(", ")}, which the Production Env has no value for: `
         + `give ${missing.length === 1 ? "it a value" : "each a value"} in the Production Env, then deploy to production.` };
@@ -294,7 +304,7 @@ function nextStep({ plan, needs, record, observed, release }) {
       // Its settings go with its release where they differ from those it was given; where they name a service this
       // Deploy still makes, they follow in 6, on that release.
       const values = valuesOf(service, { record, release, needs }, byId);
-      const brought = values && values.hash !== item.settingsHash ? { values } : {};
+      const brought = values && valuesDue(values, item, thing, state) ? { values } : {};
       return { kind: "releaseService", service: service.id, id: thing.id, ...(shared ? { version: shared.version } : {}), ...migrateTask(service.id), ...brought };
     }
     if (!thing || replacing) {
@@ -343,9 +353,10 @@ function nextStep({ plan, needs, record, observed, release }) {
     const item = itemOf("service", service.id);
     const thing = thingOf(item);
     const values = valuesOf(service, { record, release, needs }, byId);
-    const ahead = values.hash !== item.settingsHash ? connectionsAhead(service, thing, record, release.port) : null;
+    const due = valuesDue(values, item, thing, run.services[service.id] ?? {});
+    const ahead = due ? connectionsAhead(service, thing, record, release.port) : null;
     if (ahead) return { kind: "changeService", service: service.id, id: thing.id, change: { connections: ahead } };
-    if (values.hash !== item.settingsHash) return { kind: "putSettings", service: service.id, id: thing.id, values };
+    if (due) return { kind: "putSettings", service: service.id, id: thing.id, values };
     const connections = connectionsOf(service, record, release.port);
     if (stableJson(connections) !== stableJson(thing.connections ?? [])) return { kind: "changeService", service: service.id, id: thing.id, change: { connections } };
     const choice = plan.choices.services[service.id];
@@ -450,9 +461,9 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
         task: step.task ?? null,
         values: step.values ?? null,
         remove: brought?.remove ?? [],
-        idempotencyKey: keyOf(record, "release", step.service, { digest: release.digests[step.service], settings: step.values?.hash ?? null })
+        idempotencyKey: keyOf(record, "release", step.service, { digest: release.digests[step.service], settings: step.values?.hash ?? null, ...secretsAsked(step.values) })
       });
-      Object.assign(stateOf(step.service), { version: answer.version, refreshId: answer.refreshId, handed: true, bringing: brought?.given ?? null });
+      Object.assign(stateOf(step.service), { version: answer.version, refreshId: answer.refreshId, handed: true, bringing: brought?.given ?? null }, secretsGiven(step.values));
       item.release = { digest: release.digests[step.service], version: answer.version };
       message = noteHandOver(record, release.migrations, step);
       break;
@@ -469,7 +480,7 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
       const aliases = service.exposure === "public" && !step.withoutDomain ? release.aliases ?? [] : [];
       const made = await adapter.createService({
         name, exposure: service.exposure, size: choice.size, instances: choice.instances, app, version: state.version,
-        settings: values.settings, secrets: values.secrets, domain: step.withoutDomain ? null : release.domain, connections, labels: labelsFor(record, { kind: "service", name: service.id }),
+        settings: values.settings, secrets: values.secrets, ...(values.secretRefs ? { secretRefs: values.secretRefs } : {}), domain: step.withoutDomain ? null : release.domain, connections, labels: labelsFor(record, { kind: "service", name: service.id }),
         ...(aliases.length > 0 ? { aliases } : {}), ...(step.task ? { task: step.task } : {})
       }, { idempotencyKey: keyOf(record, "service", service.id, name) });
       record.items[`service.${service.id}`] = {
@@ -477,7 +488,7 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
         exposure: service.exposure, ...givenOf(values), release: { digest: release.digests[service.id], version: state.version }, ...replacesOf(step)
       };
       if (step.replaces) unlinkReplaced(record, service.id);
-      Object.assign(state, { refreshId: made.refreshId, handed: true });
+      Object.assign(state, { refreshId: made.refreshId, handed: true }, secretsGiven(values));
       message = noteHandOver(record, release.migrations, step);
       break;
     }
@@ -539,7 +550,9 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
       break;
     }
     case "putSettings": {
-      const refreshId = await adapter.putSettings(step.id, step.values, { idempotencyKey: keyOf(record, "settings", step.service, step.values.hash) });
+      const asked = step.values.secretRefs ? { hash: step.values.hash, ...secretsAsked(step.values) } : step.values.hash;
+      const refreshId = await adapter.putSettings(step.id, step.values, { idempotencyKey: keyOf(record, "settings", step.service, asked) });
+      Object.assign(stateOf(step.service), secretsGiven(step.values));
       // Given once its refresh succeeded; a provider that takes them at once (a service whose first release failed)
       // starts none.
       if (refreshId) Object.assign(stateOf(step.service), { refreshId, bringing: givenOf(step.values) });
@@ -577,22 +590,6 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
 }
 
 /**
- * The lease a Deploy holds, where the adapter takes leases: taken, or refused naming who holds it and since when.
- * @param {any} adapter @param {any} record @param {string} holder such as "Vibe64 on my-workstation"
- */
-async function takeDeployLease(adapter, record, holder) {
-  if (!adapter.lease) return null;
-  try {
-    return await adapter.lease.take(`deploy:${record.deploymentId}`, holder, LEASE_SECONDS);
-  } catch (error) {
-    if (error?.code !== "lease_held") throw error;
-    const held = error.details ?? {};
-    const since = held.since ? new Date(held.since).toISOString().slice(11, 16) : "a moment ago";
-    throw deployError("production_deploy_lease_held", `Another ${held.holder ?? "Vibe64"} is deploying this since ${since} UTC; try again when it finishes.`, 409, held);
-  }
-}
-
-/**
  * A whole Deploy through the engine: the plan read again and its hash compared with the one the owner confirmed, the
  * lease taken, then one step at a time until live or failed, the record kept after each (`save`), the lease renewed
  * at each step and given up at the end.
@@ -617,14 +614,17 @@ async function takeDeployLease(adapter, record, holder) {
  *   ask is answered once): at the next step's boundary the Deploy stops where stop.js allows it, its updates under way
  *   stopped at the provider and its run kept `stopped` (`{ kind: "step", step: "stop", phase: "start" | "done" |
  *   "refused" }`, then `{ kind: "end", outcome: "stopped" }`), or says why it can't and goes on
+ * @param {{ hash?: string, makers?: Record<string, () => string> }} [options.secrets] where the provider holds Production's
+ *   secrets: `hash` the list the owner saw, `makers` the host's (the setup code's, on a first Deploy); deploySecrets.js
  * @param {number} [options.maxSteps]
  * @returns {Promise<{ outcome: "live" | "failed" | "stopped", message?: string, record: any, steps: string[] }>}
  */
 async function deploy({
   adapter, needs, record: start, choices = {}, decisions = {}, planHash, release, holder, save = (kept) => kept, pause = () => {}, report = () => {},
-  stopAsked = () => false, maxSteps = 1000
+  stopAsked = () => false, secrets = null, maxSteps = 1000
 }) {
-  const tell = reporterOf(report);
+  const masking = maskingReport(report);
+  const tell = reporterOf(masking.report);
   // The domain's other names, refused before the provider is asked anything where they can't be served.
   const aliases = release.aliases ?? [];
   const aliasesRefused = aliasesProblem(release.domain, aliases);
@@ -646,6 +646,7 @@ async function deploy({
   // addresses itself names none: package.js's PROXIES_SETTING).
   const trustedProxies = typeof adapter.trustedProxies === "function" ? await firstRead(adapter, () => adapter.trustedProxies(), reading) : "";
   const full = { ...release, digests, port: adapter.servicePort, trustedProxies, migrations: migrationsOf(adapter, needs, release) };
+  const provided = await secretsBeforeDeploy({ adapter, asked: secrets, record: start, needs, release, reading });
   // Taken once the release is read, so a release refused gives up no lease it holds.
   const lease = await takeDeployLease(adapter, start, holder);
   const run = { id: `run_${randomBytes(6).toString("hex")}`, release: release.id, planHash, state: "deploying", domain: null, services: {}, failure: null };
@@ -655,6 +656,7 @@ async function deploy({
   let failedReads = 0;
   let stopping = false;
   try {
+    if (provided) Object.assign(full, await secretsUnderLease(provided, { asked: secrets, needs, title: adapter.title, keyOf: (name) => keyOf(record, "secret", "made", name), mask: masking.mask, tell }));
     for (let count = 0; count < maxSteps; count += 1) {
       // A stop asked: tried again at the next boundary while the provider doesn't answer, and the wait said again after a
       // refusal.
@@ -692,6 +694,7 @@ async function deploy({
         if (address) ended.address = { host: address.host, target: address.target };
         record = await save(ended);
         if (address) tell({ kind: "address", ...address, words: addressWords(address) });
+        if (step.kind === "live" && provided) await secretsDeployed(provided, full.secretRefs, tell);
         // Whether this Deploy's migrations ran, failed or were skipped (no release handed, or one the database ran); none
         // where they run as each instance starts.
         const migrations = full.migrations ? (record.run.migration?.state ?? "skipped") : null;

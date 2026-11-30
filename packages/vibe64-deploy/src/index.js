@@ -11,3 +11,6 @@ export { deployStopOf } from "./stop.js";
 export { setInstances } from "./instances.js";
 export { moveDomain } from "./domain.js";
 export { SIGNED_RELEASE_RECORD_FORMAT, manifestOf, signedRelease } from "./signedRelease.js";
+export {
+  READ_REFUSALS, SECRET_ERRORS, SECRET_VALUE_MAX, missingSecrets, moveSealed, secretNameProblem, secretValueProblem, secretsHash
+} from "./secrets.js";
