@@ -95,6 +95,13 @@ test("the Node test reporter fails test:full when a file's report ends before it
     yield { type: "test:pass", data: { file: "/repo/tests/server/whole.unit.test.js", nesting: 0 } };
     // A test file that runs another project's tests: they report under their own file, which has no summary.
     yield { type: "test:pass", data: { file: "/repo/examples/hello-node/test/server.test.js", nesting: 0 } };
+    // A test file that imports another suite file's tests, as vibe64CaptureThroughSpawner.unit.test.js does: they report
+    // under the file that declares them, from the importing file's process (entryFile), and a sharded run need not run
+    // the imported file itself, so its own summary may never come.
+    yield {
+      type: "test:pass",
+      data: { entryFile: "/repo/tests/server/whole.unit.test.js", file: "/repo/tests/server/imported.unit.test.js", nesting: 0 }
+    };
     yield { type: "test:summary", data: { file: "/repo/tests/server/whole.unit.test.js", duration_ms: 1 } };
     yield { type: "test:summary", data: { file: undefined, duration_ms: 3 } };
   }
@@ -108,7 +115,7 @@ test("the Node test reporter fails test:full when a file's report ends before it
   const [, missing] = (await run(cut())).split("reports ended before their summaries");
   assert.equal(process.exitCode, 1);
   assert.match(missing, /\n {2}\/repo\/tests\/server\/cut\.unit\.test\.js\n/u);
-  assert.doesNotMatch(missing, /whole|hello-node/u);
+  assert.doesNotMatch(missing, /whole|hello-node|imported/u);
 });
 
 test("the Playwright reporter reports the slowest spec files and fails the run when one is over its budget", () => {

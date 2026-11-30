@@ -30,7 +30,9 @@ has the server suite's `testMs` as a hard deadline and fails by name past it;
 its file then ends with its other tests, even when the hung test left a server
 or timer open, and its whole report still reaches the runner: a file whose
 report ends before its summary fails the run instead of losing its last tests
-silently. The whole run stops at its wall-clock bound, and each CI job has a
+silently. A test counts under the file whose process ran it (Node's
+`entryFile`, from 26.6), so tests a file imports from another test file, which
+its CI shard may not run, never look cut. The whole run stops at its wall-clock bound, and each CI job has a
 `timeout-minutes` above the bounds of the suites it runs. A test that waits for
 a hold, a child or an event also stops waiting when the work it waits on has
 already ended.
