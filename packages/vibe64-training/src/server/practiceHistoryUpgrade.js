@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { publishStateUpgradeFiles, readUpgradeFile, verifyUpgradeParents } from "@local/vibe64-core/server/stateUpgradeFiles";
 import { listProjectRuntimeRoots, resolveProjectRecordPath } from "@local/vibe64-core/server/projectState";
 import { readProjectRecordMetadata } from "@local/vibe64-core/server/projectRecordMetadata";
+import { privateStatePath } from "@local/vibe64-core/server/privateStores";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { createInstalledTrainingContent, createInstalledTrainingContentWithDrafts } from "./installedContent.js";
 import { createPracticeHistoryReader } from "./practiceHistoryReader.js";
@@ -15,7 +16,7 @@ import { createPracticeHistoryReader } from "./practiceHistoryReader.js";
  */
 export async function upgradeLearningPracticeHistory({ systemRoot, backupRoot, apply, report }) {
   if (!path.isAbsolute(systemRoot || "") || path.resolve(systemRoot) !== systemRoot ||
-      systemRoot === path.parse(systemRoot).root || backupRoot !== path.join(
+      systemRoot === path.parse(systemRoot).root || backupRoot !== privateStatePath(
     systemRoot,
     "upgrades",
     "backups",

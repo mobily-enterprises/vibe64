@@ -55,7 +55,7 @@ import {
 import { configureVibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { readVibe64WorkingTurns } from "@local/vibe64-runtime/server/workingTurns";
 import { recordUntracedStops, startCrashWatch } from "@local/vibe64-core/server/crashWatch";
-import { BASELINE_LEDGER_EXISTS, BASELINE_STATE_WITHOUT_LEDGER, convertFormerLedger, recordStateUpgradeBaseline } from "@local/vibe64-core/server/stateUpgrades";
+import { BASELINE_LEDGER_EXISTS, BASELINE_STATE_WITHOUT_LEDGER, convertFormerLedger, convertFormerStoresAtStart, recordStateUpgradeBaseline } from "@local/vibe64-core/server/stateUpgrades";
 import {
   assertSafeLocalModeListenTarget,
   createVibe64RuntimeProfile
@@ -447,6 +447,14 @@ async function createServer(options = {}) {
   // State an editor before 1 Dec 2026 wrote keeps its upgrade ledger where every session writes: it moves into the private state first.
   const ledgerMoved = await convertFormerLedger(systemRoot) === "moved";
   if (ledgerMoved) app.log.info({ component: "state-upgrades" }, "Moved the state upgrade ledger into the editor's private state.");
+  // So are the stores that may hold secrets (privateStores.js), once every upgrade before their move has run.
+  await convertFormerStoresAtStart({
+    systemRoot,
+    report: (level, message) => {
+      if (level === "warning") app.log.warn({ component: "state-upgrades" }, message);
+      else app.log.info({ component: "state-upgrades" }, message);
+    }
+  });
   // A brand-new installation starts with the current format, so it records
   // this release's upgrades before writing any state. Existing state, with or
   // without history, is left to the operator's upgrade command.

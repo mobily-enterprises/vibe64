@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { EDITOR_PRIVATE_STATE_FOLDER } from "@local/vibe64-execution/server/editorPrivateState";
 import { syncDirectory, writeFileAtomic } from "./atomicFile.js";
 import { isPlainObject } from "./isPlainObject.js";
 import { sha256Hex } from "./sha256Hex.js";
@@ -18,6 +19,14 @@ export async function readUpgradeFile(filePath) {
     throw error;
   }
 }
+// The upgrades' own folders, never a state file an upgrade changes: upgrades/, where editors before 1 Dec 2026 kept the
+// ledger and the backups, and its place in the editor's private state, which holds them now.
+const UPGRADES_OWN_FOLDERS = Object.freeze(["upgrades", path.join(EDITOR_PRIVATE_STATE_FOLDER, "upgrades")]);
+
+function upgradesOwn(relative) {
+  return UPGRADES_OWN_FOLDERS.some(folder => relative === folder || relative.startsWith(`${folder}${path.sep}`));
+}
+
 export async function verifyUpgradeParents(root, filePath) {
   const relative = path.relative(root, path.dirname(filePath));
   if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
@@ -134,7 +143,7 @@ async function stateFingerprint(systemRoot, folders) {
   for (const folder of folders) {
     const relative = path.relative(systemRoot, folder || "");
     if (!path.isAbsolute(folder || "") || !relative || relative.startsWith("..") || path.isAbsolute(relative) ||
-        relative === "upgrades" || relative.startsWith(`upgrades${path.sep}`)) {
+        upgradesOwn(relative)) {
       throw new Error("A state upgrade's inputs must be folders of its own state.");
     }
     const info = await status(folder);
@@ -198,7 +207,7 @@ export async function publishStateUpgradeFiles({ systemRoot, apply, backupRoot, 
   const relativeFile = (filePath) => {
     const relative = path.relative(systemRoot, filePath);
     if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) ||
-        relative.startsWith(`upgrades${path.sep}`)) throw new Error("State upgrade contains a path outside its owned state.");
+        upgradesOwn(relative)) throw new Error("State upgrade contains a path outside its owned state.");
     return relative;
   };
   const handsOver = typeof inputs === "function" && Boolean(plan);

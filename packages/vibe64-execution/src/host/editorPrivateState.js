@@ -1,6 +1,7 @@
 // The workspace daemon's private state: a folder below its state root (~/.local/state/vibe64, as studioRoots names
 // it), outside every project namespace, which the editor's own service alone reads (Production's Env and the key that
-// seals it), with the state upgrade command (its ledger, stateUpgrades.js). Every execution and managed service the helper starts for the daemon or a person has it hidden
+// seals it, and the stores that may hold secrets, Core's privateStores.js), with the state upgrade command (its ledger
+// and backups, stateUpgrades.js). Every execution and managed service the helper starts for the daemon or a person has it hidden
 // (systemd's InaccessiblePaths=), so a session command, an agent or a Preview reading it is refused by the filesystem
 // even as the daemon's own user. The leading "-" lets a unit start on a host whose setup has not made it yet.
 //

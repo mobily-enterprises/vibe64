@@ -3,6 +3,7 @@ import path from "node:path";
 import { acquireUpgradeLock } from "./stateUpgradeLock.js";
 import { convertFormerLedger, ledgerExists, ledgerFolder, makeLedgerFolder, readLedgerSource, refuseUnconvertedLedger, writeLedger } from "./stateUpgradeLedger.js";
 import { createStateUpgradePlan } from "./stateUpgradeFiles.js";
+import { convertFormerStores, privateStatePath } from "./privateStores.js";
 import codexLoginId from "./stateUpgrades/20260923-codex-login-id.js";
 import routingV2 from "./stateUpgrades/20260923-routing-v2.js";
 import nativeConversationLifecycle from "./stateUpgrades/20260925-native-conversation-lifecycle.js";
@@ -79,6 +80,7 @@ import chatTranscriptLog from "./stateUpgrades/20261124-chat-transcript-log.js";
 import agentRunHistory from "./stateUpgrades/20261125-agent-run-history.js";
 import chatHistorySegments from "./stateUpgrades/20261129-chat-history-segments.js";
 import chatHistoryRevisions from "./stateUpgrades/20261130-chat-history-revisions.js";
+import privateSecretStores from "./stateUpgrades/20261201-private-secret-stores.js";
 
 const upgrades = [
   codexLoginId,
@@ -143,7 +145,8 @@ const upgrades = [
   chatTranscriptLog,
   agentRunHistory,
   chatHistorySegments,
-  chatHistoryRevisions
+  chatHistoryRevisions,
+  privateSecretStores
 ];
 
 /**
@@ -169,6 +172,15 @@ async function readLedger(systemRoot) {
     throw new Error("State upgrade ledger has unsupported, unordered, or newer history; refusing to upgrade or downgrade.");
   }
   return ledger;
+}
+
+/**
+ * Where each upgrade keeps its backups, upgrades/backups/<id> in the editor's private state (privateStores.js): they
+ * copy state that may hold secrets, which no session, agent or Preview reads there.
+ * @param {string} systemRoot
+ */
+function upgradeBackupsRoot(systemRoot) {
+  return privateStatePath(systemRoot, "upgrades", "backups");
 }
 
 function requireSystemRoot(systemRoot) {
@@ -276,7 +288,7 @@ async function runStateUpgrades({
   ...operations
 }) {
   requireSystemRoot(systemRoot);
-  const upgradeRoot = path.join(systemRoot, "upgrades");
+  const backupsRoot = upgradeBackupsRoot(systemRoot);
   const ledgerRoot = ledgerFolder(systemRoot);
   const upgradeState = async () => {
     // Missing history normally means a legacy installation that predates the
@@ -296,7 +308,7 @@ async function runStateUpgrades({
       projectsRoot,
       managedSourceRoot,
       apply: write,
-      backupRoot: path.join(upgradeRoot, "backups", upgrade.id, backupSuffix),
+      backupRoot: path.join(backupsRoot, upgrade.id, backupSuffix),
       ...(plans.has(upgrade.id) && !backupSuffix ? { plan: plans.get(upgrade.id) } : {}),
       report: (level, message) => report(level, `${upgrade.id}: ${message}`)
     }).catch(error => {
@@ -335,14 +347,49 @@ async function runStateUpgrades({
     }
   };
   if (!apply) return upgradeState();
-  await mkdir(upgradeRoot, { recursive: true, mode: 0o700 });
   await makeLedgerFolder(systemRoot);
+  await mkdir(backupsRoot, { recursive: true, mode: 0o700 });
   // With every writer stopped, a ledger an editor before 1 Dec 2026 left in upgrades/ moves in first, which a local
-  // installation's operator may meet before its editor's start has converted it.
+  // installation's operator may meet before its editor's start has converted it. While the stores' move is pending, so
+  // do the backups that earlier upgrades left in upgrades/backups, before any upgrade runs, since a pending one reads its
+  // own earlier backups (a retry's, and 20261110-archived-closing-chats another's) in the private state now; no upgrade
+  // changes a backup.
   return withUpgradeLock(ledgerRoot, async () => {
     if (await convertFormerLedger(systemRoot) === "moved") report("info", "Moved the state upgrade ledger into the editor's private state.");
+    if (!await storesMoved(systemRoot)) await convertFormerStores(systemRoot, { apply: true, report, stores: ["upgrade-backups"] });
     return upgradeState();
   });
+}
+
+/** Whether the ledger records 20261201-private-secret-stores: the stores were copied into the private state once. */
+async function storesMoved(systemRoot) {
+  return (await readLedger(systemRoot)).applied.some(entry => entry.id === privateSecretStores.id);
+}
+
+/**
+ * The editor's start converts the stores an editor before 1 Dec 2026 kept where every session reads (privateStores.js)
+ * into its private state, as the upgrade command's 20261201-private-secret-stores does, so a local installation whose
+ * operator has not run the command yet reads them from its first start. Only state whose ledger records every upgrade
+ * before that one and not that one: an earlier pending upgrade still changes the old copies, so such state is left to
+ * the command, which applies them in order; and once the ledger records it, the stores were copied, and a file that
+ * turns up in the old place since (a session can write there) is never taken in. State taken in from elsewhere (a
+ * restore, a moved state root, a dev machine's) brings its own ledger, and the command applies what it lacks. Returns
+ * "converted", "pending" (left to the command), "moved" (recorded already) or "none" (no ledger: a new installation,
+ * whose baseline follows, or state the command must inspect first).
+ * @param {{ systemRoot: string, report?: (level: string, message: string) => void }} options
+ */
+async function convertFormerStoresAtStart({ systemRoot, report = () => {} }) {
+  requireSystemRoot(systemRoot);
+  if (!await ledgerExists(systemRoot)) return "none";
+  // Never beside a running apply: its upgrades come first.
+  return withUpgradeLock(ledgerFolder(systemRoot), async () => {
+    const ledger = await readLedger(systemRoot);
+    const before = upgrades.indexOf(privateSecretStores);
+    if (ledger.applied.length > before) return "moved";
+    if (ledger.applied.length < before) return "pending";
+    await convertFormerStores(systemRoot, { apply: true, report });
+    return "converted";
+  }, { busy: () => "pending" });
 }
 
 /**
@@ -355,8 +402,7 @@ async function maintainStateUpgradeBackups({ systemRoot, dryRun = false, now = D
     throw new Error("Backup retention requires an absolute, non-root Vibe64 system directory.");
   }
   const result = { status: "success", reclaimedBytes: 0, eligibleBytes: 0, retainedBytes: 0, issues: [] };
-  const upgradeRoot = path.join(systemRoot, "upgrades");
-  const root = path.join(upgradeRoot, "backups");
+  const root = upgradeBackupsRoot(systemRoot);
   try {
     if (!(await lstat(root)).isDirectory() || await realpath(root) !== root) {
       return { ...result, status: "partial", issues: [{ code: "upgrade_backup_path_unverified" }] };
@@ -433,6 +479,6 @@ async function maintainStateUpgradeBackups({ systemRoot, dryRun = false, now = D
 }
 
 export {
-  BASELINE_LEDGER_EXISTS, BASELINE_STATE_WITHOUT_LEDGER, convertFormerLedger, maintainStateUpgradeBackups, recordStateUpgradeBaseline,
-  runStateUpgrades
+  BASELINE_LEDGER_EXISTS, BASELINE_STATE_WITHOUT_LEDGER, convertFormerLedger, convertFormerStoresAtStart, maintainStateUpgradeBackups,
+  recordStateUpgradeBaseline, runStateUpgrades, upgradeBackupsRoot
 };
