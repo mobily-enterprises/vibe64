@@ -35,7 +35,10 @@ Inside the VM, `run.sh` makes by hand what a managed host's setup would make:
   payload folder there), with a managed host's owners and modes.
 - **A sudo rule** that lets that account run the helper's `execute` alone, as a
   managed host's root command does. The tests run as that account, as the
-  editor does.
+  editor does: its own group first, the shared group beside it.
+- **Node as that account with the shared group as its own** (`sudo -g vibe64`),
+  standing in for a host that started the editor that way, which the tests
+  show every session can read, and which a managed editor refuses.
 
 The proof covers public's helper and the units it starts on a real systemd and
 kernel. It does not prove how a host makes the account, its folders or its sudo

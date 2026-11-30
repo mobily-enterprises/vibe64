@@ -221,3 +221,25 @@ test("a session's control refuses a token another session copied", { skip }, asy
   assert.deepEqual({ other: other.stdout.trim(), own: own.stdout.trim(), ran },
     { other: "status 403", own: "status 200", ran: ["session-a"] }, `${other.stderr}\n${own.stderr}`);
 });
+
+// The editor runs as the daemon too, so its own /proc (its environment and the secrets in it, its memory, its open
+// files) is kept from sessions only by its group: the kernel lets a process read another's /proc/<pid>/environ only
+// when its user and group are that process's, and sessions run with the shared group, the editor with the daemon's
+// own. Here the proof (which runs as the editor does) is refused, and the same account with the shared group is read.
+test("a session reads a daemon process's environment when, and only when, it runs with the sessions' group", { skip }, async (t) => {
+  // A host's start with the shared group as the process's own, which sudo stands in for (run.sh's rule).
+  const sharedGroup = spawn("sudo", ["-n", "-g", "vibe64", process.execPath, "-e",
+    "console.log(process.pid); setInterval(() => {}, 60_000);"], { stdio: ["ignore", "pipe", "inherit"] });
+  const pid = await new Promise((resolve, reject) => {
+    sharedGroup.stdout.once("data", (chunk) => resolve(Number(String(chunk).trim())));
+    sharedGroup.once("error", reject);
+    sharedGroup.once("exit", (code) => reject(new Error(`sudo ended (${code}) before it started its command`)));
+  });
+  t.after(() => {
+    try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
+  });
+  const read = (target) => asSession(`if cat /proc/${target}/environ > /dev/null 2>&1; then echo read; else echo refused; fi`)
+    .stdout.trim();
+  assert.deepEqual({ editor: read(process.pid), sharedGroup: read(pid) }, { editor: "refused", sharedGroup: "read" });
+});
+

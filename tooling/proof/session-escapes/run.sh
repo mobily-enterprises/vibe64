@@ -74,6 +74,8 @@ I exec "$vm" -- bash -euo pipefail -c "
   install -d -o '$owner' -g vibe64 -m 0700 '/var/lib/vibe64/$workspace/tmp/managed-execution-payloads'
   echo '$owner ALL=(root) NOPASSWD: /usr/local/bin/node $helper execute, /usr/local/bin/node $helper execute *' \
     > /etc/sudoers.d/90-$owner
+  # And Node as that account with the shared group as its own, as a host that started the editor so would run it.
+  echo '$owner ALL=(:vibe64) NOPASSWD: /usr/local/bin/node' >> /etc/sudoers.d/90-$owner
   chmod 0440 /etc/sudoers.d/90-$owner
   visudo -cq
 "
