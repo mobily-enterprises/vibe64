@@ -191,8 +191,7 @@ function sessionDriverOutput(input) {
     ...(session.managedDatabaseRefresh
       ? [
           "After a database migration or schema change, run `vibe64-helper database refresh` once so Vibe64's Database view reflects it.",
-          "To inspect or tidy the main ERD, run `vibe64-helper database erd --json` for table rectangles, pins, routed connections and metrics, then send a revision-checked batch of table moves on stdin to `vibe64-helper database erd apply --json`; it changes only diagram presentation. Inspect the resulting paths before claiming improvement.",
-          "When project source has data-overview.json, maintain its main actors and explicit supporting-table groups as the schema changes. Use `vibe64-helper database overview --json` for the current schema, grouping, coverage and exact format instructions. Preserve authored groupings, classify new tables, fix renamed/removed references, and check coverage afterward. When asked to create a Data overview, use the same command and relevant application source; no one-hop membership rule applies. Never invent foreign keys or cardinalities."
+          "When the source has data-overview.json, keep it current as the schema changes; read `vibe64-helper spec database-diagrams` before you update or create a Data overview, or inspect or tidy the main ERD."
         ]
       : []),
     ...(session.managedGit ? [

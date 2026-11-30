@@ -1,6 +1,7 @@
 // Agent-readable specs of the Preview identity protocol and the managed app identity list, generated from the limits
-// this package, vibe64-core and vibe64-genesis enforce, and of how an agent runs browser suites, what a check gets and
-// managed Git: the detail the always-loaded session guidance points to instead of carrying.
+// this package, vibe64-core and vibe64-genesis enforce, and of how an agent runs browser suites, what a check gets,
+// managed Git and the Database view's diagrams: the detail the always-loaded session guidance points to instead of
+// carrying.
 import {
   PREVIEW_APPLICATION_IDENTITY_LIMIT,
   PREVIEW_APPLICATION_IDENTITY_RESERVED_NAMES,
@@ -207,6 +208,27 @@ A session's \`git\` and \`gh\` on PATH are Vibe64's managed commands. The always
 - Tell the user which requested action failed, which earlier work is confirmed complete, what remains undone or unconfirmed, and the next safe action. Retain the reported failure stage, execution budget and execution reference when provided; do not expose credentials or dump raw output unnecessarily.
 - A timeout or transport failure does not establish invalid authentication, exhausted AI quota, a GitHub outage or a suspension problem. Separate recorded facts from hypotheses; say the cause is unknown when it is unproven. Recommend reconnection only when the reported error explicitly calls for it.
 - If the diagnostic says commandSubmitted=false, the requested Git/GitHub action was not attempted. After an execution timeout, lost response or unreadable response, its effects are unconfirmed: use a read-only check of the affected Git/GitHub state before repeating any write. Never claim that a comment was posted or not posted, or that a push succeeded or failed, from those errors alone. If verification is unavailable, report the outcome as unknown and stop; do not repeat the write or claim a safe rollback.
+`
+  },
+  {
+    name: "database-diagrams",
+    title: "The Database view's diagrams: tidying the main ERD and keeping data-overview.json current",
+    text: () => `# The Database view's diagrams
+
+Vibe64's Database view draws the main ERD and the Data overview from the session's schema. The always-loaded session guidance says when to refresh the schema and that data-overview.json follows it; this is the rest. Each command below prints its own format and complete instructions with its result.
+
+## Tidying the main ERD
+
+- To inspect or tidy the main ERD, run \`vibe64-helper database erd --json\` for table rectangles, pins, routed connections and metrics, then send a revision-checked batch of table moves on stdin to \`vibe64-helper database erd apply --json\`; it changes only diagram presentation.
+- Inspect the resulting paths before claiming improvement.
+
+## data-overview.json
+
+- When the project source has data-overview.json, maintain its main actors and explicit supporting-table groups as the schema changes.
+- Use \`vibe64-helper database overview --json\` for the current schema, grouping, coverage and exact format instructions.
+- Preserve authored groupings, classify new tables, fix renamed/removed references, and check coverage afterward.
+- When asked to create a Data overview, use the same command and relevant application source; no one-hop membership rule applies.
+- Never invent foreign keys or cardinalities.
 `
   }
 ]);

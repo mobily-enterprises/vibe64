@@ -297,7 +297,11 @@ the bound session bridge. Instructions ask the agent to inspect relevant models
 and documentation, preserve authored choices, classify new tables and repair
 renamed/removed references. They explicitly permit either broad multi-hop actors
 or smaller actors linked by the actual relationships. The normal managed agent
-guide carries the same maintenance entry point for Codex and OpenCode. Rendering
+guide carries the maintenance entry point for every assistant: with the managed
+database refresh, it says to keep `data-overview.json` current as the schema
+changes and names `vibe64-helper spec database-diagrams`, which carries the
+overview and ERD authoring rules, so that rare detail stays out of every turn's
+always-loaded context. Rendering
 and coverage checks are deterministic and make no AI calls. Routine agents refresh
 the schema after database changes; an already-running conversation receives new
 stable guidance at its normal context-refresh boundary.
