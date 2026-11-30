@@ -314,6 +314,8 @@ function createAwsStandIn({ region = "us-east-1", account = "123456789012", cred
     issue: (domain) => world.data.issue(domain),
     /** The Price List without the entries whose usage type matches. @param {RegExp} pattern */
     dropPrices: (pattern) => prices.drop(pattern),
+    /** ListSecrets answers what it held as the lag began (true), as AWS's may for five minutes, or what it holds (false). @param {boolean} on */
+    lagSecretList: (on) => world.data.lagSecretList(on),
     /** A bucket name another AWS account holds. @param {string} name */
     takeBucketName: (name) => world.data.othersBuckets.add(name),
     /** The gateway's token expired: the next request with it is refused, and `token` is the one it takes now. */

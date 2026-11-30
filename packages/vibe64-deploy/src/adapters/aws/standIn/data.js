@@ -1,8 +1,10 @@
 // The stand-in's data and identity: RDS instances and subnet groups (Query, lists named per type), IAM roles, instance
 // profiles, users and their access keys and inline policies (Query, from us-east-1), Secrets Manager's secrets with
-// their versions, ACM's certificates, CloudWatch Logs' log groups (JSON 1.1), and S3's buckets and objects (REST, XML).
-// An RDS instance made with ManageMasterUserPassword gets its credentials as a Secrets Manager secret RDS keeps
-// (rds!db-…), as AWS does; a certificate stays PENDING_VALIDATION until the test says its DNS records are in place.
+// their versions and staging labels (AWSCURRENT, AWSPREVIOUS and a caller's own; a request's token becomes the version
+// it makes, once), listed by name prefix, ACM's certificates, CloudWatch Logs' log groups (JSON 1.1), and S3's buckets
+// and objects (REST, XML). An RDS instance made with ManageMasterUserPassword gets its credentials as a Secrets Manager
+// secret RDS keeps (rds!db-…), as AWS does; a certificate stays PENDING_VALIDATION until the test says its DNS records
+// are in place. ListSecrets answers what it held minutes ago while the test says it lags, as AWS's may.
 import { createHash } from "node:crypto";
 
 import { xmlOf } from "../xml.js";
@@ -224,68 +226,173 @@ function createStandInData(world) {
 
   // --- Secrets Manager ----------------------------------------------------------------------------------------------
 
-  function putSecret(name, value, tags) {
-    const secret = { name, arn: `arn:aws:secretsmanager:${world.region}:${world.account}:secret:${name}-${world.id("s").slice(-6)}`, tags, versions: [], deleted: null };
+  // A request's token becomes the version it makes, as Secrets Manager's ClientRequestToken does: 32 to 64 characters.
+  const TOKEN = /^.{32,64}$/su;
+  const refuse = (code, message) => Object.assign(fault(400, code, message), { messageKey: "Message" });
+  // ListSecrets answers what it held when the lag began, while it lags (lagSecretList).
+  let listedBefore = null;
+
+  function putSecret(name, value, tags, token = null) {
+    const secret = { name, arn: `arn:aws:secretsmanager:${world.region}:${world.account}:secret:${name}-${world.id("s").slice(-6)}`, tags, versions: [], deleted: null, changed: at() };
     secrets.set(name, secret);
-    addVersion(secret, value);
+    addVersion(secret, value, token);
     return secret;
   }
-  function addVersion(secret, value) {
-    const id = `${world.id("v").slice(2).padStart(8, "0")}-0000-4000-8000-000000000000`;
-    secret.versions = secret.versions.map((one) => ({ ...one, current: false }));
-    secret.versions.push({ id, value, current: true });
+  /** A new version, AWSCURRENT: the one it was before AWSPREVIOUS. */
+  function addVersion(secret, value, token = null) {
+    const id = token ?? `${world.id("v").slice(2).padStart(8, "0")}-0000-4000-8000-000000000000`;
+    for (const one of secret.versions) {
+      const was = one.stages.includes("AWSCURRENT");
+      one.stages = one.stages.filter((stage) => stage !== "AWSPREVIOUS" && stage !== "AWSCURRENT");
+      if (was) one.stages.push("AWSPREVIOUS");
+    }
+    secret.versions.push({ id, value, stages: ["AWSCURRENT"], created: at() });
+    secret.changed = at();
     return id;
   }
+  /** The version a request's token made before: the same value answers it again, another is refused. */
+  function replayOf(secret, token, value) {
+    if (token === undefined || token === null) return null;
+    if (!TOKEN.test(String(token))) throw refuse("InvalidParameterException", "ClientRequestToken must be 32 to 64 characters.");
+    const made = secret?.versions.find((one) => one.id === token) ?? null;
+    if (made && made.value !== value) throw refuse("ResourceExistsException", "You can't modify an existing version, you can only create a new version.");
+    return made;
+  }
   const secretOf = (id) => secrets.get(id) ?? [...secrets.values()].find((one) => one.arn === id) ?? (() => {
-    throw Object.assign(fault(400, "ResourceNotFoundException", "Secrets Manager can't find the specified secret."), { messageKey: "Message" });
+    throw refuse("ResourceNotFoundException", "Secrets Manager can't find the specified secret.");
   })();
+  const liveSecretOf = (id) => {
+    const secret = secretOf(id);
+    if (secret.deleted) throw refuse("InvalidRequestException", "You can't perform this operation on the secret because it was marked for deletion.");
+    return secret;
+  };
+  const stagesOf = (secret) => Object.fromEntries(secret.versions.filter((one) => one.stages.length > 0).map((one) => [one.id, [...one.stages]]));
+  const tagList = (secret) => Object.entries(secret.tags).map(([Key, Value]) => ({ Key, Value }));
+  const listEntry = (secret) => ({
+    ARN: secret.arn, Name: secret.name, Tags: tagList(secret), LastChangedDate: secret.changed, SecretVersionsToStages: stagesOf(secret),
+    ...(secret.deleted ? { DeletedDate: secret.deleted } : {})
+  });
 
   const secretsmanager = {
     CreateSecret: (body) => {
       const name = required(body, "Name");
-      if (secrets.has(name)) throw Object.assign(fault(400, "ResourceExistsException", `The operation failed because the secret ${name} already exists.`), { messageKey: "Message" });
-      const secret = putSecret(name, required(body, "SecretString"), Object.fromEntries((body.Tags ?? []).map((tag) => [tag.Key, tag.Value])));
+      const value = required(body, "SecretString");
+      if (secrets.has(name)) {
+        const made = replayOf(secrets.get(name), body.ClientRequestToken, value);
+        if (made) return { ARN: secrets.get(name).arn, Name: name, VersionId: made.id };
+        throw refuse("ResourceExistsException", `The operation failed because the secret ${name} already exists.`);
+      }
+      replayOf(null, body.ClientRequestToken, value);
+      const secret = putSecret(name, value, Object.fromEntries((body.Tags ?? []).map((tag) => [tag.Key, tag.Value])), body.ClientRequestToken ?? null);
       return { ARN: secret.arn, Name: name, VersionId: secret.versions.at(-1).id };
     },
     PutSecretValue: (body) => {
-      const secret = secretOf(required(body, "SecretId"));
-      if (secret.deleted) throw Object.assign(fault(400, "InvalidRequestException", "You can't perform this operation on the secret because it was marked for deletion."), { messageKey: "Message" });
-      const id = addVersion(secret, required(body, "SecretString"));
-      return { ARN: secret.arn, Name: secret.name, VersionId: id, VersionStages: ["AWSCURRENT"] };
+      const secret = liveSecretOf(required(body, "SecretId"));
+      const value = required(body, "SecretString");
+      const made = replayOf(secret, body.ClientRequestToken, value);
+      const id = made ? made.id : addVersion(secret, value, body.ClientRequestToken ?? null);
+      return { ARN: secret.arn, Name: secret.name, VersionId: id, VersionStages: [...secret.versions.find((one) => one.id === id).stages] };
+    },
+    GetSecretValue: (body) => {
+      const secret = liveSecretOf(required(body, "SecretId"));
+      const stage = body.VersionStage ?? (body.VersionId ? null : "AWSCURRENT");
+      const version = secret.versions.find((one) => (body.VersionId === undefined || one.id === body.VersionId) && (!stage || one.stages.includes(stage)));
+      if (!version) throw refuse("ResourceNotFoundException", `Secrets Manager can't find the specified secret value for ${stage ? `staging label: ${stage}` : `VersionId: ${body.VersionId}`}`);
+      return { ARN: secret.arn, Name: secret.name, VersionId: version.id, SecretString: version.value, VersionStages: [...version.stages], CreatedDate: version.created };
     },
     DescribeSecret: (body) => {
       const secret = secretOf(required(body, "SecretId"));
       return {
-        ARN: secret.arn, Name: secret.name, Tags: Object.entries(secret.tags).map(([Key, Value]) => ({ Key, Value })),
-        VersionIdsToStages: Object.fromEntries(secret.versions.map((one) => [one.id, one.current ? ["AWSCURRENT"] : []])), ...(secret.deleted ? { DeletedDate: secret.deleted } : {})
+        ARN: secret.arn, Name: secret.name, Tags: tagList(secret), LastChangedDate: secret.changed, VersionIdsToStages: stagesOf(secret),
+        ...(secret.deleted ? { DeletedDate: secret.deleted } : {})
       };
+    },
+    // By name prefix alone (STAND-IN ONLY: AWS filters by description, tags and more), a page at a time, without what
+    // waits out its deletion unless asked.
+    ListSecrets: (body) => {
+      const filters = body.Filters ?? [];
+      if (filters.some((one) => one.Key !== "name")) throw refuse("InvalidParameterException", "The stand-in filters secrets by name alone.");
+      const prefixes = filters.flatMap((one) => one.Values ?? []);
+      const max = Number(body.MaxResults ?? 100);
+      if (!Number.isInteger(max) || max < 1 || max > 100) throw refuse("InvalidParameterException", "MaxResults is 1 to 100.");
+      const all = (listedBefore ?? [...secrets.values()].map(listEntry))
+        .filter((one) => (body.IncludePlannedDeletion === true || !one.DeletedDate) && (prefixes.length === 0 || prefixes.some((prefix) => one.Name.startsWith(prefix))));
+      const from = body.NextToken ? Number(body.NextToken) : 0;
+      return { SecretList: structuredClone(all.slice(from, from + max)), ...(from + max < all.length ? { NextToken: String(from + max) } : {}) };
+    },
+    TagResource: (body) => {
+      const secret = liveSecretOf(required(body, "SecretId"));
+      for (const tag of body.Tags ?? []) secret.tags[tag.Key] = tag.Value;
+      secret.changed = at();
+      return {};
+    },
+    UntagResource: (body) => {
+      const secret = liveSecretOf(required(body, "SecretId"));
+      for (const key of body.TagKeys ?? []) delete secret.tags[key];
+      secret.changed = at();
+      return {};
+    },
+    // A label moves to a version, and off the one it is on only when the request names that one (RemoveFromVersionId).
+    UpdateSecretVersionStage: (body) => {
+      const secret = liveSecretOf(required(body, "SecretId"));
+      const stage = required(body, "VersionStage");
+      const holder = secret.versions.find((one) => one.stages.includes(stage)) ?? null;
+      const target = body.MoveToVersionId === undefined ? null : secret.versions.find((one) => one.id === body.MoveToVersionId);
+      if (body.MoveToVersionId !== undefined && !target) throw refuse("ResourceNotFoundException", `Secrets Manager can't find version ${body.MoveToVersionId}.`);
+      if (body.RemoveFromVersionId !== undefined && holder?.id !== body.RemoveFromVersionId) {
+        throw refuse("InvalidParameterException", `The staging label ${stage} is not attached to version ${body.RemoveFromVersionId}.`);
+      }
+      if (target && holder && holder !== target && body.RemoveFromVersionId === undefined) {
+        throw refuse("InvalidParameterException", `The staging label ${stage} is attached to version ${holder.id}: name it as RemoveFromVersionId to move it.`);
+      }
+      if (stage === "AWSCURRENT" && !target) throw refuse("InvalidParameterException", "AWSCURRENT moves to another version; it can't be removed.");
+      if (holder && holder !== target && body.RemoveFromVersionId !== undefined) holder.stages = holder.stages.filter((one) => one !== stage);
+      if (target && !target.stages.includes(stage)) {
+        // AWSCURRENT moved: the version it was on is AWSPREVIOUS.
+        if (stage === "AWSCURRENT" && holder) {
+          for (const one of secret.versions) one.stages = one.stages.filter((label) => label !== "AWSPREVIOUS");
+          holder.stages.push("AWSPREVIOUS");
+        }
+        target.stages.push(stage);
+      }
+      secret.changed = at();
+      return { ARN: secret.arn, Name: secret.name };
     },
     RestoreSecret: (body) => {
       const secret = secretOf(required(body, "SecretId"));
       secret.deleted = null;
+      secret.changed = at();
       return { ARN: secret.arn, Name: secret.name };
     },
     DeleteSecret: (body) => {
       const secret = secretOf(required(body, "SecretId"));
-      if (secret.deleted) throw Object.assign(fault(400, "InvalidRequestException", "You can't perform this operation on the secret because it was already scheduled for deletion."), { messageKey: "Message" });
+      if (secret.deleted) throw refuse("InvalidRequestException", "You can't perform this operation on the secret because it was already scheduled for deletion.");
       const days = Number(body.RecoveryWindowInDays ?? 30);
-      if (days < 7 || days > 30) throw Object.assign(fault(400, "InvalidParameterException", "The recovery window must be 7 to 30 days."), { messageKey: "Message" });
-      secret.deleted = world.now().getTime() / 1000;
+      if (days < 7 || days > 30) throw refuse("InvalidParameterException", "The recovery window must be 7 to 30 days.");
+      secret.deleted = at();
+      secret.changed = at();
       return { ARN: secret.arn, Name: secret.name, DeletionDate: secret.deleted + days * 86400 };
     }
   };
 
   /**
-   * A secret's value as ECS or a machine reads it (a JSON key of a version, or the current one), or why it can't be.
+   * A secret's value as ECS or a machine reads it (a JSON key of a version, or the whole of it when the key is empty;
+   * the version named, or the current one), or why it can't be.
    * @returns {{ value?: string, problem?: string }}
    */
   function readSecretKey(arn, key, versionId) {
     const secret = [...secrets.values()].find((one) => one.arn === arn);
     if (!secret) return { problem: `secret ${arn} not found` };
     if (secret.deleted) return { problem: `secret ${secret.name} is marked for deletion` };
-    const version = versionId ? secret.versions.find((one) => one.id === versionId) : secret.versions.find((one) => one.current);
+    const version = versionId ? secret.versions.find((one) => one.id === versionId) : secret.versions.find((one) => one.stages.includes("AWSCURRENT"));
     if (!version) return { problem: `version ${versionId} of ${secret.name} not found` };
-    const value = JSON.parse(version.value)[key];
+    if (!key) return { value: version.value };
+    let value;
+    try {
+      value = JSON.parse(version.value)[key];
+    } catch {
+      return { problem: `${secret.name} is not JSON, so it has no key ${key}` };
+    }
     return typeof value === "string" ? { value } : { problem: `key ${key} not in ${secret.name}` };
   }
 
@@ -435,6 +542,10 @@ function createStandInData(world) {
     advance,
     roleMay,
     readSecretKey,
+    /** ListSecrets answers what it holds now (off), or what it held as the lag began (on), as AWS's may for minutes. */
+    lagSecretList: (on) => {
+      listedBefore = on ? [...secrets.values()].map(listEntry) : null;
+    },
     roleExists: (arn) => [...roles.values()].some((one) => one.arn === arn),
     /** Whether a role is seen by AWS's other services: from the advance after IAM made it (IAM is eventually consistent). */
     roleSeen: (arn) => [...roles.values()].some((one) => one.arn === arn && one.seen),

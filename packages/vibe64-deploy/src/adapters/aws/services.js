@@ -16,10 +16,12 @@
 // public one, and a service reaches another (its Reaches) through a rule on the other's group from its own, on the port
 // services listen on; the services it reaches are kept, in order, in its tag vibe64-reaches.
 //
-// Each service is given its settings (the plain ones in its definition, the secret ones kept in a Secrets Manager
+// Each service is given its settings (the plain ones in its spec; Production's secrets each a reference to its own
+// Secrets Manager secret at the version the Deploy listed, secrets.js; secret settings handed to it as values kept in a
 // secret of its own, each read by version) and, as its release needs them, its resources' fields (resources.js
 // linkValues): when it is made or handed a release, so its first tasks or machines start with them. The engine's link
-// step then finds them given and lets the service's group into a database's.
+// step then finds them given and lets the service's group into a database's. The inventory reports the version of each
+// Production secret a service runs (`secretRevisions`).
 import { createHash } from "node:crypto";
 
 import { LABEL } from "../../record.js";
@@ -31,6 +33,7 @@ import { routeTo, targetGroupOf } from "./domain.js";
 import { NAMES_IMAGE, READY_HOOK, READY_SECONDS, specPlaceOf, userDataOf } from "./machine.js";
 import { ROOT_DISK_GIB, fargateShape, isMachineSize } from "./offer.js";
 import { databaseGroup, isBucket, linkValues, resourcesNow } from "./resources.js";
+import { secretRefsOf, secretRevisionsOf } from "./secrets.js";
 import { asList } from "./xml.js";
 
 const REVISION_TAG = "vibe64-revision";
@@ -147,6 +150,8 @@ async function fargateThing(ctx, one) {
   const rolling = !draining && deployments.some((deployment) => deployment.rolloutState === "IN_PROGRESS");
   const failed = !draining && !rolling && Boolean(primary) && (primary.taskDefinition !== wanted || primary.rolloutState === "FAILED");
   const why = asList(one.events).find((event) => /fail|roll/iu.test(event.message ?? ""))?.message;
+  // Rolled back, its tasks run the revision before.
+  const serving = failed && primary.taskDefinition !== wanted ? await specOfRevision(ctx, primary.taskDefinition) : null;
   return {
     id: one.serviceArn,
     name: one.serviceName,
@@ -161,8 +166,10 @@ async function fargateThing(ctx, one) {
     healthy: rolling || failed || !primary ? 0 : primary.runningCount,
     internalName: `${spec.name}.${namesDomain(ctx)}`,
     lastError: failed ? { message: `ECS put the revision before back${why ? `: ${why}` : "."}` } : null,
-    servingVersion: failed && primary.taskDefinition !== wanted ? (await specOfRevision(ctx, primary.taskDefinition)).version : null,
-    reaches: String(tags[REACHES_TAG] ?? "").split(",").filter(Boolean)
+    servingVersion: serving?.version ?? null,
+    secretRevisions: secretRevisionsOf(ctx, spec),
+    reaches: String(tags[REACHES_TAG] ?? "").split(",").filter(Boolean),
+    specs: serving ? [spec, serving] : [spec]
   };
 }
 
@@ -206,12 +213,14 @@ async function machineThing(ctx, group) {
     internalName: `${spec.name}.${namesDomain(ctx)}`,
     lastError: deleting ? null : lastError,
     servingVersion: null,
-    reaches: String(tags[REACHES_TAG] ?? "").split(",").filter(Boolean)
+    secretRevisions: secretRevisionsOf(ctx, spec),
+    reaches: String(tags[REACHES_TAG] ?? "").split(",").filter(Boolean),
+    specs: [spec]
   };
 }
 
-/** The deployment's services at AWS, ECS's and Auto Scaling's, each with the connections it opens, in order. */
-async function servicesNow(ctx) {
+/** The deployment's services at AWS, ECS's and Auto Scaling's, each with its reached services' items and the specs it runs. */
+async function ownServices(ctx) {
   const { client } = ctx;
   const cluster = ctx.nameOf("cluster", 255);
   const arns = [];
@@ -238,8 +247,19 @@ async function servicesNow(ctx) {
     }
     token = page.NextToken || undefined;
   } while (token);
+  return things;
+}
+
+/** The deployment's services at AWS, each with the connections it opens, in order. */
+async function servicesNow(ctx) {
+  const things = await ownServices(ctx);
   const idOf = new Map(things.filter((one) => one.state !== "deleting").map((one) => [itemOf(one.labels), one.id]));
-  return things.map(({ reaches, ...thing }) => ({ ...thing, connections: reaches.filter((name) => idOf.has(name)).map((name) => ({ to: idOf.get(name), port: SERVICE_PORT })) }));
+  return things.map(({ reaches, specs, ...thing }) => ({ ...thing, connections: reaches.filter((name) => idOf.has(name)).map((name) => ({ to: idOf.get(name), port: SERVICE_PORT })) }));
+}
+
+/** The ARNs of the secrets the deployment's services run now, so none of them is deleted (secrets.js deployed). */
+async function secretArnsInUse(ctx) {
+  return new Set((await ownServices(ctx)).flatMap((one) => one.specs.flatMap((spec) => Object.values(spec.secrets ?? {}).map((ref) => ref.arn))));
 }
 
 // --- Security groups, names, settings and links ----------------------------------------------------------------------
@@ -307,12 +327,16 @@ async function namesServiceOf(ctx, base, name, machine) {
   return { id: Service.Id, arn: Service.Arn };
 }
 
-/** A service's own settings: the plain ones as they are, the secret ones kept in its secret and read by version. */
 /** The name of a service's own secret settings. */
 const secretNameOf = (ctx, item) => `vibe64/${ctx.own().id}/services/${item}`;
 
-async function ownSettings(ctx, item, labels, { settings, secrets }) {
-  if (Object.keys(secrets).length === 0) return { env: { ...settings }, secrets: {} };
+/**
+ * A service's own settings: the plain ones as they are, Production's secrets (`secretRefs`) each a reference to its
+ * secret at the version listed, and secret settings handed to it as values kept in its own secret, read by version.
+ */
+async function ownSettings(ctx, item, labels, { settings, secrets = {}, secretRefs = [] }) {
+  const refs = await secretRefsOf(ctx, secretRefs);
+  if (Object.keys(secrets).length === 0) return { env: { ...settings }, secrets: refs };
   const { client } = ctx;
   const name = secretNameOf(ctx, item);
   const known = await unless(["ResourceNotFoundException"], () => client.json("secretsmanager", "DescribeSecret", { SecretId: name }));
@@ -322,7 +346,7 @@ async function ownSettings(ctx, item, labels, { settings, secrets }) {
   const kept = known
     ? await client.json("secretsmanager", "PutSecretValue", { SecretId: name, SecretString: JSON.stringify(secrets) })
     : await client.json("secretsmanager", "CreateSecret", { Name: name, Description: `Vibe64: service ${item}'s secret settings`, SecretString: JSON.stringify(secrets), Tags: keyValueTags(labels) });
-  return { env: { ...settings }, secrets: Object.fromEntries(Object.keys(secrets).map((key) => [key, { arn: kept.ARN, key, versionId: kept.VersionId }])) };
+  return { env: { ...settings }, secrets: { ...Object.fromEntries(Object.keys(secrets).map((key) => [key, { arn: kept.ARN, key, versionId: kept.VersionId }])), ...refs } };
 }
 
 /** The resources' fields a release needs, and its service's group let into each database's. */
@@ -447,7 +471,7 @@ async function roll(ctx, base, current, spec, kind) {
  * Makes a service, tagged: its group, names entry, settings and its release's resources, its route when public, then
  * its ECS service or its Auto Scaling group. `{ id, refreshId }`.
  */
-async function createService(ctx, { name, exposure, size, instances, app, version, settings, secrets, connections, labels }, { idempotencyKey }) {
+async function createService(ctx, { name, exposure, size, instances, app, version, settings, secrets, secretRefs, connections, labels }, { idempotencyKey }) {
   const { client } = ctx;
   const base = await ensureBase(ctx);
   const item = itemOf(labels);
@@ -458,7 +482,7 @@ async function createService(ctx, { name, exposure, size, instances, app, versio
   const group = await ensureSecurityGroup(ctx, base.vpcId, `service-${item}`, `Vibe64: service ${item}`,
     exposure === "public" ? [{ IpProtocol: "tcp", FromPort: SERVICE_PORT, ToPort: SERVICE_PORT, Groups: [{ GroupId: base.balancerGroup }] }] : []);
   const links = await linksOf(ctx, declaration, group);
-  const own = await ownSettings(ctx, item, labels, { settings, secrets });
+  const own = await ownSettings(ctx, item, labels, { settings, secrets, secretRefs });
   const names = await namesServiceOf(ctx, base, declaration.name, machine);
   const reaches = await putReaches(ctx, base, group, connections);
   const target = exposure === "public" ? await targetGroupOf(ctx, { item, machine, healthPath: declaration.healthPath }) : null;
@@ -522,9 +546,9 @@ async function createService(ctx, { name, exposure, size, instances, app, versio
 }
 
 /**
- * Hands a service a new release: its image once built, the resources the release needs, and `values`, its own settings
- * and secrets in place of those it has, in the same new revision (without them it keeps its own). `{ version,
- * refreshId }`.
+ * Hands a service a new release: its image once built, the resources the release needs, and `values` (`{ settings,
+ * secrets, secretRefs }`), its own settings, secrets and Production secrets' references in place of those it has, in
+ * the same new revision (without them it keeps its own). `{ version, refreshId }`.
  */
 async function releaseService(ctx, id, upload, { values = null } = {}) {
   const current = await readOwnService(ctx, id);
@@ -549,12 +573,15 @@ async function releaseService(ctx, id, upload, { values = null } = {}) {
   return { version, refreshId: await roll(ctx, base, current, next, "release") };
 }
 
-/** Gives a service new settings: its secret ones kept anew, then a new revision. Its refresh's id. */
-async function putSettings(ctx, id, { settings, secrets }) {
+/**
+ * Gives a service new settings (`values`: `{ settings, secrets, secretRefs }`): its secret ones kept anew, Production's
+ * secrets referenced at the versions listed, then a new revision. Its refresh's id.
+ */
+async function putSettings(ctx, id, values) {
   const current = await readOwnService(ctx, id);
   const base = await ensureBase(ctx);
   const spec = await specNow(ctx, current);
-  const own = await ownSettings(ctx, spec.service, labelsOf(current.tags), { settings, secrets });
+  const own = await ownSettings(ctx, spec.service, labelsOf(current.tags), values);
   const next = { ...spec, env: { ...pick(spec.env, isLink), ...own.env }, secrets: { ...pick(spec.secrets, isLink), ...own.secrets } };
   return roll(ctx, base, current, next, "settings");
 }
@@ -647,4 +674,4 @@ async function deleteService(ctx, id) {
   await unless(["ResourceNotFoundException", "InvalidRequestException"], () => ctx.client.json("secretsmanager", "DeleteSecret", { SecretId: secretNameOf(ctx, itemOf(current.tags)), RecoveryWindowInDays: 7 }));
 }
 
-export { changeService, createService, deleteService, linkResource, needsMachine, putSettings, readRefresh, releaseService, servicesNow, unlinkResource };
+export { changeService, createService, deleteService, linkResource, needsMachine, putSettings, readRefresh, releaseService, secretArnsInUse, servicesNow, unlinkResource };

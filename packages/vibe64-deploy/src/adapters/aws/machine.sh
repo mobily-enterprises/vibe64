@@ -25,12 +25,15 @@ while IFS= read -r name; do
   export "$name=$value"
   names+=("$name")
 done < <(jq -r '.env | keys[]' <<<"$spec")
-while IFS=$'\t' read -r name arn key version; do
+# Each secret: a key of a JSON secret, or (its key empty) the whole of one. Fields are split on \x1f, which bash never
+# merges as it merges tabs, so an empty key stays in its place.
+while IFS=$'\x1f' read -r name arn key version; do
   value="$(aws secretsmanager get-secret-value --region "$region" --secret-id "$arn" ${version:+--version-id "$version"} \
-    --query SecretString --output text | jq -er --arg key "$key" '.[$key]')"
+    --query SecretString --output text)"
+  if [ -n "$key" ]; then value="$(jq -er --arg key "$key" '.[$key]' <<<"$value")"; fi
   export "$name=$value"
   names+=("$name")
-done < <(jq -r '.secrets | to_entries[] | [.key, .value.arn, .value.key, (.value.versionId // "")] | @tsv' <<<"$spec")
+done < <(jq -r '.secrets | to_entries[] | [.key, .value.arn, (.value.key // ""), (.value.versionId // "")] | join("\u001f")' <<<"$spec")
 image="$(field image)"
 aws ecr get-login-password --region "$region" | docker login --username AWS --password-stdin "${image%%/*}"
 flags=()

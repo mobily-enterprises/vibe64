@@ -5,8 +5,9 @@
 // instance, on whole machines of its own, an EC2 Auto Scaling group (services.js, machine.js). Reaches are security
 // group rules on the port. A postgresql resource is RDS for PostgreSQL, a mysql one RDS for MariaDB (a standby copy is
 // Multi-AZ), a bucket private S3 with a key that reaches it alone (resources.js); redis is refused with its reason
-// (offer.js). Secrets are Secrets Manager's, logs CloudWatch Logs', the domain's certificate ACM's, validated by DNS
-// (domain.js). The network is the deployment's own VPC, with no NAT gateway (base.js).
+// (offer.js). Secrets are Secrets Manager's, Production's one secret per name, each service given it at the version a
+// Deploy listed (secrets.js); logs are CloudWatch Logs', the domain's certificate ACM's, validated by DNS (domain.js).
+// The network is the deployment's own VPC, with no NAT gateway (base.js).
 //
 // Everything the adapter makes carries Vibe64's tags (record.js LABEL), and is named v64-<the deployment id's last
 // eight>-<part>, so no two deployments' things meet. The inventory reads only what carries this deployment's tags, and
@@ -21,7 +22,8 @@ import { SERVICE_PORT, VPC_CIDR, createContext, slug } from "./context.js";
 import { domainRecords, ensureDomain } from "./domain.js";
 import { readOffer } from "./offer.js";
 import { createResource, deleteResource, resizeResource, resourcesNow } from "./resources.js";
-import { changeService, createService, deleteService, linkResource, putSettings, readRefresh, releaseService, servicesNow, unlinkResource } from "./services.js";
+import { secretsOf } from "./secrets.js";
+import { changeService, createService, deleteService, linkResource, putSettings, readRefresh, releaseService, secretArnsInUse, servicesNow, unlinkResource } from "./services.js";
 
 // Settings: a service's travel in its spec in the releases bucket (services.js keepSpec), not in its task definition or
 // its machines' user data, so neither ECS's nor EC2's size limits bound them. No limit on their count or their names is
@@ -88,6 +90,8 @@ function createAwsAdapter({ client, deployment = null, nixpkgs, now = () => Date
     putSettings: (id, values) => putSettings(ctx, id, values),
     changeService: (id, change) => changeService(ctx, id, change),
     deleteService: (id) => deleteService(ctx, id),
+    /** Production's secrets of the deployment (`{ deploymentId, app }`), one Secrets Manager secret each (secrets.js). */
+    secretsOf: (where) => secretsOf(ctx, where, () => secretArnsInUse(ctx)),
     lease: null
   });
 }

@@ -6,7 +6,8 @@
 //   - installs Docker and jq on Amazon Linux 2023, signs in to the deployment's ECR with the machine's role;
 //   - gives the container the instance facts (V64_INSTANCE_ID, V64_PRIVATE_ADDRESS, V64_INSTANCE_URL, V64_WORK_DIR, a
 //     folder on the machine's own disk), the spec's settings, and each secret one read from Secrets Manager as the
-//     machine starts (the spec holds where each is, never its value);
+//     machine starts, at its version: a key of a JSON secret, or with an empty key the whole of one, as Production's
+//     secrets are (the spec holds where each is, never its value);
 //   - runs the image with the machine's network, privileged where the service's sandbox allowances need user
 //     namespaces or FUSE (the machine is the service's alone, so it is the boundary), its logs to CloudWatch Logs;
 //   - once the service answers its health path, starts a second container (NAMES_IMAGE, AWS's own CLI image) that adds
