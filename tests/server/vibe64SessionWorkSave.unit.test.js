@@ -1340,15 +1340,23 @@ test("Update waits for a Git index lock the AI holds for a moment", async () => 
     const { canonicalCommit, fixture, session } = await sessionBehindSavedWork(root);
     const lock = path.join(session.sourcePath, ".git", "index.lock");
     await writeFile(lock, "", "utf8");
-    // jskit-test: fixed-wait - the moment the AI holds the session's index lock, which this stand-in simulates before letting it go
-    const released = new Promise((resolve) => setTimeout(resolve, 500)).then(() => rm(lock));
-    const result = await updateSessionWork({
+    // The AI lets its index lock go once Git has refused Update for it. Update's stages run in this process, so each
+    // Git command it runs, and Git's refusal, passes through this runner.
+    let refusals = 0;
+    const result = await updateSessionWorkInProcess({
       operationId: "update-waits-for-index-lock",
       project: githubProject(root, fixture.remote),
-      runCommand: commandRunner,
+      async runCommand(request) {
+        const answer = await commandRunner(request);
+        if (answer?.ok !== true && /index\.lock'?: File exists/u.test(String(answer.stderr || answer.output || ""))) {
+          refusals += 1;
+          await rm(lock);
+        }
+        return answer;
+      },
       session
     });
-    await released;
+    assert.equal(refusals, 1, "Git refused Update while the AI held the index lock");
     assert.equal(result.status, "updated");
     assert.equal(await git(session.sourcePath, ["rev-parse", "HEAD"]), canonicalCommit);
     assert.equal(await git(session.sourcePath, ["diff", "--cached", "--name-only"]), "");
