@@ -21,7 +21,7 @@ import {
 } from "./repositoryHistory.js";
 import { GENESIS_DERIVED_ARTIFACT_PATHS } from "@local/vibe64-genesis/server";
 import { connectedCopyExecution } from "./serviceSessionConnectedCopies.js";
-import { settledInOrder } from "./sessionConnectedCopies.js";
+import { settledInOrder } from "./settledInOrder.js";
 
 /** @typedef {import("./types.js").ServiceSessionAccess} ServiceSessionAccess */
 /** @typedef {import("./types.js").ServiceSessionWork} ServiceSessionWork */

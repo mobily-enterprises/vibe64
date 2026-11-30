@@ -131,6 +131,7 @@ Git commands.
 - `packages/vibe64-terminals/src/server/serviceHostSlots.js`
 - `packages/vibe64-terminals/src/server/serviceCommandServices.js`
 - `packages/vibe64-terminals/src/server/sessionConnectedCopies.js`
+- `packages/vibe64-terminals/src/server/settledInOrder.js`
 - `packages/vibe64-terminals/src/server/sessionConnectedRelease.js`
 - `packages/vibe64-project/src/server/connectionsLock.js`
 - `packages/vibe64-terminals/src/server/serviceSessionConnectedCopies.js`
