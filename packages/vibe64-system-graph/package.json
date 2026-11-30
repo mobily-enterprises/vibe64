@@ -60,9 +60,9 @@
   "dependencies": {
     "@vue-flow/core": "^1.48.2",
     "@jskit-ai/kernel": "0.2.38",
-    "@jskit-ai/http-web": "0.2.78",
-    "@jskit-ai/realtime": "0.2.71",
-    "@jskit-ai/shell-web": "0.2.68",
+    "@jskit-ai/http-web": "0.2.79",
+    "@jskit-ai/realtime": "0.2.72",
+    "@jskit-ai/shell-web": "0.2.69",
     "@local/vibe64-core": "0.1.0",
     "@local/vibe64-genesis": "0.1.0",
     "@local/vibe64-database-tools": "0.1.0",
