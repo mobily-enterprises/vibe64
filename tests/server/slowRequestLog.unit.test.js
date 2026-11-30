@@ -15,13 +15,17 @@ function recordingLogger() {
   return { lines, logger };
 }
 
-async function slowServer(logger) {
+async function slowServer(t, logger) {
+  // The log's clock, which the late route moves on by the time its answer takes instead of taking it.
+  const realNow = performance.now.bind(performance);
+  let elapsedInRoutes = 0;
+  t.mock.method(performance, "now", () => realNow() + elapsedInRoutes);
   const app = Fastify();
   registerSlowRequestLog(app, { logger, slowMs: 100 });
   app.get("/quick/:id", async () => ({ ok: true }));
   app.post("/slow/:sessionId/agent-message", async () => {
-    // jskit-test: fixed-wait - the latency of a late answer this route simulates, past the 100 ms the log calls slow
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    // An answer 150 ms after its arrival, past the 100 ms the log calls slow.
+    elapsedInRoutes += 150;
     return { ok: true };
   });
   app.get("/never/:id", () => new Promise(() => {}));
@@ -30,9 +34,9 @@ async function slowServer(logger) {
   return app;
 }
 
-test("a late answer and a request its client gave up on are logged with their route and time from arrival", async () => {
+test("a late answer and a request its client gave up on are logged with their route and time from arrival", async (t) => {
   const { lines, logger } = recordingLogger();
-  const app = await slowServer(logger);
+  const app = await slowServer(t, logger);
   try {
     assert.equal((await app.inject({ method: "GET", url: "/quick/1?token=secret" })).statusCode, 200);
     assert.equal((await app.inject({ method: "POST", url: "/slow/s1/agent-message?token=secret" })).statusCode, 200);
@@ -42,7 +46,7 @@ test("a late answer and a request its client gave up on are logged with their ro
     assert.equal(late[0].method, "POST");
     assert.equal(late[0].route, "/slow/:sessionId/agent-message");
     assert.equal(late[0].statusCode, 200);
-    assert.ok(late[0].elapsedMs >= 100);
+    assert.ok(late[0].elapsedMs >= 150, "measured from its arrival");
 
     // A client (the edge) that ends the request before its answer, with and without a body the server read.
     const { port } = app.server.address();
