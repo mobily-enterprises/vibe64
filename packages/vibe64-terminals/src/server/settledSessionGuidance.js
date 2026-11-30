@@ -1,13 +1,14 @@
-// The Genesis guidance a Claude conversation's instructions carry, rendered again only when the session's source
-// changed. Every idle Claude admission compares this guidance with the installed one before the message goes, and a
+// The Genesis guidance a Claude or Codex conversation's instructions carry, rendered again only when the session's
+// source changed. Every idle admission compares this guidance with the installed one before the message goes, and a
 // render reads the whole project (every Program module, whether each source it cites exists, the installed skills and
 // Stack pieces: some 2,600 file reads in this repository). On a busy server each of those reads waits its turn on the
 // event loop: a render of a fifth of a second alone took over three seconds where other work held it 5 ms a turn,
-// before every message. An answer is kept with
-// the source it was read from, the project's HEAD and each changed or untracked file with its modification time and
-// size (planSourceChanges' repository state, one `git status`), read before and after the render: the same folder,
-// guidance input and source take the kept answer. A render reads no ignored file of the project, and the Genesis it
-// runs is this server's own, fixed while it runs. An answer Genesis failed to give is never kept.
+// before every message. An answer is kept with the source it was read from, the project's HEAD and each changed or
+// untracked file with its modification time and size (planSourceChanges' repository state, one `git status`), read
+// before and after the render: the same folder, guidance input and source take the kept answer. A render reads no
+// ignored file of the project, and the Genesis it runs is this server's own, fixed while it runs. An answer Genesis
+// failed to give is never kept. A finished turn renders again what the next idle admission will ask for, while the
+// person reads its answer.
 import { vibe64ConversationInstructions } from "@local/vibe64-genesis/server";
 import { repositoryState } from "./planSourceChanges.js";
 
@@ -49,7 +50,7 @@ async function render(key, request, options) {
   // Kept only when nothing changed while Genesis read the project.
   if (!failed && source && await sourceState(request.workdir) === source) {
     kept.delete(key);
-    kept.set(key, { source, guidance, cuts });
+    kept.set(key, { request: { workdir: request.workdir, promptContext: request.promptContext }, source, guidance, cuts });
     while (kept.size > KEPT_ANSWERS) kept.delete(kept.keys().next().value);
   }
   return guidance;
@@ -75,4 +76,15 @@ async function settledSessionGuidance(request, options = {}) {
   }
 }
 
-export { settledSessionGuidance };
+/**
+ * Renders again, after a turn, each guidance kept for this source folder whose source changed, so the next idle
+ * admission takes it: only what an admission already asked for, with the input it gave. A host-guidance cut is kept
+ * for that admission to report, and a failed render keeps nothing, so the admission renders it again and says why.
+ * @param {string} workdir
+ */
+async function refreshSessionGuidance(workdir) {
+  const requests = [...kept.values()].filter(({ request }) => request.workdir === workdir).map(({ request }) => request);
+  await Promise.all(requests.map((request) => settledSessionGuidance(request)));
+}
+
+export { refreshSessionGuidance, settledSessionGuidance };

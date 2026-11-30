@@ -356,21 +356,22 @@ JSKIT's conversation runtime owns native instruction installation and refresh
 for Codex, Claude and OpenCode, shared by main chat and Colleague. Vibe64
 supplies Genesis-composed project guidance or an application's current
 instructions, plus authorized configuration and owned execution resources. Each
-idle Claude admission compares that guidance with the installed one, so Vibe64
-renders it again only when the session's source changed since its last render
-(`settledSessionGuidance`): an answer is kept with the project's HEAD and every
-changed or untracked file's modification time and size, read before and after
-the render, and the same folder, guidance input and source take it; a render
-Genesis failed is never kept. A Claude turn's end renders the guidance its
-changes need while the person reads the answer, so the next idle message takes
-it, and a change made between turns is rendered at that message. A render reads
-every Program module, whether each source it cites exists and the installed
-skills and Stack pieces (some 2,600 file reads for this repository); on a busy
-server each read waits its turn on the event loop, so a render of a fifth of a
-second alone took over three seconds where other work held the loop 5 ms a turn.
-Genesis's generated hooks yield only for a bound managed conversation;
-independent CLI conversations in the same project retain standalone Genesis
-delivery.
+idle Claude admission, and each idle Codex instruction read, compares that
+guidance with the installed one, so Vibe64 renders it again only when the
+session's source changed since its last render (`settledSessionGuidance`): an
+answer is kept with the project's HEAD and every changed or untracked file's
+modification time and size, read before and after the render, and the same
+folder, guidance input and source take it; a render Genesis failed is never
+kept. A Claude turn's end, and a Codex Main or temporary turn's checkpoint,
+renders the guidance its changes need while the person reads the answer (only
+guidance an admission already asked for), so the next idle message takes it, and
+a change made between turns is rendered at that message. A render reads every
+Program module, whether each source it cites exists and the installed skills and
+Stack pieces (some 2,600 file reads for this repository); on a busy server each
+read waits its turn on the event loop, so a render of a fifth of a second alone
+took over three seconds where other work held the loop 5 ms a turn. Genesis's
+generated hooks yield only for a bound managed conversation; independent CLI
+conversations in the same project retain standalone Genesis delivery.
 Codex's deferred idle instruction composition stays outside the original native
 control deadline, retaining only the allowance not already spent on native work.
 JSKIT's existing adapter owns this timing and its post-read context fences;

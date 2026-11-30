@@ -8,7 +8,7 @@ import { vibe64Error } from "@local/vibe64-core/server/core";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { captureProjectRequestContext, runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { terminalNamespaceAdmissionFailure } from "@local/vibe64-execution/server/terminalSessions";
-import { vibe64HostContextEnvironment, vibe64HostContextRegistry, vibe64ConversationInstructions } from "@local/vibe64-genesis/server";
+import { vibe64HostContextEnvironment, vibe64HostContextRegistry } from "@local/vibe64-genesis/server";
 import {
   CODEX_APP_SERVER_EXECUTION_MODES, codexAppServerRuntimeBaseDir, codexAppServerRuntimeHost
 } from "@local/vibe64-runtime/server/codexAppServerAgent";
@@ -23,6 +23,7 @@ import { codexAgentSettingsFromSession, codexThreadModelProvider } from "./codex
 import { codexTerminalNamespace } from "./terminalShared.js";
 import { subscribeUnixCommandControlChanges } from "./unixJsonCommand.js";
 import { reportGenesisGuidanceUnavailable, reportHostGuidanceCut } from "./sessionGuidanceInput.js";
+import { settledSessionGuidance } from "./settledSessionGuidance.js";
 import { learningSessionExecutionRoot } from "./mainConversationContext.js";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -151,7 +152,7 @@ function createCodexSessionProviderHost(host) {
             const binding = params.hostContext
               ? { promptContext: params.hostContext, workdir: params.cwd }
               : registry.get(threadId);
-            return binding ? await vibe64ConversationInstructions(binding, {
+            return binding ? await settledSessionGuidance(binding, {
               onGenesisUnavailable: reportGenesisGuidanceUnavailable(logger, { engineId: "codex", sessionId }),
               onHostGuidanceCut: reportHostGuidanceCut(logger, { engineId: "codex", sessionId })
             }) : undefined;

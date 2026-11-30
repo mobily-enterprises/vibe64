@@ -5,6 +5,7 @@ import { CODEX_TURN_OUTCOME } from "./codexTurnOutcomeNotice.js";
 import { learningSessionExecutionRoot } from "./mainConversationContext.js";
 import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
+import { refreshSessionGuidance } from "./settledSessionGuidance.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -128,6 +129,12 @@ function checkpointOutcomeForCodexTurn(status = "", turnOutcome = "") {
  * @param {TrackShutdownWork} dependencies.trackShutdownWork
  */
 function createCodexSessionTurnCheckpoint({ project, publishSessionChanged, trackShutdownWork }) {
+  // The turn's changes are what the next idle admission's guidance reads: it renders now, while the person reads the
+  // answer. Nothing waits for it; a refresh that fails leaves that admission to render.
+  function refreshGuidance(session) {
+    refreshSessionGuidance(sessionSourcePath(session)).catch(() => undefined);
+  }
+
   async function checkpointCodexAppServerTurn(sessionId = "", options = {}) {
     const {
       status = "completed",
@@ -137,8 +144,13 @@ function createCodexSessionTurnCheckpoint({ project, publishSessionChanged, trac
       turnId = ""
     } = options;
     if (conversationOuterTurnId) {
+      const runtime = await project.createRuntimeWithoutSource();
+      const session = await runtime.getSessionWithoutSource(sessionId);
+      refreshGuidance(session);
       await checkpointSessionTurn({
         project,
+        runtime,
+        session,
         sessionId,
         outerTurnId: conversationOuterTurnId,
         outcome: checkpointOutcomeForCodexTurn(status, turnOutcome),
@@ -156,6 +168,7 @@ function createCodexSessionTurnCheckpoint({ project, publishSessionChanged, trac
     const normalizedSessionId = normalizeText(sessionId);
     const runtime = await project.createRuntimeWithoutSource();
     const session = await runtime.getSession(normalizedSessionId);
+    refreshGuidance(session);
     const turn = codexAppServerTurnState(session, normalizeVibe64AgentRunState);
     const outerTurnId = normalizeText(turn.outerTurnId);
     return checkpointSessionTurn({
