@@ -192,13 +192,14 @@ function createStandInMachines(world, { releases }) {
   const releaseKeysOf = (projectId) => (releaseKeys.get(projectId) ?? []).map(keyView);
 
   /**
-   * A machine's app the caller's key reaches, with its machine, or null (a machine app's secrets, secrets.js).
+   * A machine's app the caller's key reaches, with its machine and its view as mobilynet answers it now (`view()`), or
+   * null (a machine app's secrets, secrets.js).
    * @param {any} caller @param {string} machineId @param {string} name
    */
   function appOf(caller, machineId, name) {
     const machine = machineOf(caller, machineId);
     const app = machine ? apps.get(machine.id)?.get(name) : null;
-    return app ? { machine, app } : null;
+    return app ? { machine, app, view: () => appView(app) } : null;
   }
 
   return Object.freeze({ request, advance, controls, addReleaseKey, removeReleaseKey, releaseKeysOf, appOf });

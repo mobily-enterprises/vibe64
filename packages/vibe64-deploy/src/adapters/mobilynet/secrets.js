@@ -7,8 +7,10 @@
 // - Of a machine's app (`{ vps, app }`, a signed release): its secrets, which the app takes at once (`now`). mobilynet
 //   keeps no revision of one, so its set time stands for it (null before mobilynet kept set times: "").
 //
-// mobilynet's refusals become secrets.js's: `404` secret_not_found; `409 setting_restore_only` secret_restore_only;
-// `422` under `name` (the release fixes it, a link fills it) secret_name_taken and under `value` secret_value_invalid;
+// mobilynet's refusals become secrets.js's: `404` secret_not_found; `409 setting_restore_only` secret_restore_only, as
+// is a machine app's removal of a restore-only setting, which mobilynet refuses `422` under its name in words naming
+// `mng control restore --env` (it gives that refusal no code of its own); `422` under `name` (the release fixes it, a
+// link fills it, a machine's app doesn't declare it a secret) secret_name_taken and under `value` secret_value_invalid;
 // a read's `403` (or `429 authenticator_locked`) secret_read_refused with its reason. Anything else is thrown as the
 // client threw it (an unanswered or `5xx` call tried again as every call is).
 import { productionSecretsOf, secretError } from "../../secrets.js";
@@ -24,13 +26,19 @@ const READ_REASONS = Object.freeze({
   secret_read_key_refused: "read_key_refused"
 });
 
+// The words of mobilynet's refusal to remove a machine app's restore-only setting (appSettings.js operatorOnlyProblem).
+const RESTORE_ONLY_WORDS = /mng control restore --env/u;
+
+/** @param {string} name */
+const restoreOnly = (name) => secretError("secret_restore_only", `${name} is restore only at mobilynet: only a restore writes it.`, { name });
+
 /**
  * A write's or removal's refusal in secrets.js's words, or the error as it came.
  * @param {any} error the client's @param {string} name
  */
 function writeRefusal(error, name) {
   if (error?.status === 404) return secretError("secret_not_found", `mobilynet holds no secret ${name}.`, { name });
-  if (error?.code === "setting_restore_only") return secretError("secret_restore_only", `${name} is restore only at mobilynet: only a restore writes it.`, { name });
+  if (error?.code === "setting_restore_only") return restoreOnly(name);
   const fields = error?.code === "validation_failed" ? error.details?.fieldErrors ?? {} : {};
   if (fields.name) return secretError("secret_name_taken", `mobilynet keeps ${name} for itself: ${fields.name}`, { name });
   if (fields.value) return secretError("secret_value_invalid", `mobilynet refused the value: ${fields.value}`, { name });
@@ -53,6 +61,16 @@ function readRefusal(error, name) {
     mobilynetCode: error.code,
     ...(Number.isInteger(retryAfterSeconds) ? { retryAfterSeconds } : {})
   });
+}
+
+/**
+ * A machine app's removal's refusal in secrets.js's words: a restore-only setting's is `422` under its own name, in
+ * words naming mng control restore --env; anything else as a write's.
+ * @param {any} error the client's @param {string} name
+ */
+function machineRemoveRefusal(error, name) {
+  const why = error?.code === "validation_failed" ? error.details?.fieldErrors?.[name] : undefined;
+  return typeof why === "string" && RESTORE_ONLY_WORDS.test(why) ? restoreOnly(name) : writeRefusal(error, name);
 }
 
 /** Runs a call, its refusal put in secrets.js's words. */
@@ -85,7 +103,7 @@ function mobilynetSecretsOf({ client, calls }, where) {
         const { secret } = await mapped(() => client.putVpsAppSecret(vps, app, name, value), writeRefusal, name);
         return { name: secret.name, setAt: secret.setAt ?? null, revision: secret.setAt ?? "" };
       },
-      remove: (name) => mapped(() => client.deleteVpsAppSetting(vps, app, name), writeRefusal, name)
+      remove: (name) => mapped(() => client.deleteVpsAppSetting(vps, app, name), machineRemoveRefusal, name)
     });
   }
   return productionSecretsOf({

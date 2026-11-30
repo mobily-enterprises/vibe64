@@ -19,11 +19,13 @@ import { releaseNameProblem } from "./environment.js";
 //   them, each with whether its declaration requires it and marks it restore only (mobilynet's `operatorOnly`), and
 //   none held under another name; `GET …/{name}` reads one (`secrets:read`), `404` for a name the list doesn't show
 //   before the read rule uses a code; `PUT …/{name}` sets one (`vps:manage`), which the app takes at once (its start
-//   and check run again: a job), refused in mobilynet's order: a malformed name or one mobilynet sets under `name`,
-//   `409` restore only, then under `value`, then under `name` a name the app doesn't declare, declares but not as a
-//   secret, or its release fixes; the existing `DELETE /v1/vps/{v}/apps/{app}/settings/{name}` (`vps:manage`) removes
-//   one, refusing a required one. A restore-only name is refused `409 setting_restore_only` by each of them: only a
-//   restore writes it (the stand-in's `restore` control).
+//   and check run again), answering as mobilynet's PATCH of the app does, `202 { app, operation }`, with the secret's
+//   `{ name, setAt }` beside them; it is refused in mobilynet's order: a malformed name or one mobilynet sets under
+//   `name`, `409 setting_restore_only`, then under `value`, then under `name` a name the app doesn't declare, declares
+//   but not as a secret, or its release fixes. The existing `DELETE /v1/vps/{v}/apps/{app}/settings/{name}`
+//   (`vps:manage`) removes one, `202 { app, operation }`, refusing in mobilynet's order (machineApps.js deleteSetting)
+//   a restore-only one `422` under its name, then one the app doesn't hold `404`, then a required one `422` under its
+//   name. Only a restore writes a restore-only one (the stand-in's `restore` control).
 //
 // The read rule (the design's "owner present"): beside `secrets:read`, a key a person made (a creator) needs that
 // person's fresh authenticator code in `MobilyNet-Authenticator-Code`, each code good for one read, as mobilynet's
@@ -83,6 +85,8 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
     return store.get(key);
   };
   const restoreOnlyRefusal = (name) => failure(409, "setting_restore_only", `${name} is restore only: only a restore writes it.`, { name });
+  // A restore-only setting's removal, in mobilynet's words (appSettings.js operatorOnlyProblem).
+  const operatorOnlyProblem = (name) => `${name} is the installation operator's alone: it is set only through mng control restore --env, never by an API call.`;
 
   /**
    * The read rule (the design's §2.4), or null when the caller may read a value of the project: a creator's fresh code,
@@ -184,7 +188,7 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
   function machineRequest({ method, vpsId, appName, name, settings, body, caller, authenticatorCode }) {
     const reached = machineApp(caller, vpsId, appName);
     if (!reached) return world.notFound("app");
-    const { machine, app } = reached;
+    const { machine, app, view } = reached;
     const held = heldOf(machineSecrets, appKey(machine.id, app.name));
     const resource = { kind: "vps", id: machine.id };
     const marks = (named) => marksOf(app, named);
@@ -194,15 +198,16 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
         .map(([named, one]) => ({ name: named, setAt: one.setAt, required: marks(named).required, restoreOnly: marks(named).restoreOnly }));
       return answer(200, { items });
     }
-    const job = () => ({ id: nextId("job"), kind: "settings", state: "queued" });
+    // The operation a change starts: the app's start and check run again (mobilynet's operationView).
+    const operation = () => ({ id: nextId("op"), kind: "app", state: "queued", vpsId: machine.id, error: null, createdAt: at(), finishedAt: null });
     if (settings) {
       if (method !== "DELETE") return null;
-      if (marks(name).restoreOnly) return restoreOnlyRefusal(name);
-      if (marks(name).required) return invalid({ [name]: "The app requires it: give it another value instead." });
+      if (marks(name).restoreOnly) return invalid({ [name]: operatorOnlyProblem(name) });
       if (!held.has(name)) return world.notFound("setting");
+      if (marks(name).required) return invalid({ [name]: "The app requires it: give it a new value instead." });
       held.delete(name);
       emit(machine.projectId, "vps.app_secret_removed", resource, { vpsId: machine.id, app: app.name, name, keyId: caller.id });
-      return answer(202, { app: { name: app.name }, job: job() });
+      return answer(202, { app: view(), operation: operation() });
     }
     if (marks(name).restoreOnly) return restoreOnlyRefusal(name);
     if (method === "GET") {
@@ -226,7 +231,7 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
       const setAt = at();
       held.set(name, { value: body.value, setAt });
       emit(machine.projectId, "vps.app_secret_set", resource, { vpsId: machine.id, app: app.name, name, keyId: caller.id });
-      return answer(202, { secret: { name, setAt }, app: { name: app.name }, job: job() });
+      return answer(202, { app: view(), operation: operation(), secret: { name, setAt } });
     }
     return null;
   }
