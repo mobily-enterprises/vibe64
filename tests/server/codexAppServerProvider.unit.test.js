@@ -444,7 +444,9 @@ async function startDetachedProcessGroupWithTransientUnmarkedMember(directory) {
     "const unmarkedEnv = { ...process.env };",
     "delete unmarkedEnv.VIBE64_CODEX_APP_SERVER_COMMAND_HASH;",
     "delete unmarkedEnv.VIBE64_CODEX_APP_SERVER_RUNTIME_TOKEN;",
-    "const transient = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 400);'], { env: unmarkedEnv, stdio: 'ignore' });",
+    // A plain sleep, not a second node: its 400 ms do not wait on a node start, which a busy host can stretch past the
+    // stop's 2.5 s settle window.
+    "const transient = spawn('sleep', ['0.4'], { env: unmarkedEnv, stdio: 'ignore' });",
     "writeFileSync(process.argv[1], JSON.stringify({ exactPid: exact.pid, transientPid: transient.pid }));",
     "setInterval(() => {}, 1000);"
   ].join("\n");
