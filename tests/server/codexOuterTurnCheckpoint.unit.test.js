@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { createCodexSessionProviderHost } from "../../packages/vibe64-terminals/src/server/codexSessionProviderHost.js";
 import { checkpointSessionTurn, createCodexSessionTurnCheckpoint } from "../../packages/vibe64-terminals/src/server/sessionTurnCheckpoint.js";
+import { recordChildProcessStarts } from "./childProcessStarts.js";
+import { eventually } from "./eventually.js";
 
 import {
   withCodexState
@@ -263,4 +269,63 @@ test("temporary and Main Codex turns record the same checkpoint outcome for a tu
     await checkpoint("session-1", { outerTurnId: `codex:temporary:${turnOutcome}`, status: "completed", turnOutcome });
     assert.equal(patches.at(-1).checkpointOutcome, outcome, turnOutcome);
   }
+});
+
+test("Main Codex renders its Genesis guidance again only when the session's source changed since the last render", { timeout: 20000 }, async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-codex-guidance-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // A managed session source, as every session's is: only that is the session's source folder.
+  const workdir = path.join(root, "sessions", "active", "session-1", "source");
+  execFileSync("git", ["init", "--quiet", "--initial-branch=main", workdir]);
+  execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--quiet", "--allow-empty", "-m", "Initial"],
+    { cwd: workdir });
+  const session = { sessionId: "session-1", sourcePath: workdir,
+    metadata: { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: workdir } };
+  const runtime = {
+    async getSession() { return session; },
+    getSessionWithoutSource(sessionId) { return this.getSession(sessionId); },
+    store: { async writeBackgroundTaskEvent(_id, _task, { patch }) { return patch; } }
+  };
+  const providerHost = createCodexSessionProviderHost({
+    runtimeHost: { codexAppServerProviderKey: () => "codex-key", codexAppServerProviderKeyFields: [] },
+    sessionRuntimeHost: { createRuntimeForSession: async () => runtime, createStoreForSession: async () => runtime.store },
+    sessionEnvironment: { codexManagedCommandEnv: async () => ({}), vibe64SessionContextInput: () => ({}) },
+    providerConnections: {},
+    env: { VIBE64_AGENT_RUNTIME_DIR: path.join(root, "agent-runtimes") },
+    logger: { info() {}, warn() {}, error() {} },
+    runOwner: { runtimeLifecycle: { resources: () => ({}) }, createObservation: () => ({}) }
+  });
+  const prepared = await providerHost.codexAppServerSessionProviderContext("session-1", {}).prepare("codex-key", { workdir });
+  const { bindThreadContext, readInstructions } = prepared.parameters;
+  const checkpoint = createCodexSessionTurnCheckpoint({
+    project: { async createRuntime() { return runtime; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); },
+      async readCurrentProject() { return {}; } },
+    publishSessionChanged: async () => {},
+    trackShutdownWork
+  });
+  const hostContext = { scope: "session", conversationKind: "main",
+    session: { managedDatabaseRefresh: true, managedEnvironment: true, managedGit: true, managedPreview: true } };
+  await bindThreadContext("thread-1", hostContext, { cwd: workdir });
+  const recorded = recordChildProcessStarts();
+  t.after(() => recorded.stop());
+  // Each Genesis render lists the project's tracked and untracked files once, through Genesis's own hardened Git.
+  const renders = () => recorded.starts.filter(({ args }) => args.includes("core.hooksPath=/dev/null") &&
+    args.includes("ls-files") && args.includes("--cached")).length;
+  // Codex reads the thread's instructions at each idle admission, from the context the thread was bound with.
+  const admission = () => readInstructions({}, "thread-1");
+
+  assert.match(await admission(), /Project opening state: new\./u);
+  assert.equal(renders(), 1);
+  await admission();
+  assert.equal(renders(), 1, "an idle admission over an unchanged source takes the guidance the last render gave");
+  await writeFile(path.join(workdir, "app.js"), "console.log('app');\n");
+  await checkpoint("session-1", { status: "completed", threadId: "thread-1", turnId: "turn-1" });
+  await eventually(() => renders() === 2, "a Main turn's end renders the changed source's guidance");
+  assert.match(await admission(), /Project opening state: adoption\./u);
+  assert.equal(renders(), 2, "the next idle admission takes the guidance its turn's end rendered");
+  await rm(path.join(workdir, "app.js"));
+  await checkpoint("session-1", { outerTurnId: "codex:thread-2:turn-2", status: "completed", threadId: "thread-2", turnId: "turn-2" });
+  await eventually(() => renders() === 3, "a temporary conversation's turn end renders it too");
+  assert.match(await admission(), /Project opening state: new\./u);
+  assert.equal(renders(), 3);
 });
