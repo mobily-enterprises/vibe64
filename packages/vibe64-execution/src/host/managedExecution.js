@@ -233,6 +233,7 @@ function handleManagedExecutionOperation(payload = {}) {
     "--service-type=exec",
     `--slice=${executionSlice}`,
     `--property=Description=${description}`,
+    // Every execution's account lines hide the host provider's runtime folder (accountUnitLines).
     ...accountUnitLines(targetUser, { receiptRoot, sandboxAllowances }).map((line) => `--property=${line}`),
     // The daemon's and a person's executions never see the daemon's private state; a staging account's sandbox has no
     // home at all.

@@ -16,6 +16,14 @@ import { editorPrivateStateLine } from "./editorPrivateState.js";
 import { canonicalPath, relativePathParts } from "./hostFiles.js";
 import { helperSystemdUnitRoot, RUNTIME_PACK_ROOT_ENV } from "./hostSettings.js";
 
+// The host provider's runtime folder: where the agent of the provider that made the machine hands the editor's own
+// service what it alone may read, credentials among them, as files of the workspace's own account, which every agent,
+// terminal and Preview (a project's own code and its packages) runs as. Every unit the helper starts hides it
+// (InaccessiblePaths=), whichever account it runs as, so file modes are not all that stands between them. It hides the
+// folder, not its files, since the provider replaces them while units run; the leading "-" lets a unit start on a host
+// without one.
+const HOST_PROVIDER_RUNTIME_LINE = "InaccessiblePaths=-/run/mobilynet";
+
 // A person's or the daemon's execution runs as a member of the shared group;
 // an application's only as itself, inside its sandbox, where its area and its
 // receipt are all it may write.
@@ -25,7 +33,8 @@ function accountUnitLines(targetUser = {}, { receiptRoot = "", sandboxAllowances
       `User=${targetUser.username}`,
       `Group=${VIBE64_GROUP}`,
       "SupplementaryGroups=nix-users",
-      "UMask=0007"
+      "UMask=0007",
+      HOST_PROVIDER_RUNTIME_LINE
     ];
   }
   return [
@@ -130,8 +139,10 @@ function stagingSandboxLines(identity = {}, writablePaths = [], allowances = [])
     allowed.systemCalls,
     "SystemCallErrorNumber=EPERM",
     // The host's own settings, people and applications are no business of a
-    // project's code, though some of those files are readable by every account.
-    `InaccessiblePaths=${HOST_SETTINGS_ROOT}`
+    // project's code, though some of those files are readable by every account;
+    // nor is the host provider's runtime folder.
+    `InaccessiblePaths=${HOST_SETTINGS_ROOT}`,
+    HOST_PROVIDER_RUNTIME_LINE
   ];
 }
 
@@ -213,14 +224,15 @@ function managedSystemdUnitPath(unitName = "", owner = {}, unitRoot = helperSyst
   return path.join(unitRoot, assertValidManagedServiceUnitName(unitName, owner));
 }
 
-// A managed service runs as the daemon, without the daemon's private state.
+// A managed service runs as the daemon, without the daemon's private state or the host provider's runtime folder.
 function serviceAccountUnitLines(owner = {}) {
   return [
     `User=${systemdUnitSafeValue(owner.username)}`,
     `Group=${VIBE64_GROUP}`,
     "SupplementaryGroups=nix-users",
     "UMask=0007",
-    editorPrivateStateLine(owner)
+    editorPrivateStateLine(owner),
+    HOST_PROVIDER_RUNTIME_LINE
   ];
 }
 
@@ -356,6 +368,7 @@ function systemdUnitSafeValue(value = "") {
 
 export {
   accountUnitLines,
+  HOST_PROVIDER_RUNTIME_LINE,
   NO_NEW_PRIVILEGES_COMMAND,
   RUNTIME_PACK_ROOT_UNIT_LINE,
   STAGING_SANDBOX_ALLOWANCES,

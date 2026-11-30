@@ -557,14 +557,21 @@ hidden from every execution and managed service the helper starts for the
 daemon or a person (`InaccessiblePaths=`), so an agent, a terminal or a Preview
 running as the daemon's own user is refused by the filesystem; the leading `-`
 lets a unit start before the editor first makes the folder, which it does when
-it starts. Host setup runs the root-only
+it starts. Every unit the helper starts, executions, managed services and
+staging services alike, also hides the host provider's runtime folder
+(`HOST_PROVIDER_RUNTIME_LINE` in `systemdUnits.js`), where the agent of the
+provider that made the machine hands the editor's own service credentials as
+files of the daemon's own user; it hides the folder, since the provider
+replaces the files in it, and its `-` lets a unit start on a host without one.
+Host setup runs the root-only
 `upgrade-person-registry <workspace>` once per workspace: it registers each
 membership whose account is already in the shared group, except system and
 administrator accounts, which it reports; a workspace that has a registry keeps
 it.
 `tests/server/vibe64ExecutionPersonRegistry.unit.test.js` covers the registry,
 `add-person` and their refusals; `tests/server/vibe64ExecutionHostSettings.unit.test.js`
-covers how a person is made, and `tests/server/vibe64ExecutionHelperSource.unit.test.js`
+covers how a person is made and that every unit hides the host provider's
+runtime folder, and `tests/server/vibe64ExecutionHelperSource.unit.test.js`
 that the daemon's `create-system-user` and `enable-system-user` are refused.
 
 Each project published to staging runs as its own staging account, which the
@@ -698,8 +705,8 @@ as root. It runs as the account and its own group alone, with umask `0077`, the
 runner under `setpriv --no-new-privs`, and a sandbox: no new privileges, its
 own `app/tmp` as its `TMPDIR` (with a private `/tmp` beside it, which may be
 `noexec`), the whole file system read-only except its area
-and its receipt, no access to homes or to the host's settings folder (with
-its people and applications), no other users' processes, no devices beyond
+and its receipt, no access to homes, to the host's settings folder (with
+its people and applications) or to the host provider's runtime folder, no other users' processes, no devices beyond
 the standard ones, no System V IPC or `/dev/shm` shared with others, no kernel settings,
 namespaces or capabilities; only internet, local and netlink
 sockets (Node's `os.networkInterfaces()` needs netlink); and only an ordinary

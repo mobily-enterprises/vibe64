@@ -30,6 +30,7 @@ import {
 import { assertActablePerson, registerPerson } from "../../packages/vibe64-execution/src/host/personRegistry.js";
 import {
   accountUnitLines,
+  HOST_PROVIDER_RUNTIME_LINE,
   stagingSandboxLines,
   assertValidStagingUnitName,
   stagingUnitFile
@@ -580,7 +581,7 @@ test("an application's execution runs as itself in its sandbox, with its own tem
   // Under RestrictSUIDSGID= systemd refuses openat2(), with which GNU tar unpacks; the nosuid area takes its place.
   assert.equal(lines.some((line) => line.startsWith("RestrictSUIDSGID")), false, "tar and dpkg-deb unpack folders");
   assert.deepEqual(accountUnitLines({ username: "alice" }),
-    ["User=alice", "Group=vibe64", "SupplementaryGroups=nix-users", "UMask=0007"]);
+    ["User=alice", "Group=vibe64", "SupplementaryGroups=nix-users", "UMask=0007", HOST_PROVIDER_RUNTIME_LINE]);
 
   // Its temporary folder is its own, in its area beside its home, where programs may start: /tmp, its private one
   // included, may be noexec (mobilynet's is), and so may the folder a JVM unpacks native libraries to by default.
@@ -795,7 +796,7 @@ test("a release's sandbox allowances add only what each names to its application
     stagingSandboxLines(identity, ["/receipt"], ["gvisor"]));
   // A person's or the daemon's execution has no staging sandbox to widen.
   assert.deepEqual(accountUnitLines({ username: "alice" }, { sandboxAllowances: ["gvisor"] }),
-    ["User=alice", "Group=vibe64", "SupplementaryGroups=nix-users", "UMask=0007"]);
+    ["User=alice", "Group=vibe64", "SupplementaryGroups=nix-users", "UMask=0007", HOST_PROVIDER_RUNTIME_LINE]);
 });
 
 test("the helper grants a sandbox allowance only where the host's owner lists it", async (t) => {

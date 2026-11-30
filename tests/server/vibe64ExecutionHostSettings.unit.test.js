@@ -137,7 +137,7 @@ test("every path the helper keeps in its settings folder derives from the folder
   const moved = loadedSettingsFolder(folder);
   assert.equal(moved.status, 0, moved.stderr);
   assert.deepEqual(JSON.parse(moved.stdout), {
-    hidden: [`InaccessiblePaths=${folder}`],
+    hidden: [`InaccessiblePaths=${folder}`, "InaccessiblePaths=-/run/mobilynet"],
     root: folder,
     settings: { VIBE64_ACCOUNT_DATABASE: "extrausers" },
     sudoCommands: ["/usr/bin/true"]
@@ -145,7 +145,8 @@ test("every path the helper keeps in its settings folder derives from the folder
   const unset = loadedSettingsFolder(undefined);
   assert.equal(unset.status, 0, unset.stderr);
   assert.deepEqual(JSON.parse(unset.stdout), {
-    hidden: ["InaccessiblePaths=/etc/vibe64"], root: "/etc/vibe64", settings: null, sudoCommands: null
+    hidden: ["InaccessiblePaths=/etc/vibe64", "InaccessiblePaths=-/run/mobilynet"], root: "/etc/vibe64", settings: null,
+    sudoCommands: null
   });
   // A folder that is not an absolute, normalized path stops the helper before it does anything.
   const refused = loadedSettingsFolder(`${folder}/`);
