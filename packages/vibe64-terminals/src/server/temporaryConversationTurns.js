@@ -41,6 +41,8 @@ import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 
 // Its turns report a structured result, so their raw JSON never reaches the transcript.
 const reportsStructuredResult = record => record.task?.turn.structured === true;
+// A snapshot that shows none of the chat's messages, for a read that wants only how its turn stands.
+const NO_MESSAGES = Object.freeze({ limit: 0 });
 
 // A turn without an event stream may carry onEvent: null (the provider call context sets it so).
 const onCompletedMessage = (ctx, onComplete) => {
@@ -220,11 +222,12 @@ function createTemporaryConversationTurns({
   function savingTemporaryOutput(sessionId, conversationId, ctx) {
     return onCompletedMessage(ctx, () => scheduleTemporarySave(sessionId, conversationId, ctx.runtime));
   }
-  async function nativeState(sessionId, ctx, messageId) {
+  // The native conversation's status and goal: what is new since the record's cursor holds them.
+  async function nativeState(sessionId, ctx) {
     const record = await chatRecords.recordFor(ctx.conversationContext, ctx.routingConversationId);
     return record.providerConversationId ? requireSuccess(await sessionAgent.readConversation(
       sessionId,
-      chatRecords.providerInput(record, { ...(messageId ? { messageId } : {}) }),
+      chatRecords.providerInput(record, conversationRuntime.persistentConversationReadAfter(record)),
       nativeContext(ctx)
     )) : { status: "ready" };
   }
@@ -652,13 +655,11 @@ function createTemporaryConversationTurns({
    * @param {object} record
    * @param {boolean} includeAccess whether the result carries the chat's access
    * @param {object | undefined} transcriptQuery
+   * @param {{ beforeMessageId?: string, limit: number } | undefined} messageWindow the messages it holds; all without one
    */
-  async function readSnapshot(ctx, record, includeAccess, transcriptQuery) {
-    const result = await conversationRuntime.readPersistentConversation({
-      ...persistentConversationOptions(ctx, record),
-      includeAccess,
-      transcriptQuery
-    });
+  async function readSnapshot(ctx, record, includeAccess, transcriptQuery, messageWindow) {
+    const options = { ...persistentConversationOptions(ctx, record), includeAccess, transcriptQuery, messageWindow };
+    const result = await conversationRuntime.readPersistentConversation(options);
     // The record keeps the last goal its assistant reported; showing a settled
     // chat uses it instead of asking again.
     if (!result.readError && Object.hasOwn(result, "goal") && !isDeepStrictEqual(record.goal ?? null, result.goal ?? null)) {
@@ -668,12 +669,12 @@ function createTemporaryConversationTurns({
   }
 
   /**
-   * A chat read from its assistant, without its access.
+   * A chat read from its assistant, without its access or messages: how its turn stands, with its output saved.
    * @param {object} ctx
    * @param {object} record
    */
   function snapshot(ctx, record) {
-    return readSnapshot(ctx, record, false, undefined);
+    return readSnapshot(ctx, record, false, undefined, NO_MESSAGES);
   }
 
   /**
@@ -681,16 +682,18 @@ function createTemporaryConversationTurns({
    * @param {object} ctx
    * @param {object} record
    * @param {object} [transcriptQuery]
+   * @param {{ beforeMessageId?: string, limit: number }} [messageWindow]
    */
-  function snapshotWithAccess(ctx, record, transcriptQuery) {
-    return readSnapshot(ctx, record, true, transcriptQuery);
+  function snapshotWithAccess(ctx, record, transcriptQuery, messageWindow) {
+    return readSnapshot(ctx, record, true, transcriptQuery, messageWindow);
   }
 
-  async function savedSnapshot(ctx, record, transcriptQuery) {
+  async function savedSnapshot(ctx, record, transcriptQuery, messageWindow) {
     const projection = persistentConversationFacilities.projection;
     return conversationRuntime.projectStoredPersistentConversation({
       ...persistentConversationOptions(ctx, record),
       transcriptQuery,
+      messageWindow,
       projection: { ...projection, snapshot: input => projection.snapshot({ ...input, savedOnly: true }) }
     });
   }
@@ -701,16 +704,13 @@ function createTemporaryConversationTurns({
    * transcript and record are its answer, so showing it starts no assistant
    * process. Send, Stop and the turn's idle completion still read the assistant.
    */
-  async function displaySnapshot(ctx, record, transcriptQuery) {
+  async function displaySnapshot(ctx, record, transcriptQuery, messageWindow) {
     if (record.providerConversationId && record.state !== "closing" &&
         (["starting", "inProgress"].includes(record.status) || assistantGoalIsActive(record.goal))) {
-      return snapshotWithAccess(ctx, record, transcriptQuery);
+      return snapshotWithAccess(ctx, record, transcriptQuery, messageWindow);
     }
-    return conversationRuntime.projectStoredPersistentConversation({
-      ...persistentConversationOptions(ctx, record),
-      includeAccess: true,
-      transcriptQuery
-    });
+    const options = { ...persistentConversationOptions(ctx, record), includeAccess: true, transcriptQuery, messageWindow };
+    return conversationRuntime.projectStoredPersistentConversation(options);
   }
 
   async function writeSnapshot(sessionId, options, operation) {

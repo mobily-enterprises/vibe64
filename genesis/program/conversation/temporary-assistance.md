@@ -906,13 +906,26 @@ model settings.
 Custom never silently substitutes another model; a selection the person cannot
 access is refused.
 
-Temporary conversation reads optionally accept a stable message cursor and a
-bounded count, return messages in chronological order, and report whether earlier
-messages exist. An unknown cursor reports a conflict instead of silently reading
-another page. Normal reads retain the complete UI transcript. The assistant tool
+Temporary conversation reads accept a stable message cursor and a bounded count
+(twelve when none is given), return messages in chronological order, and report
+whether earlier messages exist. JSKIT's scoped provider reads only the turns
+those messages come from (`messageWindow`), never the chat. An unknown cursor
+reports a conflict instead of silently reading another page. The browser's
+transcript comes from its own page reads (`transcriptQuery`). The assistant tool
 projection returns bounded text and explicit truncation flags, never native
 provider bindings or attachment records. A read failure cannot establish that
 agent work stopped.
+
+A chat's record keeps JSKIT's native output cursor (`nativeOutput`): how many of
+its native conversation's messages are saved and the last one's identity. A send,
+a turn's end and a screen's read save only the native output after it, from the
+newest turns and the native conversation's newest pages, so each costs what is
+new, the same at 50 turns as at 12,000. A record without one, saved before the
+cursor existed, reconciles in full once and keeps one. A save that only moves the
+cursor tells no view (no `phase` event), and the browser's read never carries it,
+as it never carries the native conversation's id. The turn-ending read and a
+turn's status and goal reads show no messages. The saved list of chats still
+projects each chat's messages, as its restore's unread baseline needs.
 
 Managed OpenCode Helper turns preserve the same native tool definitions as
 ordinary requests. The existing execution plugin enforces

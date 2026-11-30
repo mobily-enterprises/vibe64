@@ -69,7 +69,8 @@ function createTemporaryConversationRecords({ sessionAgent, publishConversation 
       }
       return ctx.runtime.store.writeSessionConversation(ctx.session.sessionId, record.conversationId, next);
     });
-    if (Object.keys(patch).some(key => !isDeepStrictEqual(record[key], saved[key]))) {
+    // The native output cursor (`nativeOutput`) is the server's own record of what it has saved; no view shows it.
+    if (Object.keys(patch).some(key => key !== "nativeOutput" && !isDeepStrictEqual(record[key], saved[key]))) {
       await publish(ctx, saved.conversationId, {
         type: "phase",
         phase: ["starting", "inProgress"].includes(saved.status) ? "working" : ""

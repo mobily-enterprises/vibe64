@@ -111,6 +111,7 @@ function createTemporaryConversationInteraction({
           messages: _messages,
           nativeBindings: _bindings,
           providerConversationId: _nativeId,
+          nativeOutput: _nativeOutput,
           ...shown
         } = observed;
         const route = routingRequest(observed);

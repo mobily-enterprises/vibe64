@@ -158,8 +158,9 @@ function createTemporaryConversationLifecycle({
   }
 
   /**
-   * A temporary chat as its views show it, or the requested page of its messages. `options.transcriptQuery` narrows
-   * the transcript the conversation runtime reads.
+   * A temporary chat as its views show it, with its newest `input.messageLimit` messages (12 by default) before
+   * `input.beforeMessageId`, read from only the turns they come from. `options.transcriptQuery` narrows the
+   * transcript page the conversation runtime reads.
    * @param {string} sessionId
    * @param {object} input
    * @param {object} [options]
@@ -167,6 +168,7 @@ function createTemporaryConversationLifecycle({
    */
   async function readTemporaryConversation(sessionId, input, options = {}) {
     const { transcriptQuery, ...context } = options;
+    const messageWindow = { beforeMessageId: input.beforeMessageId || "", limit: input.messageLimit || 12 };
     let deferred = false;
     try {
       await routing.reconcile(sessionId, { ...context, conversationId: input.conversationId, lockWaitMs: 0 });
@@ -176,19 +178,15 @@ function createTemporaryConversationLifecycle({
     }
     let result = deferred ? { code: "vibe64_agent_write_mode_busy" }
       : await chatTurns.writeSnapshot(sessionId, { ...context, lockWaitMs: 0 }, async (ctx) =>
-        chatTurns.displaySnapshot(ctx, await chatRecords.recordFor(ctx, input.conversationId), transcriptQuery));
+        chatTurns.displaySnapshot(ctx, await chatRecords.recordFor(ctx, input.conversationId), transcriptQuery, messageWindow));
     if (result?.code === "vibe64_agent_write_mode_busy") {
       const ctx = await readSessionContext(sessionId, context);
-      result = await chatTurns.savedSnapshot(ctx, await chatRecords.recordFor(ctx, input.conversationId), transcriptQuery);
+      result = await chatTurns.savedSnapshot(ctx, await chatRecords.recordFor(ctx, input.conversationId), transcriptQuery, messageWindow);
     }
-    if (result.ok === false || (!input.beforeMessageId && input.messageLimit === undefined)) return result;
-    const messages = result.messages || [];
-    const end = input.beforeMessageId ? messages.findIndex((message) => message.id === input.beforeMessageId) : messages.length;
-    if (end < 0) {
+    if (result.missingMessageCursor) {
       throw new AppError(409, "This message cursor no longer exists. Read the latest messages again.", { code: "vibe64_conversation_cursor_missing" });
     }
-    const start = Math.max(0, end - (input.messageLimit || 12));
-    return { ...result, messages: messages.slice(start, end), earlierMessages: start > 0 };
+    return result;
   }
 
   /**
