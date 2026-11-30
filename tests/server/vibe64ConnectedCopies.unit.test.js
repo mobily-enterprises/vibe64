@@ -687,6 +687,34 @@ test("an update check fetches its own repository and its copies at the same time
   assert.equal(mostAtOnce, 3, "the session's own repository and both copies are checked at the same time");
 });
 
+test("copies checked at the same time fail with the first failing copy in their order, as copies checked in turn did", async (t) => {
+  const f = await fixture(t);
+  await githubRepository(f, "library");
+  await githubRepository(f, "tools");
+  await prepare(f, ["library", "tools"]);
+  let toolsFailed;
+  const toolsFailure = new Promise((resolve) => { toolsFailed = resolve; });
+
+  // tools fails first; library, listed first, fails after it.
+  await assert.rejects(checkConnectedCopies({
+    copies: f.copies(),
+    executionFor: async (copy) => {
+      if (copy.name === "tools") {
+        toolsFailed();
+        throw new Error("tools could not be read");
+      }
+      await toolsFailure;
+      throw new Error("library could not be read");
+    },
+    operationId: "check-1",
+    project: f.project,
+    session: f.session
+  }), (error) => {
+    assert.match(error.message, /library could not be read/u);
+    return true;
+  });
+});
+
 test("an interrupted Save of copies alone recovers as saved once every copy it pushed is recorded", async (t) => {
   const f = await fixture(t);
   const library = await githubRepository(f, "library");
