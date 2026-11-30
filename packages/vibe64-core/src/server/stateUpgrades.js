@@ -1,7 +1,7 @@
 import { lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { acquireUpgradeLock } from "./stateUpgradeLock.js";
-import { convertFormerLedger, ledgerExists, ledgerFolder, makeLedgerFolder, moveLedgerIn, readLedgerSource, writeLedger } from "./stateUpgradeLedger.js";
+import { convertFormerLedger, ledgerExists, ledgerFolder, makeLedgerFolder, readLedgerSource, refuseUnconvertedLedger, writeLedger } from "./stateUpgradeLedger.js";
 import { createStateUpgradePlan } from "./stateUpgradeFiles.js";
 import codexLoginId from "./stateUpgrades/20260923-codex-login-id.js";
 import routingV2 from "./stateUpgrades/20260923-routing-v2.js";
@@ -147,17 +147,16 @@ const upgrades = [
 ];
 
 /**
- * The ledger, and `former`, the file it was read from when that is the place earlier releases kept it.
- * @param {string} systemRoot
- */
-/**
- * The ledger (stateUpgradeLedger.js), checked against this registry, and `former`: whether it was read where earlier
- * releases kept it.
+ * The ledger (stateUpgradeLedger.js), checked against this registry; empty for state without one, unless one an editor
+ * before 1 Dec 2026 left in upgrades/ is waiting to be converted, which is refused.
  * @param {string} systemRoot
  */
 async function readLedger(systemRoot) {
   const read = await readLedgerSource(systemRoot);
-  if (!read) return { former: false, ledger: { version: 1, applied: [] } };
+  if (!read) {
+    await refuseUnconvertedLedger(systemRoot);
+    return { version: 1, applied: [] };
+  }
   let ledger;
   try {
     ledger = JSON.parse(read.text);
@@ -169,7 +168,7 @@ async function readLedger(systemRoot) {
         typeof entry?.completedAt !== "string" || !Number.isFinite(Date.parse(entry.completedAt)))) {
     throw new Error("State upgrade ledger has unsupported, unordered, or newer history; refusing to upgrade or downgrade.");
   }
-  return { former: read.former, ledger };
+  return ledger;
 }
 
 function requireSystemRoot(systemRoot) {
@@ -240,6 +239,7 @@ async function recordStateUpgradeBaseline({ systemRoot, report = (level, message
         { code: BASELINE_LEDGER_EXISTS }
       );
     }
+    await refuseUnconvertedLedger(systemRoot);
     if (await containsState(systemRoot, ignoredPath)) {
       throw Object.assign(
         new Error(`Vibe64 state without a state upgrade ledger in ${systemRoot}: inspect it before recording history. ` +
@@ -284,7 +284,7 @@ async function runStateUpgrades({
     // one, and replaying old upgrades against it fails; say so with the error.
     const ledgerMissingHint = await ledgerExists(systemRoot) ? "" :
       " This installation has no state upgrade ledger. If a release that already included these upgrades created its state (for example, provisioning that skipped the baseline), its data is current: inspect it and record that history deliberately as docs/state-upgrades.md describes instead of replaying the upgrades.";
-    const { former, ledger } = await readLedger(systemRoot);
+    const ledger = await readLedger(systemRoot);
     const pending = upgrades.slice(ledger.applied.length);
     report("info", `${pending.length} pending state upgrade(s).`);
     // An apply's check and apply of one upgrade share its plan: an upgrade that names its inputs publishes what its
@@ -320,10 +320,6 @@ async function runStateUpgrades({
       // what it prepared and nothing it read has changed since.
       for (const upgrade of pending) await run(upgrade, false);
       if (!apply) return { pending: pending.map(upgrade => upgrade.id), applied: [] };
-      if (former) {
-        await moveLedgerIn(systemRoot, ledger);
-        report("info", "Moved the state upgrade ledger into the editor's private state.");
-      }
       const applied = [];
       for (const upgrade of pending) {
         await run(upgrade, true);
@@ -341,7 +337,12 @@ async function runStateUpgrades({
   if (!apply) return upgradeState();
   await mkdir(upgradeRoot, { recursive: true, mode: 0o700 });
   await makeLedgerFolder(systemRoot);
-  return withUpgradeLock(ledgerRoot, upgradeState);
+  // With every writer stopped, a ledger an editor before 1 Dec 2026 left in upgrades/ moves in first, which a local
+  // installation's operator may meet before its editor's start has converted it.
+  return withUpgradeLock(ledgerRoot, async () => {
+    if (await convertFormerLedger(systemRoot) === "moved") report("info", "Moved the state upgrade ledger into the editor's private state.");
+    return upgradeState();
+  });
 }
 
 /**
@@ -366,7 +367,7 @@ async function maintainStateUpgradeBackups({ systemRoot, dryRun = false, now = D
   }
   const busy = () => ({ ...result, status: "busy", issues: [{ code: "upgrade_backup_busy" }] });
   const maintain = async () => {
-    const { ledger } = await readLedger(systemRoot);
+    const ledger = await readLedger(systemRoot);
     const completed = new Map(ledger.applied.map(entry => [entry.id, Date.parse(entry.completedAt)]));
     const cutoff = Number(now) - 14 * 86400000;
     if (!Number.isFinite(cutoff)) throw new Error("Invalid backup maintenance time.");

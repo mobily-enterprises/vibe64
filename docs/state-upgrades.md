@@ -65,17 +65,17 @@ editor's own account. So none can remove the ledger to make every upgrade run
 again over current state, forge it to skip one, or leave a lock that stops
 every apply. Each upgrade's backups stay in `upgrades/backups/`, beside the
 state they copy. Editors before 1 Dec 2026 kept the ledger and lock in
-`upgrades/`, where every session writes: this release reads a ledger there only
-while the private state has none, its `--check` counts from it, and its
-`--apply` moves it into the private state (and removes it there) once every
-pending upgrade's check has passed. The next release reads only the private
-ledger. State that old can come back at any time (a restore of an archive or a
+`upgrades/`, where every session writes. The ledger is read only in the private
+state. State that old can come back at any time (a restore of an archive or a
 backup, a dev machine's state, a local installation's next start), so every
 place that takes such state in converts it first, for good, with
 `convertFormerLedger` (`stateUpgradeLedger.js`): the old ledger, byte for byte,
 goes into the private state and leaves `upgrades/`, never over a private ledger
 already there (one left in `upgrades/` beside it stays, unread), and only a
-ledger moves. The editor's own start runs it before its baseline. Neither place
+ledger moves. The editor's own start runs it before its baseline, and `--apply`
+before anything else, with every writer stopped. Until it has run, `--check` and
+`--baseline` refuse state whose only ledger is in `upgrades/`, naming it, and
+read nothing there. Neither place
 is read or written through a link: a link or another kind
 of file where a folder on the way should be, or where the ledger should be a
 plain file (a FIFO included, which is never waited on), is refused, naming it.

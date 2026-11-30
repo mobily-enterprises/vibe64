@@ -5,11 +5,12 @@
 // the state root, editorPrivateState.js), which every session, agent and Preview has hidden though each runs as the
 // editor's own account: none removes or forges the ledger to make an upgrade run again or be skipped, or leaves a lock
 // that stops every apply. Each upgrade's backups stay in upgrades/backups, beside the state they copy. Editors before
-// 1 Dec 2026 kept the ledger and lock in upgrades/, where every session writes: this release reads a ledger there only
-// while the private state has none, and its apply moves it in; the next release reads only the private one. Every place
-// that takes in state such an editor wrote (a start, a restore of an archive or backup, a dev machine's state, a local
-// installation's next editor start) converts it with convertFormerLedger, which stays for good: state that old can come
-// back from an archive at any time. Neither is read or written through a link, and the ledger only as a plain file.
+// 1 Dec 2026 kept the ledger and lock in upgrades/, where every session writes. Since the release after the one that
+// converted every receiver, the ledger is read only in the private state: every place that takes in state such an
+// editor wrote (a start, a restore of an archive or backup, a dev machine's state, a local installation's next editor
+// start, the upgrade command's apply) converts it first with convertFormerLedger, which stays for good, since state
+// that old can come back from an archive at any time; until then such state is refused, never read
+// (refuseUnconvertedLedger). Neither place is read or written through a link, and the ledger only as a plain file.
 
 import { constants as fsConstants } from "node:fs";
 import { lstat, mkdir, open, rm } from "node:fs/promises";
@@ -23,7 +24,7 @@ function ledgerFolders(systemRoot) {
   return [path.join(systemRoot, EDITOR_PRIVATE_STATE_FOLDER), path.join(systemRoot, EDITOR_PRIVATE_STATE_FOLDER, "upgrades")];
 }
 
-// Where editors before 1 Dec 2026 kept the ledger: the next release reads it only to convert it (convertFormerLedger).
+// Where editors before 1 Dec 2026 kept the ledger: read only to convert it (convertFormerLedger).
 function formerLedgerFolders(systemRoot) {
   return [path.join(systemRoot, "upgrades")];
 }
@@ -85,29 +86,41 @@ async function readLedgerText(folders) {
 }
 
 /**
- * The ledger's text, or null when there is none, and `former`: whether it was read where earlier releases kept it.
+ * The private ledger's text, `{ text }`, or null when there is none.
  * @param {string} systemRoot
  */
 async function readLedgerSource(systemRoot) {
-  const current = await readLedgerText(ledgerFolders(systemRoot));
-  if (current !== null) return { former: false, text: current };
-  const former = await readLedgerText(formerLedgerFolders(systemRoot));
-  return former === null ? null : { former: true, text: former };
+  const text = await readLedgerText(ledgerFolders(systemRoot));
+  return text === null ? null : { text };
+}
+
+/** Whether anything is at `file`, whatever it is: false when it, or a folder on its way, is missing. */
+function somethingAt(file) {
+  return lstat(file).then(() => true, error => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+    throw error;
+  });
 }
 
 /**
- * Whether there is a ledger in either place, whatever it is.
+ * Whether there is a ledger in the private state, whatever it is.
  * @param {string} systemRoot
  */
-async function ledgerExists(systemRoot) {
-  for (const folders of [ledgerFolders(systemRoot), formerLedgerFolders(systemRoot)]) {
-    const found = await lstat(path.join(folders.at(-1), LEDGER_FILE)).then(() => true, error => {
-      if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
-      throw error;
-    });
-    if (found) return true;
-  }
-  return false;
+function ledgerExists(systemRoot) {
+  return somethingAt(path.join(ledgerFolder(systemRoot), LEDGER_FILE));
+}
+
+/**
+ * Refuses state with no ledger in the private state and something where editors before 1 Dec 2026 kept it, which is
+ * converted (convertFormerLedger), never read: it only looks whether anything is there.
+ * @param {string} systemRoot
+ */
+async function refuseUnconvertedLedger(systemRoot) {
+  const file = path.join(formerLedgerFolders(systemRoot).at(-1), LEDGER_FILE);
+  if (await ledgerExists(systemRoot) || !await somethingAt(file)) return;
+  throw new Error(`${file} holds a state upgrade ledger an editor before 1 Dec 2026 left where every session writes, ` +
+    "and this state has none in the editor's private state, the only place this release reads it. Convert it first " +
+    "(convertFormerLedger: the upgrade command's --apply and the editor's start do), then retry.");
 }
 
 /**
@@ -130,16 +143,6 @@ async function makeLedgerFolder(systemRoot) {
  */
 function writeLedger(systemRoot, ledger) {
   return writeJsonFileAtomic(path.join(ledgerFolder(systemRoot), LEDGER_FILE), ledger, { fileMode: 0o600 });
-}
-
-/**
- * Writes a ledger read where earlier releases kept it into the private state, then removes it there.
- * @param {string} systemRoot
- * @param {object} ledger
- */
-async function moveLedgerIn(systemRoot, ledger) {
-  await writeLedger(systemRoot, ledger);
-  await rm(path.join(formerLedgerFolders(systemRoot).at(-1), LEDGER_FILE), { force: true });
 }
 
 /**
@@ -179,4 +182,4 @@ async function convertFormerLedger(systemRoot) {
   return "moved";
 }
 
-export { convertFormerLedger, ledgerExists, ledgerFolder, makeLedgerFolder, moveLedgerIn, readLedgerSource, writeLedger };
+export { convertFormerLedger, ledgerExists, ledgerFolder, makeLedgerFolder, readLedgerSource, refuseUnconvertedLedger, writeLedger };
