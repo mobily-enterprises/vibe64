@@ -30,8 +30,9 @@ If the current task already contains `GENESIS CONTEXT` whose task is
 
 Otherwise, run the Genesis `prompt --task master-pass` operation once using the
 invocation rule above. For a bare `Master pass`, pass no request argument: it
-runs every pass the project offers over the whole app. When the user names
-passes, pass `Master pass (<their names>) the whole app.` with the names
+runs every pass the project offers over the whole app, except a pass that runs
+only when named, such as the UI masterclass pass, which a Master pass runs only
+when its request names it. When the user names passes, pass `Master pass (<their names>) the whole app.` with the names
 separated by commas; a pass's id or title works, with or without "pass". When
 the user asks for the changes since the last completed Master pass, pass that
 run's request from `genesis inspect passes --json` exactly. Genesis refuses a

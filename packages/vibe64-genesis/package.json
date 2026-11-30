@@ -61,7 +61,7 @@
   "dependencies": {
     "@jskit-ai/assistant-core": "0.2.103",
     "@local/vibe64-atomic-file": "0.1.0",
-    "genesis-compiler": "^1.10.34",
-    "genesis-stack": "^1.4.18"
+    "genesis-compiler": "^1.10.35",
+    "genesis-stack": "^1.4.19"
   }
 }
