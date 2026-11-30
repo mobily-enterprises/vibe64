@@ -158,6 +158,28 @@ test("mobilynet: a name the release of a service taking the app's secrets gives 
   assert.equal((await person.adapter.secretsOf({ app: "other" }).set("region", "x", { idempotencyKey: "other-region" })).name, "region");
 });
 
+test("mobilynet: an app holds at most 100 secrets: a new name past them is refused 422 under name with nothing written; one held is set again, another app holds its own, and a removal makes room", async () => {
+  const person = personOver();
+  const secrets = person.adapter.secretsOf({ app: "shop" });
+  const nameOf = (index) => `SECRET_${String(index).padStart(3, "0")}`;
+  for (let index = 1; index <= 100; index += 1) await secrets.set(nameOf(index), `v${index}`, { idempotencyKey: `room-${index}` });
+  const put = (name, value, idempotencyKey) => person.client.project(person.projectId).putAppSecret("shop", name, value, { idempotencyKey })
+    .then(() => assert.fail(`${name} was set`), (error) => [error.status, error.code, error.details?.fieldErrors]);
+  assert.deepEqual(await put("SECRET_101", "v101", "room-101"), [422, "validation_failed", { name: "An app holds at most 100 secrets: remove one first." }]);
+  // mobilynet's order (appSecrets.js put): a malformed name and a bad value are refused for themselves, the room last.
+  assert.deepEqual(await put("1_MALFORMED", "v", "room-malformed"), [422, "validation_failed", { name: "A setting's name: a letter, then up to 63 letters, digits and underscores." }]);
+  assert.deepEqual(await put("SECRET_102", "", "room-empty"), [422, "validation_failed", { value: "Text of 1 to 4096 characters." }]);
+  const taken = await refusedWith(secrets.set("SECRET_101", "v101", { idempotencyKey: "room-101-adapter" }), "secret_name_taken");
+  assert.equal(taken.message, "mobilynet refused SECRET_101: An app holds at most 100 secrets: remove one first.");
+  const listed = await secrets.list();
+  assert.equal(listed.length, 100);
+  assert.ok(!listed.some((one) => one.name === "SECRET_101"), "the refused one isn't held");
+  assert.equal((await secrets.set(nameOf(7), "again", { idempotencyKey: "room-again" })).name, nameOf(7));
+  assert.equal((await person.adapter.secretsOf({ app: "worker" }).set("SECRET_101", "w", { idempotencyKey: "room-worker" })).name, "SECRET_101");
+  await secrets.remove(nameOf(1), { idempotencyKey: "room-drop" });
+  assert.equal((await secrets.set("SECRET_101", "v101", { idempotencyKey: "room-101-room" })).name, "SECRET_101");
+});
+
 test("mobilynet: an App Service takes the app's secrets as its next refresh starts and keeps that copy through a scale-out; a removal reaches it at the next", async () => {
   const shop = await runningShop();
   const adapter = createMobilynetAdapter({ client: shop.client, project: shop.projectId });
