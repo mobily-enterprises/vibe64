@@ -6,7 +6,6 @@ import test from "node:test";
 
 import { createMobilynetAdapter } from "../../packages/vibe64-deploy/src/adapters/mobilynet/index.js";
 import { createMobilynetClient } from "../../packages/vibe64-deploy/src/adapters/mobilynet/client.js";
-import { MATCH_ALPHABET } from "../../packages/vibe64-deploy/src/adapters/mobilynet/standIn/signRequests.js";
 import { openRequestOf, signedRelease } from "../../packages/vibe64-deploy/src/signedRelease.js";
 import { MACHINE_SCOPES, OLD_VERSION, machineWorld, prebuiltRelease, releaseKey, sha256 } from "./vibe64DeployPrebuiltHelpers.js";
 import { AT, plainTarOf } from "./vibe64DeployStandInHelpers.js";
@@ -23,7 +22,10 @@ const SIGNED = Object.freeze({ name: "Control plane release", argv: ["sh", "rele
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const NEXT_COMMIT = "fedcba9876543210fedcba9876543210fedcba98";
 const SIGN_SCOPES = Object.freeze([...MACHINE_SCOPES, "signatures:request"]);
-const CODE = new RegExp(`^[${MATCH_ALPHABET}]{6}$`, "u");
+// A match code as mobilynet makes it (its docs/sign-requests.md, "Match code"): a number from 10 to 99, as text.
+const CODE = /^[1-9][0-9]$/u;
+/** Whether any text of the events carries the code as a word of its own (a 2-digit code is part of many hex ids). */
+const carriesCode = (events, code) => new RegExp(`\\b${code}\\b`, "u").test(JSON.stringify(events));
 
 /**
  * The stand-in with the shop's machine and release key, a signer of that key online unless `signer` is false, a key of
@@ -110,7 +112,7 @@ test("a release waiting for its signature files a sign request for its manifest,
   assert.deepEqual(openRequestOf(kept.record), request);
   assert.deepEqual(writes(standIn), [["POST", "/v1/sign-requests", 201]], "only the request: nothing reaches the machine");
   assert.ok(events.some((one) => one.kind === "wait" && one.for === "signer"), "it said it asked the signer");
-  assert.ok(!JSON.stringify(events).includes(filed.matchCode), "the report never carries the code");
+  assert.ok(!carriesCode(events, filed.matchCode), "the report never carries the code");
 
   // A read while nobody has picked yet: still waiting, nothing saved for it.
   const saves = kept.saves;
@@ -300,7 +302,8 @@ test("mobilynet's stand-in files, reads and cancels sign requests as mobilynet d
   ]);
   assert.match(signRequest.matchCode, CODE);
   const [shown] = standIn.signRequests.all();
-  assert.equal(shown.choices.length, 3);
+  assert.deepEqual([shown.choices.length, new Set(shown.choices).size, shown.choices.every((code) => CODE.test(code))], [6, 6, true],
+    `six different numbers from 10 to 99: ${shown.choices.join(" ")}`);
   assert.ok(shown.choices.includes(signRequest.matchCode));
   assert.deepEqual(standIn.signRequests.subject(signRequest.id), made.manifest);
   // Another project's key sees none of it.
