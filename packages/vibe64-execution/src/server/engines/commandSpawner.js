@@ -303,6 +303,8 @@ function commandTable({ send, request, onBusy, onIdle }) {
   return table;
 }
 
+function keepHandle() {}
+
 /** The executor in this process, for a process that never starts a spawner. */
 function startInProcess() {
   const deliver = (message, handle) => receive(message, handle);
@@ -316,9 +318,10 @@ function startInProcess() {
     refuse: (message) => {
       throw new TypeError(`The command executor does not know this message (${describeMessage(message)}).`);
     },
-    // The editor is this process, which knows each command as spawn() returns, and a handle it sends is its own.
+    // The editor is this process, which knows each command as spawn() returns.
     recordStart: null,
-    releaseHandle: null
+    // A handle it sends is its own connection, which stays open.
+    releaseHandle: keepHandle
   });
   return table;
 }

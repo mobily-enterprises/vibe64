@@ -46,8 +46,8 @@ const SIGNALS = new Set([...Object.keys(constants.signals), ...Object.values(con
  * @param {(message: unknown) => void} channel.refuse called with a message it does not know
  * @param {((id: number, pid: number) => void) | null} channel.recordStart records a started command where the editor
  *   reads it even after this process dies; null where the editor is this process
- * @param {((handle: object) => void) | null} channel.releaseHandle lets go of a handle a spawn came with, once its command
- *   has it (the spawner's copy); null where the editor is this process, whose handle is its own connection's
+ * @param {(handle: object) => void} channel.releaseHandle lets go of a handle a spawn came with, once its command has it
+ *   (the spawner's copy); keeps it where the editor is this process, whose handle is its own connection's
  * @returns {{ receive: (message: unknown, handle?: object) => void, endAll: (graceMs: number) => Promise<void> }}
  *   receive takes one message, and the handle sent with it; endAll ends every command still running, as the detached
  *   reaper ends a group: SIGTERM to each one's process group, then SIGKILL to the groups still there after graceMs
@@ -96,7 +96,7 @@ function createCommandExecutor({ send: deliver, refuse, recordStart, releaseHand
       send({ type: "spawn-refused", id, error: errorFields(error) });
       return;
     } finally {
-      if (handle) releaseHandle?.(handle);
+      if (handle) releaseHandle(handle);
     }
     if (recordStart && child.pid !== undefined) {
       recordStart(id, child.pid);
@@ -123,7 +123,7 @@ function createCommandExecutor({ send: deliver, refuse, recordStart, releaseHand
 
   function handle({ message, handle: sentHandle }) {
     if (!knownMessage(message, children, sentHandle)) {
-      if (sentHandle) releaseHandle?.(sentHandle);
+      if (sentHandle) releaseHandle(sentHandle);
       refuse(message);
     } else if (message.type === "spawn") {
       start(message, sentHandle);
@@ -146,7 +146,7 @@ function createCommandExecutor({ send: deliver, refuse, recordStart, releaseHand
     } else if (!sentHandle && Number.isSafeInteger(message.count) && message.count > 0 && message.count <= unreadStarts) {
       unreadStarts -= message.count;
     } else {
-      if (sentHandle) releaseHandle?.(sentHandle);
+      if (sentHandle) releaseHandle(sentHandle);
       refuse(message);
     }
     handleWaiting();
