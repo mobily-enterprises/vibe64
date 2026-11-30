@@ -22,6 +22,7 @@ import { useColleagueWatchesAndOperations } from "../../packages/vibe64-colleagu
 import { COLLEAGUE_FOCUS_RELEASE, COLLEAGUE_FOCUS_UPDATE } from "../../packages/vibe64-colleague/src/shared/focusRealtime.js";
 import * as learningFocus from "../../packages/vibe64-colleague/src/shared/learningFocus.js";
 import * as navigationPanes from "../../packages/vibe64-colleague/src/shared/navigationPanes.js";
+import * as pagesShared from "../../packages/vibe64-pages/src/shared/index.js";
 import { createColleagueActions } from "../../packages/vibe64-colleague/src/server/colleagueActions.js";
 import { createColleagueUsageKnowledge } from "../../packages/vibe64-colleague/src/server/usageKnowledge.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
@@ -2253,6 +2254,7 @@ async function mountLocalColleagueHost(t, { route, push = async target => { Obje
     "@/composables/useVibe64LocalAvatarPreferences.js": { useVibe64LocalAvatarPreferences: () => ({ avatars: vue.ref({ colleague: "merc", coding: "yu" }) }) },
     "@local/vibe64-colleague/shared/learning-focus": learningFocus,
     "@local/vibe64-colleague/shared/navigation-panes": navigationPanes,
+    "@local/vibe64-pages/shared": pagesShared,
     "@local/vibe64-colleague/client": { Vibe64Colleague: { props: ["focus", "navigate", "request"],
       setup(props) { received = props; return () => null; } } },
     "@jskit-ai/http-web/client/lib/httpClient": { getHttpWebClient: () => ({ request: async () => ({}) }) },
