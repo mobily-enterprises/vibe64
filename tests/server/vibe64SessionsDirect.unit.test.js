@@ -2869,6 +2869,36 @@ test("one exact update check is shared, cached, and invalidates every sibling se
   assert.deepEqual(publications[0][1].payload.repositoryUpdateCheck, JSON.parse(metadata[1][2]));
 });
 
+test("an update check asks the session's viewers to read it again only when it moved the session's base", async () => {
+  const session = { agentRuns: [], metadata: { base_commit: "canonical-old" }, sessionId: "session-1", status: "active" };
+  const publications = [];
+  const runtime = {
+    async getSessionWithoutSource() { return structuredClone(session); },
+    async getSessionChange() { return structuredClone(session); },
+    async listSessionSummaries() { return [structuredClone(session)]; },
+    store: { async writeMetadataValue(_sessionId, name, value) { session.metadata = { ...session.metadata, [name]: value }; } }
+  };
+  const service = createService({
+    project: {
+      async readCurrentProject() { return { slug: "test-project", repository: { mode: "managed_git", defaultBranch: "main" } }; },
+      async createRuntimeWithoutSource() { return runtime; }
+    },
+    async publishSessionChanged(_sessionId, event) { publications.push(event); },
+    terminals: {
+      // The session holds the newest saved version, so each check finds its work saved there.
+      async checkSessionUpdates() {
+        return { ahead: 0, behind: 0, canonicalCommit: "canonical-new", incomingVersions: [], reconciled: true,
+          sessionHead: "canonical-new", updateAvailable: false };
+      }
+    }
+  });
+  await service.checkSessionUpdates("session-1", { force: true });
+  await service.checkSessionUpdates("session-1", { force: true });
+  assert.equal(session.metadata.base_commit, "canonical-new");
+  assert.deepEqual(publications.filter((event) => event.reason === "session-repository-checked")
+    .map((event) => event.payload.clientRefresh), [{ includeDetail: true }, undefined]);
+});
+
 test("repository history facades read project history without a session and otherwise require a stored session from the selected project", async (t) => {
   await withTemporaryRoot(async (targetRoot) => {
     const selectedRoot = `${targetRoot}/alpha`;

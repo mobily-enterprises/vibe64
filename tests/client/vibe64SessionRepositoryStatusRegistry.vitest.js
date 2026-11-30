@@ -440,6 +440,47 @@ describe("session repository status registry", () => {
     });
   }
 
+  // The page reads its session's work as it opens, beside that session's update check.
+  for (const [timing, baseCommit, reads] of [
+    ["after the work answer", "c1", 1],
+    ["during the work read", "c1", 1],
+    // A check that finds the session's work in the saved version moves its base there.
+    ["during the work read, from an older base", "c0", 2]
+  ]) {
+    it(`reads the session's work ${reads === 1 ? "once" : "again"} for an update check that answers ${timing}`, async () => {
+      fakeRegistryTimers();
+      const check = Promise.withResolvers();
+      const work = Promise.withResolvers();
+      registryHarness.requestHandler = (path) => String(path).endsWith("/updates/check")
+        ? check.promise : work.promise;
+      const answer = { ok: true, baseCommit, behind: 0, canonicalCommit: "c1", changedPaths: [], connected: [],
+        sessionHead: "c1", unsaved: false, updateAvailable: false };
+      const result = { ok: true, ahead: 0, behind: 0, canonicalCommit: "c1", checkedAt: new Date().toISOString(),
+        incomingVersions: [], relationship: "current", sessionHead: "c1", updateAvailable: false };
+      const scope = effectScope();
+      const registry = scope.run(() => useVibe64SessionRepositoryStatusRegistry({
+        selectedSessionId: ref("session-a"), sessions: ref([{ sessionId: "session-a" }]),
+        sessionsApiPath: ref("/api/app/sample/vibe64/sessions")
+      }));
+      const hostRead = registry.sessionWork.inspect("session-a");
+      await settleRegistryRequests();
+      if (timing === "after the work answer") work.resolve(answer);
+      await settleRegistryRequests();
+      check.resolve(result);
+      await settleRegistryRequests();
+      // The same check's realtime result reaches this tab too.
+      realtimeListener("vibe64.session.summary.changed").onEvent({ payload: {
+        reason: "session-repository-checked", repositoryUpdateCheck: result, sessionId: "session-a"
+      } });
+      work.resolve(answer);
+      await expect(hostRead).resolves.toMatchObject({ canonicalCommit: "c1" });
+      await settleBurst();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(workRequests()).toHaveLength(reads);
+      scope.stop();
+    });
+  }
+
   it("ignores an older check delivered after a newer realtime confirmation", async () => {
     fakeRegistryTimers();
     const check = Promise.withResolvers();

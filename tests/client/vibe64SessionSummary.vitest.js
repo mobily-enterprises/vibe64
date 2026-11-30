@@ -32,6 +32,22 @@ describe("session summaries", () => {
     expect(mountedSessionRealtimeShouldRefresh({ payload: renamed }, "s1")).toBe(true);
   });
 
+  it("leave a session's reads alone for its repository check, unless the check moved the session's base", async () => {
+    const check = { behind: 0, canonicalCommit: "a".repeat(40), checkedAt: "2026-10-29T00:00:00.000Z", updateAvailable: false };
+    const checked = await summaryOf("s1", { reason: "session-repository-checked", session: session("s1"),
+      payload: { repositoryUpdateCheck: check } });
+    expect(repositoryStatusRealtimeShouldRefresh(checked)).toBe(true);
+    expect(sessionListRealtimeShouldRefresh({ payload: checked }, "alpha")).toBe(false);
+    for (const read of ["includeDetail", "includeAccess"]) {
+      expect(mountedSessionRealtimeShouldRefresh({ payload: checked }, "s1", read), read).toBe(false);
+    }
+    // The session page's information shows the base commit.
+    const moved = await summaryOf("s1", { reason: "session-repository-checked", session: session("s1"),
+      payload: { clientRefresh: { includeDetail: true }, repositoryUpdateCheck: check } });
+    expect(mountedSessionRealtimeShouldRefresh({ payload: moved }, "s1")).toBe(true);
+    expect(sessionListRealtimeShouldRefresh({ payload: moved }, "alpha")).toBe(false);
+  });
+
   it("carry each listed session's turn activity", async () => {
     const started = await summaryOf("s1", { reason: "claude-stream-turn-active", session: session("s1", { revision: 9 }),
       payload: { agentRun: { active: true, runId: "run-1" }, agentSession: { turn: { active: true, id: "turn-1" } } } });
