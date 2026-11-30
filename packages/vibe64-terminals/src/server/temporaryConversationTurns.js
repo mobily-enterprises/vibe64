@@ -14,11 +14,12 @@ import {
   discardAssistantChangeoverMessage,
   requireCompletedConversationRewind,
   sendWithAssistantChangeover,
-  sessionConversationKey
+  sessionConversationKey,
+  withInitialMessages
 } from "./assistantChangeover.js";
 import {
   createMainConversationBinding,
-  readMainConversationHistory,
+  createMainConversationHistory,
   MAIN_CONVERSATION_PRESENTATION
 } from "./mainConversationBinding.js";
 import { conversationClosingRefusal, requireSuccess, routingRequest, presentation } from "./temporaryConversationRules.js";
@@ -577,7 +578,6 @@ function createTemporaryConversationTurns({
         const engineId = sessionConversationKey(ctx.session);
         const store = ctx.runtime.store;
         const id = remember ? ctx.session.sessionId : sessionId;
-        const messages = [...(ctx.recentChatContext?.messages || []), ...await readMainConversationHistory(store, id)];
         const binding = createMainConversationBinding(store, id, remember ? undefined : ctx);
         return {
           state: binding.state,
@@ -585,7 +585,9 @@ function createTemporaryConversationTurns({
           transcript: binding.transcript,
           presentation: MAIN_CONVERSATION_PRESENTATION,
           engineId,
-          messages,
+          // What the engine missed, read after its saved revision, never the chat; the Main messages it started from
+          // come before every change.
+          history: withInitialMessages(createMainConversationHistory(store, id), ctx.recentChatContext?.messages || []),
           ...(ctx.recentChatContext ? { maximumInitialMessages: 40 } : {}),
           ...(!remember ? { turnMetadata: { engineId: engineId.split("/")[0] } } : {})
         };

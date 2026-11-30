@@ -96,14 +96,16 @@ function visibleContextText(message) {
   return separator < 0 ? message.text : prefix + assistantGoalObjective(objective, { objective: objective.slice(separator + 2) });
 }
 
+const RECENT_CONTEXT_MESSAGES = 40;
+// Main's turns read for it at a time, newest first: one page holds the forty messages of a usual chat.
+const RECENT_CONTEXT_PAGE_TURNS = 20;
+
 /**
- * Capture only the canonical visible transcript, never native prompts or live reasoning.
- * @param {Vibe64SessionStore} store
- * @param {string} sessionId
+ * A turn's canonical visible messages, never native prompts or live reasoning.
+ * @param {object} turn
  */
-async function recentChatContext(store, sessionId) {
-  const turns = await store.readConversationLog(sessionId, { presentation: true });
-  const selected = turns.flatMap(turn => (turn.messages || []).filter(message =>
+function contextMessages(turn) {
+  return (turn.messages || []).filter(message =>
     ["user", "assistant", "commentary"].includes(message.role) && message.text?.trim() &&
     !assistantGoalManagementMessage(message, turn) && !(message.role === "user" && turn.metadata?.projectMessage)).map((message, index) => ({
     id: `main-context/${turn.turnId}/${index}`,
@@ -112,7 +114,28 @@ async function recentChatContext(store, sessionId) {
     at: message.at,
     attachments: [],
     receipt: false
-  }))).filter(message => message.text.trim()).sort((left, right) => Date.parse(left.at) - Date.parse(right.at)).slice(-40);
+  })).filter(message => message.text.trim());
+}
+
+/**
+ * Capture only the canonical visible transcript of Main's newest turns, read a page at a time from the newest until
+ * they hold the forty messages kept, never the whole chat.
+ * @param {Vibe64SessionStore} store
+ * @param {string} sessionId
+ */
+async function recentChatContext(store, sessionId) {
+  const candidates = [];
+  let beforeTurnId = "";
+  do {
+    const { conversationLog, pagination } = await store.readConversationLogPage(sessionId, {
+      beforeTurnId,
+      limit: RECENT_CONTEXT_PAGE_TURNS,
+      presentation: true
+    });
+    candidates.unshift(...conversationLog.flatMap(contextMessages));
+    beforeTurnId = pagination.hasMoreBefore ? pagination.nextBeforeTurnId : "";
+  } while (beforeTurnId && candidates.length < RECENT_CONTEXT_MESSAGES);
+  const selected = candidates.sort((left, right) => Date.parse(left.at) - Date.parse(right.at)).slice(-RECENT_CONTEXT_MESSAGES);
   let remaining = 64 * 1024;
   let truncated = false;
   const messages = [];

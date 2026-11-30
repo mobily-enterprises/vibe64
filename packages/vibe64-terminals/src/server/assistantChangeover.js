@@ -90,7 +90,7 @@ export async function rememberAssistantBeforeChangeover({ runtime, session }, en
  * @param {ReturnType<typeof createMainConversationHistory>} history
  * @param {object[]} initialMessages
  */
-function withInitialMessages(history, initialMessages) {
+export function withInitialMessages(history, initialMessages) {
   if (!initialMessages.length) return history;
   return Object.freeze({
     async readChangesAfter(after) {

@@ -943,14 +943,21 @@ commentary messages from the authorized session's Main transcript, bounded to
 64 KiB of text, without attachment payloads or reasoning. The shared goal-message
 classifier excludes native management records just as the transcript UI does; the
 existing exact objective decoder removes generated role envelopes from remaining
-visible goal text.
+visible goal text. Creation reads Main's newest turns a page of twenty at a time
+(`recentChatContext`, through the transcript's presentation pages) until they
+hold the forty messages, never the whole chat.
 The optional `recentChatContext` field belongs to the newly created temporary
 record; absent means no copy. Colleague's create action accepts the same choice,
 and so does starting a Colleague task, whose conversation is created the same way.
 Existing records require no conversion or backfill. Repeated creation with the same ID preserves the captured text and timestamp.
 
 The temporary routing owner supplies this immutable snapshot to the existing
-conversation continuity owner alongside its own transcript. Existing seen/pending
+conversation continuity owner alongside its own transcript. Its continuity gives
+that owner the chat's history reader (`createMainConversationHistory` over the
+chat's scoped store) with the snapshot before every change, never the chat as a
+list, so an AI change and the delivery check of a message the changeover
+attempted read what the engine missed after its saved revision (JSKIT's scoped
+provider passes the reader through). Existing seen/pending
 admission state delivers context and manages retries and model changes. Copied
 messages are not written as newly delivered turns. Main remains unchanged, and
 neither conversation observes later messages or edits in the other.
