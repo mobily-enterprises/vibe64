@@ -204,11 +204,12 @@ function createSessionRepositoryUpdates({
           reconciled: result.reconciled === true
         });
         const updateCheck = await persistRepositoryUpdateCheck(runtime, sessionId, result);
+        const baseMoved = result.reconciled === true && normalizeText(session?.metadata?.base_commit) !== result.canonicalCommit;
         await publishSessionChanged(sessionId, {
           operation: "updated",
           originId: normalizeText(input.originId),
           reason: "session-repository-checked",
-          payload: { repositoryUpdateCheck: updateCheck },
+          payload: { repositoryUpdateCheck: updateCheck, ...(baseMoved ? { clientRefresh: { includeDetail: true } } : {}) },
           session: await runtime.getSessionChange(sessionId)
         });
         if (previousCanonicalCommit && previousCanonicalCommit !== result.canonicalCommit) {

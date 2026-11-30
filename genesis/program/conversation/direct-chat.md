@@ -1306,7 +1306,9 @@ checkpoints its turn just before it writes the run idle, so
 `claude-stream-turn-idle` is the last read of the finished turn's detail and
 renewal (and access); it reads no list, which holds no agent run. A turn's
 checkpoint (`session-turn-checkpoint-updated`) reads the detail and the list,
-not AI access, which each engine's turn end reads. A plan change
+not AI access, which each engine's turn end reads. An update check
+(`session-repository-checked`) carries its result for the repository status and
+reads nothing, unless it moved the session's base, which the detail shows. A plan change
 (`work-plan-changed`) reaches only the session's viewers and reads nothing: a
 plan lives in the session's plans folder, which only the chat's plan view
 reads, on this reason, with the payload's `planNotice`, and on a turn's

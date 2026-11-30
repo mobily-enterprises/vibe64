@@ -93,6 +93,10 @@ const VIEWER_ONLY_REASONS = new Set([
 const CLIENT_REFRESH_BY_REASON = new Map([
   ...[...PRESENTATION_REASONS, ...PLAN_USAGE_REASONS].map((reason) => [reason, PRESENTATION_ONLY]),
   ["session-repository-check-failed", PRESENTATION_ONLY],
+  // An update check's result reaches the session's repository status in its
+  // payload. Its emitter reads the detail again when the check moved the
+  // session's base, which the session's information shows.
+  ["session-repository-checked", PRESENTATION_ONLY],
   // A turn's start writes only its agent run, which the payload carries for the
   // viewers' detail and the project pages' list; a running turn steers, so AI
   // access is read again.

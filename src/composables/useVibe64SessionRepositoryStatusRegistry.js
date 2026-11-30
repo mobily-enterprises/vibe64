@@ -15,7 +15,8 @@ import {
   REPOSITORY_UPDATE_CHECK_FAILED_REASON,
   repositoryStatusRealtimeNeedsCanonicalCheck,
   repositoryStatusRealtimeShouldRefresh,
-  repositoryStatusSessionId
+  repositoryStatusSessionId,
+  workAnswerShowsUpdateCheck
 } from "@/lib/vibe64RepositoryRealtime.js";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { vibe64ApiResponseError } from "@/lib/vibe64ApiResponses.js";
@@ -81,6 +82,8 @@ function createVibe64SessionRepositoryStatusQueue({
   // { firstAt, lastAt, ready, settle, timer, waiters }.
   const requested = new Map();
   const activeSessions = new Set();
+  // A running inspection's update check, read again only if its answer does not show it.
+  const checksAwaitingAnswer = new Map();
   const canonicalUpdatePending = new Map();
   const idleWaiters = new Set();
   let active = 0;
@@ -147,6 +150,23 @@ function createVibe64SessionRepositoryStatusQueue({
     }
   }
 
+  // An update check's result holds the session's update status until its work
+  // is read again (when `inspect`), unless its latest answer, or the one being
+  // read, already shows it. `onRequested` follows each read it asks for.
+  function confirmCheck(sessionId = "", check = {}, { inspect = true, onRequested = () => {}, settle = false } = {}) {
+    const id = String(sessionId || "").trim();
+    const shown = (workState) => workAnswerShowsUpdateCheck(workState, check);
+    const running = activeSessions.has(id) && !requested.has(id);
+    if (disposed || !id || (!running && !requested.has(id) && shown(records.get(id)?.workState))) return;
+    confirmCanonical(id, check);
+    if (inspect && running) {
+      checksAwaitingAnswer.set(id, { onRequested, settle, shown });
+    } else if (inspect) {
+      request(id, { settle });
+      onRequested();
+    }
+  }
+
   function markCanonicalCheckUnavailable(sessionId = "", error = "") {
     const id = String(sessionId || "").trim();
     if (!id) {
@@ -208,6 +228,12 @@ function createVibe64SessionRepositoryStatusQueue({
       };
       observe(sessionId, workState);
     } finally {
+      const check = checksAwaitingAnswer.get(sessionId);
+      checksAwaitingAnswer.delete(sessionId);
+      if (check && workState && !disposed && !requested.has(sessionId) && !check.shown(workState)) {
+        request(sessionId, { settle: check.settle });
+        check.onRequested();
+      }
       active -= 1;
       activeSessions.delete(sessionId);
       if (workState) {
@@ -332,6 +358,7 @@ function createVibe64SessionRepositoryStatusQueue({
       }
       records.delete(sessionId);
       canonicalUpdatePending.delete(sessionId);
+      checksAwaitingAnswer.delete(sessionId);
       if (!requested.get(sessionId)?.waiters.length) {
         cancel(sessionId);
       }
@@ -345,6 +372,7 @@ function createVibe64SessionRepositoryStatusQueue({
       cancel(sessionId);
     }
     canonicalUpdatePending.clear();
+    checksAwaitingAnswer.clear();
     settled();
   }
 
@@ -358,6 +386,7 @@ function createVibe64SessionRepositoryStatusQueue({
   return Object.freeze({
     dispose,
     confirmCanonical,
+    confirmCheck,
     enqueue,
     inspect: inspectSession,
     markCanonicalCheckUnavailable,
@@ -497,9 +526,9 @@ function useVibe64SessionRepositoryStatusRegistry({
     if (checkedAt) {
       canonicalCheckedAt.set(sessionId, checkedAt);
     }
-    queue.confirmCanonical(sessionId, result);
-    canonicalCheckInspections.set(sessionId, (canonicalCheckInspections.get(sessionId) || 0) + 1);
-    inspectVisible({ force: true, includeSelected: true, sessionId, settle });
+    const inspect = Boolean(apiPath.value) && visibleSessionIds.value.includes(sessionId) && !sourceOperationsSuspended(sessionId);
+    const onRequested = () => canonicalCheckInspections.set(sessionId, (canonicalCheckInspections.get(sessionId) || 0) + 1);
+    queue.confirmCheck(sessionId, result, { inspect, onRequested, settle });
   }
 
   async function checkCanonical(sessionId = "", { force = false } = {}) {

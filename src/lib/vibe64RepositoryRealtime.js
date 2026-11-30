@@ -47,11 +47,35 @@ function repositoryStatusRealtimeNeedsCanonicalCheck(payload = {}) {
   return REPOSITORY_CANONICAL_RECHECK_REASONS.has(String(normalizeObject(payload).reason || "").trim());
 }
 
+/**
+ * Whether a session's work answer already shows what its update check found:
+ * the same saved version, head and versions behind, with the newer versions
+ * named, and for a session the check found current, the base the check moves
+ * there. A session with connected copies is read again, since its answer does
+ * not name each copy's saved version.
+ * @param {Record<string, any> | null | undefined} workState
+ * @param {Record<string, any>} check
+ */
+function workAnswerShowsUpdateCheck(workState, check) {
+  const work = normalizeObject(workState);
+  const result = normalizeObject(check);
+  const canonicalCommit = String(result.canonicalCommit || "").trim();
+  const sessionHead = String(result.sessionHead || "").trim();
+  const behind = Number(result.behind || 0);
+  return Boolean(canonicalCommit && sessionHead) && work.loading !== true && !work.error &&
+    work.updateStatusPending !== true && work.canonicalCommit === canonicalCommit &&
+    work.sessionHead === sessionHead && Number(work.behind || 0) === behind &&
+    Boolean(work.updateAvailable) === Boolean(result.updateAvailable) &&
+    (behind > 0 ? Array.isArray(work.newerSaved?.incomingVersions) : work.baseCommit === canonicalCommit) &&
+    !result.connected?.length && !work.connected?.length;
+}
+
 export {
   REPOSITORY_CANONICAL_RECHECK_REASONS,
   REPOSITORY_STATUS_SESSION_REASONS,
   REPOSITORY_UPDATE_CHECK_FAILED_REASON,
   repositoryStatusRealtimeNeedsCanonicalCheck,
   repositoryStatusRealtimeShouldRefresh,
-  repositoryStatusSessionId
+  repositoryStatusSessionId,
+  workAnswerShowsUpdateCheck
 };
