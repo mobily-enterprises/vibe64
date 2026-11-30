@@ -27,6 +27,8 @@ const UPGRADE_WARNING = "vibe64.server.upgrade_socket_error";
 // How long a reset that the editor handles in silence gets to reach it: a loopback reset takes well under a millisecond.
 const RESET_SETTLE_MS = 200;
 const WAIT_MS = 20_000;
+// The case that waits on Linux's TCP socket table (/proc/net/tcp) runs on Linux only.
+const linux = { skip: process.platform !== "linux" };
 
 test("a peer's reset of any editor connection, or an address that is not one, leaves the editor running", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-peer-reset-"));
@@ -127,7 +129,7 @@ test("a peer's reset of any editor connection, or an address that is not one, le
     assert.match(upgrade, /^HTTP\/1\.1 400 Bad Request/u);
   });
 
-  await t.test("a request reset before its head ends", async () => {
+  await t.test("a request reset before its head ends", linux, async () => {
     const socket = netConnect({ host: "127.0.0.1", port: editor.port });
     socket.on("error", () => {});
     await once(socket, "connect");
