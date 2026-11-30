@@ -67,7 +67,12 @@ async function signingTools(toolchains = {}) {
 }
 
 async function run(argv, { cwd, home, failure, code, runCommand = runPackagingTool }) {
-  const result = await runCommand({ command: argv[0], args: argv.slice(1), cwd, env: toolchainEnvironment(process.env, { HOME: home }) });
+  const result = await runCommand({
+    command: argv[0],
+    args: argv.slice(1),
+    cwd,
+    env: toolchainEnvironment(process.env, { HOME: home, TMPDIR: home })
+  });
   if (result?.ok !== true) {
     throw publishError(code, failure, {
       exitCode: result?.exitCode ?? null,
@@ -131,7 +136,7 @@ async function readProof(directory) {
  * Stage 3: the stored signed APK still has the recorded bytes, verifies, and was
  * made from exactly this build.
  */
-async function readBack({ target, artifacts, toolchains }) {
+async function readBack({ target, artifacts, toolchains, tempRoot }) {
   const directory = publishedDirectory(artifacts, target);
   const proof = await readProof(directory);
   if (!proof) return { published: false };
@@ -140,7 +145,7 @@ async function readBack({ target, artifacts, toolchains }) {
     throw publishError("VIBE64_PUBLISH_SIGNED_APK_CHANGED", "The signed APK changed after it was signed.");
   }
   const tools = await signingTools(toolchains);
-  const certificateSha256 = await withToolHome((home) => verifySigned(tools, file, home));
+  const certificateSha256 = await withToolHome((home) => verifySigned(tools, file, home), { tempRoot });
   if (certificateSha256 !== proof.certificateSha256) {
     throw publishError("VIBE64_PUBLISH_APK_SIGNER_CHANGED", "The signed APK's signer differs from its proof.");
   }
@@ -168,7 +173,7 @@ async function readBack({ target, artifacts, toolchains }) {
  * Stage 2: zipalign (16 KB pages) and sign with apksigner, check the result,
  * then store the signed APK and its proof atomically.
  */
-async function upload({ target, version, artifacts, credentials, toolchains }) {
+async function upload({ target, version, artifacts, credentials, toolchains, tempRoot }) {
   const { certificateSha256: expected, keyAlias } = sideloadSettings(target);
   const keystore = credentials?.files?.[KEYSTORE.id];
   const password = credentials?.files?.[KEY_PASSWORD.id];
@@ -236,16 +241,16 @@ async function upload({ target, version, artifacts, credentials, toolchains }) {
       await rm(partial, { recursive: true, force: true });
     }
     return { file: path.join(directory, name), sha256: `sha256:${signedSha256}`, certificateSha256 };
-  });
+  }, { tempRoot });
 }
 
 /**
  * Read-only: is it signed already, and does the key open and match?
  */
-async function dryRun({ target, version, artifacts, credentials, toolchains }) {
+async function dryRun({ target, version, artifacts, credentials, toolchains, tempRoot }) {
   const apk = unsignedApk(artifacts);
-  const before = await readBack({ target, artifacts, toolchains });
-  const key = credentials?.files?.[KEYSTORE.id] ? await verifyCredential({ target, credentials, toolchains }) : null;
+  const before = await readBack({ target, artifacts, toolchains, tempRoot });
+  const key = credentials?.files?.[KEYSTORE.id] ? await verifyCredential({ target, credentials, toolchains, tempRoot }) : null;
   return {
     version,
     alreadyPublished: before.published,
@@ -258,7 +263,7 @@ async function dryRun({ target, version, artifacts, credentials, toolchains }) {
 /**
  * Opens the key store with its password and compares the key with the one phones trust.
  */
-async function verifyCredential({ target, credentials, toolchains }) {
+async function verifyCredential({ target, credentials, toolchains, tempRoot }) {
   const keystore = credentials?.files?.[KEYSTORE.id];
   const password = credentials?.files?.[KEY_PASSWORD.id];
   if (!keystore || !password) return { ok: false, message: "No sideload distribution key is set up." };
@@ -283,7 +288,7 @@ async function verifyCredential({ target, credentials, toolchains }) {
       return { ok: false, verified: true, certificateSha256, message: "This is not the key phones already trust for this app." };
     }
     return { ok: true, verified: true, certificateSha256, message: "Sideload key ready." };
-  });
+  }, { tempRoot });
 }
 
 const androidSideloadDestination = Object.freeze({

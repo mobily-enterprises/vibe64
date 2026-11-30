@@ -349,9 +349,10 @@ async function readBackTarget({ destination, target, version, artifacts, obtainC
       version,
       artifacts,
       credentials: supplied,
+      tempRoot,
       toolchains
     }))
-    : await destination.readBack({ target, version, artifacts, toolchains });
+    : await destination.readBack({ target, version, artifacts, tempRoot, toolchains });
   if (!result || typeof result.published !== "boolean") {
     throw publishError("VIBE64_PUBLISH_READ_BACK_INVALID", `${destination.label} returned no read-back result.`);
   }
@@ -406,7 +407,7 @@ async function publishTarget({
     credentials: destination.credentials,
     obtainCredential,
     tempRoot
-  }, (credentials) => destination.upload({ target, version, artifacts, credentials, baseEnvironment, toolchains }));
+  }, (credentials) => destination.upload({ target, version, artifacts, credentials, baseEnvironment, tempRoot, toolchains }));
   const after = await readBackTarget({ destination, target, version, artifacts, obtainCredential, tempRoot, toolchains });
   if (!after.published) {
     throw publishError("VIBE64_PUBLISH_NOT_PROVEN", `${destination.label} accepted the upload but does not show ${version} yet.`, {

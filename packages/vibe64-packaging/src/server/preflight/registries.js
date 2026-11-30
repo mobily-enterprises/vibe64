@@ -71,7 +71,7 @@ async function gatherCredentialFacts({ targets = [], obtainCredential, tempRoot,
         credentials: destination.credentials,
         obtainCredential,
         tempRoot
-      }, (credentials) => destination.verifyCredential({ target, credentials, toolchains }));
+      }, (credentials) => destination.verifyCredential({ target, credentials, tempRoot, toolchains }));
     } catch (error) {
       facts[target.id] = { ok: false, message: error?.message || `${destination.label} sign-in could not be checked.` };
     }

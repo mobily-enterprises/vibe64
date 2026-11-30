@@ -129,7 +129,7 @@ async function credentialToken(credentials, registry) {
  * Runs the npm CLI with only the given user config, a private cache and no
  */
 // global or project config, from an empty folder.
-async function runNpm(args, { npm = ["npm"], userconfig = null, secrets = [], baseEnvironment, failureCode, failureMessage }) {
+async function runNpm(args, { npm = ["npm"], userconfig = null, secrets = [], baseEnvironment, failureCode, failureMessage, tempRoot }) {
   return withToolHome(async (home) => {
     const empty = path.join(home, "empty.npmrc");
     await writeFile(empty, "", { mode: 0o600 });
@@ -147,7 +147,7 @@ async function runNpm(args, { npm = ["npm"], userconfig = null, secrets = [], ba
       }
     });
     return runTool({ argv: [...npm, ...args], cwd: home, env, secrets, failureCode, failureMessage });
-  });
+  }, { tempRoot });
 }
 
 async function readBack({ target, version, artifacts, credentials }) {
@@ -174,7 +174,7 @@ async function readBack({ target, version, artifacts, credentials }) {
   };
 }
 
-async function upload({ target, version, artifacts, credentials, baseEnvironment }) {
+async function upload({ target, version, artifacts, credentials, baseEnvironment, tempRoot }) {
   const { registry, access, channel, npm } = npmSettings(target);
   const { file, manifest } = await tarballDetails(artifacts);
   assertVersion(manifest, version);
@@ -187,6 +187,7 @@ async function upload({ target, version, artifacts, credentials, baseEnvironment
     userconfig,
     secrets: [token],
     baseEnvironment,
+    tempRoot,
     failureCode: "VIBE64_PUBLISH_NPM_UPLOAD_FAILED",
     failureMessage: `npm did not publish ${manifest.name}@${manifest.version}.`
   });
@@ -197,7 +198,7 @@ async function upload({ target, version, artifacts, credentials, baseEnvironment
  * `npm publish --dry-run` on the exact tarball, plus what changes compared with
  * the version the channel serves today.
  */
-async function dryRun({ target, version, artifacts, credentials, baseEnvironment }) {
+async function dryRun({ target, version, artifacts, credentials, baseEnvironment, tempRoot }) {
   const { registry, access, channel, npm } = npmSettings(target);
   const { file, bytes, entries, manifest } = await tarballDetails(artifacts);
   assertVersion(manifest, version);
@@ -214,6 +215,7 @@ async function dryRun({ target, version, artifacts, credentials, baseEnvironment
       userconfig,
       secrets: [token],
       baseEnvironment,
+      tempRoot,
       failureCode: "VIBE64_PUBLISH_NPM_DRY_RUN_REFUSED",
       failureMessage: `npm's dry run refused ${manifest.name}@${manifest.version}.`
     })).output.slice(-4000);

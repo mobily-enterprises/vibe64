@@ -90,8 +90,17 @@ function toolEnvironment({ home, baseEnvironment, extra = {} }) {
   };
 }
 
-async function withToolHome(operation) {
-  const home = await mkdtemp(path.join(os.tmpdir(), "vibe64-publish-tool-"));
+/**
+ * Runs `operation` with a throwaway home for one tool, made in `tempRoot`: the caller's own temporary folder, which on a
+ * managed host is one no session reaches (the process's TMPDIR there is the workspace's, which every session reads and
+ * writes), else, when the caller names none, the process's.
+ * @template T
+ * @param {(home: string) => Promise<T>} operation
+ * @param {{ tempRoot?: string }} [options]
+ * @returns {Promise<T>}
+ */
+async function withToolHome(operation, { tempRoot = os.tmpdir() } = {}) {
+  const home = await mkdtemp(path.join(tempRoot, "vibe64-publish-tool-"));
   try {
     return await operation(home);
   } finally {

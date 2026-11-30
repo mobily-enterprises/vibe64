@@ -26,6 +26,7 @@ export { checkCommandRunner, runStageCommand } from "./projectCommands.js";
 export { tagSavedCommit } from "./tagSavedCommit.js";
 export { VIBE64_PACKERS, vibe64Packer } from "./packers/index.js";
 export { VIBE64_DESTINATIONS, vibe64Destination } from "./destinations/index.js";
+export { withToolHome } from "./destinations/registryCommon.js";
 export {
   PREFLIGHT_SEVERITIES,
   VIBE64_PREFLIGHT_CHECKS,

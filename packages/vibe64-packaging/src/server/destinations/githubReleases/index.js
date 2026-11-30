@@ -181,7 +181,7 @@ function channelFlags(channel) {
  * Creates the release on the existing tag with every file, or, resuming, attaches
  * only the files it still lacks (never `--clobber`).
  */
-async function upload({ target, version, artifacts, credentials, baseEnvironment }) {
+async function upload({ target, version, artifacts, credentials, baseEnvironment, tempRoot }) {
   const settings = releaseSettings(target, version);
   const token = await credentialToken(credentials);
   const files = artifactFiles(artifacts);
@@ -214,7 +214,7 @@ async function upload({ target, version, artifacts, credentials, baseEnvironment
       failureMessage: `gh did not create the ${settings.tag} release.`
     });
     return { files: files.map((file) => file.name) };
-  });
+  }, { tempRoot });
 }
 
 /**

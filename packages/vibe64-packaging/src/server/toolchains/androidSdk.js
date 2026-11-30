@@ -145,8 +145,8 @@ async function findAndroidSdk({ directory = null, baseEnvironment }) {
  * sdkmanager installs SDK_PACKAGES with a private HOME and no stdin: it can never be answered "yes" on the person's
  * behalf, and leaves nothing in their home folder.
  */
-async function runSdkManager({ baseEnvironment, commandLineTools, directory, javaHome, runCommand }) {
-  const home = await mkdtemp(path.join(os.tmpdir(), "vibe64-sdkmanager-"));
+async function runSdkManager({ baseEnvironment, commandLineTools, directory, javaHome, runCommand, tempRoot = os.tmpdir() }) {
+  const home = await mkdtemp(path.join(tempRoot, "vibe64-sdkmanager-"));
   try {
     await runOrFail([
       path.join(commandLineTools, "bin", "sdkmanager"),
@@ -168,6 +168,7 @@ async function runSdkManager({ baseEnvironment, commandLineTools, directory, jav
  * the acceptance against the licence Google publishes right now.
  * @param {object} input
  * @param {import("../stages.js").BaseEnvironment} input.baseEnvironment PATH and locale for unpacking and sdkmanager
+ * @param {string} [input.tempRoot] the caller's own temporary folder, where sdkmanager's home is made (else TMPDIR)
  */
 async function installAndroidSdk({
   directory,
@@ -176,7 +177,8 @@ async function installAndroidSdk({
   platform = `${process.platform}-${process.arch}`,
   baseEnvironment,
   repositoryUrl,
-  signal
+  signal,
+  tempRoot
 }, options = {}) {
   const { fetchImpl = fetch, runCommand = runPackagingTool } = options;
   if (typeof directory !== "string" || !path.isAbsolute(directory)) {
@@ -207,7 +209,7 @@ async function installAndroidSdk({
     acceptedBy: acceptance.acceptedBy,
     acceptedAt: acceptance.acceptedAt
   }, null, 2)}\n`, { mode: 0o644 });
-  await runSdkManager({ baseEnvironment, commandLineTools, directory, javaHome, runCommand });
+  await runSdkManager({ baseEnvironment, commandLineTools, directory, javaHome, runCommand, tempRoot });
   const description = await describeAndroidSdk({ androidHome: directory });
   if (!description.ok) throw publishError("VIBE64_PUBLISH_SDK_INSTALL_INCOMPLETE", description.message);
   return { ...description, licence: { id: licence.id, hash: licence.hash }, commandLineTools: tools.version };

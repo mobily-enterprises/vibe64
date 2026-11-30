@@ -193,7 +193,7 @@ async function readBack({ target, version, artifacts }) {
 /**
  * twine reads the token only from a private config file in a throwaway home.
  */
-async function runTwine(settings, args, { token = "", baseEnvironment, failureCode, failureMessage }) {
+async function runTwine(settings, args, { token = "", baseEnvironment, failureCode, failureMessage, tempRoot }) {
   return withToolHome(async (home) => {
     const argv = [...settings.twine, ...args];
     if (token) {
@@ -222,7 +222,7 @@ async function runTwine(settings, args, { token = "", baseEnvironment, failureCo
       failureCode,
       failureMessage
     });
-  });
+  }, { tempRoot });
 }
 
 async function credentialToken(credentials) {
@@ -230,7 +230,7 @@ async function credentialToken(credentials) {
   return file ? readCredentialText(file, CREDENTIAL.label) : "";
 }
 
-async function upload({ target, version, artifacts, credentials, baseEnvironment }) {
+async function upload({ target, version, artifacts, credentials, baseEnvironment, tempRoot }) {
   const settings = pypiSettings(target);
   const release = distributions(artifacts, version);
   const token = await credentialToken(credentials);
@@ -241,6 +241,7 @@ async function upload({ target, version, artifacts, credentials, baseEnvironment
   const result = await runTwine(settings, ["upload", "--non-interactive", "--disable-progress-bar", ...pending.map((file) => file.path)], {
     token,
     baseEnvironment,
+    tempRoot,
     failureCode: "VIBE64_PUBLISH_PYPI_UPLOAD_FAILED",
     failureMessage: `twine did not upload ${release.project} ${release.version}.`
   });
@@ -250,11 +251,12 @@ async function upload({ target, version, artifacts, credentials, baseEnvironment
 /**
  * `twine check --strict` on the exact files, and what the index already holds.
  */
-async function dryRun({ target, version, artifacts, baseEnvironment }) {
+async function dryRun({ target, version, artifacts, baseEnvironment, tempRoot }) {
   const settings = pypiSettings(target);
   const release = distributions(artifacts, version);
   const check = await runTwine(settings, ["check", "--strict", ...release.files.map((file) => file.path)], {
     baseEnvironment,
+    tempRoot,
     failureCode: "VIBE64_PUBLISH_PYPI_CHECK_REFUSED",
     failureMessage: `twine check refused ${release.project} ${release.version}.`
   });

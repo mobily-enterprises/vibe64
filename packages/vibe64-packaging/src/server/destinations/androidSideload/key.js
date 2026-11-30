@@ -33,7 +33,7 @@ async function runKeytool(javaHome, args, { cwd, password, runCommand = runPacka
     command: keytool(javaHome),
     args,
     cwd,
-    env: toolchainEnvironment(process.env, { HOME: cwd, [PASSWORD_VARIABLE]: password })
+    env: toolchainEnvironment(process.env, { HOME: cwd, TMPDIR: cwd, [PASSWORD_VARIABLE]: password })
   });
   if (result?.ok !== true) {
     // keytool never echoes the password; its output is still kept short.
