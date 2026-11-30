@@ -153,8 +153,9 @@ function exactFields(value, fields, label) {
 }
 
 // A host's guidance, its own commands' lines among them, in UTF-8 bytes: genesisHostContextRegistry.unit.test.js keeps
-// every session combination with guidance this long 2 KiB under Genesis's bound.
-const VIBE64_HOST_GUIDANCE_MAX_BYTES = 1280;
+// every session combination with guidance this long 2 KiB under Genesis's bound. 1280 until 30 Nov 2026, when the owner
+// chose richer guidance over squeezing a host's rules to fit it.
+const VIBE64_HOST_GUIDANCE_MAX_BYTES = 1700;
 
 function normalizedSessionInput(input) {
   exactFields(input, ["conversationKind", "scope", "session", "hostGuidance"], "Vibe64 session context");
