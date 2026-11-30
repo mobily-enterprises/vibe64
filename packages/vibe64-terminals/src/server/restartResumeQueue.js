@@ -20,7 +20,7 @@ const RESTART_RESUMES = "restart-resumes";
  * @param {Pick<ServiceAssistant, "ensureAgentSession">} dependencies.assistant
  * @param {Pick<ServiceSessionAccess, "sessionContext">} dependencies.sessionAccess the session's read, without its source
  * @param {import("./types.js").ServerRun} dependencies.serverRun this editor process's run
- * @returns {ServiceAssistant["ensureAgentSession"]}
+ * @returns {{ ensureAgentSession: ServiceAssistant["ensureAgentSession"], putFirst: (sessionId: string) => void }}
  */
 function createRestartResumeQueue({ assistant, sessionAccess, serverRun }) {
   const queue = createKeyedQueue();
@@ -38,10 +38,18 @@ function createRestartResumeQueue({ assistant, sessionAccess, serverRun }) {
     return sessionWasWorking(session) && (request?.serverRunId || "") !== serverRun.id;
   }
 
-  return async function ensureAgentSession(sessionId, options = {}) {
+  async function ensureAgentSession(sessionId, options = {}) {
     if (!await leftAtWork(sessionId, options)) return assistant.ensureAgentSession(sessionId, options);
     return queue.run(RESTART_RESUMES, () => assistant.ensureAgentSession(sessionId, options));
-  };
+  }
+
+  /** Puts the session's waiting preparation first: not yet, so this does nothing. */
+  function putFirst() {}
+
+  return Object.freeze({
+    ensureAgentSession,
+    putFirst
+  });
 }
 
 export { createRestartResumeQueue };

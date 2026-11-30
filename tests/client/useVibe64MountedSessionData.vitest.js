@@ -293,7 +293,8 @@ describe("useVibe64MountedSessionData", () => {
       expect(httpMocks.request).toHaveBeenCalledWith(
         "/api/vibe64/sessions/session-a/agent-session",
         {
-          body: {},
+          // The selected session is the one on screen, which goes first among those a restart left at work.
+          body: { onScreen: true },
           method: "POST",
           signal: expect.any(AbortSignal)
         }

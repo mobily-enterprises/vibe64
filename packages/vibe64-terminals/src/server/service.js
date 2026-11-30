@@ -511,7 +511,7 @@ function createService({
     plannedRestart
   });
   // Restart recovery's and the page's assistant preparation: a session an earlier server left at work waits its turn.
-  const ensureAgentSession = createRestartResumeQueue({ assistant, sessionAccess, serverRun });
+  const { ensureAgentSession } = createRestartResumeQueue({ assistant, sessionAccess, serverRun });
   // Vibe64's note to Main chat's AI: Update and Save's, and the command services' note of a turn's repeated commands.
   const noteMainChat = createMainChatNote({ assistantContext, logger, sendAgentMessage: assistant.sendAgentMessage, sessionAgent });
   const hostSlots = createServiceHostSlots({ state });

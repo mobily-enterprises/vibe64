@@ -56,7 +56,7 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       ["GET", "/sessions/:sessionId/work-plan", "work-plan.read", "readSessionWorkPlan", { offset: 0, limit: 1000 }],
       ["POST", "/sessions/:sessionId/work-plan/archive", "work-plan.archive", "archiveSessionWorkPlan", { expectedRevision: "a".repeat(64), expectedProgressRevision: "" }],
       ["POST", "/sessions/:sessionId/work-plan/restore", "work-plan.restore", "restoreSessionWorkPlan", { archiveId: "b".repeat(64) }],
-      ["POST", "/sessions/:sessionId/agent-session", "agent-session.prepare", "prepareAgentSession", {}]
+      ["POST", "/sessions/:sessionId/agent-session", "agent-session.prepare", "prepareAgentSession", { onScreen: true }]
     ];
     for (const [prefix, suffix, read, close, write] of [
       ["output-terminal", "/sessions/:sessionId/output-runs/:terminalSessionId/terminal", "readOutputTargetTerminal", "closeOutputTargetTerminal"],
@@ -143,6 +143,8 @@ test("terminal and output HTTP operations share validated actions and fresh auth
         assert.deepEqual(fromHttp.args[1].size, { cols: 80, rows: 24 });
         assert.equal(fromHttp.args[1].vibe64User, owner);
       }
+      // The page says which session it shows, which goes first among those a restart left at work.
+      if (operation === "agent-session.prepare") assert.equal(fromHttp.args[1].onScreen, true);
       assert.equal(actions.getDefinition(actionId).input.mode, "create");
       assert.equal(actions.getDefinition(actionId).extensions.assistant.exclude === true,
         !["agent-goal.read", "agent-plan-usage.read", "project-runtime.close", "work-plan.read", "work-plan.archive", "work-plan.restore", "outputs.read", "output-target.start", "output-target.stop", "output-terminal.read", "output-terminal.close"].includes(operation));
@@ -164,6 +166,7 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       ["agent-terminal.start", { sessionId: "session-1", size: { command: "whoami" } }],
       ["agent-terminal.start", { sessionId: "session-1", size: { rows: -1 } }],
       ["agent-session.prepare", { sessionId: "session-1", runtime: {} }],
+      ["agent-session.prepare", { sessionId: "session-1", onScreen: "sometimes" }],
       ["agent-terminal.read", { terminalSessionId: "terminal-1" }],
       ["agent-terminal.read", { sessionId: "", terminalSessionId: "terminal-1" }],
       ["global-terminal.control.text", { terminalSessionId: "terminal-1" }],

@@ -58,8 +58,8 @@ const idle = { turn: { active: false, id: "turn-1", state: "idle" } };
 function recordingClient(sessions) {
   const reads = [];
   configureHttpWebClient({
-    request(path, { method = "GET", signal } = {}) {
-      const read = { method, path, cancelled: false, answered: false,
+    request(path, { body: sent, method = "GET", signal } = {}) {
+      const read = { method, path, sent, cancelled: false, answered: false,
         detailUnanswered: reads.some((entry) => entry.method === "GET" && /\/sessions\/s1$/u.test(entry.path) && !entry.answered) };
       reads.push(read);
       const id = /\/sessions\/(s\d)(\/agent-session)?$/u.exec(path);
@@ -206,4 +206,18 @@ it("a hidden session judges active work from the read made after the connection 
     sessions.s2 = { revision: 4, agentSession: { turn: { active: true, id: "turn-2", state: "active" } } };
   });
   expect(countReads(page.reads)[`POST ${SESSIONS}/s2/agent-session`]).toBe(1);
+});
+
+// After a restart, the sessions left at work resume in turn, and the one the person has on screen goes first: the page
+// says which session that is when it prepares them after a reconnect.
+it("after a reconnect, the selected session's assistant check says it is on screen and a hidden session's does not", async () => {
+  const sessions = visitedSessions(2);
+  const page = mountPage(sessions);
+  await settle();
+  await page.reconnect(() => {
+    sessions.s1 = { revision: 4, agentSession: { turn: { active: true, id: "turn-1", state: "active" } } };
+    sessions.s2 = { revision: 4, agentSession: { turn: { active: true, id: "turn-2", state: "active" } } };
+  });
+  const checks = Object.fromEntries(page.reads.filter(({ method }) => method === "POST").map(({ path, sent }) => [path, sent]));
+  expect(checks).toEqual({ [`${SESSIONS}/s1/agent-session`]: { onScreen: true }, [`${SESSIONS}/s2/agent-session`]: {} });
 });
