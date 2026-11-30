@@ -12,7 +12,9 @@ import { pageOf } from "./catalogue.js";
 // the host switches the app back to the version it ran, saying why in its `lastFailure`, as mobilynet's B4 does. The
 // same output again answers the release it made.
 // An app reports the settings its release declares (`declaredSettings`, mobilynet's machineApps.js appView), each with
-// its marks: secret, and operatorOnly for one the installation's operator alone sets.
+// its marks: secret, and operatorOnly for one the installation's operator alone sets. The stand-in also keeps the
+// `value` a release fixes a setting at, which the view never shows, as mobilynet's doesn't: the one model of a machine
+// app's settings, whose marks its secrets follow (secrets.js: required, restore only, a name the release fixes).
 // STAND-IN ONLY: no operations, data paths, setting values or logs; an app takes only a prebuilt release here, and is put
 // on a machine only by the stand-in's controls, its declared settings given there and kept through its releases; a
 // destroyed machine's apps are none.
@@ -44,7 +46,9 @@ function createStandInMachines(world, { releases }) {
     previousVersion: app.previousVersion,
     state: app.state,
     lastFailure: app.lastFailure ? { ...app.lastFailure } : null,
-    declaredSettings: app.declaredSettings.map((setting) => ({ ...setting })),
+    declaredSettings: app.declaredSettings.map(({ name, type, secret, required, description, operatorOnly }) => ({
+      name, type, secret, required, description, operatorOnly
+    })),
     operationId: null,
     createdAt: app.createdAt,
     changedAt: app.changedAt
@@ -138,10 +142,12 @@ function createStandInMachines(world, { releases }) {
     /**
      * An app on a machine, running a version of the project's releases, or a catalogue package (`package`), with the
      * settings its release declares, as mobilynet reports them: `{ name, type, secret, required, description,
-     * operatorOnly }`, type string, nothing secret, required or kept for the operator unless given.
+     * operatorOnly }`, type string, nothing secret, required or kept for the operator unless given; and a `value` where
+     * the release fixes the setting, kept but never shown.
      * @param {string} machineId
      * @param {{ name: string, version?: string | null, package?: string | null,
-     *   declaredSettings?: ReadonlyArray<{ name: string, type?: string, secret?: boolean, required?: boolean, description?: string, operatorOnly?: boolean }> }} app
+     *   declaredSettings?: ReadonlyArray<{ name: string, type?: string, secret?: boolean, required?: boolean, description?: string, operatorOnly?: boolean,
+     *   value?: string | number | boolean }> }} app
      */
     addApp: (machineId, { name, version = null, package: catalogued = null, declaredSettings = [] }) => {
       const held = apps.get(machineId);
@@ -150,7 +156,8 @@ function createStandInMachines(world, { releases }) {
         name, package: catalogued, version, wantedVersion: null, previousVersion: null, state: "running", lastFailure: null, moving: null,
         declaredSettings: declaredSettings.map((setting) => ({
           name: setting.name, type: setting.type ?? "string", secret: setting.secret === true, required: setting.required === true,
-          description: setting.description ?? "", operatorOnly: setting.operatorOnly === true
+          description: setting.description ?? "", operatorOnly: setting.operatorOnly === true,
+          ...(setting.value === undefined ? {} : { value: setting.value })
         })),
         createdAt: at(), changedAt: at()
       });

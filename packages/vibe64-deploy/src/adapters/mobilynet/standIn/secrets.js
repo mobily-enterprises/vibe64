@@ -17,9 +17,10 @@ import { releaseNameProblem } from "./environment.js";
 // - A machine app's secrets: `GET /v1/vps/{v}/apps/{app}/secrets` (`vps:read`) lists each held, with whether its
 //   declaration requires it and marks it restore only (mobilynet's `operatorOnly`); `GET …/{name}` reads one
 //   (`secrets:read`, the read rule); `PUT …/{name}` sets one (`vps:manage`), which the app takes at once (its start and
-//   check run again: a job); the existing `DELETE /v1/vps/{v}/apps/{app}/settings/{name}` (`vps:manage`) removes one,
-//   refusing a required one. A restore-only name is refused `409 setting_restore_only` by each of them: only a restore
-//   writes it (the stand-in's `restore` control).
+//   check run again: a job), a name its release fixes refused `422` under `name`; the existing
+//   `DELETE /v1/vps/{v}/apps/{app}/settings/{name}` (`vps:manage`) removes one, refusing a required one. A restore-only
+//   name is refused `409 setting_restore_only` by each of them: only a restore writes it (the stand-in's `restore`
+//   control).
 //
 // The read rule (the design's "owner present"): beside `secrets:read`, a key a person made (a creator) needs that
 // person's fresh authenticator code in `MobilyNet-Authenticator-Code`, each code good for one read, as mobilynet's
@@ -29,7 +30,10 @@ import { releaseNameProblem } from "./environment.js";
 // secret_read_key_refused`).
 // A project reads at most 60 values an hour (`429 rate_limited`). Every set, removal and read is an event of the
 // project naming the app, the secret, the key and who proved the read, never a value.
-// STAND-IN ONLY: a machine app's declared secret settings are given by the `declare` control, not read from its release.
+// A machine app's marks are the settings its release declares, as the stand-in's machines hold them (machines.js
+// `declaredSettings`, each with its marks and the `value` a release fixes): one model of them, never a second here.
+// STAND-IN ONLY: those settings are the ones the machines' `addApp` control gave, kept through its releases, never read
+// from a release it is handed.
 
 const SECRET_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/u;
 const MAX_SECRET = 4096;
@@ -66,8 +70,6 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
   const appSecrets = new Map();
   /** @type {Map<string, Map<string, { value: string, setAt: string | null }>>} by machine and app */
   const machineSecrets = new Map();
-  /** @type {Map<string, Record<string, { required: boolean, restoreOnly: boolean }>>} each machine app's declared secrets */
-  const declared = new Map();
   /** Each value read, by project, for the hourly limit. @type {Array<{ projectId: string, at: number }>} */
   const reads = [];
 
@@ -149,8 +151,18 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
     return null;
   }
 
-  /** A machine app's declared secret, or none. */
-  const declaredOf = (vpsId, app, name) => declared.get(appKey(vpsId, app))?.[name] ?? null;
+  /**
+   * A machine app's marks on a setting, from the settings its release declares (machines.js): whether it requires it,
+   * and whether it is restore only (mobilynet's `operatorOnly`, a setting the installation's operator alone sets).
+   * @param {any} app @param {string} name
+   */
+  function marksOf(app, name) {
+    const setting = app.declaredSettings.find((one) => one.name === name);
+    return { required: setting?.required === true, restoreOnly: setting?.operatorOnly === true };
+  }
+
+  /** A machine app's release as a declaration, the settings it declares by name: which names it fixes. @param {any} app */
+  const declarationOf = (app) => ({ settings: Object.fromEntries(app.declaredSettings.map((setting) => [setting.name, setting])) });
 
   /** `/v1/vps/{v}/apps/{app}/secrets(/{name})` and `DELETE /v1/vps/{v}/apps/{app}/settings/{name}`. */
   function machineRequest({ method, vpsId, appName, name, settings, body, caller, authenticatorCode }) {
@@ -159,7 +171,7 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
     const { machine, app } = reached;
     const held = heldOf(machineSecrets, appKey(machine.id, app.name));
     const resource = { kind: "vps", id: machine.id };
-    const marks = (named) => declaredOf(machine.id, app.name, named) ?? { required: false, restoreOnly: false };
+    const marks = (named) => marksOf(app, named);
     if (name === null) {
       if (method !== "GET") return null;
       const items = [...held].sort(([one], [other]) => (one < other ? -1 : 1))
@@ -186,7 +198,8 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
       return { ...answer(200, { secret: { name, value: one.value, setAt: one.setAt } }), headers: NO_STORE };
     }
     if (method === "PUT") {
-      const why = nameProblem(name);
+      // One writer per name: a name the release the app runs fixes is the release's alone.
+      const why = nameProblem(name) || releaseNameProblem(name, [declarationOf(app)]);
       if (why) return invalid({ name: why });
       const valued = valueProblem(body?.value);
       if (valued) return invalid({ value: valued });
@@ -236,12 +249,6 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
     app: (projectId, app) => Object.fromEntries([...(appSecrets.get(appKey(projectId, app)) ?? new Map())].map(([name, one]) => [name, { ...one }])),
     /** A machine app's secrets with their values, for tests. @param {string} vpsId @param {string} app */
     machine: (vpsId, app) => Object.fromEntries([...(machineSecrets.get(appKey(vpsId, app)) ?? new Map())].map(([name, one]) => [name, { ...one }])),
-    /**
-     * A machine app's declared secret settings, as its release's declaration marks them: required, restore only.
-     * @param {string} vpsId @param {string} app @param {Record<string, { required?: boolean, restoreOnly?: boolean }>} names
-     */
-    declare: (vpsId, app, names) => declared.set(appKey(vpsId, app), Object.fromEntries(Object.entries(names)
-      .map(([name, marks]) => [name, { required: marks.required === true, restoreOnly: marks.restoreOnly === true }]))),
     /** A value a restore writes, restore-only ones too; `setAt` null as one written before set times were kept. */
     restore: (vpsId, app, name, value, { setAt = null } = {}) => heldOf(machineSecrets, appKey(vpsId, app)).set(name, { value, setAt })
   });

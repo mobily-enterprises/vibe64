@@ -567,9 +567,9 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
       return creator.code();
     },
     /**
-     * Secrets: `app(projectId, app)` an app's with their values, `machine(vpsId, app)` a machine app's, `declare(vpsId,
-     * app, { NAME: { required, restoreOnly } })` a machine app's declared secrets, `restore(vpsId, app, name, value)`
-     * what a restore writes.
+     * Secrets: `app(projectId, app)` an app's with their values, `machine(vpsId, app)` a machine app's, and
+     * `restore(vpsId, app, name, value)` what a restore writes; a machine app's marks are its `declaredSettings`
+     * (`machines.addApp`).
      */
     secrets: secrets.controls,
     /** @param {string} token */
@@ -604,7 +604,8 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
     hosted: hosted.controls,
     /**
      * A mobilynet project's machines: `add(projectId, { name, region, state })` answering its id, `addApp(id, { name,
-     * version, package })`, an app running a version of the project's releases or a catalogue package, and `app(id,
+     * version, package, declaredSettings })`, an app running a version of the project's releases or a catalogue
+     * package with the settings its release declares (their marks, and the `value` of each it fixes), and `app(id,
      * name)` as mobilynet answers it.
      */
     machines: machines.controls,

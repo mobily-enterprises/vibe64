@@ -936,8 +936,11 @@ named with why.
   most 10 minutes, at most 60 reads an hour. A service's own value under an app
   secret's name is refused unless its release removes it, and a name a release
   of a service taking the app's secrets fixes, or a link fills, is
-  `secret_name_taken`. A machine's app's secrets apply at once; one declared
-  restore only is listed, never read, set or removed.
+  `secret_name_taken`. A machine's app's secrets apply at once, marked by the
+  settings the release it runs declares (`readVpsApp`'s `declaredSettings`):
+  one its operator alone sets (`operatorOnly`, listed `restoreOnly`) is listed,
+  never read, set or removed, and a name the release fixes is
+  `secret_name_taken`.
 - **AWS:** one Secrets Manager secret per name,
   `vibe64/<deployment id>/secrets/<NAME>`, tagged as the deployment's; a set
   makes the version named by a UUID of the engine's key, a removal tags it.
@@ -1434,6 +1437,16 @@ alone sets (`operatorOnly`, set only through `mng control restore --env`) with
 `_settings_refused` (`422`), every such name in its own sentence and no value
 in the words. A name the app's release doesn't declare isn't refused there: the
 release built may add it.
+
+Not yet: one writer per name between the settings a release sends and the
+machine app's secrets. The check above judges a name by the release's marks
+alone, so a secret the app holds at the provider under a name the release
+doesn't mark secret (one an earlier release marked) is not seen, and a
+Production Env entry under that name is sent and fixed. The fix lists the app's
+secrets (`secretsOf({ vps, app })`) at the start of every signed release and
+refuses a sent name held there, before anything is built; it waits until
+mobilynet serves a machine app's secrets list, as a call to it now would fail
+every signed release.
 
 The host's runner (`build`) runs the line's command at the commit in a checkout
 of its own, with `V64_COMMIT`, `V64_RELEASE_KEY`, `V64_RELEASE_SETTINGS` (the
