@@ -117,9 +117,9 @@ test("held work awaits its held hook before the held answer and its settled hook
     }
   });
 
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-test("an archive's timing names its session and request, and gives each stage's duration beside its start", async () => {
+test("an archive's timing names its session and request, and gives each stage's duration beside its start", async (t) => {
+  // The timing reads the clock; on a mock clock each stage of the stand-in archive lasts exactly as long as it moves it.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const { logged, logger } = recordingLogger();
   const archives = createHeldRequests({
     component: "vibe64.session_archive",
@@ -131,11 +131,9 @@ test("an archive's timing names its session and request, and gives each stage's 
   try {
     const result = await archives.run(["session-7"], { requestId: "request-1" }, async (request, { stage }) => {
       stage("stopping");
-      // jskit-test: fixed-wait - the stopping stage's latency, which the stand-in archive simulates for its timing to report
-      await pause(20);
+      t.mock.timers.tick(20);
       stage("preparing");
-      // jskit-test: fixed-wait - the preparing stage's latency, longer than stopping's, which the timing must report as such
-      await pause(80);
+      t.mock.timers.tick(80);
       stage("source");
       return { ok: true };
     });
@@ -150,6 +148,7 @@ test("an archive's timing names its session and request, and gives each stage's 
     assert.equal(timing.stageMs.source, timing.stages.finished - timing.stages.source);
     assert.ok(timing.stageMs.preparing >= 75, `preparing took ${timing.stageMs.preparing} ms`);
     assert.ok(timing.stageMs.stopping < timing.stageMs.preparing);
+    assert.deepEqual([timing.stageMs.stopping, timing.stageMs.preparing], [20, 80], "each stage's duration is the time it took");
   } finally {
     await archives.close();
   }
