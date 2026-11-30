@@ -169,7 +169,10 @@ function createStandInMachines(world, { releases }) {
     releaseKeys.set(projectId, (releaseKeys.get(projectId) ?? []).filter((key) => key.fingerprint !== fingerprint));
   }
 
-  return Object.freeze({ request, advance, controls, addReleaseKey, removeReleaseKey });
+  /** A project's release keys, oldest first, as a sign request checks its key against them. @param {string} projectId */
+  const releaseKeysOf = (projectId) => (releaseKeys.get(projectId) ?? []).map(keyView);
+
+  return Object.freeze({ request, advance, controls, addReleaseKey, removeReleaseKey, releaseKeysOf });
 }
 
 export { createStandInMachines };

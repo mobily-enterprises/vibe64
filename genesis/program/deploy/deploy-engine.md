@@ -1097,8 +1097,18 @@ carrying mobilynet's `field` (`signature`, `manifest`, `upload`, `output`,
 app is none of the project's), `listVpsApps()` every app of the project's
 releases on each machine not destroyed, `listReleaseKeys()` the project's
 release keys (each `vps:read`), and `readReleaseManifest(bytes)` a manifest's
-key, output and declaration. The stand-in (`standIn/machines.js`, and
-`releases.js` for the checks) keeps a project's machines, their apps and its
+key, output and declaration. Its sign requests (mobilynet's
+`docs/sign-requests.md`, each `signatures:request`, a scope a project key can
+hold) ask a release key's holder to sign on their own device:
+`fileSignRequest({ key, manifest, name })` (`POST /v1/sign-requests`, `{ kind:
+"release-manifest", key, project, subject, sha256, name }`, the manifest's bytes
+in base64 and their SHA-256) files one, `readSignRequest(id, { wait, signal })`
+(`GET /v1/sign-requests/{id}?wait=`, a long poll of at most 25 seconds, ended
+early by `signal`) reads it (null once it is gone), and `cancelSignRequest(id)`
+(`POST …/cancel`) cancels it; each answers `{ id, state, reason, matchCode,
+expiresAt, signers: { registered, online }, signature }`, the signature once it
+is approved. The stand-in (`standIn/machines.js`, and `releases.js` for the
+checks) keeps a project's machines, their apps and its
 release keys as a test adds them, checks a prebuilt release in mobilynet's
 order and words (the signature against each of the project's keys, the
 manifest's key, the header's SHA-256, the output's size and SHA-256, its
@@ -1107,7 +1117,18 @@ its `switchBack` fault, switches the app back to the version it ran with the
 check's failure as its `lastFailure`; `hostNotUpdated` answers `409
 host_not_updated` in mobilynet's words, a refusal the client never tries again:
 the machine's server takes a prebuilt release once mobilynet updates it, which
-sending the output again doesn't hasten.
+sending the output again doesn't hasten. Its sign requests
+(`standIn/signRequests.js`) are filed, read and cancelled in mobilynet's
+checks and words: the project's own (another's `404`), a release key of it that
+the manifest names, at most 1 MiB, the SHA-256 sent; a 6-character match code
+and the codes a signer shows; `waiting` until a code is picked (`chosen`, or
+`refused` with `wrong_code`), `approved` once the signature verifies with the
+signer's registered key (else `refused`, `signature_invalid`), `refused` by
+the device, `expired` 10 minutes after filing, `cancelled`. Its controls stand
+for the key's holder: `signers.add({ publicKey })`, `setOnline`, `revoke`, and
+`signRequests.all()`, `subject(id)`, `choose(id, code)`, `sign(id,
+signature)`, `refuse(id, reason)`. STAND-IN ONLY: `wait` answers at once, and
+it has no signers' API.
 
 ## The Google Cloud adapter
 
@@ -1288,9 +1309,10 @@ or following. A release goes `building` → `signature` → `releasing` →
 `following` → `live`, or `failed`, or `replaced` by a new start while it waited
 for its signature; the record (`vibe64.signed-release-record.v1`, its newest 20
 releases, each its name, commit, target `{ vps, app }`, key, state, folder,
-manifest and output `{ sha256, bytes }`, pasted signature, version and message)
-is saved at each step through the caller's `save`, so a restarted editor given
-it again waits again or goes on where it was.
+manifest and output `{ sha256, bytes }`, sign request, signature, version and
+message) is saved at each step through the caller's `save`, so a restarted
+editor given it again waits again or goes on where it was. A record kept before
+sign requests has no `request`, which reads as none.
 
 A start (`{ commit, target, key }`) is refused before anything is built unless
 the Stack has the line (`production_signed_release_unconfigured`), the commit is
@@ -1309,6 +1331,25 @@ words naming the fix, as a command that fails does. The manifest the key's
 holder signs is `manifestOf(record)`: `{ fileName, bytes, sha256 }`, its name the
 app's and the commit's.
 
+Where the host's key may file sign requests (`signRequests`), a build that
+comes to wait for its signature asks the key's holder through one
+(`fileSignRequest`, named after the release and the commit), kept as the
+entry's `request` (`{ id, state, reason, matchCode, expiresAt, signers,
+message }`); one the provider doesn't take is kept `failed` with its words, the
+paste staying. `openRequestOf(record)` is the request while its holder may still
+approve it (`waiting` or `chosen`). Each later call with `signRequests` and no
+other input reads it (`readSignRequest`, waiting `wait` seconds at the provider,
+ended early by `signal`): an unanswered read, or one the host ended, changes
+nothing; approved, its signature is taken as a pasted one is and the release is
+handed over in the same call; ended otherwise (refused on the device, the wrong
+code, expired, cancelled, gone, or answered without a signature) it is kept with
+words saying why, nothing signed; still open, a change of its signers is kept.
+`askAgain` files a new request once the last ended or couldn't be filed
+(`_asking` while one is open, `_cannot_ask` without `signRequests`, `_nothing`
+with no release waiting). A paste cancels a request still open, as does a new
+build replacing the release (best effort: one not cancelled ends by itself).
+The code is never in a report.
+
 A pasted signature is trimmed and must be an Ed25519 signature in base64 (88
 characters), else refused before anything is sent (`_signature_invalid`, `422`);
 with no release waiting for one, `_nothing` (`409`). Files gone or changed since
@@ -1322,8 +1363,9 @@ read that fails is made again) until it runs the release (`live`), or isn't
 moving to it any longer (its host switched it back: "Switched back to
 <version>: <its lastFailure>"), fails or is gone, each `failed`; a machine that
 needs a restart first is said once as a wait. A call ends after `maxReads`
-reads, still following. Each call reports steps (`build`, `release`, `follow`),
-the build's output, its waits (`signature`, `provider`, `restart`) and its end
+reads, still following. Each call reports steps (`build`, `sign`, `release`,
+`follow`), the build's output, its waits (`signature`, `signer`, `provider`,
+`restart`) and its end
 (`{ kind: "end", outcome }`).
 
 ## Implementation map
@@ -1340,7 +1382,8 @@ the build's output, its waits (`signature`, `provider`, `restart`) and its end
 - `aliasesProblem()` — why the domain's other names can't be routed and given to the app, or "".
 - `setInstances()` — how many instances a running App Service runs, set at its provider at once.
 - `createMobilynetAdapter()` — the provider's side of the plan and steps.
-- `createPrebuiltCalls()` — the mobilynet adapter's signed prebuilt release, its machines' apps and the project's release keys.
-- `signedRelease()`, `manifestOf()` — a Production the Stack releases as a signed release, and the manifest its key's holder signs.
+- `createPrebuiltCalls()` — the mobilynet adapter's signed prebuilt release, its machines' apps, the project's release keys and its sign requests.
+- `createStandInSignRequests()` — mobilynet's sign requests in the stand-in, and the controls standing for the key's holder and their device.
+- `signedRelease()`, `manifestOf()`, `openRequestOf()` — a Production the Stack releases as a signed release, the manifest its key's holder signs, and the sign request they may still approve.
 - `createGoogleAdapter()` — the same for Google Cloud; `createGoogleClient()` its REST client.
 - `createAwsAdapter()` — the same for AWS; `createAwsClient()` its client.

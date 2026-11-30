@@ -5,6 +5,7 @@ import { createStandInNetwork } from "./standIn/network.js";
 import { prices } from "./standIn/prices.js";
 import { createStandInReleases } from "./standIn/releases.js";
 import { createStandInServices } from "./standIn/services.js";
+import { createStandInSignRequests } from "./standIn/signRequests.js";
 
 // mobilynet's stand-in for the deploy engine: a `fetch` that answers the requests the engine's client makes
 // (client.js), in memory, with the shapes, states, errors and idempotency of mobilynet's API (its OpenAPI document at
@@ -19,8 +20,9 @@ import { createStandInServices } from "./standIn/services.js";
 // docs/stages/tags.md): `tags` in a create's or a change's body and in every answer, a list filtered by `tag=name:value`,
 // and tags' previous name, `labels` in a body or `label=` in a query, refused `422` under that name. A signed
 // release's part too: a project's machines and their apps, its release keys, and a prebuilt release of a machine's app,
-// checked at once and moved to as mobilynet does (standIn/machines.js, releases.js prebuilt). Nothing here reaches a
-// network.
+// checked at once and moved to as mobilynet does (standIn/machines.js, releases.js prebuilt), and the sign request that
+// asks the release key's holder to sign its manifest on their own device (standIn/signRequests.js), whose signers and
+// picks the stand-in's controls play. Nothing here reaches a network.
 //
 // Keys: the stand-in starts with one mobilynet project (`projectId`) and one key of it (`key`) holding the scopes the
 // engine's key holds (ENGINE_SCOPES) unless made with `scopes`; `addKey` makes others, of a project or of the
@@ -111,7 +113,8 @@ const ROUTES = Object.freeze([
   [`^/v1/projects/${ID}/(vps|release-keys)$`, { GET: "vps:read" }],
   [`^/v1/vps/${ID}/apps(/${ID})?$`, { GET: "vps:read" }],
   [`^/v1/vps/${ID}/apps/${ID}/releases$`, { POST: "vps:manage" }],
-  [`^/v1/leases(/${ID})?$`, { POST: "services:deploy", PATCH: "services:deploy", DELETE: "services:deploy" }]
+  [`^/v1/leases(/${ID})?$`, { POST: "services:deploy", PATCH: "services:deploy", DELETE: "services:deploy" }],
+  [`^/v1/sign-requests(/${ID})?(/cancel)?$`, { GET: "signatures:request", POST: "signatures:request" }]
 ].map(([pattern, methods]) => Object.freeze([new RegExp(pattern, "u"), Object.freeze(methods)])));
 const SERVICE_PATH = new RegExp(`^/v1/services/${ID}$`, "u");
 const SERVICE_RELEASE_PATH = new RegExp(`^/v1/services/${ID}/releases$`, "u");
@@ -245,6 +248,7 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
   const hosted = createStandInHosted(world, { services, prices });
   services.useHooks({ nameTaken: hosted.nameTaken, consumerGone: hosted.consumerGone, refreshFailed: hosted.refreshFailed });
   const machines = createStandInMachines(world, { releases });
+  const signing = createStandInSignRequests(world, { releaseKeysOf: machines.releaseKeysOf, projectName: (id) => projects.get(id)?.name ?? id });
 
   /**
    * Moves everything one step on: releases build, services refresh, hosted services boot, links turn active, machines'
@@ -365,7 +369,8 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
     if (previous) return invalid(previous);
     if (autoAdvance) advance();
     const request = { method, path, params, body, idempotencyKey, contentSha256, release, caller };
-    const answered = network.request(request) ?? services.request(request) ?? hosted.request(request) ?? machines.request(request);
+    const answered = network.request(request) ?? services.request(request) ?? hosted.request(request) ?? machines.request(request)
+      ?? signing.request(request);
     if (answered) return answered;
     if (/^\/v1\/leases(\/[^/]+)?$/u.test(path)) return leaseRequest(method, path, body, caller) ?? world.notFound("route");
     const buildLog = method === "GET" ? BUILD_LOG_PATH.exec(path) : null;
@@ -510,6 +515,13 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
     addReleaseKey: machines.addReleaseKey,
     /** Removes a mobilynet project's release key. @type {(projectId: string, fingerprint: string) => void} */
     removeReleaseKey: machines.removeReleaseKey,
+    /** The organisation's signers: `add({ publicKey, name?, online? })` answering its id, `setOnline(id, online)`, `revoke(id)`. */
+    signers: signing.signers,
+    /**
+     * Sign requests, as the key's holder's device acts on them: `all()` (each with its match code and the three codes a
+     * signer shows), `subject(id)` (the bytes to sign), `choose(id, code)`, `sign(id, signature)` and `refuse(id, reason?)`.
+     */
+    signRequests: signing.requests,
     /** The leases held now. */
     leases: () => [...leases.values()].filter((lease) => Date.parse(lease.expiresAt) > now().getTime()).map((lease) => ({ ...lease })),
     /** The events made, across the mobilynet projects. */

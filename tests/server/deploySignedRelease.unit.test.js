@@ -97,7 +97,8 @@ test("a signed release is built at the saved commit, waits for its signature thr
 
   const built = await signedRelease({ ...parts, record: null, start: { commit: COMMIT, target, key: key.fingerprint } });
   const [made] = releases;
-  const waiting = { kind: "signature", manifest: { sha256: made.manifestSha256, bytes: made.manifest.length }, key: key.fingerprint };
+  // A host that files no sign request (signRequests off) asks no signer: the paste is the one way to sign.
+  const waiting = { kind: "signature", manifest: { sha256: made.manifestSha256, bytes: made.manifest.length }, key: key.fingerprint, request: null };
   assert.equal(built.outcome, "signature");
   assert.deepEqual(built.waiting, waiting);
   assert.deepEqual(builds, [{ argv: SIGNED.argv, commit: COMMIT, env: { V64_COMMIT: COMMIT, V64_RELEASE_KEY: key.fingerprint } }]);

@@ -6,12 +6,15 @@ import { deployError } from "../../failures.js";
 // one (its docs/self-hosting.md B3, prebuiltRelease.js, metal/hostd/lib/releaseSignature.js, mn's app release
 // --prebuilt): an output built elsewhere (output.tar, its mobilynet.json first), a manifest naming the output's SHA-256
 // and size, its declaration's SHA-256 and the release key's fingerprint, and the key's Ed25519 signature of the
-// manifest, which the key's holder makes where the key is and pastes. mobilynet checks the signature against each of
+// manifest, which the key's holder makes where the key is: asked for through a mobilynet sign request (its
+// docs/sign-requests.md), which the holder approves on their own device by the code the requester shows, or pasted by
+// hand. mobilynet checks the signature against each of
 // the project's release keys and the output against the manifest at once, refusing `422` under its field, and moves the
 // app to the release, its host switching it back to the version it ran when the release's check fails.
 // What this module holds: the upload's body (a plain tar of manifest.json, manifest.sig and output.tar, in that order,
 // each member written as mn's tarMember writes it, the output read from its file as it is sent), the manifest's reading,
-// and the adapter's calls, which a host's Production of a signed release (signedRelease.js) makes.
+// and the adapter's calls, which a host's Production of a signed release (signedRelease.js) makes, the sign request's
+// among them.
 
 const BLOCK = 512;
 const MANIFEST_FORMAT = "mobilynet-release-manifest-1";
@@ -94,6 +97,21 @@ const appOf = (app) => ({
 });
 
 /**
+ * A sign request as the engine keeps it: its id, state and reason, the code its key's holder picks, when it expires, how
+ * many signers hold its key and poll (while it is open, else null), and its signature once approved.
+ * @param {any} request mobilynet's
+ */
+const signRequestOf = (request) => ({
+  id: String(request.id),
+  state: String(request.state),
+  reason: request.reason ?? null,
+  matchCode: request.matchCode ?? null,
+  expiresAt: request.expiresAt ?? null,
+  signers: request.signers ? { registered: Number(request.signers.registered) || 0, online: Number(request.signers.online) || 0 } : null,
+  signature: request.signature ?? null
+});
+
+/**
  * The adapter's calls for a signed release, over the client and the mobilynet project's calls.
  * @param {{ client: any, calls: any }} parts
  */
@@ -136,6 +154,27 @@ function createPrebuiltCalls({ client, calls }) {
         }
       }
       return listed;
+    },
+    /**
+     * Asks the release key's holder to sign a manifest on their own device, through a sign request of the project's
+     * (`signatures:request`): the request (signRequestOf), `waiting`, with the code its holder picks. A refusal is
+     * mobilynet's error as it came.
+     * @param {{ key: string, manifest: Buffer, name: string }} request the key's fingerprint, the manifest's bytes, what to call it
+     */
+    async fileSignRequest({ key, manifest, name }) {
+      return signRequestOf(await calls.fileSignRequest({ key, manifest, name }));
+    },
+    /**
+     * A sign request (`signatures:request`), or null when mobilynet has none by that id; `wait` seconds while it is open
+     * for it to change, `signal` ending the wait early. @param {string} id @param {{ wait?: number, signal?: AbortSignal }} [options]
+     */
+    async readSignRequest(id, { wait = 0, signal } = {}) {
+      const found = await client.readSignRequest(id, { wait, signal });
+      return found ? signRequestOf(found) : null;
+    },
+    /** Cancels an open sign request (`signatures:request`): nothing is signed. @param {string} id */
+    async cancelSignRequest(id) {
+      return signRequestOf(await client.cancelSignRequest(id));
     },
     /** The project's release keys (`vps:read`): `{ name, fingerprint, publicKey, createdBy, createdAt }`, oldest first. */
     async listReleaseKeys() {

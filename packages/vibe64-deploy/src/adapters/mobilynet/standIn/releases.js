@@ -680,4 +680,4 @@ function createStandInReleases(world) {
   });
 }
 
-export { TASK_NAME, createStandInReleases };
+export { TASK_NAME, createStandInReleases, verifiedBy };

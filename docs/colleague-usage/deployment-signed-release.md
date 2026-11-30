@@ -5,8 +5,8 @@ control plane, for example, runs on a machine the provider manages, so its
 Production is a new release of an app that machine already runs. One line in
 the `## Deployment` section of the project's `genesis/stack.md` says so.
 Production is then one **signed release**: built from the saved commit, signed
-by whoever holds the release key, on their own computer, and handed to that
-app. Vibe64 never holds the key.
+by whoever holds the release key, on their own computer or device, and handed
+to that app. Vibe64 never holds the key.
 
 ## The line
 
@@ -46,12 +46,29 @@ Review the change and **Save** the session as usual.
 | Step | What happens |
 | --- | --- |
 | Build | The person picks the machine's app and one of the project's release keys, and builds. The command runs at the saved commit; its `manifest.json` and `output.tar` are checked against each other and the key. |
-| Sign | The release waits for its signature. The person downloads the manifest (named after the app and the commit), signs it with the release key on the computer that holds the key, and pastes the signature: one line of 88 characters ending in `==`. The release keeps waiting through a restart of the editor. |
+| Sign | The release waits for its signature. Where the host's provider key may file sign requests, the host asks the key's holder: it shows a match code, the holder picks that code on their own device, the device signs, and the release goes on with no paste. Otherwise, or instead, the person downloads the manifest (named after the app and the commit), signs it with the release key on the computer that holds the key, and pastes the signature: one line of 88 characters ending in `==`. The release keeps waiting through a restart of the editor. |
 | Hand over | The manifest, the signature and the output go to the provider as one prebuilt release of that app, and nothing else: no App Service, hosted service, link or setting is made or changed. |
 | Follow | The app is read until it runs the release. If the release's check fails on the machine, its host switches the app back to the version it ran, and the release ends failed, saying why. |
 
 Building again while a release waits for its signature replaces it. While a
 release is being handed over or followed, a new one waits until it ends.
+
+## Approving on your own device
+
+With mobilynet, a host whose key for the project also holds the
+`signatures:request` scope files a **sign request** for each release's
+manifest, for the release key chosen. The holder of that key runs mobilynet's
+signer on the computer that holds it (registered once with `mn signer add`,
+then `mn signer run`). The request offers three codes there; picking the one
+the host shows approves it, and the signer signs the manifest it downloaded.
+
+- A request lasts 10 minutes. One refused on the device, approved with the
+  wrong code, or not approved in time ends with nothing signed and says why;
+  ask again for a new one.
+- With no signer of the key registered, or none connected, the request waits
+  and the host says so; sign by hand meanwhile.
+- A pasted signature always works, and cancels a request still open.
+- A key without `signatures:request` files none: the paste is the way to sign.
 
 ## What changes
 
@@ -78,6 +95,14 @@ release is being handed over or followed, a new one waits until it ends.
   leaves.
 - "The signature is one line of 88 base64 characters…": paste the whole line
   the signing printed, and nothing else.
+- "You refused it on your device", "The code picked on your device wasn't the
+  one shown here", "Nobody approved it on your device within its 10 minutes":
+  the sign request ended with nothing signed. Ask again, or sign by hand.
+- "mobilynet didn't take the sign request: This needs the
+  signatures:request scope.": the host's key can't file sign requests. Give it
+  a key with that scope too, or sign by hand.
+- "The release key's signer is being asked already": a request is still open.
+  Approve it on your device, or wait until it ends.
 - "mobilynet refused the release: The release isn't signed by any of the
   project's release keys …": sign this release's manifest with the key it
   names, one of the project's release keys.

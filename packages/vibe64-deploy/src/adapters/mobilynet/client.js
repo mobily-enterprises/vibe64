@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import dgram from "node:dgram";
 import dns from "node:dns";
 import { stat } from "node:fs/promises";
@@ -12,7 +13,8 @@ import { prebuiltTar } from "./prebuilt.js";
 // main 17340a6a): a mobilynet project's App Services and their releases, instances, refreshes and logs, its hosted
 // services and their links, its releases of an app, its domains and routes, the prices and the hosted catalogue, and
 // (openApiVps.js, openApiApps.js, openApiReleaseKeys.js) its machines, their apps, a signed prebuilt release of one of
-// them and the project's release keys. It
+// them and the project's release keys, and (openApiSignRequests.js, main 78b4c5079) the sign request that asks a release
+// key's holder to sign a release's manifest on their own device. It
 // takes `{ baseUrl, credential }`: mobilynet's address and either an API key of one mobilynet project (`mnk_…`) or a
 // token source that refreshes a grant's access token. Every request
 // is JSON both ways but an upload (a release's tarball, sent as its bytes with its SHA-256; a prebuilt release's plain
@@ -57,6 +59,8 @@ const REQUEST_TIMEOUT_MS = 20_000;
 const UPLOAD_TIMEOUT_MS = 10 * 60_000;
 // A prebuilt release's upload (its output: at most 4 GiB) has longer still.
 const PREBUILT_TIMEOUT_MS = 60 * 60_000;
+// A long poll's answer comes when it ends: its own seconds, and these beside them.
+const LONG_POLL_SPARE_SECONDS = 10;
 
 /**
  * Whether this machine has a route to an address: a UDP socket connected to it, which sends nothing, is refused at once
@@ -115,6 +119,9 @@ function causeOf(error) {
   return words.length > 0 ? ` (${words.join(", ")})` : "";
 }
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/** A request's signal: its time, and the caller's own when it gives one. @param {AbortSignal} timeout @param {AbortSignal} [given] */
+const abortOn = (timeout, given) => (given ? AbortSignal.any([timeout, given]) : timeout);
 
 /** mobilynet's answer when it was not a success, or no answer at all (`status` null, code `unreachable`). */
 class MobilynetError extends Error {
@@ -188,7 +195,7 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
   }
 
   /** One exchange with mobilynet: its status, body and request id, or the failure that left no answer. */
-  async function exchange(method, path, { body, query, idempotencyKey, contentSha256, tar, release }, token) {
+  async function exchange(method, path, { body, query, idempotencyKey, contentSha256, tar, release, signal, timeoutMs: givenMs }, token) {
     const upload = Buffer.isBuffer(body);
     const url = new URL(path, root);
     for (const [name, value] of Object.entries(query ?? {})) {
@@ -207,7 +214,7 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
       body: tar ? tar() : body === undefined ? undefined : upload ? body : JSON.stringify(body),
       ...(tar ? { duplex: "half" } : {}),
       redirect: "manual",
-      signal: AbortSignal.timeout(tar ? Math.max(timeoutMs, PREBUILT_TIMEOUT_MS) : upload ? Math.max(timeoutMs, UPLOAD_TIMEOUT_MS) : timeoutMs),
+      signal: abortOn(AbortSignal.timeout(tar ? Math.max(timeoutMs, PREBUILT_TIMEOUT_MS) : upload ? Math.max(timeoutMs, UPLOAD_TIMEOUT_MS) : Math.max(timeoutMs, givenMs ?? 0)), signal),
       ...(dispatcher ? { dispatcher } : {})
     });
     const text = await response.text();
@@ -225,9 +232,10 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
    * one refresh and the same request again.
    * @param {string} method
    * @param {string} path
-   * @param {{ body?: unknown, query?: Record<string, unknown>, idempotencyKey?: string, contentSha256?: string, tar?: () => AsyncIterable<Buffer>, release?: string }} [request]
+   * @param {{ body?: unknown, query?: Record<string, unknown>, idempotencyKey?: string, contentSha256?: string, tar?: () => AsyncIterable<Buffer>, release?: string, signal?: AbortSignal, timeoutMs?: number }} [request]
    *   `body` as a Buffer is an upload, sent as it is with its SHA-256 (`contentSha256`); `tar` makes a plain tar's
-   *   body, streamed, each time it is sent, as a `release` (`prebuilt`) with its output's SHA-256
+   *   body, streamed, each time it is sent, as a `release` (`prebuilt`) with its output's SHA-256; `signal` ends it early
+   *   (as no answer); `timeoutMs` gives a long poll longer than the client's own time
    */
   async function call(method, path, request = {}) {
     let refreshed = false;
@@ -309,6 +317,8 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
   const hostedPath = (hostedServiceId) => `/v1/hosted-services/${encodeURIComponent(hostedServiceId)}`;
   /** @param {string} leaseId */
   const leasePath = (leaseId) => `/v1/leases/${encodeURIComponent(leaseId)}`;
+  /** @param {string} signRequestId */
+  const signRequestPath = (signRequestId) => `/v1/sign-requests/${encodeURIComponent(signRequestId)}`;
   /** @param {string} vpsId @param {string} [app] */
   const appsPath = (vpsId, app) => `/v1/vps/${encodeURIComponent(vpsId)}/apps${app === undefined ? "" : `/${encodeURIComponent(app)}`}`;
 
@@ -356,6 +366,20 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
       createRelease: (app, { archive, sha256 }) => call("POST", `${projectAt}/apps/${encodeURIComponent(app)}/releases`, { body: archive, contentSha256: sha256 }),
       /** The mobilynet project's machines not destroyed (`vps:read`), every page: each its id, name, state and region. */
       listVpses: () => listAll(`${projectAt}/vps`, { destroyed: "false" }),
+      /**
+       * Files a release's manifest for the signature of one of the project's release keys (`signatures:request`), which
+       * the key's holder approves on their own device: `{ signRequest }`, `waiting`, with the `matchCode` the holder
+       * picks there, its `expiresAt` (10 minutes on) and `signers: { registered, online }`, how many of the
+       * organisation's signers hold the key and poll now. A manifest that doesn't name the key, or a key that isn't one
+       * of the project's release keys, is `422 validation_failed` under `subject` or `key`.
+       * @param {{ key: string, manifest: Buffer, name?: string }} request the key's fingerprint and the manifest's bytes
+       */
+      fileSignRequest: async ({ key, manifest, name }) => (await call("POST", "/v1/sign-requests", {
+        body: {
+          kind: "release-manifest", key, project: projectId, subject: manifest.toString("base64"), sha256: createHash("sha256").update(manifest).digest("hex"),
+          ...(name === undefined ? {} : { name })
+        }
+      })).signRequest,
       /**
        * The mobilynet project's release keys (`vps:read`): each its name, fingerprint (the SHA-256 of its SPKI DER, in
        * hex, as a manifest names it), public key (the base64 of its SPKI DER), who added it and when.
@@ -630,6 +654,21 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
     renewLease: (leaseId, { seconds }) => call("PATCH", leasePath(leaseId), { body: { seconds } }),
     /** Gives a lease up; one already gone answers `{ removed: true }`. @param {string} leaseId */
     releaseLease: (leaseId) => removedOn404(() => call("DELETE", leasePath(leaseId))),
+    /**
+     * A sign request this key filed (`signatures:request`), or null when mobilynet has none by that id: its `state`
+     * (`waiting`, `chosen`, `approved`, `refused`, `expired` or `cancelled`), `reason`, `matchCode`, `expiresAt`, its
+     * `signers` while open and its `signature` (base64) once approved. `wait` (seconds, at most 25) holds the answer
+     * while it is open until it changes; `signal` ends the wait early, as no answer.
+     * @param {string} signRequestId @param {{ wait?: number, signal?: AbortSignal }} [options]
+     */
+    readSignRequest: async (signRequestId, { wait = 0, signal } = {}) => (await orNull(() => call("GET", signRequestPath(signRequestId), {
+      query: { wait: wait > 0 ? wait : undefined }, signal, timeoutMs: (wait + LONG_POLL_SPARE_SECONDS) * 1000
+    })))?.signRequest ?? null,
+    /**
+     * Cancels an open sign request this key filed (`signatures:request`): `{ signRequest }`, `cancelled`. One that ended
+     * is `409 invalid_state`, one past its 10 minutes `409 sign_request_expired`. @param {string} signRequestId
+     */
+    cancelSignRequest: async (signRequestId) => (await call("POST", `${signRequestPath(signRequestId)}/cancel`, { body: {} })).signRequest,
     /** A machine's apps (`vps:read`): each its name, package (a catalogue app's), version, wanted version and state. @param {string} vpsId */
     listVpsApps: async (vpsId) => (await call("GET", appsPath(vpsId))).items,
     /** A machine's app (`vps:read`), or null when the machine or the app is none. @param {string} vpsId @param {string} app */
