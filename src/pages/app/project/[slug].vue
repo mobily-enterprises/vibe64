@@ -354,14 +354,11 @@ provide(VIBE64_WELCOME_NAME_KEY, welcomeName);
   }
 }
 
+/* The name's own box. ShellPageTitle passes its class to its h1, which is not its root, so the page's scope reaches
+   neither; the rules for the title below reach it through this box instead. */
 .studio-home-shell-project-name {
   align-items: center;
   display: flex;
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-.studio-home-shell-project-title {
   flex: 0 1 auto;
   min-width: 0;
 }
@@ -486,7 +483,7 @@ provide(VIBE64_WELCOME_NAME_KEY, welcomeName);
     display: none;
   }
 
-  .studio-home-shell-project-title {
+  .studio-home-shell-project-name :deep(.studio-home-shell-project-title) {
     padding-inline-start: 0.375rem;
   }
 
@@ -519,7 +516,7 @@ provide(VIBE64_WELCOME_NAME_KEY, welcomeName);
    controls): hide the title, which is also the Switch project menu, rather
    than show a sliver of it. The chat pane shows it again. */
 @container (max-width: 4rem) {
-  .studio-home-shell-project-title {
+  .studio-home-shell-project-name :deep(.studio-home-shell-project-title) {
     visibility: hidden;
   }
 }

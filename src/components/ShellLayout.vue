@@ -18,7 +18,9 @@ defineProps({
 <template>
   <StudioAppShellLayout v-bind="$attrs">
     <template #top-left>
-      <ShellPageTitle class="vibe64-shell-layout__title" :title="title" />
+      <div class="vibe64-shell-layout__title">
+        <ShellPageTitle :title="title" />
+      </div>
       <slot name="top-left" />
     </template>
     <template #top-right>
@@ -29,7 +31,10 @@ defineProps({
 </template>
 
 <style scoped>
+/* The title's own box, 16dp after the bar's leading edge (Material 3's small top app bar). ShellPageTitle passes a
+   class to its h1, which is not its root, so this layout's scope would not reach a class given to it. */
 .vibe64-shell-layout__title {
+  display: flex;
   flex: 0 1 auto;
   min-width: 0;
   padding-inline-start: 1rem;
