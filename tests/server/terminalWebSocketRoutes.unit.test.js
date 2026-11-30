@@ -363,10 +363,12 @@ test("terminal websocket close during original project authority read never atta
     let release;
     const entered = new Promise(resolve => { enter = resolve; });
     const blocked = new Promise(resolve => { release = resolve; });
+    let releasedRead;
     const delayedProject = Object.create(projectContext);
     Object.defineProperty(delayedProject, "readWorkspaceProject", { value: async (...args) => {
       enter(); await blocked;
-      return projectContext.readWorkspaceProject(...args);
+      releasedRead = projectContext.readWorkspaceProject(...args);
+      return releasedRead;
     } });
     let handler;
     let subscriptions = 0;
@@ -380,8 +382,11 @@ test("terminal websocket close during original project authority read never atta
       vibe64User: { email: "owner@example.com" } });
     await entered;
     socket.handlers.close(); release();
-    // jskit-test: fixed-wait - the window in which the closed socket's released authority read must attach no observer
-    await delay(10);
+    await blocked;
+    await releasedRead;
+    // The route goes from the read's answer to attaching its observer in promise turns only; one turn of the event loop
+    // drains them, so a route that ignored the close would have attached by now.
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(subscriptions, 0);
     assert.deepEqual(socket.sent, []);
     assert.equal(socket.handlers.message, undefined);
