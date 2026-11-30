@@ -287,7 +287,7 @@ process.exitCode = await runSourceDevelopment({
     await delay(50);
   }
   await file(f.publicRoot, "node_modules/shared-state/index.js", "export const state = {}; // dependency write\n");
-  // jskit-test: fixed-wait - the window, past the watcher's 400 ms debounce and the app's 200 ms stop, in which a dependency write must not restart the app
+  // jskit-test: fixed-wait - the window, past the watcher's 400 ms debounce and the app's 200 ms stop, in which a dependency write must not restart the app: the watcher runs in the exec'd runner (tooling/development/run.mjs), whose chokidar ignored filter drops a node_modules change without a trace and whose 400 ms debounce would fold a later sentinel write into the same restart, and no mock clock reaches that process, so only real time past both shows the write was ignored
   await delay(800);
   assert.equal(await readFile(events, "utf8"), "start:first\n");
   await writeFile(changedSource, (await readFile(changedSource, "utf8")).replace('"first"', '"second"'));

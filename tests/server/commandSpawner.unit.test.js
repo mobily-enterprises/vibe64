@@ -597,7 +597,7 @@ test("a request made long after the spawner's last answer gets its full time to 
   await new Promise((resolve) => setTimeout(resolve, STUCK_MS - 300));
   process.kill(spawner, "SIGSTOP");
   const next = runCaptureCommand("sh", ["-c", "echo $PPID"], { env, timeout: 30_000 });
-  // jskit-test: fixed-wait - the window, past the moment the first request's timer would have struck, in which the stopped spawner must not be counted stuck
+  // jskit-test: fixed-wait - the window, past the moment the first request's timer would have struck, in which the stopped spawner must not be counted stuck: the spawner's watchdog (commandSpawner.js) measures with performance.now(), which t.mock.timers does not fake, and startCommandSpawner takes only stuckAfterMs, so only an injectable clock would let a test move past that moment without waiting it out
   await new Promise((resolve) => setTimeout(resolve, 900));
   process.kill(spawner, "SIGCONT");
   const result = await next;
@@ -737,7 +737,7 @@ test("the spawner never keeps the editor's process alive, ignores SIGHUP, SIGINT
     assert.ok(await waitUntil(() => heldOutput.includes("\n"), 10_000));
     const heldSpawner = Number(heldOutput.trim());
     for (const signal of ["SIGHUP", "SIGTERM", "SIGINT"]) process.kill(heldSpawner, signal);
-    // jskit-test: fixed-wait - the window in which SIGHUP, SIGTERM and SIGINT must leave a running editor's spawner running
+    // jskit-test: fixed-wait - the window in which SIGHUP, SIGTERM and SIGINT must leave a running editor's spawner running: the spawner catches them in its own process with no-op listeners (commandSpawnerProcess.js) that report nothing, and the pending-signal masks in /proc/<pid>/status would show the signals delivered but not that a listener has run, so only a reply from the spawner after its listeners ran would let a test wait for them
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.equal(processRuns(heldSpawner), true);
     held.kill("SIGKILL");
