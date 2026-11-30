@@ -941,7 +941,8 @@ named with why.
   one its operator alone sets (`operatorOnly`, listed `restoreOnly`) is listed,
   never read, set or removed; a value held under another name is neither listed
   nor read; a set is refused restore only first, then for its value, then for a
-  name the release doesn't declare a secret or fixes (`secret_name_taken`).
+  name the release doesn't declare a secret or fixes (`secret_name_taken`). A
+  refused name says mobilynet's own reason beside it, as no code tells them apart.
 - **AWS:** one Secrets Manager secret per name,
   `vibe64/<deployment id>/secrets/<NAME>`, tagged as the deployment's; a set
   makes the version named by a UUID of the engine's key, a removal tags it.
