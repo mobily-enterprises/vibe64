@@ -139,6 +139,13 @@ the execution gateway's existing project environment policy. Current project
 values override the native agent's stale startup values. Read failure blocks the
 command before an execution or output directory is created. This inspection does
 not provision resources or mutate environment files under an active agent.
+The engine's own environment, which the shell broker receives whole, reaches
+the command without the session's controls and without the engine's sign-in
+(`sanitizedCommandEnvironment`): Claude's `ANTHROPIC_*` (a provider key and
+endpoint) and `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_*`, Codex's `CODEX_HOME`,
+`VIBE64_CODEX_API_KEY`, `VIBE64_CODEX_CUSTOM_HOME` and `VIBE64_CODEX_APP_SERVER_*`;
+the engine keeps them, and a project's own key of the same name comes from its
+Env (`agentCommandEngineEnvironment.unit.test.js`).
 Managed browser workers and Playwright commands resolve it in their
 registered project's context at process startup, using the owning session source.
 This read does not provision resources or project environment files. A failed

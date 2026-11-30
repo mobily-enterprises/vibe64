@@ -77,6 +77,16 @@ const AGENT_SESSION_DESKTOP_BUS_ENV_NAMES = new Set([
   "DBUS_STARTER_ADDRESS",
   "DBUS_STARTER_BUS_TYPE"
 ]);
+// The engine's own sign-in, which its environment carries and the commands it asks for (the project's own code) must
+// not: Claude's provider key and endpoint (ANTHROPIC_*) and plan token, Codex's home, key and custom home, an OpenAI
+// key. A project that needs a provider key of its own has it in its Env, which its commands get as the project's.
+const ENGINE_CREDENTIAL_ENV_PREFIXES = Object.freeze(["ANTHROPIC_", "OPENAI_"]);
+const ENGINE_CREDENTIAL_ENV_NAMES = new Set([
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CODEX_HOME",
+  "VIBE64_CODEX_API_KEY",
+  "VIBE64_CODEX_CUSTOM_HOME"
+]);
 
 /** Where the session command's wrapper, runner, socket and runs live in its host wrapper folder. */
 function wrapperHostPath(wrapperHostDir = "") {
@@ -349,6 +359,8 @@ function sanitizedCommandEnvironment(value = {}) {
       name &&
       !AGENT_SESSION_CONTROL_ENV_NAMES.has(name) &&
       !AGENT_SESSION_DESKTOP_BUS_ENV_NAMES.has(name) &&
+      !ENGINE_CREDENTIAL_ENV_NAMES.has(name) &&
+      !ENGINE_CREDENTIAL_ENV_PREFIXES.some((prefix) => name.startsWith(prefix)) &&
       !name.startsWith("VIBE64_CODEX_APP_SERVER_") &&
       name !== "VIBE64_OPENCODE_SESSION_ENV_REGISTRY" &&
       ![
