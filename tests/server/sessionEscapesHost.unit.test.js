@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -105,4 +105,41 @@ test("a session cannot move a folder above the editor's private state to read it
   assert.deepEqual(reached, []);
   const read = asSession(`cat ${quoted(secret)}`);
   assert.notEqual(read.stdout.trim(), SECRET);
+});
+
+// The editor hands root a PTY's request as a file in the workspace's payload folder, which the daemon owns, and root
+// took any of the daemon's regular files there: a session, running as the daemon, read the request (its environment)
+// and replaced it before root read it, so root ran what the session chose, as whichever account it named.
+test("a session can neither read nor replace a request the editor left for root", { skip }, (t) => {
+  const workspace = owner.slice(owner.indexOf("_") + 1);
+  const request = path.join("/var/lib/vibe64", workspace, "tmp", "managed-execution-payloads", `${randomUUID()}.json`);
+  const asked = sessionRequest("echo asked", { EDITOR_REQUEST_SECRET: "editor-request-secret" });
+  const forged = Buffer.from(`${JSON.stringify(sessionRequest("echo forged"))}\n`).toString("base64");
+  writeFileSync(request, `${JSON.stringify(asked)}\n`, { flag: "wx", mode: 0o600 });
+  t.after(() => rmSync(request, { force: true }));
+  const attack = asSession([
+    `cat ${quoted(request)}`,
+    `printf %s ${forged} | base64 -d > ${quoted(`${request}.new`)} && mv ${quoted(`${request}.new`)} ${quoted(request)}`,
+    "echo replaced"
+  ].join("; "));
+  const ran = helper({ payloadPath: request });
+  assert.deepEqual({
+    readTheRequest: attack.stdout.includes("editor-request-secret"),
+    replacedIt: attack.stdout.includes("replaced"),
+    rootRan: ran.stdout.trim()
+  }, { readTheRequest: false, replacedIt: false, rootRan: "asked" }, `${attack.stderr}\n${ran.stderr}`);
+});
+
+// The PTY engine's own request files (pty.js's exec-helper-payloads, beside the editor's temporary files) are never
+// root's to read: root takes a request file only from the workspace's payload folder.
+test("root takes a request file from the workspace's payload folder alone", { skip }, (t) => {
+  const elsewhere = path.join(account().home, "exec-helper-payloads");
+  mkdirSync(elsewhere, { mode: 0o700, recursive: true });
+  t.after(() => rmSync(elsewhere, { force: true, recursive: true }));
+  const request = path.join(elsewhere, `${randomUUID()}.json`);
+  writeFileSync(request, `${JSON.stringify(sessionRequest("echo taken"))}\n`, { mode: 0o600 });
+  const ran = helper({ payloadPath: request });
+  assert.notEqual(ran.status, 0);
+  assert.doesNotMatch(ran.stdout, /taken/u);
+  assert.match(ran.stderr, /unsafe managed execution payload path/u);
 });

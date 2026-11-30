@@ -1249,3 +1249,19 @@ test("root makes the folders a unit pins and hides, never through a link, below 
     await chmod(top, 0o700);
   }
 });
+
+// Root reads a PTY's request from the workspace's payload folder, which the daemon owns, so every session (the daemon
+// too) must never reach it: every unit hides it, and pins the workspace's tmp above it, which the daemon could rename.
+// tests/server/sessionEscapesHost.unit.test.js makes the read and the swap on a real systemd.
+test("every unit hides the editor's payload folder and pins the folder above it", async () => {
+  const owner = { home: "/home/v64d_acme", username: "v64d_acme" };
+  const unit = managedServiceUnit({ owner, servicePath: "/usr/bin", startScript: "/home/v64d_acme/services/db/start",
+    unitName: "vibe64-acme-db.service", workingDirectory: "/home/v64d_acme/services/db" }).split("\n");
+  for (const line of [
+    "BindPaths=-/var/lib/vibe64/acme/tmp",
+    "InaccessiblePaths=-/var/lib/vibe64/acme/tmp/managed-execution-payloads"
+  ]) assert.ok(unit.includes(line), `${line}\n${unit.join("\n")}`);
+  const source = await helperSource();
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedExecutionPayloadFolderLines\(owner\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+});

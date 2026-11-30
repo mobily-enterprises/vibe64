@@ -49,7 +49,7 @@ for _ in $(seq 1 90); do I exec "$vm" -- true 2> /dev/null && { up=1; break; }; 
 
 # This machine's node, and the tree (its node_modules included, never .git) at the same path, root's and read-only to
 # the workspace's account, as a host's release is. The helper is run as a file, as a host's installed helper is.
-"${incus[@]}" file push --mode 0755 "$(command -v node)" "$vm/usr/local/bin/node"
+"${incus[@]}" file push --quiet --mode 0755 "$(command -v node)" "$vm/usr/local/bin/node"
 tar -C "$tree" --exclude=./.git -cf - . | "${incus[@]}" exec "$vm" -- bash -c \
   "mkdir -p '$tree' && tar -C '$tree' --no-same-owner -xf - && chmod -R go-w '$tree' && chmod 0755 '$helper'"
 
@@ -79,13 +79,12 @@ I exec "$vm" -- bash -euo pipefail -c "
 "
 
 echo "proof: systemd $(I exec "$vm" -- systemctl --version | head -1), kernel $(I exec "$vm" -- uname -r)"
-uid=$(I exec "$vm" -- id -u "$owner")
-gid=$(I exec "$vm" -- id -g "$owner")
 log=$(mktemp)
 echo "proof: running the session escape proof as $owner"
 set +e
-I exec "$vm" --user "$uid" --group "$gid" --cwd "$tree" --env HOME="/home/$owner" \
-  --env PATH=/usr/local/bin:/usr/bin:/bin --env VIBE64_SESSION_ESCAPES_TEST_OWNER="$owner" -- \
+# As the editor runs: the account's own group first, and the shared group beside it (runuser's initgroups).
+I exec "$vm" --cwd "$tree" -- runuser -u "$owner" -- env -i HOME="/home/$owner" PATH=/usr/local/bin:/usr/bin:/bin \
+  VIBE64_SESSION_ESCAPES_TEST_OWNER="$owner" \
   node --test --test-timeout=240000 --test-reporter=spec tests/server/sessionEscapesHost.unit.test.js \
   > "$log" 2>&1
 status=$?
