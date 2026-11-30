@@ -560,7 +560,9 @@ Its query actions `vibe64.colleague.usage.topics.read` and
 `vibe64.colleague.usage.guide.read` discover and read task guides shipped under
 the application root's `docs/colleague-usage/`. The topic index is searchable and
 paged, and returns bounded metadata without guide bodies. A guide read returns
-one complete document of at most 24,000 Unicode characters and refuses a larger,
+one complete document of at most 32,000 Unicode characters (the owner raised it from
+24,000 on 30 Nov 2026 so that guides keep their detail; a guide that outgrows it
+means raising it again, never trimming the guide) and refuses a larger,
 untitled or unreadable guide. The index isolates such a refusal: it lists that
 topic ID with its reason instead of a title, logs one warning naming the file
 and its size, and keeps every other guide available. Guides are never truncated;

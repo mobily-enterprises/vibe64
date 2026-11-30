@@ -6,8 +6,13 @@ import { resolveStudioAppRoot } from "@local/vibe64-core/server/studioRoots";
 import { failure } from "./colleagueFailure.js";
 
 const topicPattern = /^[a-z][a-z0-9-]{0,63}$/u;
-const maxGuideBytes = 65536;
-const maxGuideCharacters = 24000;
+// Colleague reads a guide whole, never truncated. The owner raised the limit from 24,000 characters on 30 Nov 2026 so
+// that guides keep their detail: a guide that outgrows it means raising it again, with room to grow, never trimming
+// the guide or moving its detail behind links to fit.
+const maxGuideCharacters = 32000;
+// A guard taken before the file is read: UTF-8 spends at most 4 bytes on a character, so it never refuses a guide the
+// character limit takes.
+const maxGuideBytes = maxGuideCharacters * 4;
 
 function createColleagueUsageKnowledge({ directory = path.join(resolveStudioAppRoot({ env: process.env }), "docs/colleague-usage") } = {}) {
   const warned = new Set();
@@ -108,4 +113,4 @@ function createColleagueUsageKnowledge({ directory = path.join(resolveStudioAppR
   });
 }
 
-export { createColleagueUsageKnowledge, maxGuideCharacters };
+export { createColleagueUsageKnowledge, maxGuideBytes, maxGuideCharacters };

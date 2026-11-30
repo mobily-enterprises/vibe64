@@ -7,7 +7,9 @@ import { fileURLToPath } from "node:url";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { registerVibe64ActionContext, createVibe64ActionPolicy } from "@local/vibe64-core/server/actionContext";
 import { createColleagueActions } from "../../packages/vibe64-colleague/src/server/colleagueActions.js";
-import { createColleagueUsageKnowledge, maxGuideCharacters } from "../../packages/vibe64-colleague/src/server/usageKnowledge.js";
+import {
+  createColleagueUsageKnowledge, maxGuideBytes, maxGuideCharacters
+} from "../../packages/vibe64-colleague/src/server/usageKnowledge.js";
 import { NO_HOST_PANES } from "../../packages/vibe64-colleague/src/shared/navigationPanes.js";
 
 async function fixture(t) {
@@ -65,9 +67,9 @@ test("topic IDs cannot read outside released Markdown guides or follow links", a
 test("missing releases and malformed or oversized guides give actionable failures", async t => {
   const { directory, usage } = await fixture(t);
   assert.equal((await createColleagueUsageKnowledge({ directory: path.join(directory, "missing") }).topics()).ok, false);
-  await writeFile(path.join(directory, "large.md"), "# Large\n\n" + "x".repeat(65536));
+  await writeFile(path.join(directory, "large.md"), "# Large\n\n" + "x".repeat(maxGuideBytes));
   await assert.rejects(usage.guide({ topicId: "large" }), /too large/u);
-  await writeFile(path.join(directory, "large.md"), "# Large\n\n" + "x".repeat(24000));
+  await writeFile(path.join(directory, "large.md"), "# Large\n\n" + "x".repeat(maxGuideCharacters));
   await assert.rejects(usage.guide({ topicId: "large" }), /The large usage guide needs to be split into smaller/u);
   await writeFile(path.join(directory, "untitled.md"), "No heading\n");
   await assert.rejects(usage.guide({ topicId: "untitled" }), /no title/u);
@@ -107,7 +109,8 @@ test("an oversized, untitled or unreadable guide is listed as unavailable withou
   assert.deepEqual((await usage.topics({ query: "huge" })).topics, [huge]);
   assert.equal((await usage.topics({ query: "x".repeat(20) })).total, 0);
   assert.deepEqual(warnings, [
-    `Colleague usage guide ${path.join(directory, "huge.md")} (24008 bytes, 24008 characters) is unavailable: ${huge.error}`,
+    `Colleague usage guide ${path.join(directory, "huge.md")} (${maxGuideCharacters + 8} bytes, ${maxGuideCharacters + 8} characters)`
+      + ` is unavailable: ${huge.error}`,
     `Colleague usage guide ${path.join(directory, "locked.md")} (size unknown) is unavailable: EACCES: permission denied, open '${path.join(directory, "locked.md")}'`,
     `Colleague usage guide ${path.join(directory, "untitled.md")} (11 bytes, 11 characters) is unavailable: This usage guide has no title. Its release documentation needs correction.`
   ], "each refused guide is logged once, however often the list is read");
@@ -150,7 +153,9 @@ test("all shipped public usage topics are discoverable and fit a complete bounde
   for (const filename of filenames) {
     const characters = Array.from(await readFile(new URL(filename, directory), "utf8")).length;
     assert.ok(characters <= maxGuideCharacters,
-      `${filename} has ${characters} characters; split it into guides of at most ${maxGuideCharacters} so Colleague can read it.`);
+      `${filename} has ${characters} characters, more than the ${maxGuideCharacters} Colleague reads whole: raise maxGuideCharacters `
+      + "in usageKnowledge.js with room to grow, as the owner decided on 30 Nov 2026, rather than trimming the guide or moving its "
+      + "detail out.");
   }
   const topics = [];
   let offset = 0;
