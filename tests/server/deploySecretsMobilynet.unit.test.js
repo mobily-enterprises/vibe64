@@ -260,11 +260,19 @@ test("mobilynet: every App Service the adapter makes takes the deployment's app'
   assert.deepEqual(live.map((one) => one.secrets.STRIPE_KEY), [SENTINEL, SENTINEL]);
 });
 
-test("mobilynet: a machine's app's secrets apply now; a restore-only one is listed, never read, set or removed", async () => {
+test("mobilynet: a machine's app's secrets apply now, marked by the settings its release declares; a restore-only one is listed, never read, set or removed, and a name the release fixes is refused", async () => {
   const person = personOver();
   const vps = person.standIn.machines.add(person.projectId, { name: "control" });
-  person.standIn.machines.addApp(vps, { name: "control", version: "1" });
-  person.standIn.secrets.declare(vps, "control", { SECRETS_KEY: { required: true, restoreOnly: true }, MAIL_PASSWORD: { required: true } });
+  // The settings the release the app runs declares, with mobilynet's marks: the stand-in's one model of them.
+  person.standIn.machines.addApp(vps, {
+    name: "control",
+    version: "1",
+    declaredSettings: [
+      { name: "SECRETS_KEY", secret: true, required: true, operatorOnly: true },
+      { name: "MAIL_PASSWORD", secret: true, required: true },
+      { name: "SITE_NAME", value: "Control" }
+    ]
+  });
   person.standIn.secrets.restore(vps, "control", "SECRETS_KEY", SENTINEL);
   const secrets = person.adapter.secretsOf({ vps, app: "control" });
   assert.equal(secrets.applies, "now");
@@ -285,6 +293,14 @@ test("mobilynet: a machine's app's secrets apply now; a restore-only one is list
   assert.equal(required.status, 422);
   assert.equal((await secrets.read("MAIL_PASSWORD", { authenticatorCode: person.standIn.authenticatorCode(person.token) })).value, "mail-1");
   await refusedWith(secrets.read("NEVER_SET", { authenticatorCode: person.standIn.authenticatorCode(person.token) }), "secret_not_found");
+
+  // One writer per name: the release fixes SITE_NAME, so no secret takes it; the app's view shows mobilynet's marks alone.
+  const fixed = await refusedWith(secrets.set("SITE_NAME", "Mine", { idempotencyKey: "site" }), "secret_name_taken");
+  assert.equal(fixed.status, 422);
+  assert.match(fixed.message, /Set by its release/u);
+  assert.equal(person.standIn.secrets.machine(vps, "control").SITE_NAME, undefined);
+  assert.deepEqual(Object.keys(person.standIn.machines.app(vps, "control").declaredSettings[2]).sort(), ["description", "name", "operatorOnly", "required", "secret", "type"]);
+  assert.equal(person.standIn.secrets.declare, undefined, "no second model: the marks are the release's declared settings");
   assert.ok(!JSON.stringify([person.standIn.requests(), person.standIn.events(), person.entries]).includes(SENTINEL));
 });
 
