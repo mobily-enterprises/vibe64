@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { serializeByKey, writeJsonFileAtomic } from "./atomicFile.js";
+import { privateProjectRoot } from "./privateStores.js";
 
 import { isMissingPathError, isPlainObject, vibe64Error } from "./core.js";
 import {
@@ -19,6 +20,9 @@ const ENV_USER_VALUE_SOURCE = "user";
 // Every session of a project shares its one values file; changes queue per file.
 const envUserValuesUpdates = new Map();
 
+// A project's Development Env values are in the editor's private state (privateStores.js), below the project's own
+// folder there, which no session, agent or Preview reads; projects/<key>/env/user-values.json, where editors before
+// 1 Dec 2026 kept them, is only converted (convertFormerStores), never read.
 function envUserValuesPath(projectRuntimeRoot = "") {
   const root = toText(projectRuntimeRoot);
   if (!root) {
@@ -27,7 +31,7 @@ function envUserValuesPath(projectRuntimeRoot = "") {
       "vibe64_env_user_values_root_required"
     );
   }
-  return path.join(path.resolve(root), ENV_USER_VALUES_DIR, ENV_USER_VALUES_FILE);
+  return path.join(privateProjectRoot(root), ENV_USER_VALUES_DIR, ENV_USER_VALUES_FILE);
 }
 
 async function readEnvUserValuesFile(filePath = "") {
@@ -129,7 +133,7 @@ async function saveEnvUserValues({
   await serializeByKey(envUserValuesUpdates, filePath, async () => {
     const state = normalizeEnvUserValuesState(await readEnvUserValuesFile(filePath));
     applyEnvUserValues(state, environment, values);
-    await writeJsonFileAtomic(filePath, normalizeEnvUserValuesState(state), { fileMode: 0o600 });
+    await writeJsonFileAtomic(filePath, normalizeEnvUserValuesState(state), { directoryMode: 0o700, fileMode: 0o600 });
   });
   return readEnvUserValues({
     projectRuntimeRoot
