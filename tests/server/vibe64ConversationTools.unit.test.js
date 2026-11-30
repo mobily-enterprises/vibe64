@@ -68,15 +68,18 @@ test("the native JSKIT catalogue exposes bounded conversation contracts without 
   const catalog = createServiceToolCatalog(actions, { maxDirectTools: 100 });
   const context = { surface: "app" };
   const toolSet = catalog.resolveToolSet(context);
-  assert.equal(toolSet.tools.length, 45);
+  // 45 actions, then the catalogue's reader of a cut result, which is no action.
+  assert.equal(toolSet.tools.length, 46);
+  assert.equal(toolSet.tools.at(-1).name, "assistant_result_read");
+  const actionTools = toolSet.tools.slice(0, -1);
   // Main's goal controls; the host offers them only to Main Claude's admitted turns.
-  assert.deepEqual(toolSet.tools.filter(tool => tool.actionId.startsWith("vibe64.terminals.main-goal.")).map(tool => tool.actionId).sort(),
+  assert.deepEqual(actionTools.filter(tool => tool.actionId.startsWith("vibe64.terminals.main-goal.")).map(tool => tool.actionId).sort(),
     ["vibe64.terminals.main-goal.block", "vibe64.terminals.main-goal.pause", "vibe64.terminals.main-goal.resume"]);
   assert.equal(toolSet.tools.some(tool => tool.actionId === "vibe64.sessions.pin"), true);
   assert.equal(toolSet.tools.some(tool => tool.actionId === "vibe64.sessions.conversation.rewind"), false);
-  assert.equal(toolSet.tools.some((tool) => tool.actionId.includes("attachment")), false);
+  assert.equal(actionTools.some((tool) => tool.actionId.includes("attachment")), false);
   // Saved history is read as commits and file names, never diff text.
-  assert.deepEqual(toolSet.tools.filter((tool) => tool.actionId.startsWith("vibe64.repository.")).map((tool) => tool.actionId).sort(),
+  assert.deepEqual(actionTools.filter((tool) => tool.actionId.startsWith("vibe64.repository.")).map((tool) => tool.actionId).sort(),
     ["vibe64.repository.history.files.inspect", "vibe64.repository.history.inspect"]);
   for (const actionId of ["vibe64.terminals.agent-plan-usage.read", "vibe64.terminals.work-plan.archive", "vibe64.terminals.work-plan.restore"]) {
     assert.equal(toolSet.tools.some(tool => tool.actionId === actionId), true, actionId);

@@ -58,8 +58,8 @@ const notices = f => f.published.map(event => [event.realtime.event, event.realt
 
 test("Colleague reads and rewrites the notes; clearing is the learner's browser action only", async t => {
   const f = await fixture(t);
-  assert.deepEqual(f.toolSet.tools.map(value => value.actionId).sort(),
-    ["vibe64.training.learner-notes.read", "vibe64.training.learner-notes.update"]);
+  assert.deepEqual(f.toolSet.tools.map(value => value.actionId ?? value.name).sort(),
+    ["assistant_result_read", "vibe64.training.learner-notes.read", "vibe64.training.learner-notes.update"]);
   for (const name of ["learner-notes.read", "learner-notes.update"]) {
     const definition = f.definitions.find(value => value.id === `vibe64.training.${name}`);
     assert.deepEqual(definition.channels, VIBE64_QUERY.channels, `${name} uses the default channels`);

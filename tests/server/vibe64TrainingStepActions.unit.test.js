@@ -120,7 +120,8 @@ const changed = f => f.published.map(event => [event.realtime.event, event.realt
 
 test("browser-only step actions are api-only and absent from Colleague's tools; reader and check tools carry output schemas", async t => {
   const f = await fixture(t);
-  assert.deepEqual(f.toolSet.tools.map(value => value.actionId).sort(), ASSISTANT.map(value => `vibe64.training.${value}`).sort());
+  assert.deepEqual(f.toolSet.tools.map(value => value.actionId ?? value.name).sort(),
+    ["assistant_result_read", ...ASSISTANT.map(value => `vibe64.training.${value}`)].sort());
   for (const name of BROWSER_ONLY) {
     const definition = f.definitions.find(value => value.id === `vibe64.training.${name}`);
     assert.deepEqual(definition.channels, ["api"], name);

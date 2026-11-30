@@ -47,8 +47,8 @@ async function withDatabaseTools(run) {
 
 test("database control tools share native authority and project/session identity without disclosing SQL or connections", async () => {
   await withDatabaseTools(async ({ actions, calls, execute, slug, state, toolSet }) => {
-    assert.deepEqual(toolSet.tools.map(({ actionId }) => actionId).sort(), [
-      "vibe64.database.query.cancel", "vibe64.database.schema.refresh", "vibe64.database.state.read"
+    assert.deepEqual(toolSet.tools.map(({ actionId, name }) => actionId ?? name).sort(), [
+      "assistant_result_read", "vibe64.database.query.cancel", "vibe64.database.schema.refresh", "vibe64.database.state.read"
     ]);
     const summary = { database: "catalogue", engine: "postgresql", refreshedAt: state.result.schema.refreshedAt, objectCount: 1, schemaCount: 1 };
     const response = await execute("state.read");

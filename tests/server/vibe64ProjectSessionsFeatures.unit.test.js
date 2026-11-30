@@ -41,7 +41,10 @@ test("session discovery pages every archived/open identity through canonical too
     .map(action => ({ ...action, channels: ["api", "automation"], surfaces: ["app"] })) });
   const catalog = createServiceToolCatalog(actions), context = { channel: "automation", surface: "app" };
   const toolSet = catalog.resolveToolSet(context);
-  for (const tool of toolSet.tools) {
+  // Both list actions, then the catalogue's reader of a cut result, which pages nothing.
+  assert.deepEqual(toolSet.tools.map(tool => tool.actionId ?? tool.name).sort(),
+    ["assistant_result_read", "vibe64.sessions.archived.list", "vibe64.sessions.list"]);
+  for (const tool of toolSet.tools.filter(tool => tool.actionId)) {
     assert.doesNotThrow(() => catalog.toOpenAiToolSchema(tool));
     const seen = [];
     const execute = input => catalog.executeToolCall({ toolName: tool.name, toolSet, context,

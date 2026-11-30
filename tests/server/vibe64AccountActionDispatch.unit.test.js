@@ -162,7 +162,7 @@ test("Colleague reads every saved provider's readiness through the original owne
   const catalog = createServiceToolCatalog(actions);
   const context = { channel: "automation", surface: "app" };
   const toolSet = catalog.resolveToolSet(context);
-  assert.deepEqual(toolSet.tools.map(tool => tool.actionId), ["vibe64.accounts.ai-connections.list"]);
+  assert.deepEqual(toolSet.tools.map(tool => tool.actionId ?? tool.name), ["vibe64.accounts.ai-connections.list", "assistant_result_read"]);
   const tool = toolSet.tools[0];
   assert.doesNotThrow(() => catalog.toOpenAiToolSchema(tool));
   const execute = (input = {}) => catalog.executeToolCall({ toolName: tool.name, toolSet, context,

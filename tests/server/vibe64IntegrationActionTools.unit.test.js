@@ -53,8 +53,8 @@ async function withIntegrationTools(run) {
 
 test("integration tools expose metadata through the same authorized session action without source or credentials", async () => {
   await withIntegrationTools(async ({ actions, calls, execute, slug, state, toolSet }) => {
-    assert.deepEqual(toolSet.tools.map(({ actionId }) => actionId).sort(), [
-      "vibe64.source-editor.integrations.providers.read", "vibe64.source-editor.integrations.read", "vibe64.source-editor.integrations.save", "vibe64.source-editor.integrations.setup"
+    assert.deepEqual(toolSet.tools.map(({ actionId, name }) => actionId ?? name).sort(), [
+      "assistant_result_read", "vibe64.source-editor.integrations.providers.read", "vibe64.source-editor.integrations.read", "vibe64.source-editor.integrations.save", "vibe64.source-editor.integrations.setup"
     ]);
     const response = await execute("integrations.read");
     assert.equal(response.ok, true, JSON.stringify(response));
