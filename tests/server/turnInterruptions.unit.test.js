@@ -257,3 +257,102 @@ test("the red entry and the AI's note say what happened, with the time in UTC on
   assert.match(resumeNoteForAi({ key: "u", cause: "update", at: interruption.at }),
     /^\[Vibe64 note: your previous turn was interrupted\. Vibe64 was updated at 04:18 UTC, which stopped this turn\. Vibe64 resumed/u);
 });
+
+test("an AI account's usage limit in each engine's words, with when it resets, and Prompt is too long while it holds", () => {
+  const at = Date.parse("2026-11-30T14:39:10.000Z");
+  const ended = (error, options = {}) => turnEnding({ state: "failed", error }, { now: at, ...options });
+  // Claude Code names the limit and its reset in its own time zone: a time within the day, a date (and a year that
+  // is not this one) beyond it, " · progress saved" after it when it says so.
+  assert.deepEqual(ended("You've hit your session limit · resets 3:30pm (UTC)"),
+    { cause: "usage-limit", detail: "You've hit your session limit", resetAt: "2026-11-30T15:30:00.000Z" });
+  assert.deepEqual(ended("You've hit your weekly limit · resets Dec 4, 4pm (Australia/Perth) · progress saved"),
+    { cause: "usage-limit", detail: "You've hit your weekly limit · progress saved", resetAt: "2026-12-04T08:00:00.000Z" });
+  assert.equal(ended("You've hit your Opus limit · resets Jan 2, 2027, 3:30pm (UTC)", { now: Date.parse("2026-12-30T10:00:00.000Z") }).resetAt,
+    "2027-01-02T15:30:00.000Z");
+  assert.deepEqual(ended("You've hit your team's shared budget · your session limit resets 4pm (UTC)"),
+    { cause: "usage-limit", detail: "You've hit your team's shared budget", resetAt: "2026-11-30T16:00:00.000Z" });
+  // A time without its date is the next one: past midnight, it is tomorrow's.
+  assert.equal(ended("You've hit your session limit · resets 12:30am (UTC)", { now: Date.parse("2026-11-30T23:50:00.000Z") }).resetAt,
+    "2026-12-01T00:30:00.000Z");
+  // Codex names it in the time zone it runs in, Vibe64's own.
+  const local = new Date(at);
+  let today = new Date(local.getFullYear(), local.getMonth(), local.getDate(), 15, 30).getTime();
+  if (today < at - 3_600_000) today = new Date(local.getFullYear(), local.getMonth(), local.getDate() + 1, 15, 30).getTime();
+  assert.deepEqual(ended("You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit " +
+    "https://chatgpt.com/settings/usage to purchase more credits or try again at 3:30 PM."), {
+    cause: "usage-limit",
+    detail: "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits",
+    resetAt: new Date(today).toISOString()
+  });
+  assert.equal(ended("You’ve hit your usage limit. Try again at Dec 1st, 2026 3:30 PM.").resetAt,
+    new Date(2026, 11, 1, 15, 30).toISOString());
+  // Claude Code's older words carry the reset's epoch seconds.
+  assert.equal(ended("Claude AI usage limit reached|1796056200").resetAt, "2026-11-30T16:30:00.000Z");
+  // Limits and exhausted credit that name no reset, in Claude Code's, Codex's and the providers' words.
+  for (const words of [
+    "You've reached your Fable limit.",
+    "You've hit your monthly spend limit · raise it at claude.ai/settings/usage",
+    "You're out of usage credits. Switch to another model to continue.",
+    "You've hit your team's shared budget. Switch to another model to continue.",
+    "Your org is out of usage · contact your admin",
+    "You hit your spend cap set in your workspace. Increase your spend cap to continue.",
+    "Insufficient Balance",
+    "You exceeded your current quota, please check your plan and billing details."
+  ]) {
+    const ending = ended(words);
+    assert.deepEqual([ending.cause, ending.resetAt], ["usage-limit", undefined], words);
+  }
+  // A reset a day in the past, or months ahead, is not one Vibe64 waits for.
+  assert.equal(ended("Claude AI usage limit reached|1767225600").resetAt, undefined);
+  assert.equal(ended("You've hit your session limit · resets 3:30pm (Not/AZone)").resetAt, undefined);
+
+  // Claude can't compact its context while its account's limit holds: the prompt it then sends is too long. That is
+  // the limit, which resets when it said, not the AI's own error.
+  const history = [{ key: "m:t1", at: "2026-11-30T14:39:10.000Z", cause: "usage-limit", resumedAt: "2026-11-30T14:39:10.000Z",
+    resetAt: "2026-11-30T15:30:00.000Z" }];
+  const tooLong = (now, error = "Prompt is too long") => turnEnding({ state: "failed", error }, { now: Date.parse(now), history });
+  assert.deepEqual(tooLong("2026-11-30T14:40:35.000Z"), { cause: "usage-limit", resetAt: "2026-11-30T15:30:00.000Z",
+    detail: "Prompt is too long, as the AI can't free room in its context until the limit resets" });
+  assert.equal(tooLong("2026-11-30T14:40:35.000Z", "Codex ran out of room in the model's context window.").cause, "usage-limit");
+  assert.equal(tooLong("2026-11-30T15:31:00.000Z").cause, "failed", "once the limit has reset it is the AI's error");
+  assert.equal(turnEnding({ state: "failed", error: "Prompt is too long" }, { now: at }).cause, "failed", "and without a limit");
+  assert.equal(tooLong("2026-11-30T14:40:35.000Z", "Model refused the request.").cause, "failed");
+});
+
+test("a usage limit's red entry says when the limit resets, on the viewer's clock, and that Vibe64 resumes the turn then", () => {
+  const limit = { key: "m:t", cause: "usage-limit", at: "2026-11-30T14:39:10.000Z", detail: "You've hit your session limit",
+    resetAt: "2026-11-30T15:30:00.000Z" };
+  const waiting = interruptionNotice(limit, "resuming", { resumeAt: "2026-11-30T15:31:00.000Z" });
+  assert.equal(waiting.text,
+    "The AI account reached its usage limit at 14:39 UTC: You've hit your session limit.\nThe limit resets at 15:30 UTC; Vibe64 resumes it then.");
+  assert.deepEqual(waiting.data.vibe64TurnInterruption, { cause: "usage-limit", at: limit.at, outcome: "resuming", detail: limit.detail,
+    resetAt: limit.resetAt, resumeAt: "2026-11-30T15:31:00.000Z" });
+  // The viewer's clock: the time, and its day when asked.
+  const perth = (at, { date = false } = {}) => {
+    const time = new Date(at).toLocaleTimeString("en-AU", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Australia/Perth" });
+    return date ? `${new Date(at).toLocaleDateString("en-AU", { day: "numeric", month: "short", timeZone: "Australia/Perth" })}, ${time}` : time;
+  };
+  assert.deepEqual(turnInterruptionLines(waiting.data.vibe64TurnInterruption, perth),
+    ["The AI account reached its usage limit at 22:39: You've hit your session limit.", "The limit resets at 23:30; Vibe64 resumes it then."]);
+  // A reset more than half a day after the stop names its day.
+  const weekly = interruptionNotice({ ...limit, detail: "You've hit your weekly limit", resetAt: "2026-12-04T08:00:00.000Z" }, "resuming",
+    { resumeAt: "2026-12-04T08:01:00.000Z" });
+  assert.equal(weekly.text.split("\n")[1], "The limit resets at Dec 4, 08:00 UTC; Vibe64 resumes it then.");
+  assert.match(perth("2026-12-04T08:00:00.000Z", { date: true }), /^4 Dec.* 16:00$/u);
+  assert.equal(turnInterruptionLines(weekly.data.vibe64TurnInterruption, perth)[1],
+    `The limit resets at ${perth("2026-12-04T08:00:00.000Z", { date: true })}; Vibe64 resumes it then.`);
+  assert.equal(interruptionNotice(limit, "resumed").text.split("\n")[1], "Resumed after the usage limit reset.");
+  assert.equal(interruptionNotice(limit, "loop").text.split("\n")[1],
+    "Not resumed: stopped: the AI account reached its usage limit three times in a row while it ran. Choose Continue to try again.");
+  // With no reset known, it waits for the person, as before.
+  const unknown = interruptionNotice({ key: "m:t", cause: "usage-limit", at: limit.at, detail: "You're out of usage credits" }, "usage-limit");
+  assert.equal(unknown.text, "The AI account reached its usage limit at 14:39 UTC: You're out of usage credits.\n" +
+    "Not resumed: choose Continue, or send a message, once the limit resets.");
+  // The loop rule keeps each interruption's reset, which tells a later Prompt is too long from the AI's own error.
+  assert.equal(nextTurnInterruptions([], { ...limit }, Date.parse(limit.at)).entry.resetAt, limit.resetAt);
+});
+
+test("Claude Code's Context limit reached is its context, not a usage limit", () => {
+  const ending = turnEnding({ state: "failed", error: "Context limit reached · /compact or /clear to continue" });
+  assert.deepEqual([ending.cause, ending.detail], ["failed", "Context limit reached · /compact or /clear to continue"]);
+});

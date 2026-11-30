@@ -241,6 +241,50 @@ for (const [name, error, outcome, line] of [
   });
 }
 
+test("a turn its AI account's usage limit ended continues by itself once the limit resets; Prompt is too long while it holds is the limit", async t => {
+  const h = await runningTurn(t);
+  const ended = (turnId, error) => h.f.service.afterTurn("session-1",
+    { payload: { agentRun: { active: false, state: "failed", providerTurnId: turnId, error } } }, h.f.context);
+  // Claude Code names the reset on its own clock, here UTC: in about two hours.
+  const reset = new Date(Math.ceil((Date.now() + 2 * 3_600_000) / 60_000) * 60_000);
+  const hours = reset.getUTCHours();
+  const words = `${hours % 12 || 12}:${String(reset.getUTCMinutes()).padStart(2, "0")}${hours < 12 ? "am" : "pm"}`;
+  await ended("turn-1", `You've hit your session limit · resets ${words} (UTC)`);
+  assert.equal(h.f.sends.length, 1, "nothing is sent while the limit holds");
+  const waiting = h.f.state();
+  assert.equal(waiting.status, "waiting");
+  assert.ok(waiting.followup, "its resume is prepared");
+  assert.equal(waiting.resumeAt, new Date(reset.getTime() + 60_000).toISOString(), "it continues a minute after the reset");
+  assert.match(waiting.error, /usage limit/u);
+  assert.deepEqual(h.entries().map(entry => [entry.cause, entry.outcome, entry.resetAt]), [["usage-limit", "resuming", reset.toISOString()]]);
+  assert.match(h.notices()[0].text,
+    /^The AI account reached its usage limit at \d\d:\d\d UTC: You've hit your session limit\.\nThe limit resets at \d\d:\d\d UTC; Vibe64 resumes it then\.$/u);
+
+  // The person chooses Continue before the reset. Claude can't compact its context while the limit holds and says the
+  // prompt is too long: that is the limit, and the turn still continues once it resets.
+  await h.f.service.send("session-1", { messageId: "continue-1", reviewAction: "retry" }, h.f.context);
+  assert.equal(h.f.sends.length, 2);
+  await ended(h.f.state().turnId, "Prompt is too long");
+  const again = h.f.state();
+  assert.equal(again.status, "waiting");
+  assert.equal(again.resumeAt, waiting.resumeAt);
+  const latest = h.entries().at(-1);
+  assert.deepEqual([latest.cause, latest.outcome, latest.resetAt], ["usage-limit", "resuming", reset.toISOString()]);
+  assert.match(h.notices().at(-1).text, /^The AI account reached its usage limit at \d\d:\d\d UTC: Prompt is too long, as the AI can't free room in its context until the limit resets\.\nThe limit resets at /u);
+
+  // Its time comes (here at once): the same server continues it, once.
+  h.f.metadata.assistant_routing_request = JSON.stringify({ ...again, resumeAt: new Date(Date.now() - 1).toISOString() });
+  await h.f.service.reconcile("session-1", h.f.context);
+  const deadline = Date.now() + 5_000;
+  while (h.f.sends.length < 3) {
+    assert.ok(Date.now() < deadline, "the waiting resume is sent");
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(h.f.state().status, "working");
+  assert.equal(h.entries().at(-1).outcome, "resumed");
+  assert.match(h.notices().at(-1).text, /\nResumed after the usage limit reset\.$/u);
+});
+
 test("a message the previous server never sent is sent once; one it may have sent is checked, never repeated", async t => {
   const h = await runningTurn(t);
   // The server died while preparing to send: no attempt was made.

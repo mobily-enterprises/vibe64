@@ -121,6 +121,23 @@ test("each state says what waits and when it goes on: interrupted, resuming by i
   assert.equal(plain.headline, "Did the AI get your request?");
 });
 
+test("a request waiting for its AI account's usage limit to reset says so and when it continues, with the day when it is not soon", () => {
+  // The clock gives the day too when asked.
+  const dayClock = (at, { date = false } = {}) => date ? "Dec 4, 08:01" : "15:31";
+  const limited = request("implementation", "pending", {
+    error: "The AI account reached its usage limit. Vibe64 continues this turn once it resets: choose Continue to try sooner, or Stop to leave it.",
+    interruptions: [{ key: "m:t", at: "2026-11-30T14:39:10.000Z", cause: "usage-limit", resumedAt: "2026-11-30T14:39:10.000Z",
+      resetAt: "2026-11-30T15:30:00.000Z" }],
+    resumeAt: "2026-11-30T15:31:00.000Z"
+  });
+  const soon = assistantNextStep({ clock: dayClock, request: limited, step: implementing });
+  assert.deepEqual([soon.state, soon.headline, soon.supporting, soon.primary.label, soon.secondary],
+    ["resuming", "Item 2 of 3, Replies join their thread waits for the usage limit", "Vibe64 continues it at 15:31, once the limit resets.",
+      "Continue", { kind: "stop", label: "Stop" }]);
+  const weekly = assistantNextStep({ clock: dayClock, request: { ...limited, resumeAt: "2026-12-04T08:01:00.000Z" }, step: implementing });
+  assert.equal(weekly.supporting, "Vibe64 continues it at Dec 4, 08:01, once the limit resets.");
+});
+
 test("decisions come first: questions, Implement plan, and the full test suite's Yes and No", () => {
   const questions = next({ request: request("implementation", "pending"), step: implementing, questions: 2 });
   assert.deepEqual([questions.state, questions.headline, questions.primary], ["needs-you", "Item 2 of 3, Replies join their thread needs you", null]);
