@@ -2457,8 +2457,9 @@ message, a turn's metadata and a dropped reply). An engine coming back to a chat
 needs only what changed after the revision it saw, which the changeover saves as
 its `seenThrough`. Release 12's history (version 3) said nothing about its
 turns' revisions, so finding the history turns changed after a revision meant
-opening every segment: each send read the whole chat (4.3 MB and about 0.5 s at
-12,000 turns). Version 4 keeps them:
+opening every segment: each send read the whole chat, more than once (71 MB in
+1.1 s at 12,000 turns of a long-lived chat's size, about 22 MB of history; 229 KB
+in 22 ms now). Version 4 keeps them:
 
 - the current file's snapshot is version 4, and its `history` header adds
   `"revision":n`, the largest revision among its history's turns;
