@@ -13,8 +13,8 @@ import { releaseNameProblem } from "./environment.js";
 //   removes it (`services:manage`), `404` when none; `GET …/{name}` reads one value (`secrets:read`, the read rule
 //   below), `Cache-Control: no-store`. A name the release of a service taking them fixes or a link fills is refused
 //   `422` under `name`, as is a name mobilynet sets itself; a value empty, past 4096 characters or with a NUL under
-//   `value`. An app holds at most 100 (mobilynet's requireRoom): a new name past them is refused `422` under `name`,
-//   nothing written, so a list and a refresh's take hold every one.
+//   `value`. An app holds at most 100 (mobilynet's requireRoom): a new name past them is refused `422` under `name`
+//   with the field code `app_secrets_full`, nothing written, so a list and a refresh's take hold every one.
 // - A machine app's secrets (mobilynet's vpsAppSecrets.js): the values it holds under the names its release declares
 //   secret, neither fixed by the release nor filled by a link. `GET /v1/vps/{v}/apps/{app}/secrets` (`vps:read`) lists
 //   them, each with whether its declaration requires it and marks it restore only (mobilynet's `operatorOnly`), and
@@ -25,8 +25,9 @@ import { releaseNameProblem } from "./environment.js";
 //   `name`, `409 setting_restore_only`, then under `value`, then under `name` a name the app doesn't declare, declares
 //   but not as a secret, or its release fixes. The existing `DELETE /v1/vps/{v}/apps/{app}/settings/{name}`
 //   (`vps:manage`) removes one, `202 { app, operation }`, refusing in mobilynet's order (machineApps.js deleteSetting)
-//   a restore-only one `422` under its name, then one the app doesn't hold `404`, then a required one `422` under its
-//   name. Only a restore writes a restore-only one (the stand-in's `restore` control).
+//   a restore-only one `422` under its name with the field code `setting_restore_only`, then one the app doesn't hold
+//   `404`, then a required one `422` under its name. Only a restore writes a restore-only one (the stand-in's `restore`
+//   control). A refusal's `details.fieldCodes` names mobilynet's code of each field that has one, there only then.
 //
 // The read rule (the design's "owner present"): beside `secrets:read`, a key a person made (a creator) needs that
 // person's fresh authenticator code in `MobilyNet-Authenticator-Code`, each code good for one read, as mobilynet's
@@ -80,7 +81,10 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
   /** Each value read, by project, for the hourly limit. @type {Array<{ projectId: string, at: number }>} */
   const reads = [];
 
-  const invalid = (fieldErrors) => failure(422, "validation_failed", `Check ${Object.keys(fieldErrors).join(", ")}.`, { fieldErrors });
+  // A refusal of fields, with mobilynet's code of each that has one (`fieldCodes`, only then).
+  const invalid = (fieldErrors, fieldCodes = null) => failure(422, "validation_failed", `Check ${Object.keys(fieldErrors).join(", ")}.`, {
+    fieldErrors, ...(fieldCodes ? { fieldCodes } : {})
+  });
   const appKey = (projectId, app) => `${projectId}\u0000${app}`;
   const heldOf = (store, key) => {
     if (!store.has(key)) store.set(key, new Map());
@@ -145,7 +149,9 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
         if (why) return invalid({ name: why });
         const valued = valueProblem(body?.value);
         if (valued) return invalid({ value: valued });
-        if (!held.has(name) && held.size >= LIST_MAX) return invalid({ name: `An app holds at most ${LIST_MAX} secrets: remove one first.` });
+        if (!held.has(name) && held.size >= LIST_MAX) {
+          return invalid({ name: `An app holds at most ${LIST_MAX} secrets: remove one first.` }, { name: "app_secrets_full" });
+        }
         const made = { id: nextId("asr"), value: body.value, setAt: at(), setBy: caller.id };
         held.set(name, made);
         emit(projectId, "app.secret_set", resource, { app, name, keyId: caller.id });
@@ -205,7 +211,7 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
     const operation = () => ({ id: nextId("op"), kind: "app", state: "queued", vpsId: machine.id, error: null, createdAt: at(), finishedAt: null });
     if (settings) {
       if (method !== "DELETE") return null;
-      if (marks(name).restoreOnly) return invalid({ [name]: operatorOnlyProblem(name) });
+      if (marks(name).restoreOnly) return invalid({ [name]: operatorOnlyProblem(name) }, { [name]: "setting_restore_only" });
       if (!held.has(name)) return world.notFound("setting");
       if (marks(name).required) return invalid({ [name]: "The app requires it: give it a new value instead." });
       held.delete(name);

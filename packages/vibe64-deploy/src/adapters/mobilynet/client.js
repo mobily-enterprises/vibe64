@@ -715,7 +715,8 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
      * `restoreOnly`, never a value. Reading one (`secrets:read`) takes an app secret's proof; setting one (`vps:manage`)
      * reaches the app at once (`{ app, operation, secret }`); removing a setting (`vps:manage`, `{ app, operation }`)
      * refuses a required one `422` under its name. A restore-only one is `409 setting_restore_only` to a read and a set,
-     * and `422` under its name to a removal. @param {string} vpsId @param {string} app
+     * and `422` under its name to a removal, with the field code `setting_restore_only` (`details.fieldCodes`, from
+     * mobilynet's release 3). @param {string} vpsId @param {string} app
      */
     listVpsAppSecrets: async (vpsId, app) => (await call("GET", `${appsPath(vpsId, app)}/secrets`)).items,
     /** @param {string} vpsId @param {string} app @param {string} name @param {{ authenticatorCode?: string }} [proof] */

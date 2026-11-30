@@ -880,7 +880,8 @@ gives itself, a resource binds or the Stack fixes (`secretNameProblem`), and a
 value of 1 to 4096 characters with no NUL (`secretValueProblem`). A refusal is a
 deployError with one of `SECRET_ERRORS`' codes (`secret_name_invalid`,
 `secret_value_invalid`, `secret_not_found`, `secret_restore_only`,
-`secret_name_taken`, `secret_read_refused` with its reason, `secret_conflict`),
+`secret_name_taken`, `secret_limit_reached`, `secret_read_refused` with its
+reason, `secret_conflict`),
 never tried again, and no refusal, log or report carries a value
 (`withoutValue`); a set or removal refused for another writer is tried three
 times.
@@ -936,15 +937,20 @@ named with why.
   most 10 minutes, at most 60 reads an hour. A service's own value under an app
   secret's name is refused unless its release removes it, and a name a release
   of a service taking the app's secrets fixes, or a link fills, is
-  `secret_name_taken`, as is a new name once the app holds 100 secrets, so a
-  list and a service's take hold every one. A machine's app's secrets are the
-  names the release it runs declares secret (`readVpsApp`'s
-  `declaredSettings`), and apply at once: one its operator alone sets
-  (`operatorOnly`, listed `restoreOnly`) is listed, never read, set or removed;
-  a value held under another name is neither listed nor read; a set is refused
-  restore only first, then for its value, then for a name the release doesn't
-  declare a secret or fixes (`secret_name_taken`). A refused name says
-  mobilynet's own reason beside it, as no code tells them apart.
+  `secret_name_taken`; a new name once the app holds 100 secrets is
+  `secret_limit_reached`, so a list and a service's take hold every one. A
+  machine's app's secrets are the names the release it runs declares secret
+  (`readVpsApp`'s `declaredSettings`), and apply at once: one its operator
+  alone sets (`operatorOnly`, listed `restoreOnly`) is listed, never read, set
+  or removed; a value held under another name is neither listed nor read; a set
+  is refused restore only first, then for its value, then for a name the
+  release doesn't declare a secret or fixes (`secret_name_taken`). A refused
+  name says mobilynet's own reason beside it, as no code tells them apart. A
+  restore-only removal and a full app are told apart by mobilynet's field
+  codes alone (`setting_restore_only`, `app_secrets_full`), never by its words:
+  without them, as mobilynet answers before its release 3, each stays the
+  generic refusal, saying why in mobilynet's words, as every removal refused
+  under the setting's name does.
 - **AWS:** one Secrets Manager secret per name,
   `vibe64/<deployment id>/secrets/<NAME>`, tagged as the deployment's; a set
   makes the version named by a UUID of the engine's key, a removal tags it.

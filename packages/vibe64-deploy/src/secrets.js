@@ -44,6 +44,7 @@ const SECRET_ERRORS = Object.freeze({
   secret_not_found: 404,
   secret_restore_only: 409,
   secret_name_taken: 422,
+  secret_limit_reached: 422,
   secret_read_refused: 403,
   secret_conflict: 409
 });

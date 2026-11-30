@@ -8,14 +8,17 @@
 //   keeps no revision of one, so its set time stands for it (null before mobilynet kept set times: "").
 //
 // mobilynet's refusals become secrets.js's: `404` secret_not_found; `409 setting_restore_only` secret_restore_only, as
-// is a machine app's removal of a restore-only setting, which mobilynet refuses `422` under its name in words naming
-// `mng control restore --env` (it gives that refusal no code of its own); `422` under `name` secret_name_taken, saying
-// mobilynet's own reason (the release fixes it, a link fills it, a machine's app doesn't declare it, or not as a
-// secret, or an app holding 100 secrets is given a new name), which no code tells apart, and under `value`
-// secret_value_invalid;
+// is a machine app's removal of a restore-only setting, which mobilynet refuses `422` under its name with the field
+// code `setting_restore_only`; `422` under `name` with the field code `app_secrets_full` (an app holding 100 secrets
+// given a new name) secret_limit_reached; any other `422` under `name` secret_name_taken, saying mobilynet's own
+// reason (the release fixes it, a link fills it, a machine's app doesn't declare it, or not as a secret), which no
+// code tells apart, and under `value` secret_value_invalid. Only a field code tells a refusal apart, never its words:
+// one without codes (mobilynet before its release 3) is the generic refusal, which says why in mobilynet's words (a
+// removal's under the setting's name stays mobilynet's `422`);
 // a read's `403` (or `429 authenticator_locked`) secret_read_refused with its reason. Anything else is thrown as the
 // client threw it (an unanswered or `5xx` call tried again as every call is).
 import { productionSecretsOf, secretError } from "../../secrets.js";
+import { MobilynetError } from "./client.js";
 
 // A read's refusal by mobilynet's code: its reason in secret_read_refused's details.
 const READ_REASONS = Object.freeze({
@@ -28,11 +31,14 @@ const READ_REASONS = Object.freeze({
   secret_read_key_refused: "read_key_refused"
 });
 
-// The words of mobilynet's refusal to remove a machine app's restore-only setting (appSettings.js operatorOnlyProblem).
-const RESTORE_ONLY_WORDS = /mng control restore --env/u;
-
 /** @param {string} name */
 const restoreOnly = (name) => secretError("secret_restore_only", `${name} is restore only at mobilynet: only a restore writes it.`, { name });
+
+/**
+ * The code mobilynet gives a refused field (`details.fieldCodes`), or undefined: none before its release 3.
+ * @param {any} error the client's @param {string} field
+ */
+const fieldCodeOf = (error, field) => (error?.code === "validation_failed" ? error.details?.fieldCodes?.[field] : undefined);
 
 /**
  * A write's or removal's refusal in secrets.js's words, or the error as it came.
@@ -42,7 +48,10 @@ function writeRefusal(error, name) {
   if (error?.status === 404) return secretError("secret_not_found", `mobilynet holds no secret ${name}.`, { name });
   if (error?.code === "setting_restore_only") return restoreOnly(name);
   const fields = error?.code === "validation_failed" ? error.details?.fieldErrors ?? {} : {};
-  if (fields.name) return secretError("secret_name_taken", `mobilynet refused ${name}: ${fields.name}`, { name });
+  if (fields.name) {
+    const code = fieldCodeOf(error, "name") === "app_secrets_full" ? "secret_limit_reached" : "secret_name_taken";
+    return secretError(code, `mobilynet refused ${name}: ${fields.name}`, { name });
+  }
   if (fields.value) return secretError("secret_value_invalid", `mobilynet refused the value: ${fields.value}`, { name });
   return error;
 }
@@ -66,13 +75,17 @@ function readRefusal(error, name) {
 }
 
 /**
- * A machine app's removal's refusal in secrets.js's words: a restore-only setting's is `422` under its own name, in
- * words naming mng control restore --env; anything else as a write's.
+ * A machine app's removal's refusal in secrets.js's words: a restore-only setting's is `422` under its own name with
+ * the field code `setting_restore_only`; any other under its name (a required one's, or a restore-only one's without
+ * codes) stays mobilynet's, saying why in mobilynet's words; anything else as a write's.
  * @param {any} error the client's @param {string} name
  */
 function machineRemoveRefusal(error, name) {
+  if (fieldCodeOf(error, name) === "setting_restore_only") return restoreOnly(name);
   const why = error?.code === "validation_failed" ? error.details?.fieldErrors?.[name] : undefined;
-  return typeof why === "string" && RESTORE_ONLY_WORDS.test(why) ? restoreOnly(name) : writeRefusal(error, name);
+  if (!why) return writeRefusal(error, name);
+  const { status, code, details, requestId } = error;
+  return new MobilynetError({ status, code, message: `mobilynet refused ${name}: ${why}`, details, requestId });
 }
 
 /** Runs a call, its refusal put in secrets.js's words. */
