@@ -652,6 +652,9 @@ pages in `<project state>/pages/.stars/`, through Core's personal star store,
 which starred files use too. Viewing goes through short-lived viewing links
 that name one page: the frame host and the page's files are served sandboxed, with an opaque
 origin and a Content-Security-Policy that admits only that link's own files.
+The link is the files' authority, so a host that signs people in before its
+API lets those requests through, as `@local/vibe64-pages/server/link-authority`
+names them; the frame host stays behind the sign-in.
 The client part holds the Pages list, the viewer beside the chat, the chat's
 page link cards, every page's star and the starred pages of the chat's Starred
 menu; the application places them in the Dashboard, transcripts and that menu.

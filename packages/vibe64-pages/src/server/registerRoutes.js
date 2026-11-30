@@ -141,7 +141,8 @@ function registerRoutes(http, { localhostCheckBypassed, projectContext, pages })
   });
 
   // The viewing link is the whole authority of these two: a sandboxed page
-  // sends no cookie and has an opaque origin, so no Studio check could pass.
+  // sends no cookie and has an opaque origin, so no Studio check could pass,
+  // and a host's sign-in lets the files through (pageLinkAuthority.js).
   // Both are framed on purpose, the files by the frame host's opaque origin,
   // so they keep their own headers and no frame-ancestors.
   const viewing = createActionRouteScope(vibe64RouteHttp(http, { tags: ["studio", "vibe64-pages"] }), {

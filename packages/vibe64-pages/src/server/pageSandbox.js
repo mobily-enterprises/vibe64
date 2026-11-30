@@ -10,12 +10,12 @@ import { relativePathInside } from "@local/vibe64-core/server/core";
 
 import { PAGE_STYLESHEET_PATH } from "../shared/pageLimits.js";
 import { pageFilePath } from "./pageFiles.js";
+import { PAGE_FILES_ROUTE } from "./pageLinkAuthority.js";
 import { pageStylesheet } from "./pageStylesheet.js";
 
 /** @typedef {import("./pageViewLinks.js").PageViewLink} PageViewLink */
 
 const PAGE_VIEW_ROUTE = "/api/vibe64/pages/view";
-const PAGE_FILES_ROUTE = "/api/vibe64/pages/files";
 const PAGE_FONT_PATH = "_vibe64/roboto.woff2";
 const SANDBOX = "allow-scripts allow-forms allow-modals";
 

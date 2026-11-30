@@ -7,6 +7,7 @@ always runs sandboxed: page content is untrusted.
 
 - Main: `packages/vibe64-pages/src/server/pageSandbox.js`
 - `packages/vibe64-pages/src/server/pageViewLinks.js`
+- `packages/vibe64-pages/src/server/pageLinkAuthority.js`
 - `packages/vibe64-pages/src/server/pageStylesheet.js`
 - `packages/vibe64-pages/src/server/registerRoutes.js`
 - `packages/vibe64-pages/src/client/Vibe64PageViewer.vue`
@@ -39,6 +40,16 @@ always runs sandboxed: page content is untrusted.
   page therefore cannot read Vibe64's cookies, call Vibe64's API as the viewer,
   reach another page or project, or send anything to another address. Missing
   files, other paths, links and ended links answer 404 in plain text.
+- A host that signs people in before its API lets a viewing link's files
+  through without the sign-in, and nothing else of Pages:
+  `@local/vibe64-pages/server/link-authority`'s `isPageFilesRequest(request)`
+  is true for a GET or HEAD the server routed to `/api/vibe64/pages/files/:token/*`
+  (Fastify's `request.routeOptions.url`). The page's frame and every request
+  its documents make come from an opaque origin, so they carry no SameSite
+  session cookie, and a sign-in that refused them would leave the frame on the
+  browser's blocked page (the refusal's `frame-ancestors 'self'`). The link is
+  their authority; the frame host, opened by the editor or a tab of its own
+  with the cookie, stays behind the sign-in.
 - `_vibe64/page.css` is Vibe64's stylesheet for pages: its colours as `--v64-*`
   custom properties, with a text colour and a tint for each status (done,
   running, waiting, attention, error, later, neutral), its font

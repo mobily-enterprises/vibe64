@@ -7,6 +7,7 @@
   "exports": {
     "./client": "./src/client/index.js",
     "./server/actions": "./src/server/pagesActions.js",
+    "./server/link-authority": "./src/server/pageLinkAuthority.js",
     "./server/service": "./src/server/service.js",
     "./server/types": "./src/server/types.js",
     "./shared": "./src/shared/index.js"
@@ -52,6 +53,10 @@
           {
             "subpath": "./server/actions",
             "summary": "Defines the named page actions project members use: list, read, open for viewing, archive, restore and delete an archived page."
+          },
+          {
+            "subpath": "./server/link-authority",
+            "summary": "Which requests a host's sign-in lets through for Pages: a viewing link's files, which the page's sandboxed frame asks for without a cookie, by the link alone."
           },
           {
             "subpath": "./server/service",
