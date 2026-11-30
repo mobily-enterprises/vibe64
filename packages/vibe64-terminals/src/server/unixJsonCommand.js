@@ -4,6 +4,7 @@ import { mkdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { admitSessionControlCaller } from "@local/vibe64-execution/server";
 import { vibe64ErrorResponse, vibe64StatusCode } from "@local/vibe64-core/server/serverResponses";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -293,6 +294,7 @@ function createSessionCommandServers({
         sendJsonCommandResponse(response, 200, { generationId: entry.generationId, ok: true, sessionId: entry.sessionId });
         return;
       }
+      await admitCaller(entry, request.socket);
       const result = await route.handle({
         commandService: entry.commandService,
         input,
@@ -310,6 +312,33 @@ function createSessionCommandServers({
       // A refusal answers with its own status; any other failure with its code's status.
       sendJsonCommandResponse(response, error instanceof AppError ? error.status : vibe64StatusCode(payload), errorBody(payload));
     }
+  }
+
+  // On a managed host every session can read every session's tokens, so a route also needs its caller to be the
+  // editor or a process in one of the entry's session's units (sessionPeer.js); health reveals nothing and is the
+  // editor's own check, so it needs only the token.
+  async function admitCaller(entry, socket) {
+    let caller;
+    try {
+      caller = await admitSessionControlCaller(socket, entry.sessionId);
+    } catch (cause) {
+      throw new AppError(503, `Vibe64 could not tell which work sent this ${label} request, so it refused it: ${cause.message}`, {
+        code: "vibe64_agent_control_peer_unverified"
+      });
+    }
+    if (caller.admitted) return;
+    logOperationalEvent(entry.commandService.logger, "warn", {
+      component: "vibe64.agent_controls",
+      event: "vibe64.agent_controls.peer_refused",
+      executionId: caller.executionId || "",
+      generationId: entry.generationId,
+      pid: caller.pid,
+      sessionId: entry.sessionId,
+      socketPath: entry.socketPath
+    }, "A managed assistant control refused a request from outside its session's work.");
+    throw new AppError(403, `This ${label} control belongs to another session's work, which alone may use it.`, {
+      code: "vibe64_agent_control_peer_refused"
+    });
   }
 
   function healthy(entry, sessionId, socketPath) {

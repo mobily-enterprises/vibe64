@@ -45,7 +45,9 @@ export {
 export {
   VIBE64_MANAGED_EXECUTION_REQUIRED_ENV,
   finishVibe64Workflow,
+  forgetVibe64SessionExecutions,
   installVibe64ManagedExecutionProvider,
+  noteVibe64SharedExecution,
   inspectVibe64Service,
   setVibe64WorkflowPhase,
   startVibe64Workflow,
@@ -56,6 +58,7 @@ export {
   vibe64ManagedExecutionProvider,
   vibe64ManagedExecutionRequired
 } from "./managedExecution.js";
+export { admitSessionControlCaller } from "./sessionPeer.js";
 export {
   checkpointRefRoot,
   checkpointRefs,

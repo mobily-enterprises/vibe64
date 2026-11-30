@@ -14,7 +14,7 @@ import {
 import { curatedCodexProvider } from "@local/vibe64-core/shared/curatedCodexProviders";
 import { CODEX_CUSTOM_HOME_ENV, codexProviderPaths } from "@local/vibe64-core/server/codexProviderConnections";
 import { CUSTOM_AI_PROVIDER_ID } from "@jskit-ai/assistant-core/shared/native-providers";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { codexAppServerRuntimeBaseDir } from "./agentProviderRuntimePaths.js";
 import path from "node:path";
@@ -37,6 +37,7 @@ import {
   readCodexLoginId
 } from "@local/vibe64-core/server/codexAuthState";
 import {
+  noteVibe64SharedExecution,
   operatorCliCommand,
   runVibe64Command as defaultCommandRunner,
   stableHash,
@@ -342,6 +343,10 @@ function normalizeCodexAppServerContextRecord(value = {}) {
   return isPlainObject(value) ? value : {};
 }
 
+// This editor's run. On a managed host a session's controls admit an app server this editor started alone
+// (noteVibe64SharedExecution), so one an earlier editor started is not compatible, and is replaced.
+const EDITOR_RUN = randomUUID();
+
 function codexAppServerExecutionContextHash({
   project = {},
   session = {},
@@ -350,7 +355,8 @@ function codexAppServerExecutionContextHash({
   return stableHash(JSON.stringify({
     project: normalizeCodexAppServerContextRecord(project),
     session: normalizeCodexAppServerContextRecord(session),
-    userKey: toText(userKey)
+    userKey: toText(userKey),
+    ...(vibe64ManagedExecutionProvider() ? { editorRun: EDITOR_RUN } : {})
   }));
 }
 
@@ -410,7 +416,7 @@ function codexAppServerRuntimeHost(options = {}) {
           shimDirs: codexAppServerShimDirs(options.terminalEnv)
         });
       }
-      return commandRunner({
+      const started = commandRunner({
         ...request,
         actor: "app",
         allowedRoots: request.cwd ? [request.cwd] : [],
@@ -441,6 +447,12 @@ function codexAppServerRuntimeHost(options = {}) {
         session: helper || options.session === undefined ? {} : options.session,
         shimDirs: helper ? [] : codexAppServerShimDirs(normalizedTerminalEnv),
         userKey: helper ? "" : toText(options.userKey)
+      });
+      // One app server, with no session of its own, runs every session's agent turns (each thread has its session's
+      // environment): its unit may use any of their controls.
+      return Promise.resolve(started).then((result) => {
+        if (result?.ok === true && !result.execution?.sessionId) noteVibe64SharedExecution(result.execution?.id);
+        return result;
       });
     }
   };

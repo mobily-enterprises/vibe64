@@ -43,6 +43,8 @@ import {
   commandErrorResult
 } from "./result.js";
 import {
+  forgetVibe64Execution,
+  noteVibe64SessionExecution,
   vibe64ManagedExecutionProvider,
   vibe64ManagedExecutionRequired
 } from "./managedExecution.js";
@@ -250,15 +252,21 @@ async function runVibe64Command(input = {}) {
     // Resolving a command's actor and Env takes a while on a busy host: a stop that began meanwhile still holds.
     if (serverStopBegun()) return stoppingResult(request);
     if (provider) {
-      return await provider.runCommand(request, {
-        actor,
-        baseEnv,
-        cwd,
-        env,
-        resolveArgs,
-        resolveEnv,
-        runLocal: local
-      });
+      // Its unit is named by its id, which its session's controls admit callers by.
+      noteVibe64SessionExecution(request.execution);
+      try {
+        return await provider.runCommand(request, {
+          actor,
+          baseEnv,
+          cwd,
+          env,
+          resolveArgs,
+          resolveEnv,
+          runLocal: local
+        });
+      } finally {
+        if (request.mode === "capture") forgetVibe64Execution(request.execution.id);
+      }
     }
     const managedOnly = managedOnlyRequestError(request);
     if (managedOnly) {

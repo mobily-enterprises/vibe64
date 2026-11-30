@@ -1,0 +1,112 @@
+// Which session's work sent a request to a session's control (unixJsonCommand.js). On a managed host every session
+// runs as the workspace daemon, so every session can read every other session's control tokens (their control files,
+// and their environments through /proc): a token proves nothing about who sent it. The connection does. Its caller's
+// process comes from the socket itself (SO_PEERPIDFD, a pidfd the kernel takes at connect(), which a caller cannot
+// choose), its unit from that process's cgroup (vibe64-exec-<workspace>-<execution id>.service, which root made and no
+// session can leave or join), and that unit's session from the executions this editor started (managedExecution.js).
+// Node cannot read a socket's peer, so a small fixed Python program reads it, with the connection as its stdin, from a
+// python3 only root can change; it reads the pidfd's pid again after the cgroup, so a pid reused in between is refused.
+// A person's own computer has no managed host: every session there runs as the person, and nothing is checked.
+
+import { lstat, realpath } from "node:fs/promises";
+import path from "node:path";
+
+import { execFileCommand } from "./engines/commandSpawner.js";
+import { vibe64ExecutionServesSession, vibe64ManagedExecutionProvider } from "./managedExecution.js";
+
+const PEER_READ_TIMEOUT_MS = 10_000;
+// SO_PEERPIDFD (Linux 6.5); Python names no constant for it.
+const PEER_PROCESS_PROGRAM = `
+import json, socket, sys
+peer = socket.socket(fileno=0)
+try:
+    pidfd = peer.getsockopt(socket.SOL_SOCKET, 77)
+finally:
+    peer.detach()
+def pid():
+    with open(f"/proc/self/fdinfo/{pidfd}") as info:
+        for line in info:
+            if line.startswith("Pid:"):
+                return int(line.split()[1])
+    return -1
+first = pid()
+if first <= 0:
+    sys.exit(3)
+with open(f"/proc/{first}/cgroup") as groups:
+    cgroup = groups.read()
+if pid() != first:
+    sys.exit(3)
+json.dump({"pid": first, "cgroup": cgroup}, sys.stdout)
+`;
+const EXECUTION_UNIT = /^vibe64-exec-[a-z0-9-]+-([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12})\.service$/u;
+
+let python = null;
+
+// The file and every folder above it are root's, and nobody else may change them; a sticky folder (/nix/store) lets
+// others add entries, never replace root's.
+async function onlyRootChanges(file) {
+  for (let current = file; ; current = path.dirname(current)) {
+    const entry = await lstat(current);
+    const othersWrite = (entry.mode & 0o022) !== 0 && !(entry.isDirectory() && (entry.mode & 0o1000) !== 0);
+    if (entry.uid !== 0 || othersWrite) return false;
+    if (current === path.dirname(current)) return true;
+  }
+}
+
+/** The first python3 on the editor's PATH that only root can change, by its real path. */
+async function rootPython(env = process.env) {
+  for (const folder of String(env.PATH || "").split(path.delimiter).filter((entry) => path.isAbsolute(entry))) {
+    const real = await realpath(path.join(folder, "python3")).catch(() => "");
+    if (real && await onlyRootChanges(real).catch(() => false)) return real;
+  }
+  throw new Error("No python3 that only root can change is on the editor's PATH.");
+}
+
+/**
+ * The process at the other end of a connected Unix socket, and its cgroup.
+ * @param {import("node:net").Socket} socket
+ * @returns {Promise<{ pid: number, cgroup: string }>}
+ */
+async function socketPeerProcess(socket) {
+  python ??= rootPython().catch((error) => {
+    python = null;
+    throw error;
+  });
+  const { stdout } = await execFileCommand(await python, ["-I", "-S", "-c", PEER_PROCESS_PROGRAM], {
+    env: {},
+    stdin: socket,
+    timeout: PEER_READ_TIMEOUT_MS
+  });
+  return JSON.parse(stdout);
+}
+
+/**
+ * The execution id of the managed execution unit a cgroup (/proc/<pid>/cgroup) is in, or "".
+ * @param {string} cgroup
+ */
+function executionOfCgroup(cgroup = "") {
+  const line = String(cgroup).split("\n").find((entry) => entry.startsWith("0::")) || "";
+  const unit = line.slice(3).split("/").find((part) => part.endsWith(".service")) || "";
+  const parts = EXECUTION_UNIT.exec(unit);
+  return parts ? parts.slice(1).join("-") : "";
+}
+
+/**
+ * Whether a session's control admits the caller at the other end of `socket`: on a managed host, the editor itself, or
+ * a process in a unit of one of that session's executions (or of an engine runtime that serves every session).
+ * @param {import("node:net").Socket} socket
+ * @param {string} sessionId
+ * @returns {Promise<{ admitted: boolean, executionId?: string, pid?: number }>} throws when the caller cannot be read
+ */
+async function admitSessionControlCaller(socket, sessionId) {
+  if (!vibe64ManagedExecutionProvider()) return { admitted: true };
+  const peer = await socketPeerProcess(socket);
+  if (peer.pid === process.pid) return { admitted: true, pid: peer.pid };
+  const executionId = executionOfCgroup(peer.cgroup);
+  return { admitted: vibe64ExecutionServesSession(executionId, sessionId), executionId, pid: peer.pid };
+}
+
+export {
+  admitSessionControlCaller,
+  executionOfCgroup
+};

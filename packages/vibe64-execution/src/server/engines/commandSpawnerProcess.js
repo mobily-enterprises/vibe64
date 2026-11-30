@@ -25,6 +25,8 @@ const { endAll, receive } = createCommandExecutor({
     process.stderr.write(`Vibe64's command spawner refused a message it does not know (${describeMessage(message)}) and stops.\n`);
     process.exit(70);
   },
+  // The copy of an editor's socket a spawn came with, once its command has its own.
+  releaseHandle: (handle) => handle.close(),
   // A blocking write of one small record, which the executor's cap keeps from ever waiting.
   recordStart: (id, pid) => {
     const record = Buffer.alloc(START_RECORD_BYTES);

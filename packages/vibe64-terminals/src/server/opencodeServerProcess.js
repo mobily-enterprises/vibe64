@@ -6,6 +6,7 @@ import process from "node:process";
 import {
   createVibe64ConversationExecution,
   isolatedProcessEnv,
+  noteVibe64SharedExecution,
   operatorCliCommand,
   runtimePackRoot,
   runVibe64Command,
@@ -418,12 +419,20 @@ async function createOpenCodeServerProcess({
       apiKey: String(connection?.apiKey || "")
     })),
     execution: createVibe64ConversationExecution({
-      commandRunner: request => commandRunner({
-        ...request,
-        command: "/bin/sh",
-        runtimes: VIBE64_INTERACTIVE_RUNTIME_PACKS,
-        args: ["-c", startupScript, "vibe64-opencode-server", logPath, request.command, ...request.args]
-      }),
+      commandRunner: async request => {
+        const result = await commandRunner({
+          ...request,
+          command: "/bin/sh",
+          runtimes: VIBE64_INTERACTIVE_RUNTIME_PACKS,
+          args: ["-c", startupScript, "vibe64-opencode-server", logPath, request.command, ...request.args]
+        });
+        // One server, with no session of its own, runs every session's agent turns: its unit may use any of their
+        // controls. Each editor starts its own (its private root is new).
+        if (request.mode === "detached" && result?.ok === true && !result.execution?.sessionId) {
+          noteVibe64SharedExecution(result.execution?.id);
+        }
+        return result;
+      },
       stopExecution,
       inspectExecution,
       credentialHome,

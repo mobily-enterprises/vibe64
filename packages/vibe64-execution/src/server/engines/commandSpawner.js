@@ -77,6 +77,7 @@
 
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -96,7 +97,7 @@ const EXEC_FILE_MAX_BUFFER = 1024 * 1024;
 // The boot check's command, a Node start, takes about 0.1 s through a new spawner; this only ends a hang.
 const BOOT_CHECK_TIMEOUT_MS = 30_000;
 const SPAWN_OPTIONS = new Set(["cwd", "env", "input", "stdio"]);
-const EXEC_FILE_OPTIONS = new Set(["cwd", "env", "maxBuffer", "timeout"]);
+const EXEC_FILE_OPTIONS = new Set(["cwd", "env", "maxBuffer", "stdin", "timeout"]);
 const STDIO = new Set(["ignore", "pipe"]);
 const ANSWERS = new Set(["spawn", "spawn-refused", "kill"]);
 const REPORTS = new Set([...ANSWERS, "error", "stdout", "stderr", "input-error", "exit", "close"]);
@@ -270,13 +271,13 @@ function commandTable({ send, request, onBusy, onIdle }) {
   const table = {
     children,
     /** Starts one command: its CommandChild hears everything the executor says about it. */
-    start(command, args, options, input) {
+    start(command, args, options, input, handle) {
       const id = nextId++;
       const child = new CommandChild(table, id);
       children.set(id, child);
       if (children.size === 1) onBusy();
       try {
-        table.request({ type: "spawn", id, command, args, input, options });
+        table.request({ type: "spawn", id, command, args, input, options }, handle);
       } catch (error) {
         // Nothing was sent, so nothing about it will come.
         table.forget(id);
@@ -304,7 +305,7 @@ function commandTable({ send, request, onBusy, onIdle }) {
 
 /** The executor in this process, for a process that never starts a spawner. */
 function startInProcess() {
-  const deliver = (message) => receive(message);
+  const deliver = (message, handle) => receive(message, handle);
   const table = commandTable({ send: deliver, request: deliver, onBusy: () => {}, onIdle: () => {} });
   const { receive } = createCommandExecutor({
     // Like the spawner's answers, the executor's arrive after the caller has had its turn to listen.
@@ -349,14 +350,16 @@ function startSpawner() {
       else handle?.unref();
     }
   };
-  const send = (message) => {
-    if (!failed) spawnerProcess.send(message, () => {});
+  // A socket's handle (a command's stdin) goes beside its message, as the socket itself (net.Native): the spawner gets a
+  // copy that never reads, and the editor's socket stays open and its own.
+  const send = (message, handle) => {
+    if (!failed) spawnerProcess.send(message, handle, () => {});
   };
   // Every spawn and kill is answered at once, so one left unanswered shows a stuck spawner. A request counts once it
   // has been sent, and the wait is measured from the request that found nothing outstanding, or the last answer.
-  const request = (message) => {
+  const request = (message, handle) => {
     if (failed) return;
-    send(message);
+    send(message, handle);
     if (unanswered === 0) progressAt = performance.now();
     unanswered += 1;
     watchdog ??= setTimeout(checkStuck, stuckAfterMs).unref();
@@ -484,9 +487,11 @@ function environmentText(env) {
  * session leader (outside Windows). It throws, starting nothing, for a call it cannot carry out.
  * @param {string} command
  * @param {readonly string[]} args
- * @param {{ cwd?: string, env: RuntimeEnv, input?: string | Uint8Array | null, stdio?: ("ignore" | "pipe")[] }} options
+ * @param {{ cwd?: string, env: RuntimeEnv, input?: string | Uint8Array | null,
+ *   stdio?: [("ignore" | "pipe" | import("node:net").Socket), ("ignore" | "pipe"), ("ignore" | "pipe")] }} options
  *   cwd is absolute, this process's own by default; stdio is [stdin, stdout, stderr], ["ignore", "pipe", "pipe"] by
- *   default; a stdin of "pipe" receives `input` and then ends.
+ *   default; a stdin of "pipe" receives `input` and then ends, and a stdin that is a connected Unix socket is that
+ *   socket, which stays this process's (a control's connection, whose caller the command reads).
  * @returns {CommandChild}
  */
 function spawnCommand(command, args, options) {
@@ -503,14 +508,22 @@ function spawnCommand(command, args, options) {
   if (input !== null && typeof input !== "string" && !(input instanceof Uint8Array)) {
     throw invalidCall("ERR_INVALID_ARG_TYPE", "A command's input is a string or bytes.");
   }
-  if (!Array.isArray(stdio) || stdio.length !== 3 || !stdio.every((entry) => STDIO.has(entry))) {
-    throw invalidCall("ERR_INVALID_ARG_VALUE", "A command's stdio is three of \"ignore\" and \"pipe\".");
+  const socket = stdio?.[0] instanceof net.Socket ? stdio[0] : null;
+  if (!Array.isArray(stdio) || stdio.length !== 3 || !stdio.every((entry) => entry === socket || STDIO.has(entry))) {
+    throw invalidCall("ERR_INVALID_ARG_VALUE", "A command's stdio is three of \"ignore\" and \"pipe\", or a socket as its stdin.");
   }
-  const commandOptions = { cwd, detached: process.platform !== "win32", env: environmentText(env), stdio: [...stdio] };
+  if (socket && !socket._handle) throw invalidCall("ERR_INVALID_ARG_VALUE", "A command's stdin socket is a connected one.");
+  const commandOptions = {
+    cwd,
+    detached: process.platform !== "win32",
+    env: environmentText(env),
+    stdio: socket ? ["handle", ...stdio.slice(1)] : [...stdio]
+  };
   if (usesSpawner) startCommandSpawner();
   else current ??= startInProcess();
   const startedAt = Date.now();
-  const child = current.start(command, [...args], commandOptions, input);
+  // A connected socket's own handle is what a command's stdin shares, and what the spawner's channel carries.
+  const child = current.start(command, [...args], commandOptions, input, socket?._handle);
   if (commandOptions.detached) {
     const live = { child, ending: false, startedAt };
     liveCommands.add(live);
@@ -543,17 +556,17 @@ async function endCommands({ startedBefore = Infinity, termTimeoutMs = 100, kill
  * signal or a failed start rejects with an error carrying code (the exit code, or the start's error code), signal,
  * killed (true when a timeout or maxBuffer here sent the signal), cmd, stdout and stderr. `timeout` sends SIGTERM once
  * it passes; past `maxBuffer` bytes on either output, reading stops, the command gets SIGTERM, and the call rejects
- * with ERR_CHILD_PROCESS_STDIO_MAXBUFFER.
+ * with ERR_CHILD_PROCESS_STDIO_MAXBUFFER. `stdin`, a connected Unix socket, is the command's stdin (spawnCommand).
  * @param {string} command
  * @param {readonly string[]} args
- * @param {{ cwd?: string, env: RuntimeEnv, maxBuffer?: number, timeout?: number }} options
+ * @param {{ cwd?: string, env: RuntimeEnv, maxBuffer?: number, stdin?: import("node:net").Socket, timeout?: number }} options
  * @returns {Promise<{ stdout: string, stderr: string }>}
  */
 function execFileCommand(command, args, options) {
   return new Promise((resolve, reject) => {
     refuseUnknownOptions(options, EXEC_FILE_OPTIONS, "execFileCommand");
-    const { cwd, env, maxBuffer = EXEC_FILE_MAX_BUFFER, timeout = 0 } = options;
-    const child = spawnCommand(command, args, { cwd, env });
+    const { cwd, env, maxBuffer = EXEC_FILE_MAX_BUFFER, stdin, timeout = 0 } = options;
+    const child = spawnCommand(command, args, { cwd, env, ...(stdin ? { stdio: [stdin, "pipe", "pipe"] } : {}) });
     const output = { stderr: [], stdout: [] };
     const length = { stderr: 0, stdout: 0 };
     let failure = null;

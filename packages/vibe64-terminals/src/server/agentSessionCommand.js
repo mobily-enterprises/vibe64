@@ -29,6 +29,7 @@ import { vibe64ErrorResponse, vibe64StatusCode } from "@local/vibe64-core/server
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import {
   agentControlFilePath,
+  forgetVibe64SessionExecutions,
   runVibe64Command,
   stopVibe64Execution,
   stopVibe64OwnedExecutions,
@@ -628,6 +629,8 @@ function createAgentSessionCommandService({
 
   async function closeAllForSession(sessionId = "") {
     const normalizedSessionId = toText(sessionId);
+    // Its executions no longer act for it (sessionPeer.js).
+    forgetVibe64SessionExecutions(normalizedSessionId);
     const binding = projectBinding.forget(normalizedSessionId);
     sessionRuns.cancelSession(normalizedSessionId);
     repeats.forget(normalizedSessionId);

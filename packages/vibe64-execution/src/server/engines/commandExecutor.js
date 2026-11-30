@@ -6,6 +6,9 @@
 //
 // Messages it receives:
 //   { type: "spawn", id, command, args, options: { cwd, detached, env, stdio }, input }
+//                                                stdio[0] may be "handle": the command's stdin is the socket handle sent
+//                                                with the message (a control's connection, whose caller the command
+//                                                reads: sessionPeer.js), which `releaseHandle` then lets go
 //   { type: "kill", id, signal }
 //   { type: "stop-reading", id, stream }        stream is "stdout" or "stderr"
 //   { type: "starts-read", count }              the editor has read `count` more start records
@@ -43,11 +46,13 @@ const SIGNALS = new Set([...Object.keys(constants.signals), ...Object.values(con
  * @param {(message: unknown) => void} channel.refuse called with a message it does not know
  * @param {((id: number, pid: number) => void) | null} channel.recordStart records a started command where the editor
  *   reads it even after this process dies; null where the editor is this process
- * @returns {{ receive: (message: unknown) => void, endAll: (graceMs: number) => Promise<void> }} receive takes one
- *   message; endAll ends every command still running, as the detached reaper ends a group: SIGTERM to each one's
- *   process group, then SIGKILL to the groups still there after graceMs
+ * @param {(handle: object) => void} [channel.releaseHandle] lets go of a handle a spawn came with, once its command has
+ *   it (the spawner's copy); nothing where the editor is this process, whose handle is its own connection's
+ * @returns {{ receive: (message: unknown, handle?: object) => void, endAll: (graceMs: number) => Promise<void> }}
+ *   receive takes one message, and the handle sent with it; endAll ends every command still running, as the detached
+ *   reaper ends a group: SIGTERM to each one's process group, then SIGKILL to the groups still there after graceMs
  */
-function createCommandExecutor({ send: deliver, refuse, recordStart }) {
+function createCommandExecutor({ send: deliver, refuse, recordStart, releaseHandle = () => {} }) {
   const children = new Map();
   const waiting = [];
   let unreadStarts = 0;
@@ -75,19 +80,23 @@ function createCommandExecutor({ send: deliver, refuse, recordStart }) {
     }
   }
 
-  function start({ id, command, args, options, input }) {
+  function start({ id, command, args, options, input }, handle) {
     let child;
     try {
       child = spawn(command, args, {
         cwd: options.cwd,
         detached: options.detached,
         env: options.env,
-        stdio: options.stdio,
+        // The handle's descriptor, which the command gets a copy of: spawn() given the socket or its handle itself
+        // would stop its reading, which is the editor's connection's.
+        stdio: options.stdio.map((entry) => entry === "handle" ? handle.fd : entry),
         windowsHide: true
       });
     } catch (error) {
       send({ type: "spawn-refused", id, error: errorFields(error) });
       return;
+    } finally {
+      if (handle) releaseHandle(handle);
     }
     if (recordStart && child.pid !== undefined) {
       recordStart(id, child.pid);
@@ -112,11 +121,12 @@ function createCommandExecutor({ send: deliver, refuse, recordStart }) {
     });
   }
 
-  function handle(message) {
-    if (!knownMessage(message, children)) {
+  function handle({ message, handle: sentHandle }) {
+    if (!knownMessage(message, children, sentHandle)) {
+      if (sentHandle) releaseHandle(sentHandle);
       refuse(message);
     } else if (message.type === "spawn") {
-      start(message);
+      start(message, sentHandle);
     } else if (message.type === "kill") {
       const child = children.get(message.id);
       send({ type: "kill", id: message.id, sent: child ? child.kill(message.signal) : false });
@@ -130,12 +140,13 @@ function createCommandExecutor({ send: deliver, refuse, recordStart }) {
     while (waiting.length > 0 && unreadStarts < START_RECORD_CAP) handle(waiting.shift());
   }
 
-  function receive(message) {
+  function receive(message, sentHandle) {
     if (message?.type !== "starts-read") {
-      waiting.push(message);
-    } else if (Number.isSafeInteger(message.count) && message.count > 0 && message.count <= unreadStarts) {
+      waiting.push({ message, handle: sentHandle });
+    } else if (!sentHandle && Number.isSafeInteger(message.count) && message.count > 0 && message.count <= unreadStarts) {
       unreadStarts -= message.count;
     } else {
+      if (sentHandle) releaseHandle(sentHandle);
       refuse(message);
     }
     handleWaiting();
@@ -178,14 +189,17 @@ function groupRuns(child) {
   }
 }
 
-function knownMessage(message, children) {
+function knownMessage(message, children, handle) {
   if (!message || typeof message !== "object" || !Number.isSafeInteger(message.id)) return false;
   if (message.type === "spawn") {
     const { options } = message;
     return !children.has(message.id) && typeof message.command === "string" && Array.isArray(message.args) &&
       Boolean(options) && typeof options === "object" && typeof options.cwd === "string" &&
-      Boolean(options.env) && typeof options.env === "object" && Array.isArray(options.stdio);
+      Boolean(options.env) && typeof options.env === "object" && Array.isArray(options.stdio) &&
+      // A handle comes with a spawn alone, and is its stdin.
+      Boolean(handle) === (options.stdio[0] === "handle") && !options.stdio.slice(1).includes("handle");
   }
+  if (handle) return false;
   if (message.type === "kill") return SIGNALS.has(message.signal);
   return message.type === "stop-reading" && ["stdout", "stderr"].includes(message.stream);
 }

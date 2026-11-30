@@ -1832,6 +1832,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/codexGitCommandWrappers.js`
 - `packages/vibe64-terminals/src/server/githubTokenGit.js`
 - `packages/vibe64-terminals/src/server/unixJsonCommand.js`
+- `packages/vibe64-execution/src/server/sessionPeer.js`
 - `packages/vibe64-terminals/src/server/agentPreviewCommand.js`
 - `packages/vibe64-terminals/src/server/agentPreviewWorkerRegistry.js`
 - `packages/vibe64-terminals/src/server/agentPreviewBrowserTests.js`
@@ -3748,6 +3749,31 @@ changeover cannot announce readiness or turn that closure into observation loss.
 Late replies recheck the same connection before recovery and before publication;
 the existing close operation retains ownership of Stop. A failed control check
 on a current connection still follows ordinary observation-loss recovery.
+
+On a managed host every session runs as the workspace daemon, so every session
+can read every other session's control files and, through `/proc`, its
+environment: a token proves nothing about who sent it. Each control route
+(health aside, which reveals nothing and is the editor's own check) therefore
+also admits only the editor's own process or a process in a unit of one of its
+session's executions (`sessionPeer.js`). The caller's process comes from the
+connection itself (`SO_PEERPIDFD`, read by a fixed Python program, from a
+`python3` only root can change, with the connection as its stdin; the command
+spawner hands the program a copy of the connection's descriptor), its unit from
+its cgroup (`vibe64-exec-<workspace>-<execution id>.service`, which no session
+can leave or join), and the unit's session from the executions this editor
+started through the provider (`managedExecution.js`: noted by
+`runVibe64Command`, forgotten when a capture ends, when the execution is stopped
+by its id, and when the session closes). Codex's app server and OpenCode's
+server each run every session's agent turns in one process, so their units serve
+every session; an app server an earlier editor started is unknown to this one,
+so a managed editor treats it as incompatible and replaces it. A caller that
+cannot be read is refused (`vibe64_agent_control_peer_unverified`, 503), one
+from another session's work too (`vibe64_agent_control_peer_refused`, 403, and
+the warning `vibe64.agent_controls.peer_refused`). A person's own computer
+checks nothing: every session there is the person's.
+`tests/server/sessionControlPeer.unit.test.js` covers the check in the editor's
+process and through the spawner; `tests/server/sessionEscapesHost.unit.test.js`
+sends a copied token from one real session unit into another session's control.
 
 A wrapper reads its control's socket, session, token and generation from the
 environment the agent received when that names all four, else from the

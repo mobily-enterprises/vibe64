@@ -43,6 +43,42 @@ function vibe64ManagedExecutionProvider() {
   return installedProvider;
 }
 
+// The session of each execution this editor started through the provider, by its id, which names its unit
+// (vibe64-exec-<workspace>-<id>.service): a session's control admits a caller in one of its own session's units alone
+// (sessionPeer.js). An engine runtime that runs every session's agent turns in one process (Codex's app server,
+// OpenCode's server) serves them all (SHARED). An execution is forgotten when its capture ends, when it is stopped by
+// its id, and with its session (forgetVibe64SessionExecutions, at the session's close); one that ends by itself waits
+// for that close. An execution an earlier editor started is unknown here, and admits no session.
+const SHARED = Symbol("every session");
+const sessionByExecution = new Map();
+
+function noteVibe64SessionExecution(execution = {}) {
+  const executionId = String(execution.id || "");
+  const sessionId = String(execution.sessionId || "");
+  if (executionId && sessionId) sessionByExecution.set(executionId, sessionId);
+}
+
+/** Notes an engine runtime this editor started whose one process runs every session's agent turns. */
+function noteVibe64SharedExecution(executionId = "") {
+  if (executionId) sessionByExecution.set(String(executionId), SHARED);
+}
+
+function forgetVibe64Execution(executionId = "") {
+  sessionByExecution.delete(String(executionId || ""));
+}
+
+function forgetVibe64SessionExecutions(sessionId = "") {
+  for (const [executionId, owner] of sessionByExecution) {
+    if (owner === sessionId) sessionByExecution.delete(executionId);
+  }
+}
+
+/** Whether an execution this editor started may act for `sessionId`: it is that session's, or serves every session. */
+function vibe64ExecutionServesSession(executionId = "", sessionId = "") {
+  const owner = sessionByExecution.get(String(executionId || ""));
+  return Boolean(sessionId) && (owner === SHARED || owner === sessionId);
+}
+
 /**
  * Whether this host must run commands through a managed execution provider.
  * @param {RuntimeEnv} env
@@ -132,6 +168,7 @@ async function stopVibe64Execution(executionId = "", options = {}) {
     };
   }
   if (installedProvider) {
+    forgetVibe64Execution(normalizedExecutionId);
     return installedProvider.stopExecution(normalizedExecutionId, options);
   }
   const captured = await stopCaptureExecution(normalizedExecutionId);
@@ -180,8 +217,12 @@ async function stopVibe64OwnedExecutions(selector = {}, options = {}) {
 }
 
 export {
+  forgetVibe64Execution,
+  forgetVibe64SessionExecutions,
   inspectVibe64Service,
   finishVibe64Workflow,
+  noteVibe64SessionExecution,
+  noteVibe64SharedExecution,
   VIBE64_MANAGED_EXECUTION_REQUIRED_ENV,
   installVibe64ManagedExecutionProvider,
   setVibe64WorkflowPhase,
@@ -190,6 +231,7 @@ export {
   stopVibe64OwnedExecutions,
   stopVibe64RestoredService,
   vibe64CapacityRejectedResult,
+  vibe64ExecutionServesSession,
   vibe64ManagedExecutionProvider,
   vibe64ManagedExecutionRequired
 };
