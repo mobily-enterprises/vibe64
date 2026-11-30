@@ -5,6 +5,7 @@
 const PAGE_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/u;
 const PAGE_LINK_PATTERN = /(?:https?:\/\/[^\s/<>()"'`]+)?\/app\/project\/([a-z0-9][a-z0-9_-]{0,47})\/dashboard\/pages\/([a-z0-9][a-z0-9-]{0,63})(?![a-z0-9-])/gu;
 const MAX_PAGE_LINKS = 6;
+const PAGE_APP_PATH_PATTERN = /^\/app\/project\/([a-z0-9][a-z0-9_-]{0,47})\/dashboard\/pages\/([a-z0-9][a-z0-9-]{0,63})\/?$/u;
 
 /**
  * Whether a value is a page id.
@@ -21,6 +22,17 @@ function isPageId(value) {
  */
 function pageAppPath(projectSlug, pageId) {
   return `/app/project/${encodeURIComponent(projectSlug)}/dashboard/pages/${encodeURIComponent(pageId)}`;
+}
+
+/**
+ * The page an in-app address names, or null for any other address (the Pages
+ * list, another place, a deeper path).
+ * @param {unknown} path
+ * @returns {{ projectSlug: string, pageId: string } | null}
+ */
+function pageFromAppPath(path) {
+  const match = typeof path === "string" ? PAGE_APP_PATH_PATTERN.exec(path) : null;
+  return match && isPageId(match[2]) ? { projectSlug: match[1], pageId: match[2] } : null;
 }
 
 /**
@@ -47,4 +59,4 @@ function pageLinksInText(text, { origin = "" } = {}) {
   return links;
 }
 
-export { isPageId, pageAppPath, pageLinksInText };
+export { isPageId, pageAppPath, pageFromAppPath, pageLinksInText };

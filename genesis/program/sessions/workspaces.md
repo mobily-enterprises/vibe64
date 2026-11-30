@@ -284,7 +284,12 @@ guard), so it cannot overwrite the newer address. An address that moves (a
 link, Back, a navigation) leads instead and the selection follows it. An address
 without a session keeps none: the project opens the last opened session. A host
 that keeps the conversation in the address writes the shown session's
-chat once the address names that session.
+chat once the address names that session. A page's address
+(`/app/project/<slug>/dashboard/pages/<page id>`) is the one it leaves alone:
+a page belongs to the project, not to a session, so its address names the page
+and nothing else, and a link to it opens in its receiver's own last opened
+session. A session such an address was opened with (a refresh run's AI task)
+stays.
 
 Each person's last opened session per project is server state owned by Sessions
 (`lastOpenedSession.js`): one small JSON record per person under the project's

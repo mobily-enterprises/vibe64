@@ -2,6 +2,7 @@ import { computed, inject, nextTick, onScopeDispose, ref, unref, watch } from "v
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from "vue-router";
 import { applyLearningNavigation, learningPanelFocus, learningPanelMatches } from "@local/vibe64-colleague/shared/learning-focus";
 import { VIBE64_COLLEAGUE_PANES } from "@local/vibe64-colleague/shared/navigation-panes";
+import { pageFromAppPath } from "@local/vibe64-pages/shared";
 import { projectAppPath, projectSlugFromRoute } from "@/lib/vibe64ProjectScope.js";
 import {
   VIBE64_ASSISTANT_HOST_KEY,
@@ -81,7 +82,9 @@ function useVibe64ColleagueNavigation({ panes = [], routePanes = {}, actorKey = 
         }
       }, { immediate: true });
 
-    // The view's selected conversation is written back to the URL.
+    // The view's selected conversation is written back to the URL, except on a page's address: a page belongs to
+    // the project, not to a session, so its link names the page alone and opens it in whoever opens it own
+    // session (their last opened one). A session such an address was opened with (a refresh log's AI task) stays.
     watch(() => ({
       view: currentView.value,
       sessionId: currentView.value?.sessionId,
@@ -94,6 +97,7 @@ function useVibe64ColleagueNavigation({ panes = [], routePanes = {}, actorKey = 
       routeSession: route.query.session
     }), (selection, previous) => {
       if (!selection.ready || !selection.sessionId || (selection.routeSession && selection.routeSession !== selection.sessionId)) return;
+      if (pageFromAppPath(selection.path)) return;
       const manual = selection.view === previous?.view && selection.revision !== previous.revision;
       if ((selection.restoring || selectionError.value) && !manual) return;
       const query = { ...route.query, session: selection.sessionId };

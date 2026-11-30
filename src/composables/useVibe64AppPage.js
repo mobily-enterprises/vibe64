@@ -9,6 +9,7 @@ import { VIBE64_COLLEAGUE_LAYOUT_KEY, VIBE64_UNSENT_CHATS_KEY } from "@/lib/vibe
 import { invalidateGithubIssueQueries, invalidateGithubProjectQueries } from "@/lib/vibe64GithubProject.js";
 import { normalizeRoutePath, routePathContainsSection } from "@/lib/routeActiveState.js";
 import { vibe64SessionToolIdFromDashboardPath } from "@/lib/vibe64SessionToolDefinitions.js";
+import { pageFromAppPath } from "@local/vibe64-pages/shared";
 import { normalizeObject } from "@jskit-ai/kernel/shared/support/normalize";
 import { ROUTE_VISIBILITY_PUBLIC } from "@jskit-ai/kernel/shared/support/visibility";
 import { useCommand } from "@jskit-ai/http-web/client/composables/useCommand";
@@ -312,7 +313,9 @@ function useVibe64AppPage() {
     // Opened at a session tool's address (a link, reload or Back to Files),
     // a phone shows that tool's side from its first frame. The tool asks for
     // it once its session loads; until then the phone would show the chat.
-    if (mobilePaneLayout.value && vibe64SessionToolIdFromDashboardPath(route.path, dashboardBasePath.value)) {
+    // A page's address (a page link someone sent) shows the page the same way.
+    if (mobilePaneLayout.value && (vibe64SessionToolIdFromDashboardPath(route.path, dashboardBasePath.value) ||
+        pageFromAppPath(route.path))) {
       setChatCollapsed(true);
     }
     colleagueLayout.value = layoutOwner;

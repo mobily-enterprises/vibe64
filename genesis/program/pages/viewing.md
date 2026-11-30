@@ -65,6 +65,14 @@ always runs sandboxed: page content is untrusted.
   page's refresh (its schedule, how it stands as in the Pages list, and Log), Reload, Versions
   (bring back a kept version), Archive or Restore, and Open in new tab, which
   gets its own viewing link and leaves the new tab no way back to Vibe64.
+- While a page is open, the address is its link and nothing else
+  (`/app/project/<slug>/dashboard/pages/<page id>`, `pageFromAppPath`), however
+  it opened (the Pages list's title or Open, a chat card, the Starred menu,
+  Back and Forward); bringing back a version, Archive and Restore keep it, as
+  the viewer always shows the newest version, and All pages leaves it. No
+  session or chat joins it, so a copied address opens the page in whoever opens
+  it own session, with the Dashboard shown; a phone opened at it shows the page
+  in front of the chat.
 - Every page link in a main or temporary chat message, the AI's or a pasted
   one (a path or a full address on this Vibe64), shows as a card with the
   page's title and last update, its star, and Open shows it beside the chat. A
