@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import os from "node:os";
@@ -15,6 +16,33 @@ const lockModuleUrl = pathToFileURL(path.resolve(
   "packages/vibe64-project/src/server/projectSourceMutationLock.js"
 )).href;
 
+// A contending child says each time its lock, found held, waits for its next try: the lock module's only timer.
+const REPORT_LOCK_WAITS = `
+      const realSetTimeout = globalThis.setTimeout;
+      let lockWaits = 0;
+      globalThis.setTimeout = (callback, ms, ...rest) => {
+        lockWaits += 1;
+        process.stdout.write(\`WAITING \${lockWaits}\\n\`);
+        return realSetTimeout(callback, ms, ...rest);
+      };
+`;
+
+/**
+ * Starts `operation` and resolves `waited` once it has twice found the lock held and waited for its next try: the
+ * timers it sets are the lock's waits between tries, its only timer.
+ */
+function watchLockWaits(t, operation) {
+  const scope = new AsyncLocalStorage();
+  const waited = Promise.withResolvers();
+  const realSetTimeout = globalThis.setTimeout;
+  let waits = 0;
+  t.mock.method(globalThis, "setTimeout", (callback, ms, ...rest) => {
+    if (scope.getStore() && ++waits === 2) waited.resolve();
+    return realSetTimeout(callback, ms, ...rest);
+  });
+  return { running: scope.run(true, operation), waited: waited.promise };
+}
+
 function lockChild(root, mode) {
   const source = mode === "hold"
     ? `
@@ -25,6 +53,7 @@ function lockChild(root, mode) {
       }, { timeoutMs: 5000 });
     `
     : `
+      ${REPORT_LOCK_WAITS}
       import { runProjectSourceExclusive } from ${JSON.stringify(lockModuleUrl)};
       await runProjectSourceExclusive(process.argv[1], async () => {
         process.stdout.write("ACQUIRED\\n");
@@ -45,6 +74,7 @@ function sessionPolicyLockChild(root, mode) {
       }, { timeoutMs: 5000 });
     `
     : `
+      ${REPORT_LOCK_WAITS}
       import { runProjectSessionPolicyExclusive } from ${JSON.stringify(lockModuleUrl)};
       await runProjectSessionPolicyExclusive(process.argv[1], async () => {
         process.stdout.write("ACQUIRED\\n");
@@ -85,7 +115,7 @@ function waitForOutput(child, expected) {
   });
 }
 
-test("project source operations serialize on one filesystem lock", async () => {
+test("project source operations serialize on one filesystem lock", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-project-lock-"));
   const order = [];
   let releaseFirst;
@@ -101,11 +131,11 @@ test("project source operations serialize on one filesystem lock", async () => {
     while (!order.length) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    const second = runProjectSourceExclusive(root, async () => {
+    const { running: second, waited } = watchLockWaits(t, () => runProjectSourceExclusive(root, async () => {
       order.push("second");
-    });
-    // jskit-test: fixed-wait - the window, two of the lock's 40 ms polls, in which the second operation must not start while the first holds the lock
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    }));
+    // The second operation has found the lock held, waited, tried again and still waits: it has not started.
+    await Promise.race([waited, second]);
     assert.deepEqual(order, ["first-start"]);
     releaseFirst();
     await Promise.all([first, second]);
@@ -127,8 +157,8 @@ test("separate processes contend on the same project source lock", async () => {
     const acquired = waitForOutput(contender, "ACQUIRED").then(() => {
       contenderAcquired = true;
     });
-    // jskit-test: fixed-wait - the window in which the contending process must not acquire the lock its holder keeps
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    // The contender has found the lock held, waited, tried again and still waits: it has not acquired it.
+    await Promise.race([waitForOutput(contender, "WAITING 2"), acquired]);
     assert.equal(contenderAcquired, false);
     holder.stdin.end("release\n");
     await acquired;
@@ -152,7 +182,7 @@ test("session policy operations use a distinct lock from source mutations", asyn
   }
 });
 
-test("session policy operations serialize in one process", async () => {
+test("session policy operations serialize in one process", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-session-policy-lock-"));
   const order = [];
   let releaseFirst;
@@ -168,11 +198,11 @@ test("session policy operations serialize in one process", async () => {
     while (!order.length) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    const second = runProjectSessionPolicyExclusive(root, async () => {
+    const { running: second, waited } = watchLockWaits(t, () => runProjectSessionPolicyExclusive(root, async () => {
       order.push("second");
-    });
-    // jskit-test: fixed-wait - the window, two of the lock's 40 ms polls, in which the second operation must not start while the first holds the lock
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    }));
+    // The second operation has found the lock held, waited, tried again and still waits: it has not started.
+    await Promise.race([waited, second]);
     assert.deepEqual(order, ["first-start"]);
     releaseFirst();
     await Promise.all([first, second]);
@@ -194,8 +224,8 @@ test("separate processes contend on the same project session policy lock", async
     const acquired = waitForOutput(contender, "ACQUIRED").then(() => {
       contenderAcquired = true;
     });
-    // jskit-test: fixed-wait - the window in which the contending process must not acquire the lock its holder keeps
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    // The contender has found the lock held, waited, tried again and still waits: it has not acquired it.
+    await Promise.race([waitForOutput(contender, "WAITING 2"), acquired]);
     assert.equal(contenderAcquired, false);
     holder.stdin.end("release\n");
     await acquired;
