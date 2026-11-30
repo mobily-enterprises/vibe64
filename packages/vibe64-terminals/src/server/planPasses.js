@@ -402,13 +402,18 @@ async function applyPlanPasses(context, request, listing) {
   }, "review");
   const titleOf = (id) => listing.passes.find((pass) => pass.id === id).title;
   if (request.action === "add") {
-    const base = request.run || request.section ? "" : await afterPlanBase(context.session);
+    // A pass named without a run checks the changes since the session's base, except one Genesis has no run over a
+    // base for (a pass that runs only when named), which reads the whole app.
+    const overBase = (id) => Boolean(listing.passes.find((entry) => entry.id === id).sinceBase);
+    const base = request.run || request.section || !request.ids.some(overBase) ? "" : await afterPlanBase(context.session);
     const scope = request.section ? `this section of the app: ${request.section}`
       : request.run ? RUN_SCOPES[request.run] : base ? `the changes since ${base}` : RUN_SCOPES.whole;
     const lines = request.ids.map((id) => {
       const pass = listing.passes.find((entry) => entry.id === id);
-      // A pass that never completed has no run since its last one: it reads the whole app.
-      const own = request.run === "since-last" && !pass.runs.some((entry) => entry.id === "since-last") ? RUN_SCOPES.whole : scope;
+      // A pass that never completed has no run since its last one, and one with no run over a base none since the base:
+      // each reads the whole app.
+      const own = request.run === "since-last" && !pass.runs.some((entry) => entry.id === "since-last") ||
+        base && !overBase(id) ? RUN_SCOPES.whole : scope;
       return passLine(pass.title, own);
     });
     const titles = request.ids.map(titleOf);

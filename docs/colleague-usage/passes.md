@@ -7,8 +7,10 @@ behavior the app should have, and each defect it finds fixed after its failing
 test) and the other passes Genesis offers: **Visual
 identity**, **Quality pass**, **Data pass**, **Security pass**, **User
 experience pass**, **Speed pass** and **Test pass** (a test suite that proves
-what the app does, quickly). Genesis writes what each pass does and the runs it
-offers; Vibe64 lists them and suggests one now and then.
+what the app does, quickly), and the **UI masterclass pass** (the whole app's
+screens rebuilt to the design system's own standard: rare, long and costly, so
+it runs only when you name it). Genesis writes what each pass does and the runs
+it offers; Vibe64 lists them and suggests one now and then.
 
 In main chat, passes always run as part of a plan: the plan's last section,
 **Passes**, lists them, one checklist item each, and the plan is the only list.
@@ -82,8 +84,11 @@ way, except a pass you name without a run that the plan's Passes still have to
 run: that is the plan's own item, never a second one. **Run the Review pass**
 while the plan's Review is still to run runs the plan's Review when the plan is
 at its passes; before that, Senior says it is in the plan already. With no run named they check the changes since your last plan (**the
-changes since abc1234**); **Run the Master pass** runs every pass deeply. A
-message steered into a running turn is a steer, never a pass.
+changes since abc1234**), except the **UI masterclass pass**, which has no run
+over changes and takes the whole app. **Run every pass** and **Run the Master
+pass** (every pass, deeply) leave the UI masterclass pass out: it runs only
+when you name it. A message steered into a running turn is a steer, never a
+pass.
 
 In a lesson or **Fix it with AI**, a run is its own turn, as there are no
 plans: typing **Deslop** or **UI pass** works on your own changes for the
@@ -114,7 +119,9 @@ the chat is free.
 one run for all of them. Its tick boxes, **Passes to run, in this order**, are
 in Genesis's order: **Review**, **Test pass**, **Security pass**, **Data
 pass**, **Quality pass**, **Speed pass**, **User experience pass**, **Visual
-identity**, **UI pass** and **Deslop**. None is ticked when the list opens. Its buttons are
+identity**, **UI pass** and **Deslop**. The **UI masterclass pass** is not
+among them: it runs only when you name it, from its own row or in a message.
+None is ticked when the list opens. Its buttons are
 **Whole app**, **Since last completed** (only when every ticked pass offers it)
 and **Deep**. The list says **Tick passes and choose one run for all of them.
 They join the plan's Passes and run one after another, each in its own turn.**
@@ -267,6 +274,9 @@ ask in the chat and Senior changes the item.
 - A pass whose Genesis offers a deep run over a plan's changes also has a
   **Deeply** tick, which you can tick once **After a plan** is ticked. Its item
   then reads **the plan's changes, deeply**. None is ticked in a new chat.
+- The **UI masterclass pass** has no **After a plan** tick: it never runs over
+  a plan's changes. A Passes item that names it over them holds the plan with
+  **UI masterclass pass has no run for “the plan's changes”.**
 
 A tick saves at once, for this chat, and applies to plans made later; an open
 plan keeps its own Passes. To change those, ask in the chat (Senior changes
@@ -319,7 +329,9 @@ Each pass has an interval, from Genesis's advice on when to run it:
 A pass is suggested once both parts of its interval have passed since it
 last completed: the days, and that many commits. A pass that was never
 completed is suggested once the app has that many commits in all, and comes
-first; otherwise the one most overdue for its interval is suggested.
+first; otherwise the one most overdue for its interval is suggested. The
+**UI masterclass pass**, which Genesis runs only when you ask for it by name,
+is never suggested.
 
 - Each run button, such as **Whole app**, starts the pass exactly as that
   run does in the list. A suggestion never offers the **Deep** run: open the

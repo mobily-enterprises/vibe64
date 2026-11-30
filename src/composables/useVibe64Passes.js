@@ -1,5 +1,6 @@
 import { computed, inject, ref, unref, watch } from "vue";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
+import { passRunsOnlyWhenNamed } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
 import { useVibe64ProjectSlug } from "@/composables/useVibe64ProjectScope.js";
 import { LOCAL_ASSISTANT_VIEWER, VIBE64_ASSISTANT_VIEWER_KEY } from "@/lib/vibe64AssistantHost.js";
@@ -112,11 +113,12 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   // No pass is suggested while the open plan has passes left: they are its next step.
   const recommendation = computed(() => planProgress.value.left ? null
     : passes.value.find(({ id }) => id === resource.data.value?.recommendation) || null);
-  // Genesis's order for running several passes (its Master pass order), each pass's id once.
+  // Genesis's order for running several passes (its Master pass order), each pass's id once, without the passes it
+  // runs only when a person names them, which run from their own rows.
   const order = computed(() => {
     const ids = resource.data.value?.master?.passes || [];
-    return [...ids.filter((id) => passes.value.some((pass) => pass.id === id)),
-      ...passes.value.map(({ id }) => id).filter((id) => !ids.includes(id))];
+    const several = passes.value.filter((pass) => !passRunsOnlyWhenNamed(pass)).map(({ id }) => id);
+    return [...ids.filter((id) => several.includes(id)), ...several.filter((id) => !ids.includes(id))];
   });
   const starting = ref("");
   const changing = ref("");

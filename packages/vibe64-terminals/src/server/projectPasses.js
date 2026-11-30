@@ -8,6 +8,7 @@ import { resolveProjectRuntimeRoot } from "@local/vibe64-core/server/projectStat
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { runSourceCommand } from "@local/vibe64-runtime/server/sourceCommand";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
+import { passRunsOnlyWhenNamed } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { vibe64Result } from "./terminalShared.js";
 import { readWorkPlan } from "./assistantWorkPlan.js";
 import { listSessionPasses, planPassesView } from "./planPasses.js";
@@ -84,15 +85,16 @@ async function updateProjectPassRecord(projectRuntimeRoot, passId, change) {
  * The suggestion rule, kept simple on purpose. A pass is due once its interval's days have passed
  * since its last completed run (Genesis's lastRun) and the app has had its interval's commits
  * since; a pass that never completed, once the app has that many commits in all. A snoozed pass waits
- * for its snooze to end, and a dismissed one until it completes again, and a pass the project's own
- * Genesis cannot run is never due. Of the passes due, one that never completed comes first, then the
- * most overdue for its interval; a tie keeps Genesis's order.
+ * for its snooze to end, and a dismissed one until it completes again; a pass the project's own
+ * Genesis cannot run, or one Genesis runs only when a person names it, is never due. Of the passes
+ * due, one that never completed comes first, then the most overdue for its interval; a tie keeps
+ * Genesis's order.
  * @param {Array<GenesisPass & { commitsSince: number | null, snoozedUntil: string, dismissed: boolean }>} passes
  * @param {number} [now]
  */
 function passRecommendation(passes, now = Date.now()) {
   const overdue = (pass) => pass.lastRun ? (now - Date.parse(pass.lastRun)) / DAY_MS / passInterval(pass).days : Infinity;
-  return passes.filter((pass) => !pass.unavailable && pass.commitsSince !== null && !pass.dismissed &&
+  return passes.filter((pass) => !pass.unavailable && !passRunsOnlyWhenNamed(pass) && pass.commitsSince !== null && !pass.dismissed &&
     !(Date.parse(pass.snoozedUntil) > now) && pass.commitsSince >= passInterval(pass).commits && overdue(pass) >= 1)
     .reduce((chosen, pass) => !chosen || overdue(pass) > overdue(chosen) ? pass : chosen, null);
 }

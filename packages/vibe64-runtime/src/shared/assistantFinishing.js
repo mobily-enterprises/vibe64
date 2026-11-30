@@ -75,6 +75,14 @@ function afterPlanChoiceProblem(afterPlan, afterPlanDeep) {
 const inAfterPlanOrder = (ids) => AFTER_PLAN_PASS_ORDER.filter((id) => ids.includes(id));
 
 /**
+ * Whether Genesis runs a pass only when a person names it (its UI masterclass pass), which its listing recommends
+ * "on-request": Vibe64 never suggests it, After a plan has no tick for it and Several passes leaves it out, so it
+ * runs from its own row or when a message names it.
+ * @param {{ recommend?: { when?: string } }} pass a pass in Genesis's list
+ */
+const passRunsOnlyWhenNamed = (pass) => pass?.recommend?.when === "on-request";
+
+/**
  * The system notice a plan's pass writes when Vibe64 starts it.
  * @param {{ title: string, item: string }} pass the pass and its Passes item
  * @param {string} key the follow-up it belongs to
@@ -253,5 +261,6 @@ export {
   assistantPlanCompletionFollows,
   assistantWorkflowEnding,
   inAfterPlanOrder,
+  passRunsOnlyWhenNamed,
   planPassNotice
 };
