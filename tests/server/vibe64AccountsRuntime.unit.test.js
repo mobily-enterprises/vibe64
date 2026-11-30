@@ -2389,7 +2389,7 @@ for (const connected of [true, false]) {
         },
         runHostToolCommand: async () => {
           probes += 1;
-          // jskit-test: fixed-wait - the latency of the host's status probe this stand-in simulates, so both readers find it running
+          // jskit-test: fixed-wait - the latency of the host's status probe this stand-in simulates, so the second concurrent reader finds it running; nothing tells a test when a reader has joined the shared probe
           await delay(20);
           return { ok: connected, output: connected ? "Logged in using ChatGPT" : "Not logged in" };
         }
@@ -2672,6 +2672,8 @@ test("Claude login receives its browser link as JSON and accepts code input only
 test("Claude login announces its browser link when it lands, after the CLI's last output", async () => {
   await withTempDir(async (root) => {
     const published = [];
+    // The stand-in CLI opens the browser once this file exists: after its last output has been published.
+    const browserGo = path.join(root, "browser-go");
     const service = createTestService({ logger: silentLogger,
       invalidateAgentRuntimes: async () => null,
       publishAccountChanged: async () => null,
@@ -2682,9 +2684,9 @@ test("Claude login announces its browser link when it lands, after the CLI's las
         command: process.execPath,
         args: ["--input-type=module", "-e", `
           import { execFileSync } from 'node:child_process';
+          import { existsSync } from 'node:fs';
           process.stdout.write('Opening browser to sign in.');
-          // jskit-test: fixed-wait - the pause this stand-in CLI simulates between its last output and opening the browser
-          await new Promise((resolve) => setTimeout(resolve, 50));
+          while (!existsSync(${JSON.stringify(browserGo)})) await new Promise((resolve) => setTimeout(resolve, 5));
           execFileSync(process.env.BROWSER, ['https://claude.com/cai/oauth/authorize?code=true&state=fixture'], { env: process.env });
           process.stdin.resume();
         `]
@@ -2694,6 +2696,10 @@ test("Claude login announces its browser link when it lands, after the CLI's las
     const started = await service.startAuth({ accountId: "claude", vibe64User: owner });
     assert.equal(started.ok, true);
     try {
+      await waitForAccountRuntimeCondition(() => published.some((session) => session.id === started.id),
+        "The Claude sign-in prompt was not published.");
+      assert.equal(published.some((session) => session.authUrl), false, "the prompt carries no link");
+      await writeFile(browserGo, "");
       await waitForAccountRuntimeCondition(
         () => published.some((session) => session.id === started.id && session.authUrl),
         "The Claude sign-in link was not published without a read."
