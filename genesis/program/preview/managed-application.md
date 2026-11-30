@@ -197,6 +197,7 @@ test targets. External URLs do not acquire this managed Preview transaction.
 - `tests/client/vibe64OutputControlsSurface.vitest.js`
 - `tests/server/launchPreviewCrossSiteCookies.unit.test.js`
 - `tests/server/launchPreviewHeldSessions.unit.test.js`
+- `tests/server/launchPreviewBrowserGone.unit.test.js`
 - `tests/server/previewCrossSiteFrame.browser.test.js`
 - `tests/client/vibe64PreviewOpenRequest.vitest.js`
 - `packages/vibe64-core/src/server/sessionUiSyncState.js`
@@ -947,6 +948,12 @@ change was measured at 3 to 1,352 ms. An application that has never answered is
 still starting and is not waited for. A request with a body is sent once and fails
 with 502, so it is never repeated. A page request that still cannot reach the
 application gets that starting page, a 503.
+A browser that leaves before the application's answer is all given on (a
+long-poll, a chat still thinking, a stream or an upload it abandons) ends the
+application's request with it: the application sees its response close unfinished
+at once, as for a visitor who reached it directly, nothing is sent again, and its
+connection is let go instead of held for nobody. A finished answer is left alone,
+so the proxy keeps reusing its connection to the application.
 The editor requests its frame only when Preview becomes ready, so the page checks
 its own address once a second and reloads when the answer is no longer 503. It has
 no automatic refresh, which would make it blink while it waits. It has no bridge,

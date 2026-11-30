@@ -369,6 +369,9 @@ async function proxyPreviewRequest(request, response, {
     });
     return;
   }
+  // A browser gone before the app's answer is all given on ends the app's request: the app sees its visitor go.
+  const browserGone = new AbortController();
+  response.once("close", () => response.writableFinished || browserGone.abort());
   try {
     const targetUrl = targetRequestUrl(request.url, connectOrigin || targetOrigin);
     const method = String(request.method || "GET").toUpperCase();
@@ -385,10 +388,6 @@ async function proxyPreviewRequest(request, response, {
     if (recordedRequest) {
       response.once("close", () => recordedRequest.finish({ status: response.statusCode }));
     }
-    let browserWaiting = true;
-    response.once("close", () => {
-      browserWaiting = false;
-    });
     const targetResponse = await requestPreviewTarget(targetUrl, {
       body: request,
       headers: proxyRequestHeaders(request.headers, targetUrl, {
@@ -402,8 +401,8 @@ async function proxyPreviewRequest(request, response, {
       }),
       method,
       restartWaitMs: targetState.answered && requestCanBeSentAgain(request) ? targetRestartWaitMs : 0,
-      tracker,
-      waiting: () => browserWaiting
+      signal: browserGone.signal,
+      tracker
     });
     targetState.answered = true;
     const contentType = String(targetResponse.headers["content-type"] || "");
@@ -462,6 +461,11 @@ async function proxyPreviewRequest(request, response, {
     });
     pipePreviewResponseBody(targetResponse, response);
   } catch (error) {
+    if (browserGone.signal.aborted) {
+      const durationMs = vibe64SessionDebugDurationMs(startedAtMs);
+      previewProxyDebugLog("server.launchPreviewProxy.request.browserGone", { ...requestDetails, durationMs });
+      return;
+    }
     if (error?.code === "vibe64_preview_html_too_large") {
       response.writeHead(error.statusCode, {
         "Cache-Control": "no-store",
@@ -506,34 +510,33 @@ async function proxyPreviewRequest(request, response, {
 }
 
 /**
- * The app's response, sent again while the app is away for up to
- * `restartWaitMs` and the browser still `waiting()` (see
- * DEFAULT_PREVIEW_TARGET_RESTART_WAIT_MS); 0 sends once.
+ * The app's response, sent again while the app is away for up to `restartWaitMs` (see
+ * DEFAULT_PREVIEW_TARGET_RESTART_WAIT_MS; 0 sends once) until `signal`, the browser leaving, aborts.
  * @param {URL} targetUrl
  * @param {object} options
  * @param {import("node:http").IncomingMessage} options.body the browser's request, streamed upstream
  * @param {number} [options.restartWaitMs]
- * @param {() => boolean} [options.waiting]
+ * @param {AbortSignal} options.signal
  */
 async function requestPreviewTarget(targetUrl, {
   body,
   headers = {},
   method = "GET",
   restartWaitMs = 0,
-  tracker,
-  waiting = () => true
+  signal,
+  tracker
 }) {
   const deadline = Date.now() + restartWaitMs;
   for (let attempt = 0; ; attempt += 1) {
     try {
       // The first attempt carries the browser's request; one sent again has no body to carry.
-      return await requestPreviewTargetOnce(targetUrl, { body: attempt === 0 ? body : null, headers, method, tracker });
+      return await requestPreviewTargetOnce(targetUrl, { body: attempt === 0 ? body : null, headers, method, signal, tracker });
     } catch (error) {
       if (!PREVIEW_TARGET_AWAY_CODES.has(error?.code) || Date.now() + PREVIEW_TARGET_RETRY_INTERVAL_MS > deadline) {
         throw error;
       }
       await delay(PREVIEW_TARGET_RETRY_INTERVAL_MS);
-      if (!waiting()) {
+      if (signal.aborted) {
         throw error;
       }
     }
@@ -544,18 +547,21 @@ async function requestPreviewTarget(targetUrl, {
  * @param {URL} targetUrl
  * @param {object} options
  * @param {import("node:http").IncomingMessage | null} options.body the browser's request, streamed upstream; null sends none
+ * @param {AbortSignal} options.signal ends the app's request, its answer included
  */
 function requestPreviewTargetOnce(targetUrl, {
   body,
   headers = {},
   method = "GET",
+  signal,
   tracker
 }) {
   const requestFactory = targetUrl.protocol === "https:" ? httpsRequest : httpRequest;
   return new Promise((resolve, reject) => {
     const upstreamRequest = requestFactory(targetUrl, {
       headers,
-      method
+      method,
+      signal
     }, (upstreamResponse) => {
       resolve(upstreamResponse);
     });
