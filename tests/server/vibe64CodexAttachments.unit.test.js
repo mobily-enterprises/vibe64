@@ -766,6 +766,7 @@ test("multi-attachment renewal records each lease after its own lock wait", asyn
 
 test("a cleanup timer in another process observes a later lease renewal", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-attachment-cross-process-lease-test-"));
+  let child = null;
   try {
     const env = attachmentRootEnv(root);
     const result = await storeCodexAttachment({
@@ -774,22 +775,36 @@ test("a cleanup timer in another process observes a later lease renewal", async 
       input: { fileName: "cross-process.txt", stream: Readable.from(["keep"]) },
       sessionId: "cross-process-session"
     });
-    const nearlyExpired = new Date(Date.now() - (30 * 60 * 1000) + 1_500);
+    const nearlyExpired = new Date(Date.now() - (30 * 60 * 1000) + 60_000);
     await utimes(result.path, nearlyExpired, nearlyExpired);
 
     const moduleUrl = new URL(
       "../../packages/vibe64-terminals/src/server/codexAttachments.js",
       import.meta.url
     ).href;
+    // The other process's clock and timers are this test's: its cleanup timer, due when the attachment first expires
+    // a minute out, runs when the test moves that clock on, after the renewal. Each outcome of a cleanup sets its next
+    // timer (the next cleanup, or a scan of the session it emptied), which says the cleanup has decided.
     const childScript = `
       import { access } from "node:fs/promises";
-      import { prepareCodexAttachmentStorage } from ${JSON.stringify(moduleUrl)};
+      import { mock } from "node:test";
+      mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+      const clockSetTimeout = globalThis.setTimeout;
+      let timerSet = () => {};
+      globalThis.setTimeout = (...args) => {
+        const timer = clockSetTimeout(...args);
+        timerSet();
+        return timer;
+      };
+      const { prepareCodexAttachmentStorage } = await import(${JSON.stringify(moduleUrl)});
       await prepareCodexAttachmentStorage({
         env: { VIBE64_CODEX_ATTACHMENTS_ROOT: process.env.ATTACHMENT_TEST_ROOT }
       });
       process.stdout.write("READY\\n");
-      // jskit-test: fixed-wait - the window, past the attachment's first expiry 1.5 s out, in which this process's cleanup timer runs and must keep the renewed file
-      await new Promise((resolve) => setTimeout(resolve, 2_500));
+      await new Promise((resolve) => process.stdin.once("data", resolve));
+      const decided = new Promise((resolve) => { timerSet = resolve; });
+      mock.timers.tick(60_000);
+      await decided;
       try {
         await access(process.env.ATTACHMENT_TEST_PATH);
         process.stdout.write("EXISTS\\n");
@@ -797,13 +812,13 @@ test("a cleanup timer in another process observes a later lease renewal", async 
         process.stdout.write("MISSING\\n");
       }
     `;
-    const child = spawn(process.execPath, ["--input-type=module", "--eval", childScript], {
+    child = spawn(process.execPath, ["--input-type=module", "--eval", childScript], {
       env: {
         ...process.env,
         ATTACHMENT_TEST_PATH: result.path,
         ATTACHMENT_TEST_ROOT: root
       },
-      stdio: ["ignore", "pipe", "pipe"]
+      stdio: ["pipe", "pipe", "pipe"]
     });
     let output = "";
     let errors = "";
@@ -826,12 +841,18 @@ test("a cleanup timer in another process observes a later lease renewal", async 
       missing: [],
       retained: [result.attachmentId]
     });
+    child.stdin.end("renewed\n");
     const [exitCode] = await once(child, "exit");
     assert.equal(exitCode, 0, errors);
     assert.match(output, /EXISTS/u);
     assert.equal(await readFile(result.path, "utf8"), "keep");
     await cleanupCodexAttachments("/source/project", "cross-process-session", "", { env });
   } finally {
+    // A check that failed before the renewal was signalled leaves the other process waiting for it: end it.
+    if (child && child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+      await once(child, "exit");
+    }
     await rm(root, { force: true, recursive: true });
   }
 });
