@@ -2389,7 +2389,7 @@ for (const connected of [true, false]) {
         },
         runHostToolCommand: async () => {
           probes += 1;
-          // jskit-test: fixed-wait - the latency of the host's status probe this stand-in simulates, so the second concurrent reader finds it running; nothing tells a test when a reader has joined the shared probe
+          // jskit-test: fixed-wait - the latency of the host's status probe this stand-in simulates, so the second concurrent reader finds it running: codexAccountStatus.js readLiveCodexStatus hands a second caller the read in flight (codexStatusRead) with no event or state, and that caller reaches it only after its own file reads (readCodexLocalStatus), so no count of event loop turns bounds it; an authDebug event on that join, like the one the read's start sends, would let this probe hold until the second reader has joined
           await delay(20);
           return { ok: connected, output: connected ? "Logged in using ChatGPT" : "Not logged in" };
         }
