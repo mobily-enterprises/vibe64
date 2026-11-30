@@ -1,7 +1,7 @@
 import { lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { acquireUpgradeLock } from "./stateUpgradeLock.js";
-import { ledgerExists, ledgerFolder, makeLedgerFolder, moveLedgerIn, readLedgerSource, writeLedger } from "./stateUpgradeLedger.js";
+import { convertFormerLedger, ledgerExists, ledgerFolder, makeLedgerFolder, moveLedgerIn, readLedgerSource, writeLedger } from "./stateUpgradeLedger.js";
 import { createStateUpgradePlan } from "./stateUpgradeFiles.js";
 import codexLoginId from "./stateUpgrades/20260923-codex-login-id.js";
 import routingV2 from "./stateUpgrades/20260923-routing-v2.js";
@@ -431,4 +431,7 @@ async function maintainStateUpgradeBackups({ systemRoot, dryRun = false, now = D
   return maintain();
 }
 
-export { BASELINE_LEDGER_EXISTS, BASELINE_STATE_WITHOUT_LEDGER, maintainStateUpgradeBackups, recordStateUpgradeBaseline, runStateUpgrades };
+export {
+  BASELINE_LEDGER_EXISTS, BASELINE_STATE_WITHOUT_LEDGER, convertFormerLedger, maintainStateUpgradeBackups, recordStateUpgradeBaseline,
+  runStateUpgrades
+};

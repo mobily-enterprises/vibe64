@@ -69,7 +69,14 @@ state they copy. Editors before 1 Dec 2026 kept the ledger and lock in
 while the private state has none, its `--check` counts from it, and its
 `--apply` moves it into the private state (and removes it there) once every
 pending upgrade's check has passed. The next release reads only the private
-ledger. Neither place is read or written through a link: a link or another kind
+ledger. State that old can come back at any time (a restore of an archive or a
+backup, a dev machine's state, a local installation's next start), so every
+place that takes such state in converts it first, for good, with
+`convertFormerLedger` (`stateUpgradeLedger.js`): the old ledger, byte for byte,
+goes into the private state and leaves `upgrades/`, never over a private ledger
+already there (one left in `upgrades/` beside it stays, unread), and only a
+ledger moves. The editor's own start runs it before its baseline. Neither place
+is read or written through a link: a link or another kind
 of file where a folder on the way should be, or where the ledger should be a
 plain file (a FIFO included, which is never waited on), is refused, naming it.
 

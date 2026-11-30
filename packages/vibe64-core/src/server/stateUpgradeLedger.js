@@ -6,14 +6,16 @@
 // editor's own account: none removes or forges the ledger to make an upgrade run again or be skipped, or leaves a lock
 // that stops every apply. Each upgrade's backups stay in upgrades/backups, beside the state they copy. Editors before
 // 1 Dec 2026 kept the ledger and lock in upgrades/, where every session writes: this release reads a ledger there only
-// while the private state has none, and its apply moves it in; the next release reads only the private one. Neither is
-// read or written through a link, and the ledger only as a plain file.
+// while the private state has none, and its apply moves it in; the next release reads only the private one. Every place
+// that takes in state such an editor wrote (a start, a restore of an archive or backup, a dev machine's state, a local
+// installation's next editor start) converts it with convertFormerLedger, which stays for good: state that old can come
+// back from an archive at any time. Neither is read or written through a link, and the ledger only as a plain file.
 
 import { constants as fsConstants } from "node:fs";
 import { lstat, mkdir, open, rm } from "node:fs/promises";
 import path from "node:path";
 import { EDITOR_PRIVATE_STATE_FOLDER } from "@local/vibe64-execution/server/editorPrivateState";
-import { writeJsonFileAtomic } from "./atomicFile.js";
+import { writeFileAtomic, writeJsonFileAtomic } from "./atomicFile.js";
 
 const LEDGER_FILE = "applied.json";
 
@@ -21,7 +23,7 @@ function ledgerFolders(systemRoot) {
   return [path.join(systemRoot, EDITOR_PRIVATE_STATE_FOLDER), path.join(systemRoot, EDITOR_PRIVATE_STATE_FOLDER, "upgrades")];
 }
 
-// The next release removes this place and every read of it.
+// Where editors before 1 Dec 2026 kept the ledger: the next release reads it only to convert it (convertFormerLedger).
 function formerLedgerFolders(systemRoot) {
   return [path.join(systemRoot, "upgrades")];
 }
@@ -140,4 +142,41 @@ async function moveLedgerIn(systemRoot, ledger) {
   await rm(path.join(formerLedgerFolders(systemRoot).at(-1), LEDGER_FILE), { force: true });
 }
 
-export { ledgerExists, ledgerFolder, makeLedgerFolder, moveLedgerIn, readLedgerSource, writeLedger };
+/**
+ * Converts state an editor before 1 Dec 2026 wrote: its ledger, in upgrades/ where every session writes, goes byte for
+ * byte into the private state, the editor's account's alone (0600 in a 0700 folder), and leaves the old place, while the
+ * backups in upgrades/backups stay. One way and once: a ledger in the private state is never replaced (one put there
+ * meanwhile included: the ledger is linked into place, never renamed over one), and one left in the old place beside it
+ * stays there, unread. Nothing is read through a link or as anything but a plain file, and the old ledger moves only as
+ * a ledger (a JSON object with its applied list); whatever is refused is named, and nothing changes. Run as the
+ * editor's account with no apply running: "moved", "current" (the private one is there) or "none" (neither is).
+ * @param {string} systemRoot
+ * @returns {Promise<"moved" | "current" | "none">}
+ */
+async function convertFormerLedger(systemRoot) {
+  if (await readLedgerText(ledgerFolders(systemRoot)) !== null) return "current";
+  const formerFile = path.join(formerLedgerFolders(systemRoot).at(-1), LEDGER_FILE);
+  const text = await readLedgerText(formerLedgerFolders(systemRoot));
+  if (text === null) return "none";
+  let ledger = null;
+  try {
+    ledger = JSON.parse(text);
+  } catch {
+    // refused below
+  }
+  if (ledger === null || typeof ledger !== "object" || Array.isArray(ledger) || !Array.isArray(ledger.applied)) {
+    throw new Error(`${formerFile} is not a state upgrade ledger (a JSON object with its applied list); refusing to move ` +
+      "it. Inspect it: no session should change it.");
+  }
+  const folder = await makeLedgerFolder(systemRoot);
+  try {
+    await writeFileAtomic(path.join(folder, LEDGER_FILE), text, { createDirectory: false, exclusive: true, fileMode: 0o600 });
+  } catch (error) {
+    if (error.code === "EEXIST") return "current";
+    throw error;
+  }
+  await rm(formerFile, { force: true });
+  return "moved";
+}
+
+export { convertFormerLedger, ledgerExists, ledgerFolder, makeLedgerFolder, moveLedgerIn, readLedgerSource, writeLedger };

@@ -104,7 +104,11 @@ test("the conversion refuses, naming it, a link, a FIFO or anything but a ledger
     const f = await state(t);
     await place(f);
     const before = await lstat(f.former).then(info => info.isFile() ? readFile(f.former, "utf8") : info.mode, () => null);
-    const outcome = await Promise.race([convertFormerLedger(f.systemRoot).then(() => "converted", error => error), delay(5_000, "waited")]);
+    // A FIFO is never waited on: an open that waits for a writer would hold the conversion, and the start, for ever.
+    const waited = new AbortController();
+    const outcome = await Promise.race([convertFormerLedger(f.systemRoot).then(() => "converted", error => error),
+      delay(5_000, "waited", { signal: waited.signal }).catch(() => "")]);
+    waited.abort();
     assert.ok(outcome instanceof Error && outcome.message.includes(path.join(f.systemRoot, refused)), `${name}: ${outcome}`);
     assert.equal(await lstat(f.former).then(info => info.isFile() ? readFile(f.former, "utf8") : info.mode, () => null), before, name);
     assert.deepEqual(await readdir(path.join(f.root, "private")).catch(() => []), [], `${name}: nothing is made through a link`);
