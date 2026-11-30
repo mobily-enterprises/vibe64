@@ -234,9 +234,15 @@ async function createBundleManifest({
   };
 }
 
+/**
+ * Checks a bundle against its manifest: each artifact's size and digest, and with commands (inProcessOnly false) each
+ * archive's listing and each host resource's own check. A bundle kept in the editor's private state, which no command
+ * a host runs in a unit can read, is checked in the editor's process alone (inProcessOnly).
+ */
 async function validateBundleManifest({
   artifactKinds = {},
   bundlePath = "",
+  inProcessOnly = false,
   runCommand = runVibe64Command,
   slug = ""
 } = {}) {
@@ -285,6 +291,7 @@ async function validateBundleManifest({
       error.code = "vibe64_project_archive_artifact_changed";
       throw error;
     }
+    if (inProcessOnly) continue;
     if (["project-source", "project-runtime-state"].includes(artifact.kind)) {
       const expectedKind = artifact.path === PROJECT_NAMESPACE_ARCHIVE
         ? "project-source"
