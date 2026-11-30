@@ -8,24 +8,31 @@ Main chat remains available for Codex, Claude and OpenCode when Colleague is not
 enabled. Open the intended project and session directly; Colleague is not a
 prerequisite for **Send**, **Steer** or **Stop**.
 
-Main chat, temporary chats and AI tasks use your Studio login. If it expires, sign in and
-reopen the intended chat or task. Check uncertain delivery before retrying; signing in
-or reloading reconnects history and updates without resending. Main also refreshes
-the same conversation after a reported finish if its completion update was missed.
-If old live fragments remain, reload and inspect the saved reply before sending
-more work. These steps apply on desktop and mobile.
+Main chat, temporary chats and AI tasks use your current Studio login. If that
+login expires, sign in again and reopen the intended chat or task before retrying.
+Check any uncertain delivery first; signing in does not submit the message again.
+After a reload, history and live updates reconnect to the project and session
+shown in that chat, without sending anything again.
+When the session reports that a turn finished, Main chat checks the same
+conversation again if its completion update was missed. This refreshes the
+saved reply and temporary live output without sending your request again.
+If old live fragments remain visible, reload the page to reconnect the same
+chat; inspect the existing reply before deciding whether to send more work.
+These steps are the same on desktop and mobile.
 
 A lost connection, a reconnect or a reload never stops the assistant in Main
 chat, a temporary chat or an AI task: while the connection is down, Main chat
 says **Connection lost. Reconnecting — this does not stop the assistant.**, and
 once it reconnects the running turn's progress and its answer appear as before.
 Only **Stop**, **Cancel**, closing that chat or a Vibe64 restart end a turn.
-A compact connection warning keeps loaded messages and drafts. Its **Reload
-chat** reconnects observation without resending or stopping work; the warning
-alone cannot establish whether the agent is running. Access denial clears cached
-messages and hides Reload: sign in with the authorized account and reopen chat.
-Desktop and phone use the same recovery. Colleague can explain it; reconnecting
-this browser view requires your interaction.
+If chat updates fail, a compact warning keeps the loaded messages and your draft
+visible. Select **Reload chat** inside that warning to reconnect to the same
+conversation. This restores observation; it does not resend your request or stop
+the agent. A connection warning alone cannot tell you whether the agent is still
+working. If access is denied, cached messages are cleared and **Reload chat** is
+hidden: sign in with the authorized account and reopen the intended conversation.
+The warning and recovery control work the same on desktop and phone. Colleague
+can explain these steps; reconnecting this browser view requires your interaction.
 Connection and chat-update warnings use a compact full-width row above the
 avatar: the recovery button is on the left and the explanation is on the right.
 Text wraps on phones without moving the row below the avatar. The avatar stays
@@ -236,8 +243,8 @@ If a turn finishes successfully just before **Steer** arrives, Vibe64 sends that
 same message as a new request after confirming it was not delivered. You do not
 need to send it again. This applies to Codex and Claude on desktop and mobile.
 Stopped, cancelled, failed or unverified turns do not authorize this recovery.
-Other rejected **Steer** messages return to the composer with their attachments; **Retry** retains the
-request ID and any newer draft text. Use **Cancel** or **Edit** before changing
+Other rejected **Steer** messages return to the composer with their attachments; **Retry** keeps the
+original request ID and leaves any newer text you appended in the composer. Use **Cancel** or **Edit** before changing
 the request. **Edit** puts the words before your draft, once: in Main chat, in
 temporary chats and in an AI task's Chat, a draft that already starts with them is left as it is. Colleague can explain the status; browser recovery controls require
 your interaction.

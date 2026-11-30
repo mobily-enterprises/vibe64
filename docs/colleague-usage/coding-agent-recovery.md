@@ -197,13 +197,15 @@ signal or exit code is reported otherwise. The saved conversation is retained.
 Send a message, or choose **Continue** above the message box for a goal, to continue; repeated stops with a
 limit cause require the workspace operator. Colleague can explain the reported
 cause; changing limits is an operator task.
-Unconfirmed cleanup blocks replacement work, including after failed startup.
-While Claude is starting, **Stop** joins that process's existing cleanup. Its
-execution is recorded once; waiting for initialization does not disable Stop.
-Restore the execution service and retry **Stop**; wait for success before new
-work. Do not resubmit an uncertain request as a workaround. Project **Close**
-also retries pending cleanup and reports unconfirmed exit; a failed Close is
-not successful cleanup.
+If cleanup cannot be confirmed, the conversation reports the problem before
+starting replacement work. This also applies when startup failed before a reply
+appeared. While Claude is starting, **Stop** joins that process's existing
+cleanup. Its execution is recorded once; waiting for initialization does not
+disable Stop. Restore the execution service and use **Stop** again. Wait for
+Stop to succeed before starting replacement work; do not resubmit an uncertain
+request to work around that failure. Closing the project with **Close** also
+retries its pending cleanup and reports a failure if exit is still unconfirmed;
+do not treat a failed Close as successful cleanup.
 
 If chat reports **Claude Code account status could not be checked**, read the
 reported cause. A permission, startup or timeout failure does not mean you signed

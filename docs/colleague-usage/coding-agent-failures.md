@@ -63,9 +63,11 @@ and mobile; no SSH or administrator access is required. Colleague can explain th
 notice and its recovery steps; use the visible Dismiss button yourself. Repeated
 identity, permission or storage failures still need operator investigation.
 
-An unsupported OpenCode version needs operator runtime repair before retrying;
-repeating a message cannot fix it. Colleague can explain this startup error on
-desktop or mobile but cannot repair the host installation.
+If OpenCode reports that its installed version is unsupported, ask the workspace
+operator to repair the runtime before retrying. Repeating the message cannot
+change the installed version. Colleague can explain that startup error;
+repairing the host installation requires the operator. This applies on desktop
+and mobile.
 
 If OpenCode produces reasoning without a final answer, it makes one automatic
 attempt to obtain that answer. You can still send a new instruction; it waits for
@@ -85,9 +87,10 @@ If a Learning practice conversation's source clone was removed, Codex shows the
 same clone-recovery notice as a Working conversation. Keep the saved lesson and
 request while resolving the missing clone before retrying.
 
-If Codex cannot load its model catalogue, ask the operator to check its
-installation/connection and restart the assistant service. Colleague can explain
-this desktop/mobile recovery but cannot perform the host operation.
+If Codex reports that it could not load its model catalogue, ask the workspace
+operator to check the Codex installation and connection, then restart the
+assistant service. Colleague can explain the error but cannot perform that host
+operation. This recovery is the same on desktop and mobile.
 
 If Codex stops while the editor restores its managed controls, its notice identifies
 that interruption. An interruption with no known cause is not reported as a
