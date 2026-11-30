@@ -219,7 +219,7 @@ test("serializeByKey runs one key's operations in order, past failures, and othe
 });
 
 test("concurrent Env value saves for one project keep every update in a private file", async (t) => {
-  const projectRuntimeRoot = await temporaryRoot(t);
+  const projectRuntimeRoot = path.join(await temporaryRoot(t), "projects", "alpha");
   await Promise.all(["FIRST_VALUE", "SECOND_VALUE", "THIRD_VALUE"].map((key) => saveEnvUserValues({
     projectRuntimeRoot,
     values: { [key]: `${key.toLowerCase()}-secret` }

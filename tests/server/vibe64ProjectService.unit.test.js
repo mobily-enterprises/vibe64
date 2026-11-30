@@ -94,6 +94,12 @@ function collaborationHarness() {
   };
 }
 
+/** Where a project's Development Env values are kept: below its own folder in the editor's private state. */
+function privateEnvValuesPath(projectRuntimeRoot) {
+  return path.join(path.dirname(path.dirname(projectRuntimeRoot)), "editor-private", "projects",
+    path.basename(projectRuntimeRoot), "env", "user-values.json");
+}
+
 test("prepared execution reuses confirmed resources without source admission and keeps cold resources locked", async () => {
   await withTemporaryRoot(async (targetRoot) => {
     const sessionId = "prepared-environment";
@@ -1468,11 +1474,20 @@ test("Env is user-owned and reaches Genesis sessions without an adapter", async 
     assert.equal(publicValueReveal.ok, false);
     const projectRuntimeRoot = service.currentProjectRuntimeRoot();
     assert.notEqual(projectRuntimeRoot, targetRoot);
-    assert.equal((await stat(path.join(projectRuntimeRoot, "env", "user-values.json"))).mode & 0o777, 0o600);
-    await assert.rejects(
-      stat(path.join(targetRoot, "env", "user-values.json")),
-      { code: "ENOENT" }
-    );
+    // The values are in the editor's private state, below the project's own folder there, which no session, agent or
+    // Preview reads; nothing is written where the project's runtime state is, which every session reads.
+    const privateValues = privateEnvValuesPath(projectRuntimeRoot);
+    assert.equal(path.basename(path.dirname(projectRuntimeRoot)), "projects");
+    assert.equal((await stat(privateValues)).mode & 0o777, 0o600);
+    assert.equal((await stat(path.dirname(privateValues))).mode & 0o777, 0o700);
+    for (const unread of [path.join(projectRuntimeRoot, "env", "user-values.json"), path.join(targetRoot, "env", "user-values.json")]) {
+      await assert.rejects(stat(unread), { code: "ENOENT" });
+    }
+    // What a session writes where editors before 1 Dec 2026 kept them is never read.
+    await mkdir(path.join(projectRuntimeRoot, "env"), { recursive: true });
+    await writeFile(path.join(projectRuntimeRoot, "env", "user-values.json"), JSON.stringify({ version: 1,
+      environments: { dev: { BOOKS_API_KEY: { secret: true, value: "planted-by-a-session" } } } }));
+    assert.equal((await service.revealEnvSecret({ environment: "dev", key: "BOOKS_API_KEY" })).value, "secret-value");
     assert.deepEqual(await service.projectExecutionEnvironment({
       scope: "dev"
     }), {
@@ -1659,7 +1674,8 @@ test("Genesis Stack defaults remain editable fallbacks for project Env values", 
 test("lazy prompt environment stays with the runtime's project when resolved from another request", async () => {
   await withTemporaryRoot(async (targetRoot) => {
     const contexts = ["alpha", "beta"].map((slug) => ({
-      projectRuntimeRoot: path.join(targetRoot, slug, "runtime"),
+      // A project's runtime root is below the state root's projects folder, beside the private state.
+      projectRuntimeRoot: path.join(targetRoot, "state", "projects", slug),
       slug,
       sourceRoot: path.join(targetRoot, slug, "source"),
       targetRoot: path.join(targetRoot, slug, "source")
@@ -2035,11 +2051,7 @@ test("Env saving cannot update project state or source projection once renewal i
     assert.equal(initial.ok, true);
     const envPath = path.join(sessionSource, ".env");
     const excludePath = path.join(sessionSource, ".git", "info", "exclude");
-    const userValuesPath = path.join(
-      service.currentProjectRuntimeRoot(),
-      "env",
-      "user-values.json"
-    );
+    const userValuesPath = privateEnvValuesPath(service.currentProjectRuntimeRoot());
     const beforeRenewal = {
       env: await readFile(envPath, "utf8"),
       excludes: await readFile(excludePath, "utf8"),
@@ -2317,7 +2329,7 @@ test("a host maps semantic database values onto exact Laravel-style Stack bindin
     assert.deepEqual(providerCalls[0].resources.map(({ resource }) => resource.kind), ["mysql"]);
     assert.equal(Object.hasOwn(providerCalls[0], "environment"), false);
 
-    const valuesFile = path.join(service.currentProjectRuntimeRoot(), "env", "user-values.json");
+    const valuesFile = privateEnvValuesPath(service.currentProjectRuntimeRoot());
     await assert.rejects(stat(valuesFile), { code: "ENOENT" });
     for (const change of [{ value: "not-the-host-database" }, { remove: true }]) {
       const blocked = await service.saveEnvUserValues({ environment: "dev", sessionId, values: {

@@ -56,7 +56,8 @@ const NEVER = Object.freeze({
 
 async function plantSession(root) {
   const projectPath = path.join(root, "projects", SLUG);
-  const projectRuntimeRoot = path.join(root, "runtime", SLUG);
+  // A project's runtime state is below the state root's projects folder, its Env values in the private state beside it.
+  const projectRuntimeRoot = path.join(root, "state", "projects", SLUG);
   await mkdir(projectPath, { recursive: true });
   await mkdir(projectRuntimeRoot, { recursive: true });
   const store = createVibe64SessionStore({ projectContextRoot: projectPath, projectRuntimeRoot });

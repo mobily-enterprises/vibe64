@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
 import test from "node:test";
 import { parseEnv } from "node:util";
 
@@ -388,7 +389,8 @@ test("runtime config .env values read back exactly with Node's parseEnv", () => 
 });
 
 test("Env user value store writes 0600 state and preserves empty records", async () => {
-  await withTemporaryRoot(async (projectRuntimeRoot) => {
+  await withTemporaryRoot(async (root) => {
+    const projectRuntimeRoot = path.join(root, "projects", "values-app");
     const saved = await saveEnvUserValues({
       environment: RUNTIME_CONFIG_SCOPES.DEV,
       projectRuntimeRoot,
@@ -412,6 +414,7 @@ test("Env user value store writes 0600 state and preserves empty records", async
     assert.deepEqual(apiKeyRecord.requiredFor, []);
     assert.equal(Object.hasOwn(apiKeyRecord, "materialize"), false);
     assert.equal(publicRecord.secret, false);
+    assert.equal(saved.filePath, path.join(root, "editor-private", "projects", "values-app", "env", "user-values.json"));
     assert.equal((await stat(saved.filePath)).mode & 0o777, 0o600);
     assert.deepEqual(JSON.parse(await readFile(saved.filePath, "utf8")), {
       environments: {

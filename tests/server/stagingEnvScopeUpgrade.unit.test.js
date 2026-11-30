@@ -16,8 +16,16 @@ async function fixture(t) {
     await writeFile(values(slug), typeof value === "string" ? value : `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   }
   const read = async (slug) => readFile(values(slug), "utf8");
+  // The editor reads a project's values only in its private state, where the release after this upgrade copies them
+  // (20261201-private-secret-stores): copied there, as it does, they read as the current editor reads them.
+  const readAsCopied = async (slug) => {
+    const copy = path.join(systemRoot, "editor-private", "projects", slug, "env", "user-values.json");
+    await mkdir(path.dirname(copy), { recursive: true, mode: 0o700 });
+    await writeFile(copy, await read(slug), { mode: 0o600 });
+    return readEnvUserValues({ projectRuntimeRoot: projectRoot(slug) });
+  };
   const run = apply => upgrade.run({ systemRoot, apply, backupRoot: path.join(systemRoot, "upgrades/backups", upgrade.id), report: () => {} });
-  return { projectRoot, read, run, save, systemRoot };
+  return { projectRoot, read, readAsCopied, run, save, systemRoot };
 }
 
 test("a project's prod Env values move to staging as saved, after check, with a backup and on a retry", async t => {
@@ -29,7 +37,7 @@ test("a project's prod Env values move to staging as saved, after check, with a 
   await mkdir(f.projectRoot("no-env"), { recursive: true });
   const before = await f.read("old-app");
   const untouched = await f.read("current-app");
-  await assert.rejects(readEnvUserValues({ projectRuntimeRoot: f.projectRoot("old-app") }), /Invalid runtime config scope: prod/u);
+  await assert.rejects(f.readAsCopied("old-app"), /Invalid runtime config scope: prod/u);
 
   await f.run(false);
   assert.equal(await f.read("old-app"), before, "check changes nothing");
@@ -37,7 +45,7 @@ test("a project's prod Env values move to staging as saved, after check, with a 
   assert.deepEqual(JSON.parse(await f.read("old-app")), { environments: { dev, staging: prod }, version: 1 });
   assert.equal(await f.read("current-app"), untouched);
   assert.equal(await readFile(path.join(f.systemRoot, "upgrades/backups", upgrade.id, "before/projects/old-app/env/user-values.json"), "utf8"), before);
-  const records = (await readEnvUserValues({ projectRuntimeRoot: f.projectRoot("old-app") })).records;
+  const records = (await f.readAsCopied("old-app")).records;
   assert.deepEqual(records.map(({ key, scope, value }) => [scope, key, value]),
     [["dev", "DEBUG", "1"], ["staging", "API_KEY", "k"], ["staging", "MAIL_FROM", "a@example.test"]]);
 
