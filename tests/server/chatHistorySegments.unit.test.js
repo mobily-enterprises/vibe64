@@ -9,6 +9,7 @@ import {
   createConversationStorage
 } from "@jskit-ai/assistant-core/server/conversation";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
+import { conversationFiles } from "@local/vibe64-runtime/server/sessionTranscriptHistory";
 import {
   parsePreviousTranscriptLog,
   previousTranscriptLogContents,
@@ -64,7 +65,7 @@ async function addTurns(store, scope, count, prefix = "turn") {
   });
 }
 
-test("a chat with history reads and writes as one whole record does: every transaction matches JSKIT's own storage", async (t) => {
+test("a chat with history reads and writes as one whole record does: every transaction matches JSKIT's own storage, its revisions and the changes after one included", async (t) => {
   const f = await fixture(t);
   let record = { turns: new Map(), metadata: {} };
   const reference = createConversationStorage({
@@ -114,12 +115,16 @@ test("a chat with history reads and writes as one whole record does: every trans
       else throw new Error("rolled back");
     }
   }
-  async function view(storage, touchedIds, probes, whole = false) {
+  // `after` is a revision an engine saw earlier: the turns changed since are the same, stamped alike, wherever the chat
+  // keeps them, history turns and the turns moved to history since included.
+  async function view(storage, touchedIds, probes, whole = false, after = -1) {
     return storage.read("one", async (tx) => {
       const turnIds = await tx.listTurnIds();
       const read = whole ? turnIds : touchedIds.filter((id) => turnIds.includes(id));
       return {
         turnIds,
+        revision: await tx.readRevision(),
+        changes: await tx.readChangesAfter(after),
         next: await tx.nextTurnId(),
         metadata: await tx.readMetadata(),
         summary: await tx.readSummary(),
@@ -134,6 +139,8 @@ test("a chat with history reads and writes as one whole record does: every trans
   }
   const steps = 300;
   let failures = 0;
+  // The revision after each step, as an engine that saw the chat then saved it.
+  const revisions = [];
   for (let step = 0; step < steps; step += 1) {
     const operations = plan();
     const outcomes = [];
@@ -146,9 +153,13 @@ test("a chat with history reads and writes as one whole record does: every trans
     const probes = [`m-${random(serial + 1)}`, `m-${random(serial + 1)}`, "never-sent"];
     const touchedIds = operations.map((operation) => operation.id).filter((id) => id && id !== "next");
     const whole = step % 60 === 59;
-    const expected = await view(reference, touchedIds, probes, whole);
-    assert.deepEqual(await view(f.store.conversationStorage, touchedIds, probes, whole), expected, `Step ${step} reads as the whole record.`);
+    // A cursor from 1 to 37 steps back (-1, every turn, at each whole read): what changed in between, as JSKIT has it.
+    const after = whole ? -1 : revisions.at(-1 - (step % 37)) ?? -1;
+    const expected = await view(reference, touchedIds, probes, whole, after);
+    assert.deepEqual(await view(f.store.conversationStorage, touchedIds, probes, whole, after), expected, `Step ${step} reads as the whole record.`);
+    revisions.push(expected.revision);
   }
+  assert.ok(revisions.at(-1) > steps / 3, `The committed writes took revisions (${revisions.at(-1)} after ${steps} steps).`);
   assert.ok(failures > 0, "Some transactions rolled back.");
   const { record: current } = await readTranscriptLog(f.transcript);
   assert.ok(current.history.turns >= 2 * 48, `The chat moved turns to history (${current.history.turns} of ${record.turns.size}).`);
@@ -158,6 +169,9 @@ test("a chat with history reads and writes as one whole record does: every trans
   const restarted = f.createStore();
   const expected = await view(reference, [], [`m-1`, `m-${serial}`, "never-sent"], true);
   assert.deepEqual(await view(restarted.conversationStorage, [], [`m-1`, `m-${serial}`, "never-sent"], true), expected);
+  // And the changes after an older revision, from history's files.
+  const older = revisions[Math.floor(steps / 3)];
+  assert.deepEqual(await view(restarted.conversationStorage, [], [], false, older), await view(reference, [], [], false, older));
   // Only the files the newest state and the one before it name are kept.
   const names = await readdir(f.history);
   assert.ok(names.filter((name) => name.startsWith("index-")).length <= 2, names.join(", "));
@@ -191,7 +205,7 @@ test("a page's turn facts and turn count read no history turn, an old turn reads
   // The process's cache holds the current file's record: its newest turns and history's fixed-size header.
   const { record } = await readTranscriptLog(f.transcript);
   assert.equal(record.turns.size, 20);
-  assert.deepEqual(record.history, { turns: 480, runs: [[1, 480]], ids: 960, bits: 0, generation: 1 });
+  assert.deepEqual(record.history, { turns: 480, runs: [[1, 480]], ids: 960, bits: 0, generation: 1, revision: 0 });
   // A late receipt for an old turn saves its segment again, under the next generation, and no other.
   await f.store.conversationStorage.write("one", (tx) => tx.updateTurnMetadata("000150", { runtime: { status: "interrupted" } }));
   const after = (await readdir(f.history)).filter((name) => name.startsWith("segment-")).sort();
@@ -421,4 +435,74 @@ test("a previous release's whole-chat file is refused until the offline upgrade,
   await rm(f.transcript);
   await mkdir(f.history);
   await assert.rejects(f.store.readConversationLog("one"), { code: "vibe64_invalid_conversation_storage_format" });
+});
+
+/** Writes a chat's files as conversationFiles makes them: this release's (version 4) or release 12's (version 3). */
+async function writeChat(logRoot, record, version) {
+  for (const [relative, contents] of conversationFiles(record, version)) {
+    await mkdir(path.dirname(path.join(logRoot, relative)), { recursive: true });
+    await writeFile(path.join(logRoot, relative), contents);
+  }
+}
+
+/** Every file under a chat's conversation-log/, by its path there. */
+async function chatFiles(logRoot) {
+  const files = new Map();
+  for (const entry of await readdir(logRoot, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) files.set(path.relative(logRoot, path.join(entry.parentPath, entry.name)), await readFile(path.join(entry.parentPath, entry.name), "utf8"));
+  }
+  return files;
+}
+
+// A workspace this release receives holds this release's chats beside release 12's until its upgrade converts them,
+// and one restored from a backup later: each reads and takes writes the same way.
+test("release 12's chats (version 3) and this release's (version 4) in one workspace read and take writes alike: a read changes neither, and a release 12 chat's first write saves it as version 4", async (t) => {
+  const f = await fixture(t);
+  await f.store.createSession({ sessionId: "two", runtimeKind: "genesis" });
+  await f.store.writeSessionConversation("one", "short", { title: "A temporary chat" });
+  const short = { sessionId: "one", conversationId: "short" };
+  const shortRoot = path.join(f.store.paths("one").conversationsRoot, "short/conversation-log");
+  const twoRoot = f.store.paths("two").conversationLogRoot;
+  // "one", with history, and its temporary chat as release 12 left them; "two" as this release keeps it.
+  await writeChat(f.logRoot, chatRecord(500), 3);
+  await writeChat(shortRoot, chatRecord(10), 3);
+  await writeChat(twoRoot, chatRecord(500), 4);
+  const chats = [["one", f.logRoot, 500], [short, shortRoot, 10], ["two", twoRoot, 500]];
+  const before = await Promise.all(chats.map(([, root]) => chatFiles(root)));
+  assert.ok(before[0].get("transcript.jsonl").startsWith('{"version":3,') && before[1].get("transcript.jsonl").startsWith('{"version":3,'));
+  assert.ok(before[2].get("transcript.jsonl").startsWith('{"version":4,'));
+  const look = (store, scope, after = 0) => store.conversationStorage.read(scope, async (tx) => ({
+    revision: await tx.readRevision(),
+    changed: (await tx.readChangesAfter(after)).turns.map((turn) => turn.turnId),
+    every: (await tx.readChangesAfter(-1)).turns.length
+  }));
+  for (const [scope, , count] of chats) {
+    const log = await f.store.readConversationLog(scope);
+    assert.deepEqual([log.length, log[0].user.text, log.at(-1).assistant.text], [count, "Question 1", `Answer ${count}`]);
+    // No turn has a revision yet: each is revision 0, and an engine that saw none is given them all.
+    assert.deepEqual(await look(f.store, scope), { revision: 0, changed: [], every: count });
+    assert.equal((await f.store.conversationStorage.read(scope, (tx) => tx.readTurn("000003"))).assistant.text, "Answer 3");
+  }
+  const reads = await Promise.all(chats.map(([, root]) => chatFiles(root)));
+  for (const [position, files] of reads.entries()) assert.deepEqual(files, before[position], "A read changes no file.");
+
+  // One write each: a late receipt for one of "one"'s history turns, a message to the temporary chat and to "two".
+  await f.store.conversationStorage.write("one", (tx) => tx.updateTurnMetadata("000150", { runtime: { status: "interrupted" } }));
+  await f.store.writeConversationUserMessage(short, { text: "After release 12", messageId: "short-after" });
+  await f.store.writeConversationUserMessage("two", { text: "After release 12", messageId: "two-after" });
+  const after = await Promise.all(chats.map(([, root]) => chatFiles(root)));
+  for (const files of after) assert.ok(files.get("transcript.jsonl").startsWith('{"version":4,'), "Every chat written is version 4.");
+  // "two" took its message as an append; "one" has a version 4 index holding each segment's revision.
+  assert.equal(after[2].get("transcript.jsonl").slice(0, before[2].get("transcript.jsonl").length), before[2].get("transcript.jsonl"));
+  const header = JSON.parse(after[0].get("transcript.jsonl").split("\n")[0]).history;
+  const index = JSON.parse(after[0].get(`history/index-${header.generation}.json`));
+  assert.equal(index.version, 4);
+  assert.deepEqual([header.revision, index.revisions.length, index.revisions[3], Math.max(...index.revisions.toSpliced(3, 1))], [1, 10, 1, 0]);
+  const expected = [{ revision: 1, changed: ["000150"], every: 500 }, { revision: 1, changed: ["000011"], every: 11 }, { revision: 1, changed: ["000501"], every: 501 }];
+  for (const [position, [scope]] of chats.entries()) assert.deepEqual(await look(f.store, scope), expected[position]);
+  // A restarted process reads each from its files as this one does.
+  await changedElsewhere(path.join(f.logRoot, "transcript.jsonl"));
+  const restarted = f.createStore();
+  for (const [position, [scope]] of chats.entries()) assert.deepEqual(await look(restarted, scope), expected[position]);
+  assert.equal((await restarted.conversationStorage.read("one", (tx) => tx.readTurn("000150"))).metadata.runtime.status, "interrupted");
 });
