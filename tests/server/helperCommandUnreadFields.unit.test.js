@@ -22,6 +22,8 @@ const UNREAD = "comment";
 const plan = (operation) => (f, input) => f.session.managePlan(f.sessionId, { operation, ...input });
 /** Sends a Need help operation as `vibe64-helper need-help <operation>` reaches the session command server. */
 const needHelp = (operation) => (f, input) => f.session.manageNeedHelp(f.sessionId, { operation, ...input });
+/** `vibe64-helper secret ...`, as the session control's route hands its request fields over. */
+const secret = (f, input) => f.session.manageSecrets(f.sessionId, input);
 /** Calls a session command, as its route hands the agent's own fields to it. */
 const session = (name) => (f, input) => f.session[name](f.sessionId, input);
 /** `vibe64-helper inventory ...`, a host's own group, as the session control's route hands its fields over. */
@@ -70,6 +72,8 @@ const OPERATIONS = [
   { name: "need-help raise", fields: ["text"], required: ["text"], base: { text: "The database is locked." }, send: needHelp("raise") },
   { name: "need-help read", fields: [], send: needHelp("read") },
   { name: "need-help clear", fields: [], send: needHelp("clear") },
+  // The command line's own options, arguments and stdin are refused by name in secretQuestions.unit.test.js.
+  { name: "secret", fields: ["args", "stdin"], required: ["args"], base: { args: ["list"], stdin: false }, send: secret },
   // A host's group refuses before its folder is checked or its run is called.
   { name: "inventory", fields: ["group", "args", "cwd"], required: ["args", "cwd", "group"],
     base: { group: "inventory", args: ["count"], cwd: "." }, send: hostGroup },
@@ -111,6 +115,7 @@ async function fixture(t) {
   updateSessionWork: called("updateSessionWork"), saveSessionWork: called("saveSessionWork"),
   previewStartedBefore: () => false,
   readNeedHelp: () => ({ raise: called("needHelpRaise"), read: called("needHelpRead"), clear: called("needHelpClear") }),
+  readSecretQuestions: () => ({ ask: called("secretAsk"), forget: called("secretForget"), list: called("secretList") }),
   helperCommandGroups: [{ name: "inventory", summary: "Count the stock", help: "Usage: vibe64-helper inventory count", run: called("inventory", { exit: 0 }) }] });
   t.after(() => service.closeAllForSession(sessionId));
   await service.bindSession(sessionId, { wrapperHostDir: path.join(root, "commands") });

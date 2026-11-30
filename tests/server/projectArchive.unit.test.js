@@ -18,6 +18,8 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
+import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
+import { prepareSessionTempFolder } from "@local/vibe64-runtime/server/sessionTempFolder";
 import { createProjectArchiveService } from "../../packages/vibe64-project/src/server/projectArchive.js";
 import { createStudioProjectContext } from "../../packages/vibe64-core/src/server/studioProjectContext.js";
 import { runVibe64Command } from "../../packages/vibe64-execution/src/server/index.js";
@@ -642,5 +644,31 @@ test("checkHeadroom asks the host before a fresh archive and the normal archive 
       "a refusal writes no deletion marker");
     assert.equal((await service.archiveProject({ slug: "normal" })).ok, true);
     assert.equal(checks.length, 1);
+  });
+});
+
+test("deleting a project removes each active session's temporary folder, with the private values it holds, and no other project's", async () => {
+  await withArchiveTest(async ({ projectContext }) => {
+    await projectContext.createWorkspaceProjectRecord({ slug: "secrets" });
+    await projectContext.createWorkspaceProjectRecord({ slug: "kept" });
+    const sourceOf = (slug, id) => path.join(projectContext.projectsRoot, slug, "sessions", "active", id, "source");
+    const sources = [sourceOf("secrets", "s1"), sourceOf("secrets", "s2"), sourceOf("kept", "s1")];
+    try {
+      for (const source of sources) {
+        await mkdir(source, { recursive: true });
+        const temp = await prepareSessionTempFolder(source);
+        // A value a secret question holds: 0600 in a 0700 folder of the session's temporary folder.
+        await mkdir(path.join(temp, "secrets"), { mode: 0o700 });
+        await writeFile(path.join(temp, "secrets", "API_TOKEN"), "value\n", { mode: 0o600 });
+      }
+      const service = createProjectArchiveService({ closeProjectRuntime: async () => ({ ok: true }), projectContext, runCommand: runVibe64Command });
+      assert.equal((await service.archiveProject({ slug: "secrets" })).ok, true);
+      for (const source of sources.slice(0, 2)) {
+        await assert.rejects(access(sessionTempPath(source)), { code: "ENOENT" }, "the deleted project's session keeps no temporary folder");
+      }
+      assert.equal(await readFile(path.join(sessionTempPath(sources[2]), "secrets", "API_TOKEN"), "utf8"), "value\n");
+    } finally {
+      for (const source of sources) await rm(sessionTempPath(source), { force: true, recursive: true });
+    }
   });
 });

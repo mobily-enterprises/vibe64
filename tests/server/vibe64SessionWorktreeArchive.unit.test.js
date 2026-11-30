@@ -397,11 +397,14 @@ test("archive removes the session's temporary folder and keeps its folder while 
     const temp = sessionTempPath(worktreePath);
     try {
       await writeProjectFile(path.join(temp, "throwaway.git"), "HEAD", "ref: refs/heads/main\n");
+      // A value a secret question holds: 0600 in a 0700 folder.
+      await mkdir(path.join(temp, "secrets"), { mode: 0o700 });
+      await writeFile(path.join(temp, "secrets", "API_TOKEN"), "value\n", { mode: 0o600 });
 
       const archiveResult = await runtime.archiveSessionSource(await runtime.getSession(sessionId), { reason: "archived" });
       assert.equal(archiveResult.removed, true);
       assert.equal(await pathExists(worktreePath), false);
-      assert.equal(await pathExists(temp), false, "throwaway files end with the session");
+      assert.equal(await pathExists(temp), false, "throwaway files and private values end with the session");
       assert.equal(await readFile(besideSource, "utf8"), "not the archive's\n");
     } finally {
       await rm(temp, { force: true, recursive: true });

@@ -350,6 +350,9 @@ test("renewal stages the connected copies with the source, restores them on fail
     const temp = sessionTempPath(fixture.sourcePath);
     try {
       await writeProjectFile(temp, "throwaway.txt", "test output\n");
+      // A value a secret question holds: 0600 in a 0700 folder. The successor asks again if it needs it.
+      await mkdir(path.join(temp, "secrets"), { mode: 0o700 });
+      await writeFile(path.join(temp, "secrets", "API_TOKEN"), "value\n", { mode: 0o600 });
       await fixture.runtime.commitRenewalSessionSourceRemoval(fixture.sourceSessionId, options);
       assert.equal(await pathExists(stagedRoot), false);
       assert.equal(await pathExists(connectedRoot), false);

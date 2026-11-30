@@ -19,6 +19,7 @@ import { registerUsageRoutes } from "../../packages/vibe64-system-graph/src/serv
 import { registerRoutes as registerTerminalRoutes } from "../../packages/vibe64-terminals/src/server/registerRoutes.js";
 import { registerProblemReportRoutes } from "../../packages/vibe64-terminals/src/server/problemReport/registerProblemReportRoutes.js";
 import { registerNeedHelpRoutes } from "../../packages/vibe64-terminals/src/server/needHelp/registerNeedHelpRoutes.js";
+import { registerSecretQuestionsRoutes } from "../../packages/vibe64-terminals/src/server/secretQuestions/registerSecretQuestionsRoutes.js";
 import { registerTrainingRoutes } from "../../packages/vibe64-training/src/server/registerRoutes.js";
 import { registerTrainingVisualResourceRoutes } from "../../packages/vibe64-training/src/server/visualResourceRoutes.js";
 import { registerRoutes as registerUsageRecordingRoutes } from "../../packages/vibe64-usage-recording/src/server/registerRoutes.js";
@@ -300,6 +301,8 @@ POST /api/app/:slug/vibe64/sessions/:sessionId/renewal/confirm public app 32768 
 POST /api/app/:slug/vibe64/sessions/:sessionId/renewal/draft public app 32768 vibe64.sessions.renewal.draft.request
 POST /api/app/:slug/vibe64/sessions/:sessionId/renewal/retry public app 32768 vibe64.sessions.renewal.retry
 POST /api/app/:slug/vibe64/sessions/:sessionId/save public app - vibe64.sessions.work.save.start
+POST /api/app/:slug/vibe64/sessions/:sessionId/secrets/:name public app 131072 vibe64.sessions.secret.give
+POST /api/app/:slug/vibe64/sessions/:sessionId/secrets/:name/decline public app - vibe64.sessions.secret.decline
 POST /api/app/:slug/vibe64/sessions/:sessionId/source-editor/explanations/:explanationId/followups/stream public app 131072 -
 POST /api/app/:slug/vibe64/sessions/:sessionId/source-editor/explanations/:explanationId/stop public app 131072 vibe64.source-editor.explanation.stop
 POST /api/app/:slug/vibe64/sessions/:sessionId/source-editor/explanations/cleanup public app 16384 vibe64.source-editor.explanations.cleanup
@@ -398,6 +401,7 @@ function routeTable(projectContext) {
   registerTerminalRoutes(http, { fastify, localhostCheckBypassed, projectContext, terminals: {}, uploads: { readSingleMultipartFile() {} } });
   registerProblemReportRoutes(http, { localhostCheckBypassed, projectContext });
   registerNeedHelpRoutes(http, { localhostCheckBypassed, projectContext });
+  registerSecretQuestionsRoutes(http, { localhostCheckBypassed, projectContext });
   registerTrainingRoutes(http, { localhostCheckBypassed });
   registerTrainingVisualResourceRoutes(http, { localhostCheckBypassed });
   registerUsageRecordingRoutes(http, { localhostCheckBypassed, projectContext });
