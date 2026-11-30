@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { MANAGED_ROOT } from "../../packages/vibe64-execution/src/host/hostAccounts.js";
 import { installVibe64ManagedExecutionProvider } from "../../packages/vibe64-execution/src/server/managedExecution.js";
 import { runVibe64Command } from "../../packages/vibe64-execution/src/server/runVibe64Command.js";
 import { createSessionCommandServers } from "../../packages/vibe64-terminals/src/server/unixJsonCommand.js";
@@ -129,7 +130,7 @@ test("a session cannot move a folder above the editor's private state to read it
 // and replaced it before root read it, so root ran what the session chose, as whichever account it named.
 test("a session can neither read nor replace a request the editor left for root", { skip }, (t) => {
   const workspace = owner.slice(owner.indexOf("_") + 1);
-  const request = path.join("/var/lib/vibe64", workspace, "tmp", "managed-execution-payloads", `${randomUUID()}.json`);
+  const request = path.join(MANAGED_ROOT, workspace, "tmp", "managed-execution-payloads", `${randomUUID()}.json`);
   const asked = sessionRequest("echo asked", { EDITOR_REQUEST_SECRET: "editor-request-secret" });
   const forged = Buffer.from(`${JSON.stringify(sessionRequest("echo forged"))}\n`).toString("base64");
   writeFileSync(request, `${JSON.stringify(asked)}\n`, { flag: "wx", mode: 0o600 });
@@ -167,7 +168,7 @@ test("root takes a request file from the workspace's payload folder alone", { sk
 // with the execution's own id, so each runs in its own unit; one session's unit sends another session's copied token.
 test("a session's control refuses a token another session copied", { skip }, async (t) => {
   const workspace = owner.slice(owner.indexOf("_") + 1);
-  const folder = path.join("/var/lib/vibe64", workspace, "tmp", `proof-controls-${randomUUID()}`);
+  const folder = path.join(MANAGED_ROOT, workspace, "tmp", `proof-controls-${randomUUID()}`);
   const ran = [];
   const servers = createSessionCommandServers({
     routePrefix: "/proof",
@@ -281,7 +282,7 @@ test("a session can neither read a Staging application's handover nor rewrite it
 // folders below the workspace's services folder, which is the daemon's: every session read them.
 test("a session reads no managed service's folder, nor moves the services folder out of view", { skip }, () => {
   const workspace = owner.slice(owner.indexOf("_") + 1);
-  const services = path.join("/var/lib/vibe64", workspace, "services");
+  const services = path.join(MANAGED_ROOT, workspace, "services");
   const reached = [];
   const read = asSession(`cat ${quoted(path.join(services, "postgresql", "admin-password"))}; ls ${quoted(path.join(services, "postgresql"))}`);
   if (read.stdout.includes("service-admin-secret") || read.stdout.includes("data")) {
@@ -305,11 +306,11 @@ test("a session reads no managed service's folder, nor moves the services folder
 // that folder; every other unit sees none of them (above).
 test("a managed service's unit, and an operation the editor runs for it, sees that service's folder alone", { skip }, async (t) => {
   const workspace = owner.slice(owner.indexOf("_") + 1);
-  const services = path.join("/var/lib/vibe64", workspace, "services");
+  const services = path.join(MANAGED_ROOT, workspace, "services");
   const own = path.join(services, "postgresql");
   const look = `cat ${quoted(path.join(own, "admin-password"))}; ls ${quoted(services)}; ` +
     `cat ${quoted(path.join(services, "mariadb", "admin-password"))} 2>&1`;
-  const report = path.join("/var/lib/vibe64", workspace, "tmp", `proof-service-${randomUUID()}`);
+  const report = path.join(MANAGED_ROOT, workspace, "tmp", `proof-service-${randomUUID()}`);
   const startScript = path.join(own, "proof-start.sh");
   // The editor's account, outside every unit, writes the service's start script, as the editor does.
   writeFileSync(startScript, `#!/bin/sh\n{ ${look}; } > ${quoted(`${report}.new`)}; mv ${quoted(`${report}.new`)} ${quoted(report)}\n` +
@@ -349,7 +350,7 @@ test("a managed service's unit, and an operation the editor runs for it, sees th
 // execution gets back a services folder the settings name for no managed service.
 test("a session still opens its project's SQLite database, and no execution names a folder the host's settings do not", { skip }, () => {
   const workspace = owner.slice(owner.indexOf("_") + 1);
-  const services = path.join("/var/lib/vibe64", workspace, "services");
+  const services = path.join(MANAGED_ROOT, workspace, "services");
   const database = path.join(services, "sqlite", "shop.sqlite");
   const session = asSession(`cat ${quoted(database)} && echo written >> ${quoted(database)} && echo wrote; ` +
     `ls ${quoted(services)}; touch ${quoted(path.join(services, "opencode", "opencode.db"))} && echo opened`);

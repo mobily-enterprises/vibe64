@@ -23,7 +23,7 @@ test("an agent's command gets the engine's environment without the engine's cred
     OPENAI_BASE_URL: "https://models.example.test/v1",
     PATH: "/usr/bin:/bin",
     VIBE64_CODEX_API_KEY: "codex-key",
-    VIBE64_CODEX_APP_SERVER_SOCKET: "/run/acme/codex.sock",
+    VIBE64_CODEX_APP_SERVER_SOCKET: "/home/acme/.vibe64/codex-app-server.sock",
     VIBE64_CODEX_CUSTOM_HOME: "/home/acme/.vibe64/codex-custom"
   };
   assert.deepEqual(sanitizedCommandEnvironment(engine), {

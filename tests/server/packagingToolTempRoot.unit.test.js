@@ -225,9 +225,9 @@ test("sdkmanager runs with a home in the caller's own temporary folder", async (
   const ran = [];
   await androidSdk.runSdkManager({
     baseEnvironment: { PATH: "/usr/bin:/bin" },
-    commandLineTools: "/opt/android/cmdline-tools/latest",
-    directory: "/opt/android/sdk",
-    javaHome: "/opt/jdk",
+    commandLineTools: "/toolchains/android/cmdline-tools/latest",
+    directory: "/toolchains/android/sdk",
+    javaHome: "/toolchains/jdk",
     runCommand: async (command) => {
       ran.push({ ...command, sessions: await readdir(folders.sessions) });
       return { ok: true, exitCode: 0, stdout: "", stderr: "" };

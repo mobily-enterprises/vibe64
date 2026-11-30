@@ -27,7 +27,8 @@ import { consumeManagedExecutionRequestPayload, INPUT_LIMIT_BYTES } from "../../
 import {
   STAGING_ACCOUNT_USERNAME_PREFIX,
   assertEnabledForVibe64,
-  DAEMON_USERNAME_PREFIX
+  DAEMON_USERNAME_PREFIX,
+  MANAGED_ROOT
 } from "../../packages/vibe64-execution/src/host/hostAccounts.js";
 import {
   ensureManagedServiceProcessOwnership,
@@ -1263,12 +1264,12 @@ test("root makes the folders a unit pins and hides, never through a link, below 
 // too) must never reach it: every unit hides it, and pins the workspace's tmp above it, which the daemon could rename.
 // tests/server/sessionEscapesHost.unit.test.js makes the read and the swap on a real systemd.
 test("every unit hides the editor's payload folder and pins the folder above it", async () => {
-  const owner = { home: "/home/v64d_acme", username: "v64d_acme" };
-  const unit = managedServiceUnit({ owner, servicePath: "/usr/bin", startScript: "/home/v64d_acme/services/db/start",
-    unitName: "vibe64-acme-db.service", workingDirectory: "/home/v64d_acme/services/db" }).split("\n");
+  const owner = { home: `/home/${daemonUser("acme")}`, username: daemonUser("acme") };
+  const unit = managedServiceUnit({ owner, servicePath: "/usr/bin", startScript: `${owner.home}/services/db/start`,
+    unitName: "vibe64-acme-db.service", workingDirectory: `${owner.home}/services/db` }).split("\n");
   for (const line of [
-    "BindPaths=-/var/lib/vibe64/acme/tmp",
-    "InaccessiblePaths=-/var/lib/vibe64/acme/tmp/managed-execution-payloads"
+    `BindPaths=-${MANAGED_ROOT}/acme/tmp`,
+    `InaccessiblePaths=-${MANAGED_ROOT}/acme/tmp/managed-execution-payloads`
   ]) assert.ok(unit.includes(line), `${line}\n${unit.join("\n")}`);
   const source = await helperSource();
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
@@ -1283,24 +1284,25 @@ test("every unit hides the editor's payload folder and pins the folder above it"
 // operation the editor runs for that service, that service's own. tests/server/sessionEscapesHost.unit.test.js makes
 // the reads, the move and the rewrite on a real systemd.
 test("no unit sees the workspace's Staging area, and of its services each sees only what the host's settings name for it", async () => {
-  const owner = { home: "/home/v64d_acme", username: "v64d_acme" };
-  const settings = { VIBE64_SESSION_SERVICE_FOLDERS: "sqlite", VIBE64_STAGING_AREA_ROOT: "/var/lib/vibe64-staging" };
+  const owner = { home: `/home/${daemonUser("acme")}`, username: daemonUser("acme") };
+  const services = path.join(MANAGED_ROOT, "acme", "services");
+  const settings = { VIBE64_SESSION_SERVICE_FOLDERS: "sqlite", VIBE64_STAGING_AREA_ROOT: "/staging-area" };
   const unit = managedServiceUnit({ owner, serviceFolder: "postgresql", servicePath: "/usr/bin", settings,
-    startScript: "/var/lib/vibe64/acme/services/postgresql/start", unitName: "vibe64-managed-acme-postgresql.service",
-    workingDirectory: "/var/lib/vibe64/acme/services/postgresql" }).split("\n");
+    startScript: `${services}/postgresql/start`, unitName: "vibe64-managed-acme-postgresql.service",
+    workingDirectory: `${services}/postgresql` }).split("\n");
   // A managed service's unit: its own folder alone, not even the folders sessions use.
   assert.deepEqual(unit.filter((line) => /^(TemporaryFileSystem|BindPaths|InaccessiblePaths)=.*(services|staging)/u.test(line)), [
-    "InaccessiblePaths=-/var/lib/vibe64-staging/acme",
-    "TemporaryFileSystem=/var/lib/vibe64/acme/services:ro",
-    "BindPaths=/var/lib/vibe64/acme/services/postgresql"
+    "InaccessiblePaths=-/staging-area/acme",
+    `TemporaryFileSystem=${services}:ro`,
+    `BindPaths=${services}/postgresql`
   ]);
   // An execution: the folders sessions use, and the one service folder the editor names for its own operation.
-  assert.deepEqual(managedServicesLines(owner), ["TemporaryFileSystem=/var/lib/vibe64/acme/services:ro"]);
+  assert.deepEqual(managedServicesLines(owner), [`TemporaryFileSystem=${services}:ro`]);
   assert.deepEqual(managedServicesLines(owner, { serviceFolder: "mariadb", sessionFolders: ["opencode", "sqlite"] }), [
-    "TemporaryFileSystem=/var/lib/vibe64/acme/services:ro",
-    "BindPaths=/var/lib/vibe64/acme/services/opencode",
-    "BindPaths=/var/lib/vibe64/acme/services/sqlite",
-    "BindPaths=/var/lib/vibe64/acme/services/mariadb"
+    `TemporaryFileSystem=${services}:ro`,
+    `BindPaths=${services}/opencode`,
+    `BindPaths=${services}/sqlite`,
+    `BindPaths=${services}/mariadb`
   ]);
   for (const name of ["..", ".", "a/b", "-x", "a b"]) {
     assert.throws(() => managedServicesLines(owner, { serviceFolder: name }), /managed service folder name/u, name);
@@ -1313,7 +1315,7 @@ test("no unit sees the workspace's Staging area, and of its services each sees o
     /dbPath: path\.join\(serviceDataRoot, "opencode", "opencode\.db"\)/u);
   assert.deepEqual(managedServiceFolders({ VIBE64_MANAGED_SERVICE_FOLDERS: "mariadb postgresql" }), ["mariadb", "postgresql"]);
   assert.throws(() => managedServiceFolders({ VIBE64_MANAGED_SERVICE_FOLDERS: "mariadb ../x" }), /unsafe services folder/u);
-  assert.throws(() => assertManagedServiceFolder({ uid: 1, username: "v64d_acme" }, "mariadb", ["postgresql"]),
+  assert.throws(() => assertManagedServiceFolder({ uid: 1, username: daemonUser("acme") }, "mariadb", ["postgresql"]),
     /name it for no managed service/u);
   // A host without a Staging area has nothing of one to hide.
   assert.deepEqual(stagingWorkspaceAreaLines(owner, {}), []);
@@ -1328,7 +1330,7 @@ test("no unit sees the workspace's Staging area, and of its services each sees o
 test("a managed service's own folder is the one folder all its paths lie in", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-services-"));
   t.after(() => rm(root, { force: true, recursive: true }));
-  const owner = { username: "v64d_acme" };
+  const owner = { username: daemonUser("acme") };
   const at = (...parts) => path.join(root, ...parts);
   assert.equal(managedServiceFolder(owner, [at("postgresql"), at("postgresql", "start"), ""], root), "postgresql");
   assert.equal(managedServiceFolder(owner, [at("mariadb", "run"), at("mariadb", "start"), at("mariadb", "run", "pid")], root),
