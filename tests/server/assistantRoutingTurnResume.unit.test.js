@@ -216,10 +216,22 @@ test("the AI engine dying mid-turn resumes it at once; a lost connection after a
   assert.equal(lost.f.state().status, "working");
   assert.equal(lost.f.state().resumeAt, undefined);
   assert.equal(lost.entries().at(-1).outcome, "resumed");
+  // Reconciling sends what it sends before it returns, except a resume waiting out its backoff, which it leaves to a
+  // timer: every timer it sets is let fire, and a lock holder queued after them starts once what they queued is done.
+  const realSetTimeout = globalThis.setTimeout;
+  const fired = [];
+  const timers = t.mock.method(globalThis, "setTimeout", (callback, ms, ...args) => {
+    const firing = Promise.withResolvers();
+    fired.push(firing.promise);
+    return realSetTimeout(() => { callback(...args); firing.resolve(); }, ms);
+  });
   await lost.f.service.reconcile("session-1", lost.f.context);
-  // jskit-test: fixed-wait - the window in which reconciling again must not send the resumed turn a second time
-  await new Promise(resolve => setTimeout(resolve, 50));
-  assert.equal(lost.f.sends.length, 2);
+  timers.mock.restore();
+  await Promise.all(fired);
+  const after = lost.f.holdLock();
+  await after.started;
+  after.release();
+  assert.equal(lost.f.sends.length, 2, "reconciling again does not send the resumed turn a second time");
 });
 
 for (const [name, error, outcome, line] of [
