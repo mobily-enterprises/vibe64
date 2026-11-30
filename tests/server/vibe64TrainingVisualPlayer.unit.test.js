@@ -174,7 +174,7 @@ test("restore retires pending work, rejects late old-instance messages and canno
   f.reply("ready", { commands: ["advance", "probe", "stall"], state: "shown", description: "Saved" });
   await restoring;
   f.reply("ready", { commands: ["advance", "probe", "stall"], description: "Stale" }, old);
-  // jskit-test: fixed-wait - the window in which a late message on the retired instance's channel must leave the restored display
+  // jskit-test: fixed-wait - the window in which a late message on the retired instance's channel must leave the restored display: a MessageChannel delivers on a later event loop turn, and the closed port drops it with no event to wait for
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(f.player.state.description, "Saved");
   await assert.rejects(f.player.command({ commandId: "one", name: "stall" }), /receipt are gone/u);
