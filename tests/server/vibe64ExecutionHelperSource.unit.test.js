@@ -1245,7 +1245,9 @@ test("root makes the folders a unit pins and hides, never through a link, below 
   const linked = path.join(top, "linked");
   await mkdir(linked, { mode: 0o700 });
   await symlink(path.join(home, ".local"), path.join(linked, ".local"));
-  assert.throws(() => ensureOwnedFolders(linked, [".local", "state"], options), { code: "ELOOP" });
+  // A link where a folder must be is refused: ELOOP, or ENOTDIR on kernels that answer a link opened with O_DIRECTORY
+  // and O_NOFOLLOW that way.
+  assert.throws(() => ensureOwnedFolders(linked, [".local", "state"], options), (error) => ["ELOOP", "ENOTDIR"].includes(error.code));
   await chmod(top, 0o777);
   try {
     assert.throws(() => ensureOwnedFolders(home, [".local"], options), /only root can change/u);
