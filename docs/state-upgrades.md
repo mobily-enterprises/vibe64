@@ -2540,6 +2540,25 @@ version 4 chats read and write side by side), `chatChangeoverBounds.unit.test.js
 Reading version 3 is kept for one release, the one that ships this upgrade, at
 the owner's request, so that every receiving workspace converts all its chats
 while each reader accepts either version. The next release reads version 4 only.
+
+Precondition, settled before that release ships: restoring a project from its
+deletion bundle (`project-archives/<slug>/<bundle>/runtime-state.tgz`, and the
+same bundle in a practice archive's
+`training/practice-archives/<learnerKey>/<attemptId>/project/`) converts the
+restored project's chats, as a step of the recovery procedure. No chat upgrade
+converts inside a bundle, which its manifest's digests seal, so a bundle keeps
+the chats of the release that made it: version 3, or an earlier layout for a
+bundle made before `20261129-chat-history-segments` (`transcript.json`, or
+version 2's whole-chat `transcript.jsonl`). The step runs on the restored,
+stopped project, before anything opens it, and applies every chat upgrade it
+needs in registry order, ending with this one, with their verification and
+backups; the bundle itself stays as sealed. The ledger already records those
+upgrades as applied, so the step is its own candidate command operation, scoped
+to that project; that operation and a test that restores a version 3 bundle and
+reads its chats afterwards exist before version 3 is dropped. Without them, a
+project restored after that release has chats every read refuses
+(`vibe64_conversation_upgrade_required`).
+
 It removes, in Runtime:
 
 - `sessionTranscriptLog.js`: `PREVIOUS_TRANSCRIPT_LOG_VERSION` from
@@ -2559,11 +2578,8 @@ It removes, in Runtime:
 It keeps `previousTranscriptLogContents`, `previousIndexContents` and
 `conversationFiles(record, 3)`: `20261129-chat-history-segments` still publishes
 version 3, which this upgrade converts. A version 3 chat restored after that
-release (from a session backup) then needs this upgrade's conversion first.
-Project deletion bundles (`project-archives/<slug>/.../runtime-state.tgz`,
-sealed by their manifest's digests) are not converted by this upgrade or any
-chat upgrade before it; before that release, decide how a restore converts the
-chats inside one.
+release (from a session backup) then needs this upgrade's conversion first,
+as a project restored from its deletion bundle does (the precondition above).
 
 ## Auto plan handoff (no upgrade)
 
