@@ -221,6 +221,11 @@ import {
   preferredNameDraftState
 } from "@/lib/vibe64PersonalAiProfile.js";
 
+const props = defineProps({
+  // The account status the page already holds for its sessions too (the project page's): shown, never read again.
+  // A page without one (the projects list) leaves the account settings their own read.
+  accounts: { type: Object, default: null }
+});
 const accountProviderOptions = Object.freeze([
   {
     icon: "$smartToy",
@@ -268,7 +273,7 @@ const aiSetup = ref(null);
 // "team" when opened by Set up team AI: AI setup leads with the team setup.
 const aiFocus = ref("");
 const aiConnectionsBusy = ref(false);
-const accounts = useVibe64Accounts();
+const accounts = props.accounts || useVibe64Accounts();
 const preferredNameField = ref(null);
 const preferredNameDraft = ref("");
 const preferredNameSaving = computed(() => accounts.savePersonalAiProfileCommand.isRunning === true);

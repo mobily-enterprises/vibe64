@@ -481,6 +481,50 @@ describe("session repository status registry", () => {
     });
   }
 
+  // A session with a connected copy, as every Online session with public Vibe64 connected: the work answer names the
+  // main commit and base each copy was read against, and the check what it found in each copy's main.
+  for (const [title, copyRead, copyCheck, reads] of [
+    ["once when its work answer shows what the check found in each copy",
+      { baseCommit: "t1", behind: 0, canonicalCommit: "t1" }, { behind: 0, canonicalCommit: "t1" }, 1],
+    ["again when the check found a copy's main moved since its work was read",
+      { baseCommit: "t0", behind: 0, canonicalCommit: "t0" }, { behind: 1, canonicalCommit: "t1" }, 2],
+    ["again when the check moved a current copy's base since its work was read",
+      { baseCommit: "t0", behind: 0, canonicalCommit: "t1" }, { behind: 0, canonicalCommit: "t1" }, 2]
+  ]) {
+    it(`reads a session with a connected copy ${title}`, async () => {
+      fakeRegistryTimers();
+      const check = Promise.withResolvers();
+      const work = Promise.withResolvers();
+      registryHarness.requestHandler = (path) => String(path).endsWith("/updates/check")
+        ? check.promise : work.promise;
+      const answer = { ok: true, baseCommit: "c1", behind: 0, canonicalCommit: "c1", changedPaths: [],
+        connected: [{ changedPathCount: 0, name: "tools", path: "/work/connected/tools", repository: "owner/tools",
+          status: "ready", unsaved: false, ...copyRead }],
+        sessionHead: "c1", unsaved: false, updateAvailable: copyRead.behind > 0 };
+      const result = { ok: true, ahead: 0, behind: 0, canonicalCommit: "c1", checkedAt: new Date().toISOString(),
+        connected: [{ name: "tools", ...copyCheck }], incomingVersions: [], relationship: "current", sessionHead: "c1",
+        updateAvailable: copyCheck.behind > 0 };
+      const scope = effectScope();
+      const registry = scope.run(() => useVibe64SessionRepositoryStatusRegistry({
+        selectedSessionId: ref("session-a"), sessions: ref([{ sessionId: "session-a" }]),
+        sessionsApiPath: ref("/api/app/sample/vibe64/sessions")
+      }));
+      const hostRead = registry.sessionWork.inspect("session-a");
+      await settleRegistryRequests();
+      check.resolve(result);
+      await settleRegistryRequests();
+      realtimeListener("vibe64.session.summary.changed").onEvent({ payload: {
+        reason: "session-repository-checked", repositoryUpdateCheck: result, sessionId: "session-a"
+      } });
+      work.resolve(answer);
+      await expect(hostRead).resolves.toMatchObject({ canonicalCommit: "c1" });
+      await settleBurst();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(workRequests()).toHaveLength(reads);
+      scope.stop();
+    });
+  }
+
   it("ignores an older check delivered after a newer realtime confirmation", async () => {
     fakeRegistryTimers();
     const check = Promise.withResolvers();

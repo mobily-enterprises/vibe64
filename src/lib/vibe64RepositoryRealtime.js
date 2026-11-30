@@ -51,8 +51,9 @@ function repositoryStatusRealtimeNeedsCanonicalCheck(payload = {}) {
  * Whether a session's work answer already shows what its update check found:
  * the same saved version, head and versions behind, with the newer versions
  * named, and for a session the check found current, the base the check moves
- * there. A session with connected copies is read again, since its answer does
- * not name each copy's saved version.
+ * there. Each connected copy the check names must show the same: read against
+ * the main commit the check found, as many versions behind, and when current,
+ * on the base the check moves it to.
  * @param {Record<string, any> | null | undefined} workState
  * @param {Record<string, any>} check
  */
@@ -67,7 +68,19 @@ function workAnswerShowsUpdateCheck(workState, check) {
     work.sessionHead === sessionHead && Number(work.behind || 0) === behind &&
     Boolean(work.updateAvailable) === Boolean(result.updateAvailable) &&
     (behind > 0 ? Array.isArray(work.newerSaved?.incomingVersions) : work.baseCommit === canonicalCommit) &&
-    !result.connected?.length && !work.connected?.length;
+    connectedCopiesShowUpdateCheck(work.connected, result.connected);
+}
+
+function connectedCopiesShowUpdateCheck(workCopies, checkCopies) {
+  const read = Array.isArray(workCopies) ? workCopies : [];
+  const checked = Array.isArray(checkCopies) ? checkCopies : [];
+  return read.length === checked.length && checked.every((copy) => {
+    const canonicalCommit = String(copy?.canonicalCommit || "").trim();
+    const behind = Number(copy?.behind || 0);
+    const work = read.find(item => item?.name === copy?.name);
+    return Boolean(canonicalCommit) && work?.status === "ready" && work.canonicalCommit === canonicalCommit &&
+      Number(work.behind || 0) === behind && (behind > 0 || work.baseCommit === canonicalCommit);
+  });
 }
 
 export {

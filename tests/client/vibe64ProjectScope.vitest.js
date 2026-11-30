@@ -35,8 +35,12 @@ import {
   projectAppPath,
   projectSlugFromPathname
 } from "../../src/lib/vibe64ProjectScope.js";
+import { VIBE64_WELCOME_NAME_KEY } from "../../src/lib/vibe64WelcomeName.js";
+import { ACCOUNTS_ENDPOINT } from "../../packages/vibe64-accounts/src/client/lib/accountsGateApi.js";
+import { VIBE64_ACCOUNTS_CHANGED_EVENT } from "../../packages/vibe64-accounts/src/shared/accountEvents.js";
 
-const projectQueryMocks = vi.hoisted(() => ({ route: null }));
+// What the page gives its account settings and its sessions: the account status and the welcome name.
+const projectQueryMocks = vi.hoisted(() => ({ route: null, settingsAccounts: undefined, welcomeName: undefined }));
 vi.mock("vue-router", () => ({
   RouterView: { render: () => null },
   useRoute: () => projectQueryMocks.route,
@@ -49,13 +53,20 @@ vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
   })
 }));
 vi.mock("@/components/StudioAppShellLayout.vue", () => ({ default: passthroughComponent("section") }));
-vi.mock("@/components/studio/Vibe64AuthSettingsButton.vue", () => ({ default: { render: () => null } }));
+vi.mock("@/components/studio/Vibe64AuthSettingsButton.vue", () => ({ default: {
+  props: { accounts: { type: Object, default: null } },
+  setup(props) {
+    projectQueryMocks.settingsAccounts = props.accounts;
+    return () => null;
+  }
+} }));
 vi.mock("@/components/studio/StudioErrorNotice.vue", () => ({ default: passthroughComponent("aside") }));
 vi.mock("@/components/studio/Vibe64SessionPanel.vue", () => ({
   default: Vue.defineComponent({
     inheritAttrs: false,
     props: { projectContext: { type: Object, required: true } },
     setup(props) {
+      projectQueryMocks.welcomeName = Vue.inject(VIBE64_WELCOME_NAME_KEY, null);
       return () => Vue.h("article", { "data-project-slug": props.projectContext.slug });
     }
   })
@@ -127,10 +138,12 @@ function findNode(node, predicate) {
   return null;
 }
 
-function mountProjectQueries(slug, { catalog = null } = {}) {
+function mountProjectQueries(slug, { catalog = null, welcomeName = null } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const requests = [];
   const learningRequests = [];
+  const accountRequests = [];
+  let preferredName = "Ada";
   const listeners = new Map();
   const socket = {
     on(event, handler) {
@@ -147,6 +160,10 @@ function mountProjectQueries(slug, { catalog = null } = {}) {
       if (["/api/vibe64/training/courses", "/api/vibe64/training/learning"].includes(url)) {
         learningRequests.push(url);
         return Promise.resolve({ ok: true, available: false, courses: [], sessions: [] });
+      }
+      if (url === ACCOUNTS_ENDPOINT) {
+        accountRequests.push(url);
+        return Promise.resolve({ ok: true, ready: true, accounts: [], personalProfile: { available: true, preferredName } });
       }
       const response = Promise.withResolvers();
       requests.push({ url, ...response });
@@ -190,12 +207,14 @@ function mountProjectQueries(slug, { catalog = null } = {}) {
   app.provide("jskit.realtime.runtime.client.socket", socket);
   app.provide(Vue.ssrContextKey, { modules: new Set() });
   provideShellContext(app, { learning: idleLearning() });
+  if (welcomeName) app.provide(VIBE64_WELCOME_NAME_KEY, welcomeName);
   const container = { children: [], props: {}, type: "root" };
   app.mount(container);
   return {
     queryClient,
     requests,
     learningRequests,
+    accountRequests,
     route,
     renderedProject: () => findNode(container, (node) => node.type === "article")?.props["data-project-slug"],
     navigationVisible: () => Boolean(findNode(container, (node) => node.props.role === "tablist")),
@@ -203,6 +222,11 @@ function mountProjectQueries(slug, { catalog = null } = {}) {
       for (const handler of listeners.get(VIBE64_PROJECT_CHANGED_EVENT) || []) {
         handler({ projectSlug: route.params.slug });
       }
+      await Vue.nextTick();
+    },
+    async accountsChanged(name) {
+      preferredName = name;
+      for (const handler of listeners.get(VIBE64_ACCOUNTS_CHANGED_EVENT) || []) handler({ accountId: "profile" });
       await Vue.nextTick();
     },
     listenerCount: () => [...listeners.values()].reduce((count, handlers) => count + handlers.size, 0),
@@ -654,6 +678,38 @@ describe("Vibe64 project client scope", () => {
       expect(fixture.queryClient.getQueryData(catalogKey)).toEqual(catalog);
       expect(fixture.renderedProject()).toBe(slug);
       expect(fixture.navigationVisible()).toBe(true);
+    } finally {
+      fixture.close();
+    }
+  });
+
+  it("reads a project page's account status once, for its account settings and its session's welcome name", async () => {
+    const fixture = mountProjectQueries("accounts-once");
+    try {
+      await fixture.resolveProject("accounts-once");
+      await vi.waitFor(() => expect(fixture.renderedProject()).toBe("accounts-once"));
+      await vi.waitFor(() => expect(projectQueryMocks.welcomeName?.value).toBe("Ada"));
+      expect(fixture.accountRequests).toHaveLength(1);
+      // The account settings show the page's status, so they read none of their own.
+      expect(projectQueryMocks.settingsAccounts?.status.value.personalProfile.preferredName).toBe("Ada");
+
+      // An account change is read once more, for both.
+      await fixture.accountsChanged("Grace");
+      await vi.waitFor(() => expect(projectQueryMocks.welcomeName.value).toBe("Grace"));
+      expect(fixture.accountRequests).toHaveLength(2);
+      expect(projectQueryMocks.settingsAccounts.status.value.personalProfile.preferredName).toBe("Grace");
+    } finally {
+      fixture.close();
+    }
+  });
+
+  it("leaves the welcome name to a host that names the person itself", async () => {
+    const hostName = Vue.ref("Host Ada");
+    const fixture = mountProjectQueries("accounts-host", { welcomeName: hostName });
+    try {
+      await fixture.resolveProject("accounts-host");
+      await vi.waitFor(() => expect(fixture.renderedProject()).toBe("accounts-host"));
+      expect(projectQueryMocks.welcomeName).toBe(hostName);
     } finally {
       fixture.close();
     }

@@ -9,6 +9,8 @@
 </route>
 
 <script setup>
+import { computed, inject, provide } from "vue";
+import { useVibe64Accounts } from "@local/vibe64-accounts/client";
 import StudioAppShellLayout from "@/components/StudioAppShellLayout.vue";
 import { RouterView } from "vue-router";
 import ShellPageTitle from "@jskit-ai/shell-web/client/components/ShellPageTitle";
@@ -23,6 +25,7 @@ import Vibe64LearningCoursesItem from "@/components/learning/Vibe64LearningCours
 import Vibe64ProjectPaneControls from "@/components/studio/Vibe64ProjectPaneControls.vue";
 import { useVibe64AppPage } from "@/composables/useVibe64AppPage.js";
 import { projectDisplayName, projectSubtitle } from "@/lib/vibe64PracticeProjectName.js";
+import { VIBE64_WELCOME_NAME_KEY } from "@/lib/vibe64WelcomeName.js";
 
 const githubActorHostId = "studio-home-shell-github-actor";
 const githubActorTeleportTarget = `#${githubActorHostId}`;
@@ -72,6 +75,14 @@ const {
 
 // The whole workspace (chat, Preview and the Dashboard's pages) carries the project's name as its title.
 useShellPageTitle(() => projectTitle.value || "Project");
+
+// The page's one account status: the account settings in its app bar show it, and its sessions greet the person by
+// its personal profile's name, unless a host (Online) names the person itself. A page load reads it once.
+const accounts = useVibe64Accounts();
+/** @type {import("vue").Ref<string | undefined>} */
+const welcomeName = inject(VIBE64_WELCOME_NAME_KEY,
+  () => computed(() => accounts.status.value?.personalProfile?.preferredName), true);
+provide(VIBE64_WELCOME_NAME_KEY, welcomeName);
 
 </script>
 
@@ -160,7 +171,7 @@ useShellPageTitle(() => projectTitle.value || "Project");
       </div>
     </template>
     <template #top-right>
-      <Vibe64AuthSettingsButton />
+      <Vibe64AuthSettingsButton :accounts="accounts" />
     </template>
     <!-- A phone's recording indicator: a strip below the header, which keeps
          its room for the pane controls. -->
