@@ -7,7 +7,7 @@ import { ENGINE_SCOPES } from "../../packages/vibe64-deploy/src/adapters/mobilyn
 import { labelsFor } from "../../packages/vibe64-deploy/src/record.js";
 import { refuseNetwork } from "./deployNoNetwork.js";
 import { CONTRACT_SENTINEL, secretsContract } from "./deploySecretsContract.js";
-import { SHOP, runningShop, settle, upload, world } from "./vibe64DeployStandInHelpers.js";
+import { SHOP, runningShop, settle, upload, webSpec, world } from "./vibe64DeployStandInHelpers.js";
 
 // Production's secrets at mobilynet (adapters/mobilynet/secrets.js) against its stand-in (standIn/secrets.js): the
 // shared contract, then mobilynet's own rules. An app's secrets reach its App Services as their next release or
@@ -342,6 +342,73 @@ test("mobilynet: a machine's app's secrets are the names its release declares se
   await refusedWith(secrets.set("NOT_DECLARED", "v", { idempotencyKey: "undeclared" }), "secret_name_taken");
   assert.deepEqual(Object.keys(person.standIn.secrets.machine(vps, "control")).sort(), ["LEFT_OVER", "MAIL_PASSWORD", "SITE_NAME", "SUPPORT_EMAIL"], "nothing refused was set");
   assert.ok(!JSON.stringify([person.standIn.requests(), person.standIn.events(), person.entries]).includes(SENTINEL));
+});
+
+test("mobilynet: a machine's app's secret set answers as mobilynet's PATCH of the app does, with the secret; a removal answers the app and its operation, refusing a restore-only setting 422 under its name, which the adapter says is restore only, and a required one only once it is held", async () => {
+  const person = personOver();
+  const vps = person.standIn.machines.add(person.projectId, { name: "control" });
+  person.standIn.machines.addApp(vps, {
+    name: "control",
+    version: "1",
+    declaredSettings: [
+      { name: "SECRETS_KEY", secret: true, required: true, operatorOnly: true },
+      { name: "MAIL_PASSWORD", secret: true, required: true },
+      { name: "WEBHOOK_TOKEN", secret: true }
+    ]
+  });
+  person.standIn.secrets.restore(vps, "control", "SECRETS_KEY", SENTINEL);
+  const secrets = person.adapter.secretsOf({ vps, app: "control" });
+
+  // mobilynet's PUT answers its PATCH's { app, operation } with the secret beside them.
+  const set = await person.client.putVpsAppSecret(vps, "control", "WEBHOOK_TOKEN", "hook-1");
+  assert.deepEqual(Object.keys(set).sort(), ["app", "operation", "secret"]);
+  assert.deepEqual([Object.keys(set.secret).sort(), set.secret.name, typeof set.secret.setAt], [["name", "setAt"], "WEBHOOK_TOKEN", "string"]);
+  assert.deepEqual(set.app, person.standIn.machines.app(vps, "control"));
+  assert.deepEqual(Object.keys(set.operation).sort(), ["createdAt", "error", "finishedAt", "id", "kind", "state", "vpsId"]);
+  assert.deepEqual([set.operation.kind, set.operation.vpsId, set.operation.error, set.operation.finishedAt], ["app", vps, null, null]);
+  assert.equal((await secrets.set("WEBHOOK_TOKEN", "hook-2", { idempotencyKey: "hook" })).name, "WEBHOOK_TOKEN");
+
+  const removed = await person.client.deleteVpsAppSetting(vps, "control", "WEBHOOK_TOKEN");
+  assert.deepEqual(Object.keys(removed).sort(), ["app", "operation"]);
+  assert.deepEqual([removed.app, removed.operation.kind], [person.standIn.machines.app(vps, "control"), "app"]);
+
+  // A restore-only setting's removal: 422 under its name, in mobilynet's words; the adapter's secret_restore_only.
+  const raw = await person.client.deleteVpsAppSetting(vps, "control", "SECRETS_KEY").then(() => assert.fail("removed"), (error) => error);
+  assert.deepEqual([raw.status, raw.code, Object.keys(raw.details.fieldErrors)], [422, "validation_failed", ["SECRETS_KEY"]]);
+  assert.equal(raw.details.fieldErrors.SECRETS_KEY, "SECRETS_KEY is the installation operator's alone: it is set only through mng control restore --env, never by an API call.");
+  assert.equal((await refusedWith(secrets.remove("SECRETS_KEY", { idempotencyKey: "drop" }), "secret_restore_only")).status, 409);
+  assert.equal(person.standIn.secrets.machine(vps, "control").SECRETS_KEY.value, SENTINEL);
+
+  // mobilynet's order: a setting the app doesn't hold is 404 before a required one is refused.
+  await refusedWith(secrets.remove("MAIL_PASSWORD", { idempotencyKey: "drop-unset" }), "secret_not_found");
+  await secrets.set("MAIL_PASSWORD", "mail-1", { idempotencyKey: "mail" });
+  const required = await person.client.deleteVpsAppSetting(vps, "control", "MAIL_PASSWORD").then(() => assert.fail("removed"), (error) => error);
+  assert.deepEqual([required.status, required.code, required.details.fieldErrors], [422, "validation_failed", { MAIL_PASSWORD: "The app requires it: give it a new value instead." }]);
+  assert.ok(!JSON.stringify([person.standIn.requests(), person.standIn.events(), person.entries]).includes(SENTINEL));
+});
+
+test("mobilynet: an App Service's secretsApp is an app of its own project: another project's app of that name gives it nothing, and a secretsApp naming another project's app is refused on create and change", async () => {
+  const shop = await runningShop(world(), SHOP);
+  const other = shop.standIn.addProject("Other");
+  const otherClient = createMobilynetClient({ baseUrl: shop.standIn.baseUrl, credential: shop.standIn.addKey({ projectId: other, scopes: PERSON_SCOPES }), fetch: shop.standIn.fetch });
+  await createMobilynetAdapter({ client: otherClient, project: other }).secretsOf({ app: "shopapp" }).set("STRIPE_KEY", SENTINEL, { idempotencyKey: "other" });
+
+  await shop.client.changeService(shop.serviceId, { secretsApp: "shopapp" }, { idempotencyKey: "name-app" });
+  assert.equal((await shop.client.readService(shop.serviceId)).secretsApp, "shopapp");
+  const adapter = createMobilynetAdapter({ client: shop.client, project: shop.projectId });
+  await adapter.putSettings(shop.serviceId, { settings: { mode: "web" }, secrets: { sessionKey: "session-1" }, secretRefs: [], hash: "h" }, { idempotencyKey: "refresh" });
+  settle(shop.standIn);
+  const live = shop.standIn.services.instances(shop.serviceId).filter((one) => one.rotation !== "gone");
+  assert.ok(live.length > 0 && live.every((one) => one.secrets.STRIPE_KEY === undefined), "its own project's shopapp holds no STRIPE_KEY");
+
+  for (const [index, secretsApp] of [`${other}/shopapp`, { projectId: other, app: "shopapp" }].entries()) {
+    const changed = await shop.client.changeService(shop.serviceId, { secretsApp }, { idempotencyKey: `change-${index}` }).then(() => assert.fail("changed"), (error) => error);
+    assert.deepEqual([changed.status, changed.code, Object.keys(changed.details.fieldErrors)], [422, "validation_failed", ["secretsApp"]]);
+    const made = await shop.production.createService(webSpec(shop.release.version, { name: "jobs", exposure: "internal", routes: [], secretsApp }), { idempotencyKey: `create-${index}` })
+      .then(() => assert.fail("made"), (error) => error);
+    assert.deepEqual([made.status, made.code, Object.keys(made.details.fieldErrors)], [422, "validation_failed", ["secretsApp"]]);
+  }
+  assert.ok(!JSON.stringify([shop.standIn.requests(), shop.standIn.events()]).includes(SENTINEL));
 });
 
 test("mobilynet: no test of these reached the network", () => {
