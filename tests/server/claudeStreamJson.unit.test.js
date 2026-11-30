@@ -3164,7 +3164,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
       assert.ok(Date.now() < frameDeadline, "native admission is saved before its attachment");
       await new Promise(resolve => setTimeout(resolve, 5));
     }
-    // jskit-test: fixed-wait - the window in which the goal command, its attachment held, must stay unsettled
+    // jskit-test: fixed-wait - the window in which the goal command, its attachment held, must stay unsettled: JSKIT assistant-core's updateGoal (claudeTurn.js) reads Claude's history every goalAttachmentPollMs (250 ms) until the goal attachment names the command, and emits goal-updated only then; a read that finds it still held reports nothing, so only an event for each such read would let a test wait for one
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(canonicalSettled, false, "command acknowledgement cannot adopt an older goal snapshot");
     assert.equal(JSON.parse((await store.readSession("test")).metadata.assistant_goal_intent).pending.messageId, canonicalCommand.messageId);
@@ -3380,7 +3380,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
       assert.ok(Date.now() < attachmentDeadline, "restart Resume reaches native admission");
       await new Promise(resolve => setTimeout(resolve, 5));
     }
-    // jskit-test: fixed-wait - the window in which restart Resume, its attachment held, must keep its command pending
+    // jskit-test: fixed-wait - the window in which restart Resume, its attachment held, must keep its command pending: JSKIT assistant-core's updateGoal (claudeTurn.js) reads Claude's history every goalAttachmentPollMs (250 ms) until the goal attachment names the command, and emits goal-updated only then; a read that finds it still held reports nothing, so only an event for each such read would let a test wait for one
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.ok(JSON.parse((await store.readSession("test")).metadata.assistant_goal_intent).pending,
       "restart Resume retains its pending command until its own attachment arrives");
@@ -3561,7 +3561,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
       assert.equal(chatResumedIntent.active, true, "a restart continues the goal resumed in chat");
       assert.ok(!chatResumedIntent.resumeRequested, JSON.stringify(chatResumedIntent));
       await eventually(async () => await resumedGoalCommands() > commandsBeforeChatResume, "the goal resumed in chat continues");
-      // jskit-test: fixed-wait - the window in which the goal resumed in chat must send no second continuation
+      // jskit-test: fixed-wait - the window in which the goal resumed in chat must send no second continuation: after each Main turn, resumeGoalAfterTurn (serviceTurnPublication.js) runs resumeAfterTurn (serviceGoalChatContinuation.js), whose Resume goes to state.trackShutdownWork with no event for its end (only a failure is logged), and a goal command shows in the trace only once the stand-in Claude process has read it; only an event for the end of each turn's follow-up work would let a test wait for it
       await new Promise(resolve => setTimeout(resolve, 200));
       assert.equal(await resumedGoalCommands(), commandsBeforeChatResume + 1, "the goal resumed in chat continues once");
       assert.match(nativeInputs[0].frame.message.content,
@@ -3574,7 +3574,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
       const againCall = await finishedToolCall("self-resume-again-execute");
       assert.notEqual(againCall.result.ok, true, JSON.stringify(againCall.result));
       assert.match(JSON.stringify(againCall.result), /vibe64_main_goal_nothing_to_resume|no paused, blocked or waiting goal to resume/u);
-      // jskit-test: fixed-wait - the window in which a refused Resume must send no goal command and leave the goal active
+      // jskit-test: fixed-wait - the window in which a refused Resume must send no goal command and leave the goal active: the turn that asked for it ends with the same follow-up work, resumeGoalAfterTurn (serviceTurnPublication.js), whose Resume goes to state.trackShutdownWork with no event for its end, and a goal command shows in the trace only once the stand-in Claude process has read it; only an event for the end of each turn's follow-up work would let a test wait for it
       await new Promise(resolve => setTimeout(resolve, 200));
       assert.equal((await service.readAgentGoal("test", options)).goal.status, "active");
       assert.equal(await resumedGoalCommands(), commandsBeforeChatResume + 1, "a refused Resume sends nothing");
