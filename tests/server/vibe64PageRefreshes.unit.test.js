@@ -386,8 +386,9 @@ test("stopping the scheduler waits for a start's pickup still under way, which p
   const closing = Promise.resolve(pages.closeRefreshes()).then(() => {
     closed = true;
   });
-  // jskit-test: fixed-wait - the window in which stopping must not finish while the first project's pickup is held
-  await delay(50);
+  // Stopping settles in promise turns once nothing holds it; one turn of the event loop drains them, so a stop that did
+  // not wait for the held pickup would have finished by now.
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(closed, false, "stopping waits for the project being picked up");
   held.resolve();
   await closing;
