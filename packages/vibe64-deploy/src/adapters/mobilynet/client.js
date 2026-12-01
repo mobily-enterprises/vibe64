@@ -88,6 +88,15 @@ const RATE_WAIT_MAX_MS = 10_000;
 const RATE_WAIT_MIN_MS = 100;
 // A key's pace is forgotten once it is idle this long.
 const PACE_IDLE_MS = 10 * 60_000;
+// The reads a client keeps and shares (`keep`): the prices, the hosted catalogue and the regions, which change rarely,
+// for minutes (`sharedMs`), across page loads; and the reads of a project's picture (its App Services, hosted services
+// and their links and backups, domains, routes, quotas and app secrets' names), which every part of the Deploy page
+// asks at once, for a moment (`pictureMs`), emptied by any change the client sends. A read asked `fresh` (a Deploy's,
+// between its steps) is always mobilynet's, and kept in its place. The client keeps them when it connects itself; a
+// stand-in's (tests) changes under the test's hand, so a client given one keeps them only when its `keep` is given.
+const KEPT_READS = Object.freeze({ sharedMs: 5 * 60_000, pictureMs: 10_000 });
+// The reads a client keeps at most, the oldest let go past it.
+const KEPT_MAX = 500;
 
 /**
  * One key's pace in this process (KEY_PACE): `take()` waits for its turn and answers the release of its slot in flight,
@@ -332,6 +341,57 @@ async function tokenOf(credential) {
 }
 
 /**
+ * The reads a client keeps (`keep`, KEPT_READS), by what was asked: each its answer and when it came, or its request
+ * while it goes on, with how many changes the client had sent when it was asked (counted as each starts and as it
+ * ends), so that a picture read asked before a change, or while one goes on, is never answered after it. Without
+ * `keep`, each read is mobilynet's.
+ * @param {{ sharedMs: number, pictureMs: number, now?: () => number } | null} keep
+ */
+function createKeptReads(keep) {
+  const kept = new Map();
+  let changes = 0;
+  const clock = keep?.now ?? Date.now;
+  return {
+    /** @template T @param {() => Promise<T>} send a change, counted as it starts and as it ends @returns {Promise<T>} */
+    async change(send) {
+      changes += 1;
+      try {
+        return await send();
+      } finally {
+        changes += 1;
+      }
+    },
+    /**
+     * A read kept and shared: one going on is joined and one answered within its time answered again, each caller its
+     * own copy, unless a change was sent since (a picture read's) or `fresh` asks for mobilynet's, then kept in its place.
+     * @template T @param {"shared" | "picture"} kind @param {string} id what was asked @param {boolean} fresh
+     * @param {() => Promise<T>} read @returns {Promise<T>}
+     */
+    async read(kind, id, fresh, read) {
+      const ms = kind === "shared" ? keep?.sharedMs : keep?.pictureMs;
+      if (!ms) return read();
+      const since = kind === "shared" ? 0 : changes;
+      const held = kept.get(id);
+      if (!fresh && held?.since === since && (held.pending || clock() - held.at < ms)) return structuredClone(await (held.pending ?? held.value));
+      const asked = { since, pending: read() };
+      kept.set(id, asked);
+      try {
+        const value = await asked.pending;
+        if (kept.get(id) === asked) {
+          kept.delete(id);
+          kept.set(id, { since, at: clock(), value });
+          if (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value);
+        }
+        return structuredClone(value);
+      } catch (error) {
+        if (kept.get(id) === asked) kept.delete(id);
+        throw error;
+      }
+    }
+  };
+}
+
+/**
  * The client.
  * @param {object} options
  * @param {string} options.baseUrl mobilynet's API, such as https://api.mobilynet.cloud
@@ -346,9 +406,15 @@ async function tokenOf(credential) {
  * @param {number} [options.timeoutMs]
  * @param {{ perSecond: number, perMinute: number, inFlight: number } | null} [options.pace] the key's pace in this
  *   process, shared by every client of the key (KEY_PACE when the client connects itself; none over a given fetch)
+ * @param {{ sharedMs: number, pictureMs: number, now?: () => number } | null} [options.keep] how long the reads it shares
+ *   are kept (KEPT_READS when the client connects itself; none over a given fetch), `now` the clock they are kept by
  */
-function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = routableLookup(), onRequest = () => {}, timeoutMs = REQUEST_TIMEOUT_MS, pace = given ? null : KEY_PACE }) {
+function createMobilynetClient({
+  baseUrl, credential, fetch: given, lookup = routableLookup(), onRequest = () => {}, timeoutMs = REQUEST_TIMEOUT_MS, pace = given ? null : KEY_PACE,
+  keep = given ? null : KEPT_READS
+}) {
   const root = apiRoot(baseUrl);
+  const reads = createKeptReads(keep);
   const dispatcher = given ? null : new Agent({ connect: { lookup } });
   const fetchImpl = given ?? undiciFetch;
   if (typeof credential !== "string" && typeof credential?.token !== "function") {
@@ -401,7 +467,7 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
    *   a long poll longer than the client's own time. Sent at the key's pace (`pace`), and a `429 rate_limited` with a
    *   short wait waited out and sent again (RATE_RETRIES), a write too: mobilynet refused it before doing anything.
    */
-  async function call(method, path, request = {}) {
+  async function send(method, path, request = {}) {
     let refreshed = false;
     let rateWaits = 0;
     for (;;) {
@@ -461,6 +527,9 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
     }
   }
 
+  /** One request (send), a change counted by the reads kept (createKeptReads) as it starts and as it ends. @type {typeof send} */
+  const call = (method, path, request = {}) => (method === "GET" ? send(method, path, request) : reads.change(() => send(method, path, request)));
+
   /** Every item of a paged listing, page after page. @param {string} path @param {Record<string, unknown>} [query] */
   async function listAll(path, query = {}) {
     const items = [];
@@ -472,6 +541,11 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
     } while (after);
     return items;
   }
+
+  // The project's picture's listings and reads, kept a moment, and the reads that change rarely, kept for minutes.
+  const pictureList = (path, query = {}, { fresh = false } = {}) => reads.read("picture", `${path} ${JSON.stringify(query)}`, fresh, () => listAll(path, query));
+  const pictureRead = (path, { fresh = false } = {}) => reads.read("picture", path, fresh, () => call("GET", path));
+  const sharedRead = (path) => reads.read("shared", path, false, () => call("GET", path));
 
   /** A read answered null when mobilynet has no such thing (404). @param {() => Promise<any>} read */
   async function orNull(read) {
@@ -522,8 +596,8 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
        * @param {string} name @param {{ idempotencyKey: string }} context
        */
       createDomain: (name, { idempotencyKey }) => call("POST", `${projectAt}/domains`, { body: { name }, idempotencyKey }),
-      /** The mobilynet project's domains, every page. */
-      listDomains: () => listAll(`${projectAt}/domains`),
+      /** The mobilynet project's domains, every page (kept a moment unless `fresh`). @param {{ fresh?: boolean }} [asked] */
+      listDomains: (asked) => pictureList(`${projectAt}/domains`, {}, asked),
       /** A domain, or null. @param {string} domainId */
       readDomain: (domainId) => orNull(() => call("GET", at("domains", domainId))),
       /** Checks a domain's DNS again now. @param {string} domainId */
@@ -536,9 +610,10 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
       deleteDomain: (domainId) => removedOn404(() => call("DELETE", at("domains", domainId))),
       /**
        * The mobilynet project's routes, every page: each a name's, its `target` its own name (`rte-…`), the CNAME its
-       * owner adds once, whatever it sends to (`serviceId`, `vpsId`, `group`, or none while it sends to nothing).
+       * owner adds once, whatever it sends to (`serviceId`, `vpsId`, `group`, or none while it sends to nothing). Kept
+       * a moment unless `fresh`. @param {{ fresh?: boolean }} [asked]
        */
-      listRoutes: () => listAll(`${projectAt}/routes`),
+      listRoutes: (asked) => pictureList(`${projectAt}/routes`, {}, asked),
       /** A route: its target, whether it is live and what it waits for; null when there is none. @param {string} routeId */
       readRoute: (routeId) => orNull(() => call("GET", at("routes", routeId))),
       /**
@@ -587,10 +662,10 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
       createService: (spec, { idempotencyKey }) => call("POST", `${projectAt}/services`, { body: spec, idempotencyKey }),
       /**
        * Every App Service of the mobilynet project, newest first, deleted ones left out (`services:read`); with
-       * `tags`, those carrying every one.
-       * @param {{ tags?: Record<string, string> }} [filter]
+       * `tags`, those carrying every one. Kept a moment unless `fresh`.
+       * @param {{ tags?: Record<string, string>, fresh?: boolean }} [filter]
        */
-      listServices: ({ tags } = {}) => listAll(`${projectAt}/services`, { tag: tagQuery(tags) }),
+      listServices: ({ tags, fresh } = {}) => pictureList(`${projectAt}/services`, { tag: tagQuery(tags) }, { fresh }),
       /**
        * A hosted service of the catalogue (`hosted:manage`): `{ hostedService, links, operation }`, `creating`, each of
        * its `links` (`[{ consumer: { service }, need? }]`) with its secret fields shown this once, never again. Its
@@ -602,10 +677,10 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
       createHostedService: (spec, { idempotencyKey }) => call("POST", `${projectAt}/hosted-services`, { body: spec, idempotencyKey }),
       /**
        * Every hosted service of the mobilynet project, newest first, deleted ones left out (`hosted:read`); `app`,
-       * `state` and `tags` narrow it.
-       * @param {{ tags?: Record<string, string>, app?: string, state?: string }} [filter]
+       * `state` and `tags` narrow it. Kept a moment unless `fresh`.
+       * @param {{ tags?: Record<string, string>, app?: string, state?: string, fresh?: boolean }} [filter]
        */
-      listHostedServices: ({ tags, app, state } = {}) => listAll(`${projectAt}/hosted-services`, { tag: tagQuery(tags), app, state }),
+      listHostedServices: ({ tags, app, state, fresh } = {}) => pictureList(`${projectAt}/hosted-services`, { tag: tagQuery(tags), app, state }, { fresh }),
       /**
        * The mobilynet project's monthly spending cap and this month's spend (`usage:read`): `{ projectId, capNano,
        * month, spentNano, state, currency, meteredUntil, changedAt }`, amounts as whole nano-units in decimal text, `state`
@@ -614,16 +689,18 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
       readSpendingCap: async () => (await call("GET", `${projectAt}/spending-cap`)).spendingCap,
       /**
        * The mobilynet project's quotas with their limits and use (any key of the project; mobilynet's readQuotas):
-       * `[{ quota, unit, limit, used }]`, `machines`, `vcpus`, `memoryGib` and `diskGib` among them.
+       * `[{ quota, unit, limit, used }]`, `machines`, `vcpus`, `memoryGib` and `diskGib` among them. Kept a moment
+       * unless `fresh`. @param {{ fresh?: boolean }} [asked]
        */
-      readQuotas: async () => (await call("GET", `${projectAt}/quotas`)).quotas,
+      readQuotas: async (asked) => (await pictureRead(`${projectAt}/quotas`, asked)).quotas,
       /**
        * The secrets of one app of the mobilynet project (`services:read`), at most 100 by name: each its name, `setAt`,
        * `setBy` and `revision` (the `asr_…` id of the value it holds), never a value. Every App Service taking the
-       * app's secrets takes them as they are when its next release or settings refresh starts.
-       * @param {string} app
+       * app's secrets takes them as they are when its next release or settings refresh starts. Kept a moment unless
+       * `fresh`; a set or a removal is a change, after which it is read again.
+       * @param {string} app @param {{ fresh?: boolean }} [asked]
        */
-      listAppSecrets: async (app) => (await call("GET", `${projectAt}/apps/${encodeURIComponent(app)}/secrets`)).items,
+      listAppSecrets: async (app, asked) => (await pictureRead(`${projectAt}/apps/${encodeURIComponent(app)}/secrets`, asked)).items,
       /**
        * One app secret's value (`secrets:read`): `{ name, value, setAt, revision }`. A key a person made sends that
        * person's fresh authenticator code (`authenticatorCode`, good for one read: `403 authenticator_code_required`,
@@ -661,15 +738,15 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
      * organisation's key. Never names the key's secret.
      */
     whoami: () => call("GET", "/v1/whoami"),
-    /** mobilynet's price table in force and those scheduled, and every offered size with its price (any key). */
-    readPrices: () => call("GET", "/v1/prices"),
+    /** mobilynet's price table in force and those scheduled, and every offered size with its price (any key), kept for minutes. */
+    readPrices: () => sharedRead("/v1/prices"),
     /**
      * Every region with its edge's addresses and how many settings and secrets an App Service there holds now
-     * (`serviceSettingsMax`, its links' among them).
+     * (`serviceSettingsMax`, its links' among them), kept for minutes.
      */
-    listRegions: async () => (await call("GET", "/v1/regions")).items,
-    /** The apps that run as hosted services (any key): `{ currency, items }`, each its interface, sizes and prices. */
-    readHostedCatalogue: () => call("GET", "/v1/hosted-services/catalogue"),
+    listRegions: async () => (await sharedRead("/v1/regions")).items,
+    /** The apps that run as hosted services (any key): `{ currency, items }`, each its interface, sizes and prices; kept for minutes. */
+    readHostedCatalogue: () => sharedRead("/v1/hosted-services/catalogue"),
     /**
      * An App Service (`services:read`), or null when mobilynet has none by that id (deleted ones too). A public one has
      * its own name as `target` (`svc-…`, null for an internal one), and lists the routes sending to it (`routes`), each
@@ -832,11 +909,15 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
      * A hosted service's backups (`hosted:read`), as a machine's are read: `{ enabled, apps: [{ app, lastLog, lastLogAt,
      * failure, restorable: { from, to } | null }], bases, restoredFrom, disk: { enabled, available, server, everyHours,
      * failure, held, newest, storedBytes, backups: [{ label, at, restorableUntil, ... }] } }`, the disk's newest first.
-     * @param {string} hostedServiceId
+     * Kept a moment unless `fresh`.
+     * @param {string} hostedServiceId @param {{ fresh?: boolean }} [asked]
      */
-    readHostedBackups: async (hostedServiceId) => (await call("GET", `${hostedPath(hostedServiceId)}/backups`)).backups,
-    /** A hosted service's links not revoked (`hosted:read`), with no secret field. @param {string} hostedServiceId */
-    listHostedLinks: (hostedServiceId) => listAll(`${hostedPath(hostedServiceId)}/links`),
+    readHostedBackups: async (hostedServiceId, asked) => (await pictureRead(`${hostedPath(hostedServiceId)}/backups`, asked)).backups,
+    /**
+     * A hosted service's links not revoked (`hosted:read`), with no secret field; kept a moment unless `fresh`.
+     * @param {string} hostedServiceId @param {{ fresh?: boolean }} [asked]
+     */
+    listHostedLinks: (hostedServiceId, asked) => pictureList(`${hostedPath(hostedServiceId)}/links`, {}, asked),
     /**
      * Links a hosted service to a consumer, an App Service of its project (`hosted:manage` and `services:manage`):
      * `{ link, connection }`, `connection` with the secret fields shown this once. The consumer holds the link's fields
@@ -921,4 +1002,4 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
   });
 }
 
-export { KEY_PACE, MobilynetError, createMobilynetClient, routableLookup, tagQuery };
+export { KEPT_READS, KEY_PACE, MobilynetError, createMobilynetClient, routableLookup, tagQuery };
