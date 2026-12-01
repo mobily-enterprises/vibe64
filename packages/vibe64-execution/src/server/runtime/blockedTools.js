@@ -69,11 +69,12 @@ function withBlockedTools(result, blockedTools = [], declaration = "") {
  * A finite command's record of refused tools, while it runs: an empty file only the editor's own identity may write,
  * in the command's temporary folder (the session's own, or the editor's, which on a host with packs is also its
  * commands'). A host without packs has no guard, so it gets none, and a record that cannot be made leaves the command
- * as it was. A command running as another identity cannot write it, and keeps the guard's own message only.
- * @param {{ tempDirectory?: string }} request
+ * as it was. A command running as another identity cannot write it, and keeps the guard's own message only; an
+ * application's own command, inside its sandbox, cannot even see it, so it gets none.
+ * @param {{ stagingAccount?: string, tempDirectory?: string }} request
  */
-async function openBlockedToolsRecord({ tempDirectory = "" } = {}) {
-  if (!runtimePackRoot()) return null;
+async function openBlockedToolsRecord({ stagingAccount = "", tempDirectory = "" } = {}) {
+  if (!runtimePackRoot() || stagingAccount) return null;
   const folder = path.isAbsolute(tempDirectory) ? tempDirectory : os.tmpdir();
   const filePath = path.join(folder, `vibe64-blocked-tools-${randomUUID()}`);
   try {
