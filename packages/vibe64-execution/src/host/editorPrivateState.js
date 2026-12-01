@@ -26,7 +26,7 @@ const DAEMON_STATE_PARTS = Object.freeze([".local", "state", "vibe64"]);
  * The daemon's membership records, below its state root: one file of the daemon's per person, `<username>.json`, which
  * says whether that person may use the workspace. They are in the private state, so no session, agent or Preview can
  * write one (before release 20, 1 Dec 2026, they were in `users` directly below the state root, where every session
- * writes as the daemon). A host's member list writes them (Vibe64 Online's membership store, signInPlace.js) and root's
+ * writes as the daemon). A host's member list writes them (the hosting layer's membership store) and root's
  * exec helper reads them before it acts as a person (hostAccounts.js, assertEnabledForVibe64): both take the folder from
  * here, so the two cannot name different places (release 22 shipped the helper reading `users` after the move had
  * emptied it, and refused every person on every workspace).

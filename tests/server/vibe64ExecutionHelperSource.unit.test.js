@@ -983,7 +983,7 @@ test("the helper reads no payload file outside its workspace payload directory",
 });
 
 // Where the daemon keeps its people's memberships, as written on every workspace since release 20 (1 Dec 2026): the
-// editor's private state, which no session, agent or Preview can reach (Online's membership store writes there). The
+// editor's private state, which no session, agent or Preview can reach (a hosting layer's membership store writes there). The
 // folder below the state root that every session writes (`users`, before release 20) holds no membership: release 22
 // read it there and refused every person on every workspace once the move left it empty.
 const MEMBERSHIP_PLACE = [".local", "state", "vibe64", "editor-private", "users"];
