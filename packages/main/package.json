@@ -28,7 +28,7 @@
     }
   },
   "dependencies": {
-    "@jskit-ai/kernel": "0.2.38",
-    "@jskit-ai/realtime": "0.2.72"
+    "@jskit-ai/kernel": "0.2.39",
+    "@jskit-ai/realtime": "0.2.73"
   }
 }
