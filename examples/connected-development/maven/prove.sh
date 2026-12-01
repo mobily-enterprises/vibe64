@@ -28,7 +28,8 @@ fail() { printf 'PROVE FAIL: %s\n' "$*" >&2; exit 1; }
 connected() { node "$ADAPTER" "$@" .development/connected.json; }
 
 java -version 2>&1 | grep -v JAVA_TOOL_OPTIONS | head -1
-mvn -v 2>/dev/null | head -1
+# Its errors show (a broken JAVA_HOME, a missing Maven), as java's above do; only the agent's banner is left out.
+mvn -v 2>&1 | grep -v JAVA_TOOL_OPTIONS | head -1
 unset MAVEN_ARGS
 
 if [[ ! -f "$CACHE/.warm" ]]; then
