@@ -70,10 +70,12 @@ const LONG_POLL_SPARE_SECONDS = 10;
 // mobilynet's allowance for each API key is 20 requests a second and 600 a minute, each counted in a fixed window of its
 // own clock (its keyAuthentication.js takeRate), past which it answers `429 rate_limited`. This process takes at most
 // half of each second's and two thirds of each minute's, counted over the last second and minute so that no window of
-// mobilynet's can hold more, with at most a few requests in flight, for every client of the key together: a page's
-// reads at once queue here rather than meet mobilynet's 429, and the key keeps room for its other users (the attached
-// computers' polls, another process). A stand-in's fetch (tests) limits nothing, so a client given one is paced only
-// when its `pace` is given.
+// mobilynet's can hold more, with at most a few short requests in flight, for every client of the key together: a
+// page's reads at once queue here rather than meet mobilynet's 429, and the key keeps room for its other users (the
+// attached computers' polls, another process). A long poll (one given its own time) and an upload hold their answer for
+// minutes, so they count towards the starts alone, never the requests in flight, which they would otherwise keep from
+// every other request. A stand-in's fetch (tests) limits nothing, so a client given one is paced only when its `pace`
+// is given.
 const KEY_PACE = Object.freeze({ perSecond: 10, perMinute: 400, inFlight: 6 });
 // A `429 rate_limited` is waited out, its Retry-After (or the "try again in N s" its message names), and the request
 // sent again, at most RATE_RETRIES times, and only while the wait is short: a longer one (the minute's allowance spent,
@@ -89,7 +91,8 @@ const PACE_IDLE_MS = 10 * 60_000;
 
 /**
  * One key's pace in this process (KEY_PACE): `take()` waits for its turn and answers the release of its slot in flight,
- * called once its answer is read; `hold(ms)` makes every request of the key wait that long (a 429's Retry-After).
+ * called once its answer is read (a long request takes no slot: `{ long: true }`); `hold(ms)` makes every request of
+ * the key wait that long (a 429's Retry-After).
  * @param {{ perSecond: number, perMinute: number, inFlight: number }} limits
  */
 function createPace({ perSecond, perMinute, inFlight }) {
@@ -104,7 +107,10 @@ function createPace({ perSecond, perMinute, inFlight }) {
   function pump() {
     if (timer) clearTimeout(timer);
     timer = null;
-    while (waiting.length > 0 && running < inFlight) {
+    while (waiting.length > 0) {
+      // The first waiting in turn, or while the short requests in flight are as many as the pace takes, the first long one.
+      const index = running < inFlight ? 0 : waiting.findIndex((one) => one.long);
+      if (index < 0) return;
       const now = Date.now();
       while (started.length > 0 && started[0] <= now - 60_000) started.shift();
       const firstInSecond = started.findIndex((at) => at > now - 1000);
@@ -116,8 +122,8 @@ function createPace({ perSecond, perMinute, inFlight }) {
         timer = setTimeout(pump, wait);
         return;
       }
-      const next = waiting.shift();
-      running += 1;
+      const [next] = waiting.splice(index, 1);
+      if (!next.long) running += 1;
       started.push(now);
       usedAt = now;
       next.start();
@@ -128,18 +134,22 @@ function createPace({ perSecond, perMinute, inFlight }) {
     get idle() {
       return running === 0 && waiting.length === 0 && Date.now() - usedAt > PACE_IDLE_MS;
     },
-    /** @param {AbortSignal} [signal] a request ended early leaves the queue at once, its own fetch failing as no answer */
-    take(signal) {
+    /**
+     * @param {AbortSignal} [signal] a request ended early leaves the queue at once, its own fetch failing as no answer
+     * @param {{ long?: boolean }} [kind] a long poll or an upload: counted towards the starts, never in flight
+     */
+    take(signal, { long = false } = {}) {
       return new Promise((resolve) => {
         let released = false;
         const release = () => {
           if (released) return;
           released = true;
-          running -= 1;
+          if (!long) running -= 1;
           usedAt = Date.now();
           pump();
         };
         const entry = {
+          long,
           start: () => {
             signal?.removeEventListener("abort", leave);
             resolve(release);
@@ -397,7 +407,9 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
     for (;;) {
       const token = await tokenOf(credential);
       const keyPace = pace ? paceOf(root, token, pace) : null;
-      const release = keyPace ? await keyPace.take(request.signal) : () => {};
+      // A long poll (a wait asked, or more time than the client's own) or an upload: no slot in flight.
+      const long = Buffer.isBuffer(request.body) || Boolean(request.tar) || Number(request.query?.wait) > 0 || (request.timeoutMs ?? 0) > timeoutMs;
+      const release = keyPace ? await keyPace.take(request.signal, { long }) : () => {};
       const started = performance.now();
       let answer = null;
       let failure = null;

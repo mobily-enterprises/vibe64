@@ -18,11 +18,13 @@ const PER_MINUTE = 600;
 
 /**
  * A mobilynet on this machine that counts each key's requests as mobilynet does and answers each read of an App Service
- * at once, or `429 rate_limited` past the key's rate, with Retry-After and mobilynet's words.
+ * at once, or `429 rate_limited` past the key's rate, with Retry-After and mobilynet's words. A sign request's long poll
+ * is answered only once `endPolls()` is called.
  */
 async function rateLimitedMobilynet() {
   const rates = new Map();
-  const seen = { answered: 0, limited: 0 };
+  const seen = { answered: 0, limited: 0, polling: 0 };
+  const polls = [];
   const server = http.createServer((request, response) => {
     const key = String(request.headers.authorization ?? "");
     const now = performance.now();
@@ -42,7 +44,16 @@ async function rateLimitedMobilynet() {
     rate.inSecond += 1;
     rate.inMinute += 1;
     seen.answered += 1;
-    const id = decodeURIComponent(new URL(request.url, "http://mobilynet").pathname.split("/").at(-1));
+    const url = new URL(request.url, "http://mobilynet");
+    const id = decodeURIComponent(url.pathname.split("/").at(-1));
+    if (url.pathname.startsWith("/v1/sign-requests/")) {
+      seen.polling += 1;
+      polls.push(() => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ signRequest: { id, state: "approved" } }));
+      });
+      return;
+    }
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify({ service: { id } }));
   });
@@ -51,6 +62,7 @@ async function rateLimitedMobilynet() {
   return {
     baseUrl: `http://127.0.0.1:${server.address().port}`,
     seen,
+    endPolls: () => polls.splice(0).forEach((answer) => answer()),
     close: () => {
       server.closeAllConnections();
       return new Promise((resolve) => server.close(resolve));
@@ -91,6 +103,27 @@ test("a page's reads at once, from two clients of one key, keep under mobilynet'
     assert.equal(mobilynet.seen.limited, 0, "mobilynet refused none of them 429");
     assert.equal(mobilynet.seen.answered, ids.length, "each was sent once");
   } finally {
+    await mobilynet.close();
+  }
+});
+
+test("long polls of a key, more than the requests it keeps in flight, leave its short reads going: a read sent while they wait is answered at once", async () => {
+  const mobilynet = await rateLimitedMobilynet();
+  try {
+    const client = createMobilynetClient({ baseUrl: mobilynet.baseUrl, credential: "mnk_pace_polls" });
+    const inFlight = mobilynetClient.KEY_PACE?.inFlight ?? 6;
+    const polls = Array.from({ length: inFlight + 2 }, (unused, index) => client.readSignRequest(`sr_${index}`, { wait: 25 }));
+    // Every long poll reached mobilynet, which holds each.
+    for (let tries = 0; mobilynet.seen.polling < polls.length && tries < 100; tries += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(mobilynet.seen.polling, polls.length, "each long poll was sent while the others waited");
+    const started = performance.now();
+    const answer = await Promise.race([client.readService("svc_short"), new Promise((resolve) => setTimeout(() => resolve("still waiting"), 2000))]);
+    assert.deepEqual(answer, { id: "svc_short" }, "the short read was answered while the long polls waited");
+    assert.ok(performance.now() - started < 1500);
+    mobilynet.endPolls();
+    assert.deepEqual((await Promise.all(polls)).map((one) => one.state), polls.map(() => "approved"));
+  } finally {
+    mobilynet.endPolls();
     await mobilynet.close();
   }
 });
