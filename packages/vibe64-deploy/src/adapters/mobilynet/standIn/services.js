@@ -56,6 +56,14 @@ const MOVING_KINDS = Object.freeze(["create", "release", "rollback"]);
 const COVER_WORDS = "No domain of this project covers this name: add the domain first.";
 
 /**
+ * A create or PATCH naming `appSecretNames` to mobilynet before 2f1140f8f (the stand-in's noAppSecretNames fault):
+ * refused `422` under it, as a field it doesn't know; null otherwise.
+ * @param {Record<string, any>} faults @param {(fieldErrors: Record<string, string>) => any} invalid @param {Record<string, unknown>} input
+ */
+const unknownAppSecretNames = (faults, invalid, input) => (faults.noAppSecretNames && input.appSecretNames !== undefined
+  ? { refusal: invalid({ appSecretNames: "Unknown field." }) } : null);
+
+/**
  * The release task a create or a release asks its refresh to run once, before any instance starts (machines'
  * services.js refreshAsked): its name, or none; a malformed name is `422`, one the release doesn't declare fails the
  * refresh once it built.
@@ -256,7 +264,7 @@ function createStandInServices(world, { releases, network }) {
       internalName: internalName(service),
       tags: { ...service.tags },
       secretsApp: secretsAppOf(service),
-      appSecretNames: service.appSecretNames ?? null,
+      ...(faults.noAppSecretNames ? {} : { appSecretNames: service.appSecretNames ?? null }),
       appSecrets: Object.entries(service.appSecretsTaken ?? {}).map(([name, one]) => ({ name, revision: one.revision })).sort((one, other) => (one.name < other.name ? -1 : 1)),
       lastError: service.lastError ? structuredClone(service.lastError) : null,
       createdAt: service.createdAt,
@@ -401,7 +409,7 @@ function createStandInServices(world, { releases, network }) {
   /** `POST /v1/projects/{p}/services` (createService). @param {string} projectId @param {any} body */
   function create(projectId, body) {
     const input = isRecord(body) ? body : {};
-    const checked = fieldsOf(invalid, input);
+    const checked = unknownAppSecretNames(faults, invalid, input) ?? fieldsOf(invalid, input);
     if (checked.refusal) return checked.refusal;
     const { fields } = checked;
     if (!isRecord(input.app)) return invalid({ app: "The service's app: { git: { url, commit, path }, deployKey? }, or { version } of a release the project has." });
@@ -453,7 +461,7 @@ function createStandInServices(world, { releases, network }) {
   /** `PATCH /v1/services/{id}` (changeService): its count, size, health check, drain, routes, connections, tags, secretsApp or appSecretNames. */
   function change(service, body) {
     const input = isRecord(body) ? body : {};
-    const checked = fieldsOf(invalid, input, service);
+    const checked = unknownAppSecretNames(faults, invalid, input) ?? fieldsOf(invalid, input, service);
     if (checked.refusal) return checked.refusal;
     const { fields } = checked;
     const tagged = input.tags === undefined ? null : tagsOf(input.tags);

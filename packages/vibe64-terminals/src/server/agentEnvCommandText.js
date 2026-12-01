@@ -88,7 +88,7 @@ function usageText() {
     "A host may keep Production's secrets at the provider Production runs on: a secret set goes straight there and",
     "Vibe64 keeps no copy, env status production lists it as held by the provider with the time it was set and its",
     "services, and it goes to the services --services names (a new one otherwise to the public service) and to each",
-    "whose release declares it secret, such as a generated secret. It still reaches Production only when the person",
+    "the Stack declares it secret on, such as a generated secret. It still reaches Production only when the person",
     "deploys, except where the host says a Production takes a secret at once.",
     "When the host offers saved values, env saved lists their names, descriptions and fields (* marks a secret), never",
     "their values. env link fills the variable the application already reads from one field of a saved value; a linked",

@@ -73,6 +73,9 @@ import { createStandInSignRequests } from "./standIn/signRequests.js";
 //   overviewTooLarge   a project's overview answers `409 overview_too_large`, as one past 1,000 App Services does
 //   noVpsAppsList      mobilynet before its project-wide list of its machines' apps: `GET /v1/projects/{p}/vps-apps`
 //                      answers as a route it has none of (`unknownEndpoint`)
+//   noAppSecretNames   mobilynet before a service names which of its app's secrets it takes (2f1140f8f): a service's
+//                      view has no `appSecretNames`, and a create or PATCH naming them is refused `422
+//                      validation_failed` under it, as a field it doesn't know
 //
 // Every request is kept in order (`requests()`: its method, path, query, Idempotency-Key, JSON body or upload's
 // SHA-256, and the status and error code it got, none for a held read its asker ended), so a test can see what was
@@ -97,7 +100,7 @@ const QUOTAS = Object.freeze(Object.keys(DEFAULT_LIMITS));
 const QUOTA_UNITS = Object.freeze({ machines: "machines", vcpus: "vCPU", memoryGib: "GiB of RAM", diskGib: "GiB of data disk" });
 const FAULTS = Object.freeze([
   "down", "noCapacity", "instancesUnhealthy", "neverBoots", "linksFail", "releaseBuildFails", "buildsWait", "instantBuilds", "releaseTaskFails", "olderHost",
-  "switchBack", "hostNotUpdated", "noOverview", "overviewTooLarge", "noVpsAppsList"
+  "switchBack", "hostNotUpdated", "noOverview", "overviewTooLarge", "noVpsAppsList", "noAppSecretNames"
 ]);
 // The bodies the stand-in reads as an upload's bytes: a release's tarball, gzip or (a prebuilt release) plain.
 const UPLOAD_TYPES = Object.freeze(["application/gzip", "application/x-tar"]);

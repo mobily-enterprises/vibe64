@@ -5,7 +5,7 @@ import { createAwsClient } from "../../packages/vibe64-deploy/src/adapters/aws/c
 import { createAwsAdapter } from "../../packages/vibe64-deploy/src/adapters/aws/index.js";
 import { specPlaceOf } from "../../packages/vibe64-deploy/src/adapters/aws/machine.js";
 import { createAwsStandIn } from "../../packages/vibe64-deploy/src/adapters/aws/standIn.js";
-import { LABEL, newRecord } from "../../packages/vibe64-deploy/src/record.js";
+import { LABEL, labelsFor, newRecord } from "../../packages/vibe64-deploy/src/record.js";
 import { NIXPKGS, awsWorld } from "./deployAwsHelpers.js";
 import { refuseNetwork } from "./deployNoNetwork.js";
 import { CONTRACT_SENTINEL, secretsContract } from "./deploySecretsContract.js";
@@ -239,36 +239,30 @@ test("AWS: a set between Deploys reaches no running service, a removed secret st
   assert.equal("vibe64-removed" in secretNamed(standIn, pathOf(record, "OLD_KEY")).tags, false);
 });
 
-test("AWS: each service's own role reads the secrets it runs alone, those it ran kept until a Deploy is live; a deleted service's reads none, nor the shared roles of before", async () => {
+/** The read of a secret by its ARN, as a service's role holds it: a pattern of its name, any region, account and suffix. */
+const readOf = (arn) => `arn:aws:secretsmanager:*:*:secret:${arn.split(":secret:")[1].slice(0, -7)}-??????`;
+
+test("AWS: each service's own role reads, by a pattern of each one's name, the secrets it runs alone, those it ran kept until a Deploy is live; a deleted service's reads none, and once live its role and instance profile are gone", async () => {
   const { standIn, client, adapter, run, record } = awsWorld();
   const short = record.deploymentId.slice(-8);
-  // A release before this one made two roles every service shared, each reading all of the deployment's secrets.
-  for (const [part, service] of [["execution", "ecs-tasks.amazonaws.com"], ["machine", "ec2.amazonaws.com"]]) {
-    await client.query("iam", "CreateRole", {
-      RoleName: `v64-${short}-${part}`, Path: "/vibe64/", "Tags.member": [{ Key: LABEL.deployment, Value: record.deploymentId }],
-      AssumeRolePolicyDocument: JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Principal: { Service: service }, Action: "sts:AssumeRole" }] })
-    });
-    await client.query("iam", "PutRolePolicy", {
-      RoleName: `v64-${short}-${part}`, PolicyName: "vibe64-secrets",
-      PolicyDocument: JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: "secretsmanager:GetSecretValue", Resource: [`arn:aws:secretsmanager:${standIn.region}:*:secret:vibe64/${record.deploymentId}/*`] }] })
-    });
-  }
   const readsOf = async (role) => {
     const kept = await client.query("iam", "GetRolePolicy", { RoleName: role, PolicyName: "vibe64-secrets" }).catch((error) => (error?.code === "NoSuchEntity" ? null : Promise.reject(error)));
     return kept ? [JSON.parse(decodeURIComponent(kept.PolicyDocument)).Statement[0].Resource].flat().sort() : null;
   };
-  const arnsOf = (secrets) => [...new Set(secrets)].sort();
+  const readsFor = (arns) => [...new Set(arns.map(readOf))].sort();
   const groupName = `v64-${short}-service-workers`;
   const first = await run({ record, commit: "c1" });
   assert.equal(first.outcome, "live", first.message);
-  // Each role reads, by ARN, the secrets its service runs: web's tasks' its own settings' and links', the machines' theirs.
-  const webRuns = () => arnsOf(webContainer(standIn).secrets.map((one) => one.valueFrom.split(":").slice(0, 7).join(":")));
-  const workersRuns = async () => arnsOf(Object.values((await machineSpec(standIn, client, groupName)).secrets).map((ref) => ref.arn));
-  const ownSecret = secretNamed(standIn, `vibe64/${record.deploymentId}/services/web`).arn;
+  // Each role reads the secrets its service runs: web's tasks' its own settings' and links', the machines' theirs.
+  const webRuns = () => readsFor(webContainer(standIn).secrets.map((one) => one.valueFrom.split(":").slice(0, 7).join(":")));
+  const workersRuns = async () => readsFor(Object.values((await machineSpec(standIn, client, groupName)).secrets).map((ref) => ref.arn));
+  const ownSecret = readOf(secretNamed(standIn, `vibe64/${record.deploymentId}/services/web`).arn);
   assert.ok(webRuns().includes(ownSecret));
   assert.deepEqual([await readsOf(`v64-${short}-execution-web`), await readsOf(`v64-${short}-machine-workers`)], [webRuns(), await workersRuns()]);
+  assert.ok(webRuns().every((read) => /^arn:aws:secretsmanager:\*:\*:secret:\S+-\?{6}$/u.test(read)), webRuns().join(", "));
   assert.equal(standIn.mayRead("shop-web", `vibe64/${record.deploymentId}/services/workers`), false, "web's tasks can't read workers' own secret");
   assert.equal(standIn.mayRead(groupName, `vibe64/${record.deploymentId}/services/web`), false, "workers' machines can't read web's");
+  assert.equal(standIn.mayRead("shop-web", `vibe64/${record.deploymentId}/services/web`), true);
 
   // A Deploy's refresh adds the secrets it gives; what the services ran before stays readable until the Deploy is live.
   const secrets = adapter.secretsOf({ deploymentId: record.deploymentId, app: record.app });
@@ -276,16 +270,127 @@ test("AWS: each service's own role reads the secrets it runs alone, those it ran
   const listed = await secrets.list();
   await refresh(adapter, standIn, listed);
   assert.ok(!webRuns().includes(ownSecret));
-  assert.deepEqual(await readsOf(`v64-${short}-execution-web`), arnsOf([...webRuns(), ownSecret]));
+  assert.deepEqual(await readsOf(`v64-${short}-execution-web`), [...new Set([...webRuns(), ownSecret])].sort());
   await secrets.deployed(listed);
   assert.deepEqual([await readsOf(`v64-${short}-execution-web`), await readsOf(`v64-${short}-machine-workers`)], [webRuns(), await workersRuns()]);
-  // The shared roles of before read nothing now.
-  assert.deepEqual([await readsOf(`v64-${short}-execution`), await readsOf(`v64-${short}-machine`)], [null, null]);
 
-  // A deleted service's role reads nothing; the others keep their own.
+  // A deleted service's role reads nothing at once; the role and its instance profile, which its stopping machines still
+  // use to leave the private names, go once a Deploy is live and the machines are gone. The others keep their own.
   const workers = (await adapter.inventory()).find((one) => one.name === groupName);
   await adapter.deleteService(workers.id);
   assert.deepEqual([await readsOf(`v64-${short}-execution-web`), await readsOf(`v64-${short}-machine-workers`)], [webRuns(), null]);
+  for (let step = 0; step < 3; step += 1) standIn.advance();
+  await secrets.deployed(listed);
+  const roles = () => standIn.view().roles.map((one) => one.name).filter((name) => name.startsWith(`v64-${short}-`)).sort();
+  assert.deepEqual(roles(), [`v64-${short}-build`, `v64-${short}-execution-web`]);
+  assert.deepEqual(standIn.view().profiles.map((one) => one.name).filter((name) => name.startsWith(`v64-${short}-`)), []);
+  assert.deepEqual(await readsOf(`v64-${short}-execution-web`), webRuns());
+});
+
+test("AWS: the two roles every service shared before each had its own stay, reading what they read, while a service's running or starting revision or a group's template uses them, and go with the machines' instance profile once none does", async () => {
+  const { standIn, client, adapter, run, record } = awsWorld();
+  const short = record.deploymentId.slice(-8);
+  // A release before this one made two roles every service shared, each reading all of the deployment's secrets.
+  const wildcard = `arn:aws:secretsmanager:${standIn.region}:*:secret:vibe64/${record.deploymentId}/*`;
+  const makeShared = async () => {
+    for (const [part, service] of [["execution", "ecs-tasks.amazonaws.com"], ["machine", "ec2.amazonaws.com"]]) {
+      await client.query("iam", "CreateRole", {
+        RoleName: `v64-${short}-${part}`, Path: "/vibe64/", "Tags.member": [{ Key: LABEL.deployment, Value: record.deploymentId }],
+        AssumeRolePolicyDocument: JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Principal: { Service: service }, Action: "sts:AssumeRole" }] })
+      });
+      await client.query("iam", "PutRolePolicy", {
+        RoleName: `v64-${short}-${part}`, PolicyName: "vibe64-secrets",
+        PolicyDocument: JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: "secretsmanager:GetSecretValue", Resource: [wildcard] }] })
+      });
+    }
+    await client.query("iam", "CreateInstanceProfile", { InstanceProfileName: `v64-${short}-machine`, Path: "/vibe64/" });
+    await client.query("iam", "AddRoleToInstanceProfile", { InstanceProfileName: `v64-${short}-machine`, RoleName: `v64-${short}-machine` });
+  };
+  const shared = () => ({
+    roles: standIn.view().roles.map((one) => one.name).filter((name) => [`v64-${short}-execution`, `v64-${short}-machine`].includes(name)).sort(),
+    profiles: standIn.view().profiles.map((one) => one.name).filter((name) => name === `v64-${short}-machine`)
+  });
+  await makeShared();
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const secrets = adapter.secretsOf({ deploymentId: record.deploymentId, app: record.app });
+  await secrets.deployed(await secrets.list());
+  assert.deepEqual(shared(), { roles: [], profiles: [] }, "no service uses them: they go once a Deploy is live");
+
+  // web's tasks start with the shared role again (a service a Deploy didn't move): it stays, reading what it read.
+  await makeShared();
+  for (let step = 0; step < 2; step += 1) standIn.advance();
+  const cluster = `v64-${short}-cluster`;
+  const web = first.record.items["service.web"].id;
+  const { services: [service] } = await client.json("ecs", "DescribeServices", { cluster, services: [web] });
+  const { taskDefinition: own } = await client.json("ecs", "DescribeTaskDefinition", { taskDefinition: service.taskDefinition });
+  const { taskDefinition: onShared } = await client.json("ecs", "RegisterTaskDefinition", { ...own, executionRoleArn: standIn.view().roles.find((one) => one.name === `v64-${short}-execution`).arn });
+  await client.json("ecs", "UpdateService", { cluster, service: web, taskDefinition: onShared.taskDefinitionArn });
+  await secrets.deployed(await secrets.list());
+  assert.deepEqual(shared(), { roles: [`v64-${short}-execution`], profiles: [] }, "the execution role stays while web's revision uses it; the machine role goes");
+  assert.equal(standIn.mayRead("shop-web", `vibe64/${record.deploymentId}/services/web`), true);
+  // Back on its own role, rolled out: the shared role goes too.
+  await client.json("ecs", "UpdateService", { cluster, service: web, taskDefinition: own.taskDefinitionArn });
+  for (let step = 0; step < 3; step += 1) standIn.advance();
+  await secrets.deployed(await secrets.list());
+  assert.deepEqual(shared(), { roles: [], profiles: [] });
+});
+
+test("AWS: a service deleted where another made in its place runs with the same role keeps that role's reads", async () => {
+  const { standIn, client, adapter, run, record } = awsWorld();
+  const short = record.deploymentId.slice(-8);
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const reads = async () => JSON.parse(decodeURIComponent((await client.query("iam", "GetRolePolicy", { RoleName: `v64-${short}-execution-web`, PolicyName: "vibe64-secrets" })).PolicyDocument))
+    .Statement[0].Resource;
+  const before = await reads();
+  // web made again beside the first, as a change of its exposure makes it, then the first deleted.
+  const again = await adapter.createService({
+    name: "shop-web-again", exposure: "internal", size: "fargate-1x2", instances: 1, app: "shop-web", version: first.record.run.services.web.version, settings: {}, secrets: {},
+    secretRefs: [], connections: [], labels: labelsFor(record, { kind: "service", name: "web" })
+  }, { idempotencyKey: "web-again" });
+  await adapter.deleteService(first.record.items["service.web"].id);
+  assert.ok(again.id);
+  assert.deepEqual(await reads(), before);
+  assert.ok(standIn.view().roles.some((one) => one.name === `v64-${short}-execution-web`));
+});
+
+test("AWS: a service reads at most 48 Production secrets: a Deploy giving it more is refused before any change, and a refresh past its role's policies is refused, its role unchanged", async () => {
+  const { standIn, adapter, run, record } = awsWorld();
+  const secrets = adapter.secretsOf({ deploymentId: record.deploymentId, app: record.app });
+  assert.equal(secrets.readsMost, 48);
+  await secrets.set("MAIL_PASSWORD", "mail-1", { idempotencyKey: "mail" });
+  const first = await run({ record, commit: "c1", secrets: {} });
+  assert.equal(first.outcome, "live", first.message);
+  // 47 more, which no scope names, go to web with the generated secret and the mail password: 49, each name of 64 characters.
+  const long = (index) => `SHOP_${String(index).padStart(2, "0")}_${"X".repeat(56)}`;
+  for (let index = 0; index < 47; index += 1) await secrets.set(long(index), `value-${index}`, { idempotencyKey: `shop-${index}` });
+  const at = standIn.requests().length;
+  const refused = await run({ record: first.record, commit: "c1", secrets: {} }).catch((error) => error);
+  assert.deepEqual([refused.code, refused.details?.service, refused.details?.reads], ["production_secrets_too_many", "web", 49]);
+  assert.match(refused.message, /^AWS reads at most 48 Production secrets per service: web would read 49 /u);
+  assert.deepEqual(standIn.requests().slice(at).filter(isWrite).map((one) => one.action), [], "nothing written");
+
+  // The adapter's own check, by its policy's length: a refresh giving web 70 of them is refused before its role's read
+  // is written, where IAM would refuse it mid-Deploy.
+  for (let index = 47; index < 70; index += 1) await secrets.set(long(index), `value-${index}`, { idempotencyKey: `shop-${index}` });
+  const listed = (await secrets.list()).map(({ name, revision }) => ({ name, revision }));
+  const web = first.record.items["service.web"].id;
+  const before = standIn.requests().length;
+  const past = await adapter.putSettings(web, { settings: {}, secrets: {}, secretRefs: listed, hash: "many" }).catch((error) => error);
+  assert.deepEqual([past.code, past.retryable], ["aws_secret_reads_too_many", false]);
+  assert.match(past.message, /^AWS reads at most 48 Production secrets per service: /u);
+  assert.deepEqual(standIn.requests().slice(before).filter((one) => one.action === "PutRolePolicy" && one.params?.PolicyName === "vibe64-secrets"), []);
+});
+
+test("AWS: a service's new role or instance profile is used only once AWS's other services see it: its step is tried again until then, and the first Deploy ends live", async () => {
+  const { run, record } = awsWorld();
+  const reports = [];
+  const first = await run({ record, commit: "c1", report: (event) => reports.push(event) });
+  assert.equal(first.outcome, "live", first.message);
+  const waits = reports.filter((event) => event.kind === "retry").map((event) => event.message);
+  assert.ok(waits.includes("Waiting for AWS to see web's new role."), waits.join(" | "));
+  assert.ok(waits.includes("Waiting for AWS to see workers's new machine role."), waits.join(" | "));
 });
 
 test("AWS's stand-in moves a staging label only from where it is, and replays a request's token as Secrets Manager does", () => {

@@ -239,13 +239,14 @@ function nextStep({ plan, needs, record, observed, release }) {
   const keeps = (service, item, thing) => Boolean(thing) && item?.release?.digest === release.digests[service.id]
     && thing.version === item.release.version && !thing.lastError;
 
-  // A setting a service requires that the Production Env has no value for (a generated secret it doesn't hold) would
-  // fail the release or the App Service requiring it, so the Deploy says so before it changes anything. A secret the
-  // provider holds holds it only for the services it goes to (deploySecrets.js secretRefsByService), as missingSecrets says.
+  // A setting a service requires that neither the Production Env nor its own of the provider's secrets give (a generated
+  // secret it doesn't hold) would fail the release or the App Service requiring it, so the Deploy says so before it
+  // changes anything.
+  const heldBy = (service) => ({
+    ...release.env, ...Object.fromEntries((release.secretRefsByService?.[service.id] ?? release.secretRefs ?? []).map((ref) => [ref.name, ""]))
+  });
   for (const service of needs.services) {
-    const refs = release.secretRefsByService?.[service.id] ?? release.secretRefs ?? [];
-    const held = { ...release.env, ...Object.fromEntries(refs.map((ref) => [ref.name, ""])) };
-    const missing = requiredWithoutValue(release.settings[service.id], held, service.reaches.map((reach) => reach.setting));
+    const missing = requiredWithoutValue(release.settings[service.id], heldBy(service), service.reaches.map((reach) => reach.setting));
     if (missing.length > 0) {
       return { kind: "failed", message: `${service.id} requires ${missing.join(", ")}, which the Production Env has no value for: `
         + `give ${missing.length === 1 ? "it a value" : "each a value"} in the Production Env, then deploy to production.` };
@@ -737,7 +738,7 @@ async function deploy({
   const full = {
     ...release, digests, port: adapter.servicePort, trustedProxies, migrations: migrationsOf(adapter, needs, release), holds: typeof adapter.startRefresh === "function"
   };
-  const provided = await secretsBeforeDeploy({ adapter, asked: secrets, record: start, needs, release, reading });
+  const provided = await secretsBeforeDeploy({ adapter, asked: secrets, record: start, needs, release, observed, reading });
   // Taken once the release is read, so a release refused gives up no lease it holds.
   const lease = await takeDeployLease(adapter, start, holder);
   const run = { id: `run_${randomBytes(6).toString("hex")}`, release: release.id, planHash, state: "deploying", domain: null, services: {}, failure: null };
@@ -749,7 +750,7 @@ async function deploy({
   try {
     if (provided) {
       Object.assign(full, await secretsUnderLease(provided, {
-        asked: secrets, needs, settings: release.settings, title: adapter.title, keyOf: (name) => keyOf(record, "secret", "made", name), mask: masking.mask, tell
+        asked: secrets, needs, title: adapter.title, keyOf: (name) => keyOf(record, "secret", "made", name), mask: masking.mask, tell
       }));
     }
     for (let count = 0; count < maxSteps; count += 1) {

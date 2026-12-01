@@ -10,15 +10,17 @@
 //     set(name, value, { idempotencyKey }): { name, setAt, revision }
 //     remove(name, { idempotencyKey }): { name, removed: true }
 //     deployed?(listed)   a live Deploy runs these revisions now: the provider keeps them, and lets go of what none runs
+//     readsMost?          the most of them one service may read at once, where the provider has a most (AWS's roles)
 //   }
 //
 // `revision` is the provider's own word for the value it holds now, which every set changes (an AWS version id, a Google
 // version's number, a mobilynet app secret's id). Services are given references, never values: a create, a release and a
 // settings refresh carry `secretRefs` (`[{ name, revision }]`, those of the list the Deploy read that go to the service),
 // and an adapter's inventory reports each service's `secretRevisions` (`{ [name]: revision }`, what it runs), so a Deploy
-// refreshes a service whose revisions of its own differ from the list (steps.js). A secret goes to each service whose
-// release declares it secret (the Stack's generated secrets every service, its setup code the public one) and each the
-// host's scope names for it, and a name with neither to the public service alone (`secretServices`).
+// refreshes a service whose revisions of its own differ from the list (steps.js). A secret goes to each service the
+// Stack declares it secret on (its generated secrets every service, its setup code the public one) and each the host's
+// scope names for it, and a name with neither to the public service alone (`secretServices`); a release's settings,
+// which carry a host's Env entries too, never decide it.
 //
 // The rules every provider shares are checked here before any of its calls (`productionSecretsOf`): a name a provider's
 // environment takes (`secretNameProblem`) and a value of 1 to 4096 characters with no NUL (`secretValueProblem`, the
@@ -159,12 +161,14 @@ async function untilSettled(call) {
  * An adapter's ProductionSecrets with the shared rules in front of its provider's calls: a name or a value refused
  * before any request, a write another writer moved tried again, every value kept out of what it throws, and `list`
  * answered in names' order. `raw` is the provider's: the same shape, its calls unchecked.
- * @param {{ applies: "deploy" | "now", list: () => Promise<any[]>, read: Function, set: Function, remove: Function, deployed?: Function }} raw
+ * @param {{ applies: "deploy" | "now", list: () => Promise<any[]>, read: Function, set: Function, remove: Function, deployed?: Function, readsMost?: number }} raw
  */
 function productionSecretsOf(raw) {
   if (!["deploy", "now"].includes(raw?.applies)) throw new TypeError("A provider's secrets apply at the next Deploy or now.");
+  if (raw.readsMost !== undefined && !(Number.isInteger(raw.readsMost) && raw.readsMost > 0)) throw new TypeError("A provider's most secrets one service reads is a whole number above 0.");
   const secrets = {
     applies: raw.applies,
+    ...(raw.readsMost ? { readsMost: raw.readsMost } : {}),
     async list() {
       const listed = await raw.list();
       return listed.map(({ name, setAt = null, revision, restoreOnly = false }) => ({ name, setAt: setAt ?? null, revision: String(revision), restoreOnly: restoreOnly === true }))
@@ -197,24 +201,26 @@ function productionSecretsOf(raw) {
 }
 
 /**
- * The services one of Production's secrets goes to, in the needs' order: each whose release declares the name secret
- * (`settings`, the release's: the Stack's generated secrets every service, its setup code the public one) and each the
+ * The services one of Production's secrets goes to, in the needs' order: each the Stack declares the name secret on
+ * (package.js stackSettingsPerService: its generated secrets every service, its setup code the public one) and each the
  * host's `scope` names for it (`{ [name]: serviceIds }`, where its record says each secret goes); a name with neither goes
- * to the public service alone, as a Production Env entry naming no service does (package.js settingsPerService).
+ * to the public service alone, as a Production Env entry naming no service does (package.js settingsPerService). The
+ * scope is a host's one say: a release's settings, which carry its Env entries too, are never read.
  * @param {string} name
- * @param {{ needs: any, settings: Record<string, Record<string, { secret: boolean }>>, scope?: Record<string, string[]> | null }} context
+ * @param {{ needs: any, scope?: Record<string, string[]> | null }} context
  * @returns {string[]}
  */
-function secretServices(name, { needs, settings, scope = null }) {
+function secretServices(name, { needs, scope = null }) {
+  const declared = stackSettingsPerService(needs);
   const named = scope && Object.hasOwn(scope, name) ? scope[name] : [];
-  const services = needs.services.filter((service) => settings[service.id]?.[name]?.secret === true || named.includes(service.id));
+  const services = needs.services.filter((service) => declared[service.id]?.[name]?.secret === true || named.includes(service.id));
   return (services.length > 0 ? services : needs.services.filter((service) => service.exposure === "public")).map((service) => service.id);
 }
 
 /**
  * The names a Deploy stops on, before any call that changes anything (steps.js), each with the services that lack it:
- * each a service's release requires (package.js stackSettingsPerService, or the release's `settings`) but Production's
- * own and the service's Reaches settings, and each setting of a supplied resource but those it allows empty, for the
+ * each the Stack requires of a service (package.js stackSettingsPerService) but Production's own and the service's
+ * Reaches settings, and each setting of a supplied resource but those it allows empty, for the
  * services it goes to (secretServices), that the service is given by neither a plain Production Env entry with a value
  * nor the provider's secrets (`listed`), whose name is the provider's alone and goes where secretServices says. The
  * generated secrets and the setup code are left out: the Deploy makes them (ensureGenerated). In the needs' order, each
@@ -223,16 +229,15 @@ function secretServices(name, { needs, settings, scope = null }) {
  * @param {any} options.needs needsOfStack's needs
  * @param {ReadonlyArray<{ key: string, secret?: boolean, valuePresent?: boolean }>} [options.envRecords] the Production Env's entries
  * @param {ReadonlyArray<{ name: string }>} [options.listed] the provider's secrets
- * @param {Record<string, Record<string, { secret?: boolean, required: boolean }>>} [options.settings] each service's settings, as a release declares them
  * @param {Record<string, string[]> | null} [options.scope] the host's services of each secret (secretServices)
  * @returns {Array<{ name: string, services: string[] }>}
  */
-function missingSecrets({ needs, envRecords = [], listed = [], settings = null, scope = null }) {
+function missingSecrets({ needs, envRecords = [], listed = [], scope = null }) {
   const made = new Set([...(needs.generatedSecrets ?? []), needs.setupCode].filter(Boolean));
   const plain = new Set(envRecords.filter((record) => record.secret !== true && record.valuePresent !== false).map((record) => record.key));
   const held = new Set(listed.map((one) => one.name));
-  const declared = settings ?? stackSettingsPerService(needs);
-  const servicesOf = (name) => secretServices(name, { needs, settings: declared, scope });
+  const declared = stackSettingsPerService(needs);
+  const servicesOf = (name) => secretServices(name, { needs, scope });
   const given = (name, id) => made.has(name) || (held.has(name) ? servicesOf(name).includes(id) : plain.has(name));
   const lacking = new Map();
   const want = (name, id) => {

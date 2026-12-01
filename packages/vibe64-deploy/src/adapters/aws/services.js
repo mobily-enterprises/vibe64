@@ -31,7 +31,7 @@ import { createHash } from "node:crypto";
 
 import { LABEL } from "../../record.js";
 import { shellWord } from "../mobilynet/declaration.js";
-import { allowSecrets, ensureBase, ensureSecurityGroup, notOurs, serviceRole, serviceRoleName, unless } from "./base.js";
+import { allowSecrets, dropRole, ensureBase, ensureSecurityGroup, notOurs, servicePath, serviceRole, serviceRoleName, unless } from "./base.js";
 import { builtImage, declarationOf, uploadRelease } from "./build.js";
 import { SERVICE_PORT, adapterError, keyValueTags, lowerTags, tagSpecification, tagsOf, tokenOf } from "./context.js";
 import { routeTo, targetGroupOf } from "./domain.js";
@@ -176,7 +176,9 @@ async function fargateThing(ctx, one) {
     servingVersion: serving?.version ?? null,
     secretRevisions: secretRevisionsOf(ctx, spec),
     reaches: String(tags[REACHES_TAG] ?? "").split(",").filter(Boolean),
-    specs: serving ? [spec, serving] : [spec]
+    specs: serving ? [spec, serving] : [spec],
+    // The revisions its tasks run or start with (its PRIMARY and ACTIVE deployments'), whose roles are in use.
+    revisions: deployments.filter((deployment) => ["PRIMARY", "ACTIVE"].includes(deployment.status)).map((deployment) => deployment.taskDefinition)
   };
 }
 
@@ -222,7 +224,9 @@ async function machineThing(ctx, group) {
     servingVersion: null,
     secretRevisions: secretRevisionsOf(ctx, spec),
     reaches: String(tags[REACHES_TAG] ?? "").split(",").filter(Boolean),
-    specs: [spec]
+    specs: [spec],
+    // Its current template version, whose instance profile its machines start with.
+    template: { id: group.LaunchTemplate.LaunchTemplateId, version }
   };
 }
 
@@ -261,21 +265,54 @@ async function ownServices(ctx) {
 async function servicesNow(ctx) {
   const things = await ownServices(ctx);
   const idOf = new Map(things.filter((one) => one.state !== "deleting").map((one) => [itemOf(one.labels), one.id]));
-  return things.map(({ reaches, specs, ...thing }) => ({ ...thing, connections: reaches.filter((name) => idOf.has(name)).map((name) => ({ to: idOf.get(name), port: SERVICE_PORT })) }));
+  return things.map(({ reaches, specs, revisions, template, ...thing }) => ({ ...thing, connections: reaches.filter((name) => idOf.has(name)).map((name) => ({ to: idOf.get(name), port: SERVICE_PORT })) }));
+}
+
+/** The names of the roles a service's tasks start with, or of the instance profile its machines start with. */
+async function rolesUsed(ctx, one) {
+  if (one.template) {
+    const answer = await ctx.client.query("ec2", "DescribeLaunchTemplateVersions", { LaunchTemplateId: one.template.id, LaunchTemplateVersion: [one.template.version] });
+    return [asList(answer.launchTemplateVersionSet?.item)[0]?.launchTemplateData?.iamInstanceProfile?.arn];
+  }
+  const roles = [];
+  for (const revision of one.revisions) roles.push((await ctx.client.json("ecs", "DescribeTaskDefinition", { taskDefinition: revision })).taskDefinition.executionRoleArn);
+  return roles.map((arn) => String(arn ?? "").split("/").pop());
 }
 
 /**
- * Once a Deploy is live (secrets.js deployed): each service's role reads the secrets its specs name (what it runs, and
- * what it serves while ECS has put the revision before back) and no other; then the two roles every service shared
- * before each had its own, each reading all of the deployment's secrets, read none (not before every service's own
- * role was narrowed, so a service still on them keeps its read). Answers the ARNs the services run, so none is deleted.
+ * Once a Deploy is live (secrets.js deployed): each service's role reads the secrets its services' specs name (what
+ * each runs, and what it serves while ECS has put the revision before back), none for one being deleted, and no
+ * other; a service's role (and instance profile) no service has any more, of either kind, goes (dropRole), as the
+ * deployment's path lists them; and each of the two roles every service shared before each had its own, each reading
+ * all of the deployment's secrets, goes once no service's running or starting revision and no group's current template
+ * uses it. Answers the ARNs the services run, so none is deleted.
  */
 async function narrowSecretReads(ctx) {
   const things = await ownServices(ctx);
-  for (const one of things.filter((thing) => thing.state !== "deleting")) {
-    await allowSecrets(ctx, serviceRoleName(ctx, itemOf(one.labels), isGroupId(one.id)), one.specs.flatMap(arnsOf), { only: true });
+  const reads = new Map();
+  for (const one of things) {
+    const role = serviceRoleName(ctx, itemOf(one.labels), isGroupId(one.id));
+    reads.set(role, [...(reads.get(role) ?? []), ...(one.state === "deleting" ? [] : one.specs.flatMap(arnsOf))]);
   }
-  for (const part of ["execution", "machine"]) await allowSecrets(ctx, ctx.nameOf(part, 64), [], { only: true });
+  for (const [role, arns] of reads) await allowSecrets(ctx, role, arns, { only: true });
+  const machines = `${ctx.nameOf("machine", 64)}-`;
+  let marker;
+  do {
+    const page = await ctx.client.query("iam", "ListRoles", { PathPrefix: servicePath(ctx), ...(marker ? { Marker: marker } : {}) });
+    for (const role of asList(page.Roles?.member)) {
+      if (!reads.has(role.RoleName)) await dropRole(ctx, role.RoleName, { profile: role.RoleName.startsWith(machines) });
+    }
+    marker = String(page.IsTruncated) === "true" ? page.Marker : undefined;
+  } while (marker);
+  const shared = [];
+  for (const name of [ctx.nameOf("execution", 64), ctx.nameOf("machine", 64)]) {
+    if (await unless(["NoSuchEntity"], () => ctx.client.query("iam", "GetRole", { RoleName: name }))) shared.push(name);
+  }
+  if (shared.length > 0) {
+    const used = new Set();
+    for (const one of things) for (const name of await rolesUsed(ctx, one)) used.add(name);
+    for (const name of shared.filter((one) => !used.has(one))) await dropRole(ctx, name, { profile: name === ctx.nameOf("machine", 64) });
+  }
   return new Set(things.flatMap((one) => one.specs.flatMap(arnsOf)));
 }
 
@@ -691,8 +728,12 @@ async function deleteService(ctx, id) {
   // Its secret settings go with it, recoverable for a week (a Deploy that brings it back restores them).
   // (InvalidRequestException: already waiting out its window.)
   await unless(["ResourceNotFoundException", "InvalidRequestException"], () => ctx.client.json("secretsmanager", "DeleteSecret", { SecretId: secretNameOf(ctx, itemOf(current.tags)), RecoveryWindowInDays: 7 }));
-  // Its role reads no secret any more.
-  await allowSecrets(ctx, serviceRoleName(ctx, itemOf(current.tags), current.machine), [], { only: true });
+  // Its role reads no secret any more, unless a service made in its place starts with it (the same item on the same
+  // kind). The role itself, which what is stopping still uses (Fargate's tasks send their logs with it, a machine leaves
+  // the private names with it), goes once a Deploy is live and no service has it (narrowSecretReads).
+  const role = serviceRoleName(ctx, itemOf(current.tags), current.machine);
+  const others = (await ownServices(ctx)).filter((one) => one.id !== id && one.state !== "deleting");
+  if (!others.some((one) => serviceRoleName(ctx, itemOf(one.labels), isGroupId(one.id)) === role)) await allowSecrets(ctx, role, [], { only: true });
 }
 
 export { changeService, createService, deleteService, linkResource, narrowSecretReads, needsMachine, putSettings, readRefresh, releaseService, servicesNow, unlinkResource };

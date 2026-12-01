@@ -3,9 +3,10 @@
 // namespaces, services and operations (JSON 1.1), and EC2 Auto Scaling groups with their machines, lifecycle hook,
 // instance refreshes and activities (Query, lists of <member>).
 //
-// What a task or machine would meet when it starts is checked when it "starts" (at advance): its image is in ECR, every
-// secret it is given exists with its key and version and its role may read it. A task or machine meeting a problem
-// doesn't start: the deployment fails (and ECS puts the revision before back), the refresh fails, the machine is ended.
+// What a task or machine would meet when it starts is checked when it "starts" (at advance): its role, or its instance
+// profile, was seen (data.js seenAt) when ECS or Auto Scaling was asked to start it, its image is in ECR, every secret it
+// is given exists with its key and version and its role may read it. A task or machine meeting a problem doesn't start:
+// the deployment fails (and ECS puts the revision before back), the refresh fails, the machine is ended.
 // Faults: tasksFail (tasks never get healthy), machinesNeverReady (no machine says it is ready), buildFails.
 import { specPlaceOf } from "../machine.js";
 import { fault, listOf, required, tagsOfList } from "./wire.js";
@@ -53,7 +54,7 @@ function createStandInCompute(world) {
     runningCount: one.deployments.find((deployment) => deployment.status === "PRIMARY")?.runningCount ?? 0, pendingCount: 0, launchType: "FARGATE",
     taskDefinition: one.deployments.find((deployment) => deployment.status === "PRIMARY")?.taskDefinition ?? one.taskDefinition,
     loadBalancers: one.loadBalancers, serviceRegistries: one.serviceRegistries, networkConfiguration: one.networkConfiguration,
-    deploymentConfiguration: one.deploymentConfiguration, deployments: one.deployments.map(({ started, ...deployment }) => deployment), events: [...one.events].reverse(), tags: lowerTags(one.tags),
+    deploymentConfiguration: one.deploymentConfiguration, deployments: one.deployments.map(({ started, asked, ...deployment }) => deployment), events: [...one.events].reverse(), tags: lowerTags(one.tags),
     createdAt: one.createdAt
   });
   const clusterOf = (name) => {
@@ -70,7 +71,7 @@ function createStandInCompute(world) {
     for (const deployment of one.deployments) if (deployment.status === "PRIMARY") deployment.status = "ACTIVE";
     one.deployments.unshift({
       id: `ecs-svc/${world.id("d").slice(2).padStart(19, "0")}`, status: "PRIMARY", taskDefinition, desiredCount: one.desiredCount, runningCount: 0, pendingCount: one.desiredCount,
-      failedTasks: 0, rolloutState: "IN_PROGRESS", rolloutStateReason: "ECS deployment in progress.", createdAt: at(), updatedAt: at()
+      failedTasks: 0, rolloutState: "IN_PROGRESS", rolloutStateReason: "ECS deployment in progress.", createdAt: at(), updatedAt: at(), asked: world.now().getTime()
     });
   }
 
@@ -329,22 +330,26 @@ function createStandInCompute(world) {
    * A machine started from a group's version: waiting on the group's hook until it says it is ready, else in service.
    * It boots for one advance and says so, or fails to, at the next.
    */
-  function launch(one, version) {
+  function launch(one, version, asked = world.now().getTime()) {
     const instance = {
-      id: world.id("i"), state: one.hook ? "Pending:Wait" : "InService", health: "Healthy", version: String(version), zone: `${world.region}${"ab"[one.instances.length % 2]}`, booting: true
+      id: world.id("i"), state: one.hook ? "Pending:Wait" : "InService", health: "Healthy", version: String(version), zone: `${world.region}${"ab"[one.instances.length % 2]}`, booting: true,
+      asked
     };
     one.instances.push(instance);
     one.activities.push({ ActivityId: world.id("act"), StatusCode: "InProgress", Description: `Launching a new EC2 instance: ${instance.id}`, instance: instance.id });
     return instance;
   }
-  /** Why a machine of this version would not say it is ready, or "": its template, then each secret its role reads. */
-  function machineProblem(one, version) {
+  /**
+   * Why a machine of this version, asked for at `asked`, would not say it is ready, or "": its template, its instance
+   * profile as EC2 saw it then, then each secret its role reads.
+   */
+  function machineProblem(one, version, asked) {
     const data = world.network.templateData(one.template.id, version);
     if (!data) return "the launch template version does not exist";
     if (world.faults.machinesNeverReady) return "the service never answered its health path";
     const profileRole = world.data.view().profiles.find((profile) => profile.arn === data.IamInstanceProfile?.Arn)?.roles[0];
     const roleArn = world.data.view().roles.find((role) => role.name === profileRole)?.arn;
-    if (!roleArn) return "Invalid IamInstanceProfile";
+    if (!roleArn || !world.data.seenAt(data.IamInstanceProfile.Arn, asked)) return "Invalid IAM Instance Profile name";
     const { spec, resource, problem } = world.data.specAt(specPlaceOf(data.UserData));
     if (problem) return problem;
     if (!world.data.roleMay(roleArn, "s3:GetObject", resource)) return `AccessDenied: the machine's role may not read ${resource}`;
@@ -413,7 +418,10 @@ function createStandInCompute(world) {
       const max = Number(params.Preferences?.MaxHealthyPercentage ?? 100);
       if (max > 100 && Number(params.Preferences?.MinHealthyPercentage ?? 90) !== 100) throw fault(400, "ValidationError", "MaxHealthyPercentage above 100 needs MinHealthyPercentage of 100.");
       refreshSeq += 1;
-      const refresh = { id: `${String(refreshSeq).padStart(8, "0")}-0000-4000-8000-000000000000`, status: "Pending", version: String(desired?.Version ?? one.template.version), reason: null };
+      const refresh = {
+        id: `${String(refreshSeq).padStart(8, "0")}-0000-4000-8000-000000000000`, status: "Pending", version: String(desired?.Version ?? one.template.version), reason: null,
+        asked: world.now().getTime()
+      };
       one.refreshes.push(refresh);
       return { InstanceRefreshId: refresh.id };
     },
@@ -453,7 +461,8 @@ function createStandInCompute(world) {
         continue;
       }
       const definition = taskDefinitions.get(primary.taskDefinition);
-      const problem = startProblem(definition, definition.executionRoleArn);
+      const problem = (world.data.seenAt(definition.executionRoleArn, primary.asked) ? ""
+        : `ECS was unable to assume the role '${definition.executionRoleArn}' that was provided for this task.`) || startProblem(definition, definition.executionRoleArn);
       if (!problem) {
         Object.assign(primary, { runningCount: one.desiredCount, pendingCount: 0, rolloutState: "COMPLETED", rolloutStateReason: "ECS deployment completed.", updatedAt: at() });
         one.deployments = [primary];
@@ -479,7 +488,7 @@ function createStandInCompute(world) {
       const refresh = one.refreshes.find((each) => ["Pending", "InProgress"].includes(each.status));
       if (refresh?.status === "Pending") {
         refresh.status = "InProgress";
-        refresh.started = one.instances.filter((instance) => instance.state !== "Terminated" && instance.version !== refresh.version).map(() => launch(one, refresh.version));
+        refresh.started = one.instances.filter((instance) => instance.state !== "Terminated" && instance.version !== refresh.version).map(() => launch(one, refresh.version, refresh.asked));
         continue;
       }
       for (const instance of one.instances.filter((each) => each.state === "Pending:Wait")) {
@@ -487,7 +496,7 @@ function createStandInCompute(world) {
           instance.booting = false;
           continue;
         }
-        const problem = machineProblem(one, instance.version);
+        const problem = machineProblem(one, instance.version, instance.asked);
         const activity = one.activities.find((each) => each.instance === instance.id);
         if (problem) {
           instance.state = "Terminated";

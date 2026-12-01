@@ -96,8 +96,8 @@ function createGoogleSecrets({ secrets, listAll, orNull, orExisting, P, shareSec
               await orNull(() => secrets("DELETE", `/${id}`));
               continue;
             }
-            const strangers = [...accounts].filter(([, ids]) => !ids.has(id)).map(([email]) => email);
-            if (strangers.length > 0) await shareSecret(id, strangers, false);
+            // Who no longer runs it, and each deleted service's account, reads it no more.
+            await shareSecret(id, [...accounts].filter(([, ids]) => !ids.has(id)).map(([email]) => email), false);
             if (own[REMOVED_LABEL]) continue;
             const versions = await listAll("secretmanager", `v1/${P}/secrets/${id}/versions`, "versions");
             const latest = String(Math.max(...versions.map((version) => Number(last(version.name)))));

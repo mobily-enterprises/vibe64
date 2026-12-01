@@ -20,7 +20,7 @@ import { createHash, randomUUID } from "node:crypto";
 
 import { LABEL } from "../../record.js";
 import { productionSecretsOf, secretError } from "../../secrets.js";
-import { notOurs, unless } from "./base.js";
+import { SECRET_READS_MOST, notOurs, unless } from "./base.js";
 import { adapterError, keyValueTags, tagsOf } from "./context.js";
 import { asList } from "./xml.js";
 
@@ -108,6 +108,8 @@ function secretsOf(ctx, where, narrowReads) {
 
   return productionSecretsOf({
     applies: "deploy",
+    // What a service's role holds (base.js): those it runs and those a Deploy gives it, until it is live.
+    readsMost: SECRET_READS_MOST,
     async list() {
       const listed = [];
       for (const one of await secretsUnder(ctx, secretsPrefix(ctx))) {

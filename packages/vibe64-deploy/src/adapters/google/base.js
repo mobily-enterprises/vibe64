@@ -205,15 +205,19 @@ function createGoogleBase({ client, project, region, buildServiceAccount, pause 
     return email;
   }
 
-  /** A secret's policy with the account `emails` names (one, or a list) added to (or, `grant` false, taken from) those who read it. */
+  /**
+   * A secret's policy with the account `emails` names (one, or a list) added to (or, `grant` false, taken from) those
+   * who read it; taking away also takes each deleted account's (Google names it `deleted:serviceAccount:…`).
+   */
   async function shareSecret(id, emails, grant = true) {
     const policy = await secrets("GET", `/${id}:getIamPolicy`);
     const role = "roles/secretmanager.secretAccessor";
     const members = [emails].flat().map((email) => `serviceAccount:${email}`);
     const others = (policy.bindings ?? []).filter((binding) => binding.role !== role);
     const readers = new Set((policy.bindings ?? []).find((binding) => binding.role === role)?.members ?? []);
-    if (members.every((member) => grant === readers.has(member))) return;
-    for (const member of members) {
+    const deleted = grant ? [] : [...readers].filter((member) => member.startsWith("deleted:"));
+    if (members.every((member) => grant === readers.has(member)) && deleted.length === 0) return;
+    for (const member of [...members, ...deleted]) {
       if (grant) readers.add(member);
       else readers.delete(member);
     }
