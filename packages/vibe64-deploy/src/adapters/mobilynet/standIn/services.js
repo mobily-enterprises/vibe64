@@ -234,7 +234,7 @@ function createStandInServices(world, { releases, network }) {
       internalName: internalName(service),
       tags: { ...service.tags },
       secretsApp: secretsAppOf(service),
-      appSecretNames: service.appSecretNames ?? null,
+      ...(faults.noAppSecretNames ? {} : { appSecretNames: service.appSecretNames ?? null }),
       appSecrets: Object.entries(service.appSecretsTaken ?? {}).map(([name, one]) => ({ name, revision: one.revision })).sort((one, other) => (one.name < other.name ? -1 : 1)),
       lastError: service.lastError ? structuredClone(service.lastError) : null,
       createdAt: service.createdAt,
@@ -378,6 +378,7 @@ function createStandInServices(world, { releases, network }) {
   /** `POST /v1/projects/{p}/services` (createService). @param {string} projectId @param {any} body */
   function create(projectId, body) {
     const input = isRecord(body) ? body : {};
+    if (faults.noAppSecretNames && input.appSecretNames !== undefined) return invalid({ appSecretNames: "Unknown field." });
     const checked = fieldsOf(invalid, input);
     if (checked.refusal) return checked.refusal;
     const { fields } = checked;
@@ -430,6 +431,7 @@ function createStandInServices(world, { releases, network }) {
   /** `PATCH /v1/services/{id}` (changeService): its count, size, health check, drain, routes, connections, tags, secretsApp or appSecretNames. */
   function change(service, body) {
     const input = isRecord(body) ? body : {};
+    if (faults.noAppSecretNames && input.appSecretNames !== undefined) return invalid({ appSecretNames: "Unknown field." });
     const checked = fieldsOf(invalid, input, service);
     if (checked.refusal) return checked.refusal;
     const { fields } = checked;

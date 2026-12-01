@@ -378,6 +378,44 @@ test("mobilynet: an App Service the adapter makes takes only the app's secrets i
   assert.deepEqual((await shop.client.readService(shop.serviceId)).appSecretNames, ["STRIPE_KEY"]);
 });
 
+test("mobilynet: one that doesn't yet take appSecretNames is refused before it is asked anything, naming the mobilynet it needs: a create where the project's services show none or mobilynet refuses the field, a release or settings refresh of one that shows none; without secretRefs it is asked as before", async () => {
+  const shop = await runningShop(world(), SHOP);
+  const adapter = createMobilynetAdapter({ client: shop.client, project: shop.projectId });
+  const record = { deploymentId: "dep_abc", app: "shopapp", environment: "production" };
+  const stripe = { name: "STRIPE_KEY", revision: (await adapter.secretsOf({ app: "shopapp" }).set("STRIPE_KEY", SENTINEL, { idempotencyKey: "stripe" })).revision };
+  await shop.client.changeService(shop.serviceId, { tags: labelsFor(record, { kind: "service", name: "web" }) }, { idempotencyKey: "tag-web" });
+  const tooOld = async (promise) => {
+    const error = await refusedWith(promise, "mobilynet_app_secret_names_missing");
+    assert.equal(error.retryable, false);
+    assert.match(error.message, /mobilynet 2f1140f8f/u);
+  };
+  const jobsSpec = (parts) => ({
+    name: "jobs", exposure: "internal", size: "a-2", instances: 1, app: "shop", version: parts.release.version, settings: { mode: "jobs" }, secrets: {},
+    secretRefs: [stripe], domain: null, connections: [], labels: labelsFor(record, { kind: "service", name: "jobs" })
+  });
+  const writes = (standIn) => standIn.requests().filter((one) => one.method !== "GET").map((one) => `${one.method} ${one.path}`);
+
+  shop.standIn.faults.noAppSecretNames = true;
+  const before = writes(shop.standIn).length;
+  // web shows no appSecretNames: a create in its project, and its own release or settings refresh, are asked nothing.
+  await tooOld(adapter.createService(jobsSpec(shop), { idempotencyKey: "create-jobs" }));
+  const values = { settings: { mode: "web" }, secrets: {}, secretRefs: [stripe], hash: "h1" };
+  await tooOld(adapter.putSettings(shop.serviceId, values, { idempotencyKey: "settings-1" }));
+  await tooOld(adapter.releaseService(shop.serviceId, null, { app: "shop", version: shop.release.version, values, remove: [], idempotencyKey: "release-1" }));
+  assert.deepEqual(writes(shop.standIn).slice(before), []);
+  // Production's secrets in the Env (no secretRefs): asked as before.
+  await adapter.putSettings(shop.serviceId, { settings: { mode: "web" }, secrets: {} }, { idempotencyKey: "settings-plain" });
+  assert.deepEqual(writes(shop.standIn).slice(before).map((one) => one.split(" ")[0]), ["PATCH", "PUT"]);
+
+  // A project with no service to show it: mobilynet's own refusal of the field at the create is said the same way.
+  const empty = world();
+  const { release } = await empty.production.createRelease("shop", upload(SHOP, "1"));
+  empty.standIn.faults.noAppSecretNames = true;
+  const fresh = createMobilynetAdapter({ client: empty.client, project: empty.projectId });
+  await tooOld(fresh.createService(jobsSpec({ release }), { idempotencyKey: "create-jobs" }));
+  assert.deepEqual(await empty.production.listServices(), []);
+});
+
 test("mobilynet: a name a service doesn't take is no clash, neither its own value nor one its release fixes; naming every one again (null) is refused under appSecrets.<name>, and a list that isn't one of names under appSecretNames, nothing changed", async () => {
   const declaration = { ...SHOP, settings: { ...SHOP.settings, PLAN: { type: "string", value: "basic" } } };
   const shop = await runningShop(world(), declaration);
