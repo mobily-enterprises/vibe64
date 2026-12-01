@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import * as stateUpgrades from "../../packages/vibe64-core/src/server/stateUpgrades.js";
+
+// Once an apply has begun changing state, no earlier release may start on it: before an upgrade's first change the
+// runner records it in the ledger as begun ({ id, begunAt }, no completedAt), which every earlier release refuses, and
+// the next apply runs that upgrade again. A check changes nothing and records nothing, so a refused check still leaves
+// the release before free to start.
+const REVISIONS_ID = "20261130-chat-history-revisions";
+const MOVE_ID = "20261201-private-secret-stores";
+const REMOVAL_ID = "20261202-former-secret-stores-removed";
+
+/**
+ * Whether release 19 or 20 starts on a ledger: their readLedger's check, word for word (stateUpgrades.js at
+ * f564a1692 and 053e8bafa), given the ids their registry knows, in order. A ledger it rejects stops their start.
+ */
+function earlierReleaseAccepts(ledger, knownIds) {
+  return !(ledger?.version !== 1 || !Array.isArray(ledger.applied) || ledger.applied.length > knownIds.length ||
+    ledger.applied.some((entry, index) => entry?.id !== knownIds[index] ||
+      typeof entry?.completedAt !== "string" || !Number.isFinite(Date.parse(entry.completedAt))));
+}
+
+/** State whose ledger records every upgrade before 20261130-chat-history-revisions, with release 20's ids. */
+async function stateBeforeRevisions(t) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-upgrade-fence-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const systemRoot = path.join(root, "state");
+  await stateUpgrades.recordStateUpgradeBaseline({ systemRoot, report() {} });
+  const ledgerPath = path.join(systemRoot, "editor-private/upgrades/applied.json");
+  const baseline = JSON.parse(await readFile(ledgerPath, "utf8"));
+  const ids = baseline.applied.map(entry => entry.id);
+  assert.deepEqual(ids.slice(-3), [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
+  const ledger = { version: 1, applied: baseline.applied.slice(0, -3) };
+  await writeFile(ledgerPath, JSON.stringify(ledger));
+  return {
+    systemRoot,
+    ledgerPath,
+    readLedger: async () => JSON.parse(await readFile(ledgerPath, "utf8")),
+    // Release 20 knows every upgrade up to the stores' move; release 19 every one before it.
+    release20Ids: ids.slice(0, -1),
+    release19Ids: ids.slice(0, -2)
+  };
+}
+
+test("an apply records an upgrade as begun before its first change, which releases 19 and 20 refuse, and the next apply runs it again", async t => {
+  const f = await stateBeforeRevisions(t);
+  const runs = [];
+  const seen = [];
+  const revisions = fail => async ({ apply }) => {
+    runs.push(apply);
+    if (!apply) return;
+    seen.push((await f.readLedger()).applied.at(-1));
+    if (fail) throw new Error("stopped part way");
+  };
+  // The check records nothing.
+  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, report() {},
+    upgradeChatHistoryRevisions: revisions(false) })).pending, [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
+  assert.ok(earlierReleaseAccepts(await f.readLedger(), f.release19Ids));
+
+  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
+    upgradeChatHistoryRevisions: revisions(true) }), /stopped part way/u);
+  // The begun entry was on disk when the upgrade's apply started, and stays after it stopped.
+  assert.equal(seen[0].id, REVISIONS_ID);
+  assert.equal(Object.hasOwn(seen[0], "completedAt"), false);
+  assert.ok(Number.isFinite(Date.parse(seen[0].begunAt)));
+  const stopped = await f.readLedger();
+  assert.deepEqual(stopped.applied.at(-1), seen[0]);
+  assert.equal(earlierReleaseAccepts(stopped, f.release20Ids), false, "release 20 refuses a begun entry");
+  assert.equal(earlierReleaseAccepts(stopped, f.release19Ids), false, "release 19 refuses a begun entry");
+
+  // A check of the begun state names it pending; the next apply runs it again, then the rest, and records each.
+  const messages = [];
+  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, report: (level, message) => messages.push(message),
+    upgradeChatHistoryRevisions: revisions(false) })).pending, [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
+  assert.ok(messages.some(message => message.includes(`${REVISIONS_ID} began in an earlier apply that stopped`)), messages.join("\n"));
+  runs.length = 0;
+  seen.length = 0;
+  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
+    upgradeChatHistoryRevisions: revisions(false) })).applied, [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
+  assert.deepEqual(runs, [false, true]);
+  assert.equal(seen[0].begunAt, stopped.applied.at(-1).begunAt, "the resumed upgrade keeps its first begun time");
+  const done = await f.readLedger();
+  assert.deepEqual(done.applied.slice(-3).map(entry => entry.id), [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
+  for (const entry of done.applied) {
+    assert.deepEqual(Object.keys(entry).sort(), ["completedAt", "id"]);
+  }
+  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {} })).applied, []);
+});
+
+test("a refused check records nothing, so the release before still starts", async t => {
+  const f = await stateBeforeRevisions(t);
+  const before = await readFile(f.ledgerPath, "utf8");
+  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
+    upgradeChatHistoryRevisions: async () => { throw new Error("refused by its check"); } }), /refused by its check/u);
+  assert.equal(await readFile(f.ledgerPath, "utf8"), before);
+  assert.ok(earlierReleaseAccepts(await f.readLedger(), f.release19Ids));
+});
+
+test("a begun entry is only ever the ledger's last, for the next upgrade in order", async t => {
+  const f = await stateBeforeRevisions(t);
+  const ledger = await f.readLedger();
+  const begunAt = new Date().toISOString();
+  const lastId = ledger.applied.at(-1).id;
+  for (const applied of [
+    // Not the last entry.
+    [...ledger.applied.slice(0, -1), { id: lastId, begunAt }, { id: REVISIONS_ID, completedAt: begunAt }],
+    // Not the next upgrade.
+    [...ledger.applied, { id: MOVE_ID, begunAt }],
+    // Not a time.
+    [...ledger.applied, { id: REVISIONS_ID, begunAt: "soon" }],
+    // Both begun and completed.
+    [...ledger.applied, { id: REVISIONS_ID, begunAt, completedAt: begunAt }]
+  ]) {
+    await writeFile(f.ledgerPath, JSON.stringify({ version: 1, applied }));
+    await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, report() {} }), /ledger/u, JSON.stringify(applied.at(-1)));
+    await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {} }), /ledger/u);
+  }
+});
