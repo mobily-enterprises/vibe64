@@ -144,6 +144,11 @@ const refreshView = (refresh) => (refresh ? {
   finishedAt: refresh.finishedAt
 } : null);
 
+/** A service's or a thing's internal name, `<name>.<project label>.internal`. @param {{ name: string, projectId: string }} named */
+const internalName = (named) => `${named.name}.${projectLabel(named.projectId)}.internal`;
+/** A public service's own name, the thing's (not a DNS target); null for an internal one. @param {any} service */
+const targetOf = (service) => (service.exposure === "public" ? thingName(service) : null);
+
 /**
  * `POST /v1/services/{id}/refreshes/{rid}/actions/start` (machines' serviceRefreshCalls.js start): a held refresh,
  * queued or building, no longer held, its step `started` recorded; it rolls once its build passed, its settings (a
@@ -184,7 +189,6 @@ function createStandInServices(world, { releases, network }) {
   const { invalid } = releases;
   const { notFound } = world;
   const invalidState = (state) => failure(409, "invalid_state", `This can't be done while it is ${state.replaceAll("_", " ")}.`, { state });
-  const internalName = (named) => `${named.name}.${projectLabel(named.projectId)}.internal`;
   const stepOf = (step, instanceId = null, detail = null) => ({ at: at(), step, ...(instanceId ? { instanceId } : {}), ...(detail ? { detail } : {}) });
   /** What `instances` of a size take of the project's quotas. @param {number} count @param {string} size */
   const taking = (count, size) => ({ vcpus: count * INSTANCE_SIZES[size].vcpus, memoryGib: count * INSTANCE_SIZES[size].memoryGib });
@@ -207,8 +211,6 @@ function createStandInServices(world, { releases, network }) {
   const clashOf = (service, own) => ownOnAppSecrets(own, Object.keys(takenBy(hooks.appSecretsOf, service)));
   /** The settings a declaration requires that neither a service's values nor its app's secrets now give. */
   const lacking = (declaration, service, { settings, secrets }) => settingsMissing(declaration, { settings, secrets: { ...takenBy(hooks.appSecretsOf, service), ...secrets } });
-  /** A public service's own name, the thing's (not a DNS target); null for an internal one. @param {any} service */
-  const targetOf = (service) => (service.exposure === "public" ? thingName(service) : null);
   /** The routes sending to a service. @param {any} service */
   const routesTo = (service) => routes.filter((route) => route.serviceId === service.id);
 
