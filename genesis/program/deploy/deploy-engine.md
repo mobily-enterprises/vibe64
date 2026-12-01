@@ -34,6 +34,7 @@ mobilynet, Google Cloud and AWS.
 - `packages/vibe64-deploy/src/adapters/mobilynet/declaration.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/index.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/client.js`
+- `packages/vibe64-deploy/src/adapters/mobilynet/routableLookup.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/standIn.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/prebuilt.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/secrets.js`
