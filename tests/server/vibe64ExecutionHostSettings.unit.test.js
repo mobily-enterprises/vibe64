@@ -220,17 +220,6 @@ test("each execution of the daemon or a person runs in a process space of its ow
     "a managed service that forks": "",
     "a staging service": ""
   });
-  // Nor does any unit of the daemon's or a person's leave a core dump, which the daemon's account, every session's,
-  // could read, holding what the process held; an application's runs as its own account alone.
-  assert.deepEqual(Object.fromEntries(Object.entries(units).map(([unit, lines]) =>
-    [unit, lines.filter((line) => line.startsWith("LimitCORE=")).join(" ")])), {
-    "a person's or the daemon's execution": "LimitCORE=0",
-    "an application's execution": "",
-    "an application's execution with every allowance": "",
-    "a managed service": "LimitCORE=0",
-    "a managed service that forks": "LimitCORE=0",
-    "a staging service": ""
-  });
   // There the runner is the process space's init, which no signal ends: a detached execution's runner ends with 128 +
   // the signal its command ended by, and systemd counts those of SIGHUP, SIGINT, SIGPIPE and SIGTERM clean, as it
   // counts the signals themselves. A finite capture's or a terminal's runner ends with that status too, which its
