@@ -134,9 +134,14 @@ echo "proof: booting the VM's own image as a system container with a user namesp
 I exec "$vm" -- bash -euo pipefail -c "
   DEBIAN_FRONTEND=noninteractive apt-get -qq update > /dev/null
   DEBIAN_FRONTEND=noninteractive apt-get -qq install -y systemd-container > /dev/null
+  # systemd-run --quiet says nothing of a start that failed: the container's own log does.
   systemd-run --quiet --unit=v64-guest --service-type=notify --property=Delegate=yes --property=TimeoutStartSec=240 \\
     systemd-nspawn --quiet --directory=/ --volatile=state --read-only --private-users=524288:65536 \\
-    --private-users-ownership=off --keep-unit --register=no --notify-ready=yes --private-network --boot
+    --private-users-ownership=off --keep-unit --register=no --notify-ready=yes --private-network --boot || {
+    echo 'proof: the system container did not start; its log:' >&2
+    journalctl --unit=v64-guest --no-pager --lines=60 >&2
+    exit 1
+  }
   supervisor=\$(systemctl show --property=MainPID --value v64-guest)
   init=\$(cut -d' ' -f1 /proc/\$supervisor/task/\$supervisor/children)
   [ \"\$(cat /proc/\$init/comm)\" = systemd ] || { echo \"proof: the container's first process is not systemd\" >&2; exit 1; }
