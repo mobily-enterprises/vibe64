@@ -242,3 +242,57 @@ test("unsupported providers and non-turn events never query; session tracking is
   await setImmediate();
   assert.equal(reads, 3);
 });
+
+/**
+ * Turns of sessions sharing one DeepSeek key, at the times given on the test's clock, each turn's end spending a cent:
+ * the provider reads they made (each its time), the reading shown after the last, and each session's last ask and last
+ * word of a read. @param {import("node:test").TestContext} t @param {Array<{ session: string, start: number, end: number }>} turnsOf
+ */
+async function turnsRun(t, turnsOf) {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  let balance = 100;
+  const reads = [];
+  const usage = createProviderUsage({ logger: silentLogger, resolveConnection: async () => ({ apiKey: "shared-key" }),
+    fetchImpl: async () => {
+      reads.push(Date.now());
+      return balanceResponse(balance.toFixed(2));
+    } });
+  const boundaries = turnsOf.flatMap(({ session, start, end }, index) => [
+    { session, at: start, active: true, turn: `turn-${index}` }, { session, at: end, active: false, turn: `turn-${index}` }
+  ]).sort((one, other) => one.at - other.at);
+  const asked = new Map();
+  const heard = new Map();
+  for (const { session, at, active, turn } of boundaries) {
+    t.mock.timers.tick(at - Date.now());
+    await setImmediate();
+    if (!active) balance -= 0.01;
+    asked.set(session, at);
+    usage.observe("project", session, event(selection(), active, turn), () => heard.set(session, Date.now()));
+    await setImmediate();
+  }
+  for (let wait = 0; wait < 4; wait += 1) {
+    t.mock.timers.tick(30_000);
+    await setImmediate();
+  }
+  const shown = (await usage.read(selection())).balances?.[0]?.amount;
+  const unheard = [...asked].filter(([session, at]) => !(heard.get(session) >= at)).map(([session]) => session);
+  return { reads: reads.length, shown, balance: balance.toFixed(2), unheard, lastReadAfterLastTurn: reads.at(-1) >= boundaries.at(-1).at };
+}
+
+test("one key's balance is read once for all its sessions, at most every 30 s, and once more after the last turn: 3 turns of a session 3 reads, 10 sessions of 50 turns 103", async (t) => {
+  // One session's three turns of 12 s, 5 s apart: before, a read at each start and end (6).
+  const few = await turnsRun(t, [0, 17_000, 34_000].map((start) => ({ session: "one", start, end: start + 12_000 })));
+  t.mock.timers.reset();
+  // Ten sessions of one key, each a 40 s turn a minute for 50 minutes, 6 s apart: before, 1,000 reads.
+  const sessions = Array.from({ length: 10 }, (_, index) => `session-${index}`);
+  const many = await turnsRun(t, sessions.flatMap((session, index) => Array.from({ length: 50 }, (_, turn) => {
+    const start = turn * 60_000 + index * 6_000;
+    return { session, start, end: start + 40_000 };
+  })));
+  for (const run of [few, many]) {
+    assert.equal(run.shown, run.balance, "the reading shown is the balance after the last turn");
+    assert.deepEqual(run.unheard, [], "every session that asked heard of a read after its ask");
+    assert.equal(run.lastReadAfterLastTurn, true);
+  }
+  assert.deepEqual({ few: few.reads, many: many.reads }, { few: 3, many: 103 });
+});
