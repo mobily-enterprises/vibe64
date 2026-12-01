@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -13,6 +13,7 @@ import { __testables as generateShellTestables, generateShell, nativePlugins, ne
 import { __testables as iconsTestables, iconProblems } from "../../packages/vibe64-packaging/src/server/packers/capacitor/icons.js";
 import { __testables as shellPatchTestables } from "../../packages/vibe64-packaging/src/server/packers/capacitor/shellPatch.js";
 import { CAPACITOR_SHELL_TEMPLATE } from "../../packages/vibe64-packaging/src/server/packers/capacitor/shellTemplate/index.js";
+import { capacitorRecipe } from "../../packages/vibe64-packaging/src/server/packers/capacitor/buildApk.js";
 import { buildPackage } from "../../packages/vibe64-packaging/src/server/release/buildPackage.js";
 import { canaryFiles, fakeToolchains, lockfile, packagingFor, pngBytes } from "./packagingAndroidTestTools.js";
 import { gitProject, temporaryFolder } from "./packagingRegistryTestTools.js";
@@ -224,4 +225,34 @@ test("an app build runs Stage 1 once per package, in throwaway folders, without 
   assert.equal(shells.length, 2);
   assert.deepEqual(shells[0], shells[1], "the same saved commit gives byte-identical shells");
   assert.ok(shells[0]["www/index.html"] && shells[0]["icon.png"]);
+});
+
+test("the app icon goes into the shell only from inside the saved source, never through a link out of it", async (t) => {
+  const root = await temporaryFolder(t, "vibe64-icon-link-");
+  const [sourceRoot, outside, content] = ["project", "outside", "content"].map((name) => path.join(root, name));
+  for (const [name, bytes] of Object.entries(canaryFiles())) {
+    if (name.startsWith("assets/")) continue;
+    await mkdir(path.dirname(path.join(sourceRoot, name)), { recursive: true });
+    await writeFile(path.join(sourceRoot, name), bytes);
+  }
+  const secretIcon = pngBytes();
+  await mkdir(outside);
+  await writeFile(path.join(outside, "icon-1024.png"), secretIcon);
+  await symlink(outside, path.join(sourceRoot, "assets"));
+  await mkdir(path.join(content, "files", "dist"), { recursive: true });
+  await writeFile(path.join(content, "files", "dist", "index.html"), "<!doctype html>");
+  const packaging = packagingFor();
+  const entry = packaging.packages.find((candidate) => candidate.id === "app");
+  const result = await capacitorRecipe({
+    sourceRoot,
+    entry,
+    content: packaging.packages.find((candidate) => candidate.id === entry.content),
+    contentArtifacts: { directory: content, manifest: { files: [{ path: "dist/index.html" }] } },
+    versionCode: 1,
+    toolchains: await fakeToolchains(path.join(root, "tools")),
+    baseEnvironment: process.env
+  }).catch((error) => error);
+  const shellIcon = await readFile(path.join(root, "shell", "icon.png")).catch(() => null);
+  assert.equal(shellIcon?.equals(secretIcon) === true, false, "the shell took its icon from outside the saved source");
+  assert.equal(result.code, "vibe64_path_outside_root");
 });

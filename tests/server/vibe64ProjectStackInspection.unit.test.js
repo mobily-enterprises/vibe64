@@ -4,7 +4,7 @@ import { mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promis
 import path from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
-import { addGenesisStack, initializeGenesisProject } from "../../packages/vibe64-genesis/src/server/index.js";
+import { addGenesisStack, initializeGenesisProject, inspectGenesisStackComponents } from "../../packages/vibe64-genesis/src/server/index.js";
 import { inspectCanonicalProjectStack } from "../../packages/vibe64-terminals/src/server/projectStackInspection.js";
 import { withTemporaryRoot } from "./vibe64TestHelpers.js";
 
@@ -135,5 +135,22 @@ test("missing or oversized saved Stack fails instead of becoming an empty select
     await git(context.source, ["push", context.repository, "stable"]);
     await assert.rejects(inspectCanonicalProjectStack(context), /too large/u);
     assert.deepEqual(await readdir(context.temporaryRoot), []);
+  });
+});
+
+test("a Stack inspection reads no genesis/stack.md that links out of the project", async () => {
+  await withTemporaryRoot(async (root) => {
+    const [projectRoot, outside] = [path.join(root, "project"), path.join(root, "outside")];
+    for (const [folder, piece] of [[projectRoot, "nodejs"], [outside, "python"]]) {
+      await mkdir(folder);
+      await git(folder, ["init", "--quiet"]);
+      await initializeGenesisProject({ projectRoot: folder });
+      await addGenesisStack({ projectRoot: folder, pieces: [piece] });
+    }
+    await rm(path.join(projectRoot, "genesis/stack.md"));
+    await symlink(path.join(outside, "genesis/stack.md"), path.join(projectRoot, "genesis/stack.md"));
+    const result = await inspectGenesisStackComponents({ projectRoot }).catch((error) => error);
+    assert.ok(!result.components?.includes("python"), `the inspection read the Stack outside the project: ${result.components}`);
+    assert.equal(result.code, "vibe64_path_outside_root");
   });
 });

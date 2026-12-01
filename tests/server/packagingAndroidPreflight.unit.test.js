@@ -2,14 +2,14 @@
 // pure checks — target API, icon, permissions and plugin match block; developer
 // verification warns.
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
 import { createPublishPlan } from "../../packages/vibe64-packaging/src/server/plan.js";
 import { VIBE64_ANDROID_PREFLIGHT_CHECKS, gatherAndroidFacts } from "../../packages/vibe64-packaging/src/server/preflight/android.js";
 import { preflightAllowsRelease, runPreflight } from "../../packages/vibe64-packaging/src/server/preflight/index.js";
-import { PACKAGING_LINES, canaryFiles, fakeToolchains, packagingFor, pngBytes } from "./packagingAndroidTestTools.js";
+import { PACKAGING_LINES, canaryFiles, fakeToolchains, lockfile, packagingFor, pngBytes } from "./packagingAndroidTestTools.js";
 import { temporaryFolder } from "./packagingRegistryTestTools.js";
 
 const COMMIT = "c".repeat(40);
@@ -91,4 +91,20 @@ test("Android checks do not apply to releases without an app package", async (t)
   });
   const result = runPreflight(VIBE64_ANDROID_PREFLIGHT_CHECKS, { plan, packaging, baseline: { saved: true, pushed: true, commit: COMMIT }, android: null });
   assert.deepEqual(result.checks.map(({ id }) => id), ["baseline-saved-pushed", "packaging-ready"]);
+});
+
+test("the icon and lockfile are read only from inside the saved source, never through a link out of it", async (t) => {
+  const packaging = packagingFor();
+  const sourceRoot = await sourceWith(t, canaryFiles());
+  const outside = await temporaryFolder(t, "vibe64-android-outside-");
+  await writeFile(path.join(outside, "icon-1024.png"), pngBytes());
+  await rm(path.join(sourceRoot, "assets"), { recursive: true });
+  await symlink(outside, path.join(sourceRoot, "assets"));
+  const android = await gatherAndroidFacts({ baseEnvironment: process.env, sourceRoot, packaging, packageIds: ["app"], toolchains: {} });
+  assert.match(android.packages[0].icon.join(" "), /assets\/icon-1024\.png.+is a link to a place outside the project/u);
+  await writeFile(path.join(outside, "package-lock.json"), JSON.stringify(lockfile()));
+  await rm(path.join(sourceRoot, "package-lock.json"));
+  await symlink(path.join(outside, "package-lock.json"), path.join(sourceRoot, "package-lock.json"));
+  await assert.rejects(gatherAndroidFacts({ baseEnvironment: process.env, sourceRoot, packaging, packageIds: ["app"], toolchains: {} }),
+    { code: "vibe64_path_outside_root" });
 });
