@@ -87,8 +87,9 @@ go on. It is the only **Continue** in the chat: the Passes list and the
 | **… waits for an AI account** and **It continues by itself once an AI account you can use is set in AI Accounts.** | **Stop** | The AI account stopped it; see [Coding agent recovery](coding-agent-recovery.md#when-a-turn-is-interrupted) |
 | **Did the AI get item 2 of 6, Replies join their thread?** | **Check delivery** | Vibe64 couldn't confirm the AI got the step; **Check delivery** asks again without sending it twice |
 | **Paused: Senior review. Send a message to go on** (or **Waiting: …**) | none | Paused or waiting with nothing to press, outside the plan's items, passes and its Senior review (a review of other work, say); your next message moves it on |
+| **Plan ready: approve it to start item 1 of 6, Replies join their thread** | none here | The line in a problem report, or where the card is not shown, for a plan Senior made in Auto that you haven't approved yet |
 | **Paused: Security pass (whole app). Choose Continue to go on** | none here | The line in a problem report, or where the card is not shown, for an item, a pass or Senior's review of the plan that you stopped, such as **Paused: item 2 of 6, Replies join their thread. Choose Continue to go on**: only the plan's **Continue** goes on |
-| **Plan ready** and **Implement plan starts item 1 of 6, Replies join their thread.** | **Implement plan**, **View plan** | Senior made the plan; it waits for your go-ahead |
+| **Plan ready** and **Implement plan starts item 1 of 6, Replies join their thread.** | **Implement plan**, **View plan** | Senior made the plan; it waits for your go-ahead, also after other messages you send meanwhile, or an answer you stop: nothing implements it before you approve it |
 | **Plan finished** and **9 of 9 passes done.** | none | The plan is completed and not yet archived |
 
 At a plan's passes the card adds where the plan is, such as **Next: Review
@@ -123,7 +124,14 @@ paused**, or the item, such as **Item 2 of 6, Replies join their thread
 paused**) with **Continue**. **Continue** at a paused item goes on with the
 plan's implementation from its first item not yet built; the chat shows
 **Continue implementing the plan.** A server restart, a reload or reconnecting
-does not continue it either. Waits you did not cause (a pass that can't run, an AI account's usage
+does not continue it either.
+
+A plan you haven't approved yet has not started, so **Stop** pauses nothing of
+it: in Auto, while Senior's plan waits for **Implement plan**, stopping an
+answer to another message leaves the card at **Plan ready** with **Implement
+plan**, and the plan's **Continue** refuses to start it. Only your approval
+starts it: **Implement plan**, or asking for it in chat, once that message's
+turn works the plan. Waits you did not cause (a pass that can't run, an AI account's usage
 limit or sign-out, an interrupted turn) keep going on as described above.
 
 The card updates as items are ticked. While files changed since the AI last

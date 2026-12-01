@@ -65,6 +65,7 @@ async function bar(f, { running }) {
   const items = workPlanPassItems(plan.text);
   return assistantNextStep({
     request: f.state(),
+    mode: f.state().mode,
     step: workPlanStep(plan),
     passes: { done: items.filter((item) => item.checked).length, total: items.length },
     running,
@@ -184,3 +185,72 @@ for (const mode of ["senior", "auto"]) {
     assert.deepEqual([f.state().stage, f.state().status, f.state().planInvolved, f.state().planPaused], ["implementation", "working", true, undefined]);
   });
 }
+
+// Continue never implements a plan the person hasn't approved. Before, in Auto, with Senior's plan waiting for Implement
+// plan, a Stop on an unrelated turn paused the plan's first item as if it had started: the card said "Item 1 of 2, …
+// paused" with Continue, and the plan's Continue, after a message, implemented the plan nobody had approved.
+
+/** An Auto chat whose Senior saved a plan that waits for the person's Implement plan. */
+async function drafted(t) {
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
+  await publishPlanFixture(f.context, ITEMS_PLAN);
+  f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"planning"}' });
+  await f.service.send("session-1", { ...request, message: "Make a plan for required-field validation" }, f.context);
+  await finish(f, "wait", { explanation: "The saved plan awaits implementation approval." });
+  assert.deepEqual([f.state().stage, f.state().status], ["planning", "waiting"]);
+  const ready = await bar(f, { running: false });
+  assert.deepEqual([ready.headline, ready.primary?.kind], ["Plan ready", "implement"]);
+  f.router.respond = async () => ({ ok: true, text: '{"mode":"junior","reason":"implementation"}' });
+  f.context.runtime.store.readConversationTail = conversation;
+  return f;
+}
+
+test("auto: Stop on an unrelated turn while the plan waits for Implement plan pauses nothing of the plan, and only Implement plan starts it", async (t) => {
+  const f = await drafted(t);
+  const from = f.sends.length;
+  await f.service.send("session-1", { messageId: "typo-1", message: "Fix the typo in the page title", submissionKind: "send" }, f.context);
+  assert.deepEqual([f.state().stage, f.state().status], ["implementation", "working"]);
+  await stopStep(f);
+  const plan = await readWorkPlan(f.context);
+  // The card offers the plan's own approval step, not a Continue that would implement it.
+  const stopped = await bar(f, { running: false });
+  assert.deepEqual([stopped.state, stopped.headline, stopped.supporting, stopped.primary?.kind, stopped.primary?.enabled],
+    ["plan-ready", "Plan ready", "Implement plan starts item 1 of 2, Required-name validation.", "implement", true]);
+  assert.equal(workPlanStatusLine(workPlanStep(plan), { request: f.state() }),
+    "Plan ready: approve it to start item 1 of 2, Required-name validation");
+
+  // A message meanwhile is answered as its own turn, which hears nothing of a pause, and the card stays.
+  f.context.runtime.store.readConversationTail = conversation;
+  await f.service.send("session-1", MESSAGE, f.context);
+  assert.doesNotMatch(f.sends.at(-1).input.message, /stays paused/u);
+  await finish(f, "handoff", { involved: false });
+  assert.equal(f.state().status, "complete");
+  const idle = await bar(f, { running: false });
+  assert.deepEqual([idle.headline, idle.primary?.kind, idle.primary?.enabled], ["Plan ready", "implement", true]);
+  assert.equal(f.state().planAwaitsApproval?.revision, plan.revision, "Implement plan sends the plan's revision");
+
+  // The plan's Continue never implements it: the plan has not started.
+  const continued = { messageId: "continue-1", message: "Continue the plan's passes.", passAction: "continue", submissionKind: "send" };
+  await assert.rejects(f.service.send("session-1", continued, f.context), { code: "vibe64_assistant_routing_plan_passes_not_yet", delivery: "not-sent" });
+  assert.equal(f.sends.length, from + 2, "nothing implements the plan");
+
+  // Implement plan, the person's approval, starts it; a Stop after that pauses its item, for Continue.
+  await f.service.send("session-1", { messageId: "implement-1", message: "Implement the saved plan. I authorize implementation within its agreed scope.",
+    planRevision: f.state().planAwaitsApproval.revision, submissionKind: "send" }, f.context);
+  assert.deepEqual([f.state().stage, f.state().status, f.state().planInvolved, f.state().planAwaitsApproval],
+    ["implementation", "working", true, undefined]);
+  await stopStep(f);
+  assert.equal((await bar(f, { running: false })).headline, "Item 1 of 2, Required-name validation paused");
+});
+
+test("auto: asking in chat to implement the waiting plan approves it once that turn works the plan; until then a Stop leaves Implement plan", async (t) => {
+  const f = await drafted(t);
+  await f.service.send("session-1", { messageId: "execute-1", message: "Looks good, implement it", submissionKind: "send" }, f.context);
+  assert.ok(f.state().planAwaitsApproval, "its turn has not worked the plan yet");
+  // Its turn reports the plan's work: the person approved it in chat, and Stop now pauses its item.
+  await finish(f, "continue");
+  assert.deepEqual([f.state().stage, f.state().status, f.state().planAwaitsApproval], ["implementation", "working", undefined]);
+  await stopStep(f);
+  const paused = await bar(f, { running: false });
+  assert.deepEqual([paused.headline, paused.primary?.kind], ["Item 1 of 2, Required-name validation paused", "continue"]);
+});

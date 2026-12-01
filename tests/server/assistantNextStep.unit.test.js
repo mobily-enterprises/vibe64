@@ -145,6 +145,18 @@ test("decisions come first: questions, Implement plan, and the full test suite's
   const ready = next({ request: request("planning", "pending", { workPlan: plannedPlan }), step: { ...implementing, item: 1 }, mode: "auto" });
   assert.deepEqual([ready.state, ready.headline, ready.supporting, ready.primary.label, ready.secondary],
     ["plan-ready", "Plan ready", "Implement plan starts item 1 of 3, Replies join their thread.", "Implement plan", { kind: "view-plan", label: "View plan" }]);
+  // A plan the person hasn't approved, once what answered since has ended or they stopped it: Implement plan, in Auto.
+  const unstarted = { ...implementing, item: 1 };
+  const awaiting = { ...request("implementation", "accepted", { status: "complete", followup: null, planAwaitsApproval: { revision: "saved-plan" } }) };
+  for (const [label, saved] of [["answered", awaiting], ["stopped", { ...awaiting, status: "waiting", stopped: true }]]) {
+    const card = next({ request: saved, step: unstarted, mode: "auto" });
+    assert.deepEqual([card.state, card.supporting, card.primary?.kind, card.primary?.enabled], ["plan-ready",
+      "Implement plan starts item 1 of 3, Replies join their thread.", "implement", true], label);
+  }
+  // Not while that answer runs, nor in a direct chat (whose approval is a message), nor once the plan is finished.
+  assert.notEqual(next({ request: { ...awaiting, status: "working" }, step: unstarted, mode: "auto", busy: "turn" })?.state, "plan-ready");
+  assert.notEqual(next({ request: awaiting, step: unstarted, mode: "senior" })?.state, "plan-ready");
+  assert.notEqual(next({ request: awaiting, step: { step: "completed" }, mode: "auto" })?.state, "plan-ready");
   const asked = { messageId: "finished-plan", status: "complete", stage: "pass", workflow: true, delivery: "accepted",
     resolvedMode: "senior", wholeChecks: { status: "asked", plan: "Threads" } };
   const checks = next({ request: asked, step: { step: "completed" } });

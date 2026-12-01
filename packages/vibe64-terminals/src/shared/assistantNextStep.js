@@ -80,17 +80,21 @@ const assistantAwaitsAccount = (request) => Boolean(request?.followup) && (Boole
  * The saved request's own state: whether it shows, the action it takes (Implement plan, Continue, or Check delivery,
  * with whether it can be pressed now), and the delivery it was left in.
  */
-function requestState(request, { mode, selection, busy, pendingAction }) {
+function requestState(request, { mode, selection, busy, pendingAction, step }) {
   const previousAttempt = Boolean(request.stopped && request.delivery === "uncertain" &&
     assistantRoutingRequestCanBeReplaced(request, selection));
   const label = previousAttempt ? "Previous assistant delivery unconfirmed" : assistantRoutingStatusLabel(request);
   const canImplement = mode === "auto" && request.stage === "planning" && request.status === "waiting" &&
     ["pending", "accepted"].includes(request.delivery) && !request.helper && request.workPlan?.status === "active" &&
     Boolean(request.workPlan.revision);
+  // A plan the person hasn't approved (workPlanAwaitsApproval), once what answered since has ended or they stopped it:
+  // Implement plan is its next step, never a Continue that would implement it.
+  const approves = mode === "auto" && Boolean(request.planAwaitsApproval) && !request.helper && (request.status === "complete" || request.stopped) &&
+    ["pending", "accepted"].includes(request.delivery) && Boolean(step) && step.step !== "completed";
   // While Auto waits for the person's answer only their reply (or Implement plan) moves on.
   const resumable = request.followup || request.delivery === "accepted" && (request.workflow || request.stage === "planning");
-  const needsAction = request.awaitingAnswer ? canImplement : Boolean(request.status === "waiting" && resumable ||
-    request.delivery === "uncertain" && (request.followup || previousAttempt));
+  const needsAction = approves || (request.awaitingAnswer ? canImplement : Boolean(request.status === "waiting" && resumable ||
+    request.delivery === "uncertain" && (request.followup || previousAttempt)));
   // The original unsent message's delivery controls stay on its bubble.
   const hidden = request.stopped && !request.followup && !request.attemptedMessageId && !request.helper && !needsAction ||
     !request.followup && !request.helper && !previousAttempt && ["failed", "uncertain"].includes(request.delivery);
@@ -98,7 +102,7 @@ function requestState(request, { mode, selection, busy, pendingAction }) {
   let action = null;
   if (shown && needsAction) {
     let kind = "continue";
-    if (canImplement) kind = "implement";
+    if (canImplement || approves) kind = "implement";
     else if (request.delivery === "uncertain") kind = "check";
     // Checking delivery only reads the saved attempt, so it works during a turn; the others wait for it.
     const held = kind === "check" ? "" : HELD_UNTIL[busy] || "";
@@ -187,7 +191,7 @@ function assistantNextStep({
   clock = localClock
 } = {}) {
   const options = { busy, pendingAction };
-  const own = request ? requestState(request, { mode, selection, busy, pendingAction }) : null;
+  const own = request ? requestState(request, { mode, selection, busy, pendingAction, step }) : null;
   const atPasses = step?.step === "pass" || step?.step === "review" && Boolean(step.pass) && request?.stage === "pass";
   const work = stepWork(step, request);
   const Work = sentence(work);

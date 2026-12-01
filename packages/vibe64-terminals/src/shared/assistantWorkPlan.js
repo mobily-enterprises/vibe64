@@ -274,11 +274,28 @@ function workPlanWork(step, request = null) {
  * @returns {{ stage: "pass" | "review" | "implementation", title?: string, item?: string } | null}
  */
 function workPlanPausedStep(request) {
+  // A plan the person hasn't approved has not started: a Stop pauses nothing of it (workPlanAwaitsApproval).
+  if (request?.planAwaitsApproval) return null;
   if (request?.planPaused) return request.planPaused;
   if (request?.stopped !== true) return null;
   if (request.stage === "pass") return { stage: "pass", ...(request.pass?.item ? { title: request.pass.title, item: request.pass.item } : {}) };
   if (request.stage === "implementation") return { stage: "implementation" };
   return request.stage === "review" && request.planInvolved === true ? { stage: "review" } : null;
+}
+
+/**
+ * Whether the request holds a plan the person hasn't approved: Auto's planning request that saved it and waits for their
+ * Implement plan, or a request that replaced one of those before they approved it (`planAwaitsApproval`, which
+ * assistantRoutingAdmission carries from request to request with the plan's revision). They approve it with Implement
+ * plan, or by asking in chat, once that message's turn works the plan (its report involves it, assistantRoutingOutcomes).
+ * Until then nothing implements it: a Stop pauses nothing of it, the plan's Continue refuses, and the chat's next step
+ * offers Implement plan.
+ * @param {object | null | undefined} request the saved routing request
+ */
+function workPlanAwaitsApproval(request) {
+  if (!request || request.helper) return false;
+  return Boolean(request.planAwaitsApproval) || request.mode === "auto" && request.stage === "planning" && request.status === "waiting" &&
+    ["pending", "accepted"].includes(request.delivery) && request.workPlan?.status === "active" && Boolean(request.workPlan.revision);
 }
 
 /**
@@ -304,6 +321,10 @@ function workPlanStepLine(step, { questions, request }) {
   const waiting = request?.status === "waiting";
   if (waiting && request.awaitingAnswer || questions > 0) {
     return `Plan: needs you${questions > 0 ? ` (${questions} ${questions === 1 ? "question" : "questions"})` : ""}`;
+  }
+  // A plan the person hasn't approved, with nothing running: it starts once they approve it (workPlanAwaitsApproval).
+  if (request?.planAwaitsApproval && request.status !== "working" && step.step === "implementation") {
+    return `Plan ready: approve it to start item ${step.item} of ${step.items}, ${workPlanTitleInText(step.title)}`;
   }
   // The person's Stop paused the plan: only its Continue goes on, never a message, which is answered as its own turn.
   const paused = workPlanPausedStep(request);
@@ -336,6 +357,7 @@ export {
   parseWorkPlanLines,
   pausedWork as workPlanPausedWork,
   workPlanAtPasses,
+  workPlanAwaitsApproval,
   workPlanFreshness,
   workPlanLastPass,
   workPlanPausedAt,
