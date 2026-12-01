@@ -628,4 +628,4 @@ function minutes(value) {
   return Math.round(Number(value) * 60 * 1000);
 }
 
-export { createPublishingPackaging, createPublishingService, createPublishingToolchains };
+export { createPublishingPackaging, createPublishingService, createPublishingToolchains, publishingRoots };
