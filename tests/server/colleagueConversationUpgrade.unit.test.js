@@ -163,6 +163,8 @@ test("fresh-conversation preflight accepts pending earlier conversion and refuse
   const backup = path.join(f.backupRoot, "owner", "conversation.json");
   await mkdir(path.dirname(backup), { recursive: true });
   await writeFile(backup, "different original");
+  // The check refuses it as the apply does, before anything is recorded begun.
+  await assert.rejects(run(false), /differs from its fresh-conversation upgrade backup/);
   await assert.rejects(run(true), /differs from its fresh-conversation upgrade backup/);
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), valid);
   await writeFile(backup, JSON.stringify(valid));
