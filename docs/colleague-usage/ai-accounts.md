@@ -112,6 +112,9 @@ example **7 connections · 2 not on a card above**. Select it to open:
   with **Replace key** and **Remove**. OpenCode Zen's model
   access controls (**Check & enable working models**, **Enable all current
   models**, **Use the recommended model only**, **Cancel check**) are on its tile.
+  When Zen's current model list cannot be read, the other OpenCode providers
+  stay on offer; Zen's models show as unavailable, saying its list could not be
+  read just now, and its list is read again a minute later.
   Changing model access does not stop running answers or terminals; the new
   choice applies from the next message.
   These providers also appear in the **Connected** or **Currently using** strip

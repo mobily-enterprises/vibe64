@@ -206,7 +206,8 @@ function normalizedProvider(
   provider = {},
   connectionById = new Map(),
   defaultModelId = "",
-  currentModelIds = null
+  currentModelIds = null,
+  unreadMessage = ""
 ) {
   const id = toText(provider.id);
   const connection = connectionById.get(id);
@@ -233,7 +234,8 @@ function normalizedProvider(
         }))
         .sort((left, right) => left.label.localeCompare(right.label) || left.id.localeCompare(right.id))
     : upstreamModels;
-  const models = currentModels.map((model) => (
+  // Zen's models, its current list unread: none can be chosen, and the provider's message says why.
+  const models = currentModels.map((model) => (unreadMessage ? { ...model, status: "unavailable" } : model)).map((model) => (
     accessRestricted && !enabledModelIds.has(model.id) && model.status === "available"
       ? {
           ...model,
@@ -274,7 +276,7 @@ function normalizedProvider(
     connected: Boolean(connection) && !stale,
     connectionMessage: stale
       ? "This provider changed since its key was confirmed. Reconfirm the connection before use."
-      : "",
+      : unreadMessage,
     connectionStatus: stale ? "reconfirmation-required" : connection ? "connected" : "disconnected",
     defaultModelId: resolvedDefaultModelId,
     definitionRevision,
@@ -312,7 +314,8 @@ function openCodeAssistantCapabilities({
   connections = [],
   input = {},
   providers: providerResult,
-  zenModelIds
+  zenModelIds,
+  zenUnreadMessage = ""
 } = {}) {
   const normalizedConnectionRows = normalizedConnections(connections);
   const connectionById = new Map(normalizedConnectionRows.map((connection) => [connection.id, connection]));
@@ -324,7 +327,8 @@ function openCodeAssistantCapabilities({
       provider,
       connectionById,
       providerResult?.default?.[toText(provider?.id)],
-      toText(provider?.id) === "opencode" ? currentZenModelIds : null
+      toText(provider?.id) === "opencode" ? currentZenModelIds : null,
+      toText(provider?.id) === "opencode" ? toText(zenUnreadMessage) : ""
     ))
     .filter((provider) => provider.id && provider.id !== CUSTOM_AI_PROVIDER_ID)
     .sort((left, right) => left.label.localeCompare(right.label) || left.id.localeCompare(right.id));
