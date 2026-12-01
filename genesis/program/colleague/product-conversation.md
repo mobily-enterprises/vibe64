@@ -189,7 +189,11 @@ place or opens it ("show me"). Both acknowledge truthfully with the guide receip
 `{shown, step?, reason?}`. On a phone the dialog minimises itself before
 opening Courses or ringing a control, and when the person follows a link in the
 conversation (the adapter's `openLink`: a plain click on a link that is not
-`#…`), so the file or page it opens is what shows; after it gave way to Courses (a Courses
+`#…`), so the file or page it opens is what shows. Previous conversations cover
+the page at every width: a link followed in one hides them (`hideHistory`,
+which keeps that conversation; the history button's `reopenHistory` returns to
+it, and only closing them starts again at the list), and on a phone the
+conversation under them gives way too; after it gave way to Courses (a Courses
 command or **Open in Learning**), the learner's own hiding of Courses
 (controller `hiddenBy === "learner"`) reopens the dialog (`useColleagueLearning.js`), while Show me and
 other app navigation leave the app visible.

@@ -85,13 +85,23 @@ async function toggleConversation() {
   }
   if (opening && bodyVisible.value) await focusConversationComposer();
 }
-// A phone shows one surface: a link the person follows from the conversation
-// (a file, a page of the app) shows what it opens. A modified or new-tab
-// click, or a link to a place in the conversation, leaves the conversation open.
-function followLink({ event, href }) {
-  if (!xs.value || !shown.value || href.startsWith("#")) return;
-  if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-  toggleConversation().catch(reportFailure);
+// A link the person follows opens a file or a page: a plain click on a link
+// that is not a place in the conversation (#…). A modified or new-tab click
+// leaves everything open.
+function followsLink({ event, href }) {
+  return !href.startsWith("#") && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+}
+// A phone shows one surface: a link followed from the conversation shows what it opens.
+function followLink(link) {
+  if (xs.value && shown.value && followsLink(link)) toggleConversation().catch(reportFailure);
+}
+// Previous conversations cover the page at every width: a link followed in one
+// hides them, keeping that conversation for the history button, and on a phone
+// the conversation under them gives way too.
+function followHistoryLink(link) {
+  if (!followsLink(link)) return;
+  hideHistory();
+  followLink(link);
 }
 async function closeText() {
   try {
@@ -180,7 +190,8 @@ watch(() => conversation.runtime.value?.identity.conversationId, (id, previous) 
   waitForConversation().then(() => staleVoice.value && openVoice()).catch(reportFailure);
 });
 const { historyOpen, historyLoading, historyError, historyConversations, historyHasMore, historyId, historyPages,
-  historyUnconfirmed, historyUnconfirmedDelivery, historyTurns, historyPagination, closeHistory, loadHistory, readHistoryPage
+  historyUnconfirmed, historyUnconfirmedDelivery, historyTurns, historyPagination, closeHistory, hideHistory, loadHistory,
+  readHistoryPage, reopenHistory
 } = useColleagueHistory({ actorKey, requestColleague, isMounted });
 const { freshConfirm, freshBusy, freshError, freshOperation, freshBlocked, showFreshConfirmation, closeFreshConfirmation, startFresh } =
   useColleagueFreshStart({ conversation, voice, voiceSession, voiceTranscript, actorKey, product, productError, pointerNotice, open,
@@ -361,7 +372,7 @@ onBeforeUnmount(() => {
                       :aria-label="`Choose ${name} model`" :title="product.assistantSelection?.modelId || 'Choose model'"
                       :disabled="working || sending || Boolean(freshOperation)" @click="modelMenu = true"
                     />
-                    <v-btn icon="$history" size="small" variant="text" aria-label="Previous conversations" title="Previous conversations" @click="loadHistory()" />
+                    <v-btn icon="$history" size="small" variant="text" aria-label="Previous conversations" title="Previous conversations" @click="reopenHistory()" />
                     <v-btn
                       v-if="operations.length" ref="operationButton" size="small" variant="text"
                       :aria-label="`Recent operations (${operations.length})`" title="Recent operations"
@@ -447,6 +458,7 @@ onBeforeUnmount(() => {
           :loading-more="historyLoading && Boolean(historyPages.length)"
           :load-more-error="historyError"
           @load-more="readHistoryPage(historyId, { more: true, complete: $event.complete })"
+          @link-click="followHistoryLink"
         >
           <template #system-message="{ message }"><p>{{ message.text }}</p></template>
         </AssistantTranscript>

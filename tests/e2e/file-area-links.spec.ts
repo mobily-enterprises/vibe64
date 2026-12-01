@@ -405,6 +405,56 @@ for (const width of [390, 1280]) {
   }
 }
 
+// Colleague's Previous conversations cover the page (full screen on a phone,
+// a dialog beside it): a file link in an earlier conversation opens the file
+// in front, and Previous conversations reopen where the person was.
+for (const width of [390, 1280]) {
+  for (const scheme of ["light", "dark"] as const) {
+    test(`@file-links colleague-history a Session Dropzone link in Colleague's previous conversations opens the file at ${width}px in ${scheme}`, async ({ page }, testInfo) => {
+      page.setDefaultTimeout(15_000);
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockSession(page);
+      await realConversation(page, "Nothing here.", { colleague: true });
+      // The earlier conversation, read-only, as Colleague's history routes answer it.
+      await page.route(/\/api\/vibe64\/colleague\/conversations\/history(?:\/page)?(?:\?|$)/u, (route) => {
+        const url = new URL(route.request().url());
+        return route.fulfill({ json: url.pathname.endsWith("/page")
+          ? { ok: true, id: "earlier", readOnly: true, pagination: { hasMoreBefore: false, nextBeforeTurnId: "" }, unconfirmedMessages: [],
+            conversationLog: [{ turnId: "earlier-1", assistant: { at: "2026-11-30T09:00:00.000Z", role: "assistant", text: OTHER_CHAT_REPLY } }] }
+          : { ok: true, conversations: [{ conversationId: "earlier", archivedAt: "2026-11-30T09:00:00Z", unconfirmedCount: 0 }], nextOffset: null, hasMore: false } });
+      });
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      const launcher = page.getByRole("button", { name: /^(?:Open|Reopen) Colleague/u });
+      const history = page.getByRole("dialog", { name: "Previous conversations conversation", exact: true });
+      const earlierLink = history.locator(".assistant-transcript").getByRole("link", { name: "the Q3 report", exact: true });
+      try {
+        await page.goto(`${BASE_URL}${DASHBOARD_PATH}`);
+        await expect(page.locator(`.v-theme--${scheme}`).first()).toBeAttached();
+        await launcher.click();
+        await page.getByRole("button", { name: "Previous conversations", exact: true }).click();
+        await history.getByRole("button", { name: /0 unconfirmed/u }).click();
+        await earlierLink.click();
+        await expect(selectedTab(page, "Session Dropzone")).toBeVisible();
+        await expectAreaFile(dropZone(page), "q3.csv", FILES["drop-zone"]["reports/q3.csv"]);
+        // In front: nothing covers the file it opened.
+        await dropZone(page).getByRole("heading", { name: "q3.csv", exact: true }).click({ trial: true, timeout: 5_000 });
+        await expectNoSidewaysScroll(page);
+        await page.screenshot({ path: testInfo.outputPath(`colleague-history-link-${width}-${scheme}.png`), animations: "disabled" });
+        // Back in Colleague, Previous conversations open on the same earlier conversation.
+        if (width < 600) await launcher.click();
+        await page.getByRole("button", { name: "Previous conversations", exact: true }).click();
+        await expect(earlierLink).toBeVisible();
+        expect(errors).toEqual([]);
+      } catch (error) {
+        await page.screenshot({ path: testInfo.outputPath(`colleague-history-link-${width}-${scheme}-failed.png`), animations: "disabled" }).catch(() => {});
+        throw error;
+      }
+    });
+  }
+}
+
 for (const width of [390, 1280]) {
   for (const scheme of ["light", "dark"] as const) {
     test(`@file-links archived-chat a link in an archived session's chat opens the project's file at ${width}px in ${scheme}`, async ({ page }, testInfo) => {
