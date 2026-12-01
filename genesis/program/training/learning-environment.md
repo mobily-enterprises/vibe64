@@ -247,8 +247,9 @@ A change of viewer resets every part.
   ends the attempt (request `close-<attemptId>`), which also forgets its code
   ledger. Last, with the attempt ended so Colleague no longer resolves its
   thread, core `releaseLearnThread` lets Colleague release it, and the thread
-  file (`learnThreadFile`) moves into the bundle as `conversation.json`
-  (archive) or is removed (delete). A close that stops before the end leaves
+  file (`learnThreadFile`) is renamed to the bundle's private part as
+  `conversation.json` (archive), never passing below the state root, or is
+  removed (delete). A close that stops before the end leaves
   the attempt in progress (its project `deleting`); repeating it resumes, and
   a close of an ended attempt only finishes the thread step (restart and
   finish retries do this too). Every archiving close, a repeat included, ends
@@ -259,8 +260,12 @@ A change of viewer resets every part.
   never the attempt in progress or a working project. Bundles:
   `<systemRoot>/training/practice-archives/<learnerKey>/<attemptId>/` with
   `attempt.json` (`{schemaVersion: 1, attemptId, learnerKey, pin, lessonTitle,
-  reason: finished|archived, createdAt, archivedAt, stepProgress}`),
-  `conversation.json` and `project/<slug>/<UTC>-<slug>/`. `practice.list`
+  reason: finished|archived, createdAt, archivedAt, stepProgress}`) and
+  `project/<slug>/<UTC>-<slug>/`; its teacher thread, `conversation.json`, is
+  renamed out of Colleague's store to the same path in the editor's private
+  state (`<systemRoot>/editor-private/training/practice-archives/…`), which no
+  session, agent or Preview reads, and deleting the archive removes it first
+  (`20261203-archived-learn-transcripts` moved the ones archived before). `practice.list`
   returns `current` (`{attemptId, lesson {code, title}, slug?, status
   in-progress|deleting}` or null; author-preview attempts are left out) and
   `archived` (`[{attemptId, lesson, reason, archivedAt, hasProject}]`, newest

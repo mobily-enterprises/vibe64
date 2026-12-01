@@ -82,6 +82,7 @@ import chatHistorySegments from "./stateUpgrades/20261129-chat-history-segments.
 import chatHistoryRevisions from "./stateUpgrades/20261130-chat-history-revisions.js";
 import privateSecretStores from "./stateUpgrades/20261201-private-secret-stores.js";
 import formerSecretStoresRemoved from "./stateUpgrades/20261202-former-secret-stores-removed.js";
+import archivedLearnTranscripts from "./stateUpgrades/20261203-archived-learn-transcripts.js";
 
 const upgrades = [
   codexLoginId,
@@ -148,7 +149,8 @@ const upgrades = [
   chatHistorySegments,
   chatHistoryRevisions,
   privateSecretStores,
-  formerSecretStoresRemoved
+  formerSecretStoresRemoved,
+  archivedLearnTranscripts
 ];
 
 /** A valid ISO time, as the ledger records one. */
@@ -387,6 +389,14 @@ async function runStateUpgrades({
     });
     if (repairRetiredOperation || repairInteractiveContinuity) {
       if (repairRetiredOperation && repairInteractiveContinuity) throw new Error("Choose one explicit Colleague repair at a time.");
+      // Both repairs read Colleague's transcripts (and the interactive one the AI keys) below the state root, where they
+      // were until the stores' move took them into the editor's private state; once the ledger records the move, begun
+      // or done, that place holds only what a session wrote there.
+      if (ledger.begun?.id === privateSecretStores.id || ledger.applied.some(entry => entry.id === privateSecretStores.id)) {
+        throw new Error(`An explicit Colleague repair reads Colleague's transcripts where they were before ` +
+          `${privateSecretStores.id}, which this state's ledger records; it would read only what a session wrote there. ` +
+          "Refusing: no repair runs on state whose stores moved.");
+      }
       report(
         "warning",
         "Explicit Colleague repair only; the ordered upgrade ledger is unchanged. Stop all writers before apply, then run ordinary candidate check/apply."

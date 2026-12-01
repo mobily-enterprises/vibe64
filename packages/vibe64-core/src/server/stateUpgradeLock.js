@@ -5,7 +5,7 @@ import { linuxProcessStat, processEnded } from "@local/vibe64-execution/server/p
 
 import { writeFileAtomic } from "./atomicFile.js";
 
-// upgrades/apply.lock names the process that holds it: its pid and, on Linux, the boot it runs in and its start time
+// editor-private/upgrades/apply.lock names the process that holds it: its pid and, on Linux, the boot it runs in and its start time
 // (/proc), so a lock whose holder is provably gone is taken over instead of refusing every later apply. A power cut
 // during an apply leaves a lock from an earlier boot, and a start step killed at its time limit leaves one whose pid
 // names no process, or a later process that reused it. A lock that names no process this code can check (an older
@@ -101,7 +101,7 @@ async function removeGoneLock(lockPath) {
 }
 
 /**
- * Creates upgrades/apply.lock naming this process, taking over one whose holder is gone. Returns its release, or null
+ * Creates editor-private/upgrades/apply.lock naming this process, taking over one whose holder is gone. Returns its release, or null
  * while another process holds it.
  * @param {string} lockPath
  * @returns {Promise<null | (() => Promise<void>)>}

@@ -4,7 +4,9 @@
 // The ledger, and the lock that lets one apply run at a time, are in the editor's private state (editor-private below
 // the state root, editorPrivateState.js), which every session, agent and Preview has hidden though each runs as the
 // editor's own account: none removes or forges the ledger to make an upgrade run again or be skipped, or leaves a lock
-// that stops every apply. Each upgrade's backups stay in upgrades/backups, beside the state they copy. Editors before
+// that stops every apply. Each upgrade's backups are beside them, in editor-private/upgrades/backups, since
+// 20261201-private-secret-stores moved them there (the upgrades before it keep theirs in upgrades/backups until it has
+// run, stateUpgrades.js). Editors before
 // 1 Dec 2026 kept the ledger and lock in upgrades/, where every session writes. Since the release after the one that
 // converted every receiver, the ledger is read only in the private state: every place that takes in state such an
 // editor wrote (a start, a restore of an archive or backup, a dev machine's state, a local installation's next editor

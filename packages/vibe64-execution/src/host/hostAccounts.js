@@ -6,10 +6,12 @@ import { chmodSync, chownSync, closeSync, lstatSync, mkdirSync, rmSync, symlinkS
 import path from "node:path";
 import process from "node:process";
 
+import { DAEMON_STATE_PARTS, MEMBERSHIP_STATE_PARTS } from "./editorPrivateState.js";
 import { openDirectoryBelow, readOwnedFile } from "./hostFiles.js";
 
-// The daemon's membership records of its users, below its home.
-const MEMBERSHIP_DIRECTORY = [".local", "state", "vibe64", "users"];
+// The daemon's membership records of its users, below its home: in its private state, where the host's member list
+// writes them (editorPrivateState.js owns the place).
+const MEMBERSHIP_DIRECTORY = Object.freeze([...DAEMON_STATE_PARTS, ...MEMBERSHIP_STATE_PARTS]);
 const MEMBERSHIP_LIMIT_BYTES = 64 * 1024;
 const MANAGED_USERNAME_PATTERN = /^[a-z][a-z0-9_-]{0,61}[a-z0-9]$/u;
 const VIBE64_GROUP = "vibe64";
@@ -277,9 +279,10 @@ function assertExpectedId(name = "uid", expected = null, actual = null) {
   }
 }
 
-// The daemon keeps each user's Vibe64 membership in its own state directory,
-// so root reads it only as the daemon's regular file there, reached without
-// following a link. A membership it cannot read that way is no membership.
+// The daemon keeps each user's Vibe64 membership in its private state
+// (MEMBERSHIP_DIRECTORY), so root reads it only as the daemon's regular file
+// there, reached without following a link. A membership it cannot read that
+// way, or one anywhere else, is no membership.
 function assertEnabledForVibe64(owner = {}, username = "") {
   let membership = null;
   try {
