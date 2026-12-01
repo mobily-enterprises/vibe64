@@ -581,7 +581,8 @@ ends after the runtime. A tool no Stack runtime provides reads `Blocked by
 Vibe64: gh is not available to this command.` The record is removed when the
 command ends. A command that succeeds is left as it was, and so is a command
 running as another identity, which cannot write the record: it keeps the
-guard's own message only.
+guard's own message only. An application's own command (a staging account's)
+gets no record, since its sandbox cannot see the editor's temporary folder.
 
 ### `credentialHome`
 
