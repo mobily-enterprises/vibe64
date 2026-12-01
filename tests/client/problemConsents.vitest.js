@@ -62,7 +62,8 @@ it("shows each waiting question; Allow sends the answer on its own route and sho
   expect(mocks.sent).toEqual([{ method: "POST", path: `${sessionsApiPath}/s-1/problem-consents/access-14d/allow`, body: {},
     placementSource: "vibe64.problem-report.consent.allow" }]);
   expect(state.consents.map(({ id }) => id)).toEqual(["logs/7d"]);
-  expect(state.answers).toEqual([{ id: "access-14d", question: QUESTION, message: ALLOWED }]);
+  // Once allowed, the card is the host's answer: the question is not asked again.
+  expect(state.answers).toEqual([{ id: "access-14d", message: ALLOWED }]);
   expect(emitted).toEqual(["changed"]);
   state.forget("access-14d");
   expect(state.answers).toEqual([]);
@@ -105,6 +106,9 @@ it("is a card in the chat above the message box, with Allow as its one filled bu
   expect(card).toMatch(/>\s*Not now\s*</u);
   expect(card).toMatch(/color="primary"[^>]*variant="flat"[^>]*>\s*Allow\s*</su);
   expect(card).toMatch(/role="alert"/u);
+  // The answered card is titled Allowed, above the host's words, and never repeats the question.
+  expect(card).toMatch(/<p class="text-title-small">Allowed<\/p>\s*<p v-if="answer\.message" class="text-body-small">\{\{ answer\.message \}\}<\/p>/u);
+  expect(card).not.toMatch(/answer\.question/u);
   // The problem's reference opens the host's page for it, in a new tab, where the host gives one.
   expect(card).toMatch(/<a [^>]*:href="consent\.link"[^>]*rel="noopener noreferrer"[^>]*target="_blank"[^>]*>\s*\{\{ consent\.reference \}\}/u);
   const chat = read("Vibe64AutopilotChat.vue");
