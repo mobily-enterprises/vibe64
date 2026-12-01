@@ -261,8 +261,28 @@ or copies: files the editor opens, chat attachments, a command's answer to the
 AI, Architecture's Cities and call web, managed app identities, the Preview
 locator (whose one linked package folder may lead only into the source or the
 session's connected copies), the files a connected dependency is derived from
-or published from, a page refresh's data, and Claude's settings file. Replace
-such a link with the file itself, or keep what it points to inside the source.
+or published from, a page refresh's data, Claude's settings file, the Stack
+inspection's `genesis/stack.md`, what a packaging step builds and the
+`package.json`, `pyproject.toml`, lockfile, `CHANGELOG.md` and app icon that
+packaging and release preparation read, the session's usage recordings and
+what a renewal archives (where, again, no link is followed), and the files a
+practice project's review reads. Replace such a link with the file itself,
+or keep what it points to inside the source.
+
+Vibe64's own writes there follow the same rule. When it writes, makes, renames
+or removes something in the session's source or the folders it keeps for the
+session (what the editor and Files save, rename, delete or make, the
+environment files and Git's exclude file, chat attachments and their locks, a
+renewal's archive and a session's recovery, a connected dependency's derived
+files, its version bumps and their undoing, npm's swapped copies, the usage
+recordings), every folder on the way must stay inside, and the last name is
+never followed: a link there is replaced, renamed or removed itself, never what
+it points to. A folder swapped for a link while Vibe64 works in it makes the
+change fail with a message naming the path, and nothing outside is touched. A path that one
+of the session's own records names (npm's record of the copies it swapped,
+Maven's record of the jar it installed, a NuGet build's output folder) is held
+to the same place, so a record naming somewhere outside is refused with the
+same message instead of being acted on.
 
 ## Leave a dashboard tool
 
