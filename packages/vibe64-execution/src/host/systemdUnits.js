@@ -30,6 +30,16 @@ const HOST_PROVIDER_RUNTIME_LINE = "InaccessiblePaths=-/run/mobilynet";
 // A person's or the daemon's execution runs as a member of the shared group;
 // an application's only as itself, inside its sandbox, where its area and its
 // receipt are all it may write.
+//
+// A person's or the daemon's execution also runs in a process space of its own (PrivatePIDs=, systemd 257 on): every
+// session runs as the daemon, so the kernel let one session's commands, agents and Previews list another's processes
+// (`ps`, /proc: their command lines and environments) and signal them. Its runner is that space's init, and its /proc
+// lists that space alone; the editor, outside every unit, still reaches each process by the host's pid. When the
+// runner ends, the kernel ends every process left there (runManagedExecutionPayload). An application's own commands
+// and staging service keep the host's: their account is theirs alone and ProtectProc=invisible already hides every
+// other account's processes, and a Staging login enters its service through its main process. So does a managed
+// service, whose unit may fork (systemd refuses PrivatePIDs= with Type=forking) and whose PID file's process the
+// helper signals by the host's pid (managedServiceUnit).
 function accountUnitLines(targetUser = {}, { receiptRoot = "", sandboxAllowances = [] } = {}) {
   if (!targetUser.stagingAccount) {
     return [
@@ -37,7 +47,8 @@ function accountUnitLines(targetUser = {}, { receiptRoot = "", sandboxAllowances
       `Group=${VIBE64_GROUP}`,
       "SupplementaryGroups=nix-users",
       "UMask=0007",
-      HOST_PROVIDER_RUNTIME_LINE
+      HOST_PROVIDER_RUNTIME_LINE,
+      "PrivatePIDs=yes"
     ];
   }
   return [

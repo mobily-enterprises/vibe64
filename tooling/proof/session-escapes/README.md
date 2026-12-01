@@ -46,6 +46,9 @@ Inside the VM, `run.sh` makes by hand what a managed host's setup would make:
 - **A sudo rule** that lets that account run the helper's `execute` alone, as a
   managed host's root command does. The tests run as that account, as the
   editor does: its own group first, the shared group beside it.
+- **The editor's controller lease**, which a Preview's runner holds while it
+  runs: the tests listen on it themselves, in the daemon's runtime folder,
+  which the helper makes at an execution's start.
 - **Node as that account with the shared group as its own** (`sudo -g vibe64`),
   standing in for a host that started the editor that way, which the tests
   show every session can read, and which a managed editor refuses.

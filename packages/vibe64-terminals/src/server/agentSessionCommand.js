@@ -499,7 +499,7 @@ function createAgentSessionCommandService({
     });
     const commandId = randomUUID();
     const commandRun = await createCommandRun(context.binding.wrapperHostDir, commandId, command);
-    const { outputPath, pidPath, resultPath } = commandRun;
+    const { outputPath, resultPath } = commandRun;
     const childEnv = { ...sanitizedCommandEnvironment(input.env), ...genesisParserEnvironment(), ...commandRun.env };
     const projectSlug = context.binding.projectSlug;
     input.signal?.throwIfAborted();
@@ -549,7 +549,10 @@ function createAgentSessionCommandService({
     const executions = sessionExecutions.get(toText(input.sessionId)) || new Set();
     executions.add(executionId);
     sessionExecutions.set(toText(input.sessionId), executions);
-    const stopWatching = watchDatabaseServers({ context, executionId, outputPath, pidPath, sessionId: input.sessionId });
+    // The runner's pid as its start answered it, this host's: in the command's own process space its own is another.
+    const stopWatching = watchDatabaseServers({
+      context, executionId, outputPath, runnerPid: Number(started.pid), sessionId: input.sessionId
+    });
     try {
       const exitCodeText = await waitForSessionCommand(resultPath, { ...input, command, timeoutMs: commandTimeoutMs });
       const exitCode = Number.parseInt(exitCodeText, 10);

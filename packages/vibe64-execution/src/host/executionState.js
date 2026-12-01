@@ -13,13 +13,19 @@ import { knownCounter, managedWorkflowCounters } from "./managedWorkflows.js";
 const MANAGED_EXECUTION_STOP_TIMEOUT_MS = 15_000;
 const MANAGED_EXECUTION_RELEASE_KEEP_MAX = 4096;
 
-function managedRunnerCgroupMeasurements() {
+/** The runner's own control group's folder, or "" when it has none. */
+function managedRunnerCgroupPath() {
   const membership = String(readFileSync("/proc/self/cgroup", "utf8") || "")
     .split("\n")
     .find((line) => line.startsWith("0::"));
   const relative = String(membership || "").slice(3).replace(/^\/+/, "");
   const cgroupPath = relative ? path.join("/sys/fs/cgroup", relative) : "";
-  if (!cgroupPath || !existsSync(cgroupPath)) {
+  return cgroupPath && existsSync(cgroupPath) ? cgroupPath : "";
+}
+
+function managedRunnerCgroupMeasurements() {
+  const cgroupPath = managedRunnerCgroupPath();
+  if (!cgroupPath) {
     return {};
   }
   const cpu = cgroupKeyValues(path.join(cgroupPath, "cpu.stat"));
@@ -158,8 +164,11 @@ function managedExecutionState(unitName = "", executionId = "", owner = {}, {
     activeState: answered ? String(values.ActiveState || (recorded.executionId ? "inactive" : "unknown")) : "unknown",
     controlGroup,
     cpuUsageNSec: maximumCounter(values.CPUUsageNSec, recorded.cpuUsageNSec),
-    execMainCode: String(values.ExecMainCode || recorded.execMainCode || ""),
-    execMainStatus: String(values.ExecMainStatus || recorded.execMainStatus || ""),
+    // How the command ended, from its runner's receipt: systemd's main process is the runner, which, as its process
+    // space's init, ends with 128 + the signal a command ended by. systemd's record answers while the command runs,
+    // and when the runner ended before its receipt (an out-of-memory kill of the whole unit).
+    execMainCode: String(recorded.execMainCode || values.ExecMainCode || ""),
+    execMainStatus: String(recorded.execMainStatus || values.ExecMainStatus || ""),
     exitObservedAt,
     exitTimeSource: exitObservedAt ? exitTimeSource : "",
     ioReadBytes: maximumCounter(values.IOReadBytes, recorded.ioReadBytes),
@@ -448,6 +457,7 @@ export {
   managedExecutionTaskLimitCounters,
   managedExecutionTaskLimitJournal,
   managedRunnerCgroupMeasurements,
+  managedRunnerCgroupPath,
   releaseEndedManagedExecutions,
   stopManagedExecution,
   writeManagedExecutionState

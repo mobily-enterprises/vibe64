@@ -49,6 +49,7 @@ import {
 import {
   managedExecutionStopTimeoutMs,
   managedRunnerCgroupMeasurements,
+  managedRunnerCgroupPath,
   releaseEndedManagedExecutions,
   stopManagedExecution,
   writeManagedExecutionState
@@ -82,6 +83,8 @@ const CONTROLLER_LEASE_NAME = "resource-controller.sock";
 // and its runner waits this much longer for the group to go before giving up.
 const MANAGED_EXECUTION_STOP_GRACE_MS = 5000;
 const MANAGED_EXECUTION_KILL_WAIT_MS = 5000;
+// How often a finite or interactive runner reads its unit's processes while its command's leftovers run.
+const MANAGED_EXECUTION_LEFTOVER_READ_MS = 200;
 
 function handleManagedExecutionOperation(payload = {}) {
   const owner = resolveOwnerUser();
@@ -297,6 +300,10 @@ function handleManagedExecutionOperation(payload = {}) {
     `--property=MemoryMax=${memoryMaxBytes}`,
     `--property=TasksMax=${tasksMax}`,
     "--property=TimeoutStopSec=10s",
+    // A detached execution's runner is its process space's init (accountUnitLines), which no signal ends: it ends with
+    // 128 + the signal its command ended by, and its unit counts SIGHUP's, SIGINT's, SIGPIPE's and SIGTERM's clean, as
+    // systemd counts those signals themselves, so a stop's SIGTERM leaves no failed unit and a SIGKILL still does.
+    ...(mode === "detached" ? ["--property=SuccessExitStatus=129 130 141 143"] : []),
     // Finite captures are frequent and their output returns to the caller, so
     // systemd keeps only their notices, warnings and errors (failures) in the
     // journal, not routine Starting/Started/Deactivated lines.
@@ -327,8 +334,12 @@ function handleManagedExecutionOperation(payload = {}) {
 // disown, a double fork, screen -dm), where the unit once kept it until the session closed: a test suite a session's AI
 // started "fully detached" outlived its command, the turn, Stop and editor restarts. Work the AI's own tool keeps in its
 // background mode is untouched, since that command is still running. Every other execution's unit runs while any of its
-// processes does: a service's (Preview, the assistant, a browser), whose first process may leave the rest running, and
-// a finite capture's or an interactive terminal's, whose caller waits for its descendants.
+// processes does. Each execution of the daemon or a person runs in a process space of its own, though
+// (accountUnitLines), whose init is its runner, and the kernel ends every process there when the runner ends: what a
+// service (Preview, the assistant, a browser) leaves running ends with its first process too, and a finite capture's or
+// an interactive terminal's runner waits for what its command left running first, since their callers wait for it.
+// The exit types still decide where an execution has no process space of its own: an application's own commands, all
+// finite captures, and every execution on a kernel without PID namespaces, where systemd ignores PrivatePIDs=.
 /**
  * The unit's description: its kind, and an AI run's purpose ("agent-turn", "helper:prompt_hint") when it names one.
  * @param {string} kind
@@ -379,7 +390,6 @@ async function runManagedExecutionPayload(payloadPath = "") {
   };
   controllerLease?.once("close", stopForControllerLoss);
   const startedAt = new Date().toISOString();
-  let childSignal = "";
   // Root's JVM options name only the temporary folder; the staging environment's own follow them once.
   const { JAVA_TOOL_OPTIONS: _temporaryFolderOptions, ...requested } = payload.stagingEnvironmentFile ? payload.env : {};
   try {
@@ -431,9 +441,11 @@ async function runManagedExecutionPayload(payloadPath = "") {
       result: outcome.signal ? "signal" : status === 0 ? "success" : "exit-code",
       signal: String(outcome.signal || "")
     });
-    childSignal = outcome.signal || "";
-    // A finite or interactive run, and a signal this process ignores such as
-    // SIGPIPE, exit as 128 + the signal's number.
+    // A command that a signal ended leaves its runner to end with 128 + the signal's number: its process space's init
+    // (accountUnitLines) cannot end by a signal, and `systemd-run --wait` would report a finite or interactive
+    // command's clean signal stop as exit 0. A detached execution's unit counts the clean ones clean
+    // (SuccessExitStatus=), and its receipt says how the command itself ended.
+    const childSignal = outcome.signal || "";
     process.exitCode = childSignal ? 128 + (osConstants.signals[childSignal] || 0) : status;
   } finally {
     if (termination !== null) {
@@ -442,13 +454,32 @@ async function runManagedExecutionPayload(payloadPath = "") {
     controllerLease?.off("close", stopForControllerLoss);
     controllerLease?.destroy();
   }
-  // Only a service (the one lifecycle with a controller lease) ends the way its
-  // child ended, so systemd judges the unit as it would the child: an ordinary
-  // SIGTERM stop is clean, a SIGKILL is a failure. `systemd-run --wait` reports
-  // a clean signal stop as exit 0, so a finite or interactive command killed by
-  // SIGTERM keeps its failure status instead.
-  if (childSignal && controllerLease) {
-    process.kill(process.pid, childSignal);
+  // As its process space's init, the runner's end ends every process left there. A finite capture's or a terminal's
+  // caller waits for what its command left running, as it did while systemd kept the unit until its last process
+  // ended, so the runner waits for them first; a detached execution (the one kind with a controller lease) ends with
+  // its first process.
+  if (process.pid === 1 && !controllerLease) {
+    await awaitManagedExecutionLeftovers();
+  }
+}
+
+/**
+ * Waits until no process but the runner is left in its unit's control group. The group's process list leaves out a
+ * process that has exited and waits to be reaped: an orphan's, which the runner, its init now, never reaps, since Node
+ * waits only for the children it started.
+ */
+async function awaitManagedExecutionLeftovers() {
+  const group = managedRunnerCgroupPath();
+  if (!group) return;
+  for (;;) {
+    let listed = "";
+    try {
+      listed = readFileSync(path.join(group, "cgroup.procs"), "utf8");
+    } catch {
+      return;
+    }
+    if (!listed.split("\n").some((pid) => pid !== "" && Number(pid) !== process.pid)) return;
+    await new Promise((resolve) => setTimeout(resolve, MANAGED_EXECUTION_LEFTOVER_READ_MS));
   }
 }
 

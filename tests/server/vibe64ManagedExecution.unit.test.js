@@ -1008,9 +1008,9 @@ for (const [grandchildCase, onTerm] of [
         resolve({ code, signal });
       });
     });
-    // The runner ends the way its child did, so systemd records an ordinary
-    // stop as clean instead of exit 1, and its receipt says the same.
-    assert.deepEqual(exit, { code: null, signal: "SIGTERM" }, stderr);
+    // The runner ends with 128 + its child's signal: in its execution's own process space it is the init, which no
+    // signal ends, and its unit counts 143 a clean stop (SuccessExitStatus=). Its receipt says how the child ended.
+    assert.deepEqual(exit, { code: 143, signal: null }, stderr);
     const receipt = JSON.parse(await readFile(path.join(root, "result.json"), "utf8"));
     assert.equal(receipt.result, "signal");
     assert.equal(receipt.signal, "SIGTERM");

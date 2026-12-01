@@ -419,6 +419,28 @@ test("an inspection reports that the runner stopped its child because the contro
   assert.equal(state({ controllerLeaseClosed: "yes" }).controllerLeaseClosed, false);
 });
 
+// An execution's runner is its process space's init (PrivatePIDs=), which no signal ends: a command that ends by a
+// signal leaves its runner to end with 128 + the signal's number, so systemd's record of its main process says
+// "exited 143" where the command was killed by SIGTERM. The runner's receipt says how the command itself ended.
+test("an inspection reports how the command ended from its runner's receipt, and systemd's record without one", () => {
+  const inspect = (systemd, receipt) => managedExecutionState(oomUnit, "execution", {}, {
+    query: () => ({ status: 0, stdout: `LoadState=loaded\nActiveState=inactive\n${systemd}` }),
+    readResult: () => receipt
+  });
+  const ended = (state) => [state.execMainCode, state.execMainStatus, state.signal, state.result];
+  assert.deepEqual(ended(inspect("Result=success\nExecMainCode=1\nExecMainStatus=143\n", {
+    executionId: "execution", execMainCode: "killed", execMainStatus: "SIGTERM", result: "signal", signal: "SIGTERM"
+  })), ["killed", "SIGTERM", "SIGTERM", "success"], "a stopped command's own end, and its unit's clean result");
+  assert.deepEqual(ended(inspect("Result=exit-code\nExecMainCode=1\nExecMainStatus=3\n", {
+    executionId: "execution", execMainCode: "exited", execMainStatus: "3", result: "exit-code", signal: ""
+  })), ["exited", "3", "", "exit-code"]);
+  // A runner that ended before its receipt (an out-of-memory kill of the whole unit) leaves systemd's record.
+  assert.deepEqual(ended(inspect("Result=oom-kill\nExecMainCode=2\nExecMainStatus=9\n", {})),
+    ["2", "9", "", "oom-kill"]);
+  // While the command runs, it has no receipt and systemd says its main process has not ended.
+  assert.deepEqual(ended(inspect("Result=success\nExecMainCode=0\nExecMainStatus=0\n", {})), ["0", "0", "", "success"]);
+});
+
 test("a new execution never waits for another member of its work slice to stop", async () => {
   // Production: a cancelled OpenCode service ignored SIGTERM for its 30 s
   // TimeoutStopSec, and `systemctl start` on the already active work slice held
