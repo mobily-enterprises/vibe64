@@ -4,7 +4,7 @@ import { mkdir, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { tryAcquireExclusiveFileLock, stableHash } from "@local/vibe64-execution/server";
-import { statBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import { statBeneath, withFolderBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { targetRuntimeIdentity } from "@local/vibe64-core/server/projectRuntimeIdentity";
 import { codexAttachmentHostRoot } from "@local/vibe64-runtime/server/codexAttachmentPaths";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
@@ -157,11 +157,16 @@ function attachmentLockCwd(directory) {
   return path.dirname(path.dirname(path.dirname(path.resolve(directory))));
 }
 
+/**
+ * Takes an attachment folder's lock. The session can change its upload folder, so the lock file is opened through
+ * the folder held open below the files root, never through a link in the folder's place (filesBeneath).
+ */
 async function acquireAttachmentDirectoryLock(directory, options = {}) {
   const {
     waitMs = 0
   } = options;
-  const lockPath = path.join(directory, ATTACHMENT_LEASE_LOCK_FILE);
+  const filesRoot = attachmentLockCwd(directory);
+  const folder = path.relative(filesRoot, path.resolve(directory)).split(path.sep).join("/");
   const deadline = Date.now() + Math.max(0, waitMs);
   while (true) {
     if (!await attachmentDirectoryExists(directory)) {
@@ -173,9 +178,9 @@ async function acquireAttachmentDirectoryLock(directory, options = {}) {
     }
     let release = null;
     try {
-      release = await tryAcquireExclusiveFileLock(lockPath, {
-        cwd: attachmentLockCwd(directory)
-      });
+      release = await withFolderBeneath(filesRoot, folder, ({ at }) => tryAcquireExclusiveFileLock(at(ATTACHMENT_LEASE_LOCK_FILE), {
+        cwd: filesRoot
+      }), ATTACHMENT_FILES);
     } catch (error) {
       if (!await attachmentDirectoryExists(directory)) {
         return {

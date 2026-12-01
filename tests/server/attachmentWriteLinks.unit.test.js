@@ -59,7 +59,7 @@ test("a new upload's folder swapped for a link before its file is written takes 
     const swapped = swapFolderBeforeOpening(t, {
       name: ".lease-lock", folder, target: outside, aside: (file) => `${folder(file)}-aside`
     });
-    await upload("uploaded bytes");
+    await upload("uploaded bytes").catch((error) => assert.equal(error.code, "vibe64_path_link"));
     assert.equal(swapped(), true);
     assert.deepEqual(await readdir(outside), ["editor.key"]);
   });
