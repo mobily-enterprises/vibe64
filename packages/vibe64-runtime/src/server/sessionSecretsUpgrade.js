@@ -37,9 +37,10 @@ async function preparedSecretsRoot(folder, apply) {
 
 /**
  * 20261203: the values a person gives a session's secret questions moved from `secrets` in the session's temporary
- * folder, which every session's commands could read on a managed host (all run as one account), to the session's
- * folder of the sessions' secrets folder beside the temporary folders (sessionSecretsPath), which only that session's
- * units see. Each session's folder of values is renamed there whole, on the same filesystem, never copied or read:
+ * folder to the session's folder of the sessions' secrets folder beside the temporary folders (sessionSecretsPath). A
+ * workspace's sessions see one another, so every execution of the daemon or a person still reads every session's
+ * values there, as before; a managed service sees that folder empty (Execution's sessionSecrets.js). Each session's
+ * folder of values is renamed there whole, on the same filesystem, never copied or read:
  * one lstat per session recorded in `sessions/active`, and for one that has values, one rename. Anything else named
  * `secrets` there (a link, a file, another account's folder or one others may enter) is not what Vibe64 made and
  * stays, unread and never followed, with a warning. A folder of values already in both places, or one on another
