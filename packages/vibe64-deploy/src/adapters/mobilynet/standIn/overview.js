@@ -14,11 +14,17 @@ import { createHash } from "node:crypto";
 // Services and hosted services it selects and those hosted services' links, and `filter` echoes it; the app secrets,
 // domains, routes and quotas stay whole. Past OVERVIEW_MOST of any part it is `409 overview_too_large` naming the part,
 // never answered in part. `version` is the first 32 hex digits of the rest's SHA-256.
+// `since` a version and `wait` seconds (0 to WAIT_MOST, else `400 invalid_request`) hold a read whose version is that
+// one until it is another (mobilynet's "Waiting for a change"): the stand-in holds it (standIn.js), `waitOf` saying for
+// how long.
 // Faults (the stand-in's `faults`): `noOverview`, a mobilynet before its overview, whose route answers `404` as any
 // route it has none of; `overviewTooLarge`, a project past the overview's most of its App Services.
-// STAND-IN ONLY: `since` and `wait` answer at once, whatever they ask; no `untagged`.
+// STAND-IN ONLY: a held read looks at its answer again each second, where mobilynet looks at the project's newest
+// event; no `untagged`.
 
 const OVERVIEW_MOST = 1000;
+// The longest `wait` mobilynet holds an overview read for, in seconds.
+const WAIT_MOST = 25;
 // The lists' read scopes: a key holding none of them reads no overview.
 const READ_SCOPES = Object.freeze(["services:read", "hosted:read", "network:read"]);
 const OVERVIEW_PATH = /^\/v1\/projects\/([^/]+)\/overview$/u;
@@ -125,10 +131,24 @@ function createStandInOverview(world, { route, appsOf, projectName }) {
     const projectId = decodeURIComponent(asked[1]);
     if (!world.reaches(caller, projectId)) return world.notFound("project");
     if (!READ_SCOPES.some((scope) => caller.scopes.has(scope))) return world.scopeRefusal(caller, READ_SCOPES[0]);
+    const wait = params.get("wait");
+    if (wait !== null && !(/^\d+$/u.test(wait) && Number(wait) <= WAIT_MOST)) {
+      return failure(400, "invalid_request", `wait is a whole number of seconds from 0 to ${WAIT_MOST}.`, { field: "wait" });
+    }
     return overviewOf(caller, projectId, params.getAll("tag"));
   }
 
-  return Object.freeze({ request });
+  /**
+   * How many seconds a read answered so is held for a change: its `wait` where it asked `since` the version it answers,
+   * else none.
+   * @param {{ method: string, path: string, params: URLSearchParams }} asked @param {{ status: number, body: any }} answered
+   */
+  function waitOf({ method, path, params }, answered) {
+    if (method !== "GET" || !OVERVIEW_PATH.test(path) || answered.status !== 200 || params.get("since") !== answered.body.version) return 0;
+    return Number(params.get("wait") ?? 0);
+  }
+
+  return Object.freeze({ request, waitOf });
 }
 
-export { OVERVIEW_MOST, createStandInOverview };
+export { OVERVIEW_MOST, WAIT_MOST, createStandInOverview };

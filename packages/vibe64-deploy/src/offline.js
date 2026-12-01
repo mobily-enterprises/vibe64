@@ -6,18 +6,20 @@
 import { reporterOf } from "./report.js";
 import { backoffPauses, deployError, retryable } from "./steps.js";
 
-// How long takeOffline waits between reads of the provider while the services go, and how many reads it makes: an
-// instance leaving drains first (mobilynet's 30 seconds and its stop signal's as long again; AWS's load balancer its
-// 300), so ten minutes in all.
+// How long takeOffline waits between reads of the provider while the services go, how many reads it makes and for how
+// long: an instance leaving drains first (mobilynet's 30 seconds and its stop signal's as long again; AWS's load
+// balancer its 300), so ten minutes in all, a read that waits for a change taking up to 20 seconds of them.
 const OFFLINE_PAUSE_MS = 5_000;
 const OFFLINE_READS = 120;
+const OFFLINE_MS = 10 * 60_000;
 
 /**
  * Takes the environment's services down, the public one first: their services go, every resource and its data stay.
  * Once each delete is asked the record without them is kept (`save`); then the provider is read again (`pause` between
- * reads) until it lists none of them, each instance having drained, and the record is answered. A provider still
- * removing some after `maxReads` reads is refused `production_deploy_offline_unfinished`, naming them: the record kept says
- * they are gone, and the provider finishes removing them by itself.
+ * reads, each after the first answered once something changed) until it lists none of them, each instance having
+ * drained, and the record is answered. A provider still removing some after `maxReads` reads or ten minutes is refused
+ * `production_deploy_offline_unfinished`, naming them: the record kept says they are gone, and the provider finishes
+ * removing them by itself.
  * @param {any} adapter @param {any} record
  * @param {{ save?: (record: any) => Promise<any> | any, pause?: () => Promise<void> | void, maxReads?: number, report?: (event: any) => unknown }} [options]
  *   `report` told each delete as it starts and ends, the wait, each service gone (`{ kind: "gone", service, words }`),
@@ -45,10 +47,12 @@ async function takeOffline(adapter, record, {
   let left = [...going.values()];
   let waiting = null;
   let failedReads = 0;
-  for (let read = 0; read < maxReads; read += 1) {
+  const until = Date.now() + OFFLINE_MS;
+  for (let read = 0; read < maxReads && Date.now() < until; read += 1) {
     let listed;
     try {
-      listed = await adapter.inventory({ fresh: true });
+      // After its first, each read is answered once something changed (the adapter's `wait`).
+      listed = await adapter.inventory({ fresh: true, wait: read > 0 });
       failedReads = 0;
     } catch (error) {
       if (!retryable(error)) throw error;

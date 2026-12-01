@@ -816,6 +816,24 @@ two-service Stack 35 where the lists cost 93 (20 reads of the overview for 21 of
 the picture); an older mobilynet's page sends its 13 and one overview asked
 every 5 minutes.
 
+A Deploy's read right after a wait step, and each of Take offline's reads after
+its first, asks the overview to wait for a change (`inventory({ fresh: true,
+wait: true, signal })`): the client sends `since` the version its reader read
+last (the reads with the same `signal`, the Deploy's, or with none; so another
+Deploy's read in between, or a page's, never makes it miss a change) and
+`wait=20`, and mobilynet holds the read until its version is another, or 20
+seconds (its docs/stages/project-overview.md, "Waiting for a change"). Such a
+read is answered first, on its own, the moment's other lists taking its answer,
+and a page's read never joins it, so the card never waits with a Deploy. The
+Deploy's `signal` is the owner's Stop: it cuts the read short and the Deploy
+stops at once. A signal once aborted asks no more waits of that Deploy. While
+nothing changes, a Deploy that waits read the overview 12 times a minute (after
+every 5-second pause) and now about 2.4 (tests/server/vibe64DeployMobilynetReads.unit.test.js,
+at 40 ms a stand-in second: 11 against 3). The stand-in holds such a read as
+mobilynet does, looking again each of its seconds (`secondMs`, a real one by
+default), and ends it when its asker aborts; `holding()` counts those held.
+Take offline waits ten minutes at most, however long its reads take.
+
 A Deploy first reads how each refresh
 the Deploy before it started, and never read, ended (`settleLastRun`: that one
 stopped in its wait): one that failed or was aborted is let go as that Deploy
@@ -829,7 +847,7 @@ target, so the next Deploy's public service takes it): it keeps the record witho
 them (`save`) once each delete is asked, then reads the provider again
 (`pause` between reads, 5 seconds unless given) until it lists none of them,
 and returns. A provider still removing some after `maxReads` reads (120 unless
-given) is refused `production_deploy_offline_unfinished`, naming them; they take no
+given) or ten minutes is refused `production_deploy_offline_unfinished`, naming them; they take no
 new requests by then, and the provider finishes by itself. `deleteResource()`
 deletes a disconnected resource and its data only when the owner typed its
 name.
@@ -890,7 +908,8 @@ queued 25 minutes behind another build of its project waiting for a build
 server with its base, and nothing could end it). `deploy()` takes
 `stopAsked`, which answers once whether the owner asked to stop since it was
 last called; the Deploy asks it at each step's boundary, and the host wakes
-it from its pause so the boundary comes at once. `deployStopOf(adapter,
+it from its pause so the boundary comes at once, and aborts its `signal`, which
+ends a read waiting for the provider to change. `deployStopOf(adapter,
 record)` (`stop.js`) decides, from the record as the Deploy kept it last:
 
 - a run not deploying holds nothing open: allowed, with nothing to stop;

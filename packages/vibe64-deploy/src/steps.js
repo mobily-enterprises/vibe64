@@ -684,6 +684,9 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
  * @param {string} options.holder who holds the lease, such as "Vibe64 on my-workstation"
  * @param {(record: any) => Promise<any> | any} [options.save] keeps the record after each step, answering it as kept
  * @param {() => Promise<void> | void} [options.pause] between steps, while the provider works
+ * @param {AbortSignal} [options.signal] the owner's Stop: it ends a read waiting for the provider to change (an
+ *   adapter's `inventory({ wait })`, asked after a wait, since this Deploy's read before: its reads carry it), so the
+ *   stop comes at once
  * @param {(event: any) => unknown} [options.report] told each step as it starts and ends (`{ at, kind: "step", phase:
  *   "start" | "done" | "refused", step, words, service?, resource?, refresh?, message? }`), each wait when its words
  *   change (`{ kind: "wait", words }`), each call tried again (`{ kind: "retry", words, message }`) and the end (`{ kind:
@@ -701,7 +704,7 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
  */
 async function deploy({
   adapter, needs, record: start, choices = {}, decisions = {}, planHash, release, holder, save = (kept) => kept, pause = () => {}, report = () => {},
-  stopAsked = () => false, secrets = null, maxSteps = 1000
+  stopAsked = () => false, secrets = null, maxSteps = 1000, signal = null
 }) {
   const masking = maskingReport(report);
   const tell = reporterOf(masking.report);
@@ -758,11 +761,14 @@ async function deploy({
         }
       }
       let observed;
+      // After a wait, the provider answers once something changed; the owner's Stop cuts that read short.
+      const waits = waiting !== null && !signal?.aborted;
       try {
         // mobilynet's picture as it is now, never one kept for a page: each step goes on from what the last one made.
-        observed = await adapter.inventory({ fresh: true });
+        observed = await adapter.inventory({ fresh: true, wait: waits, signal });
         failedReads = 0;
       } catch (error) {
+        if (waits && signal?.aborted) continue;
         // The provider may answer later (a long build keeps it busy): read it again, waiting longer each time.
         if (!retryable(error)) throw error;
         failedReads += 1;

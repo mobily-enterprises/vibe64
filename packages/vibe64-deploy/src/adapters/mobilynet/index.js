@@ -184,13 +184,17 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
    * healthy count, internal name, connections, last error and the names its routes send it (`hosts`), a resource with
    * its kind, state and the links mobilynet holds of it (`links`, null for a hosted service Vibe64 didn't make). Read
    * once for every part of a page that asks at once (the client keeps it a moment); `fresh` asks mobilynet again, as a
-   * Deploy does between its steps. Its lists are one moment of the project's picture (client.js picture), which
+   * Deploy does between its steps, and `wait` with it asks once something changed since its reader's read before (the
+   * reads with the same `signal`, or with none), mobilynet holding the read up to 20 seconds until it has, `signal`
+   * ending it early (as no answer). Its lists are one moment of the project's picture (client.js picture), which
    * mobilynet's overview answers in one read.
-   * @param {{ fresh?: boolean }} [asked]
+   * @param {{ fresh?: boolean, wait?: boolean, signal?: AbortSignal | null }} [asked]
    */
-  async function inventory({ fresh = false } = {}) {
-    const picture = calls.picture({ fresh });
-    const [services, listed] = await Promise.all([picture.listServices(), picture.listHostedServices()]);
+  async function inventory({ fresh = false, wait = false, signal } = {}) {
+    const picture = calls.picture({ fresh, wait, signal });
+    // A read that waits for a change is answered first, on its own: the moment's other lists then take its answer.
+    const waited = wait ? await picture.listServices() : null;
+    const [services, listed] = await Promise.all([waited ?? picture.listServices(), picture.listHostedServices()]);
     const hosted = listed.filter((one) => one.state !== "deleted");
     const links = await Promise.all(hosted.map((one) => linksHeld(picture, one)));
     return [
