@@ -666,13 +666,13 @@ function proofSessions(t) {
   const sourceOf = (name) => path.join(root, name, "sessions", "active", `session-${name}`, "source");
   for (const name of ["a", "b"]) {
     mkdirSync(sourceOf(name), { recursive: true, mode: 0o2770 });
-    writeFileSync(path.join(sourceOf(name), "secret"), `session-${name}-source\n`);
+    writeFileSync(path.join(sourceOf(name), "secret"), `session-${name}-source`);
   }
   const sources = JSON.stringify([sourceOf("a"), sourceOf("b")]);
   const [tempA, tempB] = JSON.parse(asEditor(`const made = [];
     for (const source of ${sources}) made.push(await prepareSessionTempFolder(source));
     console.log(JSON.stringify(made));`));
-  writeFileSync(path.join(tempB, "secret"), "session-b-temp\n");
+  writeFileSync(path.join(tempB, "secret"), "session-b-temp");
   t.after(() => {
     asEditor(`for (const source of ${sources}) await removeSessionTempFolder(source);`);
     rmSync(root, { force: true, recursive: true });
@@ -762,7 +762,7 @@ test("a session's command sees its own session's attachments alone, of the sessi
   }
   t.after(() => rmSync(path.join(helpers, "files"), { force: true, recursive: true }));
   const run = asViewedSession(sessions, `cat ${quoted(path.join(attachmentsOf("a"), "upload.txt"))}; echo; ` +
-    `cat ${quoted(path.join(attachmentsOf("b"), "upload.txt"))}; echo; { echo b > ${quoted(path.join(attachmentsOf("a"), "added"))} && echo wrote; } || true`,
+    `cat ${quoted(path.join(attachmentsOf("b"), "upload.txt"))}; echo; echo b > ${quoted(path.join(attachmentsOf("a"), "added"))} && echo wrote`,
   { hide: [helpers], read: [attachmentsOf("a")], write: [sessions.sourceOf("a")] });
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual({

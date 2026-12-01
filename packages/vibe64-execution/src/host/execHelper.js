@@ -21,7 +21,6 @@ import {
   safeUsername
 } from "./hostAccounts.js";
 import { handleManagedExecutionOperation, runManagedExecutionPayload } from "./managedExecution.js";
-import { sessionReachAnswer } from "./executionView.js";
 import {
   addPerson,
   assertActablePerson,
@@ -106,16 +105,6 @@ async function main() {
       throw new Error("Usage: vibe64-exec-helper add-person <workspace> <username>");
     }
     addPerson(process.argv[3], process.argv[4]);
-    return;
-  }
-  // What the installed helper keeps sessions from, which a host reads before it rotates secrets: exactly `allow-list`
-  // once every unit it starts for the daemon or a person sees only its own view (executionView.js). A helper from
-  // before this answer refuses the operation, so it never reads as one.
-  if (process.argv[2] === "session-reach") {
-    if (process.argv.length !== 3) {
-      throw new Error("Usage: vibe64-exec-helper session-reach");
-    }
-    process.stdout.write(`${sessionReachAnswer()}\n`);
     return;
   }
   // At every start of a host whose helper units live outside systemd's own folder, before its services start.
