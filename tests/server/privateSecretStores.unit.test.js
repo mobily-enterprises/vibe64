@@ -1,21 +1,23 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import * as stateUpgrades from "../../packages/vibe64-core/src/server/stateUpgrades.js";
 
-// The stores that may hold secrets move into the editor's private state (editor-private below the state root), which
-// every session, agent and Preview has hidden: the numbered upgrade 20261201-private-secret-stores copies each file a
-// store holds in the old place to the same path there, reads it back and compares it, and records it; the editor's
-// start does the same for state whose ledger waits for that upgrade alone. What the engines keep for their own use
-// stays where they run. The release after removes each old copy whose private copy is verified
-// (20261202-former-secret-stores-removed), and refuses, naming each file and why and never a value, before removing
-// anything, where one is not.
+// The stores that may hold secrets live in the editor's private state (editor-private below the state root), which
+// every session, agent and Preview has hidden. The numbered upgrade 20261201-private-secret-stores moves each there by
+// rename on the same filesystem, never by copy: a store that is its own folder (the upgrades' backups, each finished
+// archive bundle) in one rename; a store whose files sit beside what stays (AI keys, Env values, Colleague transcripts)
+// gathered once, file by file, into a fixed-name folder in the private state that is renamed into place whole, so each
+// store is there complete or not at all. Nothing is read, hashed or copied, and no old copy is kept. On state release
+// 20's copy reached, 20261202-former-secret-stores-removed deletes the old copies it recorded, unread.
 const MOVE_ID = "20261201-private-secret-stores";
 const REMOVAL_ID = "20261202-former-secret-stores-removed";
+const REVISIONS_ID = "20261130-chat-history-revisions";
 const SECRET = "fixture-only-secret-value";
+const BUNDLE = "project-archives/alpha/20261101T100000000Z-alpha";
 
 const storeFiles = {
   "ai-connections/connections.json": JSON.stringify({ version: 1, providers: { deepseek: { apiKey: `${SECRET}-opencode` } } }),
@@ -25,16 +27,16 @@ const storeFiles = {
   "colleague/NDI/conversation.json": JSON.stringify({ schemaVersion: 3, conversationLog: [{ text: `${SECRET}-colleague` }] }),
   "colleague/NDI/learn/lobby.json": JSON.stringify({ schemaVersion: 3, conversationLog: [{ text: `${SECRET}-learn` }] }),
   "upgrades/backups/20261006-colleague-conversation-history/NDI/conversation.json": `${SECRET}-backup`,
-  "project-archives/alpha/20261101T100000000Z-alpha/manifest.json": JSON.stringify({ slug: "alpha" }),
-  "project-archives/alpha/20261101T100000000Z-alpha/lifecycle.json": JSON.stringify({ kind: "vibe64.project-archive-lifecycle", slug: "alpha",
+  [`${BUNDLE}/manifest.json`]: JSON.stringify({ slug: "alpha" }),
+  [`${BUNDLE}/lifecycle.json`]: JSON.stringify({ kind: "vibe64.project-archive-lifecycle", slug: "alpha",
     steps: { "resources-removed": true, "source-removed": true, "state-removal-started": true, "state-removed": true } }),
-  "project-archives/alpha/20261101T100000000Z-alpha/runtime-state.tgz": `${SECRET}-archive`,
-  "project-archives/alpha/20261101T100000000Z-alpha/databases/app.sql.gz": `${SECRET}-dump`,
+  [`${BUNDLE}/runtime-state.tgz`]: `${SECRET}-archive`,
+  [`${BUNDLE}/databases/app.sql.gz`]: `${SECRET}-dump`,
   // From before the lifecycle journal: a bundle with its manifest is finished.
   "project-archives/old/20261001T100000000Z-old/manifest.json": JSON.stringify({ slug: "old" }),
   "project-archives/old/20261001T100000000Z-old/source.tgz": `${SECRET}-old-archive`
 };
-// Beside the stores, and never copied: what the engines run with, what holds no secret, and an archive still being built.
+// Beside the stores, and never moved: what the engines run with, what holds no secret, and an archive still being built.
 const otherFiles = {
   "ai-connections/codex/deepseek/home/.codex/config.toml": "engine runtime copy",
   "ai-connections/codex/deepseek/auth/codex/status.json": JSON.stringify({ connected: true }),
@@ -47,8 +49,6 @@ const otherFiles = {
     steps: { "source-archived": true } }),
   "project-archives/beta/20261102T100000000Z-beta/source.tgz": "being built"
 };
-
-const sha256 = text => createHash("sha256").update(text).digest("hex");
 
 async function put(systemRoot, files) {
   for (const [relative, contents] of Object.entries(files)) {
@@ -65,7 +65,7 @@ async function exists(file) {
 }
 
 /** State whose ledger records every upgrade before the stores' move (pending is how many more wait before it). */
-async function stateBeforeTheMove(t, { pending = 0 } = {}) {
+async function stateBeforeTheMove(t, { pending = 0, files = { ...storeFiles, ...otherFiles } } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-private-stores-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const systemRoot = path.join(root, "state");
@@ -74,192 +74,349 @@ async function stateBeforeTheMove(t, { pending = 0 } = {}) {
   const ledger = JSON.parse(await readFile(ledgerPath, "utf8"));
   const at = ledger.applied.findIndex(entry => entry.id === MOVE_ID);
   assert.deepEqual(ledger.applied.slice(at).map(entry => entry.id), [MOVE_ID, REMOVAL_ID],
-    "the stores' move is followed only by the removal of their old copies");
+    "the stores' move is followed only by the removal of release 20's old copies");
+  const ids = ledger.applied.map(entry => entry.id);
   ledger.applied = ledger.applied.slice(0, at - pending);
   await writeFile(ledgerPath, JSON.stringify(ledger));
-  await put(systemRoot, { ...storeFiles, ...otherFiles });
+  await put(systemRoot, files);
   const messages = [];
   return {
     root,
     systemRoot,
     ledgerPath,
     messages,
+    release19Ids: ids.slice(0, at),
     report: (level, message) => messages.push({ level, message }),
-    privatePath: relative => path.join(systemRoot, "editor-private", relative)
+    privatePath: relative => path.join(systemRoot, "editor-private", relative),
+    statePath: relative => path.join(systemRoot, relative),
+    readLedger: async () => JSON.parse(await readFile(ledgerPath, "utf8"))
   };
 }
 
-/** Every store's file copied into the private state; its old copy still there (removed: false) or gone. */
-async function assertCopied(f, { removed = false } = {}) {
-  for (const [relative, contents] of Object.entries(storeFiles)) {
+/** Each store file's inode where it is now: a rename keeps it, a copy never does. */
+async function inodes(f, files = storeFiles) {
+  return Object.fromEntries(await Promise.all(Object.keys(files).map(async relative => [relative, (await lstat(f.statePath(relative))).ino])));
+}
+
+/** Every store's file is in the private state, the same file (its inode) it was, with the editor's modes. */
+async function assertMoved(f, before, files = storeFiles) {
+  for (const [relative, contents] of Object.entries(files)) {
+    const info = await lstat(f.privatePath(relative));
+    assert.equal(info.ino, before[relative], `${relative} was renamed, not copied`);
+    assert.equal(info.mode & 0o777, 0o600, relative);
     assert.equal(await readFile(f.privatePath(relative), "utf8"), contents, relative);
-    assert.equal((await stat(f.privatePath(relative))).mode & 0o777, 0o600, relative);
-    // The old copy stays, unread, until the release after removes it.
-    if (removed) assert.equal(await exists(path.join(f.systemRoot, relative)), false, relative);
-    else assert.equal(await readFile(path.join(f.systemRoot, relative), "utf8"), contents, relative);
+    assert.equal(await exists(f.statePath(relative)), false, `${relative} left the old place`);
   }
   for (const [relative, contents] of Object.entries(otherFiles)) {
     assert.equal(await exists(f.privatePath(relative)), false, relative);
-    assert.equal(await readFile(path.join(f.systemRoot, relative), "utf8"), contents, relative);
+    assert.equal(await readFile(f.statePath(relative), "utf8"), contents, relative);
   }
-  assert.equal((await stat(f.privatePath("ai-connections"))).mode & 0o777, 0o700);
-  const record = JSON.parse(await readFile(f.privatePath("converted-stores.json"), "utf8"));
-  assert.deepEqual(record, { version: 1, allStores: true, copied: Object.fromEntries(Object.entries(storeFiles)
-    .map(([relative, contents]) => [relative, sha256(contents)])) });
+  for (const folder of ["ai-connections", "ai-connections/codex", "projects", "projects/alpha/env", "colleague/NDI/learn",
+    "upgrades/backups", "project-archives/alpha", BUNDLE, `${BUNDLE}/databases`]) {
+    assert.equal((await stat(f.privatePath(folder))).mode & 0o777, 0o700, folder);
+  }
+  const left = (await readdir(f.privatePath(""))).filter(name => name.endsWith("-gathering") || name === "converted-stores.json");
+  assert.deepEqual(left, [], "no gathering folder and no record is left");
   assert.doesNotMatch(JSON.stringify(f.messages), new RegExp(SECRET, "u"), "no value is ever reported");
 }
 
-test("the upgrades' check copies and removes nothing; their apply copies every store's file into the private state, read back and recorded, then removes each old copy and the folders only a store held", async t => {
+/** Whether release 19 starts on the ledger: its readLedger's check, word for word (stateUpgrades.js at f564a1692). */
+function release19Accepts(ledger, knownIds) {
+  return !(ledger?.version !== 1 || !Array.isArray(ledger.applied) || ledger.applied.length > knownIds.length ||
+    ledger.applied.some((entry, index) => entry?.id !== knownIds[index] ||
+      typeof entry?.completedAt !== "string" || !Number.isFinite(Date.parse(entry.completedAt))));
+}
+
+test("the check moves nothing; the apply renames every store into the private state, whole or gathered, reading and copying nothing", async t => {
   const f = await stateBeforeTheMove(t);
-  const before = await Promise.all(Object.keys(storeFiles).map(relative => readFile(path.join(f.systemRoot, relative), "utf8")));
-  // In one run, the removal's check counts the files the move will copy as verified by that copy.
+  const before = await inodes(f);
+  // Unreadable files still move: the move never reads one.
+  await chmod(f.statePath("ai-connections/claude/zai/connection.json"), 0o000);
+  await chmod(f.statePath(`${BUNDLE}/runtime-state.tgz`), 0o000);
   assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, report: f.report })).pending, [MOVE_ID, REMOVAL_ID]);
-  assert.deepEqual((await readdir(path.join(f.systemRoot, "editor-private"))).sort(), ["upgrades"]);
-  assert.deepEqual(await Promise.all(Object.keys(storeFiles).map(relative => readFile(path.join(f.systemRoot, relative), "utf8"))), before);
-  assert.ok(f.messages.some(({ message }) => message.includes("AI connection key file(s) to copy")), JSON.stringify(f.messages));
+  assert.deepEqual((await readdir(f.privatePath(""))).sort(), ["upgrades"]);
+  assert.deepEqual(await inodes(f), before);
+  const checked = f.messages.map(({ message }) => message).join("\n");
+  for (const line of ["3 AI connection key file(s) to move", "1 Development Env value file(s) to move", "2 Colleague transcript(s) to move",
+    "1 state upgrade backups folder(s) to move", "2 finished project archive(s) to move"]) {
+    assert.ok(checked.includes(line), `${line}\n${checked}`);
+  }
 
   assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied,
     [MOVE_ID, REMOVAL_ID]);
-  await assertCopied(f, { removed: true });
-  // The apply took the earlier upgrades' backup in first, before any upgrade ran (an upgrade reads its earlier backups
-  // there), exactly once; the upgrade then copied the other stores' files and found that one copied already.
-  const count = Object.keys(storeFiles).length;
-  assert.deepEqual(f.messages.filter(({ message }) => /Copied \d+ state upgrade backup/u.test(message)).map(({ message }) => message),
-    ["Copied 1 state upgrade backup file(s) into the editor's private state, each read back and compared."]);
-  assert.ok(f.messages.some(({ message }) => message ===
-    `${MOVE_ID}: ${count - 1} file(s) copied into the editor's private state; 1 copied already.`), JSON.stringify(f.messages));
-  // The removal then removed every old copy, that backup's included.
-  assert.ok(f.messages.some(({ message }) => message === `${REMOVAL_ID}: ${count} old file(s) removed from below the state root.`),
+  await assertMoved(f, before);
+  assert.ok(f.messages.some(({ message }) => message === `${MOVE_ID}: 9 item(s) moved into the editor's private state by rename; nothing was copied.`),
     JSON.stringify(f.messages));
+  assert.ok(f.messages.some(({ message }) => message.startsWith(`${REMOVAL_ID}: 0 old file(s)`)), JSON.stringify(f.messages));
+  // The folders only a store held go; never an engine's home, a Colleague thread's folder, a folder holding anything
+  // else, or where an archive is built.
   for (const emptied of ["upgrades", "project-archives/alpha", "project-archives/old"]) {
-    assert.equal(await exists(path.join(f.systemRoot, emptied)), false, emptied);
+    assert.equal(await exists(f.statePath(emptied)), false, emptied);
   }
-  // Never an engine's home, a Colleague thread's folder, a folder holding anything else, or where an archive is built.
   for (const kept of ["project-archives/beta", "projects/alpha/env", "ai-connections/codex/deepseek/home", "colleague/NDI/learn/lobby"]) {
-    assert.equal(await exists(path.join(f.systemRoot, kept)), true, kept);
+    assert.equal(await exists(f.statePath(kept)), true, kept);
   }
-  // Once recorded, a file is never copied again: a key the person removed since stays removed, even after a start.
-  await rm(f.privatePath("ai-connections/codex/deepseek/connection.json"));
+  // The ledger is a whole one, which release 19 refuses (it knows neither upgrade).
+  const ledger = await f.readLedger();
+  assert.deepEqual(ledger.applied.slice(-2).map(entry => entry.id), [MOVE_ID, REMOVAL_ID]);
+  assert.equal(release19Accepts(ledger, f.release19Ids), false);
+  // Once recorded, nothing moves again: a file that turns up in the old place since stays there, never taken in.
+  await put(f.systemRoot, { "ai-connections/codex/deepseek/connection.json": JSON.stringify({ apiKey: "planted" }) });
   assert.equal(await stateUpgrades.convertFormerStoresAtStart({ systemRoot: f.systemRoot, report: f.report }), "moved");
   assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied, []);
-  assert.equal(await exists(f.privatePath("ai-connections/codex/deepseek/connection.json")), false);
+  assert.equal(await readFile(f.privatePath("ai-connections/codex/deepseek/connection.json"), "utf8"), storeFiles["ai-connections/codex/deepseek/connection.json"]);
 });
 
-test("the editor's start copies the stores of state that waits for the move alone, and leaves earlier pending upgrades to the command", async t => {
-  const earlier = await stateBeforeTheMove(t, { pending: 1 });
-  assert.equal(await stateUpgrades.convertFormerStoresAtStart({ systemRoot: earlier.systemRoot, report: earlier.report }), "pending");
-  assert.equal(await exists(earlier.privatePath("ai-connections")), false);
-
-  const f = await stateBeforeTheMove(t);
-  assert.equal(await stateUpgrades.convertFormerStoresAtStart({ systemRoot: f.systemRoot, report: f.report }), "converted");
-  await assertCopied(f);
-  // The command's upgrade then finds every file copied already, and records the move; the next removes the old copies.
-  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied,
-    [MOVE_ID, REMOVAL_ID]);
-  assert.ok(f.messages.some(({ message }) => message.includes(`0 file(s) copied into the editor's private state; ${Object.keys(storeFiles).length} copied already`)),
-    JSON.stringify(f.messages));
-  await assertCopied(f, { removed: true });
-});
-
-test("a private copy is never replaced, and a link where a store should be is never followed: each is named, never its value, and refuses the removal", async t => {
-  const f = await stateBeforeTheMove(t);
-  const privateKey = JSON.stringify({ apiKey: "fixture-only-private-key" });
-  await mkdir(path.dirname(f.privatePath("ai-connections/codex/deepseek/connection.json")), { recursive: true });
-  await writeFile(f.privatePath("ai-connections/codex/deepseek/connection.json"), privateKey);
-  const outside = path.join(f.root, "outside");
-  await mkdir(path.join(outside, "env"), { recursive: true });
-  await writeFile(path.join(outside, "env/user-values.json"), JSON.stringify({ value: `${SECRET}-outside` }));
-  await mkdir(path.join(f.systemRoot, "projects/gamma"), { recursive: true });
-  await symlink(path.join(outside, "env"), path.join(f.systemRoot, "projects/gamma/env"));
-  await symlink(outside, path.join(f.systemRoot, "colleague/elsewhere"));
-
-  assert.equal(await stateUpgrades.convertFormerStoresAtStart({ systemRoot: f.systemRoot, report: f.report }), "converted");
-  assert.equal(await readFile(f.privatePath("ai-connections/codex/deepseek/connection.json"), "utf8"), privateKey);
-  assert.equal(await exists(f.privatePath("projects/gamma")), false);
-  assert.equal(await exists(f.privatePath("colleague/elsewhere")), false);
-  const warnings = f.messages.filter(({ level }) => level === "warning").map(({ message }) => message).join("\n");
-  assert.match(warnings, /ai-connections\/codex\/deepseek\/connection\.json differs from its copy in the editor's private state/u);
-  assert.match(warnings, /projects\/gamma\/env is a link or another kind of file/u);
-  assert.match(warnings, /colleague\/elsewhere is a link or another kind of file/u);
-  assert.doesNotMatch(JSON.stringify(f.messages), /fixture-only/u, "no value is ever reported");
-  const record = JSON.parse(await readFile(f.privatePath("converted-stores.json"), "utf8"));
-  assert.equal(Object.hasOwn(record.copied, "ai-connections/codex/deepseek/connection.json"), false, "a kept file is not recorded as copied");
-  // The command's removal refuses each of them, check and apply alike, before anything is removed or recorded.
-  const ledger = await readFile(f.ledgerPath, "utf8");
-  const refused = error => error.message.includes("ai-connections/codex/deepseek/connection.json: differs from its copy") &&
-    error.message.includes("projects/gamma/env: a link or another kind of file") &&
-    error.message.includes("colleague/elsewhere: a link or another kind of file") && !/fixture-only/u.test(error.message);
-  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, report: f.report }), refused);
-  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report }), refused);
-  assert.equal(await readFile(f.ledgerPath, "utf8"), ledger);
-  for (const [relative, contents] of Object.entries(storeFiles)) {
-    assert.equal(await readFile(path.join(f.systemRoot, relative), "utf8"), contents, relative);
-  }
-});
-
-test("an apply takes the earlier upgrades' backups in before any upgrade runs, and writes each new backup in the private state", async t => {
-  // The upgrade before the move is pending, and reads its own earlier backups (a retry's) where the runner keeps them.
+test("an upgrade before the move keeps its backups where its time kept them, and the move takes them in with the folder", async t => {
   const f = await stateBeforeTheMove(t, { pending: 1 });
+  const before = await inodes(f);
   const runs = [];
   const result = await stateUpgrades.runStateUpgrades({
     systemRoot: f.systemRoot,
     apply: true,
     report: f.report,
     upgradeChatHistoryRevisions: async ({ backupRoot, apply }) => {
-      runs.push({ apply, backupRoot, earlier: await readFile(f.privatePath(
-        "upgrades/backups/20261006-colleague-conversation-history/NDI/conversation.json"), "utf8").catch(() => "") });
+      runs.push({ apply, backupRoot, earlier: await readFile(path.join(path.dirname(backupRoot),
+        "20261006-colleague-conversation-history/NDI/conversation.json"), "utf8") });
+      if (apply) await put(f.systemRoot, { [`upgrades/backups/${REVISIONS_ID}/manifest.json`]: "{}" });
     }
   });
-  assert.deepEqual(result.applied, ["20261130-chat-history-revisions", MOVE_ID, REMOVAL_ID]);
+  assert.deepEqual(result.applied, [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
   assert.deepEqual(runs.map(({ apply }) => apply), [false, true]);
   for (const { backupRoot, earlier } of runs) {
-    assert.equal(backupRoot, f.privatePath("upgrades/backups/20261130-chat-history-revisions"));
-    assert.equal(earlier, `${SECRET}-backup`, "the earlier backups are in the private state before the upgrade runs");
+    assert.equal(backupRoot, f.statePath(`upgrades/backups/${REVISIONS_ID}`));
+    assert.equal(earlier, `${SECRET}-backup`);
   }
-  await assertCopied(f, { removed: true });
+  await assertMoved(f, before);
+  assert.equal(await readFile(f.privatePath(`upgrades/backups/${REVISIONS_ID}/manifest.json`), "utf8"), "{}");
 });
 
-test("an old copy that is not verified refuses the removal, check and apply, naming each and never its value; an archive the archiver has not moved in is left to it", async t => {
+test("the editor's start moves the stores of state that waits for the move alone, records it, and leaves earlier pending upgrades to the command", async t => {
+  const earlier = await stateBeforeTheMove(t, { pending: 1 });
+  assert.equal(await stateUpgrades.convertFormerStoresAtStart({ systemRoot: earlier.systemRoot, report: earlier.report }), "pending");
+  assert.equal(await exists(earlier.privatePath("ai-connections")), false);
+
   const f = await stateBeforeTheMove(t);
-  // The release before copied the stores and recorded its upgrade.
+  const before = await inodes(f);
   assert.equal(await stateUpgrades.convertFormerStoresAtStart({ systemRoot: f.systemRoot, report: f.report }), "converted");
-  const ledger = JSON.parse(await readFile(f.ledgerPath, "utf8"));
-  ledger.applied.push({ id: MOVE_ID, completedAt: new Date().toISOString() });
-  await writeFile(f.ledgerPath, JSON.stringify(ledger));
-  // Since then: a key changed where an older release put back kept it, a file a session planted, a link, a private
-  // transcript the person changed whose old copy is still the one copied (verified: it goes), and an archive finished
-  // where it is built, which the archiver moves in itself.
-  await writeFile(path.join(f.systemRoot, "ai-connections/codex/deepseek/connection.json"), JSON.stringify({ apiKey: `${SECRET}-changed` }));
-  await put(f.systemRoot, { "projects/beta/env/user-values.json": JSON.stringify({ value: `${SECRET}-planted` }) });
-  await symlink(path.join(f.root, "outside"), path.join(f.systemRoot, "colleague/elsewhere"));
-  await writeFile(f.privatePath("colleague/NDI/conversation.json"), "{}");
-  const building = {
-    "project-archives/gamma/20261202T100000000Z-gamma/manifest.json": JSON.stringify({ slug: "gamma" }),
-    "project-archives/gamma/20261202T100000000Z-gamma/lifecycle.json": JSON.stringify({ kind: "vibe64.project-archive-lifecycle",
-      slug: "gamma", steps: { "resources-removed": true, "source-removed": true, "state-removal-started": true } }),
-    "project-archives/gamma/20261202T100000000Z-gamma/runtime-state.tgz": `${SECRET}-gamma`
-  };
-  await put(f.systemRoot, building);
-  const before = await Promise.all(Object.keys(storeFiles).map(relative => readFile(path.join(f.systemRoot, relative), "utf8")));
-  const refused = error => error.message.includes("ai-connections/codex/deepseek/connection.json: changed since it was copied") &&
-    error.message.includes("projects/beta/env/user-values.json: never copied into the editor's private state") &&
-    error.message.includes("colleague/elsewhere: a link or another kind of file") &&
-    !error.message.includes("colleague/NDI/conversation.json") && !error.message.includes("gamma") && !error.message.includes(SECRET);
+  assert.deepEqual((await f.readLedger()).applied.at(-1).id, MOVE_ID, "the start records the move as the command would");
+  // The command then has only the removal of release 20's old copies left, which finds none.
+  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied, [REMOVAL_ID]);
+  await assertMoved(f, before);
+});
+
+test("a link, a special file or a file with another name where a store moves is refused, naming each and never its value; a link where a folder would be is left, unread", async t => {
+  const f = await stateBeforeTheMove(t);
+  // Each is refused: a second name for a key (a session holding it would reach it once moved), a link and a FIFO in
+  // a folder that moves whole.
+  await link(f.statePath("ai-connections/codex/deepseek/connection.json"), path.join(f.root, "second-name"));
+  await symlink(path.join(f.root, "outside"), f.statePath("upgrades/backups/20261006-colleague-conversation-history/elsewhere"));
+  execFileSync("mkfifo", [f.statePath(`${BUNDLE}/pipe`)]);
+  // Left where it is and named: a link where a project's env folder or a Colleague owner's folder would be.
+  const outside = path.join(f.root, "outside");
+  await mkdir(path.join(outside, "env"), { recursive: true });
+  await writeFile(path.join(outside, "env/user-values.json"), JSON.stringify({ value: `${SECRET}-outside` }));
+  await mkdir(f.statePath("projects/gamma"), { recursive: true });
+  await symlink(path.join(outside, "env"), f.statePath("projects/gamma/env"));
+  await symlink(outside, f.statePath("colleague/elsewhere"));
+  const ledger = await readFile(f.ledgerPath, "utf8");
+  const before = await inodes(f);
+  const refused = error => error.code === "vibe64_private_stores_refused" &&
+    error.message.includes("ai-connections/codex/deepseek/connection.json: has another name") &&
+    error.message.includes("upgrades/backups/20261006-colleague-conversation-history/elsewhere: a link") &&
+    error.message.includes(`${BUNDLE}/pipe: not a plain file or folder`) &&
+    !error.message.includes("projects/gamma") && !/fixture-only/u.test(error.message);
   await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, report: f.report }), refused);
   await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report }), refused);
-  assert.deepEqual(await Promise.all(Object.keys(storeFiles).map(relative => readFile(path.join(f.systemRoot, relative), "utf8"))), before,
-    "nothing is removed");
-  // Inspected and settled by hand, the next apply removes them all, and leaves the archive being moved to the archiver.
-  await rm(path.join(f.systemRoot, "ai-connections/codex/deepseek/connection.json"));
-  await rm(path.join(f.systemRoot, "projects/beta"), { recursive: true });
-  await rm(path.join(f.systemRoot, "colleague/elsewhere"));
-  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied, [REMOVAL_ID]);
-  for (const relative of Object.keys(storeFiles)) assert.equal(await exists(path.join(f.systemRoot, relative)), false, relative);
-  for (const [relative, contents] of Object.entries(building)) {
-    assert.equal(await readFile(path.join(f.systemRoot, relative), "utf8"), contents, relative);
+  assert.equal(await readFile(f.ledgerPath, "utf8"), ledger, "a refused check records nothing: the release before still starts");
+  assert.deepEqual(await inodes(f), before);
+  assert.deepEqual((await readdir(f.privatePath(""))).sort(), ["upgrades"]);
+
+  await rm(path.join(f.root, "second-name"));
+  await rm(f.statePath("upgrades/backups/20261006-colleague-conversation-history/elsewhere"));
+  await rm(f.statePath(`${BUNDLE}/pipe`));
+  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied, [MOVE_ID, REMOVAL_ID]);
+  await assertMoved(f, before);
+  assert.equal(await exists(f.privatePath("projects/gamma")), false);
+  assert.equal(await exists(f.privatePath("colleague/elsewhere")), false);
+  const warnings = f.messages.filter(({ level }) => level === "warning").map(({ message }) => message).join("\n");
+  assert.match(warnings, /projects\/gamma\/env is a link or another kind of file/u);
+  assert.match(warnings, /colleague\/elsewhere is a link or another kind of file/u);
+  assert.doesNotMatch(JSON.stringify(f.messages), /fixture-only/u, "no value is ever reported");
+});
+
+test("an apply stopped after any step leaves each store whole or not moved, no earlier release starts on it, and the next apply finishes it", async t => {
+  // Count the steps of one whole apply first.
+  const counted = await stateBeforeTheMove(t);
+  const steps = [];
+  await stateUpgrades.runStateUpgrades({ systemRoot: counted.systemRoot, apply: true, report() {},
+    privateStoresStep: async step => { steps.push(step); } });
+  // The move's own steps: each rename, and its record of a move begun; the removal's come after the move is recorded.
+  const moveSteps = steps.filter(step => !step.startsWith("removal"));
+  assert.ok(moveSteps.length >= 12, steps.join("\n"));
+  const stores = { "ai-connections": ["ai-connections/connections.json", "ai-connections/codex/deepseek/connection.json",
+    "ai-connections/claude/zai/connection.json"], projects: ["projects/alpha/env/user-values.json"],
+  colleague: ["colleague/NDI/conversation.json", "colleague/NDI/learn/lobby.json"] };
+  for (let stop = 1; stop <= moveSteps.length; stop += 1) {
+    const f = await stateBeforeTheMove(t);
+    const before = await inodes(f);
+    let count = 0;
+    await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
+      privateStoresStep: async () => {
+        if (++count === stop) throw new Error(`stopped after step ${stop}`);
+      } }), new RegExp(`stopped after step ${stop}`, "u"));
+    // A gathered store is in its private folder whole, or not at all.
+    for (const [folder, files] of Object.entries(stores)) {
+      if (await exists(f.privatePath(folder))) {
+        for (const relative of files) assert.ok(await exists(f.privatePath(relative)), `${moveSteps[stop - 1]}: ${relative}`);
+      }
+    }
+    const ledger = await f.readLedger();
+    assert.equal(ledger.applied.at(-1).id, MOVE_ID, moveSteps[stop - 1]);
+    assert.equal(Object.hasOwn(ledger.applied.at(-1), "completedAt"), false, "begun, not completed");
+    assert.equal(release19Accepts(ledger, f.release19Ids), false, `${moveSteps[stop - 1]}: release 19 refuses`);
+    assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied,
+      [MOVE_ID, REMOVAL_ID], moveSteps[stop - 1]);
+    await assertMoved(f, before);
   }
-  assert.ok(f.messages.some(({ message }) => message.includes("3 finished project archive file(s) not moved into the private state yet are left to the archiver")),
+});
+
+test("an apply stopped after the move is recorded leaves state no earlier release starts on, and the next apply has only the removal left", async t => {
+  const f = await stateBeforeTheMove(t);
+  const before = await inodes(f);
+  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
+    privateStoresStep: async step => {
+      if (step.startsWith("removal")) throw new Error("stopped after the move was recorded");
+    } }), /stopped after the move was recorded/u);
+  const ledger = await f.readLedger();
+  assert.deepEqual(ledger.applied.slice(-2).map(entry => [entry.id, Object.hasOwn(entry, "completedAt")]), [[MOVE_ID, true], [REMOVAL_ID, false]]);
+  assert.equal(release19Accepts(ledger, f.release19Ids), false);
+  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied, [REMOVAL_ID]);
+  await assertMoved(f, before);
+});
+
+test("what release 20's copy left part way, with no record of every store, is deleted, only what fits the copy's shape, and the stores move", async t => {
+  const f = await stateBeforeTheMove(t);
+  // Release 20's apply was stopped while copying: copies of some files, a temporary file, a partial record of the
+  // backups it copied first, and a copy of a key the person removed since, under release 19.
+  await put(f.systemRoot, {
+    "editor-private/upgrades/backups/20261006-colleague-conversation-history/NDI/conversation.json": `${SECRET}-backup`,
+    "editor-private/upgrades/backups/20261001-pruned-since/file.json": "{}",
+    "editor-private/ai-connections/connections.json": "stale copy",
+    "editor-private/ai-connections/gemini/key/connection.json": "a key removed since",
+    "editor-private/ai-connections/.vibe64-write-0b9f2a2e-5c1d-4f7e-8a3b-1c2d3e4f5a6b.tmp": "half",
+    [`editor-private/${BUNDLE}/manifest.json`]: "copied first",
+    "editor-private/converted-stores.json": JSON.stringify({ version: 1, copied: {} })
+  });
+  const before = await inodes(f);
+  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied, [MOVE_ID, REMOVAL_ID]);
+  await assertMoved(f, before);
+  for (const gone of ["upgrades/backups/20261001-pruned-since", "ai-connections/gemini"]) {
+    assert.equal(await exists(f.privatePath(gone)), false, gone);
+  }
+  assert.ok(f.messages.some(({ message }) => message.includes("deleted what release 20's copy left part way")), JSON.stringify(f.messages));
+});
+
+test("anything beside release 20's partial copy that is not of its shape is refused, naming each, and nothing is deleted", async t => {
+  const f = await stateBeforeTheMove(t);
+  await put(f.systemRoot, {
+    "editor-private/ai-connections/connections.json": "stale copy",
+    "editor-private/ai-connections/notes.txt": "not a copy",
+    "editor-private/colleague/NDI/learn/lobby/native.jsonl": "not a copy"
+  });
+  await symlink(path.join(f.root, "outside"), f.privatePath("ai-connections/codex"));
+  const refused = error => error.code === "vibe64_private_stores_refused" &&
+    error.message.includes("editor-private/ai-connections/notes.txt") &&
+    error.message.includes("editor-private/colleague/NDI/learn/lobby/native.jsonl") &&
+    error.message.includes("editor-private/ai-connections/codex: a link") && !error.message.includes("connections.json");
+  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, report: f.report }), refused);
+  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report }), refused);
+  assert.equal(await readFile(f.privatePath("ai-connections/connections.json"), "utf8"), "stale copy");
+  assert.equal(await readFile(f.privatePath("ai-connections/notes.txt"), "utf8"), "not a copy");
+});
+
+/** State release 20's copy reached: private copies, its record of every store, and its upgrade in the ledger. */
+async function stateRelease20Copied(t) {
+  const f = await stateBeforeTheMove(t);
+  const copied = {};
+  for (const [relative, contents] of Object.entries(storeFiles)) {
+    await put(f.systemRoot, { [`editor-private/${relative}`]: contents });
+    copied[relative] = "0".repeat(64);
+  }
+  await writeFile(f.privatePath("converted-stores.json"), JSON.stringify({ version: 1, copied, allStores: true }));
+  const ledger = await f.readLedger();
+  ledger.applied.push({ id: MOVE_ID, completedAt: new Date().toISOString() });
+  await writeFile(f.ledgerPath, JSON.stringify(ledger));
+  return f;
+}
+
+test("on state release 20 copied, the removal deletes each old copy its record names, unread, keeps every private copy, and leaves what it never copied", async t => {
+  const f = await stateRelease20Copied(t);
+  const privateBefore = await Promise.all(Object.keys(storeFiles).map(async relative => (await lstat(f.privatePath(relative))).ino));
+  // Unreadable and changed since: deleted all the same, never read.
+  await chmod(f.statePath("ai-connections/codex/deepseek/connection.json"), 0o000);
+  await writeFile(f.statePath("colleague/NDI/conversation.json"), "changed in the old place since");
+  // Never copied: planted since, and an archive finished since, which release 20's archiver moves in itself.
+  await put(f.systemRoot, {
+    "projects/beta/env/user-values.json": JSON.stringify({ value: `${SECRET}-planted` }),
+    "project-archives/gamma/20261202T100000000Z-gamma/lifecycle.json": JSON.stringify({ kind: "vibe64.project-archive-lifecycle",
+      slug: "gamma", steps: { "resources-removed": true, "source-removed": true, "state-removal-started": true } })
+  });
+  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, report: f.report })).pending, [REMOVAL_ID]);
+  assert.ok(await exists(f.statePath("ai-connections/codex/deepseek/connection.json")), "the check deletes nothing");
+  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied, [REMOVAL_ID]);
+  for (const relative of Object.keys(storeFiles)) assert.equal(await exists(f.statePath(relative)), false, relative);
+  assert.deepEqual(await Promise.all(Object.keys(storeFiles).map(async relative => (await lstat(f.privatePath(relative))).ino)), privateBefore);
+  for (const kept of ["projects/beta/env/user-values.json", "project-archives/gamma/20261202T100000000Z-gamma/lifecycle.json",
+    ...Object.keys(otherFiles)]) {
+    assert.ok(await exists(f.statePath(kept)), kept);
+  }
+  for (const emptied of ["upgrades", "project-archives/alpha", "project-archives/old"]) {
+    assert.equal(await exists(f.statePath(emptied)), false, emptied);
+  }
+  assert.equal(await exists(f.privatePath("converted-stores.json")), false);
+  assert.ok(f.messages.some(({ message }) => message === `${REMOVAL_ID}: ${Object.keys(storeFiles).length} old file(s) release 20 copied deleted from below the state root, unread.`),
     JSON.stringify(f.messages));
-  assert.equal(await readFile(f.privatePath("colleague/NDI/conversation.json"), "utf8"), "{}", "a private copy is never changed");
-  assert.doesNotMatch(JSON.stringify(f.messages), new RegExp(SECRET, "u"), "no value is ever reported");
+  assert.doesNotMatch(JSON.stringify(f.messages), new RegExp(SECRET, "u"));
+});
+
+test("on state release 20 copied, the removal gathers once what its archiver left part way: a bundle's private state kept apart while it is built, and a bundle moved part way", async t => {
+  const f = await stateRelease20Copied(t);
+  const building = "beta/20261102T100000000Z-beta";
+  const partWay = "gamma/20261202T100000000Z-gamma";
+  const finished = JSON.stringify({ kind: "vibe64.project-archive-lifecycle", slug: "gamma",
+    steps: { "resources-removed": true, "source-removed": true, "state-removal-started": true, "state-removed": true } });
+  await put(f.systemRoot, {
+    // Release 20 kept a bundle's private state in its private bundle while it is built.
+    [`editor-private/project-archives/${building}/private-state/k1/env/user-values.json`]: `${SECRET}-building`,
+    // Its archiver moved this one entry by entry, manifest first, and stopped.
+    [`editor-private/project-archives/${partWay}/manifest.json`]: "{}",
+    [`editor-private/project-archives/${partWay}/private-state/k2/env/user-values.json`]: `${SECRET}-gamma`,
+    [`project-archives/${partWay}/source.tgz`]: "source",
+    [`project-archives/${partWay}/lifecycle.json`]: finished
+  });
+  const values = (await lstat(f.privatePath(`project-archives/${building}/private-state/k1/env/user-values.json`))).ino;
+  const source = (await lstat(f.statePath(`project-archives/${partWay}/source.tgz`))).ino;
+  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied, [REMOVAL_ID]);
+  // The finished store holds finished bundles alone.
+  assert.equal(await exists(f.privatePath(`project-archives/${building}`)), false);
+  assert.equal((await lstat(f.privatePath(`project-archives-building/${building}.private-state/k1/env/user-values.json`))).ino, values);
+  assert.ok(await exists(f.statePath(`project-archives/${building}/source.tgz`)), "a bundle being built stays where it is built");
+  assert.deepEqual((await readdir(f.privatePath(`project-archives/${partWay}`))).sort(), ["lifecycle.json", "manifest.json", "private-state", "source.tgz"]);
+  assert.equal((await lstat(f.privatePath(`project-archives/${partWay}/source.tgz`))).ino, source);
+  assert.equal(await exists(f.statePath(`project-archives/${partWay}`)), false);
+  assert.equal(await exists(f.privatePath(`project-archives-building/${partWay}`)), false);
+});
+
+test("a record of every store without the move in the ledger (a start's copy, or an apply stopped before its ledger entry) counts the stores moved, and the removal deletes the old copies", async t => {
+  const f = await stateRelease20Copied(t);
+  const ledger = await f.readLedger();
+  ledger.applied.pop();
+  await writeFile(f.ledgerPath, JSON.stringify(ledger));
+  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied, [MOVE_ID, REMOVAL_ID]);
+  for (const [relative, contents] of Object.entries(storeFiles)) {
+    assert.equal(await exists(f.statePath(relative)), false, relative);
+    assert.equal(await readFile(f.privatePath(relative), "utf8"), contents, relative);
+  }
+  assert.ok(f.messages.some(({ message }) => message.includes("release 20 copied the stores here")), JSON.stringify(f.messages));
 });
