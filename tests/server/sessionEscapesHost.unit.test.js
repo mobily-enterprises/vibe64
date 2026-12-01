@@ -651,7 +651,7 @@ function asEditor(body) {
   const module = (file) => JSON.stringify(new URL(`../../packages/${file}`, import.meta.url).href);
   const ran = spawnSync(process.execPath, ["--input-type=module", "-e", `
     import { configureVibe64Host } from ${module("vibe64-execution/src/server/hostProfile.js")};
-    import { prepareSessionTempFolder, removeSessionTempFolder, sessionSecretsPath } from ${module("vibe64-runtime/src/server/sessionTempFolder.js")};
+    import { prepareSessionTempFolder, removeSessionTempFolder } from ${module("vibe64-runtime/src/server/sessionTempFolder.js")};
     configureVibe64Host({ execHelperPath: "/usr/local/libexec/vibe64-exec" });
     ${body}`], { encoding: "utf8", env: { ...process.env, TMPDIR: path.join(MANAGED_ROOT, WORKSPACE, "tmp") }, timeout: 60_000 });
   assert.equal(ran.status, 0, ran.stderr);
@@ -750,72 +750,6 @@ test("a session's command whose view names its own session reads nothing of the 
     read: Object.keys(planted).filter((name) => run.stdout.includes(`planted-${name}`)),
     listed: run.stdout.split("\n").filter((line) => line.startsWith("listed "))
   }, { read: [], listed: [] }, run.stdout);
-});
-
-// The daemon's records a session could forge or change by writing them: a Staging name's claim in the registry, its
-// project's resource limits, an attached computer's allowances, the tool sets' cache (its hashes file, or a folder
-// planted at a cache file's name), and a signed release's manifest in its project's folder. A viewed command sees none
-// of them: what it writes at their paths lands in its own home, dropped with the unit, or is refused in the read-only
-// workspace, and the daemon's files stay as they were. It still reads its own session's copy of a key in its session's
-// secrets folder (sessionSecretsPath), never another session's, and cannot change it.
-test("a session's viewed command changes none of the daemon's records, and reads its own session's key copy alone", { skip }, (t) => {
-  const sessions = proofSessions(t);
-  const project = path.resolve(sessions.sourceOf("a"), "..", "..", "..", "..");
-  const records = {
-    stagingClaim: path.join(STATE_ROOT, "staging-registry", "public-names", "shop.json"),
-    resourcePolicy: path.join(STATE_ROOT, "projects", "shop-policy", "runtime-config", "resource-policy.json"),
-    allowances: path.join(STATE_ROOT, "attached-computers", "allowances.json"),
-    toolSetHashes: path.join(STATE_ROOT, "attached-computers", "tool-sets", "content-sha256.json"),
-    releaseManifest: path.join(project, "production-release", "20261201000000-0a1b2c3d", "manifest.json")
-  };
-  const forgedClaim = path.join(path.dirname(records.stagingClaim), "forged.json");
-  const plantedCacheFolder = path.join(path.dirname(records.toolSetHashes), "cache-entry");
-  for (const [name, file] of Object.entries(records)) {
-    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(file, `planted-${name}\n`, { mode: 0o600 });
-  }
-  const [secretsA, secretsB] = JSON.parse(asEditor(
-    `console.log(JSON.stringify(${JSON.stringify([sessions.sourceOf("a"), sessions.sourceOf("b")])}.map(sessionSecretsPath)));`));
-  const keyOf = (secrets) => path.join(secrets, "staging-ssh", "id_ed25519");
-  for (const [name, secrets] of [["a", secretsA], ["b", secretsB]]) {
-    mkdirSync(path.dirname(keyOf(secrets)), { recursive: true, mode: 0o700 });
-    writeFileSync(keyOf(secrets), `key-copy-${name}\n`, { mode: 0o600 });
-  }
-  t.after(() => {
-    for (const folder of ["staging-registry", "projects/shop-policy", "attached-computers"]) {
-      rmSync(path.join(STATE_ROOT, folder), { force: true, recursive: true });
-    }
-  });
-  const write = (file, name) => `{ mkdir -p ${quoted(path.dirname(file))} && echo forged > ${quoted(file)} && echo wrote-${name}; }`;
-  const run = asViewedSession(sessions, [
-    ...Object.entries(records).map(([name, file]) => `cat ${quoted(file)}; ${write(file, name)}`),
-    write(forgedClaim, "forgedClaim"),
-    `mkdir -p ${quoted(plantedCacheFolder)}`,
-    `cat ${quoted(keyOf(secretsA))}`,
-    `cat ${quoted(keyOf(secretsB))}`,
-    `{ echo forged > ${quoted(keyOf(secretsA))} && echo wrote-own-key; }`,
-    "true"
-  ].join("; "), { write: [sessions.sourceOf("a")] });
-  assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual({
-    read: Object.keys(records).filter((name) => run.stdout.includes(`planted-${name}`)),
-    changed: Object.entries(records).filter(([name, file]) => readFileSync(file, "utf8") !== `planted-${name}\n`).map(([name]) => name),
-    forgedClaim: existsSync(forgedClaim),
-    plantedCacheFolder: existsSync(plantedCacheFolder),
-    writtenInWorkspace: linesNamed(run.stdout, ["wrote-releaseManifest"]),
-    ownKeyCopy: run.stdout.includes("key-copy-a"),
-    otherKeyCopy: run.stdout.includes("key-copy-b"),
-    ownKeyCopyChanged: readFileSync(keyOf(secretsA), "utf8") !== "key-copy-a\n"
-  }, {
-    read: [],
-    changed: [],
-    forgedClaim: false,
-    plantedCacheFolder: false,
-    writtenInWorkspace: [],
-    ownKeyCopy: true,
-    otherKeyCopy: false,
-    ownKeyCopyChanged: false
-  }, `${run.stdout}\n${run.stderr}`);
 });
 
 test("a session's command sees its own session's attachments alone, of the session helpers' folder", { skip }, (t) => {

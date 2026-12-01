@@ -710,57 +710,8 @@ toolchains (`publishing-toolchains`: Java, the Android SDK), which the editor
 alone installs, in its own process, and runs with tokens and keys at hand. A job
 unit (a Stage 1 build, which Packaging's `buildApk.js` hands `JAVA_HOME` and
 `ANDROID_HOME` there) sees the private state as an empty read-only folder with
-the toolchains bound back read-only, and a viewed job unit gets that bind into
-its empty home (`editorPrivateStateUnitLines`); root refuses a link there, and
-no other unit sees them.
-
-Hiding the private parts one by one left everything else of the daemon's in
-reach of every session: every project's sources, every session's temporary
-folder and attachments, the state root's records (the publishing keys, the
-Preview exchange secret, the profile and sign-in markers) and the engines'
-homes. So an execution whose request names a `view` (`executionView.js`) sees
-the daemon's home and the workspace's folder, and each folder the view names to
-`hide` (only the daemon's own private folder, such as a managed host's session
-helpers' and agents' runtime folders), as empty folders of the unit's own: the
-home writable and dropped with the unit, the workspace read-only with its
-temporary folder an empty writable one, and `/tmp` private. Into them root binds
-back the package caches (`~/.cache`, `~/.npm`) and each home folder the host's
-settings name for sessions (`VIBE64_SESSION_HOME_FOLDERS`, a tool's settings a
-session signs in to; made where missing, so a first sign-in keeps what it
-writes) writable, the Git identity and the host's tools read-only, the
-session's temporary folder, and the view's `write` and `read` folders. Root
-checks each first: below a hidden folder, reached through no link, the
-daemon's own, never in or above the editor's private state, the payload folder,
-the sessions' given values or the services folder, never a managed service's,
-and a whole folder of the services only one the settings name for sessions; the
-working folder must lie in a bound folder. A viewed unit gets no services folder
-back whole, only what its view names. Only the daemon's (and its sessions')
-job, Preview, terminal and browser executions may name a view
-(`parseExecutionView`; the request's `view`, `request.js`). The editor names it
-with `sessionExecutionView` (Terminals): an agent's command gets its session's
-source and its run's output writable, its helper programs and its session's
-attachments read-only; an output target's launch (the Preview, tests, builds)
-the folders it may run in and its usage recording's writable; and both their
-managed resources' folders (`managedResourceFolders`, Project: the folder of
-each file value the host's resource provider gives, a database's writable,
-since SQLite writes its journal beside it, a speech token's read-only). The
-helper answers `session-reach` with one line, `partial: units whose request
-names a view` until every unit it starts is viewed, then `allow-list`, which a
-host reads before it rotates secrets.
-
-What a view does not cover yet: the engines' units, the AI Terminal's, the
-sign-in terminals', the editor's own internal commands, the project services,
-the Preview's managed browser, Workspace setup, packaging and training checks
-name none and keep the folders they always saw, the private parts hidden; one
-of them could swap a folder a later viewed unit binds for a link between root's
-check and the mount. A tool's settings in the home (`VIBE64_SESSION_HOME_FOLDERS`)
-and the package caches are every session's, writable, and so is a whole
-services folder the settings name for sessions (a host's SQLite databases, until
-each lies in a folder of its own).
-`tests/server/executionView.unit.test.js` covers the view's lines and refusals,
-`tests/server/sessionExecutionView.unit.test.js` the editor's views and the
-request's checks, and `tests/server/sessionEscapesHost.unit.test.js` each reach
-on a real systemd in a VM.
+the toolchains bound back read-only (`editorPrivateStateUnitLines`); root
+refuses a link there, and no other unit sees them.
 
 Host setup runs the root-only
 `upgrade-person-registry <workspace>` once per workspace: it registers each

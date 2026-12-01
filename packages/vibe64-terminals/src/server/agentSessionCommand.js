@@ -11,8 +11,7 @@ import { planPassItemsCheck, planPassListing, withAfterPlanPasses } from "./plan
 import { planCommandSource } from "./agentPlanCommand.js";
 import { createAgentRaiseProblemCommand, raiseProblemCommandSource } from "./problemReport/agentRaiseProblemCommand.js";
 import { createAgentSecretCommand, secretCommandSource } from "./secretQuestions/agentSecretCommand.js";
-import { loadProjectExecutionEnvRecords } from "./projectExecutionEnv.js";
-import { sessionExecutionView } from "./sessionExecutionView.js";
+import { loadProjectExecutionEnv } from "./projectExecutionEnv.js";
 import { readAgentSessionStatus } from "./agentSessionStatus.js";
 import { runAgentSessionSave } from "./agentSessionSave.js";
 import { agentSessionUpdateAnswer } from "./agentSessionUpdate.js";
@@ -174,8 +173,6 @@ const commandServers = createSessionCommandServers({
  *   or null while Vibe64 starts or stops
  * @param {() => import("./types.js").SecretQuestionsService | null} dependencies.readSecretQuestions secret questions, or null while Vibe64 starts or stops
  * @param {RuntimeLogger} dependencies.logger
- * @param {import("@jskit-ai/kernel/server/types").RuntimeEnv} [dependencies.env] the editor's env, which names the
- *   folders a command's view hides (sessionExecutionView.js)
  * @param {ProjectService} dependencies.project
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
  * @param {typeof runVibe64Command} [dependencies.runCommand]
@@ -202,7 +199,6 @@ function createAgentSessionCommandService({
   readProblemReports,
   readSecretQuestions,
   logger,
-  env = {},
   project,
   publishSessionChanged,
   listPasses = listGenesisPasses,
@@ -497,8 +493,7 @@ function createAgentSessionCommandService({
     if (cwd.ok === false) {
       return cwd;
     }
-    const { resourceFolders, runtimeConfigEnv } = await loadProjectExecutionEnvRecords({
-      includeResourceFolders: true,
+    const runtimeConfigEnv = await loadProjectExecutionEnv({
       project,
       session: { ...context.descriptor, sessionId: toText(input.sessionId) }
     });
@@ -541,17 +536,7 @@ function createAgentSessionCommandService({
       },
       shimDirs: withGenesisCommandShim([context.binding.wrapperHostDir]),
       tempDirectory: cwd.tempDirectory,
-      timeout: commandTimeoutMs,
-      // It sees its session's source and its own run's output, its helper programs, its session's attachments and its
-      // managed resources' folders, and nothing else of the daemon's state (sessionExecutionView.js).
-      view: sessionExecutionView({
-        attachmentRoots: [context.sourceRoot, context.binding.projectContextRoot],
-        env,
-        read: [context.binding.wrapperHostDir],
-        resourceFolders,
-        sessionId: toText(input.sessionId),
-        write: [context.sourceRoot, commandRun.root]
-      })
+      timeout: commandTimeoutMs
     });
     const executionId = toText(started?.execution?.id);
     if (started?.ok !== true || !executionId) {
