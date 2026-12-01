@@ -318,7 +318,8 @@ const ENV = {
  * @param {object | null} keep @param {{ overview?: boolean }} [mobilynet]
  */
 async function deployPress(keep, { overview = true } = {}) {
-  const standIn = createMobilynetStandIn({ now: () => AT });
+  // Its world moves on at each pause alone: a read held for a change between them waits its 20 seconds, of 5 ms each.
+  const standIn = createMobilynetStandIn({ now: () => AT, secondMs: 5 });
   standIn.faults.noOverview = !overview;
   standIn.setQuota(standIn.projectId, { vcpus: 96, memoryGib: 192 });
   const { adapter: plain } = editorOf(standIn, keep);
@@ -470,7 +471,7 @@ test("mobilynet's stand-in holds an overview read asked since its version until 
   }
 });
 
-test("a Stop while the Deploy's read waits at mobilynet for a change ends the Deploy within a second, the read cut short", async () => {
+test("a Stop while the Deploy's read waits at mobilynet for a change ends the Deploy within a second, the read cut short", async (t) => {
   // Each second of the stand-in a real one: a read held now waits 20 of them unless something ends it.
   const run = waitingDeploy({ secondMs: 1000, pauseMs: 50 });
   try {
@@ -484,6 +485,7 @@ test("a Stop while the Deploy's read waits at mobilynet for a change ends the De
   run.stop();
   const result = await run.result;
   const took = Date.now() - asked;
+  t.diagnostic(`the Deploy ended ${took} ms after the Stop`);
   assert.equal(result.outcome, "stopped", result.message);
   assert.ok(took < 1000, `ended ${took} ms after the Stop`);
   assert.equal(run.standIn.holding(), 0, "no read is held");

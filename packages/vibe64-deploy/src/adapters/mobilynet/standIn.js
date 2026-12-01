@@ -69,7 +69,9 @@ import { createStandInSignRequests } from "./standIn/signRequests.js";
 //   overviewTooLarge   a project's overview answers `409 overview_too_large`, as one past 1,000 App Services does
 //
 // Every request is kept in order (`requests()`: its method, path, query, Idempotency-Key, JSON body or upload's
-// SHA-256, and the status and error code it got), so a test can see what was asked and of what.
+// SHA-256, and the status and error code it got, none for a held read its asker ended), so a test can see what was
+// asked and of what. A project's overview read asked `since` its version and to `wait` is held as mobilynet holds it,
+// looked at again each of the stand-in's seconds (`secondMs` ms, a real one by default; `holding()` counts those held).
 // STAND-IN ONLY: leases (`/v1/leases`) answer in the shape the engine asks mobilynet for (client.js), which mobilynet
 // has not built yet; idempotency keys are kept across the organisation, not per key; at a create or
 // scale-up the spending cap is asked before the quotas; there are no mobilynet machines, allow rules, webhooks or usage.
@@ -169,9 +171,11 @@ async function bytesOf(body) {
 }
 
 /**
- * @param {{ now?: () => Date, autoAdvance?: boolean, scopes?: ReadonlyArray<string>, baseUrl?: string }} [options]
+ * @param {{ now?: () => Date, autoAdvance?: boolean, scopes?: ReadonlyArray<string>, baseUrl?: string, secondMs?: number }} [options]
  */
-function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, scopes = ENGINE_SCOPES, baseUrl = "https://api.mobilynet.standin" } = {}) {
+function createMobilynetStandIn({
+  now = () => new Date(), autoAdvance = false, scopes = ENGINE_SCOPES, baseUrl = "https://api.mobilynet.standin", secondMs = 1000
+} = {}) {
   const origin = new URL(baseUrl).origin;
   let counter = 0;
   const nextId = (prefix) => `${prefix}_s${String(++counter).padStart(6, "0")}`;
@@ -190,6 +194,7 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
   const idempotency = new Map();
   const events = [];
   const log = [];
+  let holding = 0;
 
   const failure = (status, code, message, details = null) => ({ status, body: { error: { code, message, details, requestId: nextId("req") } } });
   /** mobilynet's `422 validation_failed`, `Check <fields>.` with the field errors. @param {Record<string, string>} fieldErrors */
@@ -533,9 +538,7 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
       authorization: headers.get("authorization"),
       authenticatorCode: headers.get("mobilynet-authenticator-code") ?? undefined
     };
-    const answered = parseFailed ? failure(400, "invalid_request", "The body isn't JSON.") : answerOf(request);
-    const requestId = answered.body?.error?.requestId ?? nextId("req");
-    log.push({
+    const logged = (answered) => log.push({
       method,
       path: url.pathname,
       query: Object.fromEntries([...new Set(url.searchParams.keys())].map((name) => [name, url.searchParams.getAll(name)])),
@@ -543,13 +546,61 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
       body: upload ? { upload: request.contentSha256 ?? null, ...(request.release ? { release: request.release } : {}) }
         : SECRET_PATH.test(url.pathname) && body && typeof body === "object" && "value" in body ? { ...body, value: "[secret]" } : structuredClone(body ?? null),
       authenticatorCode: request.authenticatorCode ? "[code]" : null,
-      status: answered.status,
-      errorCode: answered.body?.error?.code ?? null
+      status: answered?.status ?? null,
+      errorCode: answered?.body?.error?.code ?? null
     });
+    let answered = parseFailed ? failure(400, "invalid_request", "The body isn't JSON.") : answerOf(request);
+    try {
+      answered = await heldFor(request, answered, init.signal);
+    } catch (error) {
+      logged(null);
+      throw error;
+    }
+    const requestId = answered.body?.error?.requestId ?? nextId("req");
+    logged(answered);
     return new Response(JSON.stringify(answered.body), {
       status: answered.status, headers: { "content-type": "application/json", "request-id": requestId, ...(answered.headers ?? {}) }
     });
   }
+
+  /**
+   * A project's overview read asked `since` the version it answers and to `wait`, held as mobilynet holds it: looked at
+   * again each second, answered once its version is another (or it is refused) or at its deadline whatever it is; and
+   * ended, as fetch is, when its asker's `signal` aborts. Any other answer is given at once.
+   * @param {any} request @param {{ status: number, body: any }} answered @param {AbortSignal | null | undefined} signal
+   */
+  async function heldFor(request, answered, signal) {
+    const seconds = overview.waitOf(request, answered);
+    if (seconds === 0) return answered;
+    holding += 1;
+    try {
+      let again = answered;
+      for (let second = 0; second < seconds && again.status === 200 && again.body.version === answered.body.version; second += 1) {
+        await secondOf(signal);
+        again = answerOf(request);
+      }
+      return again;
+    } finally {
+      holding -= 1;
+    }
+  }
+
+  /** One of the stand-in's seconds, or its asker's abort. @param {AbortSignal | null | undefined} signal */
+  const secondOf = (signal) => new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const ended = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", ended);
+      resolve();
+    }, secondMs);
+    signal?.addEventListener("abort", ended, { once: true });
+  });
 
   /** @param {string} id */
   const projectNamed = (id) => {
@@ -640,7 +691,9 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
     /** The events made, across the mobilynet projects. */
     events: () => events.map((event) => structuredClone(event)),
     /** Every request asked, in order. */
-    requests: () => structuredClone(log)
+    requests: () => structuredClone(log),
+    /** How many overview reads are held now, each waiting for a change. */
+    holding: () => holding
   });
 }
 
