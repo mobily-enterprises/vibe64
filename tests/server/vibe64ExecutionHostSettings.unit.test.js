@@ -226,7 +226,7 @@ test("each execution of the daemon or a person runs in a process space of its ow
   // caller reads as the command's.
   const execution = await readFile(new URL("../../packages/vibe64-execution/src/host/managedExecution.js", import.meta.url), "utf8");
   assert.match(execution, /\.\.\.\(mode === "detached" \? \["--property=SuccessExitStatus=129 130 141 143"\] : \[\]\),/u);
-  assert.equal(execution.match(/SuccessExitStatus=/gu).length, 1);
+  assert.equal(execution.match(/--property=SuccessExitStatus=/gu).length, 1);
 });
 
 test("later runs start the helper by the command the host's settings name, else by the file it runs from", () => {

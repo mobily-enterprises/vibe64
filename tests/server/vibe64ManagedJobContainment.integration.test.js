@@ -239,8 +239,7 @@ test("a command in its own process space neither sees nor signals another's, and
     signalled: lines.includes("signalled")
   }, { listedTheOtherCommand: false, listedByPid: [], reachedByPid: [], signalled: false }, look.stdout);
   // It lists its own processes alone: its runner, the init, and its shell.
-  assert.deepEqual(seen.map(([pid]) => pid).slice(0, 2), ["1", "2"], look.stdout);
-  assert.ok(seen.length <= 4, look.stdout);
+  assert.deepEqual(seen.map(([pid, name]) => (pid === "1" ? "init" : name)), ["init", "sh"], look.stdout);
   assert.deepEqual([processStart(previewRunner), processStart(previewCommand)], starts, "the other command still runs");
 
   // The editor, outside every unit, reaches the command by this host's pid, and its SIGTERM stops it: the runner
