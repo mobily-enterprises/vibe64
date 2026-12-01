@@ -5,7 +5,10 @@ import { pageOf } from "./catalogue.js";
 // A mobilynet project's machines as the stand-in answers a signed release's calls to them (mobilynet's openApiVps.js
 // listVps, openApiApps.js listVpsApps, readVpsApp and createAppRelease's prebuilt release, openApiReleaseKeys.js): each
 // machine with its state and region, its apps (an app of the project's releases, its version, or a catalogue package's),
-// and the project's release keys, the Ed25519 public keys a prebuilt release's manifest is signed with. A prebuilt
+// and the project's release keys, the Ed25519 public keys a prebuilt release's manifest is signed with. The project's
+// machines' apps are also one paged list (`GET /v1/projects/{p}/vps-apps`, `vps:read`): each app on each machine not
+// destroyed as `{ vps: { id, name, state, region }, app }`, the app as its machine's own list shows it, a catalogue
+// package's among them; a mobilynet before that list (the `noVpsAppsList` fault) has no such route. A prebuilt
 // release (`MobilyNet-Release: prebuilt`) is checked at once, as mobilynet's prebuiltRelease.js checks it
 // (releases.js prebuilt), and answers `202` with the app moving to it: the next step checks and keeps its output (the
 // build that runs nothing), the one after attaches it, and its check passes, or fails while `switchBack` is on, when
@@ -83,15 +86,28 @@ function createStandInMachines(world, { releases }) {
   }
 
   /**
+   * The project's machines' apps as its one list answers them: each app on each machine not destroyed, the machines in
+   * the order they were made and each one's apps by name, `{ vps: { id, name, state, region }, app }`.
+   * @param {string} projectId
+   */
+  function machineAppsOf(projectId) {
+    return [...machines.values()].filter((one) => one.projectId === projectId && one.state !== "destroyed").flatMap((machine) => [...apps.get(machine.id).values()]
+      .sort((one, other) => one.name.localeCompare(other.name))
+      .map((app) => ({ vps: { id: machine.id, name: machine.name, state: machine.state, region: machine.region }, app: appView(app) })));
+  }
+
+  /**
    * Answers a request about the project's machines, their apps or its release keys, or null when it is none of them.
    * @param {{ method: string, path: string, params: URLSearchParams, body: any, contentSha256?: string, release?: string, caller: any }} request
    */
   function request({ method, path, params, body, contentSha256, release: kind, caller }) {
-    const inProject = /^\/v1\/projects\/([^/]+)\/(vps|release-keys)$/u.exec(path);
-    if (inProject && method === "GET") {
+    const inProject = /^\/v1\/projects\/([^/]+)\/(vps|vps-apps|release-keys)$/u.exec(path);
+    // With `noVpsAppsList` (a mobilynet before it), the project's list of its machines' apps is no route of the stand-in.
+    if (inProject && method === "GET" && !(inProject[2] === "vps-apps" && faults.noVpsAppsList)) {
       const projectId = decodeURIComponent(inProject[1]);
       if (!world.reaches(caller, projectId)) return notFound("project");
       if (inProject[2] === "release-keys") return answer(200, { releaseKeys: (releaseKeys.get(projectId) ?? []).map(keyView) });
+      if (inProject[2] === "vps-apps") return answer(200, pageOf(machineAppsOf(projectId), params));
       const hidden = params.get("destroyed") === "false";
       const listed = [...machines.values()].filter((one) => one.projectId === projectId && !(hidden && one.state === "destroyed"));
       return answer(200, pageOf(listed.reverse().map(machineView), params));

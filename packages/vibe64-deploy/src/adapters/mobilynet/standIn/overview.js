@@ -121,7 +121,7 @@ function createStandInOverview(world, { route, appsOf, projectName }) {
   function request({ method, path, params, caller }) {
     const asked = method === "GET" ? OVERVIEW_PATH.exec(path) : null;
     if (!asked) return null;
-    if (world.faults.noOverview) return world.notFound("route");
+    if (world.faults.noOverview) return world.unknownEndpoint(method, path);
     const projectId = decodeURIComponent(asked[1]);
     if (!world.reaches(caller, projectId)) return world.notFound("project");
     if (!READ_SCOPES.some((scope) => caller.scopes.has(scope))) return world.scopeRefusal(caller, READ_SCOPES[0]);

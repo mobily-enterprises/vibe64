@@ -59,7 +59,7 @@ function prebuiltRelease({ key, app = "shop", release = "1", declaration = prebu
 
 /**
  * The stand-in with one machine, `web1`, running the shop's app at OLD_VERSION, the project's one release key, and a
- * client and adapter over a key of the project that holds the engine's scopes and MACHINE_SCOPES.
+ * client and adapter over a key of the project (`token`) that holds the engine's scopes and MACHINE_SCOPES.
  * @param {{ scopes?: ReadonlyArray<string>, now?: () => Date }} [options]
  */
 function machineWorld({ scopes = [...ENGINE_SCOPES, ...MACHINE_SCOPES], now = () => AT } = {}) {
@@ -71,7 +71,7 @@ function machineWorld({ scopes = [...ENGINE_SCOPES, ...MACHINE_SCOPES], now = ()
   standIn.machines.addApp(vps, { name: "shop", version: OLD_VERSION });
   const key = releaseKey();
   standIn.addReleaseKey(standIn.projectId, { name: "Release key", publicKey: key.publicKey });
-  return { standIn, client, adapter, vps, key, projectId: standIn.projectId };
+  return { standIn, client, adapter, vps, key, token, projectId: standIn.projectId };
 }
 
 export { MACHINE_SCOPES, OLD_VERSION, machineWorld, prebuiltDeclaration, prebuiltRelease, releaseKey, sha256 };
