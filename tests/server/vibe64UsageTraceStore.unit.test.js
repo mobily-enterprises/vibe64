@@ -14,6 +14,7 @@ import { USAGE_RECORDING_LIMITS, USAGE_RECORDING_RETENTION } from "@local/vibe64
 import { admitUsageRecording } from "../../packages/vibe64-usage-recording/src/server/admission.js";
 import { createService } from "../../packages/vibe64-usage-recording/src/server/service.js";
 import {
+  appendJsonLines,
   createTraceReader,
   readInteractions,
   readJsonFile,
@@ -367,4 +368,24 @@ test("an archived session takes no recordings or architecture caches with it", a
   assert.ok(!listing.includes("usage-recordings"));
   assert.ok(!listing.includes("architecture-cache"));
   await assert.rejects(readdir(path.join(paths.sessionRoot, "usage-recordings")), { code: "ENOENT" });
+});
+
+test("a recording folder swapped for a link is neither read nor written through", async (t) => {
+  const base = await temporary(t);
+  const outside = await temporary(t);
+  const request = { id: "r_000001", seq: 1, method: "GET", path: "/api/secret", status: 200, startedAt: at, durationMs: 1, interaction: null };
+  await writeFile(path.join(outside, "requests.ndjson"), ndjson([request]));
+  await writeFile(path.join(outside, "recording.json"), JSON.stringify({ state: "secret" }));
+  await writeFile(path.join(outside, "hits-nodejs-8.ndjson"), ndjson([header(8), { type: "tracer", state: "ready" }, ...declare(0, 0, "lib/a.mjs", 3),
+    { type: "hits", scope: "r_000001", counts: [[0, 1]] }]));
+  const directory = path.join(base, RECORDING_ID);
+  await symlink(outside, directory);
+  assert.deepEqual(await loggedRequestIds(directory), []);
+  assert.equal(await readJsonFile(path.join(directory, "recording.json")), null);
+  const reader = createTraceReader(directory);
+  await reader.poll().catch(() => {});
+  assert.deepEqual(reader.counts(), { requests: 0, functions: 0 });
+  await assert.rejects(writeJsonFile(path.join(directory, "control.json"), { state: "stopping" }), { code: "vibe64_path_link" });
+  await assert.rejects(appendJsonLines(path.join(directory, "interactions.ndjson"), [{ id: "i_0001" }]), { code: "vibe64_path_link" });
+  assert.deepEqual((await readdir(outside)).sort(), ["hits-nodejs-8.ndjson", "recording.json", "requests.ndjson"]);
 });
