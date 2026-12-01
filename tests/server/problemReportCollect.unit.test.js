@@ -353,14 +353,16 @@ test("the host's answer comes back with its link and words; its question becomes
   const host = { ...testHost(), deliver: async (request) => { host.deliveries.push(request); return answers.shift(); } };
   const h = await harness(t, { host });
   answers.push({ reference: "PR-UNIT0002", message: "We read it within a day.", link: "https://help.example.test/requests/PR-UNIT0002",
-    consent: { id: "access-14d", question: "Let the team read this project for 14 days?" } });
+    consent: { id: "access-14d", question: "Your AI raised ticket PR-UNIT0002 to Vibe64. Let Vibe64 read shop for 14 days to diagnose it?" } });
   const first = await h.send("ada", { draftId: (await h.collect("ada", SESSION_PAGE)).json().draftId,
     note: `\n\n  The   Preview\tstays blank  \nIt showed the shop yesterday.\n${"x".repeat(400)}` });
   assert.equal(first.statusCode, 200, first.body);
   assert.deepEqual(first.json(), { ok: true, reference: "PR-UNIT0002", message: "We read it within a day.",
     link: "https://help.example.test/requests/PR-UNIT0002" });
   assert.equal(host.deliveries[0].title, "The Preview stays blank");
-  assert.deepEqual(h.asked, [[SESSION, { id: "access-14d", question: "Let the team read this project for 14 days?", reference: "PR-UNIT0002" }]]);
+  assert.deepEqual(h.asked, [[SESSION, { id: "access-14d",
+    question: "Your AI raised ticket PR-UNIT0002 to Vibe64. Let Vibe64 read shop for 14 days to diagnose it?",
+    reference: "PR-UNIT0002", link: "https://help.example.test/requests/PR-UNIT0002" }]]);
 
   // No note: the page names it. A link that is not an absolute https address is not shown.
   answers.push({ reference: "PR-UNIT0003", link: "javascript:alert(1)" });
@@ -374,7 +376,7 @@ test("the host's answer comes back with its link and words; its question becomes
   assert.equal(host.deliveries[2].title.length, 300, "a title is at most 300 characters");
 
   // Outside a project there is no session for a card.
-  answers.push({ reference: "PR-UNIT0005", consent: { id: "access-14d", question: "Let the team read your workspace?" } });
+  answers.push({ reference: "PR-UNIT0005", consent: { id: "access-14d", question: "Let Vibe64 read your workspace?" } });
   const outside = await h.collectOutside("ada", { page: "Projects", route: "/", client: { errors: [] } });
   assert.equal((await h.send("ada", { draftId: outside.json().draftId })).statusCode, 200);
   assert.equal(host.deliveries[3].title, "Problem on Projects");

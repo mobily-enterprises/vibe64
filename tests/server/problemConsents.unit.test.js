@@ -19,15 +19,19 @@ import { createProblemConsentsService } from "../../packages/vibe64-terminals/sr
 import { registerProblemReportRoutes } from "../../packages/vibe64-terminals/src/server/problemReport/registerProblemReportRoutes.js";
 import { testRouteApp } from "./vibe64RouteTestHelpers.js";
 
-// A host may answer a raised problem with a question for the person (such as leave to read the project for 14 days to
-// diagnose it). The session shows it at once as a card in its chat, through a reload, until the signed-in person
-// answers: Allow tells the host and shows its words or its refusal; Not now puts it away and tells the host nothing.
+// A host may answer a raised problem with a question for the person (such as leave for its support staff to read the
+// project for 14 days to diagnose it). The session shows it at once as a card in its chat, through a reload, about the
+// problem's reference and the host's link for it, until the signed-in person answers: Allow tells the host and shows
+// its words or its refusal; Not now puts it away and tells the host nothing.
 // Only the person answers it, never an AI. A host that takes no answers asks nothing.
 
 const SESSION = "2026-12-01_10-00-00";
 const SLUG = "shop";
 const ADA = Object.freeze({ uid: 7, username: "ada", role: "member" });
-const QUESTION = "Let the workspace's team read this project for 14 days to diagnose it?";
+// The fake host words its question and answer as a hosting service does, naming itself as the reader.
+const QUESTION = "Your AI raised ticket PR-1 to Vibe64. Let Vibe64 read shop for 14 days to diagnose it?";
+const ALLOWED = "Vibe64 may read shop, without changing anything, until 15 December 2026. Withdraw it in Management → Tickets.";
+const LINK = "https://help.example.test/requests/PR-1";
 const AT = Date.parse("2026-12-01T10:00:00.000Z");
 
 function consentHost({ refuse = null } = {}) {
@@ -40,7 +44,7 @@ function consentHost({ refuse = null } = {}) {
     async answerConsent(request) {
       answers.push(request);
       if (refuse) throw refuse;
-      return { message: "The team can read this project until 15 December." };
+      return { message: ALLOWED };
     }
   };
 }
@@ -96,8 +100,8 @@ async function fixture(t, { host = consentHost() } = {}) {
 
 test("the host's question is the session's card until the signed-in person answers: Allow tells the host and shows its words, Not now tells it nothing", async (t) => {
   const f = await fixture(t);
-  const card = await f.consents.ask(SESSION, { id: "access-14d", question: QUESTION, reference: "PR-1" });
-  assert.deepEqual(card, { id: "access-14d", question: QUESTION, reference: "PR-1", askedAt: "2026-12-01T10:00:00.000Z" });
+  const card = await f.consents.ask(SESSION, { id: "access-14d", question: QUESTION, reference: "PR-1", link: LINK });
+  assert.deepEqual(card, { id: "access-14d", question: QUESTION, reference: "PR-1", link: LINK, askedAt: "2026-12-01T10:00:00.000Z" });
   assert.deepEqual(await f.cards(), [card]);
   // The session list and page carry it in the session's metadata, and it shows at once.
   const [summary] = await f.store.listSessionSummaries();
@@ -115,7 +119,7 @@ test("the host's question is the session's card until the signed-in person answe
   // Allow is the signed-in person's, whoever the body names.
   const allowed = await f.answer("access-14d", "allow", { vibe64User: { username: "mallory" } });
   assert.equal(allowed.statusCode, 200, allowed.body);
-  assert.deepEqual(allowed.json(), { ok: true, sessionId: SESSION, consentId: "access-14d", message: "The team can read this project until 15 December." });
+  assert.deepEqual(allowed.json(), { ok: true, sessionId: SESSION, consentId: "access-14d", message: ALLOWED });
   assert.deepEqual(f.host.answers, [{ consentId: "access-14d", allow: true, actor: ADA }]);
   assert.deepEqual(await f.cards(), []);
   assert.equal(await f.store.readMetadataValue(SESSION, PROBLEM_CONSENTS_METADATA), "", "no card, no metadata");
@@ -146,11 +150,11 @@ test("the host's question is the session's card until the signed-in person answe
 });
 
 test("a host's refusal of Allow reaches the person in its words, and the card stays to answer again", async (t) => {
-  const refuse = new AppError(403, "Only the workspace's owner can let the team in.", { code: "host_owner_only" });
+  const refuse = new AppError(403, "Only the workspace's owner can let Vibe64 read this project.", { code: "host_owner_only" });
   const f = await fixture(t, { host: consentHost({ refuse }) });
   await f.consents.ask(SESSION, { id: "access-14d", question: QUESTION, reference: "PR-1" });
   const refused = await f.answer("access-14d", "allow");
-  assert.deepEqual([refused.statusCode, refused.json()], [403, { code: "host_owner_only", error: "Only the workspace's owner can let the team in." }]);
+  assert.deepEqual([refused.statusCode, refused.json()], [403, { code: "host_owner_only", error: "Only the workspace's owner can let Vibe64 read this project." }]);
   assert.equal(f.host.answers.length, 1);
   assert.equal((await f.cards()).length, 1);
   assert.equal((await f.answer("access-14d", "dismiss")).statusCode, 200);
@@ -175,7 +179,9 @@ test("only a host that takes answers asks; a question within its bounds; the sam
   }
   assert.deepEqual(await g.cards(), [], "a question the card cannot show is never asked");
 
-  await g.consents.ask(SESSION, { id: "access", question: "Let us in?", reference: "PR-1" });
+  // A link that is not an absolute https address is not kept.
+  const unlinked = await g.consents.ask(SESSION, { id: "access", question: "Let us in?", reference: "PR-1", link: "javascript:alert(1)" });
+  assert.equal(unlinked.link, "");
   g.advance(1000);
   await g.consents.ask(SESSION, { id: "access", question: QUESTION, reference: "PR-2" });
   assert.deepEqual((await g.cards()).map(({ id, question, reference }) => [id, question, reference]), [["access", QUESTION, "PR-2"]]);

@@ -23,8 +23,11 @@ import ProblemConsents from "../../src/components/studio/vibe64-session/Vibe64Pr
 // Not now puts it away. The session's header and toolbar keep no help-request flag any more: the AI raises problems.
 
 const AT = "2026-12-01T10:00:00.000Z";
-const QUESTION = "Let the workspace's team read this project for 14 days to diagnose it?";
-const consent = (id, question = QUESTION) => ({ id, question, reference: "PR-1", askedAt: AT });
+// The fake host words its question and answer as a hosting service does, naming itself as the reader.
+const QUESTION = "Your AI raised ticket PR-1 to Vibe64. Let Vibe64 read shop for 14 days to diagnose it?";
+const ALLOWED = "Vibe64 may read shop, without changing anything, until 15 December 2026. Withdraw it in Management → Tickets.";
+const LINK = "https://help.example.test/requests/PR-1";
+const consent = (id, question = QUESTION, link = "") => ({ id, question, reference: "PR-1", link, askedAt: AT });
 const session = (consents) => ({ sessionId: "s-1",
   metadata: consents ? { problem_consents: JSON.stringify({ schema: "vibe64.problem-consents.v1", consents }) } : {} });
 const read = (file) => readFileSync(new URL(`../../src/components/studio/vibe64-session/${file}`, import.meta.url), "utf8");
@@ -49,15 +52,17 @@ afterEach(() => {
 
 it("shows each waiting question; Allow sends the answer on its own route and shows the host's words", async () => {
   const sessionsApiPath = "/api/app/shop/vibe64/sessions";
-  const state = mount({ session: session([consent("access-14d"), consent("logs/7d", "Read this project's logs for 7 days?")]), sessionsApiPath });
-  expect(state.consents.map(({ id }) => id)).toEqual(["access-14d", "logs/7d"]);
+  const state = mount({ session: session([consent("access-14d", QUESTION, LINK), consent("logs/7d", "Let Vibe64 read shop's logs for 7 days?")]),
+    sessionsApiPath });
+  // Each is about the host's reference, linked where the host gave a link.
+  expect(state.consents.map(({ id, reference, link }) => [id, reference, link])).toEqual([["access-14d", "PR-1", LINK], ["logs/7d", "PR-1", ""]]);
 
-  mocks.answer = { ok: true, sessionId: "s-1", consentId: "access-14d", message: "The team can read this project until 15 December." };
+  mocks.answer = { ok: true, sessionId: "s-1", consentId: "access-14d", message: ALLOWED };
   await state.run("allow", "access-14d");
   expect(mocks.sent).toEqual([{ method: "POST", path: `${sessionsApiPath}/s-1/problem-consents/access-14d/allow`, body: {},
     placementSource: "vibe64.problem-report.consent.allow" }]);
   expect(state.consents.map(({ id }) => id)).toEqual(["logs/7d"]);
-  expect(state.answers).toEqual([{ id: "access-14d", question: QUESTION, message: "The team can read this project until 15 December." }]);
+  expect(state.answers).toEqual([{ id: "access-14d", question: QUESTION, message: ALLOWED }]);
   expect(emitted).toEqual(["changed"]);
   state.forget("access-14d");
   expect(state.answers).toEqual([]);
@@ -74,10 +79,10 @@ it("shows each waiting question; Allow sends the answer on its own route and sho
 
 it("keeps the card when the host refuses, saying why beside it, and shows nothing without a question", async () => {
   const state = mount({ session: session([consent("access-14d")]), sessionsApiPath: "/api/app/shop/vibe64/sessions" });
-  mocks.fail = new Error("Only the workspace's owner can let the team in.");
+  mocks.fail = new Error("Only the workspace's owner can let Vibe64 read this project.");
   await state.run("allow", "access-14d");
   expect(state.consents.map(({ id }) => id)).toEqual(["access-14d"]);
-  expect(state.errors).toEqual({ "access-14d": "Only the workspace's owner can let the team in." });
+  expect(state.errors).toEqual({ "access-14d": "Only the workspace's owner can let Vibe64 read this project." });
   expect(emitted).toEqual([]);
   mocks.fail = null;
   await state.run("dismiss", "access-14d");
@@ -100,6 +105,8 @@ it("is a card in the chat above the message box, with Allow as its one filled bu
   expect(card).toMatch(/>\s*Not now\s*</u);
   expect(card).toMatch(/color="primary"[^>]*variant="flat"[^>]*>\s*Allow\s*</su);
   expect(card).toMatch(/role="alert"/u);
+  // The problem's reference opens the host's page for it, in a new tab, where the host gives one.
+  expect(card).toMatch(/<a [^>]*:href="consent\.link"[^>]*rel="noopener noreferrer"[^>]*target="_blank"[^>]*>\s*\{\{ consent\.reference \}\}/u);
   const chat = read("Vibe64AutopilotChat.vue");
   expect(chat.indexOf("<Vibe64ProblemConsents")).toBeGreaterThan(-1);
   expect(chat.indexOf("<Vibe64ProblemConsents")).toBeLessThan(chat.indexOf("<Vibe64AutopilotPromptTextarea"));
