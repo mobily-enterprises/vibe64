@@ -55,8 +55,11 @@ async function copyStateFile(at, name, sourceFolder, into) {
   try {
     const info = await handle.stat();
     if (!info.isFile()) {
-      throw vibe64Error(`The renewal archive cannot copy ${name}, which is neither a file, a folder nor a link.`,
-        "vibe64_session_renewal_archive_entry_unsupported", { params: { name } });
+      throw vibe64Error(
+        `The renewal archive cannot copy ${name}, which is neither a file, a folder nor a link.`,
+        "vibe64_session_renewal_archive_entry_unsupported",
+        { params: { name } }
+      );
     }
     await pipeline(handle.createReadStream({ autoClose: false, start: 0 }), createWriteStream(into, { flags: "wx" }));
     await chmod(into, info.mode & 0o7777);
