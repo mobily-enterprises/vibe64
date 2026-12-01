@@ -313,6 +313,31 @@ backups. The guide distinguishes this from the proposed, unimplemented
 `prepare()`/`backupPaths` API. Do not assume the runner or deployment creates
 backups for you.
 
+A change to how stored data is written ships in two releases: the first reads
+both formats and converts all of it on every receiver, archives and backups
+included; a later release drops the old format. A change to where data is kept
+is not a format change: one release, one move. The store's folder, or its
+single file, is renamed into place on the same filesystem, then given its owner
+and mode; nothing is copied and no old copy is kept, since once the move has
+begun no earlier release can start on that state (the runner records an
+upgrade as begun in the ledger before its first change, which every earlier
+release refuses). Places on different filesystems are refused, never copied.
+Two releases are kept for a location change only where something that must keep
+working reads the old place and the ledger does not hold it back (a component
+released on its own): the first release points it at the new place, the second
+moves the data, still by rename.
+
+An upgrade's cost follows what it changes, never what is stored. It reads only
+the files it changes or must decide on, at most once per run (its apply reuses
+its check's plan, or decides from names, sizes and link counts), and never
+hashes, copies or re-reads what it leaves unchanged. A change of place is a
+rename. Every upgrade has a test at realistic size that runs its check and
+apply on a small state and on one with GBs of archives and thousands of files,
+and asserts that bytes read, wall time and peak memory do not grow with what it
+leaves unchanged (`tests/server/privateStoresBounds.unit.test.js` is the
+pattern). Its section in the guide states its cost per changed item and the
+largest workspace's estimate against the host's start limit.
+
 ## Test Execution Safety
 
 [`docs/testing.md`](docs/testing.md) explains the machinery below: the

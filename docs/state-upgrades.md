@@ -36,6 +36,54 @@ There is no runner-level directory manifest, `prepare()` callback or `backupPath
 return value today. Returning such an object from `run()` has no effect on backup
 behavior. Follow the implemented API below when authoring an upgrade.
 
+### Format changes and moves
+
+A change to how stored data is written ships in two releases: the first reads
+both formats and converts all of it on every receiver, archives and backups
+included; a later release drops the old format. A change to where data is kept
+is not a format change: one release, one move. The store's folder, or its single
+file, is renamed into place on the same filesystem, then given its owner and
+mode; nothing is copied and no old copy is kept, since once the move has begun
+no earlier release can start on that state. Places on different filesystems are
+refused, never copied. Two releases are kept for a location change only where
+something that must keep working reads the old place and the ledger does not
+hold it back (a component released on its own): the first release points it at
+the new place, the second moves the data, still by rename.
+
+What holds an earlier release back is the ledger. Before an upgrade's apply makes
+its first change, the runner records it as begun: `{ id, begunAt }`, with no
+`completedAt`, as the ledger's last entry, for the next upgrade in order. Every
+earlier release refuses that ledger (releases 19 and 20 require a `completedAt`
+on every entry), so none starts on state an apply has begun changing; the next
+apply runs that upgrade again, keeping its `begunAt`, and records it completed.
+A check changes nothing and records nothing, so a refused check leaves the
+release before free to start. A host that puts a release back after a failed
+start also reads its own forward-only mark, which Online's start writes before
+the apply (Online's `docs/state-upgrades.md`). Each upgrade's apply must
+therefore resume from wherever an apply stopped: write each step so a rerun
+finds it done or not done, never half done.
+
+### The size rule
+
+An upgrade's cost follows what it changes, never what is stored. It reads only
+the files it changes or must decide on, at most once per run (its apply reuses
+its check's plan, or decides from names, sizes and link counts), and never
+hashes, copies or re-reads what it leaves unchanged. A change of place is a
+rename. Every upgrade has a test at realistic size that runs its check and apply
+on a small state and on one with GBs of archives and thousands of files, and
+asserts that bytes read, wall time and peak memory do not grow with what it
+leaves unchanged: `tests/server/privateStoresBounds.unit.test.js` is the
+pattern (sparse files give GBs at no cost unless the code reads them, and
+`/proc/self/io` counts what it read). Its section here states its cost per
+changed item and the largest workspace's estimate against the host's start
+limit (five minutes on a managed host, where the first start applies what is
+pending).
+
+Release 20's `20261201-private-secret-stores` broke this rule: it copied each
+store, read every byte about seven times and held about twice the store in page
+cache, and on the largest workspace ran past the start limit. Its replacement
+(below) renames.
+
 ## Operator workflow
 
 Use the **candidate release's** executable and the actual installation's Vibe64
@@ -64,8 +112,10 @@ session, agent and Preview has hidden on a managed host though each runs as the
 editor's own account. So none can remove the ledger to make every upgrade run
 again over current state, forge it to skip one, or leave a lock that stops
 every apply. Each upgrade's backups are there too, in
-`editor-private/upgrades/backups/` (since `20261201-private-secret-stores`;
-editors before it kept them in `upgrades/backups/`). Editors before 1 Dec 2026 kept the ledger and lock in
+`editor-private/upgrades/backups/` (since `20261201-private-secret-stores`,
+which renames the whole `upgrades/backups/` folder there; until it has run, the
+upgrades before it keep writing theirs in `upgrades/backups/`, as when they were
+published). Editors before 1 Dec 2026 kept the ledger and lock in
 `upgrades/`, where every session writes. The ledger is read only in the private
 state. State that old can come back at any time (a restore of an archive or a
 backup, a dev machine's state, a local installation's next start), so every
@@ -211,8 +261,10 @@ unknown, or newer ledger history is an error requiring operator inspection.
 Backups live below `editor-private/upgrades/backups/<upgrade-id>/`, with private
 permissions; they are recovery evidence and are never overwritten silently.
 Each catalogue entry below names its backups by the path below the private
-state they keep: `upgrades/backups/<upgrade-id>/`, which was below the state
-root itself before `20261201-private-secret-stores`.
+state they keep: `upgrades/backups/<upgrade-id>/`. An upgrade before
+`20261201-private-secret-stores` that runs on state the move has not reached
+writes its backups in `upgrades/backups/<upgrade-id>/` below the state root,
+which the move then renames into the private state with the rest.
 
 ## Adding an upgrade
 
@@ -2612,119 +2664,152 @@ as a project restored from its deletion bundle does (the precondition above).
 The stores that may hold secrets were below the state root, which every session,
 agent and Preview reads and writes as the editor's own account. They move into
 the editor's private state (`editor-private` below the state root), which every
-one of them has hidden on a managed host, each to the path it had below the
-state root (`privateStores.js` in Core owns the list):
+one of them has hidden on a managed host. Each is a folder of its own there,
+holding the paths it had below the state root (`privateStores.js` in Core owns
+the list):
 
-- AI connections: `ai-connections/connections.json` (OpenCode's providers and
-  their keys) and `ai-connections/<engine>/<provider>/connection.json` (each
-  Codex and Claude Code provider's key, a custom endpoint's included);
-- Development Env values: `projects/<key>/env/user-values.json`;
-- Colleague's transcripts: `colleague/<owner>/conversation.json` and
-  `colleague/<learner>/learn/<thread>.json`;
-- the state upgrades' backups: `upgrades/backups/`;
-- finished project archives: `project-archives/<slug>/<bundle>/`.
+| Store | Below the state root | In the private state | How it moves |
+|---|---|---|---|
+| AI connections | `ai-connections/connections.json` (OpenCode's providers and their keys), `ai-connections/<engine>/<provider>/connection.json` (each Codex and Claude Code provider's key) | `ai-connections/` | gathered once, by rename |
+| Development Env values | `projects/<key>/env/user-values.json` | `projects/` | gathered once, by rename |
+| Colleague's transcripts | `colleague/<owner>/conversation.json`, `colleague/<learner>/learn/<thread>.json` | `colleague/` | gathered once, by rename |
+| The upgrades' backups | `upgrades/backups/` | `upgrades/backups/` | one rename |
+| Finished project archives | `project-archives/<slug>/<bundle>/` | `project-archives/<slug>/<bundle>/` | one rename each |
 
-What the engines keep for their own use stays where they run, and so does what
-holds no secret beside a store: a provider's engine home (Codex's
-`home/.codex/config.toml` holds the key as the engine reads it) and sign-in
-status, `ai-connections/routing.json` and each engine's helper model file,
-Colleague's scope folders (`colleague/<owner>/colleague_<scope>/`,
+A store whose files sit beside what stays (the first three) is gathered once:
+each file is renamed into a fixed-name folder in the private state
+(`.<store>-gathering`, for example `.ai-connections-gathering`), which is then
+renamed into place whole, so a store is there complete or not at all. What the
+engines keep for their own use stays where they run, and so does what holds no
+secret beside a store: a provider's engine home (Codex's `home/.codex/config.toml`
+holds the key as the engine reads it) and sign-in status,
+`ai-connections/routing.json` and each engine's helper model file, Colleague's
+scope folders (`colleague/<owner>/colleague_<scope>/`,
 `colleague/<learner>/learn/<thread>/`) and engine histories. A project archive
-is still built below the state root's `project-archives/`, where the commands
-that write and list its archives run (each in a unit that has the private state
-hidden); once the project's state is removed, the editor moves the bundle into
-the private state, its manifest first and its lifecycle journal last, so a
-replay finishes a move that stopped part way, and a different file already in
-the private bundle is refused by name, never replaced. The project's own private
-state (its Env values) is copied by the editor into the private bundle, as
-`private-state/<key>/`, before its state is archived, and is removed with the
-project. A kept bundle is checked in the editor's process alone (each
-artifact's size and digest against its manifest). Practice archives stay in
-`training/practice-archives/`, outside the private state; a practice project's
-Env values are not kept in its archive.
+still being built stays where it is built (below); only finished bundles move.
+Practice archives stay in `training/practice-archives/`, outside the private
+state; a practice project's Env values are not kept in its archive.
 
-Check is read-only and reports, per store, how many files it would copy. Apply
-copies each file a store holds in the old place to its path in the private
-state (mode `0600`, folders `0700`), exclusively, so a private copy is never
-replaced: it checks the copy's digest before publishing it, reads it back after,
-and records each copied file's sha256 in `editor-private/converted-stores.json`.
-A link, or anything but a plain file or folder, where a store's file or folder
-should be is skipped and named, never followed. An old file that differs from
-its existing private copy is named and left; the private copy is the one read.
-A project archive still being built is left where it is. Nothing is reported but
-paths and counts, never a value. Nothing is changed in place, so no backup is
-needed; a retry copies only what is not copied yet, and a file recorded as
-copied is never copied again (a key the person removed since stays removed).
-Before 20261201 runs, and before any other pending upgrade, an apply copies the
-earlier upgrades' backups the same way, since a pending upgrade reads its own
-earlier backups (a retry's, and `20261110-archived-closing-chats` another's)
-where the runner keeps them now; a pending upgrade before it still changes the
-other stores in the old place, which 20261201 then copies.
+Nothing is read, hashed or copied, and no old copy is kept: the runner records
+this upgrade as begun before its first change, so no earlier release starts on
+the state from then on. Before any rename, every path that moves is checked by
+`lstat`: a link, a special file (a FIFO included), a plain file with a second
+name (a session holding that name would reach the file once private) or a path
+on another filesystem than `editor-private` is refused, naming each, and nothing
+moves. A link where a folder would be is left where it is, named, never
+followed. Each moved folder gets mode `0700` and each moved file `0600`; one
+another account owns (a hand restore as root) keeps its owner and mode and is
+named. Nothing is reported but paths and counts, never a value. Nothing is
+changed in place, so no backup is needed. The check reports how many of each
+store would move; the apply reuses the check's plan while nothing it read has
+changed since (each folder it read and file it moves, by device, inode and
+change time), and plans again otherwise.
 
-From this release the editor reads and writes only the private copy. Its start
-converts a local installation whose ledger records every upgrade before this one
-and not this one, as the command's apply does (`convertFormerStoresAtStart`), so
-its keys, Env values and transcripts are there from its first start; state with
-an earlier upgrade pending is left to the command, which applies them in order.
-Once the ledger records this upgrade, nothing in the old place is taken in again:
-a session can write there, and a file it planted is never read. State taken in
-from elsewhere (a restore of a backup, a moved state root, a dev machine's state)
-brings its own ledger, and the receiver's apply runs what that ledger lacks,
-this upgrade included. The old copies stay, unread, so a release put back still
-finds them; what the person changes while that older release runs stays in the
-old place, and the next release (below) names it and refuses rather than lose
-it.
+Cost: one `lstat` and at most one `rename` per entry that moves (the backups'
+folder and each finished bundle count once, whatever they hold, though the check
+walks a moving folder to refuse a link or a second name inside it), and one
+small JSON read per finished bundle's lifecycle journal. It reads no file's
+contents but those journals and release 20's record (below). On a workspace of
+3,354 files and 2.6 GiB (`privateStoresBounds.unit.test.js`), the whole apply
+read 99 KB and took 0.66 s; the largest workspace's estimate is well under a
+second against the five-minute start limit.
+
+Release 20 copied the stores instead (its `20261201`, which this one replaces
+under the same id). On state its copy was stopped in (no record that it reached
+every store, and the ledger without this upgrade, so release 19 kept using the
+old place), the move first deletes what that copy left in the private state:
+only what has the shape the copy writes there (each store's paths, and the
+atomic writer's temporary files), and refuses anything else, naming each path
+loudly in the start's output. Then it marks the move begun
+(`editor-private/converted-stores.json` becomes `{ "version": 2, "moving": true }`),
+so an apply stopped after that knows the private state holds moved stores, not
+copies. On state its copy finished (a record naming every store, or the ledger
+recording this upgrade), nothing moves here, and the next upgrade deletes the old
+copies.
+
+The editor's start applies this upgrade to a local installation whose ledger
+records every upgrade before it and not it (or records it begun), as the
+command's apply does, with the same begun and completed ledger entries
+(`convertFormerStoresAtStart`), so its keys, Env values and transcripts are
+there from its first start; state with an earlier upgrade pending is left to the
+command, which applies them in order. Once the ledger records it, nothing in the
+old place is taken in again: a session can write there, and a file it planted is
+never read. State taken in from elsewhere (a restore of a backup, a moved state
+root, a dev machine's state) brings its own ledger, and the receiver's apply
+runs what that ledger lacks, this upgrade included.
 
 Run it as the OS user that owns the state, with Vibe64 and every session process
-stopped. Focused evidence: `privateSecretStores.unit.test.js`,
-`stateUpgrades.unit.test.js`, `codexProviderConnections.unit.test.js`,
-`aiConnectionsStandalone.unit.test.js`, `vibe64ProjectService.unit.test.js`,
-`vibe64Colleague.unit.test.js` and `projectArchive.unit.test.js`.
+stopped. Focused evidence: `privateSecretStores.unit.test.js` (renames keeping
+each inode, the refusals, an apply stopped after each step finished by the next
+with each store whole or absent and release 19 refusing the begun ledger,
+release 20's partial copy deleted by shape), `privateStoresBounds.unit.test.js`
+(two sizes), `stateUpgradeFence.unit.test.js`, `stateUpgrades.unit.test.js`,
+`codexProviderConnections.unit.test.js`, `vibe64Colleague.unit.test.js` and
+`projectArchive.unit.test.js`.
 
-### What the release after this one removes
+### Project archives in the private state
 
-The next release's upgrade, `20261202-former-secret-stores-removed` (below),
-removes each old copy whose private copy is verified, and refuses, naming each
-file, where one is not. It changes no reader: from this release every reader
-already reads only the private state.
+A catalogue project's bundle is built where it always was, below the state
+root's `project-archives/`, where the commands that write and list its archives
+run (each in a unit that has the private state hidden). The project's own
+private state (its Env values), which no such command can read, is copied by
+the editor before the project's state is archived into the bundle's private
+part, which waits in the private state's building area:
+`project-archives-building/<slug>/<bundle>.private-state/<key>/`. Once the
+project's state is removed, the bundle is finished by three renames, never a
+copy: what was built joins the building area
+(`project-archives-building/<slug>/<bundle>`), its private part goes inside it
+as `private-state/`, and the finished bundle joins the kept ones in
+`project-archives/<slug>/<bundle>`, which holds finished bundles alone. A replay
+finds the bundle in one place and finishes the renames left; a bundle already in
+the place a rename would take is refused
+(`vibe64_project_archive_private_conflict`), naming it, never merged or
+replaced. A kept bundle is checked in the editor's process alone (each
+artifact's size and digest against its manifest). vibe64-project's
+`privateArchiveBundles.js` owns this.
 
 ## Old copies of the stores that may hold secrets removed (`20261202-former-secret-stores-removed`)
 
-The release before (`20261201-private-secret-stores`, above) copied each file of
-the stores that may hold secrets into the editor's private state and from then
-on read only that copy, leaving the old copies below the state root, unread, so
-a release put back still found them. This upgrade removes each old copy whose
-private copy is verified: its sha256 is the one
-`editor-private/converted-stores.json` recorded when it was copied, or its
-private copy's (Core's `privateStores.js`, `removeFormerStores`). A key the
-person removed since it was copied counts as verified: its old copy goes too.
+Release 20's `20261201-private-secret-stores` copied each file of the stores
+that may hold secrets into the editor's private state, recorded each copied file
+in `editor-private/converted-stores.json`, and left the old copies below the
+state root. On state its copy finished (the six workspaces release 20 reached),
+this upgrade deletes each old copy that record names, unread, with no digest: a
+file the person changed or a session planted at that path since was never read
+by release 20 or after, and goes with it. It removes the folders a store held
+alone that this empties (a project's `env/`, `upgrades/backups/` and `upgrades/`
+itself, a finished archive's folders below `project-archives/`), never an
+engine's home, a Colleague scope folder or `project-archives/` itself. A file
+below the state root the record does not name (one planted after the copy)
+stays where it is, unread.
 
-Any other old file stops it, in check and in apply, before anything is removed:
-one changed since it was copied (a release put back kept writing there), one
-never copied (one that turned up after the copy, which a session can write), one
-that differs from its private copy, and a link or another kind of file where a
-store's file or folder should be. The refusal names each file and why, never a
-value: inspect each, keep what matters in the private state, remove the old one
-by hand, and apply again. A check in the same run as `20261201` (state taken in
-from before it: a restore, a moved state root, a dev machine's state) counts the
-files that upgrade will copy as verified by its copy; the apply, which follows
-it, checks them again.
+Release 20's archiver also kept finished bundles' private parts and moved
+finished bundles entry by entry into `editor-private/project-archives/`, which
+this release keeps for finished bundles alone. This upgrade gathers once, by
+rename, what it left there: a bundle's private part kept while the bundle is
+built goes to the building area
+(`project-archives-building/<slug>/<bundle>.private-state`), and a bundle moved
+part way (its lifecycle journal still where it was built) is assembled in the
+building area from both halves and renamed into place whole. An entry in both
+halves, a link or a second name stops it, naming each path.
 
-It removes the folders a store held alone that it empties (a project's `env/`,
-`upgrades/backups/` and `upgrades/` itself, a finished archive's folders below
-`project-archives/`), never an engine's home, a Colleague scope folder or
-`project-archives/` itself. A project archive still being built, or finished
-where it was built and not yet moved into the private state, is the archiver's:
-it is left where it is, counted and never named as unverified, and the archiver
-moves it in itself. It keeps the private copies and `converted-stores.json`.
-Every file it removes has a verified private copy, so it keeps no backup; a
-retry removes what is left. Run it as the OS user that owns the state, with
-Vibe64 and every session process stopped. Focused evidence:
-`privateSecretStores.unit.test.js` and `stateUpgrades.unit.test.js`.
+Then it deletes the record, or this release's mark of its move. On state this
+release's move reached, there is no old copy, and only the mark goes. Nothing is
+changed in place and every file it deletes is an old copy, so it keeps no
+backup; a retry deletes what is left.
+
+Cost: one `lstat` and one `unlink` per file the record names, and one small JSON
+read (the record); it reads no old copy. On a workspace of 3,354 recorded files
+and 2.6 GiB (`privateStoresBounds.unit.test.js`), it read 0.86 MB (the record)
+and took 0.9 s.
+
+Run it as the OS user that owns the state, with Vibe64 and every session process
+stopped. Focused evidence: `privateSecretStores.unit.test.js`,
+`privateStoresBounds.unit.test.js` and `stateUpgrades.unit.test.js`.
 
 Putting the release before back after this upgrade: it does not start (the
-ledger is newer). Putting back a release before `20261201` is not supported once
-this has run: its stores are gone from where it reads them.
+ledger is newer, or records this upgrade begun). Putting back a release before
+`20261201` is not supported once either has begun.
 
 ## Auto plan handoff (no upgrade)
 
