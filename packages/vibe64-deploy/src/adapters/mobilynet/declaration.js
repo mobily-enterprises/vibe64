@@ -568,7 +568,9 @@ function releasesOf(app, deployment, needs, defaults) {
   const runtimes = deployment.runtimeRequirements.map((runtime) => STACK_RUNTIME_PACKS[runtime]);
   const step = (role) => {
     const steps = deployment.steps.filter((entry) => entry.role === role);
-    return steps.length === 0 ? null : { command: steps.map((entry) => commandOf(entry.argv)).join(" && "), label: steps.map((entry) => entry.label).join("; ") };
+    // One line each, so set -e stops the script at the first that fails: joined with &&, bash ignored a failure left
+    // of the && and the script went on to the next role's steps.
+    return steps.length === 0 ? null : { command: steps.map((entry) => commandOf(entry.argv)).join("\n"), label: steps.map((entry) => entry.label).join("; ") };
   };
   // Like Heroku and Dokku, a Node app runs in production mode unless its service is given NODE_ENV: every process of the
   // app, never the build, so Prepare keeps the devDependencies Build needs.
