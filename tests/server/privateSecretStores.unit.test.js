@@ -483,6 +483,38 @@ test("an apply stopped after a bundle moved part way left its built half, before
   assert.equal(await exists(f.statePath(`project-archives/${path.dirname(PART_WAY)}`)), false);
 });
 
+// This release's archiver finishes a bundle in the building area too (privateArchiveBundles.js): what was built goes
+// there whole, its private part, waiting beside it, goes inside it, and it is renamed into place. One its editor left
+// part way, run before this upgrade applied, has no built half, as a gathering this upgrade stopped has none.
+test("a bundle in the building area with its private part beside it is gathered with that part inside, and one that holds a private part already is refused", async t => {
+  const finishing = "delta/20261203T100000000Z-delta";
+  const bundleFiles = {
+    [`editor-private/project-archives-building/${finishing}/manifest.json`]: "{}",
+    [`editor-private/project-archives-building/${finishing}/lifecycle.json`]: partWayFiles[`project-archives/${PART_WAY}/lifecycle.json`],
+    [`editor-private/project-archives-building/${finishing}/source.tgz`]: "source"
+  };
+  const part = `editor-private/project-archives-building/${finishing}.private-state/k4/env/user-values.json`;
+  const f = await stateRelease20Copied(t);
+  await put(f.systemRoot, { ...bundleFiles, [part]: `${SECRET}-delta` });
+  const values = (await lstat(f.statePath(part))).ino;
+  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied, [REMOVAL_ID]);
+  assert.deepEqual((await readdir(f.privatePath(`project-archives/${finishing}`))).sort(), ["lifecycle.json", "manifest.json", "private-state", "source.tgz"]);
+  assert.equal((await lstat(f.privatePath(`project-archives/${finishing}/private-state/k4/env/user-values.json`))).ino, values);
+  assert.equal(await exists(f.privatePath(path.dirname(`project-archives-building/${finishing}`))), false, "nothing is left in the building area");
+
+  const g = await stateRelease20Copied(t);
+  await put(g.systemRoot, { ...bundleFiles, [part]: `${SECRET}-delta`,
+    [`editor-private/project-archives-building/${finishing}/private-state/k5/env/user-values.json`]: `${SECRET}-other` });
+  const ledger = await readFile(g.ledgerPath, "utf8");
+  const refused = error => (error.cause ?? error).code === "vibe64_private_stores_refused" &&
+    error.message.includes(`editor-private/project-archives-building/${finishing}: holds a private part, and another waits beside it`);
+  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: g.systemRoot, report: g.report }), refused);
+  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: g.systemRoot, apply: true, report: g.report }), refused);
+  assert.equal(await readFile(g.ledgerPath, "utf8"), ledger, "nothing is recorded begun");
+  assert.ok(await exists(g.statePath(part)));
+  assert.ok(await exists(g.privatePath(`project-archives-building/${finishing}/private-state`)));
+});
+
 test("a record of every store without the move in the ledger (a start's copy, or an apply stopped before its ledger entry) counts the stores moved, and the removal deletes the old copies", async t => {
   const f = await stateRelease20Copied(t);
   const ledger = await f.readLedger();
