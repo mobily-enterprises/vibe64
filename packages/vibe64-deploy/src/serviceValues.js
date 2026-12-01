@@ -1,9 +1,12 @@
 // What a Deploy gives each App Service besides its release (steps.js): its settings, with each Reaches setting the
 // address of the service it reaches, what the record keeps of them, and its connections to the services it reaches.
 // Where the provider holds Production's secrets (secrets.js; a Deploy's `secretRefs`, the list it read), a service is
-// given its plain settings alone, none under a listed name, and references to the listed secrets (`secretRefs`), never
-// a value: what the record keeps is its plain settings', and a service is given its values again when they differ or
-// the revisions it runs (`secretRevisions`) differ from the list, once per Deploy (valuesDue).
+// given its plain settings alone, none under a listed name, and references to its own of the listed secrets (the
+// Deploy's `secretRefsByService`, deploySecrets.js), never a value: what the record keeps is its plain settings' names
+// and a hash of them and of its secrets' names, and a service is given its values again when that hash differs or the
+// revisions it runs of its own (`secretRevisions`) differ from the list, once per Deploy (valuesDue).
+import { createHash } from "node:crypto";
+
 import { SERVICE_SETTING, sharesBuild } from "./builds.js";
 import { settingValues } from "./package.js";
 
@@ -23,7 +26,8 @@ const plainOf = (declared, refs) => Object.fromEntries(Object.entries(declared)
  * A service that shares its build (builds.js) is given its id as V64_SERVICE, which its release's service script reads,
  * and its `- Setting` lines, which a release built for one service fixes but a shared one can't, as they differ by
  * service. Where the release names `secretRefs` (Production's secrets at the provider), the values are the plain ones
- * alone (plainOf), with those references and their hash (`secretsHash`).
+ * alone (plainOf), with the service's own references (`secretRefsByService`), the whole list's hash (`secretsHash`), and
+ * a `hash` that covers its references' names too, so a name taken out of its scope reaches it (valuesDue).
  * @param {any} service the need's service @param {any} context the run's context (`needs` its needs)
  * @param {Map<string, any>} byId
  */
@@ -35,29 +39,31 @@ function valuesOf(service, { record, release, needs }, byId) {
     if (!address) return null;
     reached[reach.setting] = address;
   }
-  const refs = release.secretRefs;
+  const listed = release.secretRefs;
   const values = settingValues({
-    declared: refs ? plainOf(release.settings[service.id], refs) : release.settings[service.id], env: release.env, domain: release.domain, aliases: service.exposure === "public" ? release.aliases ?? [] : [],
+    declared: listed ? plainOf(release.settings[service.id], listed) : release.settings[service.id], env: release.env, domain: release.domain, aliases: service.exposure === "public" ? release.aliases ?? [] : [],
     trustedProxies: release.trustedProxies, port: release.port, reached,
     ...(needs && sharesBuild(needs, service.id) ? { own: { ...service.settings, [SERVICE_SETTING]: service.id } } : {})
   });
-  return refs ? { ...values, secretRefs: refs, secretsHash: release.secretsHash } : values;
+  if (!listed) return values;
+  const refs = release.secretRefsByService[service.id];
+  const hash = `sha256:${createHash("sha256").update(JSON.stringify([values.hash, refs.map((ref) => ref.name)])).digest("hex")}`;
+  return { ...values, hash, secretRefs: refs, secretsHash: release.secretsHash };
 }
 
-/** A service's secrets' revisions, `name=revision` in names' order: as listed, or as the provider reports it runs them. */
-const revisionsText = (pairs) => pairs.map(([name, revision]) => `${name}=${revision}`).sort().join("\n");
-
 /**
- * Whether a service is to be given its values: they differ from those it was given, or Production's secrets are at the
- * provider and the revisions it runs differ from the list this Deploy read, which it wasn't given yet in this Deploy
- * (a secret set while a Deploy runs reaches a service as its refresh starts: given once, it is not given again).
+ * Whether a service is to be given its values: they differ from those it was given (their hash: where Production's
+ * secrets are at the provider, of its secrets' names too), or the revisions it runs of its own secrets differ from the
+ * list this Deploy read, which it wasn't given yet in this Deploy (a secret set while a Deploy runs reaches a service as
+ * its refresh starts: given once, it is not given again). A revision it reports of a name not its own is not looked at.
  * @param {any} values valuesOf's @param {any} item the service's record @param {any} thing its App Service now
  * @param {{ secretsGiven?: string }} state the service's run state
  */
 function valuesDue(values, item, thing, state) {
   if (values.hash !== item?.settingsHash) return true;
   if (!values.secretRefs || state.secretsGiven === values.secretsHash) return false;
-  return revisionsText(Object.entries(thing?.secretRevisions ?? {})) !== revisionsText(values.secretRefs.map((ref) => [ref.name, ref.revision]));
+  const running = thing?.secretRevisions ?? {};
+  return values.secretRefs.some((ref) => `${running[ref.name]}` !== ref.revision);
 }
 
 /** What the record keeps of the settings a service was given: their hash and names. @param {any} values settingValues' */

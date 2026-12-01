@@ -126,16 +126,21 @@ A host may keep Production's secrets at the provider Production runs on
 instead, keeping no copy of its own. The same `env set production <KEY>
 --secret` then sends the value straight to the provider ("Set Production secret
 APP_KEY at the provider: Vibe64 keeps no copy"), `env status production` lists
-the secret as held by the provider with the time it was set, and
-`env remove production <KEY>` removes it there. Such a secret goes to every
-service, so `--services` names a plain setting's services alone. A Deploy to
-production makes the Stack's generated secrets there once, gives the services
-references to the secrets as the provider holds them when it starts, never a
-value, and stops before changing anything when a setting a service needs is
-held neither by the Production Env nor by the provider, naming each ("Set these
-first: …"). A secret set between Deploys reaches Production at the next Deploy,
-unless the host says a Production takes a secret at once. Showing a value is
-the host's to allow, and it may require the person present.
+the secret as held by the provider with the time it was set and its services,
+and `env remove production <KEY>` removes it there. Such a secret goes to the
+services `--services` names, as a plain setting does (a new one otherwise goes
+to the public service), and to each service whose release declares it secret:
+a generated secret goes to every service, the setup code to the public one. A
+Deploy to production makes the Stack's generated secrets there once, gives each
+service references to its own secrets as the provider holds them when it
+starts, never a value and never another service's, and stops before changing
+anything when a setting a service needs is given to it neither by the
+Production Env nor by the provider, naming each with the services that lack it
+("Set these first: SMTP_PASSWORD (for web)."), or when a secret's services name
+one `genesis/stack.md` no longer has. A secret set between Deploys reaches
+Production at the next Deploy, unless the host says a Production takes a secret
+at once. Showing a value is the host's to allow, and it may require the person
+present.
 
 When the host publishes projects, `vibe64-helper staging status` shows the
 coding agent the session project's Staging: whether it is published, its

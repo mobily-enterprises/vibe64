@@ -83,7 +83,8 @@ mobilynet, Google Cloud and AWS.
 - Each adapter's `secretsOf()` answers Production's secrets held by its
   provider (Production's secrets at the provider): names and revisions listed,
   one value read where the host may show it, set and removed. `deploy()` given
-  `secrets` gives every service references to them, never a value.
+  `secrets` gives each service references to its own of them, never a value
+  and never another service's.
 - `createRecordStore()`, `newRecord()`, `labelsFor()` and `rebuildFromLabels()`
   are the record of what a deployment made, a file written against the revision
   it read. Everything the engine makes carries the deployment's labels
@@ -916,8 +917,12 @@ Production: at the next Deploy (`deploy`), or at once (`now`, a machine's app).
 `list` answers names, set times and each value's `revision`, the provider's own
 word for the value it holds now (an AWS version id, a Google version's number,
 a mobilynet app secret's id), never a value; `read` answers one value, which a
-host may require the person present to show. A secret goes to every service of
-the app.
+host may require the person present to show. A secret goes to each service whose
+release declares it secret (the Stack's generated secrets every service, its
+setup code the public one) and each service the host's scope names for it
+(`secrets.scope`, `{ [name]: serviceIds }`, where the host's record says each
+goes), and a name with neither to the public service alone, as a Production Env
+entry naming no service does (`secretServices`).
 
 The rules every provider shares are checked before any of its calls
 (`productionSecretsOf`): a name an environment takes and no name Production
@@ -933,12 +938,19 @@ times.
 
 A Deploy given `secrets`:
 
-1. lists the provider's secrets once, before it changes anything. It is refused
-   `production_plan_changed` where `secrets.hash` is not their `secretsHash`
-   (the list the owner saw), and `production_secrets_missing` ("Set these
-   first: A, B.", the names in `details.missing`) where a setting a service
-   requires, or a supplied resource needs, is held by neither a plain
-   Production Env entry nor the provider (`missingSecrets`);
+1. is refused `production_secrets_scope_invalid` (422) where `secrets.scope`
+   gives a secret to a service the Deployment doesn't have, before the
+   provider is asked anything, with the words of a Production Env entry naming
+   one (`unknownServicesProblem`); then lists the provider's secrets once,
+   before it changes anything. It is refused `production_plan_changed` where
+   `secrets.hash` is not their `secretsHash` (the list the owner saw), and
+   `production_secrets_missing` ("Set these first: A (for web), B (for web,
+   workers).", `details.missing` each `{ name, services }`) where a setting a
+   service requires, or a supplied resource needs for the services its secret
+   would go to, is given to that service by neither a plain Production Env
+   entry nor the provider (`missingSecrets`); a name the provider holds is its
+   alone, so a plain entry of that name gives it no service the provider's
+   doesn't go to;
 2. under its lease, makes each generated secret, and each the host makes
    (`secrets.makers`: the setup code, on a first Deploy), that the provider
    doesn't list, once (`ensureGenerated`, with the run's idempotency key): the
@@ -946,18 +958,23 @@ A Deploy given `secrets`:
    `[secret]` (`maskingReport`), and the names made are said (`{ kind:
    "secrets", words, made }`);
 3. gives every service its plain settings alone, none a declared secret and
-   none under a listed name (one writer per name), and `secretRefs`, the list
-   it read (`[{ name, revision }]`): AWS and Google wire one reference per name,
-   pinned to its revision, and mobilynet's App Services take the app's secrets
-   as their refresh starts. The record keeps the plain settings' hash and names
-   alone, so the first such Deploy of a service that held its secrets as its own
-   brings `remove` of those names, once;
+   none under a listed name (one writer per name), and `secretRefs`, those of
+   the list it read that go to it (`[{ name, revision }]`, `secretRefsByService`)
+   with `secretsHash`, the whole list's: AWS and Google wire one reference per
+   name, pinned to its revision, and mobilynet's App Services take those names
+   of the app's secrets as their refresh starts. The record keeps the plain
+   settings' names and a hash of them and of the secrets' names alone, so the
+   first such Deploy of a service that held its secrets as its own brings
+   `remove` of those names, once;
 4. gives a service its values again, with its release or as a settings refresh
-   (The steps, 6), where its plain settings differ from those it was given, or
-   the revisions it runs (the inventory's `secretRevisions`) differ from the
-   list and this Deploy has not given it that list yet: a Set while a Deploy
-   runs reaches a service whose refresh starts after it (mobilynet's) and is not
-   given again, so a Deploy ends; the next Deploy gives the new list;
+   (The steps, 6), where its plain settings or the names of its secrets differ
+   from those it was given (a scope widened or narrowed reaches only the
+   services it changes), or the revisions it runs of its own secrets (the
+   inventory's `secretRevisions`; one it reports of another name is not looked
+   at) differ from the list and this Deploy has not given it that list yet: a
+   Set while a Deploy runs reaches a service whose refresh starts after it
+   (mobilynet's) and is not given again, so a Deploy ends; the next Deploy gives
+   the new list to the services it goes to;
 5. once live, tells the provider the revisions the services run (`deployed`):
    AWS moves its own staging label `VIBE64DEPLOYED` onto them and deletes,
    recoverable for a week, a removed secret and a service's JSON secret of

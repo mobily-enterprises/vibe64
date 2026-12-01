@@ -14,17 +14,19 @@
 //
 // `revision` is the provider's own word for the value it holds now, which every set changes (an AWS version id, a Google
 // version's number, a mobilynet app secret's id). Services are given references, never values: a create, a release and a
-// settings refresh carry `secretRefs` (`[{ name, revision }]`, the list the Deploy read), and an adapter's inventory
-// reports each service's `secretRevisions` (`{ [name]: revision }`, what it runs), so a Deploy refreshes a service whose
-// revisions differ from the list (steps.js). A secret goes to every service of the app.
+// settings refresh carry `secretRefs` (`[{ name, revision }]`, those of the list the Deploy read that go to the service),
+// and an adapter's inventory reports each service's `secretRevisions` (`{ [name]: revision }`, what it runs), so a Deploy
+// refreshes a service whose revisions of its own differ from the list (steps.js). A secret goes to each service whose
+// release declares it secret (the Stack's generated secrets every service, its setup code the public one) and each the
+// host's scope names for it, and a name with neither to the public service alone (`secretServices`).
 //
 // The rules every provider shares are checked here before any of its calls (`productionSecretsOf`): a name a provider's
 // environment takes (`secretNameProblem`) and a value of 1 to 4096 characters with no NUL (`secretValueProblem`, the
 // smallest of the three providers'). A refusal is a deployError with one of SECRET_ERRORS' codes, and no refusal or
-// failure carries the value it was given. A Deploy's own helpers are here too: the names it stops on before it changes
-// anything (`missingSecrets`), the secrets it makes (`ensureGenerated`) and its report that hides them (`maskingReport`),
-// the hash of the list the owner saw (`secretsHash`), and, while a host still holds sealed copies of its own, their move
-// to the provider (`moveSealed`).
+// failure carries the value it was given. A Deploy's own helpers are here too: the services each secret goes to
+// (`secretServices`), the names it stops on before it changes anything (`missingSecrets`), the secrets it makes
+// (`ensureGenerated`) and its report that hides them (`maskingReport`), the hash of the list the owner saw
+// (`secretsHash`), and, while a host still holds sealed copies of its own, their move to the provider (`moveSealed`).
 import { createHash, randomBytes } from "node:crypto";
 
 import { declaredNameProblem } from "./adapters/mobilynet/settingNames.js";
@@ -195,34 +197,59 @@ function productionSecretsOf(raw) {
 }
 
 /**
- * The names a Deploy stops on, before any call that changes anything (steps.js): each a service's release requires
- * (package.js stackSettingsPerService, or the release's `settings`) but Production's own and the service's Reaches
- * settings, and each setting of a supplied resource but those it allows empty, that neither a plain Production Env entry
- * with a value nor the provider's secrets (`listed`) holds. The generated secrets and the setup code are left out: the
- * Deploy makes them (ensureGenerated). In the needs' order, each once.
+ * The services one of Production's secrets goes to, in the needs' order: each whose release declares the name secret
+ * (`settings`, the release's: the Stack's generated secrets every service, its setup code the public one) and each the
+ * host's `scope` names for it (`{ [name]: serviceIds }`, where its record says each secret goes); a name with neither goes
+ * to the public service alone, as a Production Env entry naming no service does (package.js settingsPerService).
+ * @param {string} name
+ * @param {{ needs: any, settings: Record<string, Record<string, { secret: boolean }>>, scope?: Record<string, string[]> | null }} context
+ * @returns {string[]}
+ */
+function secretServices(name, { needs, settings, scope = null }) {
+  const named = scope && Object.hasOwn(scope, name) ? scope[name] : [];
+  const services = needs.services.filter((service) => settings[service.id]?.[name]?.secret === true || named.includes(service.id));
+  return (services.length > 0 ? services : needs.services.filter((service) => service.exposure === "public")).map((service) => service.id);
+}
+
+/**
+ * The names a Deploy stops on, before any call that changes anything (steps.js), each with the services that lack it:
+ * each a service's release requires (package.js stackSettingsPerService, or the release's `settings`) but Production's
+ * own and the service's Reaches settings, and each setting of a supplied resource but those it allows empty, for the
+ * services it goes to (secretServices), that the service is given by neither a plain Production Env entry with a value
+ * nor the provider's secrets (`listed`), whose name is the provider's alone and goes where secretServices says. The
+ * generated secrets and the setup code are left out: the Deploy makes them (ensureGenerated). In the needs' order, each
+ * name once, its services in the needs' order.
  * @param {object} options
  * @param {any} options.needs needsOfStack's needs
  * @param {ReadonlyArray<{ key: string, secret?: boolean, valuePresent?: boolean }>} [options.envRecords] the Production Env's entries
  * @param {ReadonlyArray<{ name: string }>} [options.listed] the provider's secrets
- * @param {Record<string, Record<string, { required: boolean }>>} [options.settings] each service's settings, as a release declares them
- * @returns {string[]}
+ * @param {Record<string, Record<string, { secret?: boolean, required: boolean }>>} [options.settings] each service's settings, as a release declares them
+ * @param {Record<string, string[]> | null} [options.scope] the host's services of each secret (secretServices)
+ * @returns {Array<{ name: string, services: string[] }>}
  */
-function missingSecrets({ needs, envRecords = [], listed = [], settings = null }) {
+function missingSecrets({ needs, envRecords = [], listed = [], settings = null, scope = null }) {
   const made = new Set([...(needs.generatedSecrets ?? []), needs.setupCode].filter(Boolean));
-  const held = new Set([
-    ...envRecords.filter((record) => record.secret !== true && record.valuePresent !== false).map((record) => record.key),
-    ...listed.map((one) => one.name)
-  ]);
+  const plain = new Set(envRecords.filter((record) => record.secret !== true && record.valuePresent !== false).map((record) => record.key));
+  const held = new Set(listed.map((one) => one.name));
   const declared = settings ?? stackSettingsPerService(needs);
-  const wanted = [];
+  const servicesOf = (name) => secretServices(name, { needs, settings: declared, scope });
+  const given = (name, id) => made.has(name) || (held.has(name) ? servicesOf(name).includes(id) : plain.has(name));
+  const lacking = new Map();
+  const want = (name, id) => {
+    if (!given(name, id)) lacking.set(name, new Set([...(lacking.get(name) ?? []), id]));
+  };
   for (const service of needs.services) {
     const reaches = service.reaches.map((reach) => reach.setting);
     for (const [name, { required }] of Object.entries(declared[service.id] ?? {})) {
-      if (required && !PRODUCTION_SETTINGS.includes(name) && !reaches.includes(name)) wanted.push(name);
+      if (required && !PRODUCTION_SETTINGS.includes(name) && !reaches.includes(name)) want(name, service.id);
     }
   }
-  for (const resource of needs.supplied ?? []) wanted.push(...resource.settings.filter((name) => !resource.allowEmpty.includes(name)));
-  return [...new Set(wanted)].filter((name) => !made.has(name) && !held.has(name));
+  for (const resource of needs.supplied ?? []) {
+    for (const name of resource.settings.filter((one) => !resource.allowEmpty.includes(one))) {
+      for (const id of servicesOf(name)) want(name, id);
+    }
+  }
+  return [...lacking].map(([name, ids]) => ({ name, services: needs.services.map((service) => service.id).filter((id) => ids.has(id)) }));
 }
 
 /** A generated secret's value: 32 random bytes as base64url. */
@@ -337,6 +364,7 @@ export {
   productionSecretsOf,
   secretError,
   secretNameProblem,
+  secretServices,
   secretValueProblem,
   secretsHash,
   withoutValue

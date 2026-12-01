@@ -305,17 +305,25 @@ function sortedObject(value) {
 }
 
 /**
+ * Why a setting can't be given to the services named for it, or "": one of them is no service of this Deployment (a
+ * Production Env entry's `services`, or a Production secret's in the host's scope, secrets.js secretServices).
+ * @param {string} key @param {ReadonlyArray<string>} services @param {object} needs needsOfStack's needs
+ */
+function unknownServicesProblem(key, services, needs) {
+  const ids = needs.services.map((service) => service.id);
+  const unknown = services.filter((id) => !ids.includes(id));
+  return unknown.length > 0 ? `${key} is given to ${unknown.join(", ")}, which this Deployment doesn't have: its services are ${ids.join(", ")}.` : "";
+}
+
+/**
  * Why a Production Env entry can't be given to the services it names, or "": it names a service there isn't, or it is
  * a setting Production gives itself, a resource binds, or a service's own `- Setting` or Reaches sets, or
  * STAGING_REACHES_REAL_PEOPLE, which only a Staging takes.
  * @param {{ key: string, services?: string[] }} record @param {object} needs needsOfStack's needs
  */
 function envEntryProblem(record, needs) {
-  const ids = needs.services.map((service) => service.id);
-  const unknown = (record.services ?? []).filter((id) => !ids.includes(id));
-  if (unknown.length > 0) {
-    return `${record.key} is given to ${unknown.join(", ")}, which this Deployment doesn't have: its services are ${ids.join(", ")}.`;
-  }
+  const unknown = unknownServicesProblem(record.key, record.services ?? [], needs);
+  if (unknown) return unknown;
   if (record.key === STAGING_REAL_PEOPLE_SETTING) {
     return `${record.key} says real people use a Staging, so Production never takes it: an app refuses to start with it there.`;
   }
@@ -358,5 +366,6 @@ export {
   settingValues,
   settingsPerService,
   stackSettingsPerService,
+  unknownServicesProblem,
   withRootFile
 };

@@ -273,8 +273,9 @@ Production only when the person deploys from the host's Plan, which lists it;
 every reply says so. A host may keep Production's secrets at the provider
 Production runs on (the deploy engine's `secretsOf`), with no copy of its own:
 its records of them carry `source: "provider"` and `setAt` (the time the
-provider says the value was set), which status shows as held by the provider,
-going to every service, and its answer to a set or removal it made there says
+provider says the value was set), which status shows as held by the provider
+with the services the host says it goes to (`--services` passed on as for a
+plain entry; the deploy engine's `secretServices`), and its answer to a set or removal it made there says
 `source: "provider"`, which the reply passes on as `heldBy: "provider"` ("Set
 Production secret KEY at the provider: Vibe64 keeps no copy"). In every scope a value given as an argument
 (`--secret=<value>`, `--value=<value>`, or after the KEY) is refused before
