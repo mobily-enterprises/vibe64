@@ -12,7 +12,8 @@ const OPENINGS = ["open", "opendir", "readFile", "readdir"];
 
 /**
  * For the rest of test t, the first time fs.promises opens, reads or lists an
- * entry named `name` (by its last name, through any path), renames `folder`
+ * entry named `name` (by its last name, through any path), or fs.readdir lists
+ * it (as Node's own recursive fs.rm does, by a Buffer path), renames `folder`
  * aside to `aside` and puts a link to `target` in its place, then lets the
  * opening go on. `folder` and `aside` may be functions of the path being
  * opened, for a folder known only then. Returns a function telling whether the
@@ -23,22 +24,31 @@ const OPENINGS = ["open", "opendir", "readFile", "readdir"];
  */
 function swapFolderBeforeOpening(t, { name, folder, target, aside }) {
   const originals = Object.fromEntries(OPENINGS.map((method) => [method, fs.promises[method]]));
+  const listing = fs.readdir;
   const named = (value, file) => (typeof value === "function" ? value(file) : value);
   let swapped = false;
+  const swapIfNamed = (opened) => {
+    const file = Buffer.isBuffer(opened) ? opened.toString() : opened;
+    if (swapped || typeof file !== "string" || path.basename(file) !== name) return;
+    swapped = true;
+    const swappedFolder = named(folder, file);
+    fs.renameSync(swappedFolder, named(aside, file));
+    fs.symlinkSync(target, swappedFolder);
+  };
   for (const method of OPENINGS) {
     fs.promises[method] = async function swapThenOpen(file, ...rest) {
-      if (!swapped && typeof file === "string" && path.basename(file) === name) {
-        swapped = true;
-        const swappedFolder = named(folder, file);
-        fs.renameSync(swappedFolder, named(aside, file));
-        fs.symlinkSync(target, swappedFolder);
-      }
+      swapIfNamed(file);
       return Reflect.apply(originals[method], this, [file, ...rest]);
     };
   }
+  fs.readdir = function swapThenList(file, ...rest) {
+    swapIfNamed(file);
+    return Reflect.apply(listing, this, [file, ...rest]);
+  };
   syncBuiltinESMExports();
   t.after(() => {
     Object.assign(fs.promises, originals);
+    fs.readdir = listing;
     syncBuiltinESMExports();
   });
   return () => swapped;
