@@ -160,7 +160,9 @@ async function stateFingerprint(systemRoot, folders) {
  */
 export function createStateUpgradePlan() {
   const kept = new Map();
-  const remove = (preparation) => rm(preparation.temporaryRoot, { recursive: true, force: true });
+  // A preparation is what an upgrade's check made: staged files below its temporaryRoot, or, for an upgrade that
+  // stages nothing (the stores' move keeps its plan of renames), none to remove.
+  const remove = (preparation) => preparation?.temporaryRoot ? rm(preparation.temporaryRoot, { recursive: true, force: true }) : undefined;
   async function keep(backupRoot, preparation) {
     if (kept.has(backupRoot)) await remove(kept.get(backupRoot));
     kept.set(backupRoot, preparation);

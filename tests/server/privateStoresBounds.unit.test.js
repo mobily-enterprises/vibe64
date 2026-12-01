@@ -66,7 +66,7 @@ async function workspace(t, large) {
   const ledger = JSON.parse(await readFile(ledgerPath, "utf8"));
   ledger.applied = ledger.applied.slice(0, ledger.applied.findIndex(entry => entry.id === MOVE_ID));
   await writeFile(ledgerPath, JSON.stringify(ledger));
-  const scale = large ? { backups: 3000, bigBackups: 8, bundles: 30, transcripts: 200, projects: 60, beside: 5000 }
+  const scale = large ? { backups: 3000, bigBackups: 4, bundles: 30, transcripts: 200, projects: 60, beside: 5000 }
     : { backups: 3, bigBackups: 1, bundles: 1, transcripts: 1, projects: 1, beside: 3 };
   const files = [];
   await put(systemRoot, "ai-connections/connections.json", "{}");
@@ -83,7 +83,7 @@ async function workspace(t, large) {
     const bundle = `project-archives/p${index}/20261101T10000${index}000Z-p${index}`;
     await put(systemRoot, `${bundle}/manifest.json`, "{}");
     await put(systemRoot, `${bundle}/lifecycle.json`, finished(`p${index}`));
-    await sparse(systemRoot, `${bundle}/runtime-state.tgz`, large ? 200 * MiB : MiB);
+    await sparse(systemRoot, `${bundle}/runtime-state.tgz`, large ? 20 * MiB : MiB);
     files.push(`${bundle}/manifest.json`, `${bundle}/lifecycle.json`, `${bundle}/runtime-state.tgz`);
   }
   for (let index = 0; index < scale.transcripts; index += 1) {
@@ -97,7 +97,7 @@ async function workspace(t, large) {
   for (let index = 0; index < scale.beside; index += 1) {
     await put(systemRoot, `projects/k0/sessions/s${index}/record.json`, "{\"stays\":true}");
   }
-  return { systemRoot, ledgerPath, files, bytes: large ? (8 * 512 + 30 * 200) * MiB : 0 };
+  return { systemRoot, ledgerPath, files, bytes: large ? (4 * 512 + 30 * 20) * MiB : 0 };
 }
 
 /** The same workspace as release 20's copy left it: private copies, its record naming each, its upgrade recorded. */

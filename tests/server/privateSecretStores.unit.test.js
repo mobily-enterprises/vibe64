@@ -221,7 +221,7 @@ test("a link, a special file or a file with another name where a store moves is 
   await symlink(outside, f.statePath("colleague/elsewhere"));
   const ledger = await readFile(f.ledgerPath, "utf8");
   const before = await inodes(f);
-  const refused = error => error.code === "vibe64_private_stores_refused" &&
+  const refused = error => (error.cause ?? error).code === "vibe64_private_stores_refused" &&
     error.message.includes("ai-connections/codex/deepseek/connection.json: has another name") &&
     error.message.includes("upgrades/backups/20261006-colleague-conversation-history/elsewhere: a link") &&
     error.message.includes(`${BUNDLE}/pipe: not a plain file or folder`) &&
@@ -314,7 +314,7 @@ test("what release 20's copy left part way, with no record of every store, is de
   for (const gone of ["upgrades/backups/20261001-pruned-since", "ai-connections/gemini"]) {
     assert.equal(await exists(f.privatePath(gone)), false, gone);
   }
-  assert.ok(f.messages.some(({ message }) => message.includes("deleted what release 20's copy left part way")), JSON.stringify(f.messages));
+  assert.ok(f.messages.some(({ message }) => message.includes("Deleted what release 20's copy left part way")), JSON.stringify(f.messages));
 });
 
 test("anything beside release 20's partial copy that is not of its shape is refused, naming each, and nothing is deleted", async t => {
@@ -325,7 +325,7 @@ test("anything beside release 20's partial copy that is not of its shape is refu
     "editor-private/colleague/NDI/learn/lobby/native.jsonl": "not a copy"
   });
   await symlink(path.join(f.root, "outside"), f.privatePath("ai-connections/codex"));
-  const refused = error => error.code === "vibe64_private_stores_refused" &&
+  const refused = error => (error.cause ?? error).code === "vibe64_private_stores_refused" &&
     error.message.includes("editor-private/ai-connections/notes.txt") &&
     error.message.includes("editor-private/colleague/NDI/learn/lobby/native.jsonl") &&
     error.message.includes("editor-private/ai-connections/codex: a link") && !error.message.includes("connections.json");

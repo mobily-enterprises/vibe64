@@ -22,7 +22,7 @@ const envUserValuesUpdates = new Map();
 
 // A project's Development Env values are in the editor's private state (privateStores.js), below the project's own
 // folder there, which no session, agent or Preview reads; projects/<key>/env/user-values.json, where editors before
-// 1 Dec 2026 kept them, is only converted (convertFormerStores), never read.
+// 1 Dec 2026 kept them, is only moved from (moveFormerStores), never read.
 function envUserValuesPath(projectRuntimeRoot = "") {
   const root = toText(projectRuntimeRoot);
   if (!root) {
