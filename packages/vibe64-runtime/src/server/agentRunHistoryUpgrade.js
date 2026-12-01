@@ -18,8 +18,10 @@ import { createVibe64SessionStore } from "./sessionStore.js";
  * @param {{ systemRoot: string, apply: boolean, backupRoot: string, report: (level: string, message: string) => void }} context
  */
 async function upgradeAgentRunHistory(context) {
-  const { current: backupRoot, earlier, resumed } = await stateUpgradeRunBackupRoots(context.backupRoot,
-    { begunAt: context.begunAt, apply: context.apply });
+  const { current: backupRoot, earlier, resumed } = await stateUpgradeRunBackupRoots(
+    context.backupRoot,
+    { begunAt: context.begunAt, apply: context.apply }
+  );
   if (resumed) {
     context.report("info", `This upgrade's apply stopped part way: resuming in ${path.basename(backupRoot)}, keeping the copies it made.`);
   } else if (earlier.length) {

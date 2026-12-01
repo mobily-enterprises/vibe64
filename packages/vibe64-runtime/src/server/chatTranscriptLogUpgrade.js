@@ -23,8 +23,10 @@ async function upgradeEveryChat(context, converter, prepareProject) {
   // start new ones, which the stopped run's manifest would refuse ("differs from both upgrade copies") or leave
   // unconverted after recording the upgrade. So a run after such a stop prepares again from what the chats hold, in a
   // folder of its own; a rerun of an apply recorded begun, which no earlier release starts after, resumes in its own.
-  const { current: backupRoot, earlier, resumed } = await stateUpgradeRunBackupRoots(context.backupRoot,
-    { begunAt: context.begunAt, apply: context.apply });
+  const { current: backupRoot, earlier, resumed } = await stateUpgradeRunBackupRoots(
+    context.backupRoot,
+    { begunAt: context.begunAt, apply: context.apply }
+  );
   if (resumed) {
     context.report("info", `This upgrade's apply stopped part way: resuming in ${path.basename(backupRoot)}, keeping the copies it made.`);
   } else if (earlier.length) {

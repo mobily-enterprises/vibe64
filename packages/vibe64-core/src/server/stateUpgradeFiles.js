@@ -250,8 +250,9 @@ export function createStateUpgradePlan() {
  * preparation said `reusable: false` (it accepted, for the check, a state an apply refuses). Either way the apply
  * re-verifies each file it changes against what the check read, and backs it up, before the first change.
  */
-export async function publishStateUpgradeFiles({ systemRoot, apply, backupRoot, report, prepareUpdates, inputs = null, plan = null,
-  upgradeWrites = null }) {
+export async function publishStateUpgradeFiles({
+  systemRoot, apply, backupRoot, report, prepareUpdates, inputs = null, plan = null, upgradeWrites = null
+}) {
   const manifestPath = path.join(backupRoot, "manifest.json");
   await verifyUpgradeParents(systemRoot, manifestPath);
   let manifest = parse(await readUpgradeFile(manifestPath), "State upgrade backup manifest");
