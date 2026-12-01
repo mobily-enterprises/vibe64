@@ -25,12 +25,14 @@ const UPGRADABLE_STATUSES = new Set([VIBE64_SESSION_STATUS.ACTIVE, VIBE64_SESSIO
 /**
  * One private file per session holds every value the upgrade changes. An
  * existing file is an earlier attempt: it must match exactly and is never replaced.
+ * A check writes nothing and refuses one that differs, as the apply does.
  */
-async function backUpSessionValues(backupPath, label, record) {
+async function backUpSessionValues(backupPath, label, record, apply) {
   const existing = await readFile(backupPath, "utf8").catch((error) => {
     if (error.code === "ENOENT") return null;
     throw error;
   });
+  if (existing === null && !apply) return;
   if (existing === null) await writeJsonFileAtomic(backupPath, record, { directoryMode: 0o700, fileMode: 0o600 });
   let saved = null;
   try {
@@ -81,17 +83,17 @@ async function removeConnectedSessionLinks({ apply, backupRoot, report, systemRo
         : null;
       const names = [...links, ...(metadata[REPOSITORY_UPDATE_CHECK_METADATA] ? [REPOSITORY_UPDATE_CHECK_METADATA] : [])];
       changed += 1;
-      if (!apply) {
-        report("info", `${label}: would remove ${names.join(", ")}${setup ? " and prepare its workspace again" : ""}.`);
-        continue;
-      }
       await backUpSessionValues(path.join(backupRoot, project, `${sessionId}.json`), label, {
         schemaVersion: 1,
         project,
         sessionId,
         metadata: Object.fromEntries([...names, ...(setup ? [WORKSPACE_SETUP_METADATA_NAME] : [])]
           .map((name) => [name, metadata[name]]))
-      });
+      }, apply);
+      if (!apply) {
+        report("info", `${label}: would remove ${names.join(", ")}${setup ? " and prepare its workspace again" : ""}.`);
+        continue;
+      }
       await store.mutateSession(sessionId, async () => {
         await store.deleteMetadataValues(sessionId, names);
         if (setup) await store.writeMetadataValue(sessionId, WORKSPACE_SETUP_METADATA_NAME, setup);

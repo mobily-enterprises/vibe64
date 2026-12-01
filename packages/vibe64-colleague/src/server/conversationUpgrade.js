@@ -285,6 +285,16 @@ export async function upgradeColleagueConversationHistory({
     );
     updates.push({ file, original, next, backup: path.join(backupRoot, entry.name, "conversation.json") });
   }
+  // A backup an earlier attempt left must hold this original: the check refuses one that does not, as the apply does.
+  for (const update of updates) {
+    const saved = await lstat(update.backup).catch(error => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (saved && (!saved.isFile() || await readFile(update.backup, "utf8") !== update.original)) {
+      throw new Error("Colleague history differs from its fresh-conversation upgrade backup. Inspect both before retrying.");
+    }
+  }
   if (!apply || !updates.length) return;
   // Same original backup and atomic-publication contract as the older owners.
   for (const update of updates) {

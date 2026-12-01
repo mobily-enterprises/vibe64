@@ -59,9 +59,18 @@ async function removeUnusedCodexCaches({ systemRoot, apply, report, home = os.ho
     report("info", "No unused Codex caches.");
     return;
   }
-  for (const { label, paths, retired } of found) {
+  for (const { label, codexHome, paths, retired } of found) {
     report("info", `${label}: ${apply ? "removing" : "would remove"} ${paths.length} unused ${retired ? "cache, temporary and log entries of a removed connection" : "plugin and app cache entries"}.`);
-    if (apply) for (const entry of paths) await rm(entry, { recursive: true, force: true });
+    if (!apply) continue;
+    for (const entry of paths) {
+      try {
+        await rm(entry, { recursive: true, force: true });
+      } catch (error) {
+        // Unused and regenerable: one that cannot go (a folder this process may not write) stays, and the upgrade still
+        // completes, rather than stopping every apply after its first change.
+        report("warning", `${label}: ${path.relative(codexHome, entry)} could not be removed (${error.code ?? "error"}); it is left where it is, unused.`);
+      }
+    }
   }
   report("info", `${apply ? "Removed" : "Found"} unused Codex caches in ${found.length} Codex home(s).`);
 }

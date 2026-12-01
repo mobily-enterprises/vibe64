@@ -739,8 +739,9 @@ validates every record before publication and backs up each complete original
 `conversation.json` under
 `upgrades/backups/20261006-colleague-conversation-history/<user-key>/` before the
 first atomic replacement. Retry retains the exact native identity and original
-backup; conflicting backups, malformed active or archived records, links and
-changed originals fail. Earlier published scripts remain immutable; their mutable
+backup; conflicting backups (refused by the check too, before anything is
+recorded begun), malformed active or archived records, links and changed
+originals fail. Earlier published scripts remain immutable; their mutable
 owners strictly recognize the known new format without rewriting it. No reader,
 request or startup path performs the conversion.
 
@@ -1781,7 +1782,10 @@ The owner is Core's `codexCacheUpgrade.js`, supplied by the candidate CLI; the
 script refuses to run without it. Nothing it removes is saved state, so it keeps
 no backup. Check is read-only and reports each home with how many entries it
 would remove, never their content. A home reached through a link is reported as
-a warning and left alone, and a retry after success finds nothing. Run it as the
+a warning and left alone, and a retry after success finds nothing. An entry the
+apply cannot remove (a folder the OS user may not write) is reported as a
+warning, named by its path in its home, and left: nothing reads it, so the
+upgrade completes rather than stopping each apply after its first change. Run it as the
 OS user that owns those homes, with Vibe64 and every Codex process using them
 stopped. Focused evidence: `codexUnusedCachesUpgrade.unit.test.js` and
 `stateUpgrades.unit.test.js`.
@@ -1968,7 +1972,8 @@ Before changing a session, apply writes
 (private): `{ schemaVersion: 1, project, sessionId, metadata }`, where `metadata`
 holds the exact value of every record it removes or rewrites. It reads the file
 back and compares it first; an earlier backup that differs stops the upgrade
-before that session changes. To restore a session, with Vibe64 stopped, write
+before that session changes, and the check, which writes no backup, refuses it
+too, before anything is recorded begun. To restore a session, with Vibe64 stopped, write
 each value back as the file of that name in the session's `metadata/` folder,
 followed by a newline.
 
