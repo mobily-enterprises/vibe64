@@ -108,7 +108,7 @@ test("agent shell commands run as session-owned managed executions and drain on 
         assert.equal(input.session.metadata.source_path, sourceRoot);
         if (environmentFailure) throw environmentFailure;
         return input.includeResourceFolders
-          ? { environment: projectEnv, resourceFolders: { read: ["/services/voice/app/development/s"], write: ["/services/sqlite"] } }
+          ? { environment: projectEnv, resourceFolders: { read: ["/services/voice/app/development/s"], write: ["/services/sqlite/shop"] } }
           : projectEnv;
       },
       async projectEnvironmentStatus() {
@@ -205,7 +205,7 @@ test("agent shell commands run as session-owned managed executions and drain on 
     // On a host that starts each command in a unit of its own, it sees its session's source, its own run's output, its
     // helper programs and its managed resources' folders, and nothing else of the daemon's state.
     assert.deepEqual(request.view.write,
-      [sourceRoot, path.dirname(request.baseEnv.VIBE64_AGENT_SESSION_RUN_OUTPUT_PATH), "/services/sqlite"]);
+      [sourceRoot, path.dirname(request.baseEnv.VIBE64_AGENT_SESSION_RUN_OUTPUT_PATH), "/services/sqlite/shop"]);
     assert.deepEqual(request.view.read.filter((folder) => !folder.includes(`${path.sep}files${path.sep}`)),
       [wrapperHostDir, "/services/voice/app/development/s"]);
     assert.equal(resolveCommandEnv({ baseEnv: request.baseEnv, request }).DB_NAME, "new_database");
