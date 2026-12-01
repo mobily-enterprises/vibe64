@@ -97,9 +97,15 @@ stored outside that source under the real OS user's state directory:
       runtime/
       runtime-config/
   services/
-  users/
   logs/
   setup.json
+  editor-private/     # hidden from every session, agent and Preview
+    users/            # membership records, read by root's exec helper too
+    ai-connections/   # AI provider keys
+    projects/<key>/env/  # Development Env values
+    colleague/        # Colleague's transcripts
+    upgrades/         # the state upgrade ledger, its lock and backups
+    project-archives/ # finished project archives
 ```
 
 A host that serves several owners passes explicit roots (`systemRoot`,
