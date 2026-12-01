@@ -7,12 +7,21 @@
 // out (a range stays, and pip reports a checkout outside it). Nothing tracked changes in a session;
 // on Save, `bump` moves a pin to the checkout's version once that version is published.
 // No watcher: an editable install reads the checkout in place.
-import { lstat, readdir, readFile, realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { lastLine } from "./commandOutput.js";
-import { readDerivedFile, refuseTracked, removeDerivedFiles, removeTreeEntry, writeDerivedFiles, writeTreeFile } from "./derivedFiles.js";
+import { readdirBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import {
+  readDerivedFile,
+  refuseTracked,
+  removeDerivedFiles,
+  removeTreeEntry,
+  TREE_FILES,
+  writeDerivedFiles,
+  writeTreeFile
+} from "./derivedFiles.js";
 
 const VENV = ".venv";
 const REQUIREMENTS = "requirements.txt";
@@ -131,17 +140,19 @@ function venvPython(sessionSourceRoot) {
 
 /** The installed distributions of `.venv`, by canonical name: their version and PEP 610 origin. */
 async function installedDistributions(sessionSourceRoot) {
-  const lib = path.join(sessionSourceRoot, VENV, "lib");
+  // Read only inside the session source, never through a .venv or a file that is a link out of it (filesBeneath).
+  const lib = path.join(VENV, "lib");
   const installed = new Map();
-  for (const version of await readdir(lib).catch(() => [])) {
+  const text = async relative => (await readDerivedFile(sessionSourceRoot, relative).catch(() => null)) ?? "";
+  for (const version of await readdirBeneath(sessionSourceRoot, lib, TREE_FILES).catch(() => [])) {
     const sitePackages = path.join(lib, version, "site-packages");
-    for (const entry of await readdir(sitePackages).catch(() => [])) {
+    for (const entry of await readdirBeneath(sessionSourceRoot, sitePackages, TREE_FILES).catch(() => [])) {
       if (!entry.endsWith(".dist-info")) continue;
       const info = path.join(sitePackages, entry);
-      const metadata = await readFile(path.join(info, "METADATA"), "utf8").catch(() => "");
+      const metadata = await text(path.join(info, "METADATA"));
       const name = field(metadata, "Name");
       if (!name) continue;
-      const direct = await readFile(path.join(info, "direct_url.json"), "utf8").then(JSON.parse).catch(() => null);
+      const direct = await text(path.join(info, "direct_url.json")).then(JSON.parse).catch(() => null);
       const url = typeof direct?.url === "string" ? direct.url : "";
       let origin = url;
       try {
