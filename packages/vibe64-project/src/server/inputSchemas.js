@@ -31,6 +31,7 @@ const projectRemoteInputValidator = inputSchema({
 const projectsReadInputValidator = inputSchema({});
 const projectRepositoryBranchesInputValidator = inputSchema({
   name: { type: "string", minLength: 1, maxLength: 4096, noTrim: true },
+  search: { type: "string", minLength: 1, maxLength: 255, noTrim: true },
   offset: { type: "integer", min: 0 },
   limit: { type: "integer", min: 1, max: 10 }
 });

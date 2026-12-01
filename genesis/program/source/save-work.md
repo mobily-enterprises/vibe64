@@ -1033,9 +1033,29 @@ does not set an upstream or push. Older sessions keep their original binding.
 Catalogue session creation can list or create branches through the existing project
 owner. The dialog's Work on selector offers the project branch, a new branch,
 or an existing branch without an advanced switch. Creating asks for the name
-and source branch, rejects an already listed name, and states where changes
-will be saved. Listing and selection both use the project service's configured
+and source branch, rejects a name the list shows or an exact check finds, and
+states where changes will be saved. Listing and selection both use the project service's configured
 GitHub credential mode; neither silently substitutes the process environment.
+
+A branch read answers what it shows, never the repository's whole branch list:
+a page of at most 10 branches in name order (`offset`, `limit`, 10 when not
+given), those whose names match `search` when given, with their count
+(`total`) and the project branch's commit (`defaultCommit`, so the project
+branch is chosen without being on the page), or one branch by its exact
+`name`. A GitHub project's read is one GraphQL request of the repository (its
+`refs` under `refs/heads/`, in alphabetical order with GitHub's own `query`
+match and `totalCount`, and `ref(qualifiedName)` for named branches); a page
+past the first 100 costs one more request each 100. A session's branch choice
+reads only the branches it names in one request, then creates the new branch
+with one REST call. Before, every read paged through the whole REST branch list
+100 a request: at 1,000 branches 11 requests per read (12 to create), now 1
+(2), and at 5 branches 1 either way (`tests/server/repositoryBranchReads.unit.test.js`
+counts both against a stand-in GitHub, `tests/fixtures/githubBranchesStandIn.js`).
+A Vibe64 Git project reads its refs locally and answers the same shapes, its
+`search` matching any part of a name, ignoring case. The dialog reads the first
+page when Work on leaves the project branch, a search once typing pauses
+(300 ms), and a new branch's exact name the same way; the chosen branch stays
+chosen while a search's page does not list it.
 A selection carries its observed commit, which the server rechecks under
 the project source lock. Creating a branch is absent-only; opening an existing
 branch clones that branch's verified commit. No current worktree is retargeted.

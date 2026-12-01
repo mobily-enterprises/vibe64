@@ -3562,7 +3562,9 @@ test("provider balance reads observe Codex claim and completion without holding 
       fetchImpl: async () => ({ ok: true, json: async () => ({ id: "verified", status: "completed", output: [], type: "message", content: [] }) }) });
     await connections.change("deepseek", { apiKey: "test-key" });
     const pending = [];
-    const usage = createProviderUsage({ logger: silentLogger, resolveConnection: async () => ({ apiKey: "test-key" }), fetchImpl: () => {
+    // Reads of one key begin apart at least readEveryMs (30 s in service): none here, so the completion's read follows
+    // the claim's as soon as it is answered, never beside it.
+    const usage = createProviderUsage({ logger: silentLogger, resolveConnection: async () => ({ apiKey: "test-key" }), readEveryMs: 0, fetchImpl: () => {
       const request = Promise.withResolvers(); pending.push(request); return request.promise;
     } });
     captures.onSessionChanged = (id, event) => usage.observe("test-project", id, event);
@@ -3571,6 +3573,7 @@ test("provider balance reads observe Codex claim and completion without holding 
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal(pending.length, 1, "accepted turn reuses the claim's identity");
     completeAgentMessageHarnessTurn(captures, captures.provider, captures.provider.turnId, "Done.");
+    pending[0].resolve({ ok: false });
     await waitForSessionValue(async () => pending.length, value => value === 2, "completion balance read");
     assert.equal((await store.readAgentRun(sessionId, "codex_app_server")).state, VIBE64_AGENT_RUN_STATE.COMPLETED);
     for (const request of pending) request.resolve({ ok: false });

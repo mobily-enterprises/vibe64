@@ -221,7 +221,7 @@ function createProjectActions({ project }) {
       input: projectRepositoryBranchesInputValidator,
       extensions: {
         assistant: {
-          description: "Read current saved branch names and exact commits for a GitHub or Vibe64 Git project. Returns at most ten branches: use nextOffset to continue, or name for an exact branch lookup. These are saved repository branches, not another session's unsaved files or conversation. Pass a freshly read commit unchanged as repositoryBranch.expectedCommit when creating a session. Opening an existing branch uses name; creating a new branch also supplies fromBranch. Local-source projects use their existing local Git controls through a coding conversation.",
+          description: "Read current saved branch names and exact commits for a GitHub or Vibe64 Git project. Returns at most ten branches in name order with their total: use nextOffset to continue, search for the branches whose names match some words, or name for an exact branch lookup. These are saved repository branches, not another session's unsaved files or conversation. Pass a freshly read commit unchanged as repositoryBranch.expectedCommit when creating a session. Opening an existing branch uses name; creating a new branch also supplies fromBranch. Local-source projects use their existing local Git controls through a coding conversation.",
           output: {
             mode: "replace",
             schema: createSchema({

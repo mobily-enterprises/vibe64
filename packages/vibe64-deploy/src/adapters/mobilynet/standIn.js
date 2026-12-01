@@ -71,6 +71,8 @@ import { createStandInSignRequests } from "./standIn/signRequests.js";
 //   noOverview         mobilynet before its project overview: `GET /v1/projects/{p}/overview` answers `404`, as a route
 //                      it has none of
 //   overviewTooLarge   a project's overview answers `409 overview_too_large`, as one past 1,000 App Services does
+//   noVpsAppsList      mobilynet before its project-wide list of its machines' apps: `GET /v1/projects/{p}/vps-apps`
+//                      answers as a route it has none of (`unknownEndpoint`)
 //
 // Every request is kept in order (`requests()`: its method, path, query, Idempotency-Key, JSON body or upload's
 // SHA-256, and the status and error code it got, none for a held read its asker ended), so a test can see what was
@@ -95,7 +97,7 @@ const QUOTAS = Object.freeze(Object.keys(DEFAULT_LIMITS));
 const QUOTA_UNITS = Object.freeze({ machines: "machines", vcpus: "vCPU", memoryGib: "GiB of RAM", diskGib: "GiB of data disk" });
 const FAULTS = Object.freeze([
   "down", "noCapacity", "instancesUnhealthy", "neverBoots", "linksFail", "releaseBuildFails", "buildsWait", "instantBuilds", "releaseTaskFails", "olderHost",
-  "switchBack", "hostNotUpdated", "noOverview", "overviewTooLarge"
+  "switchBack", "hostNotUpdated", "noOverview", "overviewTooLarge", "noVpsAppsList"
 ]);
 // The bodies the stand-in reads as an upload's bytes: a release's tarball, gzip or (a prebuilt release) plain.
 const UPLOAD_TYPES = Object.freeze(["application/gzip", "application/x-tar"]);
@@ -133,7 +135,7 @@ const ROUTES = Object.freeze([
   [`^/v1/hosted-services/${ID}$`, { GET: "hosted:read", PATCH: "hosted:manage", DELETE: "hosted:manage" }],
   [`^/v1/hosted-services/${ID}/links(/${ID})?$`, { GET: "hosted:read", POST: "hosted:manage", DELETE: "hosted:manage" }],
   [`^/v1/hosted-services/${ID}/backups$`, { GET: "hosted:read" }],
-  [`^/v1/projects/${ID}/(vps|release-keys)$`, { GET: "vps:read" }],
+  [`^/v1/projects/${ID}/(vps|vps-apps|release-keys)$`, { GET: "vps:read" }],
   [`^/v1/vps/${ID}/apps(/${ID})?$`, { GET: "vps:read" }],
   [`^/v1/vps/${ID}/apps/${ID}/releases$`, { POST: "vps:manage" }],
   [`^/v1/leases(/${ID})?$`, { POST: "services:deploy", PATCH: "services:deploy", DELETE: "services:deploy" }],
@@ -217,8 +219,16 @@ function createMobilynetStandIn({
     routes: [],
     /** How many settings and secrets an App Service of a region holds now, its links' among them. @param {string} region */
     settingsMax: (region) => (world.faults.olderHost && HOST_REGIONS.includes(region) ? SERVICE_SETTINGS.earlier : SERVICE_SETTINGS.current),
-    /** mobilynet's `404 not_found`, `No such <resource>.` @param {string} resource */
-    notFound: (resource) => failure(404, "not_found", `No such ${resource}.`),
+    /**
+     * mobilynet's `404 not_found` for a thing it has none of, `No such <resource>.`, naming it in its details as its
+     * customerErrors.js notFound does (`details: { resource }`). @param {string} resource
+     */
+    notFound: (resource) => failure(404, "not_found", `No such ${resource}.`, { resource }),
+    /**
+     * mobilynet's `404 not_found` for a route it has none of (its server.js not-found handler, a mobilynet before the
+     * route): `No such endpoint: <method> <path>.`, naming no resource. @param {string} method @param {string} path
+     */
+    unknownEndpoint: (method, path) => failure(404, "not_found", `No such endpoint: ${method} ${path}.`, {}),
     /** Whether a caller's key reaches a mobilynet project: its own, or any with an organisation key. */
     reaches: (caller, projectId) => projects.has(projectId) && (caller.projectId === null || caller.projectId === projectId),
     /** mobilynet's refusal of a key without a scope, or null when it holds it. */
@@ -475,7 +485,7 @@ function createMobilynetStandIn({
     const answered = secrets.request(request) ?? network.request(request) ?? services.request(request) ?? hosted.request(request)
       ?? machines.request(request) ?? signing.request(request) ?? overview.request(request);
     if (answered) return answered;
-    if (/^\/v1\/leases(\/[^/]+)?$/u.test(path)) return leaseRequest(method, path, body, caller) ?? world.notFound("route");
+    if (/^\/v1\/leases(\/[^/]+)?$/u.test(path)) return leaseRequest(method, path, body, caller) ?? world.unknownEndpoint(method, path);
     const buildLog = method === "GET" ? BUILD_LOG_PATH.exec(path) : null;
     if (buildLog) {
       const part = releases.buildLog((id) => world.reaches(caller, id), decodeURIComponent(buildLog[1]), Number(params.get("after") || 0));
@@ -505,7 +515,7 @@ function createMobilynetStandIn({
       const page = own.slice(0, limit).map((event) => structuredClone(event));
       return answer(200, { items: page, next: own.length > limit ? page.at(-1).id : null });
     }
-    return world.notFound("route");
+    return world.unknownEndpoint(method, path);
   }
 
   /**

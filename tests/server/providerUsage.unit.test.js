@@ -20,7 +20,8 @@ const balanceResponse = (amount = "12.40") => ({ ok: true, json: async () => ({
   balance_infos: [{ currency: "USD", total_balance: amount }]
 }) });
 
-test("all three orchestrators refresh once at each turn boundary without waiting for a response", async () => {
+test("all three orchestrators read at a turn's start without waiting for a response, and its end within 30 s of that read once they pass", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
   for (const engineId of ["codex", "claude", "opencode"]) {
     const current = selection(engineId);
     const requests = [];
@@ -48,10 +49,15 @@ test("all three orchestrators refresh once at each turn boundary without waiting
     assert.ok(requests[0].options.signal instanceof AbortSignal);
     usage.observe("project", "session", event(current, false), () => updates++);
     await setImmediate();
-    assert.equal(requests.length, 2, "completion does not wait for the start query");
-    requests[1].resolve(balanceResponse("0.00"));
-    await setImmediate();
+    assert.equal(requests.length, 1, "an end within 30 s of the last read waits for them to pass, never for its answer");
     requests[0].resolve(balanceResponse("12.40"));
+    await setImmediate();
+    assert.deepEqual((await usage.read(current)).balances, [{ currency: "USD", amount: "12.40" }]);
+    assert.equal(updates, 1, "the start heard of its read");
+    t.mock.timers.tick(30_000);
+    await setImmediate();
+    assert.equal(requests.length, 2, "the end's read, once 30 s passed since the last began");
+    requests[1].resolve(balanceResponse("0.00"));
     await setImmediate();
     const result = await usage.read(current);
     assert.equal(result.status, "available");
@@ -62,6 +68,8 @@ test("all three orchestrators refresh once at each turn boundary without waiting
     assert.equal(JSON.stringify(result).includes("test-key"), false);
     assert.equal(updates, 2);
     usage.observe("project", "session", event(current, false));
+    await setImmediate();
+    t.mock.timers.tick(30_000);
     await setImmediate();
     assert.equal(requests.length, 2, "duplicate completion events do not poll");
   }
@@ -103,7 +111,8 @@ test("GLM normalizes supplied coding windows and excludes tool quotas", async ()
   ]);
 });
 
-test("pay-as-you-go GLM reads dollar balances at both turn boundaries across engines", async () => {
+test("pay-as-you-go GLM reads dollar balances at a turn's start and after its end across engines", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
   for (const engineId of ["codex", "claude", "opencode"]) {
     const current = selection(engineId, "zai");
     let reads = 0;
@@ -119,6 +128,10 @@ test("pay-as-you-go GLM reads dollar balances at both turn boundaries across eng
     for (const active of [true, false]) {
       usage.observe("project", "session", event(current, active));
       await setImmediate();
+      if (!active) {
+        t.mock.timers.tick(30_000);
+        await setImmediate();
+      }
       const result = await usage.read(current);
       assert.equal(result.status, "available");
       assert.deepEqual(result.balances, [{ currency: "USD", amount: active ? "12.40" : "0" }]);
@@ -149,7 +162,8 @@ test("GLM HTTP 200 errors and missing or malformed balances never become money",
   }
 });
 
-test("Auto handoffs read the executing provider and keep native and OpenCode keys separate", async () => {
+test("Auto handoffs read the executing provider and keep native and OpenCode keys separate", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
   const requests = [];
   const usage = createProviderUsage({ logger: silentLogger,
     resolveConnection: async (current) => ({ apiKey: `${current.engineId === "opencode" ? "opencode" : "native"}-${current.modelProviderId}` }),
@@ -170,6 +184,8 @@ test("Auto handoffs read the executing provider and keep native and OpenCode key
     assert.equal(result.status, "available");
     assert.equal(result.modelProviderId, current.modelProviderId);
     usage.observe("project", "session", event(current, false, `turn-${index}`));
+    await setImmediate();
+    t.mock.timers.tick(30_000);
     await setImmediate();
   }
   assert.deepEqual(requests, ["Bearer native-deepseek", "Bearer native-deepseek", "native-zai-coding-plan", "native-zai-coding-plan",
@@ -241,4 +257,58 @@ test("unsupported providers and non-turn events never query; session tracking is
   usage.observe("first-project", "one", event(selection(), true));
   await setImmediate();
   assert.equal(reads, 3);
+});
+
+/**
+ * Turns of sessions sharing one DeepSeek key, at the times given on the test's clock, each turn's end spending a cent:
+ * the provider reads they made (each its time), the reading shown after the last, and each session's last ask and last
+ * word of a read. @param {import("node:test").TestContext} t @param {Array<{ session: string, start: number, end: number }>} turnsOf
+ */
+async function turnsRun(t, turnsOf) {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+  let balance = 100;
+  const reads = [];
+  const usage = createProviderUsage({ logger: silentLogger, resolveConnection: async () => ({ apiKey: "shared-key" }),
+    fetchImpl: async () => {
+      reads.push(Date.now());
+      return balanceResponse(balance.toFixed(2));
+    } });
+  const boundaries = turnsOf.flatMap(({ session, start, end }, index) => [
+    { session, at: start, active: true, turn: `turn-${index}` }, { session, at: end, active: false, turn: `turn-${index}` }
+  ]).sort((one, other) => one.at - other.at);
+  const asked = new Map();
+  const heard = new Map();
+  for (const { session, at, active, turn } of boundaries) {
+    t.mock.timers.tick(at - Date.now());
+    await setImmediate();
+    if (!active) balance -= 0.01;
+    asked.set(session, at);
+    usage.observe("project", session, event(selection(), active, turn), () => heard.set(session, Date.now()));
+    await setImmediate();
+  }
+  for (let wait = 0; wait < 4; wait += 1) {
+    t.mock.timers.tick(30_000);
+    await setImmediate();
+  }
+  const shown = (await usage.read(selection())).balances?.[0]?.amount;
+  const unheard = [...asked].filter(([session, at]) => !(heard.get(session) >= at)).map(([session]) => session);
+  return { reads: reads.length, shown, balance: balance.toFixed(2), unheard, lastReadAfterLastTurn: reads.at(-1) >= boundaries.at(-1).at };
+}
+
+test("one key's balance is read once for all its sessions, at most every 30 s, and once more after the last turn: 3 turns of a session 3 reads, 10 sessions of 50 turns 103", async (t) => {
+  // One session's three turns of 12 s, 5 s apart: before, a read at each start and end (6).
+  const few = await turnsRun(t, [0, 17_000, 34_000].map((start) => ({ session: "one", start, end: start + 12_000 })));
+  t.mock.timers.reset();
+  // Ten sessions of one key, each a 40 s turn a minute for 50 minutes, 6 s apart: before, 1,000 reads.
+  const sessions = Array.from({ length: 10 }, (_, index) => `session-${index}`);
+  const many = await turnsRun(t, sessions.flatMap((session, index) => Array.from({ length: 50 }, (_, turn) => {
+    const start = turn * 60_000 + index * 6_000;
+    return { session, start, end: start + 40_000 };
+  })));
+  for (const run of [few, many]) {
+    assert.equal(run.shown, run.balance, "the reading shown is the balance after the last turn");
+    assert.deepEqual(run.unheard, [], "every session that asked heard of a read after its ask");
+    assert.equal(run.lastReadAfterLastTurn, true);
+  }
+  assert.deepEqual({ few: few.reads, many: many.reads }, { few: 3, many: 103 });
 });

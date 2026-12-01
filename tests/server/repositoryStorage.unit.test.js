@@ -73,6 +73,9 @@ test("canonical repository pushes are guarded and copy the old ref to backup sto
     const selection = { name: "feature/search", fromBranch: "main", expectedCommit: firstCommit };
     await repositoryBranches(project, { selection }, options);
     assert.equal(await run("git", ["--git-dir", canonicalPath, "rev-parse", "refs/heads/feature/search"], root), firstCommit);
+    const searched = await repositoryBranches(project, { search: "SEARCH" }, options);
+    assert.deepEqual([searched.branches, searched.total, searched.defaultCommit],
+      [[{ name: "feature/search", commit: firstCommit }], 1, firstCommit]);
     await assert.rejects(repositoryBranches(project, { selection }, options), /already exists/u);
     await assert.rejects(repositoryBranches(project, { selection: { name: "main", expectedCommit: "b".repeat(40) } }, options), /changed/u);
 

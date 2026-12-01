@@ -31,11 +31,15 @@ With **Auto**, the value follows the connection selected for Senior, Junior and
 review turns. Changing to another connection never transfers the previous
 connection's reading to it.
 
-DeepSeek and GLM balance or Coding Plan quota checks are attempted at the start and
-end of each main chat turn. They run independently of the assistant, so a slow or
-failed check does not delay a turn, stop it, or decide which model may run. There
-is no periodic balance check or manual **Refresh** for these snapshots. Reloading
-the page reads the latest stored snapshot; it does not query the provider again.
+DeepSeek and GLM balance or Coding Plan quota checks follow main chat turns. One
+check serves every session that uses the same key, and checks start at most 30
+seconds apart: a turn that starts or ends sooner after the last check gets one
+more check once the 30 seconds pass, so the value shown after a turn is checked
+within about 30 seconds of its end, however many sessions use the key. They run
+independently of the assistant, so a slow or failed check does not delay a turn,
+stop it, or decide which model may run. There is no periodic balance check or
+manual **Refresh** for these snapshots. Reloading the page reads the latest stored
+snapshot; it does not query the provider again.
 
 Tap the value to see when it was checked. **Usage details** opens the provider's
 site in a new tab. The balance or quota belongs to the account associated with
@@ -50,8 +54,8 @@ Claude and Codex allowances. Dates include a month name, for example
 
 If no value appears, a reading may not be available yet, the provider may have
 failed to answer, or the connection may not support balance checks. This does
-not mean the balance is zero. Continue using the chat normally; the next turn
-boundary makes another attempt. For an immediate account check, open the
+not mean the balance is zero. Continue using the chat normally; the next turn's
+start or end makes another attempt, within 30 seconds. For an immediate account check, open the
 provider's account site yourself. GLM's optional pay-as-you-go balance endpoint
 can reject a configured key; a missing balance alone is not a reason to replace
 the key. Check the provider's Billing page for the account balance. OpenAI API keys

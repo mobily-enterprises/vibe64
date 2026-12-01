@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { createMobilynetClient } from "../../packages/vibe64-deploy/src/adapters/mobilynet/client.js";
+import { KEPT_READS, createMobilynetClient } from "../../packages/vibe64-deploy/src/adapters/mobilynet/client.js";
+import { createMobilynetAdapter } from "../../packages/vibe64-deploy/src/adapters/mobilynet/index.js";
 import { ENGINE_SCOPES } from "../../packages/vibe64-deploy/src/adapters/mobilynet/standIn.js";
 import {
   MACHINE_SCOPES, OLD_VERSION, machineWorld, prebuiltDeclaration, prebuiltRelease, releaseKey, sha256
@@ -151,18 +152,97 @@ test("the mobilynet project's machines' apps of releases, one app and the projec
   assert.deepEqual(await adapter.listReleaseKeys(), [
     { name: "Release key", fingerprint: key.fingerprint, publicKey: key.publicKey, createdBy: "owner@example.com", createdAt: AT.toISOString() }
   ]);
-  // Reads only, each needing vps:read.
+  // Reads only, each needing vps:read: the machines' apps one list of the project's, a page of mobilynet's largest.
   assert.deepEqual([...new Set(standIn.requests().map(({ method, path: asked }) => `${method} ${asked.replace(/^\/v1\/vps\/[^/]+/u, "/v1/vps/{vps}")}`))].sort(), [
     `GET /v1/projects/${projectId}/release-keys`,
-    `GET /v1/projects/${projectId}/vps`,
-    "GET /v1/vps/{vps}/apps",
+    `GET /v1/projects/${projectId}/vps-apps`,
     "GET /v1/vps/{vps}/apps/blog",
     "GET /v1/vps/{vps}/apps/shop"
   ]);
+  assert.deepEqual(standIn.requests().find((one) => one.path === `/v1/projects/${projectId}/vps-apps`).query.limit, ["100"]);
+  // A mobilynet before that list: its machines not destroyed, then each one's apps, as they were read before it.
+  standIn.faults.noVpsAppsList = true;
+  assert.equal((await adapter.listVpsApps()).length, 2);
   assert.deepEqual(standIn.requests().find((one) => one.path === `/v1/projects/${projectId}/vps`).query.destroyed, ["false"]);
 
   const reader = machineWorld({ scopes: ENGINE_SCOPES });
   await assert.rejects(reader.adapter.listReleaseKeys(), (error) => error.status === 403 && error.code === "scope_missing" && error.details?.scope === "vps:read");
+});
+
+/**
+ * The stand-in with `machines` machines (web1 runs the shop, as machineWorld makes it), each running `appsEach` apps of
+ * the project's releases, every fifth a catalogue package's too, which the list holds and the adapter leaves out.
+ * @param {{ machines: number, appsEach: number }} size @param {Parameters<typeof machineWorld>[0]} [options]
+ */
+function machinesWorld({ machines, appsEach }, options) {
+  const world = machineWorld(options);
+  const extra = ["admin", "blog"].slice(0, appsEach - 1);
+  for (const app of extra) world.standIn.machines.addApp(world.vps, { name: app, version: OLD_VERSION });
+  for (let index = 2; index <= machines; index += 1) {
+    const machine = world.standIn.machines.add(world.projectId, { name: `web${String(index).padStart(2, "0")}` });
+    for (const app of ["shop", ...extra]) world.standIn.machines.addApp(machine, { name: app, version: OLD_VERSION });
+    if (index % 5 === 0) world.standIn.machines.addApp(machine, { name: "postgresql", package: "postgresql-18" });
+  }
+  return world;
+}
+
+/** The requests a call made of the stand-in, each `METHOD path` with a machine's id as {vps}. */
+async function requestsOf(standIn, call) {
+  const before = standIn.requests().length;
+  const answered = await call();
+  const asked = standIn.requests().slice(before).map(({ method, path: at }) => `${method} ${at.replace(/^\/v1\/vps\/[^/]+/u, "/v1/vps/{vps}")}`);
+  return { answered, asked };
+}
+
+test("the project's machines' apps are one paged list: 3 machines cost 1 read and 60 cost 1 (2 at 132 apps), where each machine cost its own", async () => {
+  const counted = [];
+  for (const size of [{ machines: 3, appsEach: 1 }, { machines: 60, appsEach: 1 }, { machines: 60, appsEach: 2 }]) {
+    const { standIn, adapter, projectId } = machinesWorld(size);
+    const { answered, asked } = await requestsOf(standIn, () => adapter.listVpsApps());
+    counted.push({ ...size, listed: answered.length, reads: asked.length, each: [...new Set(asked.map((one) => one.replace(projectId, "{p}")))] });
+    // The same machines, apps and order as reading each machine's apps gives (a mobilynet before the list).
+    standIn.faults.noVpsAppsList = true;
+    assert.deepEqual(answered, await adapter.listVpsApps(), JSON.stringify(size));
+    const names = answered.map(({ vps, app }) => `${vps.name} ${app.name}`);
+    assert.deepEqual(names, [...names].sort(), "by machine, then app");
+    assert.ok(answered.every(({ app }) => app.name !== "postgresql"), "a catalogue package's app takes none");
+  }
+  // mobilynet's page is 100 items, each app a machine runs, a catalogue package's included: 3 apps, 72 and 132.
+  const list = (machines, appsEach, listed, reads) => ({ machines, appsEach, listed, reads, each: ["GET /v1/projects/{p}/vps-apps"] });
+  assert.deepEqual(counted, [list(3, 1, 3, 1), list(60, 1, 60, 1), list(60, 2, 120, 2)]);
+});
+
+test("a mobilynet before the project's list of its machines' apps (404 naming no resource) is read machine by machine, asked once while the client keeps its reads; a project the key doesn't reach is refused", async () => {
+  // A mobilynet before the list: its 404 names no resource ("No such endpoint"), so each machine's apps are read.
+  const older = machinesWorld({ machines: 3, appsEach: 1 });
+  older.standIn.faults.noVpsAppsList = true;
+  const { answered, asked } = await requestsOf(older.standIn, () => older.adapter.listVpsApps());
+  assert.equal(answered.length, 3);
+  assert.deepEqual(asked, [
+    `GET /v1/projects/${older.projectId}/vps-apps`, `GET /v1/projects/${older.projectId}/vps`, "GET /v1/vps/{vps}/apps", "GET /v1/vps/{vps}/apps", "GET /v1/vps/{vps}/apps"
+  ]);
+  const missing = older.standIn.requests().find((one) => one.path.endsWith("/vps-apps"));
+  assert.deepEqual([missing.status, missing.errorCode], [404, "not_found"]);
+
+  // A client that keeps its reads (the editor's) asks such a mobilynet for the list once in KEPT_READS.sharedMs.
+  let now = 0;
+  const keeping = machinesWorld({ machines: 3, appsEach: 1 });
+  keeping.standIn.faults.noVpsAppsList = true;
+  const client = createMobilynetClient({ baseUrl: keeping.standIn.baseUrl, credential: keeping.token, fetch: keeping.standIn.fetch, keep: { ...KEPT_READS, now: () => now } });
+  const adapter = createMobilynetAdapter({ client, project: keeping.projectId });
+  const twice = await requestsOf(keeping.standIn, async () => [await adapter.listVpsApps(), await adapter.listVpsApps()]);
+  assert.equal(twice.asked.filter((one) => one.endsWith("/vps-apps")).length, 1, twice.asked.join("\n"));
+  now += KEPT_READS.sharedMs;
+  const later = await requestsOf(keeping.standIn, () => adapter.listVpsApps());
+  assert.equal(later.asked.filter((one) => one.endsWith("/vps-apps")).length, 1, "asked again once its time passed");
+
+  // A project the key doesn't reach: mobilynet's 404 names the project, which is thrown, never read machine by machine.
+  const { standIn, token } = machinesWorld({ machines: 3, appsEach: 1 });
+  const other = standIn.addProject("other");
+  const outside = createMobilynetAdapter({ client: createMobilynetClient({ baseUrl: standIn.baseUrl, credential: token, fetch: standIn.fetch }), project: other });
+  const refused = await requestsOf(standIn, () => outside.listVpsApps().then(() => null, (error) => error));
+  assert.deepEqual([refused.answered?.status, refused.answered?.code, refused.answered?.details], [404, "not_found", { resource: "project" }]);
+  assert.deepEqual(refused.asked, [`GET /v1/projects/${other}/vps-apps`]);
 });
 
 test("a release one of the project's keys signed is taken at once, its app moves to it, and the same output again answers the same release", async (t) => {

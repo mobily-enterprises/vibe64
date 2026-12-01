@@ -3995,7 +3995,14 @@ DeepSeek and both GLM billing modes have a separate memory-only snapshot in
 `providerUsage.js`, exposed through the same access-checked session read.
 The shared service observes main-chat turn start and terminal events from
 Claude, Codex and OpenCode, including Auto handoffs. It starts optional queries
-without awaiting them; repeated activity for one turn is deduplicated. Codex
+without awaiting them; repeated activity for one turn is deduplicated. A key's
+account is the same for every session of it, so one key's reads (by credential
+store and provider) serve them all and begin at least 30 seconds apart
+(`READ_EVERY_MS`): a boundary reads at once when none began within that time,
+otherwise asks for one more read once it passes, however many boundaries asked,
+and every session that asked is told of the read after its ask. One session's 3
+turns cost 3 reads where they cost 6, and 10 sessions of 50 turns 103 where they
+cost 1,000 (`tests/server/providerUsage.unit.test.js`). Codex
 publishes its durable starting claim before inference dispatch. DeepSeek uses
 `GET /user/balance`; Z.AI uses `GET /api/monitor/usage/quota/limit` and only coding
 quota windows, excluding tool quotas. Regular GLM pay-as-you-go uses the
@@ -4010,8 +4017,9 @@ turn execution or admission.
 
 The existing native and OpenCode credential stores resolve the selected key.
 Snapshots are separated by credential store and provider, matched against the
-current key on read, and never return credentials. Only the latest request may
-replace a snapshot. Key usage follows the connection's ordinary access policy;
+current key on read, and never return credentials. One key's reads never
+overlap, and a replaced key's read never replaces a snapshot: the new key reads
+at once. Key usage follows the connection's ordinary access policy;
 shared-key users may read its shared account balance. Completion publishes a
 session invalidation, not a balance. The browser matches readings to the selected
 engine/provider and never polls these providers. Its compact indicator shows
