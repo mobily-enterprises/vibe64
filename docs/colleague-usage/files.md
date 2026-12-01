@@ -218,7 +218,9 @@ file has unsaved changes, Files asks you to save or discard them first. The
 Session area opens for the workspace owner only. A link to anywhere else opens
 nothing and says why, for example **“passwd” is not in this session's or this
 project's Files, so Vibe64 cannot open it.** A link to a page of Vibe64 or to a
-website opens that page as before.
+website opens that page as before. A link in Colleague, an AI task or a
+temporary chat opens in the session on screen. On a phone, Colleague minimises
+when you follow a link in it, so the file shows; tap Colleague to go back.
 
 Only links open files: a path the agent writes as plain text or as code is not a
 link, so ask it to write file paths as Markdown links, such as

@@ -40,11 +40,13 @@ function isColleagueBinding(binding) {
  * @param {(visual: object) => void} options.onVoiceVisual
  * @param {() => boolean} options.isMounted
  * @param {(error: unknown) => void} options.reportFailure
+ * @param {(link: { event: MouseEvent, href: string, text: string }) => void} options.openLink a link the person
+ *   follows in the conversation; the link keeps its own behavior
  */
 function useColleagueConversation({
   request, requestColleague, clientId, actorKey, socket, voice, open, voiceTranscript, voicePanelTarget,
   product, productError, pointerNotice, handleNavigation, readName, readFocus, readFreshOperation, readFreshBusy,
-  onMessageSubmit, onVoiceVisual, isMounted, reportFailure
+  onMessageSubmit, onVoiceVisual, isMounted, reportFailure, openLink
 }) {
   let revision = 0;
   const nextRevision = () => ++revision;
@@ -140,6 +142,7 @@ function useColleagueConversation({
   const adapter = computed(() => {
     const supplied = conversation.adapter.value;
     return { ...supplied,
+      actions: { ...supplied.actions, openLink },
       conversation: { ...supplied.conversation, reloadable: false, retainWhenHidden: true, visible: bodyVisible.value, previewMessages: voicePreviews.value },
       composer: { ...supplied.composer, canSend: supplied.composer.canSend && !voiceSession.value?.composerBlocked.value && !readFreshOperation() && !readFreshBusy() }
     };

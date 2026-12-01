@@ -168,8 +168,11 @@ it("gives a host's Courses content the courses owner, its request state and the 
 
 const appSource = () => readFileSync(path.resolve("src/App.vue"), "utf8");
 it("shared original shell refs are per mount and only local composition supplies the established local display identity", () => {
+  // Each shell's file link handler reads that shell's own session slots.
+  const fileLinkShells = [];
   const context = compiledUi(path.resolve("src/components/Vibe64AssistantShellContext.vue"), { vue: Vue, "@/lib/vibe64AssistantHost.js": HostKeys,
     "@/lib/vibe64Learning.js": LearningEnvironment, "@/lib/vibe64PageActivity.js": PageActivity, "@/lib/vibe64ColleagueModelBridge.js": ColleagueModels,
+    "@/composables/useVibe64FileLinks.js": { useVibe64FileLinks: shell => fileLinkShells.push(shell) },
     "vue-router": { useRouter: () => null } });
   const mount = local => {
     let captured;
@@ -181,6 +184,12 @@ it("shared original shell refs are per mount and only local composition supplies
   const local = mount(true), nonLocal = mount(false);
   try {
     expect(local.captured.VIBE64_ASSISTANT_VIEWER_KEY).toEqual({ actorKey: "local" });
+    expect(fileLinkShells).toEqual([
+      { colleagueView: local.captured.VIBE64_COLLEAGUE_VIEW_KEY, assistantLayer: local.captured.VIBE64_ASSISTANT_HOST_KEY },
+      { colleagueView: nonLocal.captured.VIBE64_COLLEAGUE_VIEW_KEY, assistantLayer: nonLocal.captured.VIBE64_ASSISTANT_HOST_KEY }
+    ]);
+    expect(fileLinkShells[0].colleagueView).toBe(local.captured.VIBE64_COLLEAGUE_VIEW_KEY);
+    expect(fileLinkShells[0].assistantLayer).toBe(local.captured.VIBE64_ASSISTANT_HOST_KEY);
     expect(nonLocal.captured.VIBE64_ASSISTANT_VIEWER_KEY).toBeNull();
     for (const key of ["VIBE64_COLLEAGUE_VIEW_KEY", "VIBE64_COLLEAGUE_LAYOUT_KEY", "VIBE64_COLLEAGUE_PREVIEW_KEY", "VIBE64_BROWSER_NAVIGATION_KEY", "VIBE64_PAGE_FOCUS_KEY"]) {
       expect(Vue.isRef(local.captured[key])).toBe(true); expect(local.captured[key].value).toBeNull();

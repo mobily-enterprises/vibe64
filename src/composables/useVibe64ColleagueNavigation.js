@@ -14,7 +14,8 @@ import {
   VIBE64_COLLEAGUE_PREVIEW_KEY,
   VIBE64_COLLEAGUE_VIEW_KEY,
   VIBE64_LEARNING_KEY,
-  VIBE64_PAGE_FOCUS_KEY
+  VIBE64_PAGE_FOCUS_KEY,
+  shownSessionId
 } from "@/lib/vibe64AssistantHost.js";
 
 /** @template T @typedef {import("@/lib/vibe64AssistantHost.js").ShellSlot<T>} ShellSlot */
@@ -117,7 +118,7 @@ function useVibe64ColleagueNavigation({ panes = [], routePanes = {}, actorKey = 
       return { projectSlug: "", sessionId: "", conversationId: "", pane: routePane, route: route.path, ...learningPanelFocus(learningController) };
     }
     const projectSlug = projectSlugFromRoute(route);
-    const sessionId = projectSlug ? currentView.value?.sessionId || assistantLayer.value?.sessionId || String(route.query.session || "") : "";
+    const sessionId = shownSessionId({ projectSlug, route, colleagueView, assistantLayer });
     const layout = colleagueLayout.value;
     // pane=lesson: the lesson is on screen (its Lesson toggle on, over Preview,
     // Dash or a studio page; also without a project).

@@ -60,6 +60,24 @@ export function elementSlotTarget(slot) {
  * @typedef {import("vue").ShallowRef<T | null>} ShellSlot
  */
 
+/**
+ * The session on screen in a project's page: the selected session view's (the
+ * view Colleague navigates), else the selected assistant layer's, else the
+ * session the address names. Outside a project there is none.
+ * @param {{
+ *   projectSlug: string,
+ *   route: { query: Record<string, unknown> },
+ *   colleagueView: ShellSlot<{ projectSlug?: string, sessionId?: string }>,
+ *   assistantLayer: ShellSlot<{ sessionId?: string }>
+ * }} input
+ * @returns {string}
+ */
+export function shownSessionId({ projectSlug, route, colleagueView, assistantLayer }) {
+  if (!projectSlug) return "";
+  const view = colleagueView.value?.projectSlug === projectSlug ? colleagueView.value : null;
+  return view?.sessionId || assistantLayer.value?.sessionId || String(route.query.session || "");
+}
+
 // The shared Learning environment (L) controller (createVibe64Learning), provided
 // by the assistant shell context of each host as the controller itself.
 // Colleague reads coursesOpen, hiddenBy, mode, lessonAttemptId, lesson, stepId,

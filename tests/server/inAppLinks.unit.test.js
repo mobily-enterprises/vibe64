@@ -11,8 +11,7 @@ const { descriptor } = parse(await readFile(new URL("../../src/App.vue", import.
 const linkSetup = await readFile(new URL("../../src/composables/useVibe64InAppLinks.js", import.meta.url), "utf8");
 // Execute the real shell setup and lifecycle with Vue; rendering is irrelevant
 // to document-level link delegation.
-// File links have their own handler (fileLinks.unit.test.js); here it does nothing.
-const setupShell = new Function("onMounted", "onUnmounted", "useRouter", "window", "document", "useVibe64FileLinks",
+const setupShell = new Function("onMounted", "onUnmounted", "useRouter", "window", "document",
   linkSetup.replace(/^import .*;$/gmu, "").replace("export function", "function") +
   descriptor.scriptSetup.content.replace(/^import .*;$/gmu, ""));
 const origin = "https://vibe64.example";
@@ -39,7 +38,7 @@ async function fixture(t) {
   });
   await router.push(start);
   const app = renderer.createApp({
-    setup() { setupShell(onMounted, onUnmounted, useRouter, window, document, () => {}); },
+    setup() { setupShell(onMounted, onUnmounted, useRouter, window, document); },
     render: () => null
   });
   app.use(router).mount({});
