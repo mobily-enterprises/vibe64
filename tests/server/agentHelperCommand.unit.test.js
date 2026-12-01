@@ -66,6 +66,27 @@ test("helper help lists its fixed groups and invalid groups cannot select anothe
   assert.match(services.stderr, /services is unavailable in this session/u);
 });
 
+// 2026-12-01: Need help was replaced by raise-problem. An older session's AI, told of it before, still runs
+// `vibe64-helper need-help` or the vibe64-need-help wrapper an older release wrote beside it, which posts to a session
+// command route that is gone. Until the release that drops the need_help metadata, both say what replaced it.
+test("an older session's need-help, its helper group or its wrapper, says what replaced it and exits 1", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "vibe64 helper's "));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const wrapper = path.join(root, "vibe64-need-help");
+  await writeFile(wrapper, "#!/bin/sh\nprintf '%s\\n' 'Unknown Vibe64 session command route.' >&2\nexit 1\n", { mode: 0o755 });
+  assert.deepEqual(await prepareAgentHelperCommand({ env: process.env, wrapperHostDir: root }), { ok: true });
+  const helper = path.join(root, "vibe64-helper");
+  for (const [command, args] of [[helper, ["need-help", "raise", "The database refuses every connection"]], [helper, ["need-help"]], [wrapper, ["read"]]]) {
+    const result = await run(command, args);
+    assert.deepEqual({ code: result.code, stderr: result.stderr, stdout: result.stdout.toString() }, {
+      code: 1,
+      stderr: 'Need help was replaced: run `vibe64-helper raise-problem "<title>" "<details>"`\n',
+      stdout: ""
+    }, `${path.basename(command)} ${args.join(" ")}`);
+  }
+  assert.doesNotMatch((await run(helper, ["--help"])).stdout.toString(), /need-help/u);
+});
+
 test("the staging group is the session's Env command asked for staging, with every argument kept", async (t) => {
   const { root, helper } = await fixture(t);
   await writeFile(path.join(root, "vibe64-env"), `#!/usr/bin/env node
