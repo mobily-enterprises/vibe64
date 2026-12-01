@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -127,6 +127,46 @@ test("archives all dirty worktree files without adapter exclusions", async () =>
       path.join(runtime.store.paths(sessionId).artifactsRoot, "recovery/untracked-files.tar.gz")
     ]);
     assert.match(savedFiles.stdout, /node_modules\/huge\.js/u);
+  });
+});
+
+/** A dirty session clone of a fresh project, ready to archive; `outside` is a folder beside the project, not the session's. */
+async function dirtySessionClone(targetRoot, sessionId) {
+  const baseCommit = await createGitProject(targetRoot);
+  const runtime = new Vibe64SessionRuntime({ projectContextRoot: targetRoot, projectRuntimeRoot: projectRuntimeRoot(targetRoot) });
+  const worktreePath = testSessionSourcePath(targetRoot, sessionId);
+  await runtime.createSession({
+    metadata: { base_branch: "main", base_commit: baseCommit, branch: `vibe64/${sessionId}`, ...sourceMetadata(targetRoot, sessionId) },
+    sessionId
+  });
+  await createSessionClone({ baseCommit, branch: `vibe64/${sessionId}`, sourcePath: worktreePath, targetRoot });
+  await writeProjectFile(worktreePath, "app.txt", "changed\n");
+  await writeProjectFile(worktreePath, "notes.md", "keep me\n");
+  const outside = path.join(path.dirname(targetRoot), "editor-private");
+  await mkdir(outside, { recursive: true });
+  await writeFile(path.join(outside, "editor.key"), "SECRET");
+  return { artifactsRoot: runtime.store.paths(sessionId).artifactsRoot, outside, runtime, sessionId };
+}
+
+// The session's artifacts are the session's to change: a link it leaves where the archive writes its recovery must
+// not carry the editor's writes outside them (to the editor's own state).
+test("a link in place of the recovery's untracked list is not written through", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const { artifactsRoot, outside, runtime, sessionId } = await dirtySessionClone(targetRoot, "list_link");
+    await mkdir(path.join(artifactsRoot, "recovery"), { recursive: true });
+    await symlink(path.join(outside, "editor.key"), path.join(artifactsRoot, "recovery", "untracked-files.list"));
+    await runtime.archiveSessionSource(await runtime.getSession(sessionId), { reason: "archived" }).catch(() => null);
+    assert.equal(await readFile(path.join(outside, "editor.key"), "utf8"), "SECRET");
+  });
+});
+
+test("a link in place of the recovery folder takes none of the recovery's files outside the artifacts", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const { artifactsRoot, outside, runtime, sessionId } = await dirtySessionClone(targetRoot, "folder_link");
+    await mkdir(artifactsRoot, { recursive: true });
+    await symlink(outside, path.join(artifactsRoot, "recovery"));
+    await runtime.archiveSessionSource(await runtime.getSession(sessionId), { reason: "archived" }).catch(() => null);
+    assert.deepEqual(await readdir(outside), ["editor.key"]);
   });
 });
 
@@ -589,6 +629,61 @@ test("archive backs up turn checkpoints to Project Backups with only their own o
   );
   assert.equal(long.metadata.source_recovery_checkpoint_backup, "session-checkpoints-checkout-fixes-checkpoint_archive.bundle");
   assert.equal(long.metadata.source_recovery_checkpoint_backup_error, "");
+});
+
+test("a checkpoint restore folder swapped for a link after Git made it does not carry the editor's write outside the artifacts", async () => {
+  let outside = "";
+  let swapped = false;
+  const seen = [];
+  const releaseManagedExecution = installVibe64ManagedExecutionProvider({
+    async runCommand(request, { runLocal }) {
+      const result = await runLocal();
+      const args = request.args || [];
+      seen.push(args.join(" "));
+      const bare = args.indexOf("--bare");
+      if (!swapped && args.includes("init") && bare >= 0) {
+        // The session swaps the new repository's objects/info for a link the moment Git has made it.
+        swapped = true;
+        const info = path.join(args[bare + 1], "objects", "info");
+        await rename(info, `${info}-aside`);
+        await symlink(outside, info);
+      }
+      return result;
+    },
+    async stopExecution() {
+      return { ok: true, stopped: false };
+    }
+  });
+  try {
+    await withTemporaryRoot(async (targetRoot) => {
+      outside = path.join(path.dirname(targetRoot), "editor-private");
+      await mkdir(outside);
+      // A file of the editor's own with the name the restore proof writes, then removes.
+      await writeFile(path.join(outside, "alternates"), "SECRET");
+      const baseCommit = await createGitProject(targetRoot);
+      const runtime = new Vibe64SessionRuntime({ projectContextRoot: targetRoot, projectRuntimeRoot: projectRuntimeRoot(targetRoot) });
+      const sessionId = "checkpoint_swap";
+      const worktreePath = testSessionSourcePath(targetRoot, sessionId);
+      await runtime.createSession({
+        metadata: {
+          base_branch: "main", base_commit: baseCommit, branch: `vibe64/${sessionId}`, source_default_branch: "main",
+          source_remote_url: targetRoot, ...sourceMetadata(targetRoot, sessionId)
+        },
+        sessionId
+      });
+      await createSessionClone({ baseCommit, branch: `vibe64/${sessionId}`, sourcePath: worktreePath, targetRoot });
+      await writeProjectFile(worktreePath, "app.txt", "turn 1\n");
+      await createGitTurnCheckpoint({
+        outerTurnId: "client-message-1", outcome: "completed", sessionId, runCommand: runVibe64Command,
+        timestamp: "2026-08-18T09:01:00.000Z", worktreePath
+      });
+      await runtime.archiveSessionSource(await runtime.getSession(sessionId), { reason: "archived" });
+      assert.equal(swapped, true, seen.join("\n"));
+      assert.equal(await readFile(path.join(outside, "alternates"), "utf8").catch((error) => error.code), "SECRET");
+    });
+  } finally {
+    releaseManagedExecution();
+  }
 });
 
 test("a turn checkpoint backup that fails never fails the archive: it goes on without it and says why", async (t) => {
