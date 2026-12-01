@@ -54,7 +54,8 @@
 //      that fails may end the links made against the release it moved to (mobilynet's do), which the record lets go so
 //      the next Deploy makes them again, and fails the deployment with that service's reason; the services not yet
 //      moved keep serving their version. Where the adapter runs a release's task, the first release a Deploy hands
-//      carries the migrations, once, unless the database ran that code's (the record's `migrated`). An App Service
+//      carries the migrations, once, unless the database ran that code's (the record's `migrated`), on a temporary
+//      machine of that service's size (the provider's: mobilynet takes no size for a release task). An App Service
 //      whose app is not its build's (made when each service was its own app) can't take the build's release: a new one
 //      is made beside it (`<name>-2`, or its own name again once one an earlier Deploy deleted under it is gone),
 //      connected ahead to what it reaches, while the old one serves on;

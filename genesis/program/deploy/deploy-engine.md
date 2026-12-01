@@ -662,7 +662,23 @@ while mobilynet built or rolled. In order:
    never its schema. The provider runs them once, on
    a temporary machine of the new release with its settings and links, after
    its build passed and before any of its instances starts; a later release in
-   the same Deploy carries none. Migrations that fail fail that refresh with
+   the same Deploy carries none. That machine is the size of the service whose
+   release carries them: mobilynet runs a release task on one instance of its
+   service's size and takes no other, and the Stack's Deployment gives Migrate
+   no size. The first release handed is the first service in this step's order,
+   so a two-service app whose public service reaches the larger internal one
+   migrates on the internal one's size (a Production Deploy on 1 Dec: 8 vCPU
+   and 16 GiB for about 50 seconds, metered only while it lives). It asks
+   mobilynet for as much room as that service's first new instance, which
+   starts as the task ends, so a region too full for one refuses that release
+   either way (`no_capacity`, naming each host's rule).
+   No order of the engine's makes it smaller: the migrations must ride the
+   first release, and a service is never handed its release before the
+   services it reaches. The simplest sound rule, the smallest size among the
+   release's services that run Migrate, needs mobilynet to take a release
+   task's size with the release that asks for it; the engine would then name
+   it, and an adapter without it would keep the service's. Migrations that
+   fail fail that refresh with
    nothing rolled out and the Deploy with the provider's reason (mobilynet's
    names how the task ended, `failed`, `timeout` or `machine_failed`, and where
    its output is), the version before still serving, and the next Deploy runs
