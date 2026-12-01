@@ -299,6 +299,7 @@ describe("stopping and setup", () => {
       for (const id of ["r_000002", "r_000003", "r_000004"]) {
         assert.equal((await request(server.port, "/beta", proxied(id))).text, "total 6");
       }
+      // jskit-test: fixed-wait - the window, one and a half flush intervals, in which the stopped tracer must write nothing to its trace
       await new Promise((resolve) => setTimeout(resolve, USAGE_RECORDING_LIMITS.flushIntervalMs * 1.5));
       assert.equal(lstatSync(path.join(directory, name)).size, size);
       assert.ok(!readTrace(directory).scopes.has("r_000002"));
@@ -315,6 +316,7 @@ describe("stopping and setup", () => {
     const server = await startServer(childEnvironment({ directory, sourceRoot: HTTP_FIXTURE }));
     try {
       assert.equal((await request(server.port, "/alpha", proxied("r_000001"))).text, "hello alpha");
+      // jskit-test: fixed-wait - the window, one and a half flush intervals, in which a process started after Stop must record and write nothing
       await new Promise((resolve) => setTimeout(resolve, USAGE_RECORDING_LIMITS.flushIntervalMs * 1.5));
     } finally {
       await stopServer(server);

@@ -2889,6 +2889,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
     const ms = slowProjectOpenMs;
     slowProjectOpenMs = 0;
     return async (...args) => {
+      // jskit-test: fixed-wait - the latency of a slow project open this stand-in terminals service simulates, as after a restart on a loaded machine (slowProjectOpenMs)
       await new Promise(resolve => setTimeout(resolve, ms));
       return service.openProjectRuntime(...args);
     };

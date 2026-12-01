@@ -6272,6 +6272,7 @@ for (const engine of ["codex", "opencode"]) {
         const uploaded = await readMultipartAttachment(request);
         const id = `aaaaaaaa-aaaa-4aaa-8aaa-${String(uploads.size + 1).padStart(12, "0")}`;
         uploads.set(id, uploaded);
+        // jskit-test: fixed-wait - the upload latency this stand-in attachment route simulates, one.png's the longest, so the three uploads answer out of the order they were chosen
         await new Promise((resolve) => setTimeout(resolve, uploaded.fileName === "one.png" ? 700 : 150));
         await fulfillJson(route, { ok: true, attachmentId: id, fileName: uploaded.fileName, size: uploaded.bytes.length, path: `/private/upload/${id}`, contentType: uploaded.contentType });
       } else if (request.method() === "DELETE") {

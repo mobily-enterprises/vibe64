@@ -111,6 +111,7 @@ export async function createControlledColleagueNativeCommands(root, responses) {
           const record = JSON.parse(readFileSync(process.env.TEST_INPUT_RECEIPT, "utf8"));
           log({ historyReadHeld: { threadId: thread.id, turnId: state.runningTurn.id, delayMs,
             runState: record.conversationMetadata.runtime.binding.codexAppServerRun.state } });
+          // jskit-test: fixed-wait - the latency of a slow full history read this stand-in app server simulates (completionReadDelayMs, which the test sets once)
           await new Promise(resolve => setTimeout(resolve, delayMs));
           log({ historyReadReturned: { threadId: thread.id, turnId: state.runningTurn.id } });
         }
