@@ -48,6 +48,8 @@ test("branch tools bound discovery, preserve exact source reviews and reject cal
     await execute(read, { name: "feature/exact", offset: 0, limit: 10 });
     assert.equal(calls.at(-1).input.name, "feature/exact");
     assert.equal(calls.at(-1).context.vibe64User, actor);
+    await execute(read, { search: "feature", limit: 10 });
+    assert.equal(calls.at(-1).input.search, "feature");
     const selection = { name: "feature/another", fromBranch: "main", expectedCommit: "a".repeat(40) };
     const created = await execute(create, { repositoryBranch: selection });
     assert.equal(created.ok, true, JSON.stringify(created));
@@ -64,7 +66,7 @@ test("branch tools bound discovery, preserve exact source reviews and reject cal
       { repositoryBranch: selection, vibe64User: { username: "invented" } } ]) {
       assert.equal((await execute(create, input)).ok, false);
     }
-    for (const input of [{ offset: -1 }, { limit: 11 }, { name: "" }, { selection }]) assert.equal((await execute(read, input)).ok, false);
+    for (const input of [{ offset: -1 }, { limit: 11 }, { name: "" }, { search: "" }, { search: "x".repeat(256) }, { selection }]) assert.equal((await execute(read, input)).ok, false);
     allowed = false;
     assert.equal((await execute(read)).ok, false);
     assert.equal((await execute(create, { repositoryBranch: selection })).ok, false);

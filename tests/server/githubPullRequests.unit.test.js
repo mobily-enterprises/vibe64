@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { GITHUB_PULL_REQUEST_METHODS, githubOperationsDouble } from "../fixtures/githubProjectDouble.js";
+import { createGithubBranchesStandIn } from "../fixtures/githubBranchesStandIn.js";
 import { spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile, readFile, readdir } from "node:fs/promises";
 import os from "node:os";
@@ -98,6 +99,7 @@ test("branch listing and session selection honor the host's per-user credential 
   const osUser = os.userInfo();
   const vibe64User = { username: osUser.username, home: osUser.homedir, uid: osUser.uid, gid: osUser.gid };
   const calls = [];
+  const github = createGithubBranchesStandIn(["main"]);
   t.after(installVibe64ManagedExecutionProvider({
     async stopExecution() { throw new Error("No process should start in this test."); },
     async runCommand(request, context) {
@@ -105,15 +107,14 @@ test("branch listing and session selection honor the host's per-user credential 
       assert.equal(request.actor, "named-user");
       assert.equal(context.actor.user.username, osUser.username);
       assert.equal(request.credentialHome.home, osUser.homedir);
-      return success(request.args.includes("POST")
-        ? { ref: "refs/heads/feature/new" }
-        : [{ name: "main", commit: { sha: "a".repeat(40) } }]);
+      return github.runCommand(request);
     }
   }));
   assert.equal((await service.repositoryBranches({ vibe64User })).ok, true);
   assert.deepEqual(await service.resolveSessionBranch({ vibe64User, selection: {
-    name: "feature/new", fromBranch: "main", expectedCommit: "a".repeat(40)
-  } }), { name: "feature/new", commit: "a".repeat(40) });
+    name: "feature/new", fromBranch: "main", expectedCommit: github.commit("main")
+  } }), { name: "feature/new", commit: github.commit("main") });
+  assert.deepEqual(github.calls(), ["POST graphql", "POST graphql", "POST repos/example/project/git/refs"]);
   assert.equal(calls.length, 3);
 });
 
@@ -126,46 +127,54 @@ test("branch credential policy failures are reported without asking the user to 
 });
 
 test("GitHub branch choices validate the reviewed commit and never overwrite an existing branch", async () => {
-  const rows = [{ name: "main", commit: { sha: "a".repeat(40) } }];
   const branchProject = { ...project, projectRuntimeRoot: "/test/project" };
-  const f = fixture([success(rows), success({ ref: "refs/heads/feature/new" })]);
-  const options = { ...f.options, runExclusive: async (_root, operation) => operation() };
+  const github = createGithubBranchesStandIn(["main"]);
+  const calls = [];
+  const options = { env: { VIBE64_GITHUB_ACCOUNT_MODE: "user" }, runExclusive: async (_root, operation) => operation(),
+    runCommand: (request) => (calls.push(request), github.runCommand(request)) };
+  const main = github.commit("main");
   const result = await repositoryBranches(branchProject, { vibe64User: user,
-    selection: { name: "feature/new", fromBranch: "main", expectedCommit: "a".repeat(40) } }, options);
-  assert.deepEqual(result, { name: "feature/new", commit: "a".repeat(40) });
-  assert.deepEqual(JSON.parse(f.calls[1].input), { ref: "refs/heads/feature/new", sha: "a".repeat(40) });
-  assert.equal(f.calls[1].actor, "named-user");
-  for (const selection of [
-    { name: "main", expectedCommit: "b".repeat(40) },
-    { name: "main", fromBranch: "main", expectedCommit: "a".repeat(40) },
-    { name: "../bad", fromBranch: "main", expectedCommit: "a".repeat(40) }
+    selection: { name: "feature/new", fromBranch: "main", expectedCommit: main } }, options);
+  assert.deepEqual(result, { name: "feature/new", commit: main });
+  assert.deepEqual(JSON.parse(calls[1].input), { ref: "refs/heads/feature/new", sha: main });
+  assert.equal(calls[1].actor, "named-user");
+  // A changed commit or an existing name is refused after one read of the branches named; an invalid name before any.
+  for (const [selection, requests] of [
+    [{ name: "main", expectedCommit: "b".repeat(40) }, 1],
+    [{ name: "main", fromBranch: "main", expectedCommit: main }, 1],
+    [{ name: "../bad", fromBranch: "main", expectedCommit: main }, 0]
   ]) {
-    const rejected = fixture([success(rows)]);
-    await assert.rejects(repositoryBranches(branchProject, { vibe64User: user, selection },
-      { ...rejected.options, runExclusive: options.runExclusive }));
-    assert.equal(rejected.calls.length, 1);
+    const before = github.calls().length;
+    await assert.rejects(repositoryBranches(branchProject, { vibe64User: user, selection }, options));
+    assert.equal(github.calls().length - before, requests, JSON.stringify(selection));
   }
+  assert.deepEqual(github.names(), ["feature/new", "main"]);
 });
 
 test("branch reads page deterministically and exact lookup can find a branch beyond the first page", async () => {
-  const rows = Array.from({ length: 23 }, (_, i) => ({ name: `branch-${String(i).padStart(2, "0")}`, commit: { sha: i.toString(16).padStart(40, "0") } })).reverse();
+  const names = Array.from({ length: 23 }, (_, i) => `branch-${String(i).padStart(2, "0")}`).reverse();
+  const github = createGithubBranchesStandIn(names);
   async function read(input = {}) {
-    const f = fixture([success(rows)]);
+    const before = github.calls().length;
     const result = await repositoryBranches({ ...project, projectRuntimeRoot: "/test/project" }, { ...input, vibe64User: user },
-      { ...f.options, runExclusive: async (_root, operation) => operation() });
-    assert.equal(f.calls.length, 1);
-    assert.equal(f.calls[0].args.includes("POST"), false, "listing cannot create a ref");
+      { env: { VIBE64_GITHUB_ACCOUNT_MODE: "user" }, runCommand: github.runCommand, runExclusive: async (_root, operation) => operation() });
+    assert.deepEqual(github.calls().slice(before), ["POST graphql"], "one read of GitHub, which cannot create a ref");
     return result;
   }
-  assert.equal((await read()).branches.length, 23, "the ordinary unpaged UI contract is retained");
-  const pages = await Promise.all([read({ offset: 0, limit: 10 }), read({ offset: 10, limit: 10 }), read({ offset: 20, limit: 10 })]);
+  const first = await read();
+  assert.deepEqual([first.branches.length, first.total, first.nextOffset], [10, 23, 10], "a read without a page answers the first 10");
+  const pages = [];
+  for (const offset of [0, 10, 20]) pages.push(await read({ offset, limit: 10 }));
   assert.deepEqual(pages.map(page => page.nextOffset), [10, 20, null]);
   assert.ok(pages.every(page => page.total === 23));
-  assert.deepEqual(pages.flatMap(page => page.branches.map(branch => branch.name)), rows.map(row => row.name).reverse());
+  assert.deepEqual(pages.flatMap(page => page.branches.map(branch => branch.name)), [...names].reverse());
   const exact = await read({ name: "branch-22" });
-  assert.deepEqual(exact.branches, [{ name: "branch-22", commit: (22).toString(16).padStart(40, "0") }]);
+  assert.deepEqual(exact.branches, [{ name: "branch-22", commit: github.commit("branch-22") }]);
   assert.equal(exact.nextOffset, null);
   assert.equal((await read({ name: "absent" })).total, 0);
+  const searched = await read({ search: "-1" });
+  assert.deepEqual([searched.branches.map(branch => branch.name), searched.total, searched.nextOffset],
+    [names.filter(name => name.includes("-1")).sort().slice(0, 10), 10, null]);
 });
 
 test("PR workflow settings default without backfilling and reject malformed persisted state", async (t) => {

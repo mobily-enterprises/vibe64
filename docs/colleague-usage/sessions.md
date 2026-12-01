@@ -21,8 +21,17 @@ main AI. **Change** is offered only to the person who manages the workspace's
 AI; a team member's sessions always start on the owner's main AI.
 
 To change the main AI for every session instead, select **Change main AI for
-all sessions**, which opens AI setup. Review any branch choice,
-then select **Create session** (or
+all sessions**, which opens AI setup.
+
+For a GitHub or Vibe64 Git project, **Work on** chooses the session's branch:
+the project branch, **Create a new branch** or **Use an existing branch**. The
+branch list shows 10 branches in name order; when the repository has more, it
+says how many (**Showing 10 of 1,000 branches. Type to search.**), and typing
+in the field searches all of them by name once you pause. The branch you chose
+stays chosen while you search. A new branch's name is checked against the
+repository as you type and is refused when that branch already exists.
+
+Review any branch choice, then select **Create session** (or
 **Create branch & session**). While **Creating session…** is shown, the dialog
 shows a progress bar and explains that it is copying the project source. It stays open: clicking outside,
 pressing Escape, Close and Cancel cannot dismiss it. On success it closes and

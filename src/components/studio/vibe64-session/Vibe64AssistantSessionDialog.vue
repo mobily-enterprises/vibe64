@@ -73,7 +73,7 @@
               :error-messages="newBranchName.trim() && branchAlreadyExists ? 'That branch already exists. Choose an existing branch instead.' : ''"
               hide-details="auto"
             />
-            <v-skeleton-loader v-if="branches.isLoading.value" type="list-item-two-line, paragraph" />
+            <v-skeleton-loader v-if="branches.isInitialLoading.value" type="list-item-two-line, paragraph" />
             <v-alert v-else-if="branches.loadError.value" type="error" variant="tonal">
               {{ branches.loadError.value }}
               <v-btn variant="text" @click="branches.reload()">Try again</v-btn>
@@ -81,13 +81,18 @@
             <template v-else>
               <SelectField
                 v-model="branchName"
-                :items="branches.data.value?.branches || []"
-                :loading="branches.isLoading.value"
+                v-model:search="branchSearch"
+                searchable
+                no-filter
+                :items="branchItems"
+                :loading="branches.isFetching.value"
                 item-title="name"
                 item-value="name"
                 :label="createBranch ? 'Create from' : 'Branch'"
+                :hint="branchListHint"
+                :persistent-hint="Boolean(branchListHint)"
                 :disabled="submitting"
-                hide-details
+                hide-details="auto"
               />
               <p v-if="selectedBranch" class="text-body-small" style="overflow-wrap: anywhere">
                 {{ createBranch ? 'Creates the branch and opens a new session.' : 'Opens a new session on this branch.' }}
@@ -129,7 +134,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
 import SelectField from "@jskit-ai/http-web/client/components/SelectField";
 import { scopedDevelopmentApiUrl } from "@/lib/studioUrls.js";
@@ -182,6 +187,17 @@ const chooseBranch = computed(() => branchMode.value !== "project");
 const createBranch = computed(() => branchMode.value === "new");
 const branchName = ref("");
 const newBranchName = ref("");
+// The branch list reads 10 branches at a time, those matching what the person types once typing pauses; a new
+// branch's name is checked exactly the same way. Neither reads the repository's whole branch list.
+const BRANCH_PAGE = 10;
+const BRANCH_TYPING_PAUSE_MS = 300;
+const branchSearch = ref("");
+const branchSearchAsked = ref("");
+const newBranchAsked = ref("");
+// The chosen branch's row, kept while a search's page does not list it.
+const chosenBranch = ref(null);
+let branchSearchTimer;
+let newBranchTimer;
 const branchProject = computed(() => props.toolbar.projectContext || {});
 const branchSelectionAvailable = computed(() => !props.toolbar.repositoryBranchSelectionDisabled &&
   ["github", "managed_git"].includes(branchProject.value.repositoryMode || branchProject.value.repository?.mode));
@@ -196,23 +212,70 @@ const branchPath = computed(() => scopedDevelopmentApiUrl(
   `${vibe64RepositoryApiPath(`/api${VIBE64_SESSIONS_API_SUFFIX}`)}/branches`, branchProject.value.slug));
 const branches = useEndpointResource({
   path: branchPath,
-  queryKey: computed(() => ["vibe64.branches", branchPath.value]),
+  queryKey: computed(() => ["vibe64.branches", branchPath.value, branchSearchAsked.value]),
+  readQuery: computed(() => ({ limit: BRANCH_PAGE, ...(branchSearchAsked.value ? { search: branchSearchAsked.value } : {}) })),
   enabled: computed(() => props.modelValue && branchSelectionAvailable.value && chooseBranch.value),
-  queryOptions: { retry: false },
+  // A search keeps the list shown while its page loads.
+  queryOptions: { retry: false, placeholderData: (previous, previousQuery) => previousQuery?.queryKey?.[1] === branchPath.value ? previous : undefined },
   fallbackLoadError: "Repository branches could not load."
 });
-const selectedBranch = computed(() => branches.data.value?.branches?.find((item) => item.name === branchName.value));
-const branchAlreadyExists = computed(() => branches.data.value?.branches?.some((item) => item.name === newBranchName.value.trim()));
+const existingBranch = useEndpointResource({
+  path: branchPath,
+  queryKey: computed(() => ["vibe64.branches", branchPath.value, "name", newBranchAsked.value]),
+  readQuery: computed(() => ({ name: newBranchAsked.value })),
+  enabled: computed(() => props.modelValue && branchSelectionAvailable.value && createBranch.value && Boolean(newBranchAsked.value)),
+  queryOptions: { retry: false },
+  fallbackLoadError: "The new branch name could not be checked."
+});
+const branchRows = computed(() => branches.data.value?.branches || []);
+const defaultBranchRow = computed(() => {
+  const data = branches.data.value;
+  return branchRows.value.find((item) => item.name === data?.defaultBranch) ||
+    (data?.defaultBranch && data.defaultCommit ? { name: data.defaultBranch, commit: data.defaultCommit } : null);
+});
+const selectedBranch = computed(() => branchRows.value.find((item) => item.name === branchName.value) ||
+  (chosenBranch.value?.name === branchName.value ? chosenBranch.value : undefined));
+const branchItems = computed(() => selectedBranch.value && !branchRows.value.includes(selectedBranch.value)
+  ? [selectedBranch.value, ...branchRows.value] : branchRows.value);
+const branchListHint = computed(() => {
+  const total = branches.data.value?.total;
+  if (!Number.isSafeInteger(total) || total <= branchRows.value.length) return "";
+  return `Showing ${branchRows.value.length} of ${total.toLocaleString()} branches. Type to search.`;
+});
+const branchAlreadyExists = computed(() => {
+  const name = newBranchName.value.trim();
+  return Boolean(name) && (branchRows.value.some((item) => item.name === name) ||
+    (newBranchAsked.value === name && Boolean(existingBranch.data.value?.branches?.some((item) => item.name === name))));
+});
 const branchSelectionReady = computed(() => {
   if (!chooseBranch.value) return true;
   if (!selectedBranch.value || branches.isLoading.value || branches.loadError.value) return false;
-  return !createBranch.value || (Boolean(newBranchName.value.trim()) && !branchAlreadyExists.value);
+  return !createBranch.value || (Boolean(newBranchName.value.trim()) && !branchAlreadyExists.value && !existingBranch.isFetching.value);
 });
-watch(() => branches.data.value, (value) => {
-  if (!value?.branches?.some((item) => item.name === branchName.value)) {
-    branchName.value = value?.defaultBranch || "";
-  }
+function chooseDefaultBranch() {
+  chosenBranch.value = defaultBranchRow.value;
+  branchName.value = defaultBranchRow.value?.name || "";
+}
+watch(selectedBranch, (row) => {
+  if (row) chosenBranch.value = row;
+});
+watch(() => branches.data.value, () => {
+  if (!selectedBranch.value) chooseDefaultBranch();
 }, { immediate: true });
+watch(branchSearch, (value) => {
+  clearTimeout(branchSearchTimer);
+  const words = String(value || "").trim().slice(0, 255);
+  // The field shows the chosen branch's name once it is chosen: that is no search.
+  branchSearchTimer = setTimeout(() => { branchSearchAsked.value = words === branchName.value ? "" : words; }, BRANCH_TYPING_PAUSE_MS);
+});
+watch(newBranchName, (value) => {
+  clearTimeout(newBranchTimer);
+  newBranchTimer = setTimeout(() => { newBranchAsked.value = value.trim(); }, BRANCH_TYPING_PAUSE_MS);
+});
+onBeforeUnmount(() => {
+  clearTimeout(branchSearchTimer);
+  clearTimeout(newBranchTimer);
+});
 
 function close() {
   if (!submitting.value) emit("update:model-value", false);
@@ -241,7 +304,9 @@ async function submit() {
 watch(() => props.modelValue, (open) => {
   if (!open) return;
   branchMode.value = "project";
-  branchName.value = branches.data.value?.defaultBranch || "";
+  branchSearch.value = "";
+  branchSearchAsked.value = "";
+  chooseDefaultBranch();
   newBranchName.value = "";
   sessionAi.value = null;
   customOpen.value = false;
