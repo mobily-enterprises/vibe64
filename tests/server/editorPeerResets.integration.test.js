@@ -150,7 +150,8 @@ test("a peer's reset of any editor connection, or an address that is not one, le
 /** The editor in a child process: its output kept, its messages read in order. */
 async function startEditor(root) {
   const child = fork(EDITOR, [root], {
-    env: { ...process.env, [VIBE64_RUNTIME_NAMESPACE_ENV]: "unit-owner" },
+    // A busy host, as a whole run's other files make it: the editor's start outlasts the test's wait for it.
+    env: { ...process.env, [VIBE64_RUNTIME_NAMESPACE_ENV]: "unit-owner", PEER_RESET_START_DELAY_MS: String(WAIT_MS + 1_000) },
     execArgv: [],
     stdio: ["ignore", "pipe", "pipe", "ipc"]
   });
