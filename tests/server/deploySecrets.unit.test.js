@@ -243,7 +243,7 @@ test("a Deploy stops naming each setting with the services that lack it; under i
   const asked = { scope: { SMTP_PASSWORD: ["web", "jobs"], JOBS_TOKEN: ["jobs"] }, makers: { SETUP_CODE: () => `setup-${SENTINEL}` } };
   const provided = await secretsBeforeDeploy({ ...BEFORE, adapter, asked });
   const given = await secretsUnderLease(provided, {
-    asked, needs: NEEDS, settings: BEFORE.release.settings, title: adapter.title, keyOf: (name) => name, mask: () => {}, tell: () => {}
+    asked, needs: NEEDS, title: adapter.title, keyOf: (name) => name, mask: () => {}, tell: () => {}
   });
   const listed = (await secrets.list()).map(({ name, revision }) => ({ name, revision }));
   assert.deepEqual(given.secretRefs, listed);

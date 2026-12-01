@@ -38,7 +38,7 @@ async function secretsBeforeDeploy({ adapter, asked, record, needs, release, rea
   }
   const sealed = new Set(Object.values(release.settings).flatMap((declared) => Object.keys(declared).filter((name) => declared[name].secret)));
   const envRecords = Object.keys(release.env).filter((name) => !sealed.has(name)).map((key) => ({ key }));
-  const missing = missingSecrets({ needs, envRecords, listed, settings: release.settings, scope: asked.scope });
+  const missing = missingSecrets({ needs, envRecords, listed, scope: asked.scope });
   if (missing.length > 0) {
     const named = missing.map(({ name, services }) => `${name} (for ${services.join(", ")})`).join(", ");
     throw deployError("production_secrets_missing", `Set these first: ${named}.`, 409, { missing });
@@ -50,24 +50,23 @@ async function secretsBeforeDeploy({ adapter, asked, record, needs, release, rea
  * Once the Deploy holds its lease: each generated secret, and each the host makes (`asked.makers`: the setup code, on a
  * first Deploy), that the provider doesn't list made there once (ensureGenerated), each value told to `mask`, and the
  * names said (`{ kind: "secrets", words, made }`). Answers the Deploy's `secretRefs`, the list with them, its hash, and
- * `secretRefsByService`, each service's of them: those that go to it (secretServices, by the release's `settings` and
- * `asked.scope`).
+ * `secretRefsByService`, each service's of them: those that go to it (secretServices, by the Stack and `asked.scope`).
  * @param {{ secrets: any, listed: any[] }} provided secretsBeforeDeploy's
  * @param {object} options
  * @param {{ makers?: Record<string, () => string>, scope?: Record<string, string[]> }} options.asked
- * @param {any} options.needs @param {Record<string, Record<string, { secret: boolean }>>} options.settings the release's
+ * @param {any} options.needs
  * @param {string} options.title the adapter's
  * @param {(name: string) => string} options.keyOf a made secret's idempotency key
  * @param {(value: string) => void} options.mask @param {(event: any) => void} options.tell
  */
-async function secretsUnderLease({ secrets, listed }, { asked, needs, settings, title, keyOf, mask, tell }) {
+async function secretsUnderLease({ secrets, listed }, { asked, needs, title, keyOf, mask, tell }) {
   const makers = { ...Object.fromEntries(needs.generatedSecrets.map((name) => [name, generatedSecretValue])), ...asked.makers };
   const generated = await ensureGenerated({ secrets, listed, makers, idempotencyKeyOf: keyOf, mask });
   const made = [...generated.made].sort();
   if (made.length > 0) tell({ kind: "secrets", words: `Made ${made.join(", ")} at ${title}, once`, made });
   const secretRefs = generated.listed.map(({ name, revision }) => ({ name, revision: String(revision) }));
-  const goesTo = (ref, id) => secretServices(ref.name, { needs, settings, scope: asked.scope }).includes(id);
-  const secretRefsByService = Object.fromEntries(needs.services.map(({ id }) => [id, secretRefs.filter((ref) => goesTo(ref, id))]));
+  const goesTo = new Map(secretRefs.map((ref) => [ref.name, secretServices(ref.name, { needs, scope: asked.scope })]));
+  const secretRefsByService = Object.fromEntries(needs.services.map(({ id }) => [id, secretRefs.filter((ref) => goesTo.get(ref.name).includes(id))]));
   return { secretRefs, secretRefsByService, secretsHash: secretsHash(secretRefs) };
 }
 

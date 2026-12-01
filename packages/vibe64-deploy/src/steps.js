@@ -661,7 +661,7 @@ async function deploy({
   try {
     if (provided) {
       Object.assign(full, await secretsUnderLease(provided, {
-        asked: secrets, needs, settings: release.settings, title: adapter.title, keyOf: (name) => keyOf(record, "secret", "made", name), mask: masking.mask, tell
+        asked: secrets, needs, title: adapter.title, keyOf: (name) => keyOf(record, "secret", "made", name), mask: masking.mask, tell
       }));
     }
     for (let count = 0; count < maxSteps; count += 1) {

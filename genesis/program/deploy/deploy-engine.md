@@ -917,12 +917,15 @@ Production: at the next Deploy (`deploy`), or at once (`now`, a machine's app).
 `list` answers names, set times and each value's `revision`, the provider's own
 word for the value it holds now (an AWS version id, a Google version's number,
 a mobilynet app secret's id), never a value; `read` answers one value, which a
-host may require the person present to show. A secret goes to each service whose
-release declares it secret (the Stack's generated secrets every service, its
-setup code the public one) and each service the host's scope names for it
+host may require the person present to show. A secret goes to each service the
+Stack declares it secret on (its generated secrets every service, its setup
+code the public one) and each service the host's scope names for it
 (`secrets.scope`, `{ [name]: serviceIds }`, where the host's record says each
 goes), and a name with neither to the public service alone, as a Production Env
-entry naming no service does (`secretServices`).
+entry naming no service does (`secretServices`). The scope is the host's one
+say: a release's settings, which carry its Production Env entries too, never
+decide where a secret goes, nor what a Deploy stops on lacking
+(`missingSecrets`, from the Stack alone).
 
 The rules every provider shares are checked before any of its calls
 (`productionSecretsOf`): a name an environment takes and no name Production

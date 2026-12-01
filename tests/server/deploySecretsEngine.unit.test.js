@@ -326,7 +326,7 @@ test("Google through the engine: each secret made once and given at its listed v
   const reads = (name) => ["shop-web", "shop-workers"].map((service) => (standIn.policy(`secrets/${record.deploymentId}-${name}`).bindings ?? [])
     .some((binding) => binding.role === "roles/secretmanager.secretAccessor" && binding.members.includes(`serviceAccount:${accountIdOf(service)}@${standIn.project}.iam.gserviceaccount.com`)));
   assert.deepEqual((await secrets.list()).map((one) => one.name), WORKERS_SECRETS);
-  // The generated secret is every service's; the setup code and the mail password (its Env entry declares it web's), web's alone.
+  // The generated secret is every service's; the setup code and the mail password, which no scope names, web's alone.
   assert.deepEqual([running("MAIL_PASSWORD"), running("SETUP_CODE")], [["mail-first", undefined], [WORKERS_SETUP, undefined]]);
   const [session] = running("SESSION_SECRET");
   assert.match(session, /^[A-Za-z0-9_-]{43}$/u);
@@ -344,7 +344,7 @@ test("Google through the engine: each secret made once and given at its listed v
   assert.deepEqual(versions("MAIL_PASSWORD"), [["1", "DESTROYED"], ["2", "ENABLED"]]);
 
   // The host's scope gives the mail password to workers too, then takes it away: each reaches workers alone.
-  const widened = await run({ record: rolled.record, commit: "c1", env: WORKERS_PLAIN.env, secrets: { scope: { MAIL_PASSWORD: ["workers"] } } });
+  const widened = await run({ record: rolled.record, commit: "c1", env: WORKERS_PLAIN.env, secrets: { scope: { MAIL_PASSWORD: ["web", "workers"] } } });
   assert.equal(widened.outcome, "live", widened.message);
   assert.deepEqual([givingSteps(widened), running("MAIL_PASSWORD"), reads("MAIL_PASSWORD")], [["putSettings workers"], ["mail-second", "mail-second"], [true, true]]);
   const narrowed = await run({ record: widened.record, commit: "c1", env: WORKERS_PLAIN.env, secrets: {} });
