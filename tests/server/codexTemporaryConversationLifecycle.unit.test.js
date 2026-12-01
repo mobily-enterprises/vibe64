@@ -10954,6 +10954,40 @@ test("goal UI controls reject stale goals and pause without interrupting the cur
   });
 });
 
+// The owner, 1 Dec 2026: "if I STOP a pass, it should only be started if I PRESS a button." The person's Stop pauses a
+// Codex goal as it does a Claude one, so Codex's own goal continuation does not carry it on after their next message,
+// and the goal is held for their Continue alone.
+test("Stop pauses a running Codex goal and holds it for the person's Continue", async () => {
+  await withAgentMessageController(async ({ captures, controllerOptions, runtime, sessionId, store, terminals }) => {
+    const options = { runtime, vibe64User: { ...os.userInfo(), role: "owner" } };
+    await writeCodexAuthMarker(controllerOptions.env.VIBE64_SYSTEM_ROOT, { connected: true, loginId: randomUUID() });
+    let goal = null;
+    const writes = [];
+    captures.onProviderCreated = provider => {
+      provider.readGoal = async () => ({ goal });
+      provider.setGoal = async (threadId, input) => {
+        writes.push("set");
+        return { goal: goal = { ...input, status: "active", createdAt: 100, tokensUsed: 0, timeUsedSeconds: 0 } };
+      };
+      provider.setGoalStatus = async (threadId, status) => {
+        writes.push(status);
+        return { goal: goal = { ...goal, status } };
+      };
+    };
+    terminals.configureAssistantRuntime({ authorizeProjectMessage: async user => user, resolveAssistantUser: async user => user });
+    await terminals.updateCanonicalAgentGoal(sessionId, { ...options, action: "set",
+      expectedSegmentId: null, objective: "Finish the Codex work", tokenBudget: 5000 });
+    const intent = async () => JSON.parse((await store.readSession(sessionId)).metadata.assistant_goal_intent);
+    assert.equal((await intent()).active, true, "the goal's continuation is on");
+
+    const stopped = await terminals.interruptAgentTurn(sessionId, {}, options);
+    assert.equal(stopped.ok, true, JSON.stringify(stopped));
+    assert.deepEqual(writes, ["set", "paused"], "Stop pauses the Codex goal, once, as Pause goal does");
+    assert.deepEqual([(await intent()).active, (await intent()).heldByPerson], [false, true], "held for the person's Continue alone");
+    assert.equal((await terminals.readCanonicalAgentGoal(sessionId, options)).goal.status, "paused");
+  }, { actions: CONVERSATION_CONTEXT_ACTIONS, throughTerminalService: true });
+});
+
 for (const status of ["active", "paused", "blocked", "usageLimited", "budgetLimited"]) {
   test(`cancelling an unfinished goal (${status}) preserves its conversation`, async () => {
     await withAgentMessageController(async ({ captures, controller, runtime, sessionId }) => {

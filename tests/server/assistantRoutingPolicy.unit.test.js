@@ -470,6 +470,11 @@ test("only Auto's Junior implementing a plan is told the work continues, since S
   const plan = { resolvedMode: "junior", planInvolved: true };
   assert.ok(!assistantWorkflowInstructions({ mode: "auto", stage: "planning", workflow: false, ...plan }, { autoSave: true }).includes(continues));
   assert.ok(!assistantWorkflowInstructions({ mode: "auto", stage: "implementation", workflow: false, ...plan }, { autoSave: true }).includes(continues));
+  // Auto's Junior working while the plan is active may be executing it, so it hears that the work continues; not while
+  // the person has the plan paused (they stopped it): nothing of the plan follows that turn by itself.
+  const executing = { mode: "auto", stage: "implementation", workflow: true, resolvedMode: "junior", workPlan: { status: "active" } };
+  assert.ok(assistantWorkflowInstructions(executing, { autoSave: true }).includes(continues));
+  assert.ok(!assistantWorkflowInstructions({ ...executing, planPaused: { stage: "implementation" } }, { autoSave: true }).includes(continues));
   // It never names what follows, so the implementation stays as careful as ever.
   assert.doesNotMatch(continues, /review|deslop|ui pass|senior|save/iu);
 });

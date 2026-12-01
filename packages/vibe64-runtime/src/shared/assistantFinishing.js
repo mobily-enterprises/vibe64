@@ -110,13 +110,14 @@ const assistantPlanCompletionFollows = (request) => request?.stage === "implemen
  * so its final reply reports instead of inviting the person to try or publish
  * unfinished work. Auto's Junior working while the plan it found at admission is
  * active may be executing it, which only its outcome reports, so it says so from
- * its first turn. Every other workflow turn ends normally.
+ * its first turn, unless the person has that plan paused (planPaused): nothing of
+ * it follows then. Every other workflow turn ends normally.
  * @param {object} request the workflow request being delivered
  * @returns {string} the line, or "" when this turn ends normally
  */
 function assistantContinuationInstruction(request) {
   const executingPlan = request?.stage === "implementation" && request.mode === "auto" &&
-    request.resolvedMode === "junior" && request.workPlan?.status === "active";
+    request.resolvedMode === "junior" && request.workPlan?.status === "active" && !request.planPaused;
   if (!assistantPlanCompletionFollows(request) && !executingPlan) return "";
   return "When you report continue or handoff, this piece of work continues automatically after your turn: end your final reply with what you changed and what you verified, and don't use it to ask the person to try, publish or deploy the work or to offer next steps.";
 }

@@ -263,30 +263,34 @@ function workPlanWork(step, request = null) {
 }
 
 /**
- * The plan step the person stopped and has not continued since: their Stop at one of the plan's passes, or at Senior's
- * review of the plan, which every request that replaces the stopped one keeps (`planPaused`, assistantRoutingAdmission)
- * until the person presses the plan's own Continue (or Run again, Restart from the first pass, a pass they run, or
- * Implement plan). Meanwhile nothing Vibe64 does by itself moves the plan on: a message is answered as its own turn.
+ * The plan step the person stopped and has not continued since: their Stop at one of the plan's passes, at Senior's
+ * review of the plan, or at an item of its implementation (any implementation turn: the plan's step is read against
+ * the plan where it is used, workPlanPausedAt), which every request that replaces the stopped one keeps (`planPaused`,
+ * assistantRoutingAdmission) until the person presses the plan's own Continue (or Run again, Restart from the first
+ * pass, a pass they run, or Implement plan). Meanwhile nothing Vibe64 does by itself moves the plan on: a message is
+ * answered as its own turn, and its report never involves the plan.
  * @param {{ planPaused?: { stage: string, title?: string, item?: string }, stopped?: boolean, stage?: string | null,
  *   planInvolved?: boolean, pass?: { title?: string, item?: string } } | null | undefined} request the saved request
- * @returns {{ stage: "pass" | "review", title?: string, item?: string } | null}
+ * @returns {{ stage: "pass" | "review" | "implementation", title?: string, item?: string } | null}
  */
 function workPlanPausedStep(request) {
   if (request?.planPaused) return request.planPaused;
   if (request?.stopped !== true) return null;
   if (request.stage === "pass") return { stage: "pass", ...(request.pass?.item ? { title: request.pass.title, item: request.pass.item } : {}) };
+  if (request.stage === "implementation") return { stage: "implementation" };
   return request.stage === "review" && request.planInvolved === true ? { stage: "review" } : null;
 }
 
 /**
  * Whether the plan's step is the one the person paused (workPlanPausedStep): its passes (Senior's review that runs the
- * Review pass is that pass), or Senior's review of it.
+ * Review pass is that pass), Senior's review of it, or its implementation, with the Senior's review that follows it.
  * @param {ReturnType<typeof workPlanStep>} step
  * @param {ReturnType<typeof workPlanPausedStep>} paused
  */
 function workPlanPausedAt(step, paused) {
   if (!paused || !step) return false;
-  return paused.stage === "pass" ? step.step === "pass" || step.step === "review" && Boolean(step.pass) : step.step === "review";
+  if (paused.stage === "pass") return step.step === "pass" || step.step === "review" && Boolean(step.pass);
+  return paused.stage === "implementation" ? ["implementation", "review"].includes(step.step) : step.step === "review";
 }
 
 /** The paused step as the line and the next step name it: a Review the paused passes reach is that pass. */
