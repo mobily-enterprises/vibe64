@@ -86,7 +86,7 @@ go on. It is the only **Continue** in the chat: the Passes list and the
 | **… stopped** and **Vibe64 continues it at 13:35.** | **Continue**, **Stop** | Vibe64 continues it by itself at that time; **Continue** does it now |
 | **… waits for an AI account** and **It continues by itself once an AI account you can use is set in AI Accounts.** | **Stop** | The AI account stopped it; see [Coding agent recovery](coding-agent-recovery.md#when-a-turn-is-interrupted) |
 | **Did the AI get item 2 of 6, Replies join their thread?** | **Check delivery** | Vibe64 couldn't confirm the AI got the step; **Check delivery** asks again without sending it twice |
-| **Waiting: Senior review. Send a message to go on** | none | Waiting with nothing to press; your next message moves it on |
+| **Paused: Senior review. Send a message to go on** (or **Waiting: …**) | none | Paused or waiting with nothing to press, outside the plan's passes and its Senior review (a review of other work, say); your next message moves it on |
 | **Paused: Security pass (whole app). Choose Continue to go on** | none here | The line in a problem report, or where the card is not shown, for passes or Senior's review that you stopped: only the plan's **Continue** goes on |
 | **Plan ready** and **Implement plan starts item 1 of 6, Replies join their thread.** | **Implement plan**, **View plan** | Senior made the plan; it waits for your go-ahead |
 | **Plan finished** and **9 of 9 passes done.** | none | The plan is completed and not yet archived |
