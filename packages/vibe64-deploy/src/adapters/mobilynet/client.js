@@ -51,7 +51,7 @@ const REFUSALS = new Set([
   "scope_missing", "no_capacity", "quota_exceeded", "name_taken", "size_unknown", "size_not_offered", "validation_failed",
   "invalid_request", "idempotency_key_reused", "settings_missing", "invalid_state", "need_linked", "hosted_service_linked",
   "no_previous_version", "domain_in_use", "no_backup_store", "lease_held", "spending_cap_reached", "refresh_not_running",
-  "host_not_updated", "setting_restore_only", "authenticator_code_required", "authenticator_code_refused",
+  "refresh_not_held", "host_not_updated", "setting_restore_only", "authenticator_code_required", "authenticator_code_refused",
   "authenticator_not_set_up", "key_creator_role_required", "secret_read_key_refused"
 ]);
 // The refusals a token source may answer by refreshing its access token, once.
@@ -848,8 +848,9 @@ function createMobilynetClient({
        * (`429 quota_exceeded`), and a project at its spending cap makes none (`409 spending_cap_reached`). `task` names a
        * task of the release's declaration its first refresh runs once before any instance starts, as a release's.
        * `secretsApp` names the app of the project whose secrets (listAppSecrets) the service takes as each release or
-       * settings refresh starts, its own app's unless named (a PATCH names another).
-       * @param {{ name: string, region: string, exposure?: "public" | "internal", size: string, instances: number, app: { name?: string, version: string }, settings?: Record<string, unknown>, secrets?: Record<string, string>, routes?: Array<{ host: string, tls?: "edge", take?: boolean }>, connections?: Array<{ to: string, port: number }>, healthCheck?: object, drainSeconds?: number, tags?: Record<string, string>, secretsApp?: string, task?: string }} spec
+       * settings refresh starts, its own app's unless named (a PATCH names another). `hold` keeps its first refresh
+       * held (mobilynet's M-B): built, then waiting with no instance and no task started until startServiceRefresh.
+       * @param {{ name: string, region: string, exposure?: "public" | "internal", size: string, instances: number, app: { name?: string, version: string }, settings?: Record<string, unknown>, secrets?: Record<string, string>, routes?: Array<{ host: string, tls?: "edge", take?: boolean }>, connections?: Array<{ to: string, port: number }>, healthCheck?: object, drainSeconds?: number, tags?: Record<string, string>, secretsApp?: string, task?: string, hold?: boolean }} spec
        * @param {{ idempotencyKey: string }} context
        */
       createService: (spec, { idempotencyKey }) => call("POST", `${projectAt}/services`, { body: spec, idempotencyKey }),
@@ -969,13 +970,15 @@ function createMobilynetClient({
      * the refresh succeeded: one that fails or is aborted leaves them as they were. Checked as a replace is, against
      * the release it moves to: at the call (`422 validation_failed` or `settings_missing`, nothing queued) once its
      * declaration is read and no other refresh is open, else as its build passed (the refresh failed with that code).
-     * The same Idempotency-Key and body answer the first answer again.
+     * `hold` keeps its refresh held (mobilynet's M-B): built, then waiting with no instance and no task started until
+     * startServiceRefresh, the version before serving untouched. The same Idempotency-Key and body answer the first
+     * answer again.
      * @param {string} serviceId
-     * @param {{ version: string, settings?: Record<string, unknown>, secrets?: Record<string, string>, remove?: string[], task?: string | null }} asked
+     * @param {{ version: string, settings?: Record<string, unknown>, secrets?: Record<string, string>, remove?: string[], task?: string | null, hold?: boolean }} asked
      * @param {{ idempotencyKey?: string }} [context]
      */
-    releaseServiceVersion: (serviceId, { version, settings, secrets, remove, task = null }, { idempotencyKey } = {}) => call("POST", `${servicePath(serviceId)}/releases`, {
-      body: { version, ...(settings ? { settings } : {}), ...(secrets ? { secrets } : {}), ...(remove?.length ? { remove } : {}), ...(task ? { task } : {}) },
+    releaseServiceVersion: (serviceId, { version, settings, secrets, remove, task = null, hold = false }, { idempotencyKey } = {}) => call("POST", `${servicePath(serviceId)}/releases`, {
+      body: { version, ...(settings ? { settings } : {}), ...(secrets ? { secrets } : {}), ...(remove?.length ? { remove } : {}), ...(task ? { task } : {}), ...(hold ? { hold: true } : {}) },
       idempotencyKey
     }),
     /**
@@ -1051,6 +1054,14 @@ function createMobilynetClient({
      */
     abortServiceRefresh: async (serviceId, refreshId) => (await call("POST",
       `${servicePath(serviceId)}/refreshes/${encodeURIComponent(refreshId)}/actions/abort`, { body: {} })).refresh,
+    /**
+     * Starts a held refresh of an App Service (`services:deploy`, mobilynet's M-B): `{ refresh }`, no longer held, step
+     * `started`; it rolls once its build passed, its settings (a link's made while it waited among them) checked then.
+     * One not held, or ended, is `409 refresh_not_held`.
+     * @param {string} serviceId @param {string} refreshId
+     */
+    startServiceRefresh: async (serviceId, refreshId) => (await call("POST",
+      `${servicePath(serviceId)}/refreshes/${encodeURIComponent(refreshId)}/actions/start`, { body: {} })).refresh,
     /** A hosted service (`hosted:read`), or null when mobilynet has none by that id (deleted ones too). @param {string} hostedServiceId */
     readHostedService: async (hostedServiceId) => (await orNull(() => call("GET", hostedPath(hostedServiceId))))?.hostedService ?? null,
     /**

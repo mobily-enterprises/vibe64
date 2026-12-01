@@ -46,6 +46,9 @@ import { createStandInSignRequests } from "./standIn/signRequests.js";
 //                      `true`, every one; a function of the instance (its version, settings and secrets), those it
 //                      answers true for, as an app that refuses a setting's value as it boots
 //   neverBoots         new hosted services stay `creating`
+//   linksFail          a link's credential sync fails as it is issued: the link is `failed`, its `error` mobilynet's
+//                      `{ code: "credentials_failed", message }` (hostedLinks.js credentialsEndOf); `true`, every link
+//                      issued while it is on; a function of the link's view, those it answers true for
 //   releaseBuildFails  a release's build fails, and a refresh onto it fails app_build_failed: `true`, its build
 //                      command exited; `{ code, message }`, that failure, the refresh naming its message too
 //   buildsWait         a release's new build stays `queued` until this is off, its read's `waiting` saying why: `true`,
@@ -55,7 +58,8 @@ import { createStandInSignRequests } from "./standIn/signRequests.js";
 //                      the step it starts, as mobilynet's reconcile does with a reused build (one transaction:
 //                      currentRefresh, advanceBuild, roll), so it is never seen building: a production Deploy handed
 //                      a service a release at 23:42:09 and its refresh's build_started, build_passed and first
-//                      instance_started were all at 23:42:10 (18 Nov)
+//                      instance_started were all at 23:42:10 (18 Nov). A refresh asked held still waits, its build
+//                      passed, until it is started (services.js)
 //   releaseTaskFails   a release task a refresh runs fails, and so does the refresh, release_task_failed, before any
 //                      instance starts: `true`, its command exited with an error; `{ outcome, output }`, the outcome
 //                      (`failed`, `timeout`, `machine_failed`) and the lines its instance's logs then hold
@@ -88,7 +92,7 @@ const QUOTAS = Object.freeze(Object.keys(DEFAULT_LIMITS));
 // Each quota's unit, as mobilynet's machines.js QUOTAS name them.
 const QUOTA_UNITS = Object.freeze({ machines: "machines", vcpus: "vCPU", memoryGib: "GiB of RAM", diskGib: "GiB of data disk" });
 const FAULTS = Object.freeze([
-  "down", "noCapacity", "instancesUnhealthy", "neverBoots", "releaseBuildFails", "buildsWait", "instantBuilds", "releaseTaskFails", "olderHost",
+  "down", "noCapacity", "instancesUnhealthy", "neverBoots", "linksFail", "releaseBuildFails", "buildsWait", "instantBuilds", "releaseTaskFails", "olderHost",
   "switchBack", "hostNotUpdated", "noOverview", "overviewTooLarge"
 ]);
 // The bodies the stand-in reads as an upload's bytes: a release's tarball, gzip or (a prebuilt release) plain.
@@ -119,7 +123,7 @@ const ROUTES = Object.freeze([
   [`^/v1/services/${ID}/settings$`, { PUT: "services:manage" }],
   [`^/v1/services/${ID}/(releases|actions/rollback)$`, { POST: "services:deploy" }],
   [`^/v1/services/${ID}/(instances|refreshes)(/${ID})?$`, { GET: "services:read" }],
-  [`^/v1/services/${ID}/refreshes/${ID}/actions/abort$`, { POST: "services:deploy" }],
+  [`^/v1/services/${ID}/refreshes/${ID}/actions/(abort|start)$`, { POST: "services:deploy" }],
   [`^/v1/services/${ID}/logs$`, { GET: "services:read" }],
   [`^/v1/builds/${ID}/log$`, { GET: "vps:read" }],
   [`^/v1/builds/${ID}$`, { GET: "services:read" }],

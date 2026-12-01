@@ -8,6 +8,12 @@
 // each hosted service Vibe64 made with the links mobilynet holds of it, which the steps believe over the record's.
 // Every App Service it makes drains for mobilynet's shortest time (DRAIN_SECONDS).
 //
+// A held refresh (mobilynet's M-B, its docs/stages/held-refresh.md): an App Service made, or handed a release, with
+// `hold` builds its refresh, then waits with its build passed and nothing started (no release task, no instance) until
+// startRefresh, so the links made while it waits (against the release it moves to, M14) are in its first instances
+// however soon mobilynet would start them (a reused build starts them as the refresh starts). Its `startRefresh` is
+// what tells the engine that mobilynet holds a refresh (steps.js).
+//
 // The domain: a public App Service asks for the domain's name, and each of the domain's other names, in its `routes`,
 // and mobilynet sends each name's route to it, making the route or taking the one the name has (kept, sending to
 // nothing, after Take offline; or moved with `take` from the public service it replaces: takeDomain). The route is the name's: its `target`, the CNAME the owner
@@ -151,8 +157,10 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
   }
 
   /**
-   * The links mobilynet holds of a hosted service Vibe64 made, `[{ id, service, need }]` (`service` the consuming App
-   * Service's id); null for one Vibe64 didn't make, which no step links, or one gone since it was listed.
+   * The links mobilynet holds of a hosted service Vibe64 made, `[{ id, service, need, state, error }]` (`service` the
+   * consuming App Service's id, `state` `issuing` until its credential is in place, then `active`, or `failed`, its
+   * credential sync's `error` `{ code, message }`); null for one Vibe64 didn't make, which no step links, or one gone
+   * since it was listed.
    * @param {{ listHostedLinks: (hostedServiceId: string) => Promise<any[]> }} picture the moment of the project's picture
    *   it was listed in (client.js picture) @param {any} one the hosted service as mobilynet lists it
    */
@@ -166,7 +174,7 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
       throw error;
     }
     return listed.filter((link) => HELD_LINK_STATES.includes(link.state))
-      .map((link) => ({ id: link.id, service: link.consumer?.kind === "service" ? link.consumer.id : null, need: link.need ?? null }));
+      .map((link) => ({ id: link.id, service: link.consumer?.kind === "service" ? link.consumer.id : null, need: link.need ?? null, state: link.state, error: link.error ?? null }));
   }
 
   /**
@@ -347,21 +355,22 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
      * the version it runs keeps serving with its own, and the service takes them only once that refresh succeeded
      * (mobilynet main c3575399); without `values` it keeps its settings. Given `version`, a release of its app another
      * service of its build was handed in this Deploy, it uploads nothing: mobilynet takes that release, built once
-     * (`releases.existing`). `{ version, refreshId }`.
+     * (`releases.existing`). With `hold`, its refresh waits, built, until startRefresh. `{ version, refreshId }`.
      */
-    async releaseService(id, upload, { app, version: shared = null, task = null, values = null, remove = [], idempotencyKey }) {
+    async releaseService(id, upload, { app, version: shared = null, task = null, values = null, remove = [], hold = false, idempotencyKey }) {
       await takeDeploymentSecrets(id, idempotencyKey);
       const version = shared ?? (await calls.createRelease(app, { archive: upload.bytes, sha256: upload.sha256 })).release.version;
       const brought = values ? { settings: values.settings, secrets: values.secrets, remove } : {};
-      const answer = await client.releaseServiceVersion(id, { version, ...brought, task }, { idempotencyKey });
+      const answer = await client.releaseServiceVersion(id, { version, ...brought, task, hold }, { idempotencyKey });
       return { version: answer.release.version, refreshId: answer.refresh?.id ?? null };
     },
     /**
      * Makes an App Service, its labels its tags, with mobilynet's drain: internal ones with no routes, public ones
      * routed at the domain and its other names (`aliases`; none while `domain` is null: another public service has it,
-     * which takeDomain moves it from). It takes the secrets of the deployment's app (`secretsApp`).
+     * which takeDomain moves it from). It takes the secrets of the deployment's app (`secretsApp`). With `hold`, its
+     * first refresh waits, built, until startRefresh.
      */
-    async createService({ name, exposure, size, instances, app, version, settings, secrets, domain, aliases = [], connections, labels, task = null }, { idempotencyKey }) {
+    async createService({ name, exposure, size, instances, app, version, settings, secrets, domain, aliases = [], connections, labels, task = null, hold = false }, { idempotencyKey }) {
       const { service, refresh } = await calls.createService({
         name,
         region,
@@ -376,9 +385,24 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
         ...(connections.length > 0 ? { connections } : {}),
         tags: labels,
         ...(labels?.[LABEL.app] ? { secretsApp: labels[LABEL.app] } : {}),
-        ...(task ? { task } : {})
+        ...(task ? { task } : {}),
+        ...(hold ? { hold: true } : {})
       }, { idempotencyKey });
       return { id: service.id, refreshId: refresh?.id ?? null };
+    },
+    /**
+     * Starts a held refresh (createService's or releaseService's `hold`): it rolls once its build passed, its first
+     * instances and release task starting with the settings of every link made while it waited. One mobilynet no
+     * longer holds (started already, by this call asked again, or ended) is left as it is: `409 refresh_not_held`,
+     * which the next step's read of the refresh answers.
+     * @param {string} id the App Service's id @param {string} refreshId
+     */
+    async startRefresh(id, refreshId) {
+      try {
+        await client.startServiceRefresh(id, refreshId);
+      } catch (error) {
+        if (error?.code !== "refresh_not_held") throw error;
+      }
     },
     /**
      * How a refresh went, as mobilynet answers it, and where it was asked for a task, how that went as its steps say
@@ -391,13 +415,16 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
     /**
      * Where a refresh of a service stands, for a Deploy deciding whether it may stop (stop.js): `{ state, started,
      * buildId }`, `started` once it went past its build (its build passed, its release task or a new instance
-     * started, or it rolls or aborts), `buildId` its build's, null before it has one (queued behind another refresh).
+     * started, or it rolls or aborts), never while it is held (its build passed, nothing started), `buildId` its
+     * build's while it runs, null before it has one (queued behind another refresh) or once it passed.
      * @param {string} id @param {string} refreshId
      */
     async refreshProgress(id, refreshId) {
       const refresh = await client.readServiceRefresh(id, refreshId);
-      const started = PAST_BUILD_STATES.includes(refresh.state) || (refresh.steps ?? []).some((one) => PAST_BUILD_STEP.test(one.step));
-      return { state: refresh.state, started, buildId: refresh.buildId ?? null };
+      const steps = refresh.steps ?? [];
+      const started = refresh.held !== true && (PAST_BUILD_STATES.includes(refresh.state) || steps.some((one) => PAST_BUILD_STEP.test(one.step)));
+      const built = steps.some((one) => one.step === "build_passed");
+      return { state: refresh.state, started, buildId: built ? null : refresh.buildId ?? null };
     },
     /**
      * Stops a refresh that has not gone past its build, leaving the service on the version it runs: the refresh

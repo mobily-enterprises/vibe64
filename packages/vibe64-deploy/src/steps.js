@@ -31,7 +31,17 @@
 //      at the domain and its other names, with a connection to each service it reaches; without any while another
 //      service the record holds has one: address.js), with the count the plan chose for a service it makes, or handed the release, which rolls to the count the service runs (a provider's refresh rolls to the count the service has as
 //      it rolls, as mobilynet's does); then each resource it is still not linked to is linked the moment that refresh
-//      is open, and the refresh waited for.
+//      is open, and the refresh waited for. Where the provider holds a refresh (the adapter's `startRefresh`:
+//      mobilynet's M-B), a service made, or handed a release, while a resource is not linked to it has that refresh
+//      held: built, then waiting with nothing started (no release task, no instance) while it is linked to each
+//      resource, then started once each of its links is in place (`active`), so its first instance and its release
+//      task start with every resource's settings and credential however soon the provider would start them. A new web
+//      whose build was reused started its first instances before its bucket's link and crash-looped without its
+//      settings for 8 minutes (a production Deploy, 1 Dec). A refresh held by a Deploy that stopped before starting it
+//      is ended by the next one, since it holds the service's later refreshes behind it: from its record (lastRun.js),
+//      or, cut short before its record kept it, read as the service's open update before its release is handed. A link
+//      the provider failed while the refresh is held (its credential never made) counts as none: the Deploy removes it,
+//      ends each refresh it holds and fails naming the link's error, and the next Deploy links the service again.
 //      A service still running the release it was last handed, made from the same upload (the archive and its
 //      declaration: releaseDigest), keeps it and is handed none, so none of its instances is replaced for nothing (a
 //      provider refreshes onto every release it is handed, even the one it runs). A provider may take a link only
@@ -159,6 +169,9 @@ function releaseDigest(upload, declaration) {
 /** What a call's idempotency key names of the secrets' list it gives (valuesOf's `secretsHash`), and what the run keeps. */
 const secretsAsked = (values) => (values?.secretsHash ? { secrets: values.secretsHash } : {});
 const secretsGiven = (values) => (values?.secretsHash ? { secretsGiven: values.secretsHash } : {});
+/** What a create or a release asks of the provider when its step holds its refresh, and what the run keeps of it. */
+const heldAsked = (step) => (step.hold ? { hold: true } : {});
+const heldOf = (step) => (step.hold ? { held: true } : {});
 /** The App Service a service's new one is made in place of, for its record (the steps' 8 deletes it). */
 const replacesOf = (step) => (step.replaces ? { replaces: step.replaces } : {});
 /**
@@ -183,8 +196,9 @@ function labelledAs(observed, record, kind, name) {
  * @param {any} context.needs needsOfStack's needs
  * @param {any} context.record the record, its `run` this Deploy's
  * @param {any[]} context.observed the adapter's inventory now
- * @param {{ id: string, declarations: Record<string, any>, digests: Record<string, string>, settings: Record<string, any>, env: Record<string, string>, domain: string, aliases?: string[], trustedProxies?: string, port: number }} context.release
- *   `digests` each service's releaseDigest, `aliases` the domain's other names
+ * @param {{ id: string, declarations: Record<string, any>, digests: Record<string, string>, settings: Record<string, any>, env: Record<string, string>, domain: string, aliases?: string[], trustedProxies?: string, port: number, holds?: boolean }} context.release
+ *   `digests` each service's releaseDigest, `aliases` the domain's other names, `holds` whether the provider holds a
+ *   refresh until it is started (the header's 4)
  */
 function nextStep({ plan, needs, record, observed, release }) {
   const run = record.run;
@@ -202,6 +216,16 @@ function nextStep({ plan, needs, record, observed, release }) {
     const held = thingOf(item)?.links;
     return Boolean(linkId) && (!Array.isArray(held) || held.some((link) => link.id === linkId));
   };
+  // The link the record names as the provider lists it, with its state (`issuing` while its credential is made, then
+  // `active`, or `failed` with its `error`), where the adapter lists links; null otherwise.
+  const linkOf = (resourceId, serviceId) => {
+    const item = itemOf("resource", resourceId);
+    const linkId = item?.links?.[serviceId];
+    return (linkId && (thingOf(item)?.links ?? []).find((link) => link.id === linkId)) || null;
+  };
+  // Where the provider holds a refresh, one this Deploy asks while a resource is not linked to the service is held
+  // until it is (the header's 4).
+  const holdOf = (service) => (release.holds === true && needs.resources.some((resource) => !linked(resource.id, service.id)) ? { hold: true } : {});
 
   // A service whose last refresh failed, naming why, or null; and whether it runs this Deploy's release with as many
   // healthy instances as the provider runs now, whatever set that count.
@@ -289,6 +313,13 @@ function nextStep({ plan, needs, record, observed, release }) {
       && labelledAs([one], record, "service", service.id));
     if (remade) return { kind: "adopt", item: "service", name: service.id, thing: remade, replaces: { id: replacing.id, providerName: replacing.name } };
     if (!state.version) {
+      // An update of the service open at the provider that this Deploy didn't ask may be one a Deploy cut short held
+      // and never started (made, or handed a release, before its record kept it), which would hold every later update
+      // behind it: read once before its release is handed.
+      const open = release.holds === true ? thing?.refresh : null;
+      if (open && ["queued", "building"].includes(open.state) && open.id !== state.refreshId && open.id !== state.looked) {
+        return { kind: "settleOpenRefresh", service: service.id, id: thing.id, refreshId: open.id };
+      }
       const ready = replacing ? null : readyOf(service, parts);
       if (ready) return ready;
       if (!replacing && keeps(service, item, thing)) return { kind: "keepRelease", service: service.id };
@@ -305,7 +336,9 @@ function nextStep({ plan, needs, record, observed, release }) {
       // Deploy still makes, they follow in 6, on that release.
       const values = valuesOf(service, { record, release, needs }, byId);
       const brought = values && valuesDue(values, item, thing, state) ? { values } : {};
-      return { kind: "releaseService", service: service.id, id: thing.id, ...(shared ? { version: shared.version } : {}), ...migrateTask(service.id), ...brought };
+      return {
+        kind: "releaseService", service: service.id, id: thing.id, ...(shared ? { version: shared.version } : {}), ...migrateTask(service.id), ...brought, ...holdOf(service)
+      };
     }
     if (!thing || replacing) {
       const name = replacementName(service, { record, release }, replacing);
@@ -323,7 +356,7 @@ function nextStep({ plan, needs, record, observed, release }) {
       const held = service.exposure === "public" ? [release.domain, ...aliases].map((host) => domainHolder(record, thingOf, host)).find(Boolean) : null;
       return {
         kind: "createService", service: service.id, name, values, ...(replacing ? { replaces: { id: replacing.id, providerName: replacing.name } } : {}),
-        ...(held ? { withoutDomain: held.name } : {}), ...migrateTask(service.id)
+        ...(held ? { withoutDomain: held.name } : {}), ...migrateTask(service.id), ...holdOf(service)
       };
     }
     // A service runs one refresh at a time, the rest queued behind it, and shows the one under way, else the next: this
@@ -332,8 +365,20 @@ function nextStep({ plan, needs, record, observed, release }) {
     // or once none of its is open.
     const late = needs.resources.find(unlinked);
     const ours = state.refreshId && thing.refresh?.id === state.refreshId ? thing.refresh.state : null;
+    // A link the provider failed while the refresh is held counts as none, and nothing starts on it: the Deploy stops.
+    const broken = state.held && ["queued", "building"].includes(ours) ? needs.resources.find((resource) => linkOf(resource.id, service.id)?.state === "failed") : null;
+    if (broken) {
+      const link = linkOf(broken.id, service.id);
+      return { kind: "linkFailed", service: service.id, resource: broken.id, id: itemOf("resource", broken.id).id, linkId: link.id, error: link.error ?? null };
+    }
     if (late && (["building", "rolling"].includes(ours) || !state.refreshId)) {
       return { kind: "link", resource: late.id, id: itemOf("resource", late.id).id, service: service.id, serviceId: thing.id };
+    }
+    // A refresh this Deploy holds starts once the service is linked to each resource and each link is in place.
+    if (state.held && !late && ["queued", "building"].includes(ours)) {
+      const waiting = needs.resources.find((resource) => linkOf(resource.id, service.id)?.state === "issuing");
+      if (waiting) return { kind: "wait", words: `Waiting for the link of ${service.id} to ${waiting.id}` };
+      return { kind: "startRefresh", service: service.id, id: thing.id, refreshId: state.refreshId };
     }
     if (state.refreshId) {
       if (thing.refresh) return { kind: "wait", words: late && (!ours || ours === "queued") ? `Waiting for ${service.id} to start building` : `Updating ${service.id}` };
@@ -461,9 +506,10 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
         task: step.task ?? null,
         values: step.values ?? null,
         remove: brought?.remove ?? [],
-        idempotencyKey: keyOf(record, "release", step.service, { digest: release.digests[step.service], settings: step.values?.hash ?? null, ...secretsAsked(step.values) })
+        ...heldAsked(step),
+        idempotencyKey: keyOf(record, "release", step.service, { digest: release.digests[step.service], settings: step.values?.hash ?? null, ...secretsAsked(step.values), ...heldAsked(step) })
       });
-      Object.assign(stateOf(step.service), { version: answer.version, refreshId: answer.refreshId, handed: true, bringing: brought?.given ?? null }, secretsGiven(step.values));
+      Object.assign(stateOf(step.service), { version: answer.version, refreshId: answer.refreshId, handed: true, bringing: brought?.given ?? null }, secretsGiven(step.values), heldOf(step));
       item.release = { digest: release.digests[step.service], version: answer.version };
       message = noteHandOver(record, release.migrations, step);
       break;
@@ -481,14 +527,14 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
       const made = await adapter.createService({
         name, exposure: service.exposure, size: choice.size, instances: choice.instances, app, version: state.version,
         settings: values.settings, secrets: values.secrets, ...(values.secretRefs ? { secretRefs: values.secretRefs } : {}), domain: step.withoutDomain ? null : release.domain, connections, labels: labelsFor(record, { kind: "service", name: service.id }),
-        ...(aliases.length > 0 ? { aliases } : {}), ...(step.task ? { task: step.task } : {})
+        ...(aliases.length > 0 ? { aliases } : {}), ...(step.task ? { task: step.task } : {}), ...heldAsked(step)
       }, { idempotencyKey: keyOf(record, "service", service.id, name) });
       record.items[`service.${service.id}`] = {
         kind: "service", name: service.id, id: made.id, providerName: name, origin: "made", size: choice.size,
         exposure: service.exposure, ...givenOf(values), release: { digest: release.digests[service.id], version: state.version }, ...replacesOf(step)
       };
       if (step.replaces) unlinkReplaced(record, service.id);
-      Object.assign(state, { refreshId: made.refreshId, handed: true }, secretsGiven(values));
+      Object.assign(state, { refreshId: made.refreshId, handed: true }, secretsGiven(values), heldOf(step));
       message = noteHandOver(record, release.migrations, step);
       break;
     }
@@ -525,6 +571,39 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
       if (step.replaces) unlinkReplaced(record, step.name);
       break;
     }
+    case "startRefresh":
+      await adapter.startRefresh(step.id, step.refreshId);
+      delete stateOf(step.service).held;
+      break;
+    case "linkFailed": {
+      // The failed link is removed, so the next Deploy makes a new one (one the provider still holds would be taken up
+      // as it is: need_linked), and each refresh this Deploy holds is ended, nothing of it started, its release handed
+      // again by the next Deploy; this one fails, naming the link's error.
+      await adapter.unlinkResource(step.id, step.linkId);
+      delete record.items[`resource.${step.resource}`].links[step.service];
+      for (const [name, state] of Object.entries(run.services)) {
+        const item = record.items[`service.${name}`];
+        if (!state?.held || !state.refreshId || !item) continue;
+        await adapter.stopRefresh(item.id, state.refreshId, null);
+        for (const resource of state.linkedAhead ?? []) delete record.items[`resource.${resource}`]?.links?.[name];
+        delete item.release;
+        Object.assign(state, { refreshId: null, linkedAhead: [], bringing: null });
+        delete state.held;
+      }
+      const why = step.error?.message ?? step.error?.code ?? "it gave no reason";
+      run.failure = `${step.service} was not started: its link to ${step.resource} failed at ${adapter.title} (${why}). Its update, held for its links, `
+        + `was ended with nothing of it started, and the link removed: the next Deploy links ${step.service} to ${step.resource} again.`;
+      break;
+    }
+    case "settleOpenRefresh": {
+      const refresh = await adapter.readRefresh(step.id, step.refreshId);
+      if (refresh?.held === true && ["queued", "building"].includes(refresh.state)) {
+        await adapter.stopRefresh(step.id, step.refreshId, null);
+        message = "It was held by a Deploy cut short before it started it, and started nothing: it was ended.";
+      }
+      stateOf(step.service).looked = step.refreshId;
+      break;
+    }
     case "checkRefresh": {
       const refresh = await adapter.readRefresh(step.id, step.refreshId);
       const state = stateOf(step.service);
@@ -547,6 +626,7 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
       // The settings it brought are the service's once it succeeded.
       if (refresh?.state === "succeeded" && state.bringing) Object.assign(record.items[`service.${step.service}`], state.bringing);
       Object.assign(state, { refreshId: null, linkedAhead: [], bringing: null });
+      delete state.held;
       break;
     }
     case "putSettings": {
@@ -645,7 +725,10 @@ async function deploy({
   // The proxies in front of each service, where the provider names them (a provider whose edge tells each app its
   // addresses itself names none: package.js's PROXIES_SETTING).
   const trustedProxies = typeof adapter.trustedProxies === "function" ? await firstRead(adapter, () => adapter.trustedProxies(), reading) : "";
-  const full = { ...release, digests, port: adapter.servicePort, trustedProxies, migrations: migrationsOf(adapter, needs, release) };
+  // `holds`: the provider holds a refresh until it is started (the header's 4).
+  const full = {
+    ...release, digests, port: adapter.servicePort, trustedProxies, migrations: migrationsOf(adapter, needs, release), holds: typeof adapter.startRefresh === "function"
+  };
   const provided = await secretsBeforeDeploy({ adapter, asked: secrets, record: start, needs, release, reading });
   // Taken once the release is read, so a release refused gives up no lease it holds.
   const lease = await takeDeployLease(adapter, start, holder);

@@ -603,6 +603,51 @@ test("a link is made ahead of the release the refresh in progress moves to: trie
   assert.deepEqual(standIn.services.refreshes(serviceId).map((one) => one.kind), ["create", "release"]);
 });
 
+test("a refresh asked held builds, then waits with its build passed and no instance until it is started, so even a reused build's first instances have a link made while it waited; one not held, or ended, can't be started", async () => {
+  // mobilynet's M-B (its docs/stages/held-refresh.md): `hold: true` on a create or a release, then
+  // POST /v1/services/{id}/refreshes/{rid}/actions/start.
+  const { standIn, client, production, release, serviceId } = await runningShop();
+  const { hostedService: db } = await production.createHostedService({ app: "postgresql-18" }, { idempotencyKey: "hosted-db" });
+  settle(standIn);
+  // The release is built already, so a refresh onto it passes its build and starts its instances in the step it starts.
+  standIn.faults.instantBuilds = true;
+  const worker = await production.createService(webSpec(release.version, { name: "worker", exposure: "internal", routes: [], hold: true }), { idempotencyKey: "service-worker" });
+  assert.equal(worker.refresh.held, true);
+  settle(standIn);
+  const waiting = await client.readServiceRefresh(worker.service.id, worker.refresh.id);
+  assert.deepEqual([waiting.state, waiting.held, waiting.steps.map((one) => one.step)], ["building", true, ["build_started", "build_passed", "held"]]);
+  assert.deepEqual(standIn.services.instances(worker.service.id), [], "no instance while it is held");
+  await client.linkHostedService(db.id, { consumer: { service: worker.service.id } }, { idempotencyKey: "link-worker" });
+  const started = await client.startServiceRefresh(worker.service.id, worker.refresh.id);
+  assert.deepEqual([started.held, started.steps.at(-1).step], [false, "started"]);
+  settle(standIn);
+  standIn.faults.instantBuilds = false;
+  assert.equal((await client.readService(worker.service.id)).version, release.version);
+  const made = standIn.services.instances(worker.service.id);
+  assert.deepEqual(made.map((one) => [namesFrom(one, "DB."), one.removedReason]), [0, 1].map(() => [DB_KEYS, null]), "each first instance with the link's fields, none restarted");
+
+  // Started again, or a refresh never held: 409 refresh_not_held, a refusal no retry changes. The adapter takes one
+  // started already as started.
+  const again = await refused(client.startServiceRefresh(worker.service.id, worker.refresh.id));
+  assert.deepEqual([again.status, again.code, again.retryable], [409, "refresh_not_held", false]);
+  const plain = standIn.services.refreshes(serviceId)[0];
+  assert.equal((await refused(client.startServiceRefresh(serviceId, plain.id))).code, "refresh_not_held");
+  const adapter = createMobilynetAdapter({ client, project: standIn.projectId });
+  await adapter.startRefresh(worker.service.id, worker.refresh.id);
+
+  // A release asked held leaves the instances serving untouched until it is started.
+  const serving = standIn.services.instances(serviceId).filter((one) => one.rotation === "in").map((one) => one.id);
+  const next = await production.createRelease("shop", upload(SHOP, "2"));
+  settle(standIn);
+  const handed = await client.releaseServiceVersion(serviceId, { version: next.release.version, hold: true }, { idempotencyKey: "release-held" });
+  settle(standIn);
+  assert.deepEqual([(await client.readServiceRefresh(serviceId, handed.refresh.id)).state, (await client.readService(serviceId)).version], ["building", release.version]);
+  assert.deepEqual(standIn.services.instances(serviceId).filter((one) => one.rotation === "in").map((one) => one.id), serving, "the version before serves untouched");
+  await client.startServiceRefresh(serviceId, handed.refresh.id);
+  settle(standIn);
+  assert.equal((await client.readService(serviceId)).version, next.release.version);
+});
+
 test("a link made ahead joins the changes of settings queued behind its refresh, a settings replace keeps its fields, a need both releases name queues its own change, and a failed move ends the link and takes its fields out", async () => {
   const { standIn, client, production, release, serviceId } = await runningShop();
   const { hostedService: db } = await production.createHostedService({ app: "postgresql-18" }, { idempotencyKey: "hosted-db" });

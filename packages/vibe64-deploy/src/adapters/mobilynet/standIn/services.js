@@ -26,9 +26,13 @@ import { TASK_NAME } from "./releases.js";
 // project's spending cap and its vCPU and memory quotas, instances times size (M12, M13).
 // A create or a release may ask its refresh for a release task its release declares (`task`), which runs once after its
 // build passed and before any instance starts, on an instance of its own that is none of the service's instances
-// (serviceEngine.js runTask). Faults: `instancesUnhealthy` (a refresh's new instances never get healthy, every one or
-// those its function picks: it fails `instance_never_healthy`), `noCapacity` (a count raise answers `409
-// no_capacity`), `releaseBuildFails` and `releaseTaskFails`.
+// (serviceEngine.js runTask). A create or a release by version may ask its refresh held (`hold: true`, mobilynet's M-B,
+// its docs/stages/held-refresh.md): it builds, then waits with its build passed and nothing started (its release task
+// neither) until `POST .../refreshes/{rid}/actions/start`, so a link made while it waits is in its first instances; one
+// not held, or ended, can't be started (`409 refresh_not_held`).
+// Faults: `instancesUnhealthy` (a refresh's new instances never get healthy, every one or those its function picks: it
+// fails `instance_never_healthy`), `noCapacity` (a count raise answers `409 no_capacity`), `releaseBuildFails` and
+// `releaseTaskFails`.
 // A replace takes a name the release the service runs doesn't declare as a plain setting or a secret, text of up to
 // 4096 characters, but never one mobilynet's runtime sets, a link's field, or a name a release gives a link or fixes
 // (releaseNameProblem); a value for a name it declares is of its type, in settings or secrets as declared, keeping its
@@ -126,7 +130,7 @@ const refreshView = (refresh) => (refresh ? {
   fromVersion: refresh.fromVersion,
   toVersion: refresh.toVersion,
   buildId: refresh.buildId,
-  held: false,
+  held: refresh.held === true,
   task: refresh.task ?? null,
   steps: structuredClone(refresh.steps),
   error: refresh.error ? structuredClone(refresh.error) : null,
@@ -134,6 +138,22 @@ const refreshView = (refresh) => (refresh ? {
   startedAt: refresh.startedAt,
   finishedAt: refresh.finishedAt
 } : null);
+
+/**
+ * `POST /v1/services/{id}/refreshes/{rid}/actions/start` (machines' serviceRefreshCalls.js start): a held refresh,
+ * queued or building, no longer held, its step `started` recorded; it rolls once its build passed, its settings (a
+ * link's made while it waited among them) checked then. One not held, or ended, `409 refresh_not_held`.
+ * @param {any} world the stand-in's world @param {any} refresh @param {any} started its `started` step
+ */
+function startHeld({ failure, answer }, refresh, started) {
+  if (!refresh.held || !["queued", "building"].includes(refresh.state)) {
+    const why = refresh.held ? `it is ${refresh.state}` : "it isn't held";
+    return failure(409, "refresh_not_held", `This refresh can't be started: ${why}. Only a held refresh, queued or building, starts.`, { state: refresh.state, held: refresh.held === true });
+  }
+  refresh.held = false;
+  refresh.steps.push(started);
+  return answer(202, { refresh: refreshView(refresh) });
+}
 
 /**
  * @param {any} world the stand-in's world
@@ -322,13 +342,14 @@ function createStandInServices(world, { releases, network }) {
   }
 
   /** Queues a refresh of a service (design 9.4); it runs once those before it ended. */
-  function queueRefresh(service, { kind, toVersion, target = {}, task = null, brought = null }) {
+  function queueRefresh(service, { kind, toVersion, target = {}, task = null, brought = null, held = false }) {
     const refresh = {
       id: nextId("rfr"),
       serviceId: service.id,
       kind,
       task,
       brought,
+      held,
       state: "queued",
       fromVersion: service.version,
       toVersion,
@@ -416,7 +437,7 @@ function createStandInServices(world, { releases, network }) {
     if (task.refusal) return task.refusal;
     services.set(service.id, service);
     askRoutes(service, asked);
-    const refresh = queueRefresh(service, { kind: "create", toVersion: release.version, task: task.task });
+    const refresh = queueRefresh(service, { kind: "create", toVersion: release.version, task: task.task, held: input.hold === true });
     event(service, "service.created", { name: service.name, exposure: service.exposure, instances: service.instances, version: release.version });
     return answer(202, { service: view(service), refresh: refreshView(refresh) });
   }
@@ -508,7 +529,7 @@ function createStandInServices(world, { releases, network }) {
     if (made.refusal) return made.refusal;
     const brought = Buffer.isBuffer(body) ? { brought: null } : checkBrought(service, made.release, broughtOf(invalid, asked));
     if (brought.refusal) return brought.refusal;
-    const refresh = queueRefresh(service, { kind: "release", toVersion: made.release.version, task: task.task, brought: brought.brought });
+    const refresh = queueRefresh(service, { kind: "release", toVersion: made.release.version, task: task.task, brought: brought.brought, held: asked.hold === true });
     return answer(202, {
       release: releases.view(made.release),
       build: made.started ? { id: made.release.buildId, state: "queued" } : null,
@@ -617,11 +638,12 @@ function createStandInServices(world, { releases, network }) {
     }
     if (route === "GET /refreshes") return answer(200, pageOf(refreshesOf(service.id).reverse().map(refreshView), params));
     if (route === "GET /logs") return logs.read(service, params);
-    const refreshPath = /^\/refreshes\/([^/]+)(\/actions\/abort)?$/u.exec(rest);
+    const refreshPath = /^\/refreshes\/([^/]+)(\/actions\/(abort|start))?$/u.exec(rest);
     if (refreshPath && method === (refreshPath[2] ? "POST" : "GET")) {
       const refresh = refreshes.get(decodeURIComponent(refreshPath[1]));
       if (!refresh || refresh.serviceId !== service.id) return notFound("refresh");
       if (!refreshPath[2]) return answer(200, { refresh: refreshView(refresh) });
+      if (refreshPath[3] === "start") return startHeld(world, refresh, stepOf("started"));
       if (!engine.abort(service, refresh)) return failure(409, "refresh_not_running", `This refresh is ${refresh.state}: only a refresh building or rolling can be aborted.`, { state: refresh.state });
       return answer(202, { refresh: refreshView(refresh) });
     }

@@ -548,6 +548,14 @@ function createStandInServiceEngine(world, parts) {
       failRefresh(service, refresh, { code: "app_build_failed", message, details: { buildId: release.buildId } }, "build_failed");
       return;
     }
+    // A held refresh (mobilynet's serviceEngine.js advanceBuild, heldSteps) waits here, its build passed, until it is
+    // started: its settings, a link's made meanwhile among them, are checked then, and nothing (its task neither) starts.
+    if (refresh.held) {
+      for (const step of ["build_passed", "held"]) {
+        if (!refresh.steps.some((one) => one.step === step)) refresh.steps.push(stepOf(step, null, step === "held" ? null : release.buildId));
+      }
+      return;
+    }
     const refused = ownOnTaken(service, refresh) ?? releaseRefusal(service, release.declaration, specOf(service, refresh), world.settingsMax(service.region));
     if (refused) {
       failRefresh(service, refresh, refused, "build_failed");
