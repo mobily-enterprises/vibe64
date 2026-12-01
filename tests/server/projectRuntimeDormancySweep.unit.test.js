@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { createVibe64ActionPolicy } from "@local/vibe64-core/server/actionContext";
+import { HELD_ANSWER_MS } from "@local/vibe64-core/server/heldWork";
 import { readProjectRuntimeOpenState } from "@local/vibe64-core/server/projectRuntimeOpenState";
 import { VIBE64_SERVICE_DATA_ROOT_ENV } from "@local/vibe64-core/server/studioRoots";
 import { installVibe64ManagedExecutionProvider } from "../../packages/vibe64-execution/src/server/managedExecution.js";
@@ -165,9 +166,11 @@ test("a page's open during idle cleanup answers within two seconds while it wait
   // A busy host, as a whole run's other files make it: the reopen after the Close outlasts the repeat's answer window
   // (HELD_ANSWER_MS). Its publication of the reopened runtime waits until the repeat has answered.
   const repeatAnswered = Promise.withResolvers();
+  // The open's end, as the editor logs it: its timing line, once the work both requests share has ended.
+  const openEnded = Promise.withResolvers();
   let holdClose = false;
   let holdReopen = false;
-  const { outputs, runtimeRoot } = await startDormancyFixture(t, {
+  const { outputs, published, runtimeRoot } = await startDormancyFixture(t, {
     async onCreateRuntime() {
       if (!holdClose) return;
       holdClose = false;
@@ -175,15 +178,21 @@ test("a page's open during idle cleanup answers within two seconds while it wait
       await release.promise;
     },
     async onPublish(event) {
+      if (event.warn?.[0]?.event === "vibe64.project_runtime_open.timing") openEnded.resolve(event.warn[0]);
       if (holdReopen && event.realtime?.payload?.action === "runtime-opened") await repeatAnswered.promise;
     }
   });
+  const openLines = (name) => published.map((entry) => entry.warn?.[0]).filter((line) => line?.event === name);
   await outputs.terminals.openProjectRuntime();
+  published.length = 0;
   holdClose = true;
   holdReopen = true;
   const idle = outputs.terminals.closeDormantProjectRuntimes({ nowMs: Date.now() + 31 * 60 * 1000 });
   try {
     await entered.promise;
+    // The editor's answer timer (HELD_ANSWER_MS), armed as the request arrives, expires before this one on the same
+    // event loop, and the held answer follows it without a timer of its own; only an open that waits for the Close,
+    // which this test holds, reaches 2.9 s.
     const timer = Promise.withResolvers();
     const timeout = setTimeout(() => timer.resolve("waited"), 2_900);
     const held = await Promise.race([outputs.terminals.openProjectRuntimeForPage({ reason: "project-open" }), timer.promise])
@@ -191,10 +200,18 @@ test("a page's open during idle cleanup answers within two seconds while it wait
     assert.deepEqual(held, { ok: true, opening: true, waitingFor: "project-close" }, "The open waited for the Close");
     const repeat = outputs.terminals.openProjectRuntimeForPage({ reason: "project-open" });
     release.resolve();
-    const reopened = await repeat;
+    // The repeat joins the open the first request started, still going on after the Close: it answers held as well.
+    assert.deepEqual(await repeat, { ok: true, opening: true, waitingFor: "project-close" }, "The repeat joined the held open");
     repeatAnswered.resolve();
-    assert.equal(reopened.ok, true);
-    assert.equal(reopened.runtime.open, true);
+    const timing = await openEnded.promise;
+    assert.deepEqual([timing.held, timing.outcome], [true, "finished"], JSON.stringify(timing));
+    // On the editor's own clock: one held answer for the work both requests share, at its answer window.
+    const answers = openLines("vibe64.project_runtime_open.held");
+    assert.equal(answers.length, 1, `one open, which the repeat joined: ${JSON.stringify(answers)}`);
+    assert.equal(answers[0].waitingFor, "project-close");
+    assert.ok(answers[0].elapsedMs >= HELD_ANSWER_MS && answers[0].elapsedMs < 2_900, JSON.stringify(answers[0]));
+    assert.equal(openLines("vibe64.project_runtime_open.timing").length, 1);
+    assert.deepEqual(published.map((event) => event.realtime?.payload?.action).filter(Boolean), ["runtime-closed", "runtime-opened"]);
     assert.deepEqual((await idle).results.map((result) => [result.reason, result.dormant, result.ok]), [["idle-timeout", true, true]]);
     assert.equal((await readProjectRuntimeOpenState({ projectRuntimeRoot: runtimeRoot })).open, true);
   } finally {
