@@ -540,3 +540,88 @@ test("a connected OpenCode read still reads the live catalogue", async () => {
   await accounts.capabilities({ connectedOnly: "true" });
   assert.deepEqual(serverStarts, ["catalogue"]);
 });
+
+// Platform release 19's canary (1 Dec 2026): OpenCode Zen's current model list was not read in time, once, and the whole
+// OpenCode catalogue failed with it, so a dev machine could not connect DeepSeek, which never needs Zen's list.
+const ZEN_UNREAD_MESSAGE = "OpenCode Zen's current model list could not be read just now, so its models cannot be " +
+  "chosen. Try again in a minute.";
+
+function zenUnread() {
+  const error = new Error("OpenCode Zen's current model list could not be read. Try again.");
+  error.code = "vibe64_opencode_zen_catalog_unavailable";
+  error.status = 503;
+  error.retryable = true;
+  return error;
+}
+
+/** OpenCode accounts whose Zen list reads give `zenAnswers` in turn (ids, or an error thrown), on a clock tests move. */
+function accountsWithZen(zenAnswers) {
+  let clock = 1_000_000;
+  const serverStarts = [];
+  const zenReads = [];
+  const verified = [];
+  const accounts = createOpenCodeConversationAccounts({
+    listConnections: async () => [],
+    readCatalogCommand: async () => {
+      serverStarts.push("catalogue");
+      return { agents: [], providers: { all: [provider("deepseek"), provider("opencode", { name: "OpenCode Zen" })], default: {} } };
+    },
+    readZenModelsCommand: async () => {
+      const answer = zenAnswers[zenReads.length];
+      zenReads.push(clock);
+      if (answer instanceof Error) throw answer;
+      return answer;
+    },
+    verifyConnectionCommand: async ({ modelProviderId }) => {
+      verified.push(modelProviderId);
+      return { ok: true };
+    },
+    sharedRoots: () => ({ root: "/tmp/vibe64-opencode-test", cacheRoot: "/tmp/vibe64-opencode-test", workdir: "/tmp" }),
+    mainMessagePreparation: { contextFor: async () => ({}) },
+    now: () => clock
+  });
+  return { accounts, serverStarts, verified, zenReads, advance: (ms) => { clock += ms; } };
+}
+
+test("when only Zen's model list cannot be read, the OpenCode catalogue still offers its other providers and shows Zen unavailable, saying why", async () => {
+  const { accounts, serverStarts, zenReads } = accountsWithZen([zenUnread()]);
+  const deepseek = (await accounts.capabilities({ modelProviderId: "deepseek" })).modelProviders[0];
+  assert.deepEqual(deepseek.models.map(({ id, status }) => [id, status]),
+    [["deepseek-model-01", "available"], ["deepseek-model-02", "available"]]);
+  assert.equal(deepseek.connectionMessage, "");
+  const zen = (await accounts.capabilities({ modelProviderId: "opencode" })).modelProviders[0];
+  assert.ok(zen.models.length > 0);
+  assert.deepEqual(new Set(zen.models.map(({ status }) => status)), new Set(["unavailable"]));
+  assert.equal(zen.connectionMessage, ZEN_UNREAD_MESSAGE);
+  assert.equal(zen.defaultModelId, "");
+  assert.deepEqual(serverStarts, ["catalogue"]);
+  assert.equal(zenReads.length, 1, "a read within the minute keeps the unread answer");
+});
+
+test("while Zen's model list cannot be read, a DeepSeek key is still verified, and a Zen model is refused with Zen's reason", async () => {
+  const { accounts, verified } = accountsWithZen([zenUnread()]);
+  await accounts.verifyConnection({ engineId: "opencode", modelProviderId: "deepseek", modelId: "deepseek-model-01" });
+  assert.deepEqual(verified, ["deepseek"]);
+  await assert.rejects(accounts.verifyConnection({ engineId: "opencode", modelProviderId: "opencode", modelId: "opencode-model-01" }), {
+    code: "vibe64_opencode_zen_catalog_unavailable",
+    message: ZEN_UNREAD_MESSAGE,
+    status: 503
+  });
+  assert.deepEqual(verified, ["deepseek"]);
+});
+
+test("Zen's model list is read again a minute after it could not be read, without starting the catalogue's server again", async () => {
+  const { accounts, advance, serverStarts, zenReads } = accountsWithZen([zenUnread(), ["opencode-model-01"]]);
+  await accounts.capabilities({ modelProviderId: "opencode" });
+  advance(60_000);
+  const zen = (await accounts.capabilities({ modelProviderId: "opencode" })).modelProviders[0];
+  assert.deepEqual(zen.models.map(({ id, status }) => [id, status]), [["opencode-model-01", "available"]]);
+  assert.equal(zen.connectionMessage, "");
+  assert.equal(zenReads.length, 2);
+  assert.deepEqual(serverStarts, ["catalogue"]);
+});
+
+test("a Zen list read that fails for another reason still fails the OpenCode catalogue", async () => {
+  const { accounts } = accountsWithZen([new TypeError("OpenCode Zen catalogue reads require fetch().")]);
+  await assert.rejects(accounts.capabilities({ modelProviderId: "deepseek" }), { name: "TypeError" });
+});
