@@ -977,11 +977,20 @@ and reconciles those current ids with the pinned runtime's complete sanitized
 metadata. A newly advertised id missing from that runtime receives only a safe
 id-and-label fallback until OpenCode supplies its metadata; an actual key check
 still decides whether it works. The bounded request sends no provider
-credential, neither catalogue operation reads a saved owner key, and a failed
-or malformed response remains a retryable catalogue failure instead of
-exposing stale Zen models. This live Zen result shares the existing short-lived
-catalogue cache; it is loaded only by explicit full-catalogue operations, never
-by opening or creating a session or sending its first message. A connected-only
+credential, and neither catalogue operation reads a saved owner key. JSKIT's
+read tries again after 250 ms and 750 ms when Zen's answer may change, within
+10 s. When Zen's list still cannot be read, the catalogue is kept without it
+rather than failed: every other provider stays on offer, Zen's models are shown
+unavailable rather than stale, the Zen provider's message says its list could
+not be read and to try again in a minute, a Zen model's connection check is
+refused with that reason as a retryable 503, and Zen's list alone is read again
+by the first full-catalogue read a minute later, without starting the temporary
+service again. Any other failure of that read still fails the catalogue.
+Platform release 19's canary (1 Dec 2026) could not connect DeepSeek while
+Zen's list went unread once. This live Zen result shares the existing
+short-lived catalogue cache; it is loaded only by explicit full-catalogue
+operations, never by opening or creating a session or sending its first
+message. A connected-only
 capability read (model routing and session setup) with no connected OpenCode
 connection returns the configured answer and never starts the temporary
 service.
