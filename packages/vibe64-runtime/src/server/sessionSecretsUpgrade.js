@@ -5,14 +5,10 @@ import { explicitPathIsManagedSessionSource, sessionTempPath } from "@local/vibe
 import { sessionSecretsFolder } from "@local/vibe64-execution/server/sessionSecrets";
 import { createVibe64SessionStore, isValidVibe64SessionId, readActiveSessionMetadataValues } from "./sessionStore.js";
 import { processUid } from "./sessionTempFolder.js";
+import { missingAsNull } from "./sessionTempFolderUpgrade.js";
 
 // Where release 22 kept a session's given values: this folder of its temporary folder.
 const OLD_VALUES_FOLDER = "secrets";
-
-function missingAsNull(error) {
-  if (error?.code === "ENOENT") return null;
-  throw error;
-}
 
 /** A real folder of this account's that nobody else enters, as the secret questions keep their folders. */
 function ownPrivateFolder(entry) {

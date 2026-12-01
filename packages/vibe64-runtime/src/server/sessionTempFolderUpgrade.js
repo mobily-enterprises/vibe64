@@ -4,6 +4,7 @@ import { listProjectRuntimeRoots } from "@local/vibe64-core/server/projectState"
 import { explicitPathIsManagedSessionSource } from "@local/vibe64-core/server/sessionSourcePath";
 import { createVibe64SessionStore, isValidVibe64SessionId, readActiveSessionMetadataValues } from "./sessionStore.js";
 
+/** A rejection handler for a path read: null for a path that is not there, the error again otherwise. */
 function missingAsNull(error) {
   if (error?.code === "ENOENT") return null;
   throw error;
@@ -60,4 +61,4 @@ async function removeOldSessionTempFolders({ apply, report, systemRoot }) {
     : "No old session temporary folders to remove.");
 }
 
-export { removeOldSessionTempFolders };
+export { missingAsNull, removeOldSessionTempFolders };
