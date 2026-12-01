@@ -267,7 +267,15 @@ On a managed host, nothing a command leaves running outlives it: whatever it
 started in the background without waiting for it (`&`, `nohup`, `setsid`,
 `disown`, `screen -dm`) stops when the command ends, so a test suite detached
 that way stops at once. Work the coding tool keeps in its own background mode
-is unaffected. Nor can a command gain privileges there: it runs with no new
+is unaffected. The same holds for a Preview's servers: whatever one leaves
+running when its first process ends stops with it, so a Preview's start command
+keeps its server in the foreground. Each command, terminal, Preview and coding
+agent also sees and signals only its own processes there: `ps`, `top`, `kill`
+and `/proc` in a terminal or an agent's command list that command's processes
+alone, never another session's, Preview's or command's, so a server Preview
+runs is restarted or stopped with Preview's own controls (or
+`vibe64-helper preview restart --wait`), never by its pid. Nor can a command
+gain privileges there: it runs with no new
 privileges, so `sudo` and every other setuid program refuse inside it, and a
 system program the project needs is one the host's administrator adds, never
 one a command installs with `sudo`. For the same reason a FUSE mount (`sshfs`,
