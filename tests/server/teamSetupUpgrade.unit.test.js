@@ -43,6 +43,19 @@ async function routingFixture(t, saved) {
     run: (apply) => upgradeTeamSetupRouting({ systemRoot, backupRoot, apply, report: (level, message) => reports.push({ level, message }) }) };
 }
 
+// Routing older than schema 4 is 20260927-assistant-helper's to convert: the check leaves it to that upgrade only while it
+// is still to run in the same apply, and refuses it, as the apply does, once that upgrade is recorded.
+test("the routing check refuses routing older than schema 4 once the upgrade that converts it is recorded", async (t) => {
+  const f = await routingFixture(t, { schemaVersion: 3, revision: 2, orchestrators: {} });
+  const before = await snapshot(f.systemRoot);
+  const check = pendingUpgrades => upgradeTeamSetupRouting({ systemRoot: f.systemRoot, backupRoot: f.backupRoot, apply: false,
+    pendingUpgrades, report: (level, message) => f.reports.push({ level, message }) });
+  await check(["20260927-assistant-helper", "20261023-owner-team-ai-setups"]);
+  assert.ok(f.reports.some(({ message }) => /Earlier upgrades will prepare/u.test(message)));
+  await assert.rejects(check(["20261023-owner-team-ai-setups"]), /not in the schema-4 format/u);
+  assert.deepEqual(await snapshot(f.systemRoot), before, "the check writes nothing");
+});
+
 test("A: the gold standard keeps the owner's routes exactly and a workspace backup becomes the team setup", async (t) => {
   const v4 = { schemaVersion: 4, revision: 7, orchestrators: { claude: { senior: opus, junior: opusMedium, router: haiku, helper: haiku, sharedBackup: flash } } };
   const f = await routingFixture(t, v4);

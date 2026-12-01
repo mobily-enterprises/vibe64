@@ -11,7 +11,7 @@ import { markCodexAuthReconnecting } from "../../packages/vibe64-core/src/server
 import codexCompletedPolicyUpgrade from "../../packages/vibe64-core/src/server/stateUpgrades/20261010-colleague-codex-completed-policy.js";
 import { openCodeDetachedPrompt } from "@jskit-ai/assistant-core/server/opencode-turn";
 import { createConversationRuntime, createMemoryConversationStorage, upgradeConversationRuntimeState } from "@jskit-ai/assistant-core/server/conversation";
-import { upgradeColleagueConversations, upgradeColleagueConversationRuntime, upgradeColleagueConversationHistory, upgradeColleagueNativeContinuity, upgradeColleagueCodexCompletedPolicy, upgradeColleagueNativeInstructions, repairColleagueRetiredOperation, upgradeColleagueHistoricalInteractiveContinuity } from "../../packages/vibe64-colleague/src/server/conversationUpgrade.js";
+import { upgradeColleagueConversations, upgradeColleagueConversationRuntime, upgradeColleagueConversationHistory, upgradeColleagueNativeContinuity, upgradeColleagueCodexCompletedPolicy, upgradeColleagueNativeInstructions, repairColleagueRetiredOperation, upgradeColleagueHistoricalInteractiveContinuity, retireColleagueFreeModel } from "../../packages/vibe64-colleague/src/server/conversationUpgrade.js";
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "colleague-runtime-upgrade-"));
@@ -26,8 +26,9 @@ async function fixture(t) {
       await writeFile(file, typeof value === "string" ? value : JSON.stringify(value));
       return file;
     },
-    run: (apply, report) => upgradeColleagueConversationRuntime({ systemRoot, backupRoot, apply,
-      report: (level, message) => { reports.push({ level, message }); report?.(level, message); } })
+    // The runner names the upgrades still to run in its apply: here only this one, unless a test says otherwise.
+    run: (apply, report, pendingUpgrades = ["20261003-conversation-native-journal"]) => upgradeColleagueConversationRuntime({ systemRoot, backupRoot, apply,
+      pendingUpgrades, report: (level, message) => { reports.push({ level, message }); report?.(level, message); } })
   };
 }
 
@@ -58,7 +59,9 @@ test("runtime preflight is read-only and accepts the earlier pending outer-schem
   assert.ok(f.reports.some(({ level, message }) => level === "warning" && /not reconstructed/.test(message)));
   const { conversationMetadata, retiredConversation, ...legacy } = original;
   await f.write("legacy", { ...legacy, schemaVersion: 1 });
-  await f.run(false);
+  await f.run(false, undefined, ["20261002-colleague-conversation", "20261003-conversation-native-journal"]);
+  // Once the upgrade that converts it is recorded, the check refuses it as the apply does.
+  await assert.rejects(f.run(false), /earlier Colleague conversation upgrade/);
   await assert.rejects(f.run(true), /earlier Colleague conversation upgrade/);
   assert.equal(await readFile(file, "utf8"), before);
   await assert.rejects(stat(f.backupRoot), { code: "ENOENT" });
@@ -68,6 +71,33 @@ test("runtime preflight is read-only and accepts the earlier pending outer-schem
   const old = JSON.parse(await readFile(path.join(f.systemRoot, "colleague", "legacy", "conversation.json"), "utf8"));
   assert.equal(old.schemaVersion, 2);
   assert.equal(old.conversationMetadata, undefined, "Earlier transcript migration still invents no native binding");
+});
+
+// A later upgrade's check leaves a conversation an earlier one converts to that upgrade only while it is still to run in
+// the same apply; once it is recorded, the check refuses the conversation as the apply does, before anything changes.
+test("later Colleague checks refuse runtime metadata or a format an earlier upgrade converts once that upgrade is recorded", async t => {
+  const f = await fixture(t);
+  const file = await f.write("owner", original);
+  const before = await readFile(file, "utf8");
+  const history = pendingUpgrades => upgradeColleagueConversationHistory({ systemRoot: f.systemRoot,
+    backupRoot: path.join(f.root, "history-backup"), apply: false, report() {}, pendingUpgrades });
+  await history(["20261003-conversation-native-journal", "20261006-colleague-conversation-history"]);
+  await assert.rejects(history(["20261006-colleague-conversation-history"]), /earlier native delivery upgrade/);
+  const env = { HOME: path.join(f.root, "home") };
+  const continuity = pendingUpgrades => upgradeColleagueNativeContinuity({ systemRoot: f.systemRoot,
+    backupRoot: path.join(f.root, "continuity-backup"), env, apply: false, report() {}, pendingUpgrades });
+  await continuity(["20261003-conversation-native-journal", "20261009-colleague-native-continuity"]);
+  await assert.rejects(continuity(["20261009-colleague-native-continuity"]), /earlier native delivery upgrade/);
+  await f.write("owner", { ...original, assistantSelection: { engineId: "opencode", modelProviderId: "opencode", modelId: "big-pickle" } });
+  const freeModel = pendingUpgrades => retireColleagueFreeModel({ systemRoot: f.systemRoot,
+    backupRoot: path.join(f.root, "free-model-backup"), apply: false, report() {}, pendingUpgrades });
+  await freeModel(["20261006-colleague-conversation-history", "20261022-free-model-retirement"]);
+  await assert.rejects(freeModel(["20261022-free-model-retirement"]), /to the current format first/);
+  await f.write("owner", JSON.parse(before));
+  assert.equal(await readFile(file, "utf8"), before);
+  for (const backup of ["history-backup", "continuity-backup", "free-model-backup"]) {
+    await assert.rejects(stat(path.join(f.root, backup)), { code: "ENOENT" });
+  }
 });
 
 test("runtime upgrade preserves product identity and native history with exact backups and safe retry", async t => {
@@ -211,8 +241,8 @@ async function nativeContinuityFixture(t, { schema = 3, longHome = false } = {})
   if (schema === 3) await upgradeColleagueConversationHistory({ ...f, backupRoot: path.join(f.root, "history-backup"), apply: true, report });
   const backupRoot = path.join(f.systemRoot, "upgrades", "backups", "20261009-colleague-native-continuity");
   return { ...f, env, product, receipt, receiptPath, nativePath, projectDirectory, scopeWorkdir, filePath, backupRoot,
-    run: (apply, extraReport = () => {}) => upgradeColleagueNativeContinuity({ systemRoot: f.systemRoot, backupRoot, env, apply,
-      report: (level, message) => { report(level, message); extraReport(level, message); } }) };
+    run: (apply, extraReport = () => {}, pendingUpgrades = ["20261009-colleague-native-continuity"]) => upgradeColleagueNativeContinuity({ systemRoot: f.systemRoot,
+      backupRoot, env, apply, pendingUpgrades, report: (level, message) => { report(level, message); extraReport(level, message); } }) };
 }
 
 test("native continuity preflight creates no installation or backup and accepts earlier pending product upgrades", async t => {
@@ -222,9 +252,11 @@ test("native continuity preflight creates no installation or backup and accepts 
   for (const schema of [1, 2, 3]) {
     const f = await nativeContinuityFixture(t, { schema });
     const before = await readFile(f.filePath, "utf8");
-    await f.run(false);
+    await f.run(false, undefined, schema === 3 ? undefined : ["20261006-colleague-conversation-history", "20261009-colleague-native-continuity"]);
     assert.equal(await readFile(f.filePath, "utf8"), before);
     await assert.rejects(stat(f.backupRoot), { code: "ENOENT" });
+    // Once the upgrade that converts it is recorded, the check refuses it as the apply does.
+    if (schema !== 3) await assert.rejects(f.run(false), /Complete earlier numbered/);
     if (schema !== 3) await assert.rejects(f.run(true), /Complete earlier numbered/);
     assert.equal(await readFile(f.filePath, "utf8"), before);
   }
