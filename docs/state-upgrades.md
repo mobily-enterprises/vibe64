@@ -2712,7 +2712,9 @@ named. Nothing is reported but paths and counts, never a value. Nothing is
 changed in place, so no backup is needed. The check reports how many of each
 store would move; the apply reuses the check's plan while nothing it read has
 changed since (each folder it read and file it moves, by device, inode and
-change time), and plans again otherwise.
+change time, and the backups' folder still missing where the check found none,
+since an upgrade before this one in the same apply writes its backups there),
+and plans again otherwise.
 
 Cost: one `lstat` and at most one `rename` per entry that moves (the backups'
 folder and each finished bundle count once, whatever they hold, though the check

@@ -119,7 +119,8 @@ function fingerprint(info) {
 
 /**
  * What planning a move has found: skipped (links where a folder would be, left where they are and named), refused
- * (paths that stop the move, each with why) and seen (each folder read and file to move, with its fingerprint).
+ * (paths that stop the move, each with why) and seen (each folder read and file to move, with its fingerprint, and the
+ * backups' folder found missing, with null).
  */
 function planningContext(systemRoot) {
   return { systemRoot, skipped: [], refused: [], seen: [] };
@@ -462,6 +463,8 @@ async function planMove(systemRoot, record) {
     else if (tree.files.length) ctx.refused.push(`${BACKUPS_FOLDER}: beside ${path.join(EDITOR_PRIVATE_STATE_FOLDER, BACKUPS_FOLDER)}, which the move made`);
     else plan.wholes.push({ kind: "empty", relative: BACKUPS_FOLDER, folders: tree.folders });
   } else if (!await done(BACKUPS_FOLDER)) {
+    // Missing as read: backups an upgrade before this one writes in the same apply make a reused plan stale.
+    ctx.seen.push([path.join(systemRoot, BACKUPS_FOLDER), null]);
     plan.emptyBackups = true;
   }
   for (const bundle of await finishedBundles(ctx)) {
@@ -476,11 +479,14 @@ async function planMove(systemRoot, record) {
   return { plan, ctx };
 }
 
-/** Whether nothing a reused plan read has changed since: each folder it read and file it moves is as it was. */
+/**
+ * Whether nothing a reused plan read has changed since: each folder it read and file it moves is as it was, and what
+ * it found missing (seen null) is missing still.
+ */
 async function planStillHolds(planned) {
   for (const [file, seen] of planned.seen) {
     const info = await entryAt(file);
-    if (!info || fingerprint(info) !== seen) return false;
+    if ((info ? fingerprint(info) : null) !== seen) return false;
   }
   return true;
 }
