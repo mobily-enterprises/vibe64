@@ -9,7 +9,8 @@ import { writeFileAtomic } from "./atomicFile.js";
 // (/proc), so a lock whose holder is provably gone is taken over instead of refusing every later apply. A power cut
 // during an apply leaves a lock from an earlier boot, and a start step killed at its time limit leaves one whose pid
 // names no process, or a later process that reused it. A lock that names no process this code can check (an older
-// release's empty lock, or a damaged one) is never taken over.
+// release's empty lock, or a damaged one) is never taken over. A check reads the lock as its apply would
+// (upgradeLockHeld), and refuses what the apply would refuse, taking over or removing nothing.
 
 const BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id";
 
@@ -64,6 +65,12 @@ async function holderGone(holder) {
   }
 }
 
+/** Whether a lock with this text stops an apply: its holder is running, or it names none this code can check. */
+async function stillHeld(text) {
+  const holder = parseHolder(text);
+  return !holder || !await holderGone(holder);
+}
+
 /**
  * Takes a lock whose holder is gone out of the way; false while it is held. It moves aside exactly the lock it read
  * (the same holder), and gives back one another process took in between.
@@ -76,8 +83,7 @@ async function removeGoneLock(lockPath) {
     if (error.code === "ENOENT") return true;
     throw error;
   }
-  const holder = parseHolder(text);
-  if (!holder || !await holderGone(holder)) return false;
+  if (await stillHeld(text)) return false;
   const aside = `${lockPath}.${randomUUID()}.gone`;
   try {
     await rename(lockPath, aside);
@@ -124,4 +130,14 @@ async function acquireUpgradeLock(lockPath) {
   return null;
 }
 
-export { acquireUpgradeLock };
+/**
+ * Whether the lock at lockPath stops an apply (acquireUpgradeLock gives null): it is there, and its holder is running or
+ * not one this code can check. It only reads the lock.
+ * @param {string} lockPath
+ */
+async function upgradeLockHeld(lockPath) {
+  const text = await readOptionalText(lockPath);
+  return text !== null && stillHeld(text);
+}
+
+export { acquireUpgradeLock, upgradeLockHeld };

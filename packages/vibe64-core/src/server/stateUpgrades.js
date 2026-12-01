@@ -1,6 +1,6 @@
 import { lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
-import { acquireUpgradeLock } from "./stateUpgradeLock.js";
+import { acquireUpgradeLock, upgradeLockHeld } from "./stateUpgradeLock.js";
 import { convertFormerLedger, ledgerExists, ledgerFolder, makeLedgerFolder, readLedgerSource, refuseUnconvertedLedger, writeLedger } from "./stateUpgradeLedger.js";
 import { createStateUpgradePlan } from "./stateUpgradeFiles.js";
 import { privateStatePath } from "./privateStores.js";
@@ -227,6 +227,11 @@ function requireSystemRoot(systemRoot) {
   }
 }
 
+function upgradeLockHeldError() {
+  return new Error("State upgrade lock exists, and the process it names is still running or cannot be checked (an older " +
+    "release's lock names none). Check for a running upgrade; remove a stale lock only after confirming it has stopped.");
+}
+
 /**
  * One apply.lock, beside the ledger in the private state, excludes ordinary
  * upgrades, explicit repairs, baselines and backup retention. It names its
@@ -240,8 +245,7 @@ async function withUpgradeLock(ledgerRoot, operation, options = {}) {
   const release = await acquireUpgradeLock(lockPath);
   if (!release) {
     if (busy) return busy();
-    throw new Error("State upgrade lock exists, and the process it names is still running or cannot be checked (an older " +
-      "release's lock names none). Check for a running upgrade; remove a stale lock only after confirming it has stopped.");
+    throw upgradeLockHeldError();
   }
   try {
     return await operation(lockPath);
@@ -335,6 +339,8 @@ async function runStateUpgrades({
     const ledgerMissingHint = await ledgerExists(systemRoot) ? "" :
       " This installation has no state upgrade ledger. If a release that already included these upgrades created its state (for example, provisioning that skipped the baseline), its data is current: inspect it and record that history deliberately as docs/state-upgrades.md describes instead of replaying the upgrades.";
     const ledger = await readLedger(systemRoot);
+    // A check refuses the lock its apply would refuse (withUpgradeLock), only reading it.
+    if (!apply && await upgradeLockHeld(path.join(ledgerRoot, "apply.lock"))) throw upgradeLockHeldError();
     const pending = upgrades.slice(ledger.applied.length);
     report("info", `${pending.length} pending state upgrade(s).`);
     if (ledger.begun) {
