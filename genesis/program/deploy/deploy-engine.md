@@ -1004,7 +1004,11 @@ named with why.
   (`appSecretNames`, sorted): the adapter names them at its create, and before
   a release or settings refresh in the same PATCH as the app whenever either
   differs; a release bringing no values leaves them as they are. Only a name a
-  service takes counts in mobilynet's clash checks.
+  service takes counts in mobilynet's clash checks. A mobilynet before
+  2f1140f8f shows no `appSecretNames` and refuses the field: a create, release
+  or settings refresh that would name them is refused before mobilynet is asked
+  (`mobilynet_app_secret_names_missing`, naming the mobilynet it needs), where
+  the project's services show none, or mobilynet refuses the field at a create.
   A value is read only with `secrets:read` and the key
   creator's fresh code (the `MobilyNet-Authenticator-Code` header, sent with a
   read alone; a wrong or used code and locked codes are refused, never tried

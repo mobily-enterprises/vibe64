@@ -28,7 +28,8 @@
 // takes secrets from (`secretsApp`), and one made before names it once, before its next release or settings refresh.
 // Of them it takes only those the engine's `secretRefs` for it name (`appSecretNames`, sorted), named the same way, in
 // the one PATCH beside the app, whenever they differ. mobilynet takes their values as they are then, and each service
-// reports the revisions it took (`appSecrets`, the inventory's `secretRevisions`).
+// reports the revisions it took (`appSecrets`, the inventory's `secretRevisions`). A mobilynet before it named them
+// (APP_SECRET_NAMES_SINCE) shows no `appSecretNames` and refuses the field: the adapter refuses first, naming it.
 import { LABEL } from "../../record.js";
 import { LINK_NEEDS_RELEASE } from "../../steps.js";
 import { MOBILYNET_INTERFACES, SERVICE_SETTINGS_FALLBACK, needAs, serviceUpload } from "./declaration.js";
@@ -37,6 +38,18 @@ import { mobilynetSecretsOf } from "./secrets.js";
 
 /** The app secrets' names a service takes (`appSecretNames`): its `secretRefs`' names, sorted. @param {ReadonlyArray<{ name: string }>} refs */
 const appSecretNamesOf = (refs) => [...new Set(refs.map((ref) => ref.name))].sort();
+// The mobilynet from which an App Service names the app secrets it takes, and shows them (`appSecretNames`).
+const APP_SECRET_NAMES_SINCE = "mobilynet 2f1140f8f";
+
+/** The refusal of a mobilynet before APP_SECRET_NAMES_SINCE, which a Deploy giving each service its own secrets needs. */
+function appSecretNamesMissing(cause = null) {
+  return Object.assign(new Error(`mobilynet here doesn't yet take the app secrets each App Service takes (appSecretNames), which a Deploy giving each `
+    + `service its own Production secrets needs: it needs ${APP_SECRET_NAMES_SINCE} or later. Deploy to production again once mobilynet is updated.`),
+  { code: "mobilynet_app_secret_names_missing", retryable: false, status: 409, ...(cause ? { cause } : {}) });
+}
+
+/** Whether mobilynet showed an App Service as one before APP_SECRET_NAMES_SINCE does: without `appSecretNames`. @param {any} service */
+const showsNoAppSecretNames = (service) => !Object.hasOwn(service ?? {}, "appSecretNames");
 
 const RESOURCE_KIND_OF = Object.freeze(Object.fromEntries(Object.entries(MOBILYNET_INTERFACES).map(([kind, name]) => [name, kind])));
 // mobilynet's names for an App Service and a hosted service: 1 to 64 lowercase letters, digits and hyphens.
@@ -235,6 +248,7 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
     const app = service?.tags?.[LABEL.app];
     if (!app) return;
     const names = secretRefs ? appSecretNamesOf(secretRefs) : null;
+    if (names && showsNoAppSecretNames(service)) throw appSecretNamesMissing();
     const change = {
       ...(service.secretsApp === app ? {} : { secretsApp: app }),
       ...(names && JSON.stringify(service.appSecretNames ?? null) !== JSON.stringify(names) ? { appSecretNames: names } : {})
@@ -372,9 +386,11 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
      * Makes an App Service, its labels its tags, with mobilynet's drain: internal ones with no routes, public ones
      * routed at the domain and its other names (`aliases`; none while `domain` is null: another public service has it,
      * which takeDomain moves it from). It takes the secrets of the deployment's app (`secretsApp`), those its
-     * `secretRefs` name when given (`appSecretNames`).
+     * `secretRefs` name when given (`appSecretNames`): refused first where the project's services show mobilynet
+     * doesn't take them yet, or mobilynet refuses them (appSecretNamesMissing).
      */
     async createService({ name, exposure, size, instances, app, version, settings, secrets, secretRefs, domain, aliases = [], connections, labels, task = null }, { idempotencyKey }) {
+      if (secretRefs && (await calls.picture().listServices()).some(showsNoAppSecretNames)) throw appSecretNamesMissing();
       const { service, refresh } = await calls.createService({
         name,
         region,
@@ -391,7 +407,11 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
         ...(labels?.[LABEL.app] ? { secretsApp: labels[LABEL.app] } : {}),
         ...(secretRefs ? { appSecretNames: appSecretNamesOf(secretRefs) } : {}),
         ...(task ? { task } : {})
-      }, { idempotencyKey });
+      }, { idempotencyKey }).catch((error) => {
+        // A project with no service to show it: mobilynet refuses the field it doesn't know.
+        if (secretRefs && error?.code === "validation_failed" && Object.hasOwn(error.details?.fieldErrors ?? {}, "appSecretNames")) throw appSecretNamesMissing(error);
+        throw error;
+      });
       return { id: service.id, refreshId: refresh?.id ?? null };
     },
     /**
