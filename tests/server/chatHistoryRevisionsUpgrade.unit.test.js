@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { upgradeChatHistoryRevisions } from "@local/vibe64-runtime/server/chatTranscriptLogUpgrade";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { conversationFiles } from "@local/vibe64-runtime/server/sessionConversationFiles";
-import { wholeTranscriptLogContents } from "@local/vibe64-runtime/server/sessionTranscriptLog";
+import { legacyTranscriptJson, wholeTranscriptLogContents } from "@local/vibe64-runtime/server/sessionTranscriptLog";
 
 // 20261130-chat-history-revisions: every chat's release 12 current file (version 3) becomes version 4, whose history
 // header and index hold its history's revisions, so a chat's changes since a revision are found without reading its
@@ -188,6 +188,36 @@ test("an apply stopped between a chat's new index and its current file leaves th
   assert.equal(header.generation, 3, "A generation none of its files had.");
   assert.deepEqual(await chatState(f.createStore(), "one", 150), before);
   assert.equal(await readFile(path.join(f.backupRoot, "before", path.relative(f.systemRoot, file)), "utf8"), original);
+});
+
+// A check before 20261129-chat-history-segments' apply, in the same apply, finds chats in its layout (or in
+// 20261124-chat-transcript-log's, before both): it converts each as those upgrades will, then as this one does, staging
+// nothing. A chat this upgrade would refuse once they have converted it (here a revision stamp that is no number, which
+// they keep as it is) is refused by the check, before anything changes, and not by this apply after theirs.
+test("a check before the earlier chat upgrades' apply converts a chat as they and this one will, refusing what this one would", async (t) => {
+  const f = await fixture(t);
+  await f.store.createSession({ sessionId: "one", runtimeKind: "genesis" });
+  const logRoot = f.store.paths("one").conversationLogRoot;
+  await mkdir(logRoot, { recursive: true });
+  const file = path.join(logRoot, "transcript.jsonl");
+  const after20261124 = ["20261129-chat-history-segments", "20261130-chat-history-revisions"];
+  const reports = [];
+  // A whole chat with history: counted, nothing refused.
+  await writeFile(file, wholeTranscriptLogContents(stampedChat(200)));
+  await f.run(false, (_level, message) => reports.push(message), after20261124);
+  assert.ok(reports.some((message) => /1 more in an earlier layout/u.test(message)), JSON.stringify(reports));
+  const bad = stampedChat(200);
+  bad.turns.get("000001").messages[1].transcriptRevision = { added: 1, changed: "later" };
+  await writeFile(file, wholeTranscriptLogContents(bad));
+  await assert.rejects(f.run(false, undefined, after20261124), /Chat transcript .* (did not convert exactly|cannot be converted)/u);
+  // The same chat still in its transcript.json, with 20261124 to run before both.
+  await rm(file);
+  await writeFile(path.join(logRoot, "transcript.json"), `${JSON.stringify(legacyTranscriptJson(bad))}\n`);
+  await assert.rejects(f.run(false, undefined, ["20261124-chat-transcript-log", ...after20261124]),
+    /Chat transcript .* (did not convert exactly|cannot be converted)/u);
+  await writeFile(path.join(logRoot, "transcript.json"), `${JSON.stringify(legacyTranscriptJson(stampedChat(200)))}\n`);
+  await f.run(false, undefined, ["20261124-chat-transcript-log", ...after20261124]);
+  await assert.rejects(readFile(path.join(f.backupRoot, "manifest.json")), { code: "ENOENT" });
 });
 
 test("the upgrade refuses a damaged chat before changing anything, and a chat the upgrades before it convert first", async (t) => {
