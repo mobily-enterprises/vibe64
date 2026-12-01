@@ -21,9 +21,11 @@ const claudeSelection = JSON.stringify({ engineId: "claude", agentId: "claude", 
   variantId: "high", catalogRevision: `sha256:${"a".repeat(64)}` });
 
 // One open-able project with one active session, its terminals feature
-// started; onCreateRuntime runs on every project runtime lookup. Cleanup runs
-// in reverse, so the feature shuts down before its files are removed.
-async function startDormancyFixture(t, { onCreateRuntime = () => {} } = {}) {
+// started; onCreateRuntime runs on every project runtime lookup, and onPublish
+// on each event the feature publishes and each warning it logs ({ warn }),
+// which the event's publication awaits. Cleanup runs in reverse, so the
+// feature shuts down before its files are removed.
+async function startDormancyFixture(t, { onCreateRuntime = () => {}, onPublish = () => {} } = {}) {
   const cleanups = [];
   t.after(async () => {
     for (const cleanup of cleanups.reverse()) await cleanup();
@@ -75,9 +77,9 @@ async function startDormancyFixture(t, { onCreateRuntime = () => {} } = {}) {
   const feature = Vibe64TerminalsFeature;
   const dependencies = {
     actionCatalogue: createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: false }) }), env: { [VIBE64_SERVICE_DATA_ROOT_ENV]: path.join(root, "services") },
-    events: { async publish(event) { published.push(event); return event; } },
+    events: { async publish(event) { published.push(event); await onPublish(event); return event; } },
     fastify: { addHook() {}, get() {} }, http: { router: { register() {} } },
-    logger: { error() {}, info() {}, warn(...args) { published.push({ warn: args }); } },
+    logger: { error() {}, info() {}, warn(...args) { published.push({ warn: args }); onPublish({ warn: args }); } },
     project, uploads: { readSingleMultipartFile() {} }
   };
   const outputs = await feature.setup(dependencies, { profile: "test" });
@@ -160,17 +162,25 @@ test("opening a project during idle cleanup waits for its Close and opens the pr
 test("a page's open during idle cleanup answers within two seconds while it waits for the Close, and its repeat joins it", async (t) => {
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
+  // A busy host, as a whole run's other files make it: the reopen after the Close outlasts the repeat's answer window
+  // (HELD_ANSWER_MS). Its publication of the reopened runtime waits until the repeat has answered.
+  const repeatAnswered = Promise.withResolvers();
   let holdClose = false;
+  let holdReopen = false;
   const { outputs, runtimeRoot } = await startDormancyFixture(t, {
     async onCreateRuntime() {
       if (!holdClose) return;
       holdClose = false;
       entered.resolve();
       await release.promise;
+    },
+    async onPublish(event) {
+      if (holdReopen && event.realtime?.payload?.action === "runtime-opened") await repeatAnswered.promise;
     }
   });
   await outputs.terminals.openProjectRuntime();
   holdClose = true;
+  holdReopen = true;
   const idle = outputs.terminals.closeDormantProjectRuntimes({ nowMs: Date.now() + 31 * 60 * 1000 });
   try {
     await entered.promise;
@@ -182,12 +192,14 @@ test("a page's open during idle cleanup answers within two seconds while it wait
     const repeat = outputs.terminals.openProjectRuntimeForPage({ reason: "project-open" });
     release.resolve();
     const reopened = await repeat;
+    repeatAnswered.resolve();
     assert.equal(reopened.ok, true);
     assert.equal(reopened.runtime.open, true);
     assert.deepEqual((await idle).results.map((result) => [result.reason, result.dormant, result.ok]), [["idle-timeout", true, true]]);
     assert.equal((await readProjectRuntimeOpenState({ projectRuntimeRoot: runtimeRoot })).open, true);
   } finally {
     release.resolve();
+    repeatAnswered.resolve();
     await idle.catch(() => null);
   }
 });
