@@ -2535,6 +2535,7 @@ test("managed preview browser idles out after its last command ends, never durin
       ...process.env,
       ...prepared.env
     };
+    // jskit-test: fixed-wait - the run time of the browser command this test sends (4.5 s, past the 2 s idle period), which the idle timer must not cut short
     const evalCode = (delayMs) => `await new Promise((resolve) => setTimeout(resolve, ${delayMs})); ` +
       "state.count = (state.count || 0) + 1; return { childPid: browser.childPid, count: state.count };";
 

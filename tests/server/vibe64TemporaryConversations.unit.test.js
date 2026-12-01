@@ -1815,6 +1815,7 @@ test("a session's temporary chats save completed output with one write per burst
     // A save that must not happen cannot be awaited: holding the write for
     // several save delays gives a competing save time to start. A loaded
     // machine can only make this check less sensitive, never fail it.
+    // jskit-test: fixed-wait - the window, four save delays, in which no save may start beside the held one in progress
     await new Promise(resolve => setTimeout(resolve, saveDelayMs * 4));
     assert.equal(attempts.length, 1, "no save competes with the one in progress");
     release.resolve();

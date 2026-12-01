@@ -31,9 +31,9 @@ Each one silently loses data, protection or a whole run.
 - Edit a migration that has run anywhere: databases diverge.
 - Let the first visitor to a new deployment own it.
 - Run production with development settings, fallbacks, hosts or secrets.
-- Send real email, messages or payments from a copy the platform's side-effects
-  setting has not made live: honour that setting, and simulate them where it is
-  unset or the platform has none.
+- Send real email, messages or payments from anywhere but production:
+  development logs them, and staging sends them only to test addresses and the
+  provider's sandbox, unless the host says real people use that staging copy.
 - Release a test's servers, processes or timers only where a timeout skips it.
 - Stop a process by name or pattern (`pkill`, `killall`, `kill $(pgrep ...)`)
   instead of the pid you started or the project's stop command: the match also
@@ -572,6 +572,112 @@ token.
 
 **Outer limit:** the first visitor can own the deployment, or it runs as
 development.
+
+## Environments
+
+Software that is deployed usually runs in three environments: development (a
+developer's machine or session), staging (a deployed copy for checking changes
+outside development) and production (what people use). A web app, an API and a
+game's server are all easier to reason about when every decision about where
+they run comes from one place. Read this section before adding anything that
+sends, charges or notifies, or a development shortcut, and before a release.
+Software that is never deployed (a library, a command-line tool) can skip it.
+
+**Good:** when possible:
+- One setting names the environment (`development`, `staging` or
+  `production`), and every decision that depends on where the software runs
+  reads only it, through one helper: what it sends, which development
+  shortcuts it allows, and any notice of the environment it shows. One switch
+  is one thing to check; several drift apart.
+- Automated test runs use the framework's own test name (`test`, or
+  `testing` in some), and the test runner sets it, over whatever the shell
+  holds: the framework's test helpers depend on that name, and nothing outside
+  the tests should ever set it.
+- The build or optimisation mode (a minified bundle, a library's production
+  mode) is a separate setting and never decides behaviour: staging runs
+  production's optimised build while still acting as staging.
+- Staging acts like production but reaches no one real: email and messages
+  go only to test addresses, payments to the provider's sandbox, and other
+  outward effects (push notifications, webhooks, writes to other services) are
+  logged instead. Development logs them all; only production acts for real.
+  While real people already use a staging copy (an app with no production
+  yet), the host says so in a setting of its own, and only email and
+  messages then reach the people they are for; everything else stays as
+  staging has it.
+- Each environment has its own data, buckets, keys and sender accounts: a
+  shared one lets a staging check change production's data or send from the
+  real sender.
+- A missing or unknown environment name refuses to start, naming the fix: a
+  guessed default either acts for real from a test copy or switches
+  production's protections off.
+
+**Check:** for one staging action that reaches outside the software (a
+sign-up email, a payment, a webhook), walk what it would send and where: the
+address, the provider account and its mode, the bucket and the database. Start
+the server with the environment name unset, then misspelt, and see it refuse.
+
+**Examples:**
+- `NODE_ENV` served as the environment switch, but Node frameworks treat other
+  values as development (Express shows full error details and skips its view
+  cache unless it is `production`; Next.js accepts only `production`,
+  `development` and `test`), so staging had to run as `production` and nothing
+  left could tell it from production.
+
+**Outer limit:** a development or staging copy that can charge or notify a real
+person, or email one without the host saying real people use that staging
+copy, or two environments sharing a database, bucket or key.
+
+## Running on more than one server
+
+Software that serves people over a network (a web app, an API, a game's
+server) may run as several copies behind one address, for more traffic or so
+one copy can be replaced while the others serve. Any copy can stop or be
+replaced at any time, and a person's next request may reach another copy.
+Read this section before adding stored files, sign-in, live updates, rate
+limits or scheduled work, and before a release. Software without a server (a
+desktop game, a command-line tool, a library) can skip it.
+
+**Good:** when possible, nothing a second copy needs lives inside one copy:
+- Files the app writes (uploads, exports, generated images) go to object
+  storage, such as an S3-compatible bucket, not the local disk: a copy's disk
+  is its own and is lost when the copy is replaced.
+- Messages between copies (a live update, a changed setting) and caches that
+  must agree go through a shared store such as Redis: a message kept in one
+  copy's memory never reaches people connected to another.
+- Sessions and rate-limit counters live in the database or a shared store such
+  as Redis, not in process memory: otherwise the next request, on another
+  copy, finds the person signed out, and each copy allows the whole limit.
+- A scheduled job runs once, under a lock in the database or shared store, or
+  through a scheduler that runs it on one copy: every copy has its own clock,
+  so an unguarded job sends its emails once per copy.
+- Migrations run once, before the new version starts, and stay compatible with
+  the version still serving: old and new copies share the database during a
+  release, so add first and remove only once no running version uses the old
+  shape (expand, then contract).
+- Every setting comes from the environment: each copy starts from the same
+  build, so a value written into one copy's files is missing from the next.
+- A health check answers only when its copy can serve, its database and stores
+  reachable: the platform sends people only to copies whose check passes.
+
+A cache of what never changes (parsed settings, compiled templates) is fine in
+each copy. When the app can run on one server only (its data in a file
+database such as SQLite, or files on the local disk), tell the person plainly,
+with the reason and what would change it: one server suits many apps, and they
+should know before they need a second.
+
+**Check:** list what the app keeps on local disk or in memory beyond one
+request, and what a person would lose if the next request reached another copy
+or this copy were replaced. Run two copies on one database and store: sign in
+on one and continue on the other, upload on one and read on the other, send a
+live update from one to a page on the other, and see each scheduled job run
+once.
+
+**Examples:**
+- Files an app saved in its own folder vanished at the next release, which
+  starts every release from a fresh folder.
+
+**Outer limit:** a person loses a file, a sign-in or a message when a copy is
+replaced or a second one starts, or a scheduled job runs once per copy.
 
 ## AI features
 
