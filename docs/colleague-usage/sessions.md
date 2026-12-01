@@ -97,11 +97,11 @@ click or tap the work icon after the tab's name, such as the green tick of
 **All work is saved**: every device shows it, and it opens the same details
 without selecting the session; another click or tap closes them. With the
 keyboard, Tab to the icon and press Enter or Space. The details
-list **Status**, **Assistant**, **Model**, **Need help** (while it has one),
-**Work**, **Saves to**, **Session**, **Session branch** and **Created**, with
-**Rename session** and **Ask for help** (**Open Need help** while it has one; see
-[Need help](need-help.md)). A session that needs help also shows a lifebuoy icon
-after its name, and its header a **Need help** chip. While the session's AI waits
+list **Status**, **Assistant**, **Model**, **Work**, **Saves to**, **Session**,
+**Session branch** and **Created**, with **Rename session**. When the session's
+AI needs something it can't fix itself, it raises a problem and tells you in its
+reply; a host's question about it is a card in the session's chat (see
+[Problems the AI raises](raised-problems.md)). While the session's AI waits
 for a private value, such as a password or token, its header shows a **Private
 value asked** chip (see [Private values a session asks for](secret-questions.md)).
 **Saves to**
@@ -154,8 +154,7 @@ project from its own sessions, never the previous project's.
 
 The session header gives its room to session names first, then **Save**, which
 never leaves the header. The session's status chips come next: **N waiting**
-(messages waiting for your approval), **Need help** and **Private values
-asked**. The other actions follow in priority order: **Temporary
+(messages waiting for your approval) and **Private values asked**. The other actions follow in priority order: **Temporary
 AI**, **Renew session**, **Pin session**, **Pull request** and **Prepare
 workspace**. When the pane is too narrow, the lowest-priority action moves into
 **Session actions** (three dots) first, so Prepare workspace goes first and

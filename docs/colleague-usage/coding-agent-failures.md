@@ -3,9 +3,10 @@
 For sending, steering and stopping, see [Direct coding agents and follow assignments](coding-agents.md). This topic covers what to do when an assistant cannot start, stops on its own or reports a failure.
 
 When the AI hits something it can't fix itself (the platform, a managed
-service, access it lacks), it raises **Need help** on the session instead of
-waiting, and carries on with what it can: see [Need help](need-help.md) to
-read, answer or clear it, or to raise it yourself.
+service, access it lacks), it raises a problem instead of waiting, tells you in
+its reply, and carries on with what it can: see
+[Problems the AI raises](raised-problems.md) for where it goes and how to
+answer a host's question about it.
 
 If Claude cannot initialize, inspect the failed request before selecting **Retry**.
 An initialization failure occurs before that request reaches Claude; it does not
@@ -149,5 +150,5 @@ or stop a process.
 When a statement hangs on a lock, or the session's database server stops
 answering, the assistant finds and ends the connection holding it with
 `vibe64-helper services` where the host runs the project's servers, and restarts
-a server every project shares only as the last resort, with Need help raised:
+a server every project shares only as the last resort, raised as a problem:
 see [The AI and the project's servers](project-services.md).

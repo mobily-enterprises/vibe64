@@ -3,7 +3,9 @@
 When something goes wrong, a person gathers what the editor saw around it into
 one report, reads it whole, and downloads, copies or (with a host that delivers
 reports) sends it, because a bug report should carry what happened without
-carrying anyone's secrets.
+carrying anyone's secrets. A session's AI raises a problem it can't fix itself
+the same way, instead of waiting or guessing, and the host may ask the person a
+question about a problem on a card in the session's chat.
 
 ## Sources
 
@@ -14,18 +16,26 @@ carrying anyone's secrets.
 - `packages/vibe64-terminals/src/server/problemReport/problemReportActions.js`
 - `packages/vibe64-terminals/src/server/problemReport/registerProblemReportRoutes.js`
 - `packages/vibe64-terminals/src/server/problemReport/ProblemReportFeature.js`
+- `packages/vibe64-terminals/src/server/problemReport/agentRaiseProblemCommand.js`
+- `packages/vibe64-terminals/src/server/problemReport/problemConsentsService.js`
+- `packages/vibe64-terminals/src/shared/problemConsents.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingTimeline.js`
 - `src/composables/useProblemReport.js`
 - `src/lib/problemReportClientErrors.js`
 - `src/lib/problemReportRequests.js`
 - `src/lib/problemReportPresentation.js`
 - `src/components/studio/Vibe64ProblemReportHost.vue`
+- `src/components/studio/vibe64-session/Vibe64ProblemConsents.vue`
 - `src/components/StudioAppShellLayout.vue`
 - `tests/server/problemReportCollect.unit.test.js`
 - `tests/server/problemReportMasking.unit.test.js`
 - `tests/server/assistantRoutingTimeline.unit.test.js`
+- `tests/server/problemRaise.unit.test.js`
+- `tests/server/problemConsents.unit.test.js`
 - `tests/client/problemReport.vitest.js`
+- `tests/client/problemConsents.vitest.js`
 - `docs/colleague-usage/report-a-problem.md`
+- `docs/colleague-usage/raised-problems.md`
 
 ## Public contract
 
@@ -50,12 +60,47 @@ Development Env secrets, the host's exact secrets, and key, token, password and
 cookie shapes become `[hidden]`) and the bundle is bounded. It is kept as that
 person's draft for 30 minutes; `POST /api/studio/problem-report/send` with
 `{ draftId, note, consents }` masks the note and hands exactly that draft, with
-only the consents the host declared, to the host's `deliver`. None is an
-assistant tool.
+only the consents the host declared, to the host's `deliver` as `raisedBy:
+"person"`, titled by the note's first line; it answers `{ reference, message,
+link }`, the link only when it is https, and the dialog's Sent shows it. None is
+an assistant tool.
+
+The session's AI runs `vibe64-helper raise-problem "<title>" "<details>"`
+(details `-` reads up to 64 KiB of stdin) over the session control socket
+(`/agent-session-command/raise-problem`, `{ title, details }`, refusing a field
+it doesn't read). It acts for the person whose request the AI works on, in the
+session's bound project, and refuses with 409 without one. The title holds at
+most 300 characters and the details 3,600; both are masked. The report is
+gathered as for the session's page, without its chat, with a note saying the
+session's AI raised it for whom, and goes to `deliver` as `raisedBy: "agent"`
+with no consents. The AI is told the reference, link and message, to tell the
+person, and never of replies. Without a host that delivers, nothing is sent and
+the AI is told to tell the person what is wrong and what it needs. A shared
+server's restart or stop (`vibe64-helper services … --reason`) raises one the
+same way first (`genesis/program/sessions/workspaces.md`).
+
+A host's answer may carry `consent: { id, question }`, a question about the
+problem. For a problem delivered from a session (the AI's, or a person's report
+sent from the session's page) it becomes a card on that session: its metadata
+`problem_consents`, one JSON document `vibe64.problem-consents.v1` of
+`{ id, question, reference, askedAt }` (an id of at most 64 characters, one line
+of at most 300, the newest five kept), changed one at a time per session and
+published as `problem-consents-changed` with a list refresh. The chat shows each
+above the message box until the signed-in person answers:
+`POST /api/app/:slug/vibe64/sessions/:sessionId/problem-consents/:consentId/allow`
+calls the host's `answerConsent({ consentId, allow: true, actor })` and shows
+its `message`, a refusal keeping the card, and `…/dismiss` puts it away without
+telling the host. Neither is an assistant tool. A host without `answerConsent`
+asks nothing; a report sent outside a session shows no card.
 
 A host provides `vibe64.problem-reports.host` (`contribute`, `delivery`,
-`deliver`); without one, Send is absent and a send is refused 409
-`vibe64_problem_report_no_delivery`. Public names no host.
+`deliver`, and optional `answerConsent`); without one, Send is absent, a send is
+refused 409 `vibe64_problem_report_no_delivery`, and a raise sends nothing.
+Public names no host.
+
+Sessions written before Need help was retired may still hold its `need_help`
+metadata key. Nothing reads or writes it; a later release's numbered state
+upgrade removes it.
 
 A session's timeline records each routed request delivery that failed and each
 automatic next step refused (`routing` events with the error's code), observed

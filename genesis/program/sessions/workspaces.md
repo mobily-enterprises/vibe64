@@ -857,11 +857,14 @@ the terminals feature hands `createService`. It acts only on the project's own
 services and the session's own databases, runs each privileged step itself, and
 records each action with the session, service and time where its people see
 it. A server every project shares (`shared` in `list`, a database server) is
-restarted or stopped only while the session's Need help is raised: the group
-reads the flag from the Need help slot (`state.slots.needHelp`), refuses before
-asking the host when it is not raised, gives the host `needHelp` (which refuses
-without it too), and adds what was done to the session's Need help for the
-person. Without a host, `NO_SERVICE_CONTROL` lists none and says why: Vibe64
+restarted or stopped only with `--reason "<why>"`: without one the group refuses
+before asking the host; with one it first raises the restart or stop as a
+problem through Report a problem's slot (`state.slots.problemReports`, its
+`raise`, titled "Restart <server>, a server every project shares"), refuses
+when that slot is unavailable or no host takes problems (the AI then asks the
+person to do it, saying why), and gives the host's `controlService`
+`problem: { reference }`; its answer tells the AI the problem's reference and
+link to tell the person. Without a host, `NO_SERVICE_CONTROL` lists none and says why: Vibe64
 runs no project server itself, a project's database server is the person's own,
 and its App Services run in Preview. The session's instructions name the
 command's help and its one safety rule; the help says when to use it (a lock
