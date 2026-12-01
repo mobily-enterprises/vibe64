@@ -263,6 +263,9 @@ test("OpenCode process environment is minimal and keeps managed Helper tools beh
   assert.equal(env.LANG, "en_AU.UTF-8");
   assert.equal(env.npm_config_cache, "/private/cache/npm");
   assert.equal(env.npm_config_prefer_offline, "true");
+  // OpenCode's installs (a project's .opencode folder, a provider's package) wait for npm's audit, whose report
+  // OpenCode never reads.
+  assert.equal(env.npm_config_audit, "false");
   assert.equal(env.npm_config_userconfig, undefined);
   assert.equal(env.HOME, "/private/session/home");
   assert.equal(env.XDG_CONFIG_HOME, "/private/session/config");
@@ -641,8 +644,18 @@ test("a managed OpenCode server keeps its private state in its execution's priva
   for (const name of ["home", "config", "data", "state"]) {
     assert.equal((await stat(path.join(serverPrivate, name))).mode & 0o777, 0o700);
   }
+  // OpenCode installs its plugin package from npm into each configuration folder it can write, and a project's
+  // first request waits for it. The server's own folder holds nothing (its configuration is inline), so it is
+  // read-only, and empty, before OpenCode starts.
+  const readOnlyConfiguration = async (configRoot) => {
+    const folder = path.join(configRoot, "opencode");
+    assert.equal((await stat(folder)).mode & 0o777, 0o500, "OpenCode's configuration folder is read-only");
+    assert.deepEqual(await readdir(folder), []);
+  };
+  await readOnlyConfiguration(path.join(serverPrivate, "config"));
   assert.deepEqual(await startedRoots(server), suppliedRoots(server),
     "without a managed host (a person's own computer) it keeps the roots it was given");
+  await readOnlyConfiguration(server.baseEnv.XDG_CONFIG_HOME);
 
   const catalogue = await startupRequest({ privateRoot: path.join(root, "catalogue"), seededPrivateRoot: true });
   const cataloguePrivate = await executionPrivateDirectory("catalogue");
