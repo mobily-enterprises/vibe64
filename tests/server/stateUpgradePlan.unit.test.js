@@ -77,7 +77,8 @@ async function workspace(t, { active, archived, turns = 40 }) {
   return {
     root, systemRoot, stores, messages,
     run: (apply) => runStateUpgrades({ systemRoot, projectsRoot: path.join(root, "sources"), apply, upgradeChatTranscriptLogs,
-      upgradeAgentRunHistory, upgradeChatHistorySegments, upgradeChatHistoryRevisions, report: (_level, message) => messages.push(message) }),
+      upgradeAgentRunHistory, upgradeChatHistorySegments, upgradeChatHistoryRevisions, moveSessionSecretValues: async () => {},
+      report: (_level, message) => messages.push(message) }),
     // How many times this upgrade read every chat of a project since the last call.
     preparations() {
       const count = messages.filter((message) => message.startsWith(`${chatUpgradeId}: `) && / chat\(s\) to convert /u.test(message)).length;
@@ -118,13 +119,13 @@ test("an apply reads every chat once, at either size, and a start after it reads
     const f = await workspace(t, size);
     let started = await bytesRead();
     // A host's check before its apply (a standalone check) reads every chat once, and repacks no archive.
-    assert.deepEqual((await f.run(false)).pending, [chatUpgradeId, "20261125-agent-run-history", "20261129-chat-history-segments", "20261130-chat-history-revisions", "20261201-private-secret-stores", "20261202-former-secret-stores-removed"]);
+    assert.deepEqual((await f.run(false)).pending, [chatUpgradeId, "20261125-agent-run-history", "20261129-chat-history-segments", "20261130-chat-history-revisions", "20261201-private-secret-stores", "20261202-former-secret-stores-removed", "20261203-session-secret-values"]);
     assert.equal(f.preparations(), 2, "one read of each project's chats");
     const check = await bytesRead() - started;
     started = await bytesRead();
     // The apply reads them once more, in its check, and publishes what that check prepared: before, its apply read them
     // all a third time.
-    assert.deepEqual((await f.run(true)).applied, [chatUpgradeId, "20261125-agent-run-history", "20261129-chat-history-segments", "20261130-chat-history-revisions", "20261201-private-secret-stores", "20261202-former-secret-stores-removed"]);
+    assert.deepEqual((await f.run(true)).applied, [chatUpgradeId, "20261125-agent-run-history", "20261129-chat-history-segments", "20261130-chat-history-revisions", "20261201-private-secret-stores", "20261202-former-secret-stores-removed", "20261203-session-secret-values"]);
     assert.equal(f.preparations(), 2, "the apply reads each project's chats once");
     const apply = await bytesRead() - started;
     for (const store of f.stores) {

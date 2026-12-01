@@ -59,6 +59,9 @@ that turn without dropping either half. No saved history is rewritten.
 - `packages/vibe64-runtime/src/server/sessionTempFolderUpgrade.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261124-session-temp-folders.js`
 - `tests/server/sessionTempFolderUpgrade.unit.test.js`
+- `packages/vibe64-runtime/src/server/sessionSecretsUpgrade.js`
+- `packages/vibe64-core/src/server/stateUpgrades/20261203-session-secret-values.js`
+- `tests/server/sessionSecretsUpgrade.unit.test.js`
 - `tests/server/vibe64Runtime.unit.test.js`
 - `tests/server/vibe64SessionStore.unit.test.js`
 - `tests/server/assistantRoutingStateInventory.unit.test.js`
@@ -241,6 +244,19 @@ link, and reports a folder it cannot remove; without it the old folder would
 keep the session's folder from being removed at archive. Sources:
 `tests/server/sessionTempFolderUpgrade.unit.test.js` and
 `tests/server/sessionTempFolder.unit.test.js`.
+
+Removing a session's temporary folder (archive, renewal, project deletion) also
+removes the session's folder of given values, `v64-session-secrets/<the
+temporary folder's name>` beside it (`sessionSecretsPath`, which the secret
+questions write; only the session's own units see it). The
+`20261203-session-secret-values` state upgrade renames each session's values
+from `secrets` in its temporary folder, where release 22 kept them and every
+session could read them, into that folder, whole and unread. Runtime's
+`sessionSecretsUpgrade.js`, supplied by `bin/upgrade-state.js`, leaves a link,
+a file, or a folder others may enter of that name, never following a link, and
+stops at values in both places or a sessions' secrets folder it did not make.
+Sources: `tests/server/sessionSecretsUpgrade.unit.test.js` and
+`tests/server/secretQuestions.unit.test.js`.
 
 Archiving never Saves. The archive confirmation receives the archived session's
 repository work state from the panel's session list. Unsaved work, such as an

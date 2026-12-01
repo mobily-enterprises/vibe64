@@ -2811,6 +2811,54 @@ Putting the release before back after this upgrade: it does not start (the
 ledger is newer, or records this upgrade begun). Putting back a release before
 `20261201` is not supported once either has begun.
 
+## Sessions' given values (`20261203-session-secret-values`)
+
+Release 22's secret questions kept each value a person gave a session in
+`secrets`, a folder of the session's temporary folder. On a managed host every
+session runs as the workspace's daemon, so every other session's commands,
+Previews and agents could read it whatever its mode. This release keeps a
+session's values in its own folder of the sessions' secrets folder,
+`v64-session-secrets/<the session's temporary folder's name>`, beside the
+sessions' temporary folders (Runtime's `sessionSecretsPath`), which the exec
+helper shows only to that session's own units (Execution's `sessionSecrets.js`).
+This upgrade follows `20261202-former-secret-stores-removed` and moves each
+session's folder of values there. The owner is Runtime's
+`sessionSecretsUpgrade.js`, supplied by the candidate CLI; the script refuses to
+run without it.
+
+It visits every project's sessions in `sessions/active`, whatever their status,
+and for each managed session checkout recorded in `source_path` looks at
+`secrets` in its temporary folder (`sessionTempPath`, from the upgrade's own
+`TMPDIR`, which must be the editor's: a managed host's upgrade runner sets it to
+the workspace's temporary folder). A real folder of this account's that nobody
+else enters, as release 22 made it, is renamed whole into place, on the same
+filesystem, and kept exactly `0700`; the sessions' secrets folder is made `0700`
+first where it is missing. Nothing is copied or read, so nothing is backed up.
+Anything else named `secrets` there (a link, a file, another account's folder or
+one others may enter) is not what Vibe64 made and stays, unread and never
+followed, with a warning. A session whose values are in both places, a sessions'
+secrets folder that is a link, another account's or one others may enter, or
+the two places on different filesystems stop the check and the apply, naming
+the paths, before anything moves; a rerun finds each moved session done.
+
+The session's AI was told the old path when the value was given; afterwards
+`vibe64-helper secret list` names the new one, and the old path holds nothing.
+
+Cost: one `lstat` per session recorded in `sessions/active` (with its metadata
+read, as the session temporary folders' upgrade reads it), and one `rename` per
+session with values; it reads no value and nothing in a temporary folder. With
+40 sessions holding values, adding 5.6 GiB of sparse files and 5,000 files
+beside them and in their values changed the bytes read by under 2 KB (14.5 KB in
+all) and the apply took 63 ms (`sessionSecretsUpgrade.unit.test.js`), far
+inside a managed host's five-minute start limit.
+
+Run it as the OS user that owns the session state and temporary folders, with
+Vibe64 and every session process stopped. Focused evidence:
+`sessionSecretsUpgrade.unit.test.js` and `stateUpgrades.unit.test.js`.
+
+Putting the release before back after this upgrade: it does not start (the
+ledger is newer, or records this upgrade begun).
+
 ## Auto plan handoff (no upgrade)
 
 The saved Auto request (`assistant_routing_request`, schema version 7) may hold
