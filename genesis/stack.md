@@ -19,7 +19,7 @@
 
 ## Deployment
 
-- Runtimes: `nodejs` `cpp`
+- Runtimes: `nodejs` `cpp` `python`
 - Ready when: `GET` `/api/health` returns `200`
 - Prepare `Install dependencies`: `npm` `ci`
 - Build `Build`: `npm` `run` `build`
@@ -50,8 +50,8 @@
 
 ## Workspace setup
 
-- Prepare `Install dependencies` with `nodejs` `cpp` when `package.json` exists: `npm` `ci`
-- Prepare `Build terminal native dependency` with `nodejs` `cpp` when `package.json` exists: `npm` `rebuild` `node-pty`
+- Prepare `Install dependencies` with `nodejs` `cpp` `python` when `package.json` exists: `npm` `ci`
+- Prepare `Build terminal native dependency` with `nodejs` `cpp` `python` when `package.json` exists: `npm` `rebuild` `node-pty`
 
 ## Connected development
 
