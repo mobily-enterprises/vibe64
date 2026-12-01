@@ -56,6 +56,12 @@ function normalizeUsage(providerId, value) {
   return { status: windows.length ? "available" : "unavailable", kind: "quota", windows };
 }
 
+// A provider's balance or quota is its key's account, the same for every session of that key, and changes only as the
+// key spends it: one read serves them all, and one key's reads begin at least READ_EVERY_MS apart. A turn's start or end
+// sooner after the last read asks for one more read once that time is up, however many sessions' turns asked, so the
+// reading after the last turn is read within READ_EVERY_MS of it; each session that asked hears of the read after its ask.
+const READ_EVERY_MS = 30_000;
+
 /**
  * Account snapshots are optional and memory-only. Turn execution never awaits a
  * balance request, and the HTTP read never makes an upstream request of its own.
@@ -63,26 +69,27 @@ function normalizeUsage(providerId, value) {
  * @param {RuntimeLogger} dependencies.logger
  * @param {ResolveAssistantConnection} dependencies.resolveConnection
  * @param {typeof fetch} [dependencies.fetchImpl]
+ * @param {number} [dependencies.readEveryMs] how long one key's reads begin apart at least (READ_EVERY_MS; a test's own)
  */
-function createProviderUsage({ resolveConnection, logger, fetchImpl = fetch }) {
+function createProviderUsage({ resolveConnection, logger, fetchImpl = fetch, readEveryMs = READ_EVERY_MS }) {
   const accounts = new Map();
   const turns = new Map();
+  /**
+   * Each account's reads, by its store and provider (accountKey): the key they read with, when the last began, the read
+   * going on, the wait for the next, whether one more is asked, and the sessions to tell of the next.
+   * @type {Map<string, { apiKey: string, selection: object, startedAt: number, pending: Promise<void> | null, timer: ReturnType<typeof setTimeout> | null, again: boolean, listeners: Map<string, { sessionId: string, onUpdated?: () => unknown }> }>}
+   */
+  const readers = new Map();
 
   function accountKey(selection) {
     return `${selection.engineId === "opencode" ? "opencode" : "native"}:${selection.modelProviderId}`;
   }
 
-  async function refresh(selection) {
-    const key = accountKey(selection);
-    // Retain the last snapshot while this request runs; older requests lose ownership.
-    const account = { ...accounts.get(key) };
-    accounts.set(key, account);
+  /** The provider's answer for a key, normalized; unavailable when it fails. */
+  async function usageOf(selection, apiKey) {
     const provider = PROVIDERS[selection.modelProviderId];
     let usage = { status: "unavailable", windows: [] };
-    let apiKey;
     try {
-      apiKey = (await resolveConnection(selection))?.apiKey;
-      if (!apiKey || accounts.get(key) !== account) return;
       const response = await fetchImpl(provider.url, {
         headers: {
           Authorization: selection.modelProviderId === "zai-coding-plan" ? apiKey : `Bearer ${apiKey}`,
@@ -93,14 +100,70 @@ function createProviderUsage({ resolveConnection, logger, fetchImpl = fetch }) {
       });
       if (response.ok) usage = normalizeUsage(selection.modelProviderId, await response.json());
     } catch { /* Usage is informational; failures never affect a turn. */ }
-    if (accounts.get(key) !== account) return;
-    account.apiKey = apiKey;
-    account.usage = {
+    return {
       ...usage,
       checkedAt: Date.now(),
       providerLabel: curatedCodexProvider(selection.modelProviderId)?.shortLabel,
       managementUrl: provider.managementUrl
     };
+  }
+
+  /** Tells a session of a read, its own failure logged, never thrown. */
+  function tell({ sessionId, onUpdated }) {
+    if (!onUpdated) return;
+    void Promise.resolve().then(onUpdated).catch((error) => logOperationalEvent(logger, "warn", {
+      component: "vibe64.provider_usage",
+      event: "vibe64.provider_usage.refresh_failed",
+      sessionId,
+      code: error?.code,
+      error: error?.message
+    }, "Provider usage could not be refreshed; the next turn refreshes it."));
+  }
+
+  /** Reads an account now, for the sessions that asked before; one asked meanwhile waits for READ_EVERY_MS to pass. */
+  function readNow(key, reader) {
+    reader.timer = null;
+    reader.again = false;
+    reader.startedAt = Date.now();
+    const listeners = [...reader.listeners.values()];
+    reader.listeners.clear();
+    reader.pending = usageOf(reader.selection, reader.apiKey).then((usage) => {
+      // A replaced key's read is let go: only its own key's reads replace a snapshot.
+      if (readers.get(key) !== reader) return;
+      accounts.set(key, { apiKey: reader.apiKey, usage });
+      for (const listener of listeners) tell(listener);
+    }).finally(() => {
+      reader.pending = null;
+      if (readers.get(key) === reader && reader.again) later(key, reader);
+    });
+  }
+
+  /** The account's next read, once READ_EVERY_MS has passed since the last began. */
+  function later(key, reader) {
+    if (reader.timer || reader.pending) return;
+    reader.timer = setTimeout(() => readNow(key, reader), Math.max(0, reader.startedAt + readEveryMs - Date.now()));
+    reader.timer.unref?.();
+  }
+
+  /**
+   * A session's turn boundary asks for its account's reading: read now when none was begun within READ_EVERY_MS of its
+   * key, otherwise once that time is up, one read for every ask meanwhile. A replaced key starts its own reads.
+   */
+  async function refresh(selection, listener) {
+    const key = accountKey(selection);
+    const apiKey = (await resolveConnection(selection))?.apiKey;
+    if (!apiKey) return tell(listener);
+    let reader = readers.get(key);
+    if (reader?.apiKey !== apiKey) {
+      if (reader?.timer) clearTimeout(reader.timer);
+      reader = { apiKey, selection, startedAt: -Infinity, pending: null, timer: null, again: false, listeners: new Map() };
+      readers.set(key, reader);
+    }
+    reader.selection = selection;
+    reader.listeners.set(listener.key, listener);
+    if (!reader.pending && !reader.timer && Date.now() - reader.startedAt >= readEveryMs) return readNow(key, reader);
+    reader.again = true;
+    later(key, reader);
   }
 
   async function read(selection) {
@@ -132,18 +195,15 @@ function createProviderUsage({ resolveConnection, logger, fetchImpl = fetch }) {
       const stage = `${selection.engineId}:${selection.modelProviderId}:${turnId}:${run.active}`;
       if (turns.get(key) === stage) return;
       turns.set(key, stage);
-      void refresh(selection).then(onUpdated).catch((error) => logOperationalEvent(logger, "warn", {
-        component: "vibe64.provider_usage",
-        event: "vibe64.provider_usage.refresh_failed",
-        sessionId: sessionId,
-        code: error?.code,
-        error: error?.message
-      }, "Provider usage could not be refreshed; the next turn refreshes it."));
+      const listener = { key, sessionId, onUpdated };
+      void refresh(selection, listener).catch(() => tell(listener));
     } catch { /* Optional observation must not interrupt lifecycle publication. */ }
   }
 
   function forget(scope, sessionId) {
-    turns.delete(`${scope}:${sessionId}`);
+    const key = `${scope}:${sessionId}`;
+    turns.delete(key);
+    for (const reader of readers.values()) reader.listeners.delete(key);
   }
 
   return Object.freeze({

@@ -20,7 +20,8 @@ const balanceResponse = (amount = "12.40") => ({ ok: true, json: async () => ({
   balance_infos: [{ currency: "USD", total_balance: amount }]
 }) });
 
-test("all three orchestrators refresh once at each turn boundary without waiting for a response", async () => {
+test("all three orchestrators read at a turn's start without waiting for a response, and its end within 30 s of that read once they pass", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
   for (const engineId of ["codex", "claude", "opencode"]) {
     const current = selection(engineId);
     const requests = [];
@@ -48,10 +49,15 @@ test("all three orchestrators refresh once at each turn boundary without waiting
     assert.ok(requests[0].options.signal instanceof AbortSignal);
     usage.observe("project", "session", event(current, false), () => updates++);
     await setImmediate();
-    assert.equal(requests.length, 2, "completion does not wait for the start query");
-    requests[1].resolve(balanceResponse("0.00"));
-    await setImmediate();
+    assert.equal(requests.length, 1, "an end within 30 s of the last read waits for them to pass, never for its answer");
     requests[0].resolve(balanceResponse("12.40"));
+    await setImmediate();
+    assert.deepEqual((await usage.read(current)).balances, [{ currency: "USD", amount: "12.40" }]);
+    assert.equal(updates, 1, "the start heard of its read");
+    t.mock.timers.tick(30_000);
+    await setImmediate();
+    assert.equal(requests.length, 2, "the end's read, once 30 s passed since the last began");
+    requests[1].resolve(balanceResponse("0.00"));
     await setImmediate();
     const result = await usage.read(current);
     assert.equal(result.status, "available");
@@ -62,6 +68,8 @@ test("all three orchestrators refresh once at each turn boundary without waiting
     assert.equal(JSON.stringify(result).includes("test-key"), false);
     assert.equal(updates, 2);
     usage.observe("project", "session", event(current, false));
+    await setImmediate();
+    t.mock.timers.tick(30_000);
     await setImmediate();
     assert.equal(requests.length, 2, "duplicate completion events do not poll");
   }
@@ -103,7 +111,8 @@ test("GLM normalizes supplied coding windows and excludes tool quotas", async ()
   ]);
 });
 
-test("pay-as-you-go GLM reads dollar balances at both turn boundaries across engines", async () => {
+test("pay-as-you-go GLM reads dollar balances at a turn's start and after its end across engines", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
   for (const engineId of ["codex", "claude", "opencode"]) {
     const current = selection(engineId, "zai");
     let reads = 0;
@@ -119,6 +128,10 @@ test("pay-as-you-go GLM reads dollar balances at both turn boundaries across eng
     for (const active of [true, false]) {
       usage.observe("project", "session", event(current, active));
       await setImmediate();
+      if (!active) {
+        t.mock.timers.tick(30_000);
+        await setImmediate();
+      }
       const result = await usage.read(current);
       assert.equal(result.status, "available");
       assert.deepEqual(result.balances, [{ currency: "USD", amount: active ? "12.40" : "0" }]);
@@ -149,7 +162,8 @@ test("GLM HTTP 200 errors and missing or malformed balances never become money",
   }
 });
 
-test("Auto handoffs read the executing provider and keep native and OpenCode keys separate", async () => {
+test("Auto handoffs read the executing provider and keep native and OpenCode keys separate", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
   const requests = [];
   const usage = createProviderUsage({ logger: silentLogger,
     resolveConnection: async (current) => ({ apiKey: `${current.engineId === "opencode" ? "opencode" : "native"}-${current.modelProviderId}` }),
@@ -170,6 +184,8 @@ test("Auto handoffs read the executing provider and keep native and OpenCode key
     assert.equal(result.status, "available");
     assert.equal(result.modelProviderId, current.modelProviderId);
     usage.observe("project", "session", event(current, false, `turn-${index}`));
+    await setImmediate();
+    t.mock.timers.tick(30_000);
     await setImmediate();
   }
   assert.deepEqual(requests, ["Bearer native-deepseek", "Bearer native-deepseek", "native-zai-coding-plan", "native-zai-coding-plan",
