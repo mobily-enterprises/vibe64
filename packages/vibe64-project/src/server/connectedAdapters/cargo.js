@@ -8,13 +8,13 @@
 // digest of the session's Cargo.toml files, and session status trusts that only while they are unchanged.
 // On Save, `bump` moves the tracked Cargo.lock (and Cargo.toml's requirement, if it must) to the
 // checkout's version once that version is published.
-import { readFile, realpath, writeFile } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import path from "node:path";
 import semver from "semver";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { notUsed } from "./adapterResults.js";
 import { errorSummary, lastLine } from "./commandOutput.js";
-import { inputsDigest, readDerivedFile, refuseTracked, removeDerivedFiles, writeDerivedFiles } from "./derivedFiles.js";
+import { inputsDigest, readDerivedFile, refuseTracked, removeDerivedFiles, writeDerivedFiles, writeTreeFile } from "./derivedFiles.js";
 
 const CONFIG = ".cargo/config.toml";
 const LOCK = ".development/cargo/Cargo.lock";
@@ -59,7 +59,7 @@ async function connectedCrates(connections) {
   const crates = [];
   for (const connection of connections) {
     const root = await realpath(connection.sourceRoot).catch(() => "");
-    const found = packageOf(root ? await readFile(path.join(root, "Cargo.toml"), "utf8").catch(() => "") : "");
+    const found = packageOf(root ? (await readDerivedFile(root, "Cargo.toml").catch(() => null)) ?? "" : "");
     if (!found) {
       throw vibe64Error(
         `Connected ${connection.name}: ${connection.sourceRoot} has no Cargo.toml stating a [package] name and version, so Cargo cannot patch it ` +
@@ -257,7 +257,7 @@ async function applyCargo({ connection, connections, sessionSourceRoot, runComma
   // Cargo applies the patch to the derived lock.
   await cargoJson({ connection, runCommand, args: ["metadata", "--format-version", "1"], cwd: sessionSourceRoot });
   if (await readDerivedFile(sessionSourceRoot, "Cargo.lock") !== trackedLock) {
-    if (trackedLock !== null) await writeFile(path.join(sessionSourceRoot, "Cargo.lock"), trackedLock);
+    if (trackedLock !== null) await writeTreeFile(sessionSourceRoot, "Cargo.lock", trackedLock);
     throw vibe64Error(
       `Connected ${connection.name}: Cargo wrote the tracked Cargo.lock instead of ${LOCK}, so resolver.lockfile-path is not in effect; ` +
       "Vibe64 put Cargo.lock back.",
@@ -409,7 +409,7 @@ function movedManifest(text, name, version) {
  */
 async function lockedCargo({ connection, sessionSourceRoot }) {
   const root = await realpath(connection.sourceRoot).catch(() => "");
-  const { name, version } = packageFields(root ? await readFile(path.join(root, "Cargo.toml"), "utf8").catch(() => "") : "");
+  const { name, version } = packageFields(root ? (await readDerivedFile(root, "Cargo.toml").catch(() => null)) ?? "" : "");
   if (!name) return [];
   const lock = await readDerivedFile(sessionSourceRoot, "Cargo.lock");
   if (lock === null) {
@@ -431,15 +431,17 @@ async function lockedCargo({ connection, sessionSourceRoot }) {
 async function bumpCargo(context) {
   const { connection, sessionSourceRoot, runCommand } = context;
   const manifestPath = path.join(sessionSourceRoot, "Cargo.toml");
-  const lockPath = path.join(sessionSourceRoot, "Cargo.lock");
   const bumped = [];
   const lines = [];
+  // The tracked files are read and written only where they are inside the session source, never through a link out of
+  // it, even one cargo's run (the session's) swapped in meanwhile (filesBeneath).
+  const tracked = async file => (await readDerivedFile(sessionSourceRoot, file)) ?? "";
   for (const entry of await lockedCargo(context)) {
     if (!entry.connected || !entry.locked || entry.connected === entry.locked) continue;
-    const manifest = await readFile(manifestPath, "utf8");
-    const lock = await readFile(lockPath, "utf8");
+    const manifest = await tracked("Cargo.toml");
+    const lock = await tracked("Cargo.lock");
     const moved = movedManifest(manifest, entry.package, entry.connected);
-    if (moved !== manifest) await writeFile(manifestPath, moved);
+    if (moved !== manifest) await writeTreeFile(sessionSourceRoot, "Cargo.toml", moved);
     // Cargo reads configuration from its working directory: run from the connected copy, the
     // session's patch is not read, so the tracked Cargo.lock takes the published version.
     const result = await runCommand({
@@ -449,8 +451,8 @@ async function bumpCargo(context) {
       timeout: CARGO_TIMEOUT_MS
     });
     if (result?.ok !== true) {
-      if (moved !== manifest) await writeFile(manifestPath, manifest);
-      if (await readFile(lockPath, "utf8") !== lock) await writeFile(lockPath, lock);
+      if (moved !== manifest) await writeTreeFile(sessionSourceRoot, "Cargo.toml", manifest);
+      if (await tracked("Cargo.lock").catch(() => null) !== lock) await writeTreeFile(sessionSourceRoot, "Cargo.lock", lock);
       const output = `${result?.stderr || ""}\n${result?.stdout || ""}`;
       if (!UNPUBLISHED.test(output)) {
         lines.push(`[Connected] ${connection.name}: could not check whether ${entry.package} ${entry.connected} is published: ${lastLine(result?.stderr || result?.error) || "cargo update failed"}.`);

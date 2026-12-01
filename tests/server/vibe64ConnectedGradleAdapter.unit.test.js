@@ -422,6 +422,18 @@ test("gradle: a link inside the default home's dependency cache is not copied in
   assert.equal(await exists(path.join(roRoot, "current", "modules-2", "files-2.1", "org.secret", "secret-1.0.jar")), false);
 });
 
+test("gradle: a default home that is itself a link is read where it leads, settings and cache alike", async t => {
+  const { app, copy, calls, defaultHome, roRoot, step } = await fixture(t);
+  const linked = path.join(path.dirname(defaultHome), "linked-gradle");
+  await symlink(defaultHome, linked);
+  const applied = await step("apply", fakeGradle({ app, copy, calls, defaultHome: linked }));
+  assert.equal(applied.ok, true, applied.error);
+  assert.match(applied.output, /the shared read-only dependency cache now holds/u);
+  assert.equal(await readFile(path.join(roRoot, "current", "modules-2", "files-2.1", "org.example", "other", "other-1.0.jar"), "utf8"), "jar");
+  assert.equal(await readlink(path.join(app, HOME, "gradle.properties")), path.join(linked, "gradle.properties"));
+  assert.equal(await readlink(path.join(app, HOME, "init.d", "mirror.init.gradle.kts")), path.join(linked, "init.d", "mirror.init.gradle.kts"));
+});
+
 test("gradle: bump writes no build script that is a link out of the session's source, even one swapped in after it was read", async t => {
   const { app, copy, calls, envs, defaultHome, context } = await fixture(t);
   const outside = path.join(path.dirname(defaultHome), "outside.gradle.kts");

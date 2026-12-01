@@ -3,12 +3,24 @@
 // Each is untracked, kept out of Git through the type's own exclude block, and rewritten only when
 // its text changes.
 import { createHash } from "node:crypto";
-import { lstat, readdir, readFile, rm } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { ATOMIC_WRITE_TEMPORARY_PATTERN } from "@local/vibe64-core/server/atomicFile";
 import { vibe64Error } from "@local/vibe64-core/server/core";
-import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import {
+  lstatBeneath,
+  readFileBeneath,
+  realPathBeneath,
+  rmBeneath,
+  statBeneath,
+  writeFileBeneath
+} from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
-import { writeSourceFileAtomic } from "../projectEnvironmentFiles.js";
+import { writeManagedGitExcludes } from "../projectEnvironmentFiles.js";
+
+// What the adapters read, write and remove in a session tree, the session can change, links included:
+// each goes through filesBeneath, so a link is followed only while it stays inside the tree.
+const TREE_FILES = Object.freeze({ area: "the session's source" });
 
 function inside(tree, relative) {
   const target = path.resolve(tree, relative);
@@ -25,10 +37,49 @@ function inside(tree, relative) {
  */
 async function readDerivedFile(tree, relative) {
   inside(tree, relative);
-  return readFileBeneath(tree, relative, { area: "the session's source", encoding: "utf8" }).catch(error => {
+  return readFileBeneath(tree, relative, { ...TREE_FILES, encoding: "utf8" }).catch(error => {
     if (error?.code === "ENOENT") return null;
     throw error;
   });
+}
+
+/**
+ * What an entry of a session tree is itself (a link stays a link), or null when it is not there; one below a link out of
+ * the tree is refused (filesBeneath).
+ */
+async function treeEntry(tree, relative) {
+  return lstatBeneath(tree, relative, TREE_FILES).catch(error => {
+    if (["ENOENT", "ENOTDIR"].includes(error?.code)) return null;
+    throw error;
+  });
+}
+
+/**
+ * Writes text over a file the project keeps in a session tree (a manifest, a lockfile, a build script, a setting), where
+ * it is: through a link that stays inside the tree as a plain write would, never one out of it, even one swapped in
+ * since the file was read (filesBeneath). The text goes beside the file and is renamed over it, keeping its mode unless
+ * `fileMode` says another, and the tree's Git exclude keeps the writer's temporary file out of a Save, as
+ * writeSourceFileAtomic's does.
+ */
+async function writeTreeFile(tree, relative, text, { fileMode: wantedMode } = {}) {
+  inside(tree, relative);
+  const realTree = await realPathBeneath(tree, "", TREE_FILES);
+  const real = await realPathBeneath(tree, relative, TREE_FILES).catch(error => {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  });
+  const target = real ? path.relative(realTree, real) : relative;
+  const modes = vibe64SharedModes();
+  const fileMode = wantedMode ?? (real ? (await statBeneath(realTree, target, TREE_FILES)).mode & 0o7777 : modes.file);
+  if ((await treeEntry(tree, ".git"))?.isDirectory()) {
+    await writeManagedGitExcludes(tree, [], { section: "atomic write temporary", patterns: [ATOMIC_WRITE_TEMPORARY_PATTERN] });
+  }
+  await writeFileBeneath(realTree, target, text, { ...TREE_FILES, directoryMode: modes.inheritingDirectory, fileMode, removeStale: true });
+}
+
+/** Removes a file (or, with recursive, a folder) of a session tree, if there; never through a link out of it. */
+async function removeTreeEntry(tree, relative, { recursive = false } = {}) {
+  await rmBeneath(tree, relative, { ...TREE_FILES, force: true, recursive });
 }
 
 /** Refuses when the tree tracks any of these paths: a derived file never replaces a tracked one. */
@@ -65,13 +116,13 @@ async function writeDerivedFiles({ connection, tree, files, runCommand, writeGit
   const changed = [];
   const modes = vibe64SharedModes();
   for (const relative of paths) {
-    const target = inside(tree, relative);
-    const entry = await lstat(target).catch(() => null);
+    inside(tree, relative);
+    const entry = await treeEntry(tree, relative);
     if (entry && !entry.isFile()) {
       throw vibe64Error(`Connected ${connection.name}: ${relative} in ${tree} is not a plain file, so Vibe64 will not replace it.`, "vibe64_connected_derived_path");
     }
     if (await readDerivedFile(tree, relative) === files[relative]) continue;
-    await writeSourceFileAtomic(tree, target, files[relative], { directoryMode: modes.inheritingDirectory, fileMode: modes.file });
+    await writeTreeFile(tree, relative, files[relative], { fileMode: modes.file });
     changed.push(relative);
   }
   await writeGitExcludes(tree, [...paths, ...excludes]);
@@ -83,7 +134,7 @@ async function writeDerivedFiles({ connection, tree, files, runCommand, writeGit
  * Empty when it never generated anything, so a restore can stop without searching the tree.
  */
 async function excludedDerivedPatterns(tree, type) {
-  const text = await readFile(path.join(tree, ".git", "info", "exclude"), "utf8").catch(() => "");
+  const text = await readDerivedFile(tree, path.join(".git", "info", "exclude")).catch(() => null) ?? "";
   const lines = text.split(/\r?\n/u);
   const begin = lines.indexOf(`# BEGIN Vibe64 managed connected ${type} packages files`);
   const end = lines.indexOf(`# END Vibe64 managed connected ${type} packages files`);
@@ -94,9 +145,9 @@ async function excludedDerivedPatterns(tree, type) {
 async function removeDerivedFiles({ tree, paths, writeGitExcludes }) {
   const removed = [];
   for (const relative of paths) {
-    const target = inside(tree, relative);
-    if (!(await lstat(target).catch(() => null))) continue;
-    await rm(target, { recursive: true, force: true });
+    inside(tree, relative);
+    if (!(await treeEntry(tree, relative))) continue;
+    await removeTreeEntry(tree, relative, { recursive: true });
     removed.push(relative);
   }
   await writeGitExcludes(tree, []);
@@ -129,4 +180,15 @@ async function inputsDigest({ roots, wanted, skipped = new Set(), counted = () =
   return hash.digest("hex");
 }
 
-export { excludedDerivedPatterns, inputsDigest, readDerivedFile, refuseTracked, removeDerivedFiles, writeDerivedFiles };
+export {
+  excludedDerivedPatterns,
+  inputsDigest,
+  readDerivedFile,
+  refuseTracked,
+  removeDerivedFiles,
+  removeTreeEntry,
+  TREE_FILES,
+  treeEntry,
+  writeDerivedFiles,
+  writeTreeFile
+};

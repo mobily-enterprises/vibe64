@@ -8,11 +8,21 @@
 // after each save. On Save, a version the checkout declares that its remote repositories publish
 // moves into the tracked pom.xml, so Staging and Production use it.
 import { createHash } from "node:crypto";
-import { readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { readdirBeneath, readFileBeneath, realPathBeneath, statBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { notInEffect, notUsed } from "./adapterResults.js";
-import { readDerivedFile, refuseTracked, removeDerivedFiles, writeDerivedFiles } from "./derivedFiles.js";
+import {
+  readDerivedFile,
+  refuseTracked,
+  removeDerivedFiles,
+  removeTreeEntry,
+  TREE_FILES,
+  treeEntry,
+  writeDerivedFiles,
+  writeTreeFile
+} from "./derivedFiles.js";
 import { connectedArtifacts, dependencyVersion } from "./mavenPom.js";
 
 const CONFIG = ".mvn/maven.config";
@@ -43,30 +53,33 @@ function configText(sessionSourceRoot, tail) {
   return `${MARKER}\n-Dmaven.repo.local=${path.join(sessionSourceRoot, REPOSITORY)}\n-Dmaven.repo.local.tail=${tail}\n`;
 }
 
-async function fileDigest(file) {
-  return createHash("sha256").update(await readFile(file)).digest("hex");
+// The session's source and its connected checkouts are the session's to change, links included, and the install record
+// that names the installed jars is a file in its source: every file is read below its folder by filesBeneath, so a link
+// is followed only while it stays inside that folder, and a jar the record names is taken back only inside the source.
+async function fileDigest(root, relative) {
+  return createHash("sha256").update(await readFileBeneath(root, relative, TREE_FILES)).digest("hex");
 }
 
-async function fileRecord(file) {
-  const entry = await stat(file);
+async function fileRecord(root, relative) {
+  const entry = await statBeneath(root, relative, TREE_FILES);
   return {
     size: entry.size,
     mtimeMs: entry.mtimeMs,
-    sha256: await fileDigest(file)
+    sha256: await fileDigest(root, relative)
   };
 }
 
 /** Whether a file still holds what was recorded; it is hashed only when its time moved. */
-async function unchanged(file, record) {
-  const entry = await stat(file).catch(() => null);
+async function unchanged(root, relative, record) {
+  const entry = await statBeneath(root, relative, TREE_FILES).catch(() => null);
   if (!entry?.isFile() || entry.size !== record.size) return false;
-  return entry.mtimeMs === record.mtimeMs || await fileDigest(file) === record.sha256;
+  return entry.mtimeMs === record.mtimeMs || await fileDigest(root, relative).catch(() => "") === record.sha256;
 }
 
 /** The checkout's build inputs, as Maven reads them: every pom.xml and every file under a src/ folder. */
 async function buildInputs(root, relative = "", insideSource = false) {
   const files = [];
-  for (const entry of await readdir(path.join(root, relative), { withFileTypes: true })) {
+  for (const entry of await readdirBeneath(root, relative, { ...TREE_FILES, withFileTypes: true })) {
     const child = path.join(relative, entry.name);
     if (entry.isDirectory() && ![".git", "node_modules", "target"].includes(entry.name)) {
       files.push(...await buildInputs(root, child, insideSource || entry.name === "src"));
@@ -79,7 +92,7 @@ async function buildInputs(root, relative = "", insideSource = false) {
 
 async function sourceState(root) {
   const state = {};
-  for (const file of (await buildInputs(root)).sort()) state[file] = await fileRecord(path.join(root, file));
+  for (const file of (await buildInputs(root)).sort()) state[file] = await fileRecord(root, file);
   return state;
 }
 
@@ -90,7 +103,7 @@ async function sourceChange(root, recorded) {
   const changed = files.find(file => !Object.hasOwn(recorded, file)) || Object.keys(recorded).find(file => !present.has(file));
   if (changed) return changed;
   for (const file of files.sort()) {
-    if (!(await unchanged(path.join(root, file), recorded[file]))) return file;
+    if (!(await unchanged(root, file, recorded[file]))) return file;
   }
   return "";
 }
@@ -99,7 +112,7 @@ async function sourceChange(root, recorded) {
 async function builtJars(root, relative = "", depth = 0) {
   if (depth > BUILT_JAR_DEPTH) return [];
   const jars = [];
-  for (const entry of await readdir(path.join(root, relative), { withFileTypes: true })) {
+  for (const entry of await readdirBeneath(root, relative, { ...TREE_FILES, withFileTypes: true })) {
     const child = path.join(relative, entry.name);
     if (entry.isDirectory() && ![".git", "node_modules"].includes(entry.name)) {
       jars.push(...await builtJars(root, child, depth + 1));
@@ -110,21 +123,22 @@ async function builtJars(root, relative = "", depth = 0) {
   return jars;
 }
 
-async function repositoryJars(dir) {
+/** The jars below `relative` of the session source, relative to it. */
+async function repositoryJars(sessionSourceRoot, relative) {
   const jars = [];
-  for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-    const child = path.join(dir, entry.name);
-    if (entry.isDirectory()) jars.push(...await repositoryJars(child));
+  for (const entry of await readdirBeneath(sessionSourceRoot, relative, { ...TREE_FILES, withFileTypes: true }).catch(() => [])) {
+    const child = path.join(relative, entry.name);
+    if (entry.isDirectory()) jars.push(...await repositoryJars(sessionSourceRoot, child));
     else if (entry.isFile() && entry.name.endsWith(".jar")) jars.push(child);
   }
   return jars;
 }
 
 /** What the install put in the connected repository: the files holding a jar the checkout built. */
-async function installedJars(connection, repository) {
+async function installedJars(connection, sessionSourceRoot) {
   const built = new Map();
   for (const jar of await builtJars(connection.sourceRoot)) {
-    const record = await fileRecord(path.join(connection.sourceRoot, jar));
+    const record = await fileRecord(connection.sourceRoot, jar);
     built.set(record.sha256, {
       built: jar,
       size: record.size
@@ -132,13 +146,13 @@ async function installedJars(connection, repository) {
   }
   const sizes = new Set([...built.values()].map(entry => entry.size));
   const installed = [];
-  for (const file of await repositoryJars(repository)) {
-    const entry = await stat(file);
+  for (const file of await repositoryJars(sessionSourceRoot, REPOSITORY)) {
+    const entry = await statBeneath(sessionSourceRoot, file, TREE_FILES);
     if (!sizes.has(entry.size)) continue;
-    const record = await fileRecord(file);
+    const record = await fileRecord(sessionSourceRoot, file);
     if (!built.has(record.sha256)) continue;
     installed.push({
-      installed: path.relative(repository, file),
+      installed: path.relative(REPOSITORY, file),
       built: built.get(record.sha256).built,
       ...record
     });
@@ -235,7 +249,7 @@ async function staleness({ record, connections, sessionSourceRoot, tail }) {
     const changed = await sourceChange(entry.sourceRoot, entry.sources);
     if (changed) return `${changed} changed in ${entry.name}`;
     for (const jar of entry.jars) {
-      if (!(await unchanged(path.join(sessionSourceRoot, REPOSITORY, jar.installed), jar))) return `${jar.installed} changed`;
+      if (!(await unchanged(sessionSourceRoot, path.join(REPOSITORY, jar.installed), jar))) return `${jar.installed} changed`;
     }
   }
   return "";
@@ -264,9 +278,12 @@ async function applyMaven({ connection, connections, sessionSourceRoot, runComma
   }
   const repository = path.join(sessionSourceRoot, REPOSITORY);
   // Take back every earlier install (a version the checkout no longer builds, a connection that went)
-  // and keep what Maven downloaded there.
+  // and keep what Maven downloaded there. The record is the session's file: a jar it names is taken
+  // back only inside the session source, never through a link or a path out of it.
   for (const entry of record?.connections || []) {
-    for (const jar of entry.jars) await rm(path.dirname(path.join(repository, jar.installed)), { recursive: true, force: true });
+    for (const jar of entry.jars) {
+      await removeTreeEntry(sessionSourceRoot, path.join(REPOSITORY, path.dirname(jar.installed)), { recursive: true });
+    }
   }
   const installed = [];
   for (const entry of connections) {
@@ -294,7 +311,7 @@ async function applyMaven({ connection, connections, sessionSourceRoot, runComma
         "vibe64_connected_maven_install_failed"
       );
     }
-    const jars = await installedJars(entry, repository);
+    const jars = await installedJars(entry, sessionSourceRoot);
     if (!jars.length) {
       throw vibe64Error(
         `Connected ${entry.name}: mvn install put no jar built in ${entry.sourceRoot} into ${REPOSITORY}.`,
@@ -348,7 +365,7 @@ async function proveMaven({ connection, sessionSourceRoot, runCommand }) {
     return notInEffect(`${changed} changed in the connected copy since Maven installed it; prepare the workspace again to install it.`);
   }
   for (const jar of entry.jars) {
-    if (!(await unchanged(path.join(sessionSourceRoot, REPOSITORY, jar.installed), jar))) {
+    if (!(await unchanged(sessionSourceRoot, path.join(REPOSITORY, jar.installed), jar))) {
       return notInEffect(`${REPOSITORY}/${jar.installed} no longer holds the jar built from the connected copy; prepare again.`);
     }
   }
@@ -372,23 +389,24 @@ async function proveMaven({ connection, sessionSourceRoot, runCommand }) {
   }
   // Maven itself, through the ordinary command path (.mvn/maven.config applies), names the classpath.
   const output = path.join(sessionSourceRoot, CLASSPATH);
-  await rm(output, { force: true });
+  await removeTreeEntry(sessionSourceRoot, CLASSPATH);
   const result = await runCommand({
     command: "mvn",
     args: ["-B", "-q", DEPENDENCY_PLUGIN, `-Dmdep.outputFile=${output}`, "-Dmdep.includeScope=runtime"],
     cwd: sessionSourceRoot,
     timeout: MAVEN_TIMEOUT_MS
   });
-  const classpath = await readFile(output, "utf8").catch(() => null);
-  await rm(output, { force: true });
+  const classpath = await readDerivedFile(sessionSourceRoot, CLASSPATH).catch(() => null);
+  await removeTreeEntry(sessionSourceRoot, CLASSPATH);
   if (result?.ok !== true || classpath === null) {
     return notInEffect(`Maven could not resolve the session source's runtime classpath. ${shortReason(result)}.`);
   }
-  const repository = await realpath(path.join(sessionSourceRoot, REPOSITORY)).catch(() => "");
+  const repository = await realPathBeneath(sessionSourceRoot, REPOSITORY, TREE_FILES).catch(() => "");
   const digests = new Set(entry.jars.map(jar => jar.sha256));
   for (const item of classpath.trim().split(path.delimiter).filter(Boolean)) {
     const file = await realpath(item).catch(() => "");
-    if (repository && file.startsWith(`${repository}${path.sep}`) && digests.has(await fileDigest(file))) {
+    if (repository && file.startsWith(`${repository}${path.sep}`) &&
+        digests.has(await fileDigest(repository, path.relative(repository, file)).catch(() => ""))) {
       return {
         inEffect: true,
         reason: ""
@@ -408,7 +426,7 @@ async function restoreMaven({ connections, sessionSourceRoot, writeGitExcludes }
   const ours = [];
   for (const relative of GENERATED) {
     if (relative === CONFIG && (config === null || !config.startsWith(MARKER))) continue;
-    if (await stat(path.join(sessionSourceRoot, relative)).catch(() => null)) ours.push(relative);
+    if (await treeEntry(sessionSourceRoot, relative)) ours.push(relative);
   }
   if (!ours.length) return [];
   const removed = await removeDerivedFiles({ tree: sessionSourceRoot, paths: ours, writeGitExcludes });
@@ -420,7 +438,7 @@ async function restoreMaven({ connections, sessionSourceRoot, writeGitExcludes }
  * declares, and the one the tracked pom.xml names, which Staging and Production resolve. Reads files.
  */
 async function lockedMaven({ connection, sessionSourceRoot }) {
-  const consumer = await readFile(path.join(sessionSourceRoot, "pom.xml"), "utf8").catch(() => null);
+  const consumer = await readDerivedFile(sessionSourceRoot, "pom.xml").catch(() => null);
   if (consumer === null) return [];
   const entries = [];
   for (const artifact of await connectedArtifacts(connection.sourceRoot)) {
@@ -490,13 +508,12 @@ async function bumpMaven({ connection, sessionSourceRoot, runCommand, writeGitEx
     } else if (!check.published) {
       say(`${wanted} is not published; Staging and Production keep ${entry.locked}.`);
     } else {
-      const pom = path.join(sessionSourceRoot, "pom.xml");
-      const moved = dependencyVersion(await readFile(pom, "utf8"), entry.package).edit(entry.connected);
+      const moved = dependencyVersion(await readDerivedFile(sessionSourceRoot, "pom.xml") ?? "", entry.package).edit(entry.connected);
       if (moved === null) {
         say(`${wanted} is published, but pom.xml names ${entry.package} in more than one place; move it to ${entry.connected} by hand.`);
         continue;
       }
-      await writeFile(pom, moved);
+      await writeTreeFile(sessionSourceRoot, "pom.xml", moved);
       bumped.push({
         package: entry.package,
         from: entry.locked,

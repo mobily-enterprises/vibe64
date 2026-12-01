@@ -11,13 +11,19 @@
 // Staging and Production install what the tracked Gemfile and Gemfile.lock name. On Save, `bump`
 // pins the gem in the Gemfile to the version the connected copy declares and locks it there once
 // its source publishes it (`bundle lock --update <gem>` against a Gemfile beside the tracked one).
-import { readdir, readFile, realpath, rm } from "node:fs/promises";
+import { readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { connectionError, notInEffect, notUsed } from "./adapterResults.js";
-import { readDerivedFile, refuseTracked, removeDerivedFiles, writeDerivedFiles } from "./derivedFiles.js";
-import { existingEntry } from "./npmPackages.js";
-import { writeSourceFileAtomic } from "../projectEnvironmentFiles.js";
+import {
+  readDerivedFile,
+  refuseTracked,
+  removeDerivedFiles,
+  removeTreeEntry,
+  treeEntry,
+  writeDerivedFiles,
+  writeTreeFile
+} from "./derivedFiles.js";
 
 const GEMFILE = "Gemfile";
 const DERIVED_GEMFILE = "Gemfile.connected";
@@ -98,7 +104,7 @@ async function realRoot(connection) {
 async function bundlerPlan({ connections, sessionSourceRoot }) {
   const gems = [];
   const unused = new Map();
-  if (!(await existingEntry(path.join(sessionSourceRoot, GEMFILE)))?.isFile()) {
+  if (!(await treeEntry(sessionSourceRoot, GEMFILE).catch(() => null))?.isFile()) {
     for (const connection of connections) unused.set(connection.repository, "The session source has no Gemfile, so no bundle uses it.");
     return { gemfileText: derivedGemfile(gems), gems, lockText: null, unused };
   }
@@ -279,17 +285,19 @@ async function proveBundler({ connection, connections, sessionSourceRoot, runCom
   return { inEffect: true, reason: "" };
 }
 
-/** Takes the gemfile setting back out of .bundle/config, leaving the project's own settings. */
+/**
+ * Takes the gemfile setting back out of .bundle/config, leaving the project's own settings; read, written and removed
+ * only inside the session source, never through a .bundle that is a link out of it.
+ */
 async function unselectDerivedGemfile(sessionSourceRoot) {
-  const configPath = path.join(sessionSourceRoot, BUNDLE_CONFIG);
-  const config = await readFile(configPath, "utf8").catch(() => null);
+  const config = await readDerivedFile(sessionSourceRoot, BUNDLE_CONFIG).catch(() => null);
   if (config === null || !SELECTED.test(config)) return false;
   const rest = config.split("\n").filter(line => !SELECTED.test(line)).join("\n");
   if (/^[-\s]*$/u.test(rest)) {
-    await rm(configPath, { force: true });
+    await removeTreeEntry(sessionSourceRoot, BUNDLE_CONFIG);
     return true;
   }
-  await writeSourceFile(sessionSourceRoot, configPath, rest);
+  await writeSourceFile(sessionSourceRoot, BUNDLE_CONFIG, rest);
   return true;
 }
 
@@ -299,7 +307,7 @@ async function restoreBundler({ connections, sessionSourceRoot, writeGitExcludes
   const unselected = await unselectDerivedGemfile(sessionSourceRoot);
   const paths = [];
   for (const relative of [DERIVED_GEMFILE, DERIVED_LOCK]) {
-    if (await existingEntry(path.join(sessionSourceRoot, relative))) paths.push(relative);
+    if (await treeEntry(sessionSourceRoot, relative).catch(() => null)) paths.push(relative);
   }
   // A session that never had a Bundler connection is left exactly as it is.
   if (!unselected && !paths.length) return [];
@@ -352,9 +360,9 @@ function pinnedGemfile(gemfile, name, version) {
   return declaration.test(gemfile) ? gemfile.replace(declaration, `$1, "${version}"`) : null;
 }
 
-async function writeSourceFile(sessionSourceRoot, filePath, text) {
-  const modes = vibe64SharedModes();
-  await writeSourceFileAtomic(sessionSourceRoot, filePath, text, { directoryMode: modes.inheritingDirectory, fileMode: modes.file });
+/** Writes a file of the session source by its path relative to it, only inside it (writeTreeFile). */
+async function writeSourceFile(sessionSourceRoot, relative, text) {
+  await writeTreeFile(sessionSourceRoot, relative, text, { fileMode: vibe64SharedModes().file });
 }
 
 /**
@@ -365,8 +373,8 @@ async function writeSourceFile(sessionSourceRoot, filePath, text) {
 async function lockAt({ sessionSourceRoot, runCommand, gemfile, lockText, name, version }) {
   const bumpGemfile = path.join(sessionSourceRoot, BUMP_GEMFILE);
   try {
-    await writeSourceFile(sessionSourceRoot, bumpGemfile, gemfile);
-    if (lockText !== null) await writeSourceFile(sessionSourceRoot, `${bumpGemfile}.lock`, lockText);
+    await writeSourceFile(sessionSourceRoot, BUMP_GEMFILE, gemfile);
+    if (lockText !== null) await writeSourceFile(sessionSourceRoot, `${BUMP_GEMFILE}.lock`, lockText);
     const locked = await runCommand({
       command: "bundle",
       args: ["lock", "--update", name],
@@ -378,11 +386,11 @@ async function lockAt({ sessionSourceRoot, runCommand, gemfile, lockText, name, 
       const said = `${locked?.stderr || ""}\n${locked?.stdout || ""}`;
       return /Could not find gem/u.test(said) ? { unpublished: true } : { failed: failure(locked) || "bundle lock failed" };
     }
-    const newLock = await readFile(`${bumpGemfile}.lock`, "utf8");
+    const newLock = await readDerivedFile(sessionSourceRoot, `${BUMP_GEMFILE}.lock`) ?? "";
     return lockedVersion(newLock, name) === version ? { newLock } : { failed: `bundle lock locked ${lockedVersion(newLock, name)}` };
   } finally {
-    await rm(bumpGemfile, { force: true });
-    await rm(`${bumpGemfile}.lock`, { force: true });
+    await removeTreeEntry(sessionSourceRoot, BUMP_GEMFILE);
+    await removeTreeEntry(sessionSourceRoot, `${BUMP_GEMFILE}.lock`);
   }
 }
 
@@ -396,7 +404,7 @@ async function bumpBundler(context) {
   const lines = [];
   for (const entry of await lockedBundler(context)) {
     if (!entry.connected || entry.connected === entry.locked) continue;
-    const gemfile = await readFile(path.join(sessionSourceRoot, GEMFILE), "utf8");
+    const gemfile = await readDerivedFile(sessionSourceRoot, GEMFILE) ?? "";
     const pinned = pinnedGemfile(gemfile, entry.package, entry.connected);
     if (pinned === null) {
       lines.push(`[Connected] ${connection.name}: the Gemfile does not declare ${entry.package} itself, `
@@ -417,8 +425,8 @@ async function bumpBundler(context) {
         + `${result.failed.replace(/\.$/u, "")}.`);
       continue;
     }
-    await writeSourceFile(sessionSourceRoot, path.join(sessionSourceRoot, GEMFILE), pinned);
-    await writeSourceFile(sessionSourceRoot, path.join(sessionSourceRoot, "Gemfile.lock"), result.newLock);
+    await writeSourceFile(sessionSourceRoot, GEMFILE, pinned);
+    await writeSourceFile(sessionSourceRoot, "Gemfile.lock", result.newLock);
     bumped.push({
       package: entry.package,
       from: entry.locked,
