@@ -109,7 +109,7 @@ it("offers Implement plan and View plan only for a saved active plan at the wait
   // A held action says why beside it, and the button points at that reason.
   expect(busy).toContain("Implement plan is available when this answer ends.");
   expect(busy).toMatch(/aria-describedby="([^"]+)"[\s\S]*?Implement plan[\s\S]*$/u);
-  const described = busy.match(/aria-describedby="([^"]+)"/u)[1];
+  const described = busy.match(/<button[^>]*aria-describedby="([^"]+)"/u)[1];
   expect(busy).toContain(`id="${described}"`);
 });
 
@@ -231,4 +231,96 @@ it("offers Stop for running work, a small JSKIT button that shows Stopping… an
   const both = await renderToString(createSSRApp(NextStep, { request: waiting, step: assistantNextStep({ request: waiting }), stopping: true })
     .use(createVuetify()));
   expect(both).toContain("Stopping…"); expect(both).not.toMatch(CONTINUE);
+});
+
+// The owner's bar of 1 Dec 2026, above the message box while Junior built item 3 of 6, read "Plan: implementing item 3 of
+// 6, On a computer: a panel beside the chats …" in full and wrapped over five lines. Their words: "The writing must be
+// "Plan: implementing item 3 of 6, On a computer: a panel beside the (...)" then on hover, display the lot."
+const LONG_TITLE = "On a computer: a panel beside the chats with a tab per open app (its icon and name), close, \"Open in new " +
+  "window\" and \"Open full screen\", resizable and remembered; it floats over the chat when the window is too narrow for " +
+  "both. A pinned app in the sidebar opens there";
+
+it("shows every status on one line, cut with an ellipsis, with a tooltip of the whole of it, which screen readers read too", async () => {
+  const running = { messageId: "item-3", status: "working", stage: "implementation", workflow: true, delivery: "accepted",
+    resolvedMode: "junior", mode: "auto" };
+  const implementing = assistantNextStep({ request: running, step: { step: "implementation", item: 3, items: 6, title: LONG_TITLE },
+    freshness: { behind: true, changed: "17 files changed since" }, running: true, busy: "turn", mode: "auto" });
+  const headline = `Plan: implementing item 3 of 6, ${LONG_TITLE} · 17 files changed since the plan's last update`;
+  expect(implementing.headline).toBe(headline);
+  // Every card the bar shows has the one status line: running work with its Stop, a plan's line, a paused step with
+  // Continue, a stopped plan's passes, and a plan waiting for Implement plan.
+  const steps = [implementing,
+    { state: "plan", icon: "$checklist", headline, supporting: "", next: "" },
+    { state: "paused", icon: "$pending", headline: `Item 3 of 6, ${LONG_TITLE} paused`, supporting: "You stopped it. Continue carries it on.",
+      next: "", primary: { kind: "passes", label: "Continue", enabled: true, waits: "", progress: "" }, secondary: { kind: "stop", label: "Stop" } },
+    { state: "passes-stopped", icon: "$pending", headline: "Passes stopped at Security pass (whole app)", supporting: "1 pass left.", next: "" },
+    { state: "plan-ready", icon: "$checklist", headline: "Plan ready", supporting: `Implement plan starts item 1 of 6, ${LONG_TITLE}.`, next: "",
+      primary: { kind: "implement", label: "Implement plan", enabled: true, waits: "", progress: "" }, secondary: { kind: "view-plan", label: "View plan" } }];
+  for (const step of steps) {
+    const html = await renderToString(createSSRApp(NextStep, { request: running, step }).use(createVuetify()));
+    const line = html.match(/<p\b[^>]*vibe64-next-step__headline[^>]*>([\s\S]*?)<\/p>/u);
+    expect(line, step.state).toBeTruthy();
+    // One line, cut with an ellipsis where it runs out of width (Vuetify's text-truncate), and the tooltip that holds
+    // the whole of it is attached (Vuetify gives its activator aria-describedby).
+    expect(line[0], step.state).toMatch(/class="[^"]*\btext-truncate\b/u);
+    expect(line[0], step.state).toMatch(/aria-describedby="v-tooltip-/u);
+    // The whole text is in the page, cut only on screen, so a screen reader reads all of it.
+    expect(line[1].replaceAll("&quot;", "\"").replaceAll("&#39;", "'").trim(), step.state).toBe(step.headline);
+    if (step.secondary?.kind === "stop") expect(html, step.state).toMatch(STOP);
+  }
+});
+
+it("opens the status's tooltip as Material 3 does: on hover and keyboard focus when cut, on a long press on a touch screen, never on a tap", async () => {
+  vi.useFakeTimers();
+  try {
+    const { effectScope } = await import("vue");
+    const { useTruncatedTooltip } = await import("../../src/composables/useTruncatedTooltip.js");
+    const scope = effectScope();
+    const tip = scope.run(() => useTruncatedTooltip(() => "status"));
+    let focusVisible = false;
+    const element = { scrollWidth: 120, clientWidth: 300, matches: (selector) => selector === ":focus-visible" && focusVisible };
+    // The label takes Vuetify's activator props, whose own ref (which places the tooltip) still gets it, and is measured.
+    const vuetifyRef = vi.fn();
+    const props = tip.activatorProps({ ref: vuetifyRef, "aria-describedby": "v-tooltip-1" });
+    expect(props["aria-describedby"]).toBe("v-tooltip-1");
+    props.ref(element);
+    expect(vuetifyRef).toHaveBeenCalledWith(element);
+    expect(tip.element.value).toBe(element);
+    expect(tip.activatorProps({ ref: vuetifyRef }).ref).toBe(props.ref);
+    await nextTick();
+    const pointer = (name, pointerType) => tip.on[name]({ pointerType, preventDefault: vi.fn() });
+    // Whole on screen: nothing to show, and no stop of its own for the keyboard.
+    tip.measure();
+    expect(tip.truncated.value).toBe(false);
+    pointer("pointerenter", "mouse"); tip.request(true);
+    expect(tip.open.value).toBe(false);
+    // Cut: hovering it with a mouse shows the whole of it, and leaving hides it.
+    element.scrollWidth = 900; tip.measure();
+    expect(tip.truncated.value).toBe(true);
+    tip.request(true); expect(tip.open.value).toBe(true);
+    tip.request(false); expect(tip.open.value).toBe(false);
+    // A tap is no hover: the mouse events a touch screen sends after it open nothing.
+    pointer("pointerdown", "touch"); pointer("pointerup", "touch"); tip.request(true);
+    expect(tip.open.value).toBe(false);
+    vi.advanceTimersByTime(2000);
+    expect(tip.open.value).toBe(false);
+    // A long press shows it, and it goes 1.5 s after the finger lifts; its context menu doesn't come up meanwhile.
+    pointer("pointerdown", "touch");
+    vi.advanceTimersByTime(499); expect(tip.open.value).toBe(false);
+    vi.advanceTimersByTime(1); expect(tip.open.value).toBe(true);
+    const menu = { pointerType: "touch", preventDefault: vi.fn() };
+    tip.on.contextmenu(menu); expect(menu.preventDefault).toHaveBeenCalled();
+    pointer("pointerup", "touch");
+    vi.advanceTimersByTime(1499); expect(tip.open.value).toBe(true);
+    vi.advanceTimersByTime(1); expect(tip.open.value).toBe(false);
+    // A press that moves on (a scroll) or is cancelled shows nothing.
+    pointer("pointerdown", "touch"); pointer("pointercancel", "touch");
+    vi.advanceTimersByTime(1000); expect(tip.open.value).toBe(false);
+    // Keyboard focus shows it, after a touch too.
+    focusVisible = true; tip.request(true); expect(tip.open.value).toBe(true);
+    tip.request(false);
+    scope.stop();
+  } finally {
+    vi.useRealTimers();
+  }
 });

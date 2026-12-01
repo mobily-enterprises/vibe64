@@ -314,7 +314,9 @@ the original planning request or become another automatic planning continuation.
 
 The next step is a compact card: an icon, its headline and lines, then its
 actions, which share a row when space permits and take their own row on narrow
-screens. **Details** expands the full explanation; touch controls remain easy to tap.
+screens. The headline stays on one line, ending in "…" where it runs out of
+room; pointing at it, or pressing and holding it on a touch screen, shows the
+whole of it (see [The next step above the message box](plan-steps.md#the-next-step-above-the-message-box)). **Details** expands the full explanation; touch controls remain easy to tap.
 
 Without an active saved plan, paused Planning, Implementation or Review offers
 **Continue**, which carries on that stage and no other. An
