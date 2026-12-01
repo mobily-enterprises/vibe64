@@ -136,6 +136,7 @@ test("a Deploy makes each generated secret and the setup code it lacks once at t
   for (const service of ["web", "computers"]) {
     for (const instance of liveOf(parts, first.record, service)) {
       for (const name of own[service]) assert.equal(instance.environment[name], held[name].value, `${service} ${name}`);
+      for (const name of Object.keys(held).filter((one) => !own[service].includes(one))) assert.equal(instance.environment[name], undefined, `${service} ${name}`);
     }
     assert.deepEqual(ownSecrets(parts, first.record, service), []);
     assert.deepEqual(first.record.items[`service.${service}`].settingNames.filter((name) => Object.hasOwn(held, name)), []);
