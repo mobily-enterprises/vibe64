@@ -39,7 +39,9 @@
 //      whose build was reused started its first instances before its bucket's link and crash-looped without its
 //      settings for 8 minutes (a production Deploy, 1 Dec). A refresh held by a Deploy that stopped before starting it
 //      is ended by the next one, since it holds the service's later refreshes behind it: from its record (lastRun.js),
-//      or, cut short before its record kept it, read as the service's open update before its release is handed.
+//      or, cut short before its record kept it, read as the service's open update before its release is handed. A link
+//      the provider failed while the refresh is held (its credential never made) counts as none: the Deploy removes it,
+//      ends each refresh it holds and fails naming the link's error, and the next Deploy links the service again.
 //      A service still running the release it was last handed, made from the same upload (the archive and its
 //      declaration: releaseDigest), keeps it and is handed none, so none of its instances is replaced for nothing (a
 //      provider refreshes onto every release it is handed, even the one it runs). A provider may take a link only
@@ -214,12 +216,12 @@ function nextStep({ plan, needs, record, observed, release }) {
     const held = thingOf(item)?.links;
     return Boolean(linkId) && (!Array.isArray(held) || held.some((link) => link.id === linkId));
   };
-  // Whether the link the record names is still being put in place at the provider (`issuing`: its credential not yet
-  // made), where the adapter lists links with their state.
-  const issuing = (resourceId, serviceId) => {
+  // The link the record names as the provider lists it, with its state (`issuing` while its credential is made, then
+  // `active`, or `failed` with its `error`), where the adapter lists links; null otherwise.
+  const linkOf = (resourceId, serviceId) => {
     const item = itemOf("resource", resourceId);
     const linkId = item?.links?.[serviceId];
-    return Boolean(linkId) && (thingOf(item)?.links ?? []).some((link) => link.id === linkId && link.state === "issuing");
+    return (linkId && (thingOf(item)?.links ?? []).find((link) => link.id === linkId)) || null;
   };
   // Where the provider holds a refresh, one this Deploy asks while a resource is not linked to the service is held
   // until it is (the header's 4).
@@ -363,12 +365,18 @@ function nextStep({ plan, needs, record, observed, release }) {
     // or once none of its is open.
     const late = needs.resources.find(unlinked);
     const ours = state.refreshId && thing.refresh?.id === state.refreshId ? thing.refresh.state : null;
+    // A link the provider failed while the refresh is held counts as none, and nothing starts on it: the Deploy stops.
+    const broken = state.held && ["queued", "building"].includes(ours) ? needs.resources.find((resource) => linkOf(resource.id, service.id)?.state === "failed") : null;
+    if (broken) {
+      const link = linkOf(broken.id, service.id);
+      return { kind: "linkFailed", service: service.id, resource: broken.id, id: itemOf("resource", broken.id).id, linkId: link.id, error: link.error ?? null };
+    }
     if (late && (["building", "rolling"].includes(ours) || !state.refreshId)) {
       return { kind: "link", resource: late.id, id: itemOf("resource", late.id).id, service: service.id, serviceId: thing.id };
     }
     // A refresh this Deploy holds starts once the service is linked to each resource and each link is in place.
     if (state.held && !late && ["queued", "building"].includes(ours)) {
-      const waiting = needs.resources.find((resource) => issuing(resource.id, service.id));
+      const waiting = needs.resources.find((resource) => linkOf(resource.id, service.id)?.state === "issuing");
       if (waiting) return { kind: "wait", words: `Waiting for the link of ${service.id} to ${waiting.id}` };
       return { kind: "startRefresh", service: service.id, id: thing.id, refreshId: state.refreshId };
     }
@@ -567,6 +575,26 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
       await adapter.startRefresh(step.id, step.refreshId);
       delete stateOf(step.service).held;
       break;
+    case "linkFailed": {
+      // The failed link is removed, so the next Deploy makes a new one (one the provider still holds would be taken up
+      // as it is: need_linked), and each refresh this Deploy holds is ended, nothing of it started, its release handed
+      // again by the next Deploy; this one fails, naming the link's error.
+      await adapter.unlinkResource(step.id, step.linkId);
+      delete record.items[`resource.${step.resource}`].links[step.service];
+      for (const [name, state] of Object.entries(run.services)) {
+        const item = record.items[`service.${name}`];
+        if (!state?.held || !state.refreshId || !item) continue;
+        await adapter.stopRefresh(item.id, state.refreshId, null);
+        for (const resource of state.linkedAhead ?? []) delete record.items[`resource.${resource}`]?.links?.[name];
+        delete item.release;
+        Object.assign(state, { refreshId: null, linkedAhead: [], bringing: null });
+        delete state.held;
+      }
+      const why = step.error?.message ?? step.error?.code ?? "it gave no reason";
+      run.failure = `${step.service} was not started: its link to ${step.resource} failed at ${adapter.title} (${why}). Its update, held for its links, `
+        + `was ended with nothing of it started, and the link removed: the next Deploy links ${step.service} to ${step.resource} again.`;
+      break;
+    }
     case "settleOpenRefresh": {
       const refresh = await adapter.readRefresh(step.id, step.refreshId);
       if (refresh?.held === true && ["queued", "building"].includes(refresh.state)) {

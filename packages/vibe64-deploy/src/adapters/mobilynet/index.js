@@ -157,9 +157,10 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
   }
 
   /**
-   * The links mobilynet holds of a hosted service Vibe64 made, `[{ id, service, need, state }]` (`service` the
-   * consuming App Service's id, `state` `issuing` until its credential is in place, then `active`, or `failed`); null
-   * for one Vibe64 didn't make, which no step links, or one gone since it was listed.
+   * The links mobilynet holds of a hosted service Vibe64 made, `[{ id, service, need, state, error }]` (`service` the
+   * consuming App Service's id, `state` `issuing` until its credential is in place, then `active`, or `failed`, its
+   * credential sync's `error` `{ code, message }`); null for one Vibe64 didn't make, which no step links, or one gone
+   * since it was listed.
    * @param {{ listHostedLinks: (hostedServiceId: string) => Promise<any[]> }} picture the moment of the project's picture
    *   it was listed in (client.js picture) @param {any} one the hosted service as mobilynet lists it
    */
@@ -173,7 +174,7 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
       throw error;
     }
     return listed.filter((link) => HELD_LINK_STATES.includes(link.state))
-      .map((link) => ({ id: link.id, service: link.consumer?.kind === "service" ? link.consumer.id : null, need: link.need ?? null, state: link.state }));
+      .map((link) => ({ id: link.id, service: link.consumer?.kind === "service" ? link.consumer.id : null, need: link.need ?? null, state: link.state, error: link.error ?? null }));
   }
 
   /**

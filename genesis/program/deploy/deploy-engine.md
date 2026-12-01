@@ -533,6 +533,15 @@ making it twice. In order:
      (`settleOpenRefresh`) and ended. A stop is allowed while a refresh is
      held: past its build, it started nothing (`refreshProgress`). An adapter
      without `startRefresh` (Google Cloud, AWS) links as before.
+   - A link mobilynet failed while the refresh is held (its credential sync
+     failed: `failed`, its `error` `credentials_failed`) counts as none, and
+     nothing starts on it, though mobilynet still holds it (`linkFailed`):
+     the Deploy removes the link (asked again while mobilynet holds it, it
+     would be taken up as it is), ends each refresh it holds, nothing of
+     them started, and fails naming it ("web was not started: its link to
+     files failed at mobilynet (The credential sync failed.). …"). The next
+     Deploy hands those services their releases again, held, and links them
+     anew. The stand-in's `linksFail` fault fails a link as it is issued.
    - Linked first, a service whose running release names the resource gets the
      link's settings before its release's refresh starts. Its refresh starts
      every instance with them, and a failed refresh never ends that link.

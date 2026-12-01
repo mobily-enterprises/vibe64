@@ -33,6 +33,7 @@ function stepWords(step, { needs, release } = {}) {
     case "link": return `Linking ${step.service} to ${step.resource}`;
     case "startRefresh": return `Starting the update of ${step.service}, linked to every resource: its new instances start with them`;
     case "checkRefresh": return `Reading how the update of ${step.service} ended`;
+    case "linkFailed": return `Ending the held update of ${step.service}: its link to ${step.resource} failed`;
     case "settleOpenRefresh": return `Reading the update of ${step.service} open before this Deploy`;
     case "unlink": return `Unlinking ${step.resource}, no longer in genesis/stack.md, from ${step.service}`;
     case "putSettings": return `Updating the settings of ${step.service}`;
