@@ -1,5 +1,5 @@
 import { INSTANCE_SIZES, isRecord, pageOf, projectLabel, tagsMatch, tagsOf, thingName } from "./catalogue.js";
-import { environmentOf, isLinkKey, ownOnReleaseNames, releaseNameProblem } from "./environment.js";
+import { environmentOf, isLinkKey, ownOnReleaseNames, releaseNameProblem, releaseNames } from "./environment.js";
 import {
   APP_NAME, broughtOf, createStandInServiceEngine, fieldsOf, ownOnAppSecrets, secretsAppOf, settingsMissing, settingsMissingWords, specOf, tooManySettings,
   valueErrors, valuesOf, withBrought
@@ -35,7 +35,9 @@ import { TASK_NAME } from "./releases.js";
 // format (valueErrors); and it leaves its instances at most as many names as its region says (world.settingsMax),
 // composed for the release.
 // A refresh's values are checked again against its release once it built (serviceEngine.js releaseRefusal).
-// A service takes the secrets of its `secretsApp` (its own app unless named) as each refresh starts (secrets.js).
+// A service takes the secrets of its `secretsApp` (its own app unless named) as each refresh starts (secrets.js). A
+// PATCH naming it refuses one of that app's secrets that shares a name with a value of the service's own, or with one
+// its release fixes or a link of its fills, nothing changed (mobilynet's services.js refuseTakingClashes).
 // STAND-IN ONLY: ids are the stand-in's own (`svc_s000123`), a connection makes no allow rule (`ruleId` null), no
 // value is held to mobilynet's bytes for all of a service's settings, and unlinking a link made ahead queues a settings
 // refresh rather than changing its refresh ahead.
@@ -180,6 +182,22 @@ function createStandInServices(world, { releases, network }) {
   const declarationOf = (service) => releaseOf(service, service.version)?.declaration ?? null;
   /** A service's own values under its app's secrets' names, as field errors, or null. @param {any} service @param {any} own */
   const clashOf = (service, own) => ownOnAppSecrets(own, Object.keys(hooks.appSecretsOf(service.projectId, secretsAppOf(service))));
+  /**
+   * Why a PATCH may not name the app a service takes secrets of (`secretsApp`, already on `service`), as field errors,
+   * or null: one of its secrets shares a name with a value of the service's own (`settings.<name>`, `secrets.<name>`),
+   * or with one the service's release fixes or a link of its fills (`appSecrets.<name>`), as mobilynet's
+   * refuseTakingClashes refuses it. @param {any} service
+   */
+  function takingClashOf(service) {
+    const names = Object.keys(hooks.appSecretsOf(service.projectId, secretsAppOf(service)));
+    const { linked, fixed } = releaseNames(declarationOf(service));
+    const errors = { ...ownOnAppSecrets({ settings: service.settings, secrets: service.secrets }, names) };
+    for (const name of names) {
+      const writer = linked.has(name) ? `The release's need ${linked.get(name)} gives it from its link` : fixed.has(name) ? "The release fixes it" : "";
+      if (writer) errors[`appSecrets.${name}`] = `${writer}, and it is one of the app's secrets: remove the app secret.`;
+    }
+    return Object.keys(errors).length > 0 ? errors : null;
+  }
   /** The settings a declaration requires that neither a service's values nor its app's secrets now give. */
   const lacking = (declaration, service, { settings, secrets }) => settingsMissing(declaration, { settings, secrets: { ...hooks.appSecretsOf(service.projectId, secretsAppOf(service)), ...secrets } });
   /** A public service's own name, the thing's (not a DNS target); null for an internal one. @param {any} service */
@@ -441,6 +459,8 @@ function createStandInServices(world, { releases, network }) {
       ?? (raising && faults.noCapacity ? failure(409, "no_capacity", "The region has no room for that many instances now; the count stays as it was.") : null)
       ?? (raising || growing ? world.admit(service.projectId, { vcpus: after.vcpus - before.vcpus, memoryGib: after.memoryGib - before.memoryGib }) : null);
     if (refused) return refused;
+    const takingClash = fields.secretsApp !== undefined ? takingClashOf({ ...service, secretsApp: fields.secretsApp }) : null;
+    if (takingClash) return invalid(takingClash);
     if (fields.instances !== undefined && fields.instances !== service.instances) {
       if (raising && service.version && !currentRefresh(service.id)) {
         const serving = liveOf(service.id).filter((one) => one.rotation !== "draining").length;

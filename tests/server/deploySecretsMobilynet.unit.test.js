@@ -297,6 +297,44 @@ test("mobilynet: every App Service the adapter makes takes the deployment's app'
   assert.deepEqual(live.map((one) => one.secrets.STRIPE_KEY), [SENTINEL, SENTINEL]);
 });
 
+test("mobilynet: one made before that holds its own copy of a name the deployment's app now holds is named, and the release that removes its copy runs the app's value", async () => {
+  // A project's first Deploy once its secrets moved to the provider (1 Dec): the service took its own app's secrets and
+  // holds its own copy of a required one. The PATCH naming the deployment's app comes just before the release that
+  // removes the copy (only a release can: its own app holds none), and the release that keeps it is refused.
+  const declaration = { ...SHOP, settings: { ...SHOP.settings, sessionKey: { type: "string", secret: true, required: true } } };
+  const shop = await runningShop(world(), declaration);
+  const adapter = createMobilynetAdapter({ client: shop.client, project: shop.projectId });
+  const record = { deploymentId: "dep_abc", app: "shopapp", environment: "production" };
+  await shop.client.changeService(shop.serviceId, { tags: labelsFor(record, { kind: "service", name: "web" }) }, { idempotencyKey: "tag-web" });
+  await adapter.secretsOf({ app: "shopapp" }).set("sessionKey", SENTINEL, { idempotencyKey: "moved-in" });
+  const { release } = await shop.production.createRelease("shop", upload(declaration, "2"));
+  const values = { settings: { mode: "web" }, secrets: {}, secretRefs: [], hash: "h" };
+  const handOver = (remove, idempotencyKey) => adapter.releaseService(shop.serviceId, null, { app: "shop", version: release.version, values, remove, idempotencyKey });
+
+  const kept = await refusedWith(handOver([], "kept"), "validation_failed");
+  assert.deepEqual(Object.keys(kept.details.fieldErrors), ["secrets.sessionKey"]);
+  await handOver(["sessionKey"], "removed");
+  settle(shop.standIn);
+  const live = shop.standIn.services.instances(shop.serviceId).filter((one) => one.rotation !== "gone");
+  assert.deepEqual(live.map((one) => one.secrets.sessionKey), [SENTINEL, SENTINEL]);
+  const service = shop.standIn.services.service(shop.serviceId);
+  assert.deepEqual([service.secretsApp, service.version, service.secrets], ["shopapp", release.version, {}], "named, on the release, no copy of its own");
+  const named = shop.standIn.requests().filter((one) => one.method === "PATCH" && one.body?.secretsApp !== undefined);
+  assert.equal(named.length, 1, "named once");
+});
+
+test("mobilynet: a PATCH naming an app one of whose secrets the service's release fixes or a link of its fills is refused under appSecrets.<name>, nothing changed", async () => {
+  const declaration = { ...SHOP, settings: { ...SHOP.settings, PLAN: { type: "string", value: "basic" } } };
+  const shop = await runningShop(world(), declaration);
+  const adapter = createMobilynetAdapter({ client: shop.client, project: shop.projectId });
+  // No service takes this app's secrets yet, so its sets are checked against no release.
+  await adapter.secretsOf({ app: "shopapp" }).set("PLAN", "premium", { idempotencyKey: "plan" });
+  await adapter.secretsOf({ app: "shopapp" }).set("DB_HOST", "elsewhere.example", { idempotencyKey: "db-host" });
+  const refused = await refusedWith(shop.client.changeService(shop.serviceId, { secretsApp: "shopapp" }, { idempotencyKey: "name" }), "validation_failed");
+  assert.deepEqual(Object.keys(refused.details.fieldErrors).sort(), ["appSecrets.DB_HOST", "appSecrets.PLAN"]);
+  assert.equal((await shop.client.readService(shop.serviceId)).secretsApp, "shop", "nothing changed");
+});
+
 test("mobilynet: a machine's app's secrets apply now, marked by the settings its release declares; a restore-only one is listed, never read, set or removed, and a name the release fixes is refused", async () => {
   const person = personOver();
   const vps = person.standIn.machines.add(person.projectId, { name: "control" });

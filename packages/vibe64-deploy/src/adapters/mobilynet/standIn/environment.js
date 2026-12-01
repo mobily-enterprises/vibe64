@@ -159,4 +159,4 @@ function environmentOf(held, declaration, facts) {
   return Object.fromEntries([...[...composedSettings(held, declaration, facts)].map(([name, { value }]) => [name, text(value)]), ...given]);
 }
 
-export { INSTANCE_SETTING, composedCount, composedSettings, environmentOf, isLinkKey, linkKeys, linkValues, ownOnReleaseNames, releaseNameProblem };
+export { INSTANCE_SETTING, composedCount, composedSettings, environmentOf, isLinkKey, linkKeys, linkValues, ownOnReleaseNames, releaseNameProblem, releaseNames };
