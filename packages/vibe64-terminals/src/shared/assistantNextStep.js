@@ -278,8 +278,8 @@ function assistantNextStep({
     // Shown for its error alone (a routing helper's cleanup, say): no action, its Details say what went wrong.
     return card("notice", "$errorFilled", own.label, "", null, null, { reason: true });
   }
-  // A plan the person stopped at a pass, or at Senior's review of it, that a message since replaced: it stays paused,
-  // while that message's answer runs too, until the plan's Continue (workPlanPausedStep). Stop stops the answer.
+  // A plan the person stopped at a pass, at Senior's review of it or at an item, that a message since replaced: it stays
+  // paused, while that message's answer runs too, until the plan's Continue (workPlanPausedStep). Stop stops the answer.
   if (!assistantGoalWaits(goal) && request?.planPaused && workPlanPausedAt(step, request.planPaused)) {
     const at = workPlanPausedWork(step, request.planPaused);
     const primary = hold("passes", "Continue", options);

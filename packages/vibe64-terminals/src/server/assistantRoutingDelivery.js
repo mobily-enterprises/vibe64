@@ -48,6 +48,11 @@ import { PLAN_CHECK_LABEL, planCheckStart, rememberPlanCheckStart } from "./assi
 import { MAIN_CHAT_NOTE_TURN_METADATA_KEY } from "./mainChatNote.js";
 import { runWithoutActionRequest } from "@local/vibe64-core/server/projectRequestContext";
 
+// What the turn of a message the person sent while they have the plan paused (planPaused) hears before it.
+const PLAN_PAUSED_NOTE = "The person stopped this chat's plan: it stays paused until they choose Continue above the message box. " +
+  "Answer the message below as a request of its own: don't continue the plan's items, its review or its passes, and report " +
+  "your outcome without the plan's revisions. If the person asks to continue the plan, tell them to choose Continue.";
+
 // The refusals of an automatic step that mean only that another turn or message came first: a turn still running, a
 // question or approval pending, or the conversation changed since the step was decided. The step is owed, not dropped
 // (assistantRoutingOutcomes.js).
@@ -299,6 +304,8 @@ function createAssistantRoutingDelivery({
     }
     // Passes the person asked for that can't start yet: Senior says so, and runs nothing.
     if (state.planPassNote && !pass && !planCheck) request = `[Vibe64: ${state.planPassNote} Tell the person so in a sentence or two; run no pass and change nothing.]\n\n${request}`;
+    // A message the person sent while they have the plan paused is a request of its own: its turn hears so.
+    if (state.planPaused && !followup && !pass && !planCheck) request = `[Vibe64: ${PLAN_PAUSED_NOTE}]\n\n${request}`;
     // A message the person typed while Vibe64 asked about the whole-project checks: its turn hears what was asked.
     if (state.wholeChecks?.status === "offered" && !followup && !pass && !planCheck) request = `[Vibe64: ${WHOLE_CHECKS_OFFERED_NOTE}]\n\n${request}`;
     let passInstructions = "";

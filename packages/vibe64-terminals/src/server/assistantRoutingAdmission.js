@@ -1,5 +1,5 @@
 import { readWorkPlan } from "./assistantWorkPlan.js";
-import { workPlanAtPasses, workPlanPausedAt, workPlanPausedStep, workPlanStep } from "../shared/assistantWorkPlan.js";
+import { workPlanAtPasses, workPlanPausedAt, workPlanPausedStep, workPlanStep, workPlanWork } from "../shared/assistantWorkPlan.js";
 import { applyPlanPasses, listSessionPasses, passesListedNote, planReviewPass, readPassRequest } from "./planPasses.js";
 import { sameVibe64AssistantSelection, vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import {
@@ -81,6 +81,35 @@ function waitingForReply(state, input) {
     // A question waits on the turn's delivery; a reported wait holds its next review turn, prepared and unsent.
     ["accepted", "pending"].includes(state.delivery) && (state.awaitingAnswer === true || state.outcome?.decision === "wait");
   return review ? { review: true } : {};
+}
+
+/**
+ * The implementation the plan's Continue goes on with while the person has it paused (the saved request holds it paused,
+ * workPlanPausedStep: they stopped an item, then sent a message, say): the plan's first item not yet built, as Implement
+ * plan starts it, on Auto's Junior or the chat's own agent; not in a Custom chat, whose one model only reads a plan.
+ * Null otherwise: the plan's Continue waits while an item is still open.
+ * @param {string} mode the chat's mode
+ * @param {{ status: string, text: string } | null} plan the current plan
+ */
+function pausedImplementation(mode, plan) {
+  const step = plan?.status === "active" ? workPlanStep(plan) : null;
+  return !["custom", "fix"].includes(mode) && step?.step === "implementation" ? step : null;
+}
+
+/**
+ * What the request the plan's Continue sends at a paused implementation (pausedImplementation) asks: the plan's own
+ * implementation, at its revision in Auto as Implement plan sends it, while the chat shows the person's Continue.
+ * @param {ReturnType<typeof workPlanStep>} step the plan's first item not yet built
+ * @param {string} mode the chat's mode
+ * @param {{ revision: string }} plan the current plan
+ */
+function implementationContinued(step, mode, plan) {
+  return {
+    message: `Continue implementing the plan from its first item not yet built, ${workPlanWork(step)}: read Plan and Progress ` +
+      "again and work its remaining items in the plan's order. Preserve completed work and do not reduce scope.",
+    displayMessage: "Continue implementing the plan.",
+    ...(mode === "auto" ? { planRevision: plan.revision } : {})
+  };
 }
 
 /**
@@ -333,7 +362,6 @@ function createAssistantRoutingAdmission({
       const store = context.runtime.store;
       state = await read(store, sessionId);
       if (state?.messageId === input.messageId) refusedBeforeAdmission = false;
-      // The plan step the person stopped, read before a replaceable request is marked stopped below (keptPlanPause).
       const pausedBefore = state?.messageId !== input.messageId ? workPlanPausedStep(state) : null;
       // A finished plan's question about the whole-project checks: the Yes runs them, any other message ends it.
       const wholeChecks = answerWholeChecks(state, input);
@@ -480,19 +508,20 @@ function createAssistantRoutingAdmission({
         let planPassNote = "";
         // The plan this message's request finishes: the plan's Continue at a plan with every pass ticked.
         let finishing = null;
-        // The plan's Continue while its next step is Senior's review (every item outside Passes built, not yet
-        // reviewed) starts that review on Senior, as Vibe64 starts it by itself after Auto's Junior or in a Senior chat.
-        // Not in a Custom chat: its one model only reads a plan, so its review could record nothing.
+        // The plan's Continue at Senior's review (every item outside Passes built, not yet reviewed) starts it on Senior, as
+        // Vibe64 does after Auto's Junior or in a Senior chat; not in a Custom chat, whose one model only reads a plan.
         let reviewStart = false;
+        const implementStart = finishes && passRequest?.action === "continue" && pausedBefore?.stage === "implementation" &&
+          pausedImplementation(mode, await readWorkPlan(context));
         if (finishes && (passRequest || waitingPass)) {
           let current = await readWorkPlan(context);
           reviewStart = passRequest?.action === "continue" && !["custom", "fix"].includes(mode) && current?.status === "active" &&
             !workPlanAtPasses(current) && workPlanStep(current)?.step === "review";
-          if (passRequest && passRequest.action !== "add" && current && !workPlanAtPasses(current) && !reviewStart) {
+          if (passRequest && passRequest.action !== "add" && current && !workPlanAtPasses(current) && !reviewStart && !implementStart) {
             throw failure("This plan's passes start once Senior has reviewed the plan.", "vibe64_assistant_routing_plan_passes_not_yet");
           }
           let applied = { added: [] };
-          if (passRequest && !reviewStart) {
+          if (passRequest && !reviewStart && !implementStart) {
             applied = await applyPlanPasses(context, passRequest, passListing);
             current = await readWorkPlan(context);
             if (applied.notice) {
@@ -510,7 +539,7 @@ function createAssistantRoutingAdmission({
             planPassNote = `${next.title} can't run: ${next.problem}`;
           } else if (passRequest && finish) {
             finishing = current;
-          } else if (passRequest && !reviewStart) {
+          } else if (passRequest && !reviewStart && !implementStart) {
             const listed = passesListedNote(applied);
             planPassNote = current?.status === "active" && listed ? `${listed}: they run once Senior has reviewed the plan.`
               : "There is no current plan, so none of its passes can run.";
@@ -572,7 +601,7 @@ function createAssistantRoutingAdmission({
           afterPlan: finishes && !wholeChecks.runs
             ? { planAtAdmission: plan ? { status: plan.status, revision: plan.revision } : null }
             : null,
-          workPlan: (mode === "auto" || planPass || reviewing) && !wholeChecks.runs ? plan : null,
+          workPlan: (mode === "auto" || planPass || reviewing || implementStart) && !wholeChecks.runs ? plan : null,
           ...wholeChecks.fields,
           schemaVersion: ASSISTANT_ROUTING_REQUEST_SCHEMA,
           observedSelection: selection,
@@ -592,11 +621,12 @@ function createAssistantRoutingAdmission({
           steps: 0,
           stalledTurns: 0,
           steering: [],
-          planInvolved: hasPlanRevision || Boolean(planPass) || reviewing,
+          planInvolved: hasPlanRevision || Boolean(planPass) || reviewing || Boolean(implementStart),
           submittedBy: context.vibe64User ? Object.fromEntries(["username", "id", "role", "email", "preferredName"]
             .filter((name) => context.vibe64User[name] !== undefined)
             .map((name) => [name, context.vibe64User[name]])) : null
         };
+        if (implementStart) Object.assign(state.input, implementationContinued(implementStart, mode, plan));
         state.decision = await decisions.resolve(context, state);
         // The tool at admission; main chat's is the owner's Senior and Junior tool.
         state.workflowEngineId = pinnedGoal?.workflowEngineId || state.decision.engineId;

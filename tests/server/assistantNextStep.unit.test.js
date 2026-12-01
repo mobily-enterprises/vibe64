@@ -310,4 +310,9 @@ test("a plan the person stopped stays paused through a message they send, while 
   assert.equal(next({ request: { ...message, status: "complete" }, step: security, passes, goal: { status: "paused", objective: "Ship" } }).state, "goal");
   // A plan no longer at the step the person stopped (its items reopened) is not paused there.
   assert.equal(next({ request: message, step: implementing, running: true }).headline, "Plan: implementing item 2 of 3, Replies join their thread");
+  // An item the person stopped: paused until the plan's Continue, while the message's answer runs too.
+  const item = next({ request: { ...message, planPaused: { stage: "implementation" } }, step: implementing, running: true, busy: "turn" });
+  assert.deepEqual([item.state, item.headline, item.supporting, item.primary, item.secondary], ["paused",
+    "Item 2 of 3, Replies join their thread paused", "You stopped it. Continue carries it on.",
+    plansContinue({ enabled: false, waits: "available when this answer ends" }), { kind: "stop", label: "Stop" }]);
 });

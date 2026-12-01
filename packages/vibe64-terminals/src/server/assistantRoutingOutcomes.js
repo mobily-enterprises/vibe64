@@ -212,7 +212,9 @@ function createAssistantRoutingOutcomes({
       if (pass && input.decision === "handoff") {
         throw failure("A pass reports continue, wait or complete: it fixes what it finds itself.", "vibe64_assistant_workflow_pass_handoff_refused");
       }
-      const involvesPlan = Boolean(pass) || resumes || input.expectedRevision !== undefined || state.planInvolved;
+      // A request while the person has the plan paused (planPaused) is its own, whatever its report names: the plan
+      // waits for its Continue, so the report neither moves it on nor is refused for leaving it unfinished.
+      const involvesPlan = !state.planPaused && (Boolean(pass) || resumes || input.expectedRevision !== undefined || state.planInvolved);
       // Only Senior completes a plan, and in Auto only Senior completes the work
       // at all. A direct chat's Junior or Custom completes only work that changed
       // no files and involves no plan; a plan's pass, a Custom chat's too, completes its own item.

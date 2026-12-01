@@ -50,8 +50,9 @@ test("the chat's status line says where the plan is, or that it needs the person
   // next step's (assistantNextStep.unit.test.js), never named here.
   assert.equal(workPlanStatusLine(implementing, { request: waiting({ stage: "planning" }) }),
     "Waiting: changing the plan. Send a message to go on");
+  // A stopped item goes on only with Continue: a message is answered as its own turn (assistantPlanStopStays.test.js).
   assert.equal(workPlanStatusLine(implementing, { request: waiting({ stopped: true }) }),
-    "Paused: item 2 of 3, Replies join their thread. Send a message to go on");
+    "Paused: item 2 of 3, Replies join their thread. Choose Continue to go on");
   assert.equal(workPlanStatusLine({ step: "completed" }, { request: waiting({}) }), "Plan: completed");
   assert.equal(workPlanStatusLine(null, { questions: 2 }), "");
 });
@@ -84,6 +85,12 @@ test("a plan the person stopped stays paused through their later messages, while
   assert.equal(workPlanStatusLine(reviewStep, { request: { status: "complete", planPaused } }), "Paused: Review (the plan's changes). Choose Continue to go on");
   assert.equal(workPlanStatusLine({ step: "review" }, { request: { status: "complete", planPaused: { stage: "review" } } }),
     "Paused: Senior review. Choose Continue to go on");
+  // Paused at an item: the plan's implementation, and Senior's review that follows it, until the plan's Continue.
+  const atItem = { status: "complete", stage: null, planPaused: { stage: "implementation" } };
+  assert.equal(workPlanStatusLine(workPlanStep(plan(work, passes)), { request: atItem }),
+    "Paused: item 2 of 3, Replies join their thread. Choose Continue to go on");
+  assert.equal(workPlanStatusLine({ step: "review" }, { request: atItem }), "Paused: Senior review. Choose Continue to go on");
+  assert.equal(workPlanStatusLine(step, { request: atItem }), "Plan: pass Security (2 of 3)");
   // A plan that is no longer at the step the person stopped is not paused there.
   assert.equal(workPlanStatusLine(workPlanStep(plan(work, passes)), { request: { status: "working", stage: "implementation", planPaused } }),
     "Plan: implementing item 2 of 3, Replies join their thread");
@@ -99,7 +106,7 @@ test("a waiting plan's line names what waits and never an action: the chat's nex
   assert.equal(workPlanStatusLine({ step: "pass", item: 2, items: 3, title: "Security pass", scope: "the plan's changes" },
     { request: { ...waiting, stage: "pass" } }), "Waiting: Security pass (the plan's changes). Send a message to go on");
   assert.equal(workPlanStatusLine(implementing, { request: { ...waiting, stopped: true, followup: null } }),
-    "Paused: item 2 of 3, Replies join their thread. Send a message to go on");
+    "Paused: item 2 of 3, Replies join their thread. Choose Continue to go on");
   assert.equal(workPlanStatusLine(workPlanStep(plan(["- [ ] One thread per contact"])), { request: { ...waiting, stage: "planning" } }),
     "Waiting: changing the plan. Send a message to go on");
   // Behind its work, the count follows.
@@ -119,9 +126,9 @@ test("only the person's Stop pauses a plan: one that waits for Continue otherwis
   const waiting = { status: "waiting", stage: "implementation", delivery: "pending", followup: { messageId: "followup" },
     error: "The turn ended without a confirmed workflow outcome. Resume the retained stage to finish it." };
   assert.equal(workPlanStatusLine(step, { request: waiting }), `Waiting: ${named}. Send a message to go on`);
-  // The person's Stop pauses it, whatever is still ending.
-  assert.equal(workPlanStatusLine(step, { request: { ...waiting, stopped: true } }), `Paused: ${named}. Send a message to go on`);
-  assert.equal(workPlanStatusLine(step, { request: { ...waiting, stopped: true, followup: null } }), `Paused: ${named}. Send a message to go on`);
+  // The person's Stop pauses it, whatever is still ending, until Continue.
+  assert.equal(workPlanStatusLine(step, { request: { ...waiting, stopped: true } }), `Paused: ${named}. Choose Continue to go on`);
+  assert.equal(workPlanStatusLine(step, { request: { ...waiting, stopped: true, followup: null } }), `Paused: ${named}. Choose Continue to go on`);
 });
 
 test("a title its author ended with a full stop keeps one stop in every line that goes on after it", () => {
