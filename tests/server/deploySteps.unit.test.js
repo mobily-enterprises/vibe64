@@ -746,6 +746,25 @@ test("a new generated secret, which a new release requires and no release declar
   }
 });
 
+test("a setting a service requires that only another service's secret references give fails the Deploy before any change, naming the service that lacks it", async () => {
+  const { adapter, run, record } = setup();
+  const stack = stackOf();
+  const first = await run({ stack, record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const observed = await adapter.inventory();
+  // computers requires Stripe's key, which the Production Env doesn't hold and the provider's references give web alone.
+  const made = { ...releaseOf("c1", stack), port: adapter.servicePort };
+  const { STRIPE_SECRET_KEY: _held, ...env } = made.env;
+  const refs = [{ name: "STRIPE_SECRET_KEY", revision: "1" }];
+  const settings = { ...made.settings, computers: { ...made.settings.computers, STRIPE_SECRET_KEY: { secret: true, required: true } } };
+  const digests = Object.fromEntries(stack.needs.services.map((service) => [service.id,
+    releaseDigest(adapter.serviceUpload(made.archive, made.declarations[service.id]), made.declarations[service.id])]));
+  const next = (byService) => nextStep({ plan: first.plan, needs: stack.needs, record: first.record, observed, release: { ...made, env, settings, digests, secretRefs: refs, secretRefsByService: byService } });
+  assert.deepEqual(next({ web: refs, computers: [] }), { kind: "failed", message: "computers requires STRIPE_SECRET_KEY, which the Production Env has no value for: "
+    + "give it a value in the Production Env, then deploy to production." });
+  assert.notEqual(next({ web: refs, computers: refs }).kind, "failed");
+});
+
 test("a setting a service requires that the Production Env has no value for fails the Deploy before any change, naming it", async () => {
   const { standIn, run, record } = setup();
   const first = await run({ record, commit: "c1" });
