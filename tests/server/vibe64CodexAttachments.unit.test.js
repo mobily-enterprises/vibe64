@@ -731,26 +731,42 @@ test("multi-attachment renewal records each lease after its own lock wait", asyn
       )
     );
 
-    const firstRelease = delay(75).then(() => holders[0].release());
-    const secondRelease = delay(325).then(() => holders[1].release());
-    assert.deepEqual(await renewCodexAttachments(
+    // Each lock is let go at a recorded moment, the second only once the first lease shows its renewal, so each
+    // renewal time is checked against what happened, never against how fast the machine took each lock (every
+    // attempt starts a process, which a loaded machine can hold back longer than any fixed gap allows).
+    const releasedAt = [];
+    let renewing = true;
+    const firstRelease = delay(75).then(() => {
+      releasedAt[0] = Date.now();
+      return holders[0].release();
+    });
+    const secondRelease = (async () => {
+      await firstRelease;
+      while (renewing && !(await fileMtime(first.path) >= releasedAt[0])) await delay(5);
+      releasedAt[1] = Date.now();
+      await holders[1].release();
+    })();
+    const renewed = await renewCodexAttachments(
       "/source/project",
       "renew-wait-session",
       [first.attachmentId, second.attachmentId],
       { env, lockWaitMs: 750 }
-    ), {
+    ).finally(() => {
+      renewing = false;
+    });
+    await Promise.all([firstRelease, secondRelease]);
+    assert.deepEqual(renewed, {
       missing: [],
       retained: [first.attachmentId, second.attachmentId]
     });
-    await Promise.all([firstRelease, secondRelease]);
 
     const [firstMtime, secondMtime] = await Promise.all([
       fileMtime(first.path),
       fileMtime(second.path)
     ]);
     assert.ok(
-      secondMtime - firstMtime >= 150,
-      `Expected separate post-wait renewal times; got ${firstMtime} and ${secondMtime}.`
+      firstMtime >= releasedAt[0] && firstMtime <= releasedAt[1] && secondMtime >= releasedAt[1],
+      `Expected each renewal after its own lock was let go (${releasedAt.join(", ")}); got ${firstMtime} and ${secondMtime}.`
     );
     await cleanupCodexAttachments(
       "/source/project",
