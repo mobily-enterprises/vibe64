@@ -498,6 +498,7 @@ test("while nothing changes, a Deploy that waits reads mobilynet's overview a fe
     const run = waitingDeploy({ secondMs, pauseMs: 5 * secondMs, dropWait });
     await run.waiting;
     const from = run.reads.length;
+    // jskit-test: fixed-wait - the window, one stand-in minute, in which the reads of mobilynet's overview are counted
     await sleep(60 * secondMs);
     const sent = run.reads.slice(from);
     run.stop();
