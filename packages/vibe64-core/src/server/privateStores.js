@@ -103,6 +103,9 @@ function kindProblem(info) {
   return info.isSymbolicLink() ? "a link" : "not a plain file or folder";
 }
 
+// Why an entry on another filesystem is refused: a rename cannot take it there, and nothing is copied.
+const OTHER_FILESYSTEM = "on another filesystem than the editor's private state, so it is never copied there";
+
 /** What may make a plain file unfit to move: a second name. */
 function fileProblem(info) {
   if (!info.isFile()) return kindProblem(info);
@@ -431,7 +434,7 @@ async function planMove(systemRoot, record) {
   // After the leftovers go, a store's private folder exists only once its move is done.
   const done = async folder => moving && Boolean(await entryAt(privateStatePath(systemRoot, folder)));
   const otherDevice = (relative, dev) => {
-    if (privateInfo && dev !== privateInfo.dev) ctx.refused.push(`${relative}: on another filesystem than the editor's private state, so it is never copied there`);
+    if (privateInfo && dev !== privateInfo.dev) ctx.refused.push(`${relative}: ${OTHER_FILESYSTEM}`);
   };
   for (const store of GATHERED_STORES) {
     const gathering = privateStatePath(systemRoot, gatheringFolder(store));
@@ -639,12 +642,24 @@ function emptiedByRemoval(relative) {
   return [];
 }
 
+/** The names in folder, or none when it is missing. */
+async function namesIn(folder) {
+  try {
+    return await readdir(folder);
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+}
+
 /**
  * What release 20's archiver left part way in the finished store, which this release keeps for finished bundles alone:
  * a bundle's private part, kept in its private bundle while the bundle is built ("part"), and a bundle it moved entry
- * by entry and did not finish ("partWay", resumed in project-archives-building, where it is gathered).
+ * by entry and did not finish ("partWay", resumed in project-archives-building, where it is gathered). What would stop
+ * one of the gathering's renames is refused here, before anything changes: a place already taken, an entry in both
+ * halves, a link, a second name, or an entry on another filesystem than the private state (privateInfo).
  */
-async function archiveStragglers(systemRoot, ctx, recorded) {
+async function archiveStragglers(systemRoot, ctx, recorded, privateInfo) {
   const items = [];
   const kept = privateStatePath(systemRoot, ARCHIVES_FOLDER);
   const building = privateStatePath(systemRoot, ARCHIVES_BUILDING_FOLDER);
@@ -673,23 +688,30 @@ async function archiveStragglers(systemRoot, ctx, recorded) {
         items.push({ kind: "part", bundle });
       }
     } else if (!recorded.has(journal) && finishedLifecycle(await readSmallJson(path.join(built, "lifecycle.json")))) {
-      items.push({ kind: "partWay", bundle, start: true });
+      if (await entryAt(path.join(building, bundle))) {
+        ctx.refused.push(`${path.join(EDITOR_PRIVATE_STATE_FOLDER, ARCHIVES_FOLDER, bundle)}: also in ${path.join(EDITOR_PRIVATE_STATE_FOLDER, ARCHIVES_BUILDING_FOLDER, bundle)}`);
+      } else {
+        items.push({ kind: "partWay", bundle, start: true });
+      }
     } else if (!names.includes("manifest.json")) {
       ctx.skipped.push(path.join(EDITOR_PRIVATE_STATE_FOLDER, ARCHIVES_FOLDER, bundle));
     }
   }
-  // A gathering an earlier run of this upgrade began.
+  // A gathering an earlier run of this upgrade began, finished from where it stopped: its built half is gone once every
+  // entry has left it.
   for (const bundle of await bundlesIn(building)) {
-    if ((await entryAt(path.join(systemRoot, ARCHIVES_FOLDER, bundle)))?.isDirectory()) items.push({ kind: "partWay", bundle, start: false });
+    const built = await entryAt(path.join(systemRoot, ARCHIVES_FOLDER, bundle));
+    if (!built || built.isDirectory()) items.push({ kind: "partWay", bundle, start: false });
   }
   for (const item of items.filter(entry => entry.kind === "partWay")) {
     const built = path.join(systemRoot, ARCHIVES_FOLDER, item.bundle);
     const gathered = item.start ? path.join(kept, item.bundle) : path.join(building, item.bundle);
     const taken = new Set(await readdir(gathered));
-    for (const name of await readdir(built)) {
+    for (const name of await namesIn(built)) {
       const info = await lstat(path.join(built, name));
       if (taken.has(name)) ctx.refused.push(`${path.join(ARCHIVES_FOLDER, item.bundle, name)}: also in its private bundle`);
       else if (!info.isDirectory() && fileProblem(info)) ctx.refused.push(`${path.join(ARCHIVES_FOLDER, item.bundle, name)}: ${fileProblem(info)}`);
+      else if (info.dev !== privateInfo.dev) ctx.refused.push(`${path.join(ARCHIVES_FOLDER, item.bundle, name)}: ${OTHER_FILESYSTEM}`);
     }
   }
   return items;
@@ -718,13 +740,16 @@ async function gatherStragglers(systemRoot, items, step) {
       await step(`removal: ${path.join(ARCHIVES_FOLDER, item.bundle)} to gather`);
     }
     const built = path.join(systemRoot, ARCHIVES_FOLDER, item.bundle);
-    const names = (await readdir(built)).sort((a, b) => Number(a === "lifecycle.json") - Number(b === "lifecycle.json") || a.localeCompare(b));
+    const names = (await namesIn(built)).sort((a, b) => Number(a === "lifecycle.json") - Number(b === "lifecycle.json") || a.localeCompare(b));
     for (const name of names) {
       await renameInto(systemRoot, path.join(built, name), path.join(assembling, name));
       await step(`removal: ${path.join(ARCHIVES_FOLDER, item.bundle, name)}`);
     }
     await syncDirectory(assembling);
-    await rmdir(built);
+    // Gone already where an earlier run stopped after removing it.
+    await rmdir(built).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+    });
     await removeEmptied(systemRoot, [path.join(ARCHIVES_FOLDER, path.dirname(item.bundle))]);
     await makePrivateFolder(path.dirname(privateBundle));
     await renameInto(systemRoot, assembling, privateBundle);
@@ -748,7 +773,7 @@ async function gatherStragglers(systemRoot, items, step) {
  */
 async function removeFormerCopies(systemRoot, { apply = true, report = () => {}, afterStep = noStep } = {}) {
   systemRoot = requireSystemRoot(systemRoot);
-  await privateFolder(systemRoot);
+  const privateInfo = await privateFolder(systemRoot);
   const step = async label => afterStep(label);
   const record = await readMoveRecord(systemRoot);
   // Only a copy release 20 finished left old copies, and only then did its editor run, and its archiver with it. A
@@ -761,7 +786,7 @@ async function removeFormerCopies(systemRoot, { apply = true, report = () => {},
     if (info && !info.isDirectory()) present.push(relative);
   }
   const ctx = planningContext(systemRoot);
-  const stragglers = copiedAll ? await archiveStragglers(systemRoot, ctx, new Set(record.copied)) : [];
+  const stragglers = copiedAll ? await archiveStragglers(systemRoot, ctx, new Set(record.copied), privateInfo) : [];
   for (const relative of ctx.skipped) {
     report("warning", `${relative} is not a bundle this release keeps in its finished store, nor one it can gather; it is left where it is.`);
   }

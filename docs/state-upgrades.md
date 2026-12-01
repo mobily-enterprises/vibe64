@@ -2795,8 +2795,12 @@ rename, what it left there: a bundle's private part kept while the bundle is
 built goes to the building area
 (`project-archives-building/<slug>/<bundle>.private-state`), and a bundle moved
 part way (its lifecycle journal still where it was built) is assembled in the
-building area from both halves and renamed into place whole. An entry in both
-halves, a link or a second name stops it, naming each path.
+building area from both halves and renamed into place whole. Its check refuses,
+naming each path, what would stop one of those renames: an entry in both
+halves, a link, a second name, an entry on another filesystem than
+`editor-private`, or a bundle's place in the building area already taken. The
+next apply finishes one stopped part way, gathering each bundle from where it
+stopped, its built half's folder gone or not.
 
 Then it deletes the record, or this release's mark of its move. On state this
 release's move reached, there is no old copy, and only the mark goes. Nothing is
