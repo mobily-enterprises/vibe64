@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
+import { configureVibe64Host, runVibe64Command } from "@local/vibe64-execution/server";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { Vibe64SessionRuntime } from "@local/vibe64-runtime/server/runtime";
 import {
@@ -1382,6 +1383,54 @@ test("a program that isn't installed reads as one plain sentence", async () => {
     const finished = await (await runner.start({ runtime, session })).completion;
     assert.equal(finished.status, "failed");
     assert.equal(finished.diagnostic, "Vibe64 couldn't find npm on this computer, so this step couldn't run.");
+  });
+});
+
+test("a step whose tool hid the runtime guard's refusal still ends with the blocked tool and its fix", async (t) => {
+  await withTemporaryRoot(async (targetRoot) => {
+    // A host with runtime packs, whose guard-bin python3 refuses a step that did not declare `python`: its refusal on
+    // stderr, and the tool and its Stack runtime in the record the command's environment names.
+    const packRoot = path.join(targetRoot, "runtime-packs");
+    await mkdir(path.join(packRoot, "guard-bin"), { recursive: true });
+    await writeFile(path.join(packRoot, "guard-bin", "python3"), [
+      "#!/bin/sh",
+      "echo 'Vibe64 runtime error: python3 requires runtime python.' >&2",
+      "record=\"${VIBE64_BLOCKED_TOOLS_FILE:-}\"",
+      "if [ -n \"$record\" ] && [ -f \"$record\" ] && [ -w \"$record\" ]; then printf 'python3\\tpython\\n' >> \"$record\"; fi",
+      "exit 127"
+    ].join("\n"), { mode: 0o755 });
+    configureVibe64Host({ runtimePackRoot: packRoot });
+    t.after(() => configureVibe64Host(null));
+    const { runtime, session } = await workspaceSession(targetRoot);
+    const runner = createWorkspaceSetupRunner({
+      async startWorkflow() { return { ok: true, workflow: { id: "6f0c2b8e-4d1a-4c3b-9e2f-1a2b3c4d5e6f" } }; },
+      async finishWorkflow() {},
+      project: {
+        // As `npm ci` building a native module through node-gyp: it keeps only its own line of what Python printed.
+        inspectWorkspaceSetup: () => readySetup({
+          steps: [{
+            argv: ["sh", "-c", "python3 --version 2>/dev/null || { echo \"gyp ERR! find Python - executable path is ''\" >&2; exit 1; }"],
+            label: "Install dependencies",
+            runtimeRequirements: ["nodejs", "cpp"],
+            workdir: "."
+          }]
+        }),
+        ...readyProject(),
+        async projectExecutionEnvironment() {
+          return { environment: {}, resourceConfigurationFingerprint: "e".repeat(64) };
+        }
+      },
+      runCommand: runVibe64Command
+    });
+
+    const finished = await (await runner.start({ runtime, session })).completion;
+    assert.equal(finished.status, "failed", finished.transcript);
+    assert.doesNotMatch(finished.transcript, /Vibe64 runtime error/u, "the step's tool hid the guard's own message");
+    const fix = "Blocked by Vibe64: python3 needs the Stack runtime `python`; add it to this step's `with` runtimes in genesis/stack.md.";
+    assert.equal(finished.diagnostic.split("\n").at(-1), fix);
+    const output = finished.transcript.split("\n");
+    assert.equal(output.at(-2), fix);
+    assert.equal(output.at(-1), "[Install dependencies] Failed.");
   });
 });
 

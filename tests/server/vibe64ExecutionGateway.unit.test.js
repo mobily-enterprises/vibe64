@@ -1917,6 +1917,60 @@ test("execution gateway blocks managed host tools when runtimes are explicitly e
   assert.match(result.output, /host npm was blocked/u);
 });
 
+// The host's guard-bin shim as the runtime guard's contract describes it: its refusal on stderr, and one line, the
+// tool and the Stack runtime that provides it, in the record the command's environment names.
+function runtimeGuardShim(tool, stackRuntime) {
+  return [
+    "#!/bin/sh",
+    `echo 'Vibe64 runtime error: ${tool} requires runtime ${stackRuntime}.' >&2`,
+    "record=\"${VIBE64_BLOCKED_TOOLS_FILE:-}\"",
+    `if [ -n "$record" ] && [ -f "$record" ] && [ -w "$record" ]; then printf '%s\\t%s\\n' ${tool} '${stackRuntime}' >> "$record"; fi`,
+    "exit 127"
+  ].join("\n");
+}
+
+test("a failed command names the tool the runtime guard refused it, though the tool that ran it hid the refusal", async (t) => {
+  const runtimeRoot = await mkdtemp(path.join(os.tmpdir(), "v64-runtime-guard-record-"));
+  const tempDirectory = await mkdtemp(path.join(os.tmpdir(), "v64-runtime-guard-temp-"));
+  t.after(() => Promise.all([runtimeRoot, tempDirectory].map((folder) => rm(folder, { recursive: true, force: true }))));
+  usePackRoot(t, runtimeRoot);
+  await writeExecutable(path.join(runtimeRoot, "guard-bin", "python3"), runtimeGuardShim("python3", "python"));
+  await writeExecutable(path.join(runtimeRoot, "guard-bin", "gh"), runtimeGuardShim("gh", ""));
+  // As node-gyp does: what the Python it tried printed is dropped, and only its own puzzling line is left.
+  const hidingTool = (tool) => `${tool} --version 2>/dev/null || { echo "gyp ERR! find Python - executable path is ''" >&2; exit 1; }`;
+
+  const result = await runVibe64Command({
+    command: "sh", args: ["-c", `${hidingTool("python3")}; ${hidingTool("python3")}`],
+    purpose: "source", runtimes: ["node26"], tempDirectory
+  });
+
+  assert.equal(result.ok, false, result.output);
+  assert.doesNotMatch(result.output, /Vibe64 runtime error/u, "the tool that ran python3 hid the guard's own message");
+  assert.deepEqual(result.blockedTools, [{ tool: "python3", runtime: "python" }]);
+  const lastLine = "Blocked by Vibe64: python3 needs the Stack runtime `python`.";
+  assert.equal(result.stderr.trimEnd().split("\n").at(-1), lastLine);
+  assert.equal(result.output.trimEnd().split("\n").at(-1), lastLine);
+  // The record lives only while its command runs.
+  assert.deepEqual(await readdir(tempDirectory), []);
+
+  // A tool no Stack runtime provides is named without a runtime to declare.
+  const github = await runVibe64Command({
+    command: "sh", args: ["-c", hidingTool("gh")], purpose: "source", runtimes: ["git"], tempDirectory
+  });
+  assert.deepEqual(github.blockedTools, [{ tool: "gh", runtime: "" }]);
+  assert.equal(github.output.trimEnd().split("\n").at(-1), "Blocked by Vibe64: gh is not available to this command.");
+
+  // A command that succeeds says nothing about a tool it tried and did without.
+  const recovered = await runVibe64Command({
+    command: "sh", args: ["-c", `python3 --version 2>/dev/null || echo 'built without Python'`],
+    purpose: "source", runtimes: ["node26"], tempDirectory
+  });
+  assert.equal(recovered.ok, true, recovered.output);
+  assert.equal(recovered.blockedTools, undefined);
+  assert.equal(recovered.stdout.trim(), "built without Python");
+  assert.deepEqual(await readdir(tempDirectory), []);
+});
+
 test("execution gateway owns GitHub transport and safe-directory env", async () => {
   const result = await runVibe64Command({
     command: process.execPath,
