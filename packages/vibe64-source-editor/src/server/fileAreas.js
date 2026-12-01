@@ -1,5 +1,5 @@
 import { createWriteStream } from "node:fs";
-import { lstat, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { VIBE64_UPLOAD_MAX_LABEL } from "@local/vibe64-core/shared";
@@ -7,6 +7,7 @@ import { isMissingPathError } from "@local/vibe64-core/server/core";
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { renameBeneath, rmBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { runVibe64AgentWriteExclusive } from "@local/vibe64-runtime/server/agentWriteLock";
 import { BACKUP_RETENTION_MS, withProjectBackupsLock, withProjectDropZoneLock } from "@local/vibe64-runtime/server/projectBackups";
@@ -44,6 +45,7 @@ import {
   withIncoming
 } from "./fileAreaIncoming.js";
 import { resolveTarget, transferEntry } from "./fileAreaTransfer.js";
+import { SOURCE_EDITOR_FILES } from "./sourceEditorPaths.js";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 
@@ -456,9 +458,11 @@ async function areaOperation(operation, context, input, readUpload) {
     case "mkdir":
       await ensureSourceEditorParentDirectory(context, relativePath);
       return { ok: true };
+    // The walk's checks name the refusals people see; the change itself goes through folders held open, so a
+    // folder swapped for a link after them refuses it instead of carrying it out of the area (filesBeneath).
     case "delete":
       await sourceEditorPathStats(sourceRoot, relativePath);
-      await rm(absoluteSourceEditorPath(sourceRoot, relativePath), { recursive: true });
+      await rmBeneath(sourceRoot, relativePath, { ...SOURCE_EDITOR_FILES, recursive: true });
       return { ok: true };
     case "rename": {
       await sourceEditorPathStats(sourceRoot, relativePath);
@@ -466,7 +470,7 @@ async function areaOperation(operation, context, input, readUpload) {
       await sourceEditorPathStats(sourceRoot, folderOf(destination));
       const target = absoluteSourceEditorPath(sourceRoot, destination);
       if (await pathExists(target)) throw existsError(path.posix.basename(destination));
-      await rename(absoluteSourceEditorPath(sourceRoot, relativePath), target);
+      await renameBeneath(sourceRoot, relativePath, destination, SOURCE_EDITOR_FILES);
       return { ok: true };
     }
   }

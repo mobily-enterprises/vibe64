@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
-import { lstat, mkdir } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { isMissingPathError } from "@local/vibe64-core/server/core";
-import { openFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import { mkdirBeneath, openFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64ErrorResponse } from "@local/vibe64-core/server/serverResponses";
 import { runVibe64Command } from "@local/vibe64-execution/server";
 import { writeSourceFileAtomic } from "@local/vibe64-project/server/projectEnvironmentFiles";
@@ -438,8 +438,10 @@ async function ensureSourceEditorParentDirectory(context = {}, parentRelativePat
     }, 403);
   }
   let currentPath = path.resolve(context.sourceRoot);
+  let below = "";
   for (const segment of parentPath.split("/").filter(Boolean)) {
     currentPath = absoluteSourceEditorPath(currentPath, segment);
+    below = below ? `${below}/${segment}` : segment;
     try {
       const stats = await lstat(currentPath);
       if (stats.isSymbolicLink()) {
@@ -456,7 +458,8 @@ async function ensureSourceEditorParentDirectory(context = {}, parentRelativePat
       if (!isMissingPathError(error)) {
         throw error;
       }
-      await mkdir(currentPath);
+      // Made inside the folder already checked, held open: one swapped for a link meanwhile refuses it.
+      await mkdirBeneath(context.sourceRoot, below, SOURCE_EDITOR_FILES);
       const stats = await lstat(currentPath);
       if (!stats.isDirectory() || stats.isSymbolicLink()) {
         throw sourceEditorError("Choose a source directory.", "vibe64_invalid_source_editor_directory", {
