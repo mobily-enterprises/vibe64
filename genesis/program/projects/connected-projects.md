@@ -70,7 +70,9 @@ project-relative path in the consumer, outside `.git`, with no traversal,
 absolute path, drive prefix, backslash or control character. Settings never
 stores an empty script and clears it when a non-custom type is explicitly selected. Stack
 declares the custom runtime and runner, such as
-``- Custom runner with `nodejs` `cpp`: `node` ``. The existing preparer appends
+``- Custom runner with `nodejs` `cpp` `python`: `node` `` for a script that
+builds a Node.js native module (node-gyp runs Python to configure it, so `cpp`
+alone is not enough). The existing preparer appends
 the absolute script path and `--phase`, `--source-root`, `--project-root`,
 `--sources-file` and `--repository` arguments. Runtime inspection verifies the
 script exists within the consumer using the existing symlink guard. Configuration does not introduce

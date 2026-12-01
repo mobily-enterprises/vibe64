@@ -13,6 +13,11 @@ ordinary PATH and does not require a Nix installation. Kotlin's pack runs
 Gradle on PATH: a Kotlin project whose commands run them declares `java` too.
 Rust links with the computer's C compiler (`cc`). Projects needing native
 extensions or Go C integration also declare their required build toolchain.
+A Node.js package that builds a native module when it installs (node-gyp, for a
+package with no prebuilt binary for the platform, such as `node-pty`) needs both
+`cpp` and `python` on the steps that install or rebuild it, and on the
+`- Runtimes:` line of `## Deployment` when Deployment installs it: node-gyp runs
+Python to configure the build, so with `cpp` alone it fails asking for Python.
 Every Java program a managed command starts keeps its temporary files, among
 them the native libraries of SQLite's JDBC driver, Netty or JNA, in the
 command's temporary folder (for the AI's commands, the session's own; for a

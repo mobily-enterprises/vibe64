@@ -38,10 +38,11 @@ For laptop development, export these variables with ordinary local checkout
 paths before running the development command. Do not set them in Staging Env.
 Keep each selected checkout prepared with its own normal dependency setup.
 Public's **Workspace setup** installs dependencies and rebuilds its native terminal
-dependency with the declared Node and C++ runtimes. If Preview reports a missing
+dependency with the declared Node, C++ and Python runtimes (node-gyp runs Python
+to configure that build). If Preview reports a missing
 `node-pty` binary, let the assistant finish and use **Prepare workspace** or
-**Retry** to run that setup. An ordinary managed command may lack the C++ tools
-that the setup operation declares.
+**Retry** to run that setup. An ordinary managed command may lack the C++ and
+Python tools that the setup operation declares.
 
 Vibe64 owns its own source, so it does not need `VIBE64_PUBLIC_SOURCE_ROOT`.
 The selected Genesis repository supplies both compiler and Stack packages.
