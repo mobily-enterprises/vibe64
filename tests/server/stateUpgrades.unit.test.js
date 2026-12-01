@@ -309,7 +309,8 @@ test("apply backs up and upgrades the connection without changing credentials or
   const { loginId, ...remaining } = JSON.parse(await readFile(f.markerPath, "utf8"));
   assert.equal(typeof loginId, "string");
   assert.deepEqual(remaining, JSON.parse(original));
-  const backup = path.join(f.systemRoot, "upgrades/backups", id, "codex-status.json");
+  // Written in the same apply before the stores' move, which takes it into the private state with the other backups.
+  const backup = path.join(f.systemRoot, "editor-private/upgrades/backups", id, "codex-status.json");
   assert.equal(await readFile(backup, "utf8"), original);
   assert.equal((await stat(backup)).mode & 0o777, 0o600);
   assert.equal((await stat(f.markerPath)).mode & 0o777, 0o600);
@@ -873,9 +874,11 @@ test("personal assistant boundary preserves all legacy and private bytes while c
     assert.equal(metadata.mtimeMs, original.metadata.mtimeMs);
   }
   assert.deepEqual(JSON.parse(await readFile(legacyPath, "utf8")), { colleagueName: "Ada" });
-  assert.deepEqual(await readFile(path.join(f.systemRoot, "upgrades/backups", workspaceAssistantNameOnlyId, "before/assistant-settings.json")),
+  // Backups written in the same apply before the stores' move go into the private state with the stores.
+  assert.deepEqual(await readFile(path.join(f.systemRoot, "editor-private/upgrades/backups", workspaceAssistantNameOnlyId, "before/assistant-settings.json")),
     originals.find(({ filename }) => filename === legacyPath).bytes);
-  await assert.rejects(stat(path.join(f.systemRoot, "upgrades/backups", personalPreferencesId)), { code: "ENOENT" });
+  await assert.rejects(stat(path.join(f.systemRoot, "editor-private/upgrades/backups", personalPreferencesId)), { code: "ENOENT" });
+  await assert.rejects(stat(path.join(f.systemRoot, "upgrades/backups")), { code: "ENOENT" });
   await assert.rejects(stat(path.join(f.systemRoot, "assistant-preferences/MTAwMA/coding.json")), { code: "ENOENT" });
 });
 
