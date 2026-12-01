@@ -405,25 +405,30 @@ function createGoogleServices(g) {
 
   /**
    * Every secret a Cloud Run service or a group's machines run now (the service's template, the group's current
-   * template), whoever made them, with the versions each names: what a live Deploy's clean-up keeps.
-   * @returns {Promise<Map<string, Set<string>>>} by secret id
+   * template), whoever made them, with the versions each names (`used`): what a live Deploy's clean-up keeps; and the
+   * accounts of the deployment's services, each with the secrets it runs (`accounts`): who keeps reading them.
+   * @param {string} deploymentId
+   * @returns {Promise<{ used: Map<string, Set<string>>, accounts: Map<string, Set<string>> }>} versions by secret id; secret ids by account
    */
-  async function secretsInUse() {
+  async function secretsInUse(deploymentId) {
     const [services, groups] = await Promise.all([
       listAll("run", `v2/${P}/locations/${region}/services`, "services"),
       listAll("compute", `compute/v1/${P}/regions/${region}/instanceGroupManagers`, "items", {}, { pageSize: "maxResults" })
     ]);
     const templates = new Map((groups.length > 0 ? await templatesOf() : []).map((template) => [template.name, template]));
-    const envs = [
-      ...services.flatMap((one) => (one.template?.containers ?? []).map((container) => container.env ?? [])),
-      ...groups.map((group) => templates.get(last(group.instanceTemplate))).filter(Boolean).map((template) => readTemplate(template).env)
+    const runs = [
+      ...services.map((one) => ({ labels: one.labels, email: one.template?.serviceAccount, env: (one.template?.containers ?? []).flatMap((container) => container.env ?? []) })),
+      ...groups.map((group) => templates.get(last(group.instanceTemplate))).filter(Boolean)
+        .map((template) => ({ labels: template.properties?.labels, email: template.properties?.serviceAccounts?.[0]?.email, env: readTemplate(template).env }))
     ];
     const used = new Map();
-    for (const ref of envs.flat().map((entry) => entry.valueSource?.secretKeyRef).filter(Boolean)) {
-      const id = last(ref.secret);
-      used.set(id, (used.get(id) ?? new Set()).add(String(ref.version ?? "latest")));
+    const accounts = new Map();
+    for (const { labels, email, env } of runs) {
+      const refs = env.map((entry) => entry.valueSource?.secretKeyRef).filter(Boolean);
+      for (const ref of refs) used.set(last(ref.secret), (used.get(last(ref.secret)) ?? new Set()).add(String(ref.version ?? "latest")));
+      if (email && labels?.[LABEL.deployment] === deploymentId) accounts.set(email, new Set([...(accounts.get(email) ?? []), ...refs.map((ref) => last(ref.secret))]));
     }
-    return used;
+    return { used, accounts };
   }
 
   return { servicesNow, readRefresh, createService, releaseService, putSettings, changeService, deleteService, secretsInUse };

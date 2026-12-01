@@ -976,11 +976,15 @@ A Deploy given `secrets`:
    (mobilynet's) and is not given again, so a Deploy ends; the next Deploy gives
    the new list to the services it goes to;
 5. once live, tells the provider the revisions the services run (`deployed`):
-   AWS moves its own staging label `VIBE64DEPLOYED` onto them and deletes,
-   recoverable for a week, a removed secret and a service's JSON secret of
-   before that no service runs; Google destroys every version but the pinned
-   and the latest, and deletes what no service runs. A failure is said and
-   never fails the Deploy; the next live one tells it again.
+   AWS moves its own staging label `VIBE64DEPLOYED` onto them, narrows each
+   service's role to the secrets it runs, and deletes, recoverable for a week,
+   a removed secret and a service's JSON secret of before that no service runs;
+   Google takes each secret from the accounts of the deployment's services that
+   no longer run it, destroys every version but the pinned and the latest, and
+   deletes what no service runs. So a scope narrowed takes a service's read away
+   once the Deploy is live, while what it ran stays readable until then (a
+   revision ECS puts back, a machine of the version before). A failure is said
+   and never fails the Deploy; the next live one tells it again.
 
 A Deploy without `secrets` gives the Production Env's values as each service's
 own, as before. A host that held sealed copies moves each to the provider
@@ -1017,12 +1021,19 @@ named with why.
   `vibe64/<deployment id>/secrets/<NAME>`, tagged as the deployment's; a set
   makes the version named by a UUID of the engine's key, a removal tags it.
   ECS references `arn:::versionId`; a machine's spec names each secret's ARN and
-  version with an empty key. Each is listed by its own DescribeSecret, as
-  ListSecrets may answer what it held minutes ago.
+  version with an empty key. Each service starts with a role of its own (its
+  tasks' execution role, or its machines' role and instance profile), which
+  reads by ARN the secrets its spec names and no other service's: a refresh
+  adds those it gives, and once live what the service no longer runs is taken
+  away; a deleted service's role reads none, and the two roles every service
+  shared before (each reading `vibe64/<deployment id>/*`) read none once a
+  Deploy is live. Each is listed by its own DescribeSecret, as ListSecrets may
+  answer what it held minutes ago.
 - **Google:** one Secret Manager secret per name and deployment,
   `<deployment id>-<NAME>`, labelled; a removal labels it and keeps its
   versions. Cloud Run names the version, a machine's metadata names it, and
-  each service's own account reads it.
+  each service's own account reads it, shared with it as it is given the
+  secret and taken from it once a live Deploy finds it no longer runs it.
 
 ## An App Service's count
 
@@ -1445,6 +1456,12 @@ refreshed once.
 - **Reaches.** A security group rule opens the reached service's port to the
   reaching service's group; each database's group lets in the services linked
   to it.
+- **Roles.** The build has the deployment's one role; each service has its
+  own, made as it is first given what it runs: its tasks' execution role (pull
+  the deployment's images, write its logs) or its machines' role with their
+  instance profile (the same, its private names, its readiness, its own spec
+  alone), each reading by ARN only the secrets its service runs (Production's
+  secrets above).
 - **Resources.** `postgresql` is RDS for PostgreSQL and `mysql` RDS for MariaDB
   (a standby copy is Multi-AZ), private, encrypted, backed up for 7 days, its
   login kept by RDS in Secrets Manager; deleting one takes a final snapshot. A

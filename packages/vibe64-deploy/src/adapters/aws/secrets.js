@@ -9,8 +9,9 @@
 // Services are given references, never values (services.js): each listed secret at its version, ECS's
 // `<arn>:::<versionId>` and a machine's spec with an empty key, the whole of the secret (machine.sh). Once a Deploy is
 // live, `deployed` moves the adapter's own staging label VIBE64DEPLOYED to each version it pinned, so none is a version
-// Secrets Manager drops past its 100, and deletes, recoverable for a week, each removed secret and each service's
-// JSON secret of before (`vibe64/<id>/services/<item>`) that no service runs.
+// Secrets Manager drops past its 100, takes from each service's role the read of every secret it no longer runs
+// (services.js narrowSecretReads), and deletes, recoverable for a week, each removed secret and each service's JSON
+// secret of before (`vibe64/<id>/services/<item>`) that no service runs.
 //
 // ListSecrets may answer what it held up to five minutes ago (AWS's API reference), so it only finds the names: each
 // secret's version, tags and deletion are read with DescribeSecret, which answers what it holds now. A secret made
@@ -93,9 +94,10 @@ function secretRevisionsOf(ctx, spec) {
  * which AWS has none of.
  * @param {any} ctx
  * @param {{ deploymentId?: string, app?: string, vps?: string }} where
- * @param {() => Promise<Set<string>>} secretsInUse the ARNs of the secrets the deployment's services run now
+ * @param {() => Promise<Set<string>>} narrowReads once live, narrows each service's role to the secrets it runs
+ *   (services.js narrowSecretReads), answering their ARNs
  */
-function secretsOf(ctx, where, secretsInUse) {
+function secretsOf(ctx, where, narrowReads) {
   if (!where?.deploymentId) return null;
   const { id, app, environment } = ctx.own();
   if (where.deploymentId !== id || (where.app !== undefined && where.app !== app)) {
@@ -166,8 +168,9 @@ function secretsOf(ctx, where, secretsInUse) {
           SecretId: described.ARN, VersionStage: DEPLOYED_STAGE, MoveToVersionId: revision, ...(from ? { RemoveFromVersionId: from } : {})
         });
       }
-      // What none of the services runs: a removed secret this Deploy no longer gave, a service's JSON secret of before.
-      const inUse = await secretsInUse();
+      // Each service's role reads what it runs alone, then what none of them runs goes: a removed secret this Deploy no
+      // longer gave, a service's JSON secret of before.
+      const inUse = await narrowReads();
       const prefix = deploymentPrefix(ctx);
       for (const one of await secretsUnder(ctx, prefix)) {
         const [kind, key] = one.Name.slice(prefix.length).split("/");
