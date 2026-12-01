@@ -13,6 +13,7 @@ import { createStateUpgradePlan, publishStateUpgradeFiles } from "@local/vibe64-
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { upgradeChatHistoryRevisions, upgradeChatHistorySegments, upgradeChatTranscriptLogs } from "@local/vibe64-runtime/server/chatTranscriptLogUpgrade";
 import { upgradeAgentRunHistory } from "@local/vibe64-runtime/server/agentRunHistoryUpgrade";
+import { SESSION_ARCHIVE_TIMEOUT_MS, sessionArchiveTimeoutMs } from "@local/vibe64-runtime/server/sessionRecordRules";
 
 const chatUpgradeId = "20261124-chat-transcript-log";
 const movedNote = '{"version":2,"movedTo":"transcript.jsonl"}\n';
@@ -265,6 +266,16 @@ test("a chat still in the per-turn layout once its upgrade is recorded is refuse
   assert.equal(await readFile(ledgerPath, "utf8"), ledger, "nothing is recorded begun");
   assert.equal(await readFile(path.join(store.paths("2026-10-01_10-00-00_0000").conversationLogRoot, "transcript.json"), "utf8"), original,
     "nothing changed");
+});
+
+// An upgrade extracts, checks and repacks every archive, however big: a fixed minute would stop a big one part way,
+// in an apply that prepares again after its first change as in its check. Each tar run on an archive gets a minute and
+// a second for each MiB of it, still ending a hang.
+test("each tar run on a session archive gets a minute and a second for each MiB of the archive", () => {
+  assert.equal(SESSION_ARCHIVE_TIMEOUT_MS, 60_000);
+  assert.equal(sessionArchiveTimeoutMs(0), 60_000);
+  assert.equal(sessionArchiveTimeoutMs(1), 61_000);
+  assert.equal(sessionArchiveTimeoutMs(600 * 1024 * 1024), 660_000);
 });
 
 test("a standalone check reads and refuses every archived chat as an apply does, without repacking an archive", async t => {
