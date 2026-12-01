@@ -123,11 +123,14 @@ A project's JSKIT pins are the `@jskit-ai/*` versions in its `package.json`
 and `package-lock.json`.
 
 - This repository, and a platform built on it, takes its JSKIT and Genesis
-  pins only from the one lockstep pin run (`jskit-release pin`) that follows
-  each JSKIT or Genesis release and moves every dependent repository's pins
-  together, the JSKIT starter apps' included. A platform's own release ships
-  the pins it finds: it releases and pins neither JSKIT nor Genesis. Never move
-  them in development.
+  pins only from the one lockstep pin run that follows each JSKIT or Genesis
+  release: the maintainers' pin-run command, which runs `jskit-release pin`
+  and its checks for every dependent repository together, the JSKIT starter
+  apps' included, and commits each one's pins. Never move them by hand (a
+  hand-run `jskit-release pin`, `npm install` or `npm run jskit:update` of a
+  JSKIT or Genesis package), in a session, or in development. A platform's own
+  release ships the pins it finds: it releases and pins neither JSKIT nor
+  Genesis.
 - A user project moves its own JSKIT pins only with `npm run jskit:update`;
   how a JSKIT copy connected to it meets those pins is in
   [`docs/colleague-usage/connected-jskit-pins.md`](docs/colleague-usage/connected-jskit-pins.md).
