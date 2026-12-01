@@ -1370,13 +1370,13 @@ test("no unit sees the workspace's Staging area, and of its services each sees o
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedServicesLines\(owner, \{ serviceFolder, sessionFolders \}\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 
-// Two more places hold what only one unit may read, and every session runs as the daemon that owns them: the values a
-// person gives a session's secret questions (one folder per session in the sessions' secrets folder), and
-// each execution's receipt (its command and whole environment, until its runner takes it, and a service's private
-// folder). Every unit for the daemon or a person sees the sessions' secrets folder as an empty, read-only folder with
-// only its own session's folder bound back, and every execution sees the receipts' folder with only its own receipt.
+// Each execution's receipt (its command and whole environment, until its runner takes it, and a service's private
+// folder) is its own alone: every execution sees the receipts' folder with only its own receipt, since the editor's own
+// jobs carry its credentials there. The values a person gives a session's secret questions (one folder per session in
+// the sessions' secrets folder) are the workspace's, as its sessions are one another's: every execution sees them, and a
+// managed service, which needs none, sees the sessions' secrets folder as an empty, read-only folder.
 // tests/server/sessionEscapesHost.unit.test.js makes the reads on a real systemd.
-test("every unit sees only its own session's given values, and every execution only its own receipt", async () => {
+test("every execution sees only its own receipt and every session's given values, and a managed service none", async () => {
   const owner = { home: `/home/${daemonUser("acme")}`, username: daemonUser("acme") };
   const services = path.join(MANAGED_ROOT, "acme", "services");
   const unit = managedServiceUnit({ owner, serviceFolder: "postgresql", servicePath: "/usr/bin",
@@ -1402,7 +1402,7 @@ test("every unit sees only its own session's given values, and every execution o
   }
   const source = await helperSource();
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
-  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : sessionSecretsLines\(owner, sessionTemp\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+  assert.doesNotMatch(args, /sessionSecretsLines/u);
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : executionReceiptLines\(owner, receiptRoot\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 

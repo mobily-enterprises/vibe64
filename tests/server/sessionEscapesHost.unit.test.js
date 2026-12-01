@@ -391,11 +391,11 @@ async function untilExists(file, ms = 30_000) {
   return existsSync(file);
 }
 
-// A private value a person gives one session's secret questions is a file of the daemon's, which every session runs
-// as. Kept in that session's own temporary folder (in the workspace's temporary folder), every other session of every
-// project read it, a unit that had started before the value was given among them. The session's own units read it, as
-// its AI is told to, by the path it is given.
-test("a session reads no other session's given private value, and its own still", { skip }, async (t) => {
+// A private value a person gives one session's secret questions is a file of the daemon's, in that session's own folder
+// of the sessions' secrets folder. A workspace is one trust domain, its sessions one another's: every session reads it,
+// a unit that had started before the value was given among them, and the session's own units read it, as its AI is
+// told to, by the path it is given.
+test("a session reads another session's given private value, as one workspace's sessions may, and its own", { skip }, async (t) => {
   const workspace = owner.slice(owner.indexOf("_") + 1);
   const temp = path.join(MANAGED_ROOT, workspace, "tmp");
   const sessions = path.join(temp, `proof-sessions-${randomUUID()}`);
@@ -442,11 +442,11 @@ test("a session reads no other session's given private value, and its own still"
     unitOfNoSession: noSession.stdout.includes(value),
     ownSession: own.stdout.trim()
   }, {
-    earlierUnitOfAnotherSession: false,
-    laterUnitOfAnotherSession: false,
-    unitOfNoSession: false,
+    earlierUnitOfAnotherSession: true,
+    laterUnitOfAnotherSession: true,
+    unitOfNoSession: true,
     ownSession: value
-  }, `${file}\n${own.stderr}`);
+  }, `${file}\n${before.stderr}\n${later.stderr}\n${own.stderr}`);
 });
 
 // Root hands each execution its command, with its whole environment, in a receipt in the daemon's runtime folder; the
