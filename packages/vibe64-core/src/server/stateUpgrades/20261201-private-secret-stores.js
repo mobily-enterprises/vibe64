@@ -12,7 +12,7 @@ import { moveFormerStores } from "../privateStores.js";
 // installation whose ledger has every upgrade before this one.
 export default {
   id: "20261201-private-secret-stores",
-  async run({ systemRoot, apply, report, plan = null, backupRoot, privateStoresStep = null }) {
+  async run({ systemRoot, apply, report, plan = null, backupRoot, privateStoresStep = async () => {} }) {
     const kept = apply && plan ? plan.take(backupRoot) : null;
     const { moved, planned } = await moveFormerStores(systemRoot, { apply, report, planned: kept?.planned ?? null,
       afterStep: privateStoresStep });

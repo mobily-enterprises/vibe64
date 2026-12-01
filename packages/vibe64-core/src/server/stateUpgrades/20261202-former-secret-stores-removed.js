@@ -10,7 +10,7 @@ import { removeFormerCopies } from "../privateStores.js";
 // place, so no backup is needed; a retry deletes what is left.
 export default {
   id: "20261202-former-secret-stores-removed",
-  async run({ systemRoot, apply, report, privateStoresStep = null }) {
+  async run({ systemRoot, apply, report, privateStoresStep = async () => {} }) {
     const { removed } = await removeFormerCopies(systemRoot, { apply, report, afterStep: privateStoresStep });
     if (apply) report("info", `${removed} old file(s) release 20 copied deleted from below the state root, unread.`);
   }

@@ -53,6 +53,9 @@ const ARCHIVES_FOLDER = "project-archives";
 const ARCHIVES_BUILDING_FOLDER = "project-archives-building";
 const PRIVATE_STATE_PART = "private-state";
 
+/** An apply's step hook when none is given: a test's hook stops an apply after a step. */
+async function noStep() {}
+
 function requireSystemRoot(systemRoot) {
   if (!path.isAbsolute(systemRoot || "") || path.resolve(systemRoot) === path.parse(systemRoot).root) {
     throw new Error("The private stores require an absolute, non-root Vibe64 system directory.");
@@ -278,12 +281,30 @@ async function finishedBundles(ctx) {
 // The stores whose files sit beside what stays, each gathered once into its own folder below editor-private, with the
 // shape of each path (below that folder) release 20's copy wrote there, and the old folders a move may empty.
 const GATHERED_STORES = Object.freeze([
-  Object.freeze({ id: "ai-connections", label: "AI connection key file(s)", folder: "ai-connections", list: aiConnectionFiles,
-    shape: /^(connections\.json|[^/]+\/[^/]+\/connection\.json)$/u, emptied: () => [] }),
-  Object.freeze({ id: "env", label: "Development Env value file(s)", folder: PROJECTS_FOLDER, list: envValueFiles,
-    shape: /^[^/]+\/env\/user-values\.json$/u, emptied: relative => [path.dirname(relative)] }),
-  Object.freeze({ id: "colleague", label: "Colleague transcript(s)", folder: "colleague", list: colleagueTranscriptFiles,
-    shape: /^[^/]+\/(conversation\.json|learn\/[^/]+\.json)$/u, emptied: () => [] })
+  Object.freeze({
+    id: "ai-connections",
+    label: "AI connection key file(s)",
+    folder: "ai-connections",
+    list: aiConnectionFiles,
+    shape: /^(connections\.json|[^/]+\/[^/]+\/connection\.json)$/u,
+    emptied: () => []
+  }),
+  Object.freeze({
+    id: "env",
+    label: "Development Env value file(s)",
+    folder: PROJECTS_FOLDER,
+    list: envValueFiles,
+    shape: /^[^/]+\/env\/user-values\.json$/u,
+    emptied: relative => [path.dirname(relative)]
+  }),
+  Object.freeze({
+    id: "colleague",
+    label: "Colleague transcript(s)",
+    folder: "colleague",
+    list: colleagueTranscriptFiles,
+    shape: /^[^/]+\/(conversation\.json|learn\/[^/]+\.json)$/u,
+    emptied: () => []
+  })
 ]);
 
 const gatheringFolder = store => `.${store.folder}-gathering`;
@@ -371,9 +392,11 @@ async function copyLeftovers(ctx) {
       for (const name of await readdir(path.join(root, inside))) {
         const child = path.join(inside, name);
         const entry = await lstat(path.join(root, child));
-        if (entry.isDirectory()) await walk(child);
-        else if (!entry.isFile()) ctx.refused.push(`${label(child)}: ${kindProblem(entry)}`);
-        else if (!TEMPORARY_FILE.test(name) && !fits(child)) {
+        if (entry.isDirectory()) {
+          await walk(child);
+        } else if (!entry.isFile()) {
+          ctx.refused.push(`${label(child)}: ${kindProblem(entry)}`);
+        } else if (!TEMPORARY_FILE.test(name) && !fits(child)) {
           ctx.refused.push(`${label(child)}: not what release 20's copy writes there`);
         }
       }
@@ -495,7 +518,7 @@ async function requireSame(systemRoot, file, { dev, ino }) {
 }
 
 async function applyMove(systemRoot, plan, { report, afterStep }) {
-  const step = async label => afterStep?.(label);
+  const step = async label => afterStep(label);
   let moved = 0;
   if (plan.record !== "moving") {
     for (const root of plan.leftovers) await rm(root, { recursive: true, force: true });
@@ -503,8 +526,11 @@ async function applyMove(systemRoot, plan, { report, afterStep }) {
       report("info", `Deleted what release 20's copy left part way in the editor's private state (${plan.leftovers.length} ` +
         "place(s)), unread: release 19 kept using the stores below the state root, which move now.");
     }
-    await writeJsonFileAtomic(privateStatePath(systemRoot, MOVE_RECORD_FILE), { version: 2, moving: true },
-      { directoryMode: FOLDER_MODE, fileMode: FILE_MODE });
+    await writeJsonFileAtomic(
+      privateStatePath(systemRoot, MOVE_RECORD_FILE),
+      { version: 2, moving: true },
+      { directoryMode: FOLDER_MODE, fileMode: FILE_MODE }
+    );
     await step("move: begun");
   }
   for (const { store: id, files } of plan.gathers) {
@@ -561,14 +587,14 @@ async function applyMove(systemRoot, plan, { report, afterStep }) {
  * Moves the stores an editor before 1 Dec 2026 kept below the state root (where every session reads and writes) into
  * the editor's private state, by rename, as this file's header says. With apply false it only inspects and reports,
  * refusing what an apply refuses. planned, a plan this returned for a check, is reused by the apply when nothing it
- * read has changed since. afterStep(label), when given, runs after each step of an apply (each rename, and the mark of
+ * read has changed since. afterStep(label) runs after each step of an apply (each rename, and the mark of
  * a move begun). Run as the editor's account, with its writers stopped. Reports counts and paths, never a value.
  * @param {string} systemRoot
  * @param {{ apply?: boolean, report?: (level: string, message: string) => void, planned?: object | null,
- *   afterStep?: ((label: string) => Promise<void> | void) | null }} [options]
+ *   afterStep?: (label: string) => Promise<void> | void }} [options]
  * @returns {Promise<{ moved: number, planned: object }>}
  */
-async function moveFormerStores(systemRoot, { apply = true, report = () => {}, planned = null, afterStep = null } = {}) {
+async function moveFormerStores(systemRoot, { apply = true, report = () => {}, planned = null, afterStep = noStep } = {}) {
   systemRoot = requireSystemRoot(systemRoot);
   let reused = planned && await planStillHolds(planned) ? planned : null;
   if (!reused) {
@@ -717,13 +743,13 @@ async function gatherStragglers(systemRoot, items, step) {
  * only inspects and reports. Run as the editor's account, with its writers stopped.
  * @param {string} systemRoot
  * @param {{ apply?: boolean, report?: (level: string, message: string) => void,
- *   afterStep?: ((label: string) => Promise<void> | void) | null }} [options]
+ *   afterStep?: (label: string) => Promise<void> | void }} [options]
  * @returns {Promise<{ removed: number }>}
  */
-async function removeFormerCopies(systemRoot, { apply = true, report = () => {}, afterStep = null } = {}) {
+async function removeFormerCopies(systemRoot, { apply = true, report = () => {}, afterStep = noStep } = {}) {
   systemRoot = requireSystemRoot(systemRoot);
   await privateFolder(systemRoot);
-  const step = async label => afterStep?.(label);
+  const step = async label => afterStep(label);
   const record = await readMoveRecord(systemRoot);
   // Only a copy release 20 finished left old copies, and only then did its editor run, and its archiver with it. A
   // partial record (its copy stopped part way) is what this release's move deletes first; in a check run beside that
