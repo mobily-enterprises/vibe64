@@ -22,6 +22,19 @@ const CONTINUES_IN_MS = 3_000;
 test("a Claude goal whose turn ended at its AI account's usage limit continues by itself, once, once the limit has reset", { timeout: 60_000 }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
+    // A busy host, as a whole run's other files make it: the server handles the end of the turn that met the limit only
+    // after that limit's reset, when its goal continues (CONTINUES_IN_MS after Claude met it). The turn ends once that
+    // continuation (the limit-reset timer's work, which runs through the project's context) has run.
+    await h.holdLimitedTurnEnd();
+    const runInProjectContext = h.project.runInProjectContext;
+    h.project.runInProjectContext = async (slug, operation) => {
+      h.project.runInProjectContext = runInProjectContext;
+      try {
+        return await operation();
+      } finally {
+        await h.endLimitedTurn();
+      }
+    };
     const limited = await h.startRunningGoal("Until the usage limit: every check succeeds",
       { limit: usageLimit(CONTINUES_IN_MS - LIMIT_RESET_MARGIN_MS) });
     const commandsBefore = await h.goalCommands();
