@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import fsPromises, { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
+import fsPromises, { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -427,22 +427,34 @@ test("on state release 20 copied, the removal gathers once what its archiver lef
   assert.equal(await exists(f.privatePath(`project-archives-building/${PART_WAY}`)), false);
 });
 
-/**
- * Makes each entry below folder report another device than it is on, as a mount there would: no test can mount a
- * second filesystem below its state root without privileges. Every module's lstat is node:fs/promises's export, which
- * syncBuiltinESMExports updates; it is put back after the test.
- */
+// No test can mount anything below its state root without privileges, so these make what a mount there would show:
+// every module's lstat and readFile are node:fs/promises's exports, which syncBuiltinESMExports updates, and each is
+// put back after the test.
+function replaceFsPromise(t, name, replace) {
+  const real = fsPromises[name];
+  fsPromises[name] = replace(real);
+  syncBuiltinESMExports();
+  t.after(() => {
+    fsPromises[name] = real;
+    syncBuiltinESMExports();
+  });
+}
+
+/** Each entry below folder reports another device than it is on: a second filesystem mounted at folder. */
 function onAnotherFilesystem(t, folder) {
-  const real = fsPromises.lstat;
-  fsPromises.lstat = async (file, ...rest) => {
+  replaceFsPromise(t, "lstat", real => async (file, ...rest) => {
     const info = await real(file, ...rest);
     if (String(file).startsWith(`${folder}${path.sep}`)) info.dev += 1;
     return info;
-  };
-  syncBuiltinESMExports();
-  t.after(() => {
-    fsPromises.lstat = real;
-    syncBuiltinESMExports();
+  });
+}
+
+/** /proc/self/mountinfo names one more mount, at folder, of the filesystem it is on (a bind mount): same device. */
+function onAnotherMount(t, folder) {
+  replaceFsPromise(t, "readFile", real => async (file, ...rest) => {
+    const text = await real(file, ...rest);
+    if (file !== "/proc/self/mountinfo") return text;
+    return `${text}9999 1 0:0 / ${folder.replaceAll(" ", "\\040")} rw,relatime - none bind rw\n`;
   });
 }
 
@@ -464,6 +476,42 @@ test("a bundle moved part way whose built half is on another filesystem than the
   await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, report: f.report }), refused);
   await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report }), refused);
   await assertUnchanged(f, ledger);
+});
+
+// rename refuses to cross mounts (EXDEV) even of one filesystem, which st_dev does not tell apart; the move's mark, or
+// the begun removal, would come first.
+const mountsNamed = () => readFile("/proc/self/mountinfo", "utf8").then(() => true, () => false);
+
+test("a store that moves on another mount of the private state's filesystem (a bind mount) is refused by the check, as another filesystem is", async t => {
+  if (!await mountsNamed()) {
+    t.skip("Only Linux's /proc names each mount");
+    return;
+  }
+  const onMount = error => (error.cause ?? error).code === "vibe64_private_stores_refused" &&
+    error.message.includes(`${BUNDLE}: on another filesystem than the editor's private state`);
+  const f = await stateBeforeTheMove(t);
+  const ledger = await readFile(f.ledgerPath, "utf8");
+  onAnotherMount(t, await realpath(f.statePath(path.dirname(BUNDLE))));
+  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, report: f.report }), onMount);
+  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report }), onMount);
+  assert.equal(await readFile(f.ledgerPath, "utf8"), ledger, "nothing is recorded begun");
+  assert.deepEqual((await readdir(f.privatePath(""))).sort(), ["upgrades"], "no mark of a move begun, and nothing moved");
+});
+
+test("a bundle moved part way whose built half is on another mount of the private state's filesystem is refused by the check", async t => {
+  if (!await mountsNamed()) {
+    t.skip("Only Linux's /proc names each mount");
+    return;
+  }
+  const g = await stateRelease20Copied(t);
+  await put(g.systemRoot, partWayFiles);
+  const removalLedger = await readFile(g.ledgerPath, "utf8");
+  onAnotherMount(t, await realpath(g.statePath(`project-archives/${PART_WAY}`)));
+  const partWayOnMount = error => (error.cause ?? error).code === "vibe64_private_stores_refused" &&
+    error.message.includes(`project-archives/${PART_WAY}/source.tgz: on another filesystem than the editor's private state`);
+  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: g.systemRoot, report: g.report }), partWayOnMount);
+  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: g.systemRoot, apply: true, report: g.report }), partWayOnMount);
+  await assertUnchanged(g, removalLedger);
 });
 
 test("a bundle moved part way whose place in the building area is taken is refused by the check, naming it, and nothing changes", async t => {
