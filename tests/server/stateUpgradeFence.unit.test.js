@@ -37,15 +37,15 @@ async function stateBeforeRevisions(t) {
   const baseline = JSON.parse(await readFile(ledgerPath, "utf8"));
   const ids = baseline.applied.map(entry => entry.id);
   assert.deepEqual(ids.slice(-5), [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID]);
-  const ledger = { version: 1, applied: baseline.applied.slice(0, -4) };
+  const ledger = { version: 1, applied: baseline.applied.slice(0, -5) };
   await writeFile(ledgerPath, JSON.stringify(ledger));
   return {
     systemRoot,
     ledgerPath,
     readLedger: async () => JSON.parse(await readFile(ledgerPath, "utf8")),
     // Release 20 knows every upgrade up to the stores' move; release 19 every one before it.
-    release20Ids: ids.slice(0, -2),
-    release19Ids: ids.slice(0, -3)
+    release20Ids: ids.slice(0, -3),
+    release19Ids: ids.slice(0, -4)
   };
 }
 
