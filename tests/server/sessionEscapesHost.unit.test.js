@@ -655,13 +655,13 @@ function proofSessions(t) {
   const sourceOf = (name) => path.join(root, name, "sessions", "active", `session-${name}`, "source");
   for (const name of ["a", "b"]) {
     mkdirSync(sourceOf(name), { recursive: true, mode: 0o2770 });
-    writeFileSync(path.join(sourceOf(name), "secret"), `session-${name}-source`);
+    writeFileSync(path.join(sourceOf(name), "secret"), `session-${name}-source\n`);
   }
   const sources = JSON.stringify([sourceOf("a"), sourceOf("b")]);
   const [tempA, tempB] = JSON.parse(asEditor(`const made = [];
     for (const source of ${sources}) made.push(await prepareSessionTempFolder(source));
     console.log(JSON.stringify(made));`));
-  writeFileSync(path.join(tempB, "secret"), "session-b-temp");
+  writeFileSync(path.join(tempB, "secret"), "session-b-temp\n");
   t.after(() => {
     asEditor(`for (const source of ${sources}) await removeSessionTempFolder(source);`);
     rmSync(root, { force: true, recursive: true });
