@@ -1,40 +1,60 @@
 // The stores that may hold secrets, and where they live: in the editor's private state (editor-private below the state
 // root, Execution's editorPrivateState.js), which every session, agent and Preview has hidden though each runs as the
 // editor's own account, so none reads a key, an Env value, a transcript, an archive or a backup there, or changes one.
-// Each store keeps below editor-private the path it had below the state root before 1 Dec 2026:
-// - AI connections: ai-connections/connections.json (OpenCode's providers and their keys) and
-//   ai-connections/<engine>/<provider>/connection.json (each Codex and Claude Code provider's key);
-// - Development Env values: projects/<key>/env/user-values.json;
-// - Colleague's transcripts: colleague/<owner>/conversation.json and colleague/<learner>/learn/<thread>.json;
+// Each store is a folder of its own below editor-private, holding the paths it had below the state root before 1 Dec
+// 2026:
+// - AI connections: ai-connections/, with connections.json (OpenCode's providers and their keys) and
+//   <engine>/<provider>/connection.json (each Codex and Claude Code provider's key);
+// - Development Env values: projects/, with <key>/env/user-values.json;
+// - Colleague's transcripts: colleague/, with <owner>/conversation.json and <learner>/learn/<thread>.json;
 // - the state upgrades' backups: upgrades/backups/;
-// - finished project archives: project-archives/ (a bundle is built where it was, and moves in once finished).
+// - finished project archives: project-archives/<slug>/<bundle>/, finished bundles alone (one being built is built where
+//   it always was, below the state root, and its private part waits in project-archives-building; vibe64-project's
+//   privateArchiveBundles.js).
 // What the engines keep for their own use stays where they run (their homes, their runtime folders), and so does what
 // holds no secret beside a store (ai-connections/routing.json, a provider's sign-in status).
 //
-// Two releases move them. The first copies each file a store holds in the old place into the private state, reads the
-// copy back and compares it, and records what it copied (its digest) in converted-stores.json there; from then on only
-// the private copy is read or written. Copying is one way and once: a private copy is never replaced, and a file
-// recorded as copied is never copied again, so a key the person removed since stays removed. State that old can come
-// back at any time (a restore of an archive or a backup, a dev machine's state, a local installation's next start), so
-// every place that takes such state in converts it first, for good (convertFormerStores), and the upgrade command's
-// apply does too (the numbered upgrade 20261201-private-secret-stores). The release after removes each old copy, only
-// where its private copy was verified, and refuses, naming each file, where it was not (removeFormerStores, the numbered
-// upgrade 20261202-former-secret-stores-removed).
+// One upgrade moves them (20261201-private-secret-stores), by rename on the same filesystem, never by copy: nothing is
+// read, hashed or copied, and no old copy is kept, since the ledger's begun entry keeps every earlier release off the
+// state from the first change. A store that is its own folder below the state root (the backups, each finished bundle)
+// is renamed into place whole; the files of a store that sit beside what stays (AI keys, Env values, Colleague
+// transcripts) are gathered once, by rename, into a fixed-name folder in the private state (.<store>-gathering), which is
+// renamed into place whole, so a store is there complete or not at all, and an apply stopped part way finishes the same
+// gathering. Before any rename every path that moves is checked by lstat: a link, a special file, a plain file with a
+// second name (a session holding it would reach the file once private) or one on another filesystem is refused, naming
+// each, and nothing moves. Each moved folder and file then gets the editor's modes (0700, 0600), and both parents are
+// synced.
 //
-// Nothing is read through a link or as anything but a plain file or folder: a link or another kind of file where a
-// store's folder or file should be is skipped and named, never followed. No value is ever reported, only paths.
+// Release 20 copied them instead, recording each copied file in converted-stores.json. On state its copy finished, the
+// release after (20261202-former-secret-stores-removed) deletes each old copy that record names, unread. On state its
+// copy was stopped in (no record of every store, and the ledger without its upgrade, so release 19 kept the old place),
+// the move first deletes what that copy left in the private state, only what has the shape the copy writes, and refuses
+// anything else, naming it; then it writes { version: 2, moving: true } to the same file, so an apply stopped after that
+// knows the private state holds moved stores, not copies.
+//
+// No value is ever reported, only paths.
 
-import { createHash } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { lstat, open, readdir, rm, rmdir, statfs } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, rename, rm, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { EDITOR_PRIVATE_STATE_FOLDER } from "@local/vibe64-execution/server/editorPrivateState";
-import { writeFileAtomic, writeJsonFileAtomic } from "./atomicFile.js";
+import { syncDirectory, writeJsonFileAtomic } from "./atomicFile.js";
 
-const CONVERTED_STORES_FILE = "converted-stores.json";
+const MOVE_RECORD_FILE = "converted-stores.json";
 const PROJECTS_FOLDER = "projects";
-// Room a copy leaves on the disk beyond what it copies, so the editor can still write after it.
-const COPY_HEADROOM_BYTES = 256 * 1024 * 1024;
+const FOLDER_MODE = 0o700;
+const FILE_MODE = 0o600;
+// The atomic writer's temporary file (vibe64-atomic-file), which a copy stopped part way leaves beside its file.
+const TEMPORARY_FILE = /^\.vibe64-write-[0-9a-f-]+\.tmp$/u;
+const BACKUPS_FOLDER = path.join("upgrades", "backups");
+const ARCHIVES_FOLDER = "project-archives";
+// Where a project archive's private part waits while its bundle is built, and a finished bundle is assembled before it
+// joins the finished ones (vibe64-project's privateArchiveBundles.js).
+const ARCHIVES_BUILDING_FOLDER = "project-archives-building";
+const PRIVATE_STATE_PART = "private-state";
+
+/** An apply's step hook when none is given: a test's hook stops an apply after a step. */
+async function noStep() {}
 
 function requireSystemRoot(systemRoot) {
   if (!path.isAbsolute(systemRoot || "") || path.resolve(systemRoot) === path.parse(systemRoot).root) {
@@ -78,11 +98,35 @@ function entryAt(file) {
   });
 }
 
+/** What an entry that is not a plain folder or file is, in a refusal. */
+function kindProblem(info) {
+  return info.isSymbolicLink() ? "a link" : "not a plain file or folder";
+}
+
+/** What may make a plain file unfit to move: a second name. */
+function fileProblem(info) {
+  if (!info.isFile()) return kindProblem(info);
+  return info.nlink === 1 ? "" : `has another name (${info.nlink} links), which a session could still reach it by`;
+}
+
+/** An entry's identity and last change, which a reused plan compares. */
+function fingerprint(info) {
+  return `${info.dev}:${info.ino}:${info.mtimeMs}`;
+}
+
+/**
+ * What planning a move has found: skipped (links where a folder would be, left where they are and named), refused
+ * (paths that stop the move, each with why) and seen (each folder read and file to move, with its fingerprint).
+ */
+function planningContext(systemRoot) {
+  return { systemRoot, skipped: [], refused: [], seen: [] };
+}
+
 /**
  * The folders and plain files directly in folder, or [] when it is missing. A link or another kind of file is skipped
  * and named (relative to the state root).
  */
-async function folderEntries(systemRoot, folder, skipped) {
+async function folderEntries(ctx, folder) {
   let entries;
   try {
     entries = await readdir(folder, { withFileTypes: true });
@@ -93,318 +137,177 @@ async function folderEntries(systemRoot, folder, skipped) {
   const kept = [];
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (entry.isDirectory() || entry.isFile()) kept.push(entry);
-    else skipped.push(path.relative(systemRoot, path.join(folder, entry.name)));
+    else ctx.skipped.push(path.relative(ctx.systemRoot, path.join(folder, entry.name)));
   }
   return kept;
 }
 
 /** Whether the folder at relative (below the state root) is a plain folder: a link or another kind is skipped. */
-async function plainFolder(systemRoot, relative, skipped) {
-  const info = await entryAt(path.join(systemRoot, relative));
+async function plainFolder(ctx, relative) {
+  const file = path.join(ctx.systemRoot, relative);
+  const info = await entryAt(file);
   if (!info) return false;
-  if (info.isDirectory()) return true;
-  skipped.push(relative);
+  if (info.isDirectory()) {
+    ctx.seen.push([file, fingerprint(info)]);
+    return true;
+  }
+  ctx.skipped.push(relative);
   return false;
 }
 
-/** relative, when it is a plain file below the state root; a link or another kind of file is skipped. */
-async function plainFile(systemRoot, relative, skipped) {
-  const info = await entryAt(path.join(systemRoot, relative));
+/** relative, as a file to move, when it is a plain file with one name; anything else there is refused. */
+async function storeFile(ctx, relative) {
+  const file = path.join(ctx.systemRoot, relative);
+  const info = await entryAt(file);
   if (!info) return [];
-  if (info.isFile()) return [relative];
-  skipped.push(relative);
-  return [];
-}
-
-/** Every plain file below the folder at relative, at any depth. */
-async function treeFiles(systemRoot, relative, skipped) {
-  if (!await plainFolder(systemRoot, relative, skipped)) return [];
-  const files = [];
-  for (const entry of await folderEntries(systemRoot, path.join(systemRoot, relative), skipped)) {
-    const child = path.join(relative, entry.name);
-    if (entry.isDirectory()) files.push(...await treeFiles(systemRoot, child, skipped));
-    else files.push(child);
+  const problem = fileProblem(info);
+  if (problem) {
+    ctx.refused.push(`${relative}: ${problem}`);
+    return [];
   }
-  return files;
+  ctx.seen.push([file, fingerprint(info)]);
+  return [{ relative, dev: info.dev, ino: info.ino }];
 }
 
 /** The plain folders directly in the folder at relative. */
-async function subfolders(systemRoot, relative, skipped) {
-  if (!await plainFolder(systemRoot, relative, skipped)) return [];
-  return (await folderEntries(systemRoot, path.join(systemRoot, relative), skipped))
+async function subfolders(ctx, relative) {
+  if (!await plainFolder(ctx, relative)) return [];
+  return (await folderEntries(ctx, path.join(ctx.systemRoot, relative)))
     .filter(entry => entry.isDirectory()).map(entry => path.join(relative, entry.name));
 }
 
-async function aiConnectionFiles(systemRoot, skipped) {
-  const files = await plainFile(systemRoot, path.join("ai-connections", "connections.json"), skipped);
-  for (const engine of await subfolders(systemRoot, "ai-connections", skipped)) {
-    for (const provider of await subfolders(systemRoot, engine, skipped)) {
-      files.push(...await plainFile(systemRoot, path.join(provider, "connection.json"), skipped));
+async function aiConnectionFiles(ctx) {
+  const files = await storeFile(ctx, path.join("ai-connections", "connections.json"));
+  for (const engine of await subfolders(ctx, "ai-connections")) {
+    for (const provider of await subfolders(ctx, engine)) {
+      files.push(...await storeFile(ctx, path.join(provider, "connection.json")));
     }
   }
   return files;
 }
 
-async function envValueFiles(systemRoot, skipped) {
+async function envValueFiles(ctx) {
   const files = [];
-  for (const project of await subfolders(systemRoot, PROJECTS_FOLDER, skipped)) {
-    if (await plainFolder(systemRoot, path.join(project, "env"), skipped)) {
-      files.push(...await plainFile(systemRoot, path.join(project, "env", "user-values.json"), skipped));
+  for (const project of await subfolders(ctx, PROJECTS_FOLDER)) {
+    if (await plainFolder(ctx, path.join(project, "env"))) {
+      files.push(...await storeFile(ctx, path.join(project, "env", "user-values.json")));
     }
   }
   return files;
 }
 
-async function colleagueTranscriptFiles(systemRoot, skipped) {
+async function colleagueTranscriptFiles(ctx) {
   const files = [];
-  for (const owner of await subfolders(systemRoot, "colleague", skipped)) {
-    files.push(...await plainFile(systemRoot, path.join(owner, "conversation.json"), skipped));
-    if (!await plainFolder(systemRoot, path.join(owner, "learn"), skipped)) continue;
-    for (const entry of await folderEntries(systemRoot, path.join(systemRoot, owner, "learn"), skipped)) {
-      if (entry.isFile() && entry.name.endsWith(".json")) files.push(path.join(owner, "learn", entry.name));
+  for (const owner of await subfolders(ctx, "colleague")) {
+    files.push(...await storeFile(ctx, path.join(owner, "conversation.json")));
+    if (!await plainFolder(ctx, path.join(owner, "learn"))) continue;
+    for (const entry of await folderEntries(ctx, path.join(ctx.systemRoot, owner, "learn"))) {
+      if (entry.isFile() && entry.name.endsWith(".json")) files.push(...await storeFile(ctx, path.join(owner, "learn", entry.name)));
     }
   }
   return files;
 }
 
-/** The JSON in the plain file at relative below the state root, or null when it is missing or not JSON. */
-async function readJsonFile(systemRoot, relative, skipped) {
-  if (!(await plainFile(systemRoot, relative, skipped)).length) return null;
+/** The JSON in the plain file at file, or null when it is missing, not a plain file or not JSON. */
+async function readSmallJson(file) {
   let handle;
   try {
-    handle = await open(path.join(systemRoot, relative), fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+    handle = await open(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
   } catch (error) {
-    if (error.code === "ENOENT") return null;
+    if (["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) return null;
     throw error;
   }
   try {
+    if (!(await handle.stat()).isFile()) return null;
     return JSON.parse(await handle.readFile("utf8"));
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
   } finally {
     await handle.close();
   }
+}
+
+/** Whether a bundle's lifecycle journal says its project's state is being removed: the archiver's own rule. */
+function finishedLifecycle(lifecycle) {
+  const steps = lifecycle?.steps || {};
+  return steps["resources-removed"] === true && steps["source-removed"] === true && steps["state-removal-started"] === true;
+}
+
+/**
+ * Every folder and file below the folder at relative (below the state root), to move whole. A link, a special file or
+ * a plain file with a second name anywhere in it is refused.
+ * @returns {Promise<{ folders: string[], files: string[] }>} each relative to that folder
+ */
+async function treeEntries(ctx, relative) {
+  const folders = [];
+  const files = [];
+  const walk = async inside => {
+    const folder = path.join(ctx.systemRoot, relative, inside);
+    for (const name of (await readdir(folder)).sort()) {
+      const child = path.join(inside, name);
+      const info = await lstat(path.join(folder, name));
+      if (info.isDirectory()) {
+        ctx.seen.push([path.join(folder, name), fingerprint(info)]);
+        folders.push(child);
+        await walk(child);
+        continue;
+      }
+      const problem = fileProblem(info);
+      if (problem) ctx.refused.push(`${path.join(relative, child)}: ${problem}`);
+      else files.push(child);
+    }
+  };
+  await walk("");
+  return { folders, files };
 }
 
 // A project archive's bundle is finished once its lifecycle journal says the project's state is being removed (the
 // archiver's own rule, vibe64-project's privateArchiveBundles.js), or, from before that journal, once it has its
 // manifest. One still being built stays where it is built, which the archiver moves into the private state once done.
-async function finishedArchiveFiles(systemRoot, skipped) {
-  const files = [];
-  for (const project of await subfolders(systemRoot, "project-archives", skipped)) {
-    for (const bundle of await subfolders(systemRoot, project, skipped)) {
-      const lifecycle = await readJsonFile(systemRoot, path.join(bundle, "lifecycle.json"), skipped);
-      const steps = lifecycle?.steps || {};
-      const finished = lifecycle
-        ? steps["resources-removed"] === true && steps["source-removed"] === true && steps["state-removal-started"] === true
-        : (await plainFile(systemRoot, path.join(bundle, "manifest.json"), [])).length > 0;
-      if (finished) files.push(...await treeFiles(systemRoot, bundle, skipped));
+async function finishedBundles(ctx) {
+  const bundles = [];
+  for (const project of await subfolders(ctx, ARCHIVES_FOLDER)) {
+    for (const bundle of await subfolders(ctx, project)) {
+      const lifecycle = await readSmallJson(path.join(ctx.systemRoot, bundle, "lifecycle.json"));
+      const finished = lifecycle ? finishedLifecycle(lifecycle)
+        : Boolean((await entryAt(path.join(ctx.systemRoot, bundle, "manifest.json")))?.isFile());
+      if (finished) bundles.push(bundle);
     }
   }
-  return files;
+  return bundles;
 }
 
-// Each store, by the files it holds below the state root, which its private copy holds below editor-private.
-const PRIVATE_STORES = Object.freeze([
-  Object.freeze({ id: "ai-connections", label: "AI connection key file(s)", list: aiConnectionFiles }),
-  Object.freeze({ id: "env", label: "Development Env value file(s)", list: envValueFiles }),
-  Object.freeze({ id: "colleague", label: "Colleague transcript(s)", list: colleagueTranscriptFiles }),
+// The stores whose files sit beside what stays, each gathered once into its own folder below editor-private, with the
+// shape of each path (below that folder) release 20's copy wrote there, and the old folders a move may empty.
+const GATHERED_STORES = Object.freeze([
   Object.freeze({
-    id: "upgrade-backups",
-    label: "state upgrade backup file(s)",
-    list: (systemRoot, skipped) => treeFiles(systemRoot, path.join("upgrades", "backups"), skipped)
+    id: "ai-connections",
+    label: "AI connection key file(s)",
+    folder: "ai-connections",
+    list: aiConnectionFiles,
+    shape: /^(connections\.json|[^/]+\/[^/]+\/connection\.json)$/u,
+    emptied: () => []
   }),
-  Object.freeze({ id: "project-archives", label: "finished project archive file(s)", list: finishedArchiveFiles })
+  Object.freeze({
+    id: "env",
+    label: "Development Env value file(s)",
+    folder: PROJECTS_FOLDER,
+    list: envValueFiles,
+    shape: /^[^/]+\/env\/user-values\.json$/u,
+    emptied: relative => [path.dirname(relative)]
+  }),
+  Object.freeze({
+    id: "colleague",
+    label: "Colleague transcript(s)",
+    folder: "colleague",
+    list: colleagueTranscriptFiles,
+    shape: /^[^/]+\/(conversation\.json|learn\/[^/]+\.json)$/u,
+    emptied: () => []
+  })
 ]);
 
-/**
- * The sha256 of the plain file at file, read through no link and never waiting on a FIFO, with its size; null when
- * nothing is there. Refuses, naming it, anything that is not a plain file.
- */
-async function fileDigest(file, label = file) {
-  let handle;
-  try {
-    handle = await open(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
-  } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-    if (error.code === "ELOOP") throw new Error(`${label} is not a plain file; refusing to read it.`);
-    throw error;
-  }
-  try {
-    const info = await handle.stat();
-    if (!info.isFile()) throw new Error(`${label} is not a plain file; refusing to read it.`);
-    const hash = createHash("sha256");
-    for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
-    return { digest: hash.digest("hex"), size: info.size };
-  } finally {
-    await handle.close();
-  }
-}
-
-/**
- * Refuses an editor-private that is a link or another kind of file, before anything is read or made through it.
- * @param {string} systemRoot
- */
-async function requirePrivateFolder(systemRoot) {
-  const folder = privateStatePath(systemRoot);
-  const info = await entryAt(folder);
-  if (info && !info.isDirectory()) {
-    throw new Error(`${folder} is not a folder (a link, or another kind of file); refusing to read or write the ` +
-      "private stores through it. Inspect it: no session should change it.");
-  }
-}
-
-/**
- * What converted-stores.json records: each file copied into the private state, by its path below the state root, with
- * the digest it had when it was copied and verified; allStores, once a conversion of every store has run on this
- * state (one of the upgrades' backups alone, before the upgrades, leaves it false).
- * @param {string} systemRoot
- * @returns {Promise<{ version: 1, copied: Record<string, string>, allStores: boolean }>}
- */
-async function readConvertedStores(systemRoot) {
-  const file = privateStatePath(systemRoot, CONVERTED_STORES_FILE);
-  let handle;
-  try {
-    handle = await open(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
-  } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return { version: 1, copied: {}, allStores: false };
-    throw error;
-  }
-  let record = null;
-  try {
-    if (!(await handle.stat()).isFile()) throw new Error(`${file} is not a plain file.`);
-    record = JSON.parse(await handle.readFile("utf8"));
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-  } finally {
-    await handle.close();
-  }
-  if (record?.version !== 1 || record.copied === null || typeof record.copied !== "object" || Array.isArray(record.copied) ||
-      Object.values(record.copied).some(digest => !/^[a-f0-9]{64}$/u.test(String(digest))) ||
-      ![undefined, true, false].includes(record.allStores)) {
-    throw new Error(`${file} is not a record of the copied stores; inspect it before converting or removing them.`);
-  }
-  return { version: 1, copied: { ...record.copied }, allStores: record.allStores === true };
-}
-
-function writeConvertedStores(systemRoot, record) {
-  return writeJsonFileAtomic(
-    privateStatePath(systemRoot, CONVERTED_STORES_FILE),
-    record,
-    { directoryMode: 0o700, fileMode: 0o600 }
-  );
-}
-
-/**
- * Copies one file into the private state, exclusively (never over a private copy), checks the copy's digest before it
- * is published and reads it back after.
- */
-async function copyIntoPrivateState(systemRoot, relative, expected) {
-  const former = path.join(systemRoot, relative);
-  const target = privateStatePath(systemRoot, relative);
-  const handle = await open(former, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
-  try {
-    const published = await writeFileAtomic(target, handle.createReadStream({ autoClose: false }), {
-      directoryMode: 0o700,
-      exclusive: true,
-      fileMode: 0o600,
-      beforePublish: async temporaryPath => (await fileDigest(temporaryPath))?.digest === expected
-    });
-    if (published === null) throw new Error(`${relative} changed while it was copied into the private state; retry.`);
-  } finally {
-    await handle.close();
-  }
-  const copied = await fileDigest(target, relative);
-  if (copied?.digest !== expected) {
-    throw new Error(`The private copy of ${relative} does not read back as the file it copies; inspect it.`);
-  }
-}
-
-/**
- * Every store's files in the old place, with what its conversion would do to each: "copy" (no private copy yet),
- * "current" (copied already, or its private copy holds the same bytes), "kept" (left unread beside a private copy that
- * differs from it, or changed since it was copied).
- */
-async function inspectFormerStores(systemRoot, record, storeIds = null) {
-  const stores = [];
-  const skipped = [];
-  for (const store of PRIVATE_STORES.filter(entry => !storeIds || storeIds.includes(entry.id))) {
-    const files = [];
-    for (const relative of await store.list(systemRoot, skipped)) {
-      const former = await fileDigest(path.join(systemRoot, relative), relative);
-      if (!former) continue;
-      const recorded = record.copied[relative];
-      const copy = recorded === former.digest ? null : await fileDigest(privateStatePath(systemRoot, relative), relative);
-      const action = recorded === former.digest || copy?.digest === former.digest ? "current"
-        : copy || recorded ? "kept" : "copy";
-      files.push({ relative, ...former, recorded, action, changed: Boolean(recorded) && recorded !== former.digest });
-    }
-    stores.push({ store, files });
-  }
-  return { stores, skipped };
-}
-
-async function requireRoomFor(systemRoot, bytes) {
-  if (bytes === 0) return;
-  const info = await statfs(requireSystemRoot(systemRoot));
-  const available = Number(info.bavail) * Number(info.bsize);
-  if (available < bytes + COPY_HEADROOM_BYTES) {
-    throw new Error(`Copying the stores into the editor's private state needs ${bytes} bytes and leaves ` +
-      `${COPY_HEADROOM_BYTES} free, but only ${available} bytes are available on its disk. Free some space first.`);
-  }
-}
-
-/**
- * Converts state an editor before 1 Dec 2026 wrote: each store's files in the old place (where every session reads
- * and writes) are copied into the editor's private state, the copy read back and compared, and recorded. One way and
- * once: a private copy is never replaced, a file recorded as copied is never copied again (so one the editor removed
- * since stays removed), and the old copy stays, unread, until the release after removes it. With apply false it only
- * inspects and reports. Run as the editor's account, with its writers stopped. Reports counts and paths, never a value.
- * stores names the stores to convert (PRIVATE_STORES ids); every one by default.
- * @param {string} systemRoot
- * @param {{ apply?: boolean, report?: (level: string, message: string) => void, stores?: string[] | null }} [options]
- * @returns {Promise<{ copied: number, current: number, kept: number, skipped: number }>}
- */
-async function convertFormerStores(systemRoot, { apply = true, report = () => {}, stores: storeIds = null } = {}) {
-  requireSystemRoot(systemRoot);
-  await requirePrivateFolder(systemRoot);
-  const record = await readConvertedStores(systemRoot);
-  const { stores, skipped } = await inspectFormerStores(systemRoot, record, storeIds);
-  const counts = { copied: 0, current: 0, kept: 0, skipped: skipped.length };
-  for (const relative of skipped) {
-    report("warning", `${relative} is a link or another kind of file where a store's file or folder should be; ` +
-      "it is not copied into the private state. Inspect it: no session should change it.");
-  }
-  const toCopy = stores.flatMap(({ files }) => files.filter(file => file.action === "copy"));
-  await requireRoomFor(systemRoot, toCopy.reduce((sum, file) => sum + file.size, 0));
-  for (const { store, files } of stores) {
-    const pending = files.filter(file => file.action === "copy");
-    for (const file of files.filter(entry => entry.action === "kept")) {
-      report("warning", file.changed
-        ? `${file.relative} changed since it was copied into the editor's private state; the private copy is the one read, and this one stays, unread.`
-        : `${file.relative} differs from its copy in the editor's private state, which is the one read; this one stays, unread.`);
-    }
-    counts.current += files.filter(file => file.action === "current").length;
-    counts.kept += files.filter(file => file.action === "kept").length;
-    if (!pending.length) continue;
-    if (!apply) {
-      report("info", `${pending.length} ${store.label} to copy into the editor's private state.`);
-      continue;
-    }
-    for (const file of pending) {
-      await copyIntoPrivateState(systemRoot, file.relative, file.digest);
-      record.copied[file.relative] = file.digest;
-      counts.copied += 1;
-    }
-    report("info", `Copied ${pending.length} ${store.label} into the editor's private state, each read back and compared.`);
-  }
-  const recordedNow = stores.flatMap(({ files }) => files.filter(file => file.action === "current" && !file.recorded));
-  for (const file of recordedNow) record.copied[file.relative] = file.digest;
-  // A conversion of every store records that it ran, even when it copied nothing.
-  if (!storeIds) record.allStores = true;
-  if (apply && (!storeIds || counts.copied || recordedNow.length)) await writeConvertedStores(systemRoot, record);
-  return counts;
-}
+const gatheringFolder = store => `.${store.folder}-gathering`;
 
 /** Each folder on relative's way below root, deepest first, ending with root itself unless keepRoot. */
 function foldersBelow(relative, root, { keepRoot = false } = {}) {
@@ -415,88 +318,477 @@ function foldersBelow(relative, root, { keepRoot = false } = {}) {
   return keepRoot ? folders : [...folders, root];
 }
 
-// The folders a store holds alone, which removing its old copies may empty: never one an engine runs in (a provider's
-// home, a Colleague thread's folder), and never project-archives itself, where the archiver still builds each bundle.
-const EMPTIED_FOLDERS = Object.freeze({
-  "ai-connections": () => [],
-  env: relative => [path.dirname(relative)],
-  colleague: () => [],
-  "upgrade-backups": relative => foldersBelow(relative, "upgrades"),
-  "project-archives": relative => foldersBelow(relative, "project-archives", { keepRoot: true })
-});
+/** Removes each folder that is empty now, deepest first; one that still holds something stays. */
+async function removeEmptied(systemRoot, folders) {
+  for (const folder of [...new Set(folders)].sort((a, b) => b.length - a.length)) {
+    await rmdir(path.join(systemRoot, folder)).catch(error => {
+      if (!["ENOENT", "ENOTEMPTY", "EEXIST", "ENOTDIR"].includes(error.code)) throw error;
+    });
+  }
+}
 
-function unverifiedReason(file) {
-  if (file.action === "copy") return "never copied into the editor's private state";
-  return file.changed ? "changed since it was copied into the editor's private state"
-    : "differs from its copy in the editor's private state";
+function refusal(lines, why) {
+  return Object.assign(new Error(`${lines.length} path(s) ${why}, so nothing moves or is deleted. Inspect each as the ` +
+    `editor's account with the editor stopped, remove what no session should have put there, and run the upgrade again:\n` +
+    lines.map(line => `- ${line}`).join("\n")), { code: "vibe64_private_stores_refused" });
 }
 
 /**
- * Removes each old copy below the state root of a store that is in the editor's private state now, only where its
- * private copy is verified: its sha256 is the one recorded when it was copied, or its private copy's. Any other old
- * file, and any link or other kind of file where a store's file or folder should be, refuses it, check and apply alike
- * and before anything is removed, naming each and why, never a value. A finished project archive never copied is one
- * the archiver has not moved in yet (it builds each where it always did and moves it in itself): it is left to the
- * archiver. Then removes the folders a store held alone that this emptied. With apply false it only inspects and
- * reports. Run as the editor's account, with its writers stopped.
+ * The editor's private folder, refused when it is a link or another kind of file, before anything is read or made
+ * through it; null when it is missing (a local installation's first start, or a check on state never started), which
+ * the move makes on the state root's filesystem.
  * @param {string} systemRoot
- * @param {{ apply?: boolean, report?: (level: string, message: string) => void }} [options]
- * @returns {Promise<{ removed: number }>}
  */
-async function removeFormerStores(systemRoot, { apply = true, report = () => {} } = {}) {
-  requireSystemRoot(systemRoot);
-  await requirePrivateFolder(systemRoot);
-  const record = await readConvertedStores(systemRoot);
-  const { stores, skipped } = await inspectFormerStores(systemRoot, record);
-  // A check in the same run as 20261201-private-secret-stores, before that applies (state taken in from before it): the
-  // files it will copy are verified by its copy, and the apply, which follows it, checks them again.
-  const copiedFirst = file => !apply && !record.allStores && file.action === "copy";
-  const archiversOwn = (store, file) => store.id === "project-archives" && file.action === "copy";
-  const unverified = [
-    ...skipped.map(relative => `${relative}: a link or another kind of file, never read or removed`),
-    ...stores.flatMap(({ store, files }) => files
-      .filter(file => file.action !== "current" && !copiedFirst(file) && !archiversOwn(store, file))
-      .map(file => `${file.relative}: ${unverifiedReason(file)}`))
-  ];
-  if (unverified.length) {
-    throw Object.assign(new Error(`${unverified.length} old store file(s) below the state root are not verified as copied ` +
-      "into the editor's private state, so none is removed. Inspect each, keep what matters in the private state, and " +
-      `remove it by hand:\n${unverified.map(line => `- ${line}`).join("\n")}`), { code: "vibe64_former_stores_unverified" });
+async function privateFolder(systemRoot) {
+  const folder = privateStatePath(systemRoot);
+  const info = await entryAt(folder);
+  if (info && !info.isDirectory()) {
+    throw new Error(`${folder} is not a folder (a link, or another kind of file); refusing to move the private stores ` +
+      "into it. Inspect it: no session should change it.");
   }
-  let removed = 0;
-  for (const { store, files } of stores) {
-    const verified = files.filter(file => file.action === "current");
-    const left = files.length - verified.length;
-    if (left && apply) report("info", `${left} ${store.label} not moved into the private state yet are left to the archiver.`);
-    if (!verified.length) continue;
-    if (!apply) {
-      report("info", `${verified.length} ${store.label} to remove from below the state root, each verified in the private state.`);
+  return info;
+}
+
+/**
+ * converted-stores.json: release 20's record of its copy ({ version: 1, copied: { <path below the state root>:
+ * <sha256> }, allStores }), "copied" once its copy reached every store and "partial" before; this move's mark
+ * ({ version: 2, moving: true }), "moving"; or "none".
+ * @param {string} systemRoot
+ * @returns {Promise<{ state: "none" | "partial" | "copied" | "moving", copied: string[] }>}
+ */
+async function readMoveRecord(systemRoot) {
+  const file = privateStatePath(systemRoot, MOVE_RECORD_FILE);
+  const info = await entryAt(file);
+  if (!info) return { state: "none", copied: [] };
+  const record = info.isFile() ? await readSmallJson(file) : null;
+  if (record?.version === 2 && record.moving === true) return { state: "moving", copied: [] };
+  const copied = record?.version === 1 && record.copied !== null && typeof record.copied === "object" &&
+    !Array.isArray(record.copied) ? Object.keys(record.copied) : null;
+  const places = [...GATHERED_STORES.map(store => store.folder), BACKUPS_FOLDER, ARCHIVES_FOLDER];
+  if (!copied || copied.some(relative => path.normalize(relative) !== relative || relative.split(path.sep).includes("..") ||
+      !places.some(folder => relative.startsWith(`${folder}${path.sep}`)))) {
+    throw new Error(`${file} is not a record of the stores' copy or move; inspect it before running the upgrade again.`);
+  }
+  return { state: record.allStores === true ? "copied" : "partial", copied };
+}
+
+/**
+ * What release 20's copy left part way in the private state, on state its copy never finished: each store's private
+ * folder, and its record. Every path in them must have the shape the copy writes there (or be the atomic writer's
+ * temporary file); anything else, and any link or special file, is refused, named below the state root.
+ */
+async function copyLeftovers(ctx) {
+  const roots = [];
+  const check = async (folder, fits) => {
+    const root = privateStatePath(ctx.systemRoot, folder);
+    const info = await entryAt(root);
+    if (!info) return;
+    const label = relative => path.join(EDITOR_PRIVATE_STATE_FOLDER, folder, relative);
+    if (!info.isDirectory()) {
+      ctx.refused.push(`${label("")}: ${kindProblem(info)}`);
+      return;
+    }
+    const walk = async inside => {
+      for (const name of await readdir(path.join(root, inside))) {
+        const child = path.join(inside, name);
+        const entry = await lstat(path.join(root, child));
+        if (entry.isDirectory()) {
+          await walk(child);
+        } else if (!entry.isFile()) {
+          ctx.refused.push(`${label(child)}: ${kindProblem(entry)}`);
+        } else if (!TEMPORARY_FILE.test(name) && !fits(child)) {
+          ctx.refused.push(`${label(child)}: not what release 20's copy writes there`);
+        }
+      }
+    };
+    await walk("");
+    roots.push(root);
+  };
+  for (const store of GATHERED_STORES) {
+    await check(store.folder, relative => store.shape.test(relative));
+    const gathering = await entryAt(privateStatePath(ctx.systemRoot, gatheringFolder(store)));
+    if (gathering) ctx.refused.push(`${path.join(EDITOR_PRIVATE_STATE_FOLDER, gatheringFolder(store))}: a gathering folder with no move begun`);
+  }
+  await check(BACKUPS_FOLDER, () => true);
+  await check(ARCHIVES_FOLDER, relative => relative.split(path.sep).length >= 3);
+  const record = privateStatePath(ctx.systemRoot, MOVE_RECORD_FILE);
+  if (await entryAt(record)) roots.push(record);
+  return roots;
+}
+
+/**
+ * The move's plan: what to delete first (release 20's partial copy), each gathered store's files, the backups' folder
+ * and each finished bundle, every one with its old and new place; plus what was skipped and refused, and each entry it
+ * read with its fingerprint, which an apply reusing the plan compares.
+ */
+async function planMove(systemRoot, record) {
+  const ctx = planningContext(systemRoot);
+  const plan = { record: record.state, leftovers: [], gathers: [], wholes: [], emptyBackups: false };
+  if (record.state === "copied") return { plan, ctx };
+  const privateInfo = await privateFolder(systemRoot) ?? await entryAt(systemRoot);
+  const moving = record.state === "moving";
+  if (!moving) plan.leftovers = await copyLeftovers(ctx);
+  // After the leftovers go, a store's private folder exists only once its move is done.
+  const done = async folder => moving && Boolean(await entryAt(privateStatePath(systemRoot, folder)));
+  const otherDevice = (relative, dev) => {
+    if (privateInfo && dev !== privateInfo.dev) ctx.refused.push(`${relative}: on another filesystem than the editor's private state, so it is never copied there`);
+  };
+  for (const store of GATHERED_STORES) {
+    const gathering = privateStatePath(systemRoot, gatheringFolder(store));
+    const resumed = moving && Boolean(await entryAt(gathering));
+    if (await done(store.folder)) {
+      if (resumed) ctx.refused.push(`${path.join(EDITOR_PRIVATE_STATE_FOLDER, gatheringFolder(store))}: beside its store's private folder`);
       continue;
     }
-    const emptied = new Set();
-    for (const file of verified) {
-      await rm(path.join(systemRoot, file.relative), { force: true });
-      removed += 1;
-      for (const folder of EMPTIED_FOLDERS[store.id](file.relative)) emptied.add(folder);
+    const files = await store.list(ctx);
+    for (const file of files) {
+      otherDevice(file.relative, file.dev);
+      const inside = path.relative(store.folder, file.relative);
+      if (resumed && await entryAt(path.join(gathering, inside))) ctx.refused.push(`${file.relative}: also in ${path.join(EDITOR_PRIVATE_STATE_FOLDER, gatheringFolder(store), inside)}`);
     }
-    for (const folder of [...emptied].sort((a, b) => b.length - a.length)) {
-      await rmdir(path.join(systemRoot, folder)).catch(error => {
-        if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code)) throw error;
-      });
-    }
-    report("info", `Removed ${verified.length} ${store.label} from below the state root, each verified in the private state.`);
+    if (files.length || resumed) plan.gathers.push({ store: store.id, files, resumed });
   }
-  return { removed };
+  const backups = await entryAt(path.join(systemRoot, BACKUPS_FOLDER));
+  if (backups && !backups.isDirectory()) {
+    ctx.refused.push(`${BACKUPS_FOLDER}: ${kindProblem(backups)}`);
+  } else if (backups) {
+    ctx.seen.push([path.join(systemRoot, BACKUPS_FOLDER), fingerprint(backups)]);
+    otherDevice(BACKUPS_FOLDER, backups.dev);
+    const tree = await treeEntries(ctx, BACKUPS_FOLDER);
+    if (!await done(BACKUPS_FOLDER)) plan.wholes.push({ kind: "backups", relative: BACKUPS_FOLDER, dev: backups.dev, ino: backups.ino, ...tree });
+    else if (tree.files.length) ctx.refused.push(`${BACKUPS_FOLDER}: beside ${path.join(EDITOR_PRIVATE_STATE_FOLDER, BACKUPS_FOLDER)}, which the move made`);
+    else plan.wholes.push({ kind: "empty", relative: BACKUPS_FOLDER, folders: tree.folders });
+  } else if (!await done(BACKUPS_FOLDER)) {
+    plan.emptyBackups = true;
+  }
+  for (const bundle of await finishedBundles(ctx)) {
+    const info = await lstat(path.join(systemRoot, bundle));
+    otherDevice(bundle, info.dev);
+    if (moving && await entryAt(privateStatePath(systemRoot, bundle))) {
+      ctx.refused.push(`${bundle}: also in ${path.join(EDITOR_PRIVATE_STATE_FOLDER, bundle)}`);
+      continue;
+    }
+    plan.wholes.push({ kind: "bundle", relative: bundle, dev: info.dev, ino: info.ino, ...await treeEntries(ctx, bundle) });
+  }
+  return { plan, ctx };
+}
+
+/** Whether nothing a reused plan read has changed since: each folder it read and file it moves is as it was. */
+async function planStillHolds(planned) {
+  for (const [file, seen] of planned.seen) {
+    const info = await entryAt(file);
+    if (!info || fingerprint(info) !== seen) return false;
+  }
+  return true;
+}
+
+/** Renames from to to, refusing another filesystem (never copying) or a place already taken. */
+async function renameInto(systemRoot, from, to) {
+  try {
+    await rename(from, to);
+  } catch (error) {
+    const relative = path.relative(systemRoot, from);
+    if (error.code === "EXDEV") throw refusal([`${relative}: on another filesystem than the editor's private state`], "cannot move by rename");
+    if (["EEXIST", "ENOTEMPTY", "EISDIR", "ENOTDIR"].includes(error.code)) {
+      throw refusal([`${relative}: ${path.relative(systemRoot, to)} is taken`], "cannot move by rename");
+    }
+    throw error;
+  }
+}
+
+/** Gives a moved entry the editor's mode; one another account owns keeps its own, and is named. */
+async function setMode(systemRoot, file, mode, report) {
+  await chmod(file, mode).catch(error => {
+    if (error.code !== "EPERM") throw error;
+    report("warning", `${path.relative(systemRoot, file)} belongs to another account, so it keeps its owner and mode in ` +
+      "the editor's private state; inspect it.");
+  });
+}
+
+async function makePrivateFolder(folder) {
+  await mkdir(folder, { recursive: true, mode: FOLDER_MODE });
+}
+
+/** Refuses, unchanged, a source that is not the entry the plan found. */
+async function requireSame(systemRoot, file, { dev, ino }) {
+  const info = await entryAt(file);
+  if (!info || info.dev !== dev || info.ino !== ino) {
+    throw new Error(`${path.relative(systemRoot, file)} changed since the upgrade's check; run the upgrade again.`);
+  }
+}
+
+async function applyMove(systemRoot, plan, { report, afterStep }) {
+  const step = async label => afterStep(label);
+  let moved = 0;
+  if (plan.record !== "moving") {
+    for (const root of plan.leftovers) await rm(root, { recursive: true, force: true });
+    if (plan.leftovers.length) {
+      report("info", `Deleted what release 20's copy left part way in the editor's private state (${plan.leftovers.length} ` +
+        "place(s)), unread: release 19 kept using the stores below the state root, which move now.");
+    }
+    await writeJsonFileAtomic(
+      privateStatePath(systemRoot, MOVE_RECORD_FILE),
+      { version: 2, moving: true },
+      { directoryMode: FOLDER_MODE, fileMode: FILE_MODE }
+    );
+    await step("move: begun");
+  }
+  for (const { store: id, files } of plan.gathers) {
+    const store = GATHERED_STORES.find(entry => entry.id === id);
+    const gathering = privateStatePath(systemRoot, gatheringFolder(store));
+    await makePrivateFolder(gathering);
+    const synced = new Set([gathering]);
+    for (const file of files) {
+      const from = path.join(systemRoot, file.relative);
+      const to = path.join(gathering, path.relative(store.folder, file.relative));
+      await requireSame(systemRoot, from, file);
+      await makePrivateFolder(path.dirname(to));
+      await renameInto(systemRoot, from, to);
+      await setMode(systemRoot, to, FILE_MODE, report);
+      synced.add(path.dirname(from));
+      for (let folder = path.dirname(to); folder.startsWith(gathering); folder = path.dirname(folder)) synced.add(folder);
+      await step(`move: ${file.relative}`);
+    }
+    for (const folder of synced) await syncDirectory(folder);
+    await renameInto(systemRoot, gathering, privateStatePath(systemRoot, store.folder));
+    await syncDirectory(privateStatePath(systemRoot));
+    await removeEmptied(systemRoot, files.flatMap(file => store.emptied(file.relative)));
+    moved += files.length;
+    report("info", `Moved ${files.length} ${store.label} into the editor's private state by rename.`);
+    await step(`move: ${store.folder} into place`);
+  }
+  if (plan.emptyBackups) await makePrivateFolder(privateStatePath(systemRoot, BACKUPS_FOLDER));
+  for (const whole of plan.wholes) {
+    const from = path.join(systemRoot, whole.relative);
+    if (whole.kind === "empty") {
+      await removeEmptied(systemRoot, [...whole.folders.map(folder => path.join(whole.relative, folder)), whole.relative, "upgrades"]);
+      continue;
+    }
+    const to = privateStatePath(systemRoot, whole.relative);
+    await requireSame(systemRoot, from, whole);
+    await makePrivateFolder(path.dirname(to));
+    await renameInto(systemRoot, from, to);
+    await setMode(systemRoot, to, FOLDER_MODE, report);
+    for (const folder of whole.folders) await setMode(systemRoot, path.join(to, folder), FOLDER_MODE, report);
+    for (const file of whole.files) await setMode(systemRoot, path.join(to, file), FILE_MODE, report);
+    await syncDirectory(path.dirname(from));
+    await syncDirectory(path.dirname(to));
+    await removeEmptied(systemRoot, [whole.kind === "backups" ? "upgrades" : path.dirname(whole.relative)]);
+    moved += 1;
+    report("info", whole.kind === "backups"
+      ? "Moved the state upgrades' backups into the editor's private state by rename."
+      : `Moved the finished project archive ${whole.relative} into the editor's private state by rename.`);
+    await step(`move: ${whole.relative}`);
+  }
+  return moved;
+}
+
+/**
+ * Moves the stores an editor before 1 Dec 2026 kept below the state root (where every session reads and writes) into
+ * the editor's private state, by rename, as this file's header says. With apply false it only inspects and reports,
+ * refusing what an apply refuses. planned, a plan this returned for a check, is reused by the apply when nothing it
+ * read has changed since. afterStep(label) runs after each step of an apply (each rename, and the mark of
+ * a move begun). Run as the editor's account, with its writers stopped. Reports counts and paths, never a value.
+ * @param {string} systemRoot
+ * @param {{ apply?: boolean, report?: (level: string, message: string) => void, planned?: object | null,
+ *   afterStep?: (label: string) => Promise<void> | void }} [options]
+ * @returns {Promise<{ moved: number, planned: object }>}
+ */
+async function moveFormerStores(systemRoot, { apply = true, report = () => {}, planned = null, afterStep = noStep } = {}) {
+  systemRoot = requireSystemRoot(systemRoot);
+  let reused = planned && await planStillHolds(planned) ? planned : null;
+  if (!reused) {
+    const record = await readMoveRecord(systemRoot);
+    const { plan, ctx } = await planMove(systemRoot, record);
+    for (const relative of ctx.skipped) {
+      report("warning", `${relative} is a link or another kind of file where a store's file or folder should be; it is ` +
+        "left where it is, never followed. Inspect it: no session should change it.");
+    }
+    if (ctx.refused.length) throw refusal(ctx.refused, "where a store moves are not plain files and folders of the stores alone");
+    reused = { ...plan, seen: ctx.seen };
+  }
+  const plan = reused;
+  if (plan.record === "copied") {
+    report("info", "The stores are in the editor's private state already: release 20 copied the stores here (its record " +
+      "names every one), so nothing moves, and 20261202-former-secret-stores-removed deletes the old copies.");
+    return { moved: 0, planned: plan };
+  }
+  if (!apply) {
+    if (plan.leftovers.length) {
+      report("info", `Release 20's copy left ${plan.leftovers.length} place(s) in the editor's private state part way; ` +
+        "the apply deletes them, unread, before the stores move.");
+    }
+    for (const { store: id, files } of plan.gathers) {
+      if (files.length) report("info", `${files.length} ${GATHERED_STORES.find(store => store.id === id).label} to move into the editor's private state by rename.`);
+    }
+    const backups = plan.wholes.filter(whole => whole.kind === "backups").length;
+    const bundles = plan.wholes.filter(whole => whole.kind === "bundle").length;
+    if (backups) report("info", `${backups} state upgrade backups folder(s) to move into the editor's private state by rename.`);
+    if (bundles) report("info", `${bundles} finished project archive(s) to move into the editor's private state by rename.`);
+    return { moved: 0, planned: plan };
+  }
+  return { moved: await applyMove(systemRoot, plan, { report, afterStep }), planned: plan };
+}
+
+// The old folders a store held alone, which deleting release 20's old copies may empty: never one an engine runs in (a
+// provider's home, a Colleague thread's folder), and never project-archives itself, where the archiver builds bundles.
+function emptiedByRemoval(relative) {
+  if (relative.startsWith(`${PROJECTS_FOLDER}${path.sep}`)) return [path.dirname(relative)];
+  if (relative.startsWith(`${BACKUPS_FOLDER}${path.sep}`)) return foldersBelow(relative, "upgrades");
+  if (relative.startsWith(`${ARCHIVES_FOLDER}${path.sep}`)) return foldersBelow(relative, ARCHIVES_FOLDER, { keepRoot: true });
+  return [];
+}
+
+/**
+ * What release 20's archiver left part way in the finished store, which this release keeps for finished bundles alone:
+ * a bundle's private part, kept in its private bundle while the bundle is built ("part"), and a bundle it moved entry
+ * by entry and did not finish ("partWay", resumed in project-archives-building, where it is gathered).
+ */
+async function archiveStragglers(systemRoot, ctx, recorded) {
+  const items = [];
+  const kept = privateStatePath(systemRoot, ARCHIVES_FOLDER);
+  const building = privateStatePath(systemRoot, ARCHIVES_BUILDING_FOLDER);
+  const bundlesIn = async root => {
+    const found = [];
+    for (const slug of await folderEntries(ctx, root)) {
+      if (!slug.isDirectory()) continue;
+      for (const bundle of await folderEntries(ctx, path.join(root, slug.name))) {
+        if (bundle.isDirectory() && !bundle.name.endsWith(`.${PRIVATE_STATE_PART}`)) found.push(path.join(slug.name, bundle.name));
+      }
+    }
+    return found;
+  };
+  for (const bundle of await bundlesIn(kept)) {
+    const privateBundle = path.join(kept, bundle);
+    if (await entryAt(path.join(privateBundle, "lifecycle.json"))) continue;
+    const names = await readdir(privateBundle);
+    const built = path.join(systemRoot, ARCHIVES_FOLDER, bundle);
+    // Release 20's archiver moved a finished bundle's lifecycle journal last: one still where the bundle was built,
+    // and not the old copy its record names, is a move it did not finish. A bundle from before the journal has none.
+    const journal = path.join(ARCHIVES_FOLDER, bundle, "lifecycle.json");
+    if (names.length === 1 && names[0] === PRIVATE_STATE_PART) {
+      if (await entryAt(path.join(building, `${bundle}.${PRIVATE_STATE_PART}`))) {
+        ctx.refused.push(`${path.join(EDITOR_PRIVATE_STATE_FOLDER, ARCHIVES_FOLDER, bundle)}: its private part is also in ${path.join(EDITOR_PRIVATE_STATE_FOLDER, ARCHIVES_BUILDING_FOLDER)}`);
+      } else {
+        items.push({ kind: "part", bundle });
+      }
+    } else if (!recorded.has(journal) && finishedLifecycle(await readSmallJson(path.join(built, "lifecycle.json")))) {
+      items.push({ kind: "partWay", bundle, start: true });
+    } else if (!names.includes("manifest.json")) {
+      ctx.skipped.push(path.join(EDITOR_PRIVATE_STATE_FOLDER, ARCHIVES_FOLDER, bundle));
+    }
+  }
+  // A gathering an earlier run of this upgrade began.
+  for (const bundle of await bundlesIn(building)) {
+    if ((await entryAt(path.join(systemRoot, ARCHIVES_FOLDER, bundle)))?.isDirectory()) items.push({ kind: "partWay", bundle, start: false });
+  }
+  for (const item of items.filter(entry => entry.kind === "partWay")) {
+    const built = path.join(systemRoot, ARCHIVES_FOLDER, item.bundle);
+    const gathered = item.start ? path.join(kept, item.bundle) : path.join(building, item.bundle);
+    const taken = new Set(await readdir(gathered));
+    for (const name of await readdir(built)) {
+      const info = await lstat(path.join(built, name));
+      if (taken.has(name)) ctx.refused.push(`${path.join(ARCHIVES_FOLDER, item.bundle, name)}: also in its private bundle`);
+      else if (!info.isDirectory() && fileProblem(info)) ctx.refused.push(`${path.join(ARCHIVES_FOLDER, item.bundle, name)}: ${fileProblem(info)}`);
+    }
+  }
+  return items;
+}
+
+async function gatherStragglers(systemRoot, items, step) {
+  const kept = privateStatePath(systemRoot, ARCHIVES_FOLDER);
+  const building = privateStatePath(systemRoot, ARCHIVES_BUILDING_FOLDER);
+  for (const item of items) {
+    const privateBundle = path.join(kept, item.bundle);
+    const assembling = path.join(building, item.bundle);
+    if (item.kind === "part") {
+      const to = `${assembling}.${PRIVATE_STATE_PART}`;
+      await makePrivateFolder(path.dirname(to));
+      await renameInto(systemRoot, path.join(privateBundle, PRIVATE_STATE_PART), to);
+      await syncDirectory(path.dirname(to));
+      await rmdir(privateBundle);
+      await removeEmptied(systemRoot, [path.join(EDITOR_PRIVATE_STATE_FOLDER, ARCHIVES_FOLDER, path.dirname(item.bundle))]);
+      await syncDirectory(kept);
+      await step(`removal: ${path.join(ARCHIVES_FOLDER, item.bundle)} private part`);
+      continue;
+    }
+    if (item.start) {
+      await makePrivateFolder(path.dirname(assembling));
+      await renameInto(systemRoot, privateBundle, assembling);
+      await step(`removal: ${path.join(ARCHIVES_FOLDER, item.bundle)} to gather`);
+    }
+    const built = path.join(systemRoot, ARCHIVES_FOLDER, item.bundle);
+    const names = (await readdir(built)).sort((a, b) => Number(a === "lifecycle.json") - Number(b === "lifecycle.json") || a.localeCompare(b));
+    for (const name of names) {
+      await renameInto(systemRoot, path.join(built, name), path.join(assembling, name));
+      await step(`removal: ${path.join(ARCHIVES_FOLDER, item.bundle, name)}`);
+    }
+    await syncDirectory(assembling);
+    await rmdir(built);
+    await removeEmptied(systemRoot, [path.join(ARCHIVES_FOLDER, path.dirname(item.bundle))]);
+    await makePrivateFolder(path.dirname(privateBundle));
+    await renameInto(systemRoot, assembling, privateBundle);
+    await syncDirectory(path.dirname(privateBundle));
+    await removeEmptied(systemRoot, [path.join(EDITOR_PRIVATE_STATE_FOLDER, ARCHIVES_BUILDING_FOLDER, path.dirname(item.bundle))]);
+    await step(`removal: ${path.join(ARCHIVES_FOLDER, item.bundle)} gathered`);
+  }
+}
+
+/**
+ * On state release 20's copy finished: deletes each old copy below the state root its record names, unread (a file
+ * the person changed or a session planted there since was never read by release 20 or after, and goes with it), and
+ * the folders a store held alone that this empties; gathers once, by rename, what release 20's archiver left part way
+ * in the finished store; then deletes the record. A file below the state root its record does not name (planted
+ * since) stays. On state this release moved, there is no old copy, and only the move's mark goes. With apply false it
+ * only inspects and reports. Run as the editor's account, with its writers stopped.
+ * @param {string} systemRoot
+ * @param {{ apply?: boolean, report?: (level: string, message: string) => void,
+ *   afterStep?: (label: string) => Promise<void> | void }} [options]
+ * @returns {Promise<{ removed: number }>}
+ */
+async function removeFormerCopies(systemRoot, { apply = true, report = () => {}, afterStep = noStep } = {}) {
+  systemRoot = requireSystemRoot(systemRoot);
+  await privateFolder(systemRoot);
+  const step = async label => afterStep(label);
+  const record = await readMoveRecord(systemRoot);
+  // Only a copy release 20 finished left old copies, and only then did its editor run, and its archiver with it. A
+  // partial record (its copy stopped part way) is what this release's move deletes first; in a check run beside that
+  // move, before it applies, nothing here is release 20's.
+  const copiedAll = record.state === "copied";
+  const present = [];
+  for (const relative of copiedAll ? record.copied : []) {
+    const info = await entryAt(path.join(systemRoot, relative));
+    if (info && !info.isDirectory()) present.push(relative);
+  }
+  const ctx = planningContext(systemRoot);
+  const stragglers = copiedAll ? await archiveStragglers(systemRoot, ctx, new Set(record.copied)) : [];
+  for (const relative of ctx.skipped) {
+    report("warning", `${relative} is not a bundle this release keeps in its finished store, nor one it can gather; it is left where it is.`);
+  }
+  if (ctx.refused.length) throw refusal(ctx.refused, "of what release 20's archiver left part way cannot be gathered by rename");
+  if (!apply) {
+    if (present.length) report("info", `${present.length} old file(s) release 20 copied to delete from below the state root, unread.`);
+    if (stragglers.length) report("info", `${stragglers.length} project archive(s) release 20's archiver left part way to gather by rename.`);
+    return { removed: 0 };
+  }
+  for (const relative of present) {
+    await unlink(path.join(systemRoot, relative));
+    await step(`removal: ${relative}`);
+  }
+  await removeEmptied(systemRoot, present.flatMap(emptiedByRemoval));
+  await gatherStragglers(systemRoot, stragglers, step);
+  if (record.state !== "none") {
+    await rm(privateStatePath(systemRoot, MOVE_RECORD_FILE), { force: true });
+    await syncDirectory(privateStatePath(systemRoot));
+    await step("removal: record");
+  }
+  return { removed: present.length };
 }
 
 export {
-  PRIVATE_STORES,
-  convertFormerStores,
-  fileDigest,
-  inspectFormerStores,
+  ARCHIVES_BUILDING_FOLDER,
+  moveFormerStores,
   privateProjectRoot,
   privateStatePath,
-  readConvertedStores,
-  removeFormerStores,
-  requirePrivateFolder
+  removeFormerCopies
 };

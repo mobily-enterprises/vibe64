@@ -677,12 +677,14 @@ test("deleting a project removes each active session's temporary folder, with th
 // A catalogue project's archive is built below the state root's project-archives, where the commands that write and
 // list its archives run, and kept, once finished, in the editor's private state, which no session, agent or Preview
 // reads: its Env values and its database dumps may hold secrets.
-async function archivedInPrivateState(projectContext, slug, { runs = [] } = {}) {
+async function archivedInPrivateState(projectContext, slug, { runs = [], whileBuilt = async () => {} } = {}) {
   await projectContext.createWorkspaceProjectRecord({ slug });
   const { projectRuntimeRoot } = await projectContext.readWorkspaceProjectState({ slug });
   await saveEnvUserValues({ projectRuntimeRoot, environment: "dev",
     values: { API_KEY: { secret: true, value: "fixture-archived-secret" } } });
   const service = createProjectArchiveService({ projectContext, closeProjectRuntime: async () => ({ ok: true }),
+    // Runs once the project's state is archived, while its bundle is still being built.
+    hostResources: { archive: async (context) => (await whileBuilt(context), []), remove: async () => {}, artifactKinds: {} },
     runCommand: (input) => {
       runs.push(input.command);
       return runVibe64Command(input);
@@ -695,9 +697,23 @@ test("a catalogue project's finished archive is kept in the editor's private sta
   await withArchiveTest(async ({ projectContext }) => {
     const slug = "private-archive";
     const runs = [];
-    const { archived, projectRuntimeRoot, service } = await archivedInPrivateState(projectContext, slug, { runs });
+    // While the bundle is built, its private part waits in the private state's building area, beside where the
+    // finished bundle is assembled; the finish renames, never copies, what was built.
+    let built = null;
+    const whileBuilt = async ({ bundlePath }) => {
+      const part = path.join(projectContext.systemRoot, "editor-private", "project-archives-building", slug,
+        `${path.basename(bundlePath)}.private-state`);
+      built = { bundlePath, part, state: await stat(path.join(bundlePath, "runtime-state.tgz")),
+        partEntries: await readdir(part), bundleEntries: await readdir(bundlePath) };
+    };
+    const { archived, projectRuntimeRoot, service } = await archivedInPrivateState(projectContext, slug, { runs, whileBuilt });
     const kept = path.join(projectContext.systemRoot, "editor-private", "project-archives", slug);
     assert.equal(path.dirname(archived.bundlePath), kept);
+    assert.deepEqual(built.partEntries, [path.basename(projectRuntimeRoot)]);
+    assert.equal(built.bundleEntries.includes("private-state"), false, "nothing private is written where the bundle is built");
+    const finished = await stat(path.join(archived.bundlePath, "runtime-state.tgz"));
+    assert.deepEqual([finished.dev, finished.ino], [built.state.dev, built.state.ino], "the finished bundle was renamed into place");
+    await assert.rejects(access(path.dirname(built.part)), { code: "ENOENT" }, "the building area is left empty");
     assert.equal(archived.manifestPath, path.join(archived.bundlePath, "manifest.json"));
     assert.equal(archived.archivePath, archived.bundlePath);
     await assert.rejects(access(path.join(projectContext.systemRoot, "project-archives", slug)), { code: "ENOENT" },
@@ -725,36 +741,62 @@ test("a catalogue project's finished archive is kept in the editor's private sta
   });
 });
 
-test("a finished archive left where it was built, whole or part moved, is moved into the private state by its replay", async () => {
+test("a finished archive left where it was built, or whose finish stopped after any rename, is finished by its replay, whole", async () => {
   await withArchiveTest(async ({ projectContext }) => {
-    // Finished by an editor before 1 Dec 2026, which kept it where it was built.
     const { archived, service } = await archivedInPrivateState(projectContext, "built-before");
-    const built = path.join(projectContext.systemRoot, "project-archives", "built-before", path.basename(archived.bundlePath));
+    const name = path.basename(archived.bundlePath);
+    const built = path.join(projectContext.systemRoot, "project-archives", "built-before", name);
+    const building = path.join(projectContext.systemRoot, "editor-private", "project-archives-building", "built-before", name);
+    const part = `${building}.private-state`;
+    const inode = async (bundle) => (await stat(path.join(bundle, "runtime-state.tgz"))).ino;
+    const original = await inode(archived.bundlePath);
+    const replayed = async () => {
+      const result = await service.archiveProject({ slug: "built-before" });
+      assert.equal(result.bundlePath, archived.bundlePath);
+      assert.deepEqual(result.artifacts, archived.artifacts);
+      assert.equal(await inode(archived.bundlePath), original, "renamed, never copied");
+      await access(path.join(archived.bundlePath, "private-state"));
+      for (const left of [path.dirname(built), path.dirname(building)]) await assert.rejects(access(left), { code: "ENOENT" });
+    };
+
+    // Finished by an editor before 1 Dec 2026, which kept it where it was built (no private part).
     await mkdir(path.dirname(built), { recursive: true });
+    await rm(path.join(archived.bundlePath, "private-state"), { recursive: true });
     await rename(archived.bundlePath, built);
     const moved = await service.archiveProject({ slug: "built-before" });
     assert.equal(moved.bundlePath, archived.bundlePath);
-    assert.deepEqual(moved.artifacts, archived.artifacts);
+    assert.equal(await inode(archived.bundlePath), original);
     await assert.rejects(access(path.dirname(built)), { code: "ENOENT" });
+    await mkdir(path.join(archived.bundlePath, "private-state", "k"), { recursive: true });
 
-    // A move that stopped after its manifest: the replay finishes it.
+    // Stopped before the finish: built where it was built, its private part waiting in the building area.
     await mkdir(path.dirname(built), { recursive: true });
+    await mkdir(path.dirname(part), { recursive: true });
+    await rename(path.join(archived.bundlePath, "private-state"), part);
     await rename(archived.bundlePath, built);
-    await mkdir(archived.bundlePath, { recursive: true });
-    await rename(path.join(built, "manifest.json"), path.join(archived.bundlePath, "manifest.json"));
-    const resumed = await service.archiveProject({ slug: "built-before" });
-    assert.equal(resumed.bundlePath, archived.bundlePath);
-    assert.deepEqual(resumed.artifacts, archived.artifacts);
-    await assert.rejects(access(built), { code: "ENOENT" });
+    await replayed();
 
-    // A different file already in the private bundle is never replaced: the replay refuses, naming it.
+    // Stopped after the first rename: the bundle in the building area, its private part beside it.
+    await mkdir(path.dirname(building), { recursive: true });
+    await rename(archived.bundlePath, building);
+    await rename(path.join(building, "private-state"), part);
+    await replayed();
+
+    // Stopped after the second: the private part inside the bundle in the building area.
+    await mkdir(path.dirname(building), { recursive: true });
+    await rename(archived.bundlePath, building);
+    await replayed();
+
+    // A bundle in two places is never merged or replaced: the replay refuses, naming it, and changes nothing.
     await mkdir(path.dirname(built), { recursive: true });
-    await rename(archived.bundlePath, built);
-    await mkdir(archived.bundlePath, { recursive: true });
-    await writeFile(path.join(archived.bundlePath, "source.tgz"), "another archive");
+    await mkdir(built);
+    await writeFile(path.join(built, "source.tgz"), "another archive");
+    await writeFile(path.join(built, "lifecycle.json"), await readFile(path.join(archived.bundlePath, "lifecycle.json")));
+    await mkdir(path.dirname(building), { recursive: true });
+    await rename(archived.bundlePath, building);
     await assert.rejects(service.archiveProject({ slug: "built-before" }),
-      (error) => error.code === "vibe64_project_archive_private_conflict" && error.message.includes("source.tgz"));
-    assert.equal(await readFile(path.join(archived.bundlePath, "source.tgz"), "utf8"), "another archive");
-    await access(path.join(built, "source.tgz"));
+      (error) => error.code === "vibe64_project_archive_private_conflict" && error.message.includes(name));
+    assert.equal(await readFile(path.join(built, "source.tgz"), "utf8"), "another archive");
+    assert.equal(await inode(building), original);
   });
 });

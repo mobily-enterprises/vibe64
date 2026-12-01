@@ -171,7 +171,7 @@ test("the frozen reader keeps its refusals: invalid records, continued practice,
 
 test("the published practice-history upgrade checks 0.1.35 progress through the frozen reader", async t => {
   const f = await fixture(t);
-  const backupRoot = path.join(f.systemRoot, "editor-private/upgrades/backups/20261008-learning-practice-history");
+  const backupRoot = path.join(f.systemRoot, "upgrades/backups/20261008-learning-practice-history");
   const run = async () => {
     const reports = [];
     await upgradeLearningPracticeHistory({ systemRoot: f.systemRoot, backupRoot, apply: false,

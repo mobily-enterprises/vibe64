@@ -43,9 +43,11 @@ import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { withCrucialOperation } from "@local/vibe64-core/server/plannedRestart";
 import { privateProjectRoot } from "@local/vibe64-core/server/privateStores";
 import {
+  buildingArchiveRoot,
+  finishBundleIntoPrivateState,
   finishedLifecycle,
+  isPrivatePart,
   keepPrivateProjectState,
-  moveBundleIntoPrivateState,
   PROJECT_ARCHIVE_ROOT,
   privateArchiveRoot
 } from "./privateArchiveBundles.js";
@@ -110,6 +112,7 @@ function createProjectArchiveService({
   // (privateArchiveBundles.js). A practice project's bundle stays in the archive root its caller names.
   const defaultArchiveRoot = path.join(systemRoot, PROJECT_ARCHIVE_ROOT);
   const keptArchiveRoot = privateArchiveRoot(systemRoot);
+  const finishingArchiveRoot = buildingArchiveRoot(systemRoot);
 
   function readPinnedSessionId({ projectContextRoot, projectRuntimeRoot, slug }) {
     return createVibe64SessionStore({
@@ -168,7 +171,7 @@ function createProjectArchiveService({
   async function catalogueProjectNamedLikePractice({ archiveRoot, slug }) {
     const { metadata = {} } = await projectContext.readWorkspaceProjectState({ slug });
     if (Object.keys(metadata).length) return !metadata.training;
-    for (const root of archiveRoot === defaultArchiveRoot ? [keptArchiveRoot, archiveRoot] : [archiveRoot]) {
+    for (const root of archiveRoot === defaultArchiveRoot ? [keptArchiveRoot, finishingArchiveRoot, archiveRoot] : [archiveRoot]) {
       const entries = await readdir(path.join(root, slug), { withFileTypes: true }).catch((error) => {
         if (error?.code === "ENOENT") return [];
         throw error;
@@ -264,6 +267,7 @@ function createProjectArchiveService({
         const completed = await completedArchiveWithoutProjectState({
           archiveRoot,
           keptArchiveRoot: archiveRoot === defaultArchiveRoot ? keptArchiveRoot : "",
+          finishingArchiveRoot: archiveRoot === defaultArchiveRoot ? finishingArchiveRoot : "",
           projectContextRoot,
           runCommand,
           resources,
@@ -319,10 +323,12 @@ function createProjectArchiveService({
         slug,
         `${utcTimestamp(activeDeletion.startedAt)}-${slug}`
       );
-      // A catalogue project's finished bundle is kept here, in the editor's private state.
+      // A catalogue project's finished bundle is kept here, in the editor's private state, and assembled in its building
+      // area, where its private part waits while it is built.
       const privateBundlePath = archiveRoot === defaultArchiveRoot
         ? path.join(keptArchiveRoot, slug, path.basename(bundlePath))
         : "";
+      const buildingBundlePath = privateBundlePath ? path.join(finishingArchiveRoot, slug, path.basename(bundlePath)) : "";
       const namespaceArchivePath = path.join(bundlePath, PROJECT_NAMESPACE_ARCHIVE);
       const stateArchivePath = path.join(bundlePath, PROJECT_STATE_ARCHIVE);
       await mkdir(bundlePath, {
@@ -413,7 +419,7 @@ function createProjectArchiveService({
           runCommand: runArchiveCommand
         });
         // What no command run in a unit reads, the project's private state, the editor copies itself.
-        if (privateBundlePath) await keepPrivateProjectState({ privateBundlePath, projectRuntimeRoot });
+        if (buildingBundlePath) await keepPrivateProjectState({ buildingBundlePath, projectRuntimeRoot });
         await markComplete("state-archived");
       }
 
@@ -471,7 +477,7 @@ function createProjectArchiveService({
       lifecycle.steps["state-removed"] = true;
       lifecycle.updatedAt = clock().toISOString();
       await writeArchiveLifecycle(bundlePath, lifecycle);
-      if (privateBundlePath) await moveBundleIntoPrivateState({ bundlePath, privateBundlePath });
+      if (privateBundlePath) await finishBundleIntoPrivateState({ bundlePath, buildingBundlePath, privateBundlePath });
       return archiveResult({
         bundlePath: privateBundlePath || bundlePath,
         manifest,
@@ -661,13 +667,14 @@ async function bundleFolders(root, slug) {
 }
 
 /**
- * A finished archive whose project's state is gone: the one kept in the private state (keptArchiveRoot) as it is, or
- * one where it was built, validated, marked removed and, for a catalogue project, moved into the private state, its
- * move finished where an earlier run stopped part way (its manifest already moved, so nothing there to validate).
+ * A finished archive whose project's state is gone: the one kept in the private state (keptArchiveRoot) as it is; one
+ * whose finish into the private state stopped after its first rename (in finishingArchiveRoot), finished; or one where
+ * it was built, validated, marked removed and, for a catalogue project, finished into the private state.
  */
 async function completedArchiveWithoutProjectState({
   archiveRoot = "",
   keptArchiveRoot = "",
+  finishingArchiveRoot = "",
   projectContextRoot = "",
   resources,
   runCommand = runVibe64Command,
@@ -676,47 +683,52 @@ async function completedArchiveWithoutProjectState({
   if (await pathExists(projectContextRoot)) {
     return null;
   }
+  const keptResult = async (bundlePath) => archiveResult({
+    bundlePath,
+    manifest: await validateBundleManifest({ artifactKinds: resources.artifactKinds, bundlePath, inProcessOnly: true, slug }),
+    slug
+  });
+  const places = (name) => ({
+    bundlePath: path.join(archiveRoot, slug, name),
+    buildingBundlePath: path.join(finishingArchiveRoot, slug, name),
+    privateBundlePath: path.join(keptArchiveRoot, slug, name)
+  });
   for (const bundlePath of keptArchiveRoot ? await bundleFolders(keptArchiveRoot, slug) : []) {
     const lifecycle = await readJsonIfExists(path.join(bundlePath, PROJECT_ARCHIVE_LIFECYCLE));
     if (finishedLifecycle(lifecycle, slug) && lifecycle.steps["state-removed"] === true) {
-      const manifest = await validateBundleManifest({ artifactKinds: resources.artifactKinds, bundlePath, inProcessOnly: true, slug });
-      return archiveResult({ bundlePath, manifest, slug });
+      return keptResult(bundlePath);
     }
+  }
+  for (const buildingBundlePath of finishingArchiveRoot ? await bundleFolders(finishingArchiveRoot, slug) : []) {
+    if (isPrivatePart(buildingBundlePath)) continue;
+    const lifecycle = await readJsonIfExists(path.join(buildingBundlePath, PROJECT_ARCHIVE_LIFECYCLE));
+    if (!finishedLifecycle(lifecycle, slug) || lifecycle.steps["state-removed"] !== true) continue;
+    const bundle = places(path.basename(buildingBundlePath));
+    await finishBundleIntoPrivateState(bundle);
+    return keptResult(bundle.privateBundlePath);
   }
   for (const bundlePath of await bundleFolders(archiveRoot, slug)) {
     const lifecycle = await readJsonIfExists(path.join(bundlePath, PROJECT_ARCHIVE_LIFECYCLE));
     if (!finishedLifecycle(lifecycle, slug)) {
       continue;
     }
-    const privateBundlePath = keptArchiveRoot ? path.join(keptArchiveRoot, slug, path.basename(bundlePath)) : "";
-    // A move that stopped part way has its manifest in the private bundle already; it is checked once moved.
-    let manifest = privateBundlePath && !await pathExists(path.join(bundlePath, PROJECT_ARCHIVE_MANIFEST))
-      ? null
-      : await validateBundleManifest({
-        artifactKinds: resources.artifactKinds,
-        bundlePath,
-        runCommand,
-        slug
-      });
+    const manifest = await validateBundleManifest({
+      artifactKinds: resources.artifactKinds,
+      bundlePath,
+      runCommand,
+      slug
+    });
     if (lifecycle.steps["state-removed"] !== true) {
       lifecycle.steps["state-removed"] = true;
       lifecycle.updatedAt = new Date().toISOString();
       await writeArchiveLifecycle(bundlePath, lifecycle);
     }
-    if (privateBundlePath) {
-      await moveBundleIntoPrivateState({ bundlePath, privateBundlePath });
-      manifest = await validateBundleManifest({
-        artifactKinds: resources.artifactKinds,
-        bundlePath: privateBundlePath,
-        inProcessOnly: true,
-        slug
-      });
+    if (keptArchiveRoot) {
+      const bundle = places(path.basename(bundlePath));
+      await finishBundleIntoPrivateState(bundle);
+      return keptResult(bundle.privateBundlePath);
     }
-    return archiveResult({
-      bundlePath: privateBundlePath || bundlePath,
-      manifest,
-      slug
-    });
+    return archiveResult({ bundlePath, manifest, slug });
   }
   return null;
 }

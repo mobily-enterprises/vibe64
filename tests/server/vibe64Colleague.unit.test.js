@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { convertFormerStores } from "@local/vibe64-core/server/privateStores";
+import { moveFormerStores } from "@local/vibe64-core/server/privateStores";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { promises as fs } from "node:fs";
@@ -4488,8 +4488,8 @@ async function r11LiteralLegacyFixture(t, responses) {
   assert.equal(await readFile(path.join(root, "backups", "0", "NDI", "conversation.json"), "utf8"), originalBytes);
   assert.equal(await readFile(nativeMarker, "utf8"), "Literal historical native bytes remain unchanged.\n");
   assert.deepEqual(await native.trace(), [], "published feature transformations do not run inference or native cleanup");
-  // Then 20261201-private-secret-stores copies the transcript into the editor's private state, the only place read.
-  await convertFormerStores(root, { stores: ["colleague"] });
+  // Then 20261201-private-secret-stores moves the transcript into the editor's private state, the only place read.
+  await moveFormerStores(root);
   const f = await fixture(t, responses, { systemRoot: root, native });
   t.after(() => rm(root, { recursive: true, force: true }));
   t.after(() => rm(native.runtimeDirectory, { recursive: true, force: true }));
@@ -4803,8 +4803,8 @@ test("R11 original scoped Claude receipt survives stopped product upgrade and cu
   assert.equal(await readFile(nativeFile, "utf8"), stoppedReceipt);
   assert.equal(await readFile(historyFile, "utf8"), historyBytes);
   assert.deepEqual(await native.trace(), traceBefore, "Numbered upgrades send no native requests or cleanup");
-  // Then 20261201-private-secret-stores copies the transcript into the editor's private state, the only place read.
-  await convertFormerStores(root, { stores: ["colleague"] });
+  // Then 20261201-private-secret-stores moves the transcript into the editor's private state, the only place read.
+  await moveFormerStores(root);
   const f = await fixture(t, [{ text: reply("The saved discussion continues.") }], { systemRoot: root, native });
   t.after(() => rm(root, { force: true, recursive: true }));
   t.after(() => rm(native.runtimeDirectory, { force: true, recursive: true }));
@@ -4837,7 +4837,10 @@ test("R11 original scoped Claude receipt survives stopped product upgrade and cu
   assert.equal(restarted.filter(row => row.frame?.type === "user").at(-1).frame.message.content.includes("[Conversation changeover]"), false);
   assert.equal(await readFile(nativeFile, "utf8"), stoppedReceipt);
   assert.equal(await readFile(historyFile, "utf8"), historyBytes);
-  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).conversationLog[0], conversationLog[0]);
+  // The move took the transcript into the editor's private state, the only place read, leaving no old copy.
+  await assert.rejects(readFile(file, "utf8"), { code: "ENOENT" });
+  const moved = path.join(root, "editor-private", "colleague", "NDI", "conversation.json");
+  assert.deepEqual(JSON.parse(await readFile(moved, "utf8")).conversationLog[0], conversationLog[0]);
   assert.deepEqual(restored.observations.mutations, []);
 });
 

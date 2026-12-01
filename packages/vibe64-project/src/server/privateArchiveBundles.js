@@ -1,20 +1,23 @@
 // A finished project archive is kept in the editor's private state (privateStores.js), which no session, agent or
-// Preview reads: project-archives/<slug>/<bundle> there. A bundle is built where it always was, below the state root's
-// project-archives, since its archives are written and listed by commands a host runs in units that have the private
-// state hidden; once the project's state is removed its bundle moves into the private state, entry by entry, its
-// manifest first and its lifecycle journal last, so a bundle whose journal is still in the old place has not finished
-// moving and the next replay finishes it. The project's own private state (its Development Env values), which no such
-// command can read, is copied by the editor straight into the private bundle, as private-state/, before the project's
-// state is archived, and the bundle keeps it.
+// Preview reads: project-archives/<slug>/<bundle> there, which holds finished bundles alone. A bundle is built where it
+// always was, below the state root's project-archives, since its archives are written and listed by commands a host
+// runs in units that have the private state hidden. The project's own private state (its Development Env values),
+// which no such command can read, is copied by the editor, before the project's state is archived, into the bundle's
+// private part, which waits in the private state's building area: project-archives-building/<slug>/<bundle>.private-state.
+// Once the project's state is removed, the bundle is finished by three renames on the same filesystem, never a copy:
+// what was built joins the building area (project-archives-building/<slug>/<bundle>), its private part goes inside it
+// (as private-state/), and the finished bundle joins the kept ones. Each rename is whole, so a replay finds the bundle in
+// one place and finishes the renames left; a bundle already in the place a rename would take is refused, never merged.
 
 import { constants as fsConstants } from "node:fs";
-import { copyFile, lstat, mkdir, readdir, readFile, rename, rmdir, unlink } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readdir, rename, rmdir } from "node:fs/promises";
 import path from "node:path";
-import { privateProjectRoot, privateStatePath } from "@local/vibe64-core/server/privateStores";
-import { PROJECT_ARCHIVE_LIFECYCLE, PROJECT_ARCHIVE_LIFECYCLE_KIND, PROJECT_ARCHIVE_MANIFEST } from "./projectArchiveBundle.js";
+import { ARCHIVES_BUILDING_FOLDER, privateProjectRoot, privateStatePath } from "@local/vibe64-core/server/privateStores";
+import { PROJECT_ARCHIVE_LIFECYCLE_KIND } from "./projectArchiveBundle.js";
 
 const PROJECT_ARCHIVE_ROOT = "project-archives";
 const PRIVATE_STATE_FOLDER = "private-state";
+const PRIVATE_PART_SUFFIX = `.${PRIVATE_STATE_FOLDER}`;
 
 /**
  * Where finished project archives are kept: project-archives in the editor's private state.
@@ -22,6 +25,25 @@ const PRIVATE_STATE_FOLDER = "private-state";
  */
 function privateArchiveRoot(systemRoot) {
   return privateStatePath(systemRoot, PROJECT_ARCHIVE_ROOT);
+}
+
+/**
+ * Where a bundle's private part waits while the bundle is built, and the finished bundle is assembled:
+ * project-archives-building in the editor's private state.
+ * @param {string} systemRoot
+ */
+function buildingArchiveRoot(systemRoot) {
+  return privateStatePath(systemRoot, ARCHIVES_BUILDING_FOLDER);
+}
+
+/** A bundle's private part beside its place in the building area. */
+function privatePartPath(buildingBundlePath) {
+  return `${buildingBundlePath}${PRIVATE_PART_SUFFIX}`;
+}
+
+/** Whether a folder in the building area is a bundle's private part, not a bundle. */
+function isPrivatePart(folder) {
+  return folder.endsWith(PRIVATE_PART_SUFFIX);
 }
 
 /**
@@ -63,73 +85,73 @@ async function copyTree(source, target) {
 }
 
 /**
- * Copies the project's private state (privateProjectRoot) into the private bundle's private-state folder, once: what a
- * retry finds there is kept.
- * @param {{ privateBundlePath: string, projectRuntimeRoot: string }} options
+ * Copies the project's private state (privateProjectRoot) into the bundle's private part, which waits in the building
+ * area beside the bundle's place there, once: what a retry finds there is kept.
+ * @param {{ buildingBundlePath: string, projectRuntimeRoot: string }} options
  */
-async function keepPrivateProjectState({ privateBundlePath, projectRuntimeRoot }) {
+async function keepPrivateProjectState({ buildingBundlePath, projectRuntimeRoot }) {
   const source = privateProjectRoot(projectRuntimeRoot);
-  await copyTree(source, path.join(privateBundlePath, PRIVATE_STATE_FOLDER, path.basename(source)));
+  await copyTree(source, path.join(privatePartPath(buildingBundlePath), path.basename(source)));
 }
 
-async function kindOf(file) {
+async function present(file) {
   try {
-    const info = await lstat(file);
-    return info.isDirectory() ? "folder" : info.isFile() ? "file" : "other";
+    await lstat(file);
+    return true;
   } catch (error) {
-    if (missing(error)) return "";
+    if (missing(error)) return false;
     throw error;
   }
 }
 
-async function sameFile(left, right) {
-  const [a, b] = await Promise.all([readFile(left), readFile(right)]);
-  return a.equals(b);
-}
-
-/**
- * Moves each entry below source into target; an entry the target already holds (a retry, or the state upgrade's copy
- * of a bundle that was finished but not moved yet) must be the same file, and the source's is then removed, but the
- * lifecycle journal, the bundle's own record, replaces the target's. Anything else is refused.
- */
-async function moveEntries(source, target, order) {
-  await mkdir(target, { recursive: true, mode: 0o700 });
-  for (const name of (await readdir(source)).sort((a, b) => order(a) - order(b) || a.localeCompare(b))) {
-    const from = path.join(source, name);
-    const to = path.join(target, name);
-    const [fromKind, toKind] = await Promise.all([kindOf(from), kindOf(to)]);
-    if (!toKind || (name === PROJECT_ARCHIVE_LIFECYCLE && fromKind === "file" && toKind === "file")) {
-      await rename(from, to);
-    } else if (fromKind === "folder" && toKind === "folder") {
-      await moveEntries(from, to, () => 0);
-      await rmdir(from);
-    } else if (fromKind === "file" && toKind === "file" && await sameFile(from, to)) {
-      await unlink(from);
-    } else {
-      throw Object.assign(
-        new Error(`The private copy of this project archive already holds a different ${name}; inspect both before retrying.`),
-        { code: "vibe64_project_archive_private_conflict" }
-      );
-    }
-  }
-}
-
-/**
- * Moves a finished bundle from where it was built into the private state, entry by entry: its manifest first, its
- * lifecycle journal last, so the move resumes where it stopped.
- * @param {{ bundlePath: string, privateBundlePath: string }} options
- */
-async function moveBundleIntoPrivateState({ bundlePath, privateBundlePath }) {
-  if (await kindOf(bundlePath) !== "folder") return;
-  await moveEntries(
-    bundlePath,
-    privateBundlePath,
-    name => name === PROJECT_ARCHIVE_MANIFEST ? 0 : name === PROJECT_ARCHIVE_LIFECYCLE ? 2 : 1
+function conflict(name, taken) {
+  return Object.assign(
+    new Error(`The private state already holds ${taken} for the project archive ${name}; inspect both before retrying.`),
+    { code: "vibe64_project_archive_private_conflict" }
   );
-  await rmdir(bundlePath);
-  await rmdir(path.dirname(bundlePath)).catch(error => {
+}
+
+async function removeEmptyFolder(folder) {
+  await rmdir(folder).catch(error => {
     if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code)) throw error;
   });
 }
 
-export { finishedLifecycle, keepPrivateProjectState, moveBundleIntoPrivateState, PROJECT_ARCHIVE_ROOT, privateArchiveRoot };
+/**
+ * Finishes a bundle into the private state by three renames (this file's header), each skipped once done, so a replay
+ * finishes what an earlier run left: bundlePath (where it was built) into buildingBundlePath, its private part inside
+ * it, and that into privateBundlePath. A place a rename would take that is already taken is refused, unchanged.
+ * @param {{ bundlePath: string, buildingBundlePath: string, privateBundlePath: string }} options
+ */
+async function finishBundleIntoPrivateState({ bundlePath, buildingBundlePath, privateBundlePath }) {
+  const name = path.basename(privateBundlePath);
+  const part = privatePartPath(buildingBundlePath);
+  const inside = path.join(buildingBundlePath, PRIVATE_STATE_FOLDER);
+  if (await present(bundlePath)) {
+    if (await present(buildingBundlePath)) throw conflict(name, "a bundle being finished");
+    if (await present(privateBundlePath)) throw conflict(name, "a finished bundle");
+    await mkdir(path.dirname(buildingBundlePath), { recursive: true, mode: 0o700 });
+    await rename(bundlePath, buildingBundlePath);
+    await removeEmptyFolder(path.dirname(bundlePath));
+  }
+  if (await present(part)) {
+    if (await present(inside)) throw conflict(name, "two private parts");
+    await rename(part, inside);
+  }
+  if (await present(buildingBundlePath)) {
+    if (await present(privateBundlePath)) throw conflict(name, "a finished bundle");
+    await mkdir(path.dirname(privateBundlePath), { recursive: true, mode: 0o700 });
+    await rename(buildingBundlePath, privateBundlePath);
+    await removeEmptyFolder(path.dirname(buildingBundlePath));
+  }
+}
+
+export {
+  buildingArchiveRoot,
+  finishBundleIntoPrivateState,
+  finishedLifecycle,
+  isPrivatePart,
+  keepPrivateProjectState,
+  PROJECT_ARCHIVE_ROOT,
+  privateArchiveRoot
+};

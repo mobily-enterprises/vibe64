@@ -40,16 +40,21 @@ one session does; nothing in it is archived.
 The bundle is `<archiveRoot>/<slug>/<UTC>-<slug>/` (default archive root
 `<systemRoot>/project-archives`), private to the daemon (0700, files 0600). A
 catalogue project's bundle is built there, where the commands that write and list
-its archives run, each in a unit that has the editor's private state hidden; once
-`state-removed` is recorded the editor moves it into
+its archives run, each in a unit that has the editor's private state hidden.
+Before `state-archived` is recorded, the editor copies the project's own private
+state (`privateProjectRoot`: its Development Env values) into the bundle's
+private part, which waits in the editor's private state, in its building area
+(`<systemRoot>/editor-private/project-archives-building/<slug>/<UTC>-<slug>.private-state/<key>/`),
+and the removal of the project's state removes the original. Once
+`state-removed` is recorded the editor finishes the bundle into
 `<systemRoot>/editor-private/project-archives/<slug>/<UTC>-<slug>/`
-(`privateArchiveBundles.js`), which no session, agent or Preview reads: its
-manifest first and its `lifecycle.json` last, so a replay finishes a move that
-stopped part way; a different file already there is refused
-(`vibe64_project_archive_private_conflict`), never replaced. Before
-`state-archived` is recorded, the editor copies the project's own private state
-(`privateProjectRoot`: its Development Env values) into that private bundle as
-`private-state/<key>/`, and the removal of the project's state removes it. A
+(`privateArchiveBundles.js`), which holds finished bundles alone and which no
+session, agent or Preview reads, by three whole renames, never a copy: what was
+built joins the building area, its private part goes inside it as
+`private-state/`, and the finished bundle joins the kept ones. A replay finds
+the bundle in one place and finishes the renames left; a bundle already in the
+place a rename would take is refused
+(`vibe64_project_archive_private_conflict`), never merged or replaced. A
 practice project's bundle stays in the archive root its caller names, without its
 private state. The bundle holds:
 
@@ -77,9 +82,10 @@ The record is removed last. Archiving a project whose record is gone returns its
 completed bundle again from the newest matching `lifecycle.json`, so a replay
 after the final step changes nothing: a kept bundle in the private state first,
 checked in the editor's process alone (each artifact's size and digest; no
-command can read it there), then one finished where it was built (by an editor
-before 1 Dec 2026, or a move that stopped), which is validated, moved in and
-returned from there.
+command can read it there), then one whose finish stopped after its first rename (in the
+building area), finished and returned from there; then one finished where it
+was built (by an editor before 1 Dec 2026, or a finish that never began), which
+is validated, finished into the private state and returned from there.
 
 `checkHeadroom: true` calls the host's `assertArchiveHeadroom({slug,
 projectContextRoot, projectRuntimeRoot, archiveRoot})` before a fresh archive
