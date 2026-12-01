@@ -153,13 +153,13 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
   /**
    * The links mobilynet holds of a hosted service Vibe64 made, `[{ id, service, need }]` (`service` the consuming App
    * Service's id); null for one Vibe64 didn't make, which no step links, or one gone since it was listed.
-   * @param {any} one the hosted service as mobilynet lists it
+   * @param {any} one the hosted service as mobilynet lists it @param {boolean} fresh whether mobilynet is asked again
    */
-  async function linksHeld(one) {
+  async function linksHeld(one, fresh) {
     if (!one.tags?.[LABEL.deployment]) return null;
     let listed;
     try {
-      listed = await client.listHostedLinks(one.id);
+      listed = await client.listHostedLinks(one.id, { fresh });
     } catch (error) {
       if (error?.status === 404) return null;
       throw error;
@@ -173,12 +173,15 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
    * kind, labels, size, instances, ... }` (`labels` its mobilynet tags), a service with its exposure, the app it runs
    * (fixed at its create: a service of another app is made again, steps.js 4), its version, refresh,
    * healthy count, internal name, connections, last error and the names its routes send it (`hosts`), a resource with
-   * its kind, state and the links mobilynet holds of it (`links`, null for a hosted service Vibe64 didn't make).
+   * its kind, state and the links mobilynet holds of it (`links`, null for a hosted service Vibe64 didn't make). Read
+   * once for every part of a page that asks at once (the client keeps it a moment); `fresh` asks mobilynet again, as a
+   * Deploy does between its steps.
+   * @param {{ fresh?: boolean }} [asked]
    */
-  async function inventory() {
-    const [services, listed] = await Promise.all([calls.listServices(), calls.listHostedServices()]);
+  async function inventory({ fresh = false } = {}) {
+    const [services, listed] = await Promise.all([calls.listServices({ fresh }), calls.listHostedServices({ fresh })]);
     const hosted = listed.filter((one) => one.state !== "deleted");
-    const links = await Promise.all(hosted.map(linksHeld));
+    const links = await Promise.all(hosted.map((one) => linksHeld(one, fresh)));
     return [
       ...services.filter((one) => one.state !== "deleted").map((one) => ({
         id: one.id,

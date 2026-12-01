@@ -740,7 +740,28 @@ are tried again with the same pauses, at most five times, after which it stops
 `production_deploy_unanswered` ("mobilynet didn't answer, so the Deploy
 stopped before changing anything. Deploy again."), having kept no record and
 asked the provider nothing else; before, the first such read that got no
-answer ended the Deploy with the transport's own error. A Deploy first reads how each refresh
+answer ended the Deploy with the transport's own error.
+
+mobilynet allows each API key 20 requests a second and 600 a minute, and
+answers past them `429 rate_limited` with Retry-After. The mobilynet client
+(`client.js`) paces each key for every client of it in the process together
+(`KEY_PACE`: at most 10 starts in any second, 400 in any minute, 6 short
+requests in flight; a long poll or an upload counts towards the starts alone),
+and waits out a `429 rate_limited` with a wait of 10 seconds or less, then sends
+it again, at most three times, a write too, since mobilynet refused it before
+doing anything; never a read proved by an authenticator code. The client the
+editor keeps per key also keeps its reads (`KEPT_READS`): the prices, the hosted
+catalogue and the regions for 5 minutes, and the project's picture (App
+Services, hosted services and their links and backups, domains, routes, quotas
+and app secrets' names) for 10 seconds, joined while one goes on and emptied by
+any change it sends, so every part of the Deploy page reads it once. The read
+at the top of each step, and Take offline's between its deletes, asks
+mobilynet again (`inventory({ fresh: true })`). On 1 Dec one load of the page
+had sent 149 requests in a minute and met the limit; one project's page now
+sends 13 (tests/server/vibe64DeployMobilynetReads.unit.test.js). A client over a
+stand-in neither paces nor keeps unless told.
+
+A Deploy first reads how each refresh
 the Deploy before it started, and never read, ended (`settleLastRun`: that one
 stopped in its wait): one that failed or was aborted is let go as that Deploy
 would have let it go, its links made ahead dropped, since they ended with it,

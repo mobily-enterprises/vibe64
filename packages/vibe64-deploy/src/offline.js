@@ -48,7 +48,7 @@ async function takeOffline(adapter, record, {
   for (let read = 0; read < maxReads; read += 1) {
     let listed;
     try {
-      listed = await adapter.inventory();
+      listed = await adapter.inventory({ fresh: true });
       failedReads = 0;
     } catch (error) {
       if (!retryable(error)) throw error;

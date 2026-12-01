@@ -676,7 +676,8 @@ async function deploy({
       }
       let observed;
       try {
-        observed = await adapter.inventory();
+        // mobilynet's picture as it is now, never one kept for a page: each step goes on from what the last one made.
+        observed = await adapter.inventory({ fresh: true });
         failedReads = 0;
       } catch (error) {
         // The provider may answer later (a long build keeps it busy): read it again, waiting longer each time.
