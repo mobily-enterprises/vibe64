@@ -49,16 +49,17 @@ function createSessionTranscriptLogUpgrade({ recordFiles, prepareSessionStateUpg
    * file was published by an apply that stopped before its note is converted
    * again from its old file, which the previous release may have written to
    * since; publishedEarlier says whether a new file is still exactly what an
-   * earlier run published.
+   * earlier run published. A chat still in the per-turn layout is counted by a check while 20261002-session-conversations
+   * is still to run in the same apply (earlierPending), and refused otherwise, as an apply refuses it.
    * `stage: false` (a standalone check) converts and compares every chat but stages nothing and repacks no archive.
    * Each chat's new file goes to `temporaryRoot` as it is made, a live one's and an archived one's alike, and its
    * updates keep the digests of what was read, never the chat: what a preparation holds follows the one chat it
    * converts, not every chat of an archive or of the workspace. An archive's staged files are moved into its extracted
    * copy, which is repacked, one archive at a time.
-   * @param {{ temporaryRoot: string, apply: boolean, stage?: boolean, publishedEarlier: (filePath: string, contents: string) => Promise<boolean> }} options
+   * @param {{ temporaryRoot: string, apply: boolean, stage?: boolean, publishedEarlier: (filePath: string, contents: string) => Promise<boolean>, earlierPending?: boolean }} options
    * @returns {Promise<{ updates: object[], chats: number, perTurnLayouts: number }>}
    */
-  async function prepareChatTranscriptLogUpgrade({ temporaryRoot, apply, stage = true, publishedEarlier }) {
+  async function prepareChatTranscriptLogUpgrade({ temporaryRoot, apply, stage = true, publishedEarlier, earlierPending = false }) {
     let chats = 0;
     let perTurnLayouts = 0;
     const updates = await prepareSessionStateUpgrade({
@@ -79,7 +80,7 @@ function createSessionTranscriptLogUpgrade({ recordFiles, prepareSessionStateUpg
           if (!legacy) {
             // Older still: the per-turn layout, which 20261002-session-conversations converts before this upgrade runs.
             if (entries.some((entry) => CONVERSATION_TURN_ID_PATTERN.test(entry.name) || ["rewound.json", "message-ids.json"].includes(entry.name))) {
-              if (apply) {
+              if (apply || !earlierPending) {
                 throw new Error(`A chat is still in the per-turn layout: ${scope.conversationLogRoot}. Apply 20261002-session-conversations first; inspect it if that upgrade is already recorded.`);
               }
               perTurnLayouts += 1;
@@ -137,4 +138,4 @@ function createSessionTranscriptLogUpgrade({ recordFiles, prepareSessionStateUpg
   return Object.freeze({ prepareChatTranscriptLogUpgrade });
 }
 
-export { createSessionTranscriptLogUpgrade };
+export { createSessionTranscriptLogUpgrade, transcriptLogFromLegacy };

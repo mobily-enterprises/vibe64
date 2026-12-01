@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -65,6 +65,30 @@ test("check reports and apply removes plugin and app caches everywhere and a rem
   f.messages.length = 0;
   await f.run(true);
   assert.ok(f.messages.some(({ message }) => /No unused Codex caches/u.test(message)), "a retry has nothing left to do");
+});
+
+// Regenerable caches nothing reads: one the apply cannot remove (a folder it may not write) is reported and left, and
+// the upgrade still completes, rather than stopping every apply after its first change for a cache.
+test("an unused cache the apply cannot remove is reported and left where it is, and the rest are removed", async (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip("root removes entries whatever their folder's mode");
+    return;
+  }
+  const f = await fixture(t);
+  const locked = path.join(f.subscription, ".tmp/plugins");
+  await chmod(locked, 0o555);
+  try {
+    await f.run(true);
+  } finally {
+    await chmod(locked, 0o755);
+  }
+  assert.equal(await missing(path.join(locked, "README.md")), false, "left where it is");
+  assert.ok(f.messages.some(({ level, message }) => level === "warning" && message.includes("~/.codex") &&
+    message.includes(".tmp/plugins") && /could not be removed/u.test(message)), JSON.stringify(f.messages));
+  for (const entry of pluginCaches.filter((name) => !name.startsWith(".tmp/plugins/"))) {
+    assert.equal(await missing(path.join(f.subscription, entry)), true, `~/.codex ${entry}`);
+  }
+  for (const entry of pluginCaches) assert.equal(await missing(path.join(f.connected.codexHome, entry)), true, `connected ${entry}`);
 });
 
 test("installations without Codex homes pass, and linked parents or homes are never followed", async (t) => {

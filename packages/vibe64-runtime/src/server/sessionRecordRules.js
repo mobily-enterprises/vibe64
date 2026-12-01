@@ -99,6 +99,16 @@ const SESSION_ARCHIVE_INDEX_METADATA_NAMES = Object.freeze([
   "source_removed"
 ]);
 const SESSION_ARCHIVE_TIMEOUT_MS = 60_000;
+
+/**
+ * The time limit of a tar run on a session archive: a minute, and a second more for each MiB of the archive, so a big
+ * archive (an upgrade extracts, checks and repacks every one) is not stopped part way through work it needs, and a
+ * hang still ends.
+ * @param {number} archiveBytes
+ */
+function sessionArchiveTimeoutMs(archiveBytes) {
+  return SESSION_ARCHIVE_TIMEOUT_MS + Math.ceil(archiveBytes / (1024 * 1024)) * 1000;
+}
 const COMMAND_BUFFER_BYTES = 50 * 1024 * 1024;
 const BACKGROUND_TASK_EVENT_LIMIT = 200;
 const ARTIFACT_PATH_SEGMENT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u;
@@ -493,6 +503,7 @@ export {
   SESSION_ARCHIVE_INDEX_METADATA_NAMES,
   SESSION_ARCHIVE_KIND,
   SESSION_ARCHIVE_TIMEOUT_MS,
+  sessionArchiveTimeoutMs,
   SESSION_LABEL_MAX_LENGTH,
   SESSION_LABEL_METADATA,
   SESSION_RENEWAL_STATE_FILE_PATTERN,

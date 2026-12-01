@@ -4468,7 +4468,7 @@ async function r11LiteralLegacyFixture(t, responses) {
   const stages = [upgradeColleagueConversations, upgradeColleagueConversationRuntime, upgradeColleagueConversationHistory];
   for (let index = 0; index < stages.length; index++) {
     const backupRoot = path.join(root, "backups", String(index));
-    await stages[index]({ systemRoot: root, backupRoot, apply: false, report() {} });
+    await stages[index]({ systemRoot: root, backupRoot, apply: false, pendingUpgrades: ["20261002-colleague-conversation", "20261003-conversation-native-journal", "20261006-colleague-conversation-history"], report() {} });
   }
   assert.equal(await readFile(file, "utf8"), originalBytes, "all supported preflight stages are read-only");
   assert.deepEqual(await native.trace(), [], "preflight does not create or inspect a native process");
@@ -4793,7 +4793,8 @@ test("R11 original scoped Claude receipt survives stopped product upgrade and cu
   const stages = [upgradeColleagueConversations, upgradeColleagueConversationRuntime, upgradeColleagueConversationHistory];
   const traceBefore = await native.trace();
   for (let index = 0; index < stages.length; index++) {
-    await stages[index]({ systemRoot: root, backupRoot: path.join(root, "backups", String(index)), apply: false, report() {} });
+    await stages[index]({ systemRoot: root, backupRoot: path.join(root, "backups", String(index)), apply: false,
+      pendingUpgrades: ["20261002-colleague-conversation", "20261003-conversation-native-journal", "20261006-colleague-conversation-history"], report() {} });
   }
   assert.equal(await readFile(file, "utf8"), originalBytes);
   for (let index = 0; index < stages.length; index++) {

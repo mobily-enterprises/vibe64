@@ -86,6 +86,8 @@ test("connected repository copies upgrade refuses to replace a backup that diffe
   await f.run(false);
   await mkdir(path.dirname(backupPath), { recursive: true });
   await writeFile(backupPath, "{}\n");
+  // The check refuses it as the apply does, before anything is recorded begun.
+  await assert.rejects(f.run(false), /backup for example\/consumer differs/u);
   await assert.rejects(f.run(true), /backup for example\/consumer differs/u);
   assert.ok((await f.store.readMetadata("consumer")).connected_sources);
 });

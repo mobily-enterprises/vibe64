@@ -57,7 +57,20 @@ earlier release refuses that ledger (releases 19 and 20 require a `completedAt`
 on every entry), so none starts on state an apply has begun changing; the next
 apply runs that upgrade again, keeping its `begunAt`, and records it completed.
 A check changes nothing and records nothing, so a refused check leaves the
-release before free to start. A host that puts a release back after a failed
+release before free to start. A check therefore refuses what its apply would
+refuse. State in a format an earlier upgrade converts is left to that upgrade
+only while it is still to run in the same apply: the runner gives each upgrade
+the ids still pending (`pendingUpgrades`, this one's included), and a check that
+finds such state with its converting upgrade already recorded refuses it,
+naming it, as the apply does. Before the first change the check also refuses
+an apply whose writes do not fit (`refuseShortSpace`): what each pending
+upgrade's apply copies into its backups (every file it changes, before and
+after; an archive a standalone check does not repack counts as big as the one
+it replaces), and the most any one of them stages again in the temporary folder
+when it prepares again in its apply, against the free space each filesystem
+has. Each tar run on a session archive gets a minute and a second more for each
+MiB of the archive (`sessionArchiveTimeoutMs`), so an upgrade that extracts,
+checks and repacks every archive is not stopped part way by a big one. A host that puts a release back after a failed
 start also reads its own forward-only mark, which the host's start writes before
 the apply. Each upgrade's apply must
 therefore resume from wherever an apply stopped: write each step so a rerun
@@ -99,7 +112,8 @@ node /candidate/bin/upgrade-state.js --system-root=/absolute/vibe64/state --appl
 `--check` does not create installation directories or change metadata. Archive
 inspection may use temporary scratch space outside the installation, removed
 after inspection. It inspects every
-pending upgrade and prints INFO and WARNING diagnostics. `--apply` holds an
+pending upgrade and prints INFO and WARNING diagnostics. It only reads
+`apply.lock` (below), and refuses one that names no process it can check. `--apply` holds an
 exclusive lock, checks pending work again, then applies it in order. It records
 each completed script atomically and durably in
 `<systemRoot>/editor-private/upgrades/applied.json`: the ledger's data and its
@@ -126,7 +140,9 @@ already there (one left in `upgrades/` beside it stays, unread), and only a
 ledger moves. The editor's own start runs it before its baseline, and `--apply`
 before anything else, with every writer stopped. Until it has run, `--check` and
 `--baseline` refuse state whose only ledger is in `upgrades/`, naming it, and
-read nothing there. Neither place
+read nothing there; with no ledger in the private state, they refuse what the
+conversion refuses at `upgrades/` itself, a link or another kind of file,
+whatever it leads to. Neither place
 is read or written through a link: a link or another kind
 of file where a folder on the way should be, or where the ledger should be a
 plain file (a FIFO included, which is never waited on), is refused, naming it.
@@ -255,7 +271,13 @@ boot (a power cut), one whose pid names no process (a start step killed at its
 time limit), or one whose pid a later process reused. A lock held by a running
 process is refused, and so is one that names no process this release can check
 (an older release's empty lock, or a damaged one): confirm its process and all
-other writers have stopped before removing it.
+other writers have stopped before removing it. `--check` only reads the lock,
+and takes over or removes none. It refuses one that names no process it can
+check, which `--apply` refuses whatever runs. One a running process holds is
+normal while the release before still runs (its backup retention, say), so
+`--check` names it and its pid on an INFO line and passes: `--apply` takes it
+over once that process has stopped, and refuses it otherwise, before its first
+change.
 Do not delete or edit `applied.json` to force a repair. Malformed, reordered,
 unknown, or newer ledger history is an error requiring operator inspection.
 Backups live below `editor-private/upgrades/backups/<upgrade-id>/`, with private
@@ -272,11 +294,13 @@ which the move then renames into the private state with the rest.
    Use the established date-based ID with an ordering suffix when needed.
    Published IDs, ordering and behavior are immutable. Add a new corrective
    script if a released upgrade needs fixing.
-2. Export `{ id, run }`. `run({ systemRoot, apply, backupRoot, report })` must
-   inspect exact owned paths. With `apply: false`, inspect only; describe changes,
-   skips and suspicious state. Check all relevant inputs before the first write.
-   Preflight runs against the original installation, so accept documented input
-   states that an earlier pending upgrade will transform.
+2. Export `{ id, run }`. `run({ systemRoot, apply, backupRoot, report, pendingUpgrades })`
+   must inspect exact owned paths. With `apply: false`, inspect only; describe
+   changes, skips and suspicious state. Check all relevant inputs before the
+   first write. Preflight runs against the original installation, so accept
+   documented input states that an earlier upgrade will transform while that
+   upgrade is in `pendingUpgrades`, still to run in the same apply; once it is
+   recorded, refuse them as the apply does.
 3. Distinguish a supported old shape from corrupt or unsupported data. Throw on
    uncertainty that would risk data loss. Emit actionable warnings for supported
    unusual cases. Never include tokens, credentials, or full metadata in logs.
@@ -715,14 +739,17 @@ historical chat and starts no work. Only a later explicit Start fresh operation
 creates a new chat identity and retains its predecessor; old native files remain
 untouched. Older candidate readers must not run against the new format.
 
-Check is read-only and accounts for the earlier pending schema/native upgrades.
+Check is read-only and accounts for the earlier schema/native upgrades still to
+run in the same apply; once one is recorded, the check refuses what it converts,
+as the apply does.
 Apply requires all services and writers stopped. The owning Colleague operation
 validates every record before publication and backs up each complete original
 `conversation.json` under
 `upgrades/backups/20261006-colleague-conversation-history/<user-key>/` before the
 first atomic replacement. Retry retains the exact native identity and original
-backup; conflicting backups, malformed active or archived records, links and
-changed originals fail. Earlier published scripts remain immutable; their mutable
+backup; conflicting backups (refused by the check too, before anything is
+recorded begun), malformed active or archived records, links and changed
+originals fail. Earlier published scripts remain immutable; their mutable
 owners strictly recognize the known new format without rewriting it. No reader,
 request or startup path performs the conversion.
 
@@ -1149,8 +1176,9 @@ continuation through the existing shared native server. Other unsupported native
 formats stay retired with their written history unchanged. No model/auth request, native-history move or old
 request replay occurs. Original receipts and all canonical messages remain.
 
-Check accepts earlier pending outer schemas read-only; apply requires those
-earlier upgrades to have completed schema3. The original backup publisher creates
+Check accepts read-only an earlier outer schema, or runtime metadata, whose
+upgrade is still to run in the same apply, and refuses it once that upgrade is
+recorded; apply requires those earlier upgrades to have completed schema3. The original backup publisher creates
 private verified before/after copies under
 `upgrades/backups/20261009-colleague-native-continuity/` before replacing product
 records. Native history and scoped receipts remain read-only and are not backed
@@ -1593,7 +1621,8 @@ own backup root under `upgrades/backups/20261022-free-model-retirement/`:
   asks the person to set one up. Watches, assignments and history are kept.
 
 Both use the backed-up publisher; check is read-only and reports, as INFO, state
-that earlier pending upgrades will prepare first. Session-level overrides that
+that earlier upgrades still to run in the same apply will prepare first, and
+refuses it, as the apply does, once they are recorded. Session-level overrides that
 name the model are not rewritten: such a session reports that its connection is
 no longer recognised until another model is chosen. The historical routing V2
 upgrade still interprets older state with the included row it was written for.
@@ -1633,7 +1662,9 @@ with its own backup root under `upgrades/backups/20261023-owner-team-ai-setups/`
   Other blocks are reported as left in the backup. `revision` increments.
 
 Both use the backed-up publisher with no provider call. Check is read-only and
-reports, as INFO, routing that earlier pending upgrades will prepare first.
+reports, as INFO, routing that earlier upgrades still to run in the same apply
+will prepare first, and refuses it, as the apply does, once
+`20260927-assistant-helper` is recorded.
 Schema 5 or an absent file is a no-op, so a retry after success changes
 nothing. The live store and resolver refuse schema 4 and any `workflowEngineId`
 preference with `vibe64_assistant_routing_upgrade_required` until this upgrade
@@ -1759,7 +1790,10 @@ The owner is Core's `codexCacheUpgrade.js`, supplied by the candidate CLI; the
 script refuses to run without it. Nothing it removes is saved state, so it keeps
 no backup. Check is read-only and reports each home with how many entries it
 would remove, never their content. A home reached through a link is reported as
-a warning and left alone, and a retry after success finds nothing. Run it as the
+a warning and left alone, and a retry after success finds nothing. An entry the
+apply cannot remove (a folder the OS user may not write) is reported as a
+warning, named by its path in its home, and left: nothing reads it, so the
+upgrade completes rather than stopping each apply after its first change. Run it as the
 OS user that owns those homes, with Vibe64 and every Codex process using them
 stopped. Focused evidence: `codexUnusedCachesUpgrade.unit.test.js` and
 `stateUpgrades.unit.test.js`.
@@ -1946,7 +1980,8 @@ Before changing a session, apply writes
 (private): `{ schemaVersion: 1, project, sessionId, metadata }`, where `metadata`
 holds the exact value of every record it removes or rewrites. It reads the file
 back and compares it first; an earlier backup that differs stops the upgrade
-before that session changes. To restore a session, with Vibe64 stopped, write
+before that session changes, and the check, which writes no backup, refuses it
+too, before anything is recorded begun. To restore a session, with Vibe64 stopped, write
 each value back as the file of that name in the session's `metadata/` folder,
 followed by a newline.
 
@@ -2318,7 +2353,8 @@ which this release never reads. Both are kept under
 record, `after/` the new file and the note) until backup retention removes a
 completed upgrade's backups, 14 days after it completed and after their newest
 file changed. A chat still in the per-turn layout is
-`20261002-session-conversations`'s, which runs first.
+`20261002-session-conversations`'s, which runs first; once that upgrade is
+recorded, such a chat is refused, by the check as by the apply.
 
 Check is read-only and reports, per project, how many chats it would convert.
 A standalone check converts and compares every chat, archived ones included,
@@ -2339,9 +2375,13 @@ Putting the previous release back (a rollout's rollback, a live switch undone):
   storage has an unsupported or damaged format"), so it never opens one as an
   empty chat or writes a second history beside it. The chats not converted yet
   are still its own: it reads and writes them, and starts new ones.
-- The next apply prepares again from what the chats hold, in a backup folder of
-  its own (`retry-2/`, `retry-3/`, ... inside the upgrade's), rather than
-  resuming the stopped run's prepared files, which those writes would make
+- A rerun of an apply the ledger records begun, which no earlier release
+  starts after, resumes in the backup folder that apply marked with its begun
+  time (`begun-at`, written before its first copy), keeping the copies it made.
+  After a run with no such mark (one from before the ledger recorded begun
+  entries), the next apply prepares again from what the chats hold, in a backup
+  folder of its own (`retry-2/`, `retry-3/`, ... inside the upgrade's), rather
+  than resuming the stopped run's prepared files, which those writes would make
   stale: it converts what the previous release wrote and the chats it started,
   and leaves converted chats alone. A chat whose new file was published just
   before the stop is converted again from its old file, the newer one: nothing
@@ -2421,10 +2461,12 @@ Putting the previous release back (a rollout's rollback, a live switch undone):
   writes as any other (it keeps `eventHistoryBytes` and never moves events); a
   run whose history was published without it still holds every event. No event
   is lost either way: the ones a split run no longer holds are in its history.
-- The next apply prepares again from what the runs hold, in a backup folder of
-  its own (`retry-2/`, `retry-3/`, ... inside the upgrade's), rather than
-  resuming the stopped run's prepared files, which those writes would make
-  stale. A run whose history was published just before the stop is split again
+- A rerun of an apply the ledger records begun resumes in the backup folder
+  that apply marked with its begun time (`begun-at`), keeping its copies. After
+  a run with no such mark, the next apply prepares again from what the runs
+  hold, in a backup folder of its own (`retry-2/`, `retry-3/`, ... inside the
+  upgrade's), rather than resuming the stopped run's prepared files, which
+  those writes would make stale. A run whose history was published just before the stop is split again
   from the run, its history cut back to what the run records, so no event is
   written to the history twice.
 
@@ -2492,8 +2534,10 @@ The originals are kept under `upgrades/backups/20261129-chat-history-segments/`
 until backup retention removes them.
 
 Check is read-only and reports, per project, how many chats it would convert,
-counting the chats the upgrades before it still have to convert (`transcript.json`
-that is not 20261124's note, or the per-turn layout), which an apply refuses. A
+counting the chats the upgrades before it still have to convert in the same apply
+(`transcript.json` that is not 20261124's note, or the per-turn layout), which an
+apply refuses; once `20261124-chat-transcript-log` is recorded, the check refuses
+them too. A
 rerun after it finished changes nothing: a current file of version 3 is
 converted already.
 
@@ -2506,8 +2550,11 @@ Putting the previous release back:
   an unsupported or damaged format"), so it never opens a converted chat as a
   short one. A chat not converted yet is still its own whole record, which it
   reads and writes.
-- The next apply prepares again from what the chats hold, in a backup folder of
-  its own (`retry-2/`, ...). History files beside a whole record are what a
+- A rerun of an apply the ledger records begun resumes in the backup folder
+  that apply marked with its begun time (`begun-at`), keeping its copies. After
+  a run with no such mark, the next apply prepares again from what the chats
+  hold, in a backup folder of its own (`retry-2/`, ...). History files beside a
+  whole record are what a
   stopped apply published before that chat's current file: each must be exactly
   what an earlier run published (its `after/` copy), and the conversion
   replaces them or removes the ones it no longer makes. Any other file there
@@ -2575,8 +2622,18 @@ removes them. A chat with 64 turns or fewer becomes a version 4 current file
 alone.
 
 Check is read-only and reports, per project, how many chats it would convert,
-counting the chats the upgrades before it still have to convert, which an apply
-refuses. A rerun after it finished changes nothing: a version 4 current file is
+counting the chats the upgrades before it still have to convert in the same
+apply, which an apply refuses; once `20261129-chat-history-segments` is
+recorded, the check refuses them too. Before it counts a chat in a
+`transcript.json` or a whole-chat `transcript.jsonl`, it converts it in memory
+as `20261124-chat-transcript-log` and `20261129-chat-history-segments` will
+(each file read back and compared, as their applies do) and then as this upgrade
+will, staging nothing, so a chat this apply would refuse once they have run is
+refused by the check, before anything changes, not by this apply after theirs.
+That conversion holds one chat's files at a time. A chat still in per-turn
+folders, which `20261002-session-conversations` converts through the session
+store, is only counted. A rerun after it finished changes nothing:
+a version 4 current file is
 converted already.
 
 This release reads both versions, so a workspace never depends on the order in
@@ -2597,8 +2654,9 @@ Putting release 12 back:
 - After the upgrade is recorded, it does not start (the ledger is newer).
 - After an apply that stopped part way, it starts. A converted chat is version
   4, which it refuses; a chat not converted yet is version 3, which it reads and
-  writes. The next apply converts what the chats hold then, in a backup folder of
-  its own.
+  writes. A rerun of an apply the ledger records begun resumes in the backup
+  folder that apply marked (`begun-at`); after a run with no such mark, the next
+  apply converts what the chats hold then, in a backup folder of its own.
 
 Run it as the OS user that owns the session state, with Vibe64 and every
 session process stopped. On a 25.4 MB release 12 chat (12,437 turns, 41,664
@@ -2695,15 +2753,19 @@ this upgrade as begun before its first change, so no earlier release starts on
 the state from then on. Before any rename, every path that moves is checked by
 `lstat`: a link, a special file (a FIFO included), a plain file with a second
 name (a session holding that name would reach the file once private) or a path
-on another filesystem than `editor-private` is refused, naming each, and nothing
-moves. A link where a folder would be is left where it is, named, never
+on another filesystem than `editor-private`, or on another mount of its
+filesystem (a bind mount, which `st_dev` does not tell apart and `rename` cannot
+cross either; `/proc/self/mountinfo` names each), is refused, naming each, and
+nothing moves. A link where a folder would be is left where it is, named, never
 followed. Each moved folder gets mode `0700` and each moved file `0600`; one
 another account owns (a hand restore as root) keeps its owner and mode and is
 named. Nothing is reported but paths and counts, never a value. Nothing is
 changed in place, so no backup is needed. The check reports how many of each
 store would move; the apply reuses the check's plan while nothing it read has
 changed since (each folder it read and file it moves, by device, inode and
-change time), and plans again otherwise.
+change time, and the backups' folder still missing where the check found none,
+since an upgrade before this one in the same apply writes its backups there),
+and plans again otherwise.
 
 Cost: one `lstat` and at most one `rename` per entry that moves (the backups'
 folder and each finished bundle count once, whatever they hold, though the check
@@ -2790,8 +2852,18 @@ rename, what it left there: a bundle's private part kept while the bundle is
 built goes to the building area
 (`project-archives-building/<slug>/<bundle>.private-state`), and a bundle moved
 part way (its lifecycle journal still where it was built) is assembled in the
-building area from both halves and renamed into place whole. An entry in both
-halves, a link or a second name stops it, naming each path.
+building area from both halves and renamed into place whole. Its check refuses,
+naming each path, what would stop one of those renames: an entry in both
+halves, a link, a second name, an entry on another filesystem than
+`editor-private` or another mount of it, or a bundle's place in the building
+area already taken. The
+next apply finishes one stopped part way, gathering each bundle from where it
+stopped, its built half's folder gone or not. This release's archiver finishes
+bundles in the building area too; one its editor left there part way (run
+before this upgrade applied) is gathered the same way, its private part, still
+waiting beside it, going inside it first, as the archiver's own finishing does,
+so no bundle takes its place without it. One that holds a private part already,
+with another beside it, is refused.
 
 Then it deletes the record, or this release's mark of its move. On state this
 release's move reached, there is no old copy, and only the mark goes. Nothing is

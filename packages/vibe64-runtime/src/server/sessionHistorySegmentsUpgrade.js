@@ -44,11 +44,12 @@ function createSessionHistorySegmentsUpgrade({ recordFiles, prepareSessionStateU
    * replaces or removes. A chat whose current file is this release's is converted already.
    * `stage: false` (a standalone check) converts and compares every chat but stages nothing and repacks no archive.
    * What a preparation holds follows the one chat it converts: its record, one file at a time and the digests of
-   * what was read.
-   * @param {{ temporaryRoot: string, apply: boolean, stage?: boolean, publishedEarlier: (filePath: string, contents: string) => Promise<boolean> }} options
+   * what was read. A chat in an earlier layout is counted by a check while 20261124-chat-transcript-log is still to run
+   * in the same apply (earlierPending), and refused otherwise, as an apply refuses it.
+   * @param {{ temporaryRoot: string, apply: boolean, stage?: boolean, publishedEarlier: (filePath: string, contents: string) => Promise<boolean>, earlierPending?: boolean }} options
    * @returns {Promise<{ updates: object[], chats: number, earlierLayouts: number }>}
    */
-  async function prepareChatHistorySegmentsUpgrade({ temporaryRoot, apply, stage = true, publishedEarlier }) {
+  async function prepareChatHistorySegmentsUpgrade({ temporaryRoot, apply, stage = true, publishedEarlier, earlierPending = false }) {
     let chats = 0;
     let earlierLayouts = 0;
     const updates = await prepareSessionStateUpgrade({
@@ -73,7 +74,7 @@ function createSessionHistorySegmentsUpgrade({ recordFiles, prepareSessionStateU
           const converted = await checkedPath(logPath);
           if ((legacy && !await movedNote(legacyPath, readRegularText)) || (!legacy && !converted && entries.some((entry) =>
             CONVERSATION_TURN_ID_PATTERN.test(entry.name) || ["rewound.json", "message-ids.json"].includes(entry.name)))) {
-            if (apply) {
+            if (apply || !earlierPending) {
               throw new Error(`A chat is still in an earlier layout: ${logRoot}. Apply the upgrades before 20261129-chat-history-segments first; inspect it if they are already recorded.`);
             }
             earlierLayouts += 1;

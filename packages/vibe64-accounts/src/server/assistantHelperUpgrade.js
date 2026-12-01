@@ -192,7 +192,10 @@ async function upgradeAssistantHelpers(context) {
       if (original !== null) {
         const parsed = JSON.parse(original);
         if (parsed.schemaVersion < 3) {
-          if (context.apply) throw new Error("Run the preceding model-routing upgrades first.");
+          // Left to the role names (and routing V2 before them) only while they are still to run in this apply.
+          if (context.apply || !context.pendingUpgrades?.includes("20260926-assistant-role-names")) {
+            throw new Error("Run the preceding model-routing upgrades first.");
+          }
           report("info", "Earlier upgrades will prepare the existing model choices before Helper conversion.");
           return updates;
         }

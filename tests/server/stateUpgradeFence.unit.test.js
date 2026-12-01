@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import fsPromises, { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import * as stateUpgrades from "../../packages/vibe64-core/src/server/stateUpgrades.js";
+import { publishStateUpgradeFiles } from "../../packages/vibe64-core/src/server/stateUpgradeFiles.js";
 
 // Once an apply has begun changing state, no earlier release may start on it: before an upgrade's first change the
 // runner records it in the ledger as begun ({ id, begunAt }, no completedAt), which every earlier release refuses, and
@@ -49,8 +51,11 @@ test("an apply records an upgrade as begun before its first change, which releas
   const f = await stateBeforeRevisions(t);
   const runs = [];
   const seen = [];
-  const revisions = fail => async ({ apply }) => {
+  const begunTimes = [];
+  const revisions = fail => async ({ apply, begunAt }) => {
     runs.push(apply);
+    // The begun time the runner gives the upgrade: none before it is recorded begun, then that entry's, on every rerun.
+    begunTimes.push(begunAt);
     if (!apply) return;
     seen.push((await f.readLedger()).applied.at(-1));
     if (fail) throw new Error("stopped part way");
@@ -82,12 +87,45 @@ test("an apply records an upgrade as begun before its first change, which releas
     upgradeChatHistoryRevisions: revisions(false) })).applied, [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
   assert.deepEqual(runs, [false, true]);
   assert.equal(seen[0].begunAt, stopped.applied.at(-1).begunAt, "the resumed upgrade keeps its first begun time");
+  const first = stopped.applied.at(-1).begunAt;
+  assert.deepEqual(begunTimes, [null, null, first, first, first, first]);
   const done = await f.readLedger();
   assert.deepEqual(done.applied.slice(-3).map(entry => entry.id), [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
   for (const entry of done.applied) {
     assert.deepEqual(Object.keys(entry).sort(), ["completedAt", "id"]);
   }
   assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {} })).applied, []);
+});
+
+// An apply copies every file it changes into its backups, before and after, once it has begun: a disk that cannot hold
+// them would stop it there, every rerun the same. Its check counts them, and what one upgrade stages again, against the
+// free space each filesystem has (statfs, made small here as a full disk shows it), and refuses before anything changes.
+test("an apply whose backups and staged files do not fit is refused by its check, before anything is recorded begun", async t => {
+  const f = await stateBeforeRevisions(t);
+  const file = path.join(f.systemRoot, "notes.txt");
+  const original = "o".repeat(64 * 1024);
+  await writeFile(file, original);
+  const revisions = context => publishStateUpgradeFiles({ ...context,
+    prepareUpdates: async () => [{ filePath: file, original, contents: "n".repeat(64 * 1024) }] });
+  const before = await readFile(f.ledgerPath, "utf8");
+  const real = fsPromises.statfs;
+  fsPromises.statfs = async (...args) => ({ ...await real(...args), bavail: 4, bsize: 4096 });
+  syncBuiltinESMExports();
+  try {
+    for (const apply of [false, true]) {
+      await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply, report() {},
+        upgradeChatHistoryRevisions: revisions }), /Not enough free space for this apply/u, `apply: ${apply}`);
+    }
+  } finally {
+    fsPromises.statfs = real;
+    syncBuiltinESMExports();
+  }
+  assert.equal(await readFile(f.ledgerPath, "utf8"), before, "nothing is recorded begun");
+  assert.equal(await readFile(file, "utf8"), original);
+  // With the space there, the same apply runs.
+  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
+    upgradeChatHistoryRevisions: revisions })).applied.slice(0, 3), [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
+  assert.equal(await readFile(file, "utf8"), "n".repeat(64 * 1024));
 });
 
 test("a refused check records nothing, so the release before still starts", async t => {

@@ -9,7 +9,7 @@ import { writeFileAtomic } from "./atomicFile.js";
 // (/proc), so a lock whose holder is provably gone is taken over instead of refusing every later apply. A power cut
 // during an apply leaves a lock from an earlier boot, and a start step killed at its time limit leaves one whose pid
 // names no process, or a later process that reused it. A lock that names no process this code can check (an older
-// release's empty lock, or a damaged one) is never taken over.
+// release's empty lock, or a damaged one) is never taken over. A check only reads the lock (readUpgradeLock).
 
 const BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id";
 
@@ -124,4 +124,19 @@ async function acquireUpgradeLock(lockPath) {
   return null;
 }
 
-export { acquireUpgradeLock };
+/**
+ * What the lock at lockPath is to an apply, reading it only: null where there is none; "unparseable" when it names no
+ * process this code can check, which an apply never takes over; "live" when its process runs, which an apply takes over
+ * once that process has stopped; or "gone", which an apply takes over.
+ * @param {string} lockPath
+ * @returns {Promise<null | { state: "unparseable" } | { state: "live" | "gone", pid: number }>}
+ */
+async function readUpgradeLock(lockPath) {
+  const text = await readOptionalText(lockPath);
+  if (text === null) return null;
+  const holder = parseHolder(text);
+  if (!holder) return { state: "unparseable" };
+  return { state: await holderGone(holder) ? "gone" : "live", pid: holder.pid };
+}
+
+export { acquireUpgradeLock, readUpgradeLock };

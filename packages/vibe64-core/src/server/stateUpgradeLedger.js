@@ -112,12 +112,14 @@ function ledgerExists(systemRoot) {
 
 /**
  * Refuses state with no ledger in the private state and something where editors before 1 Dec 2026 kept it, which is
- * converted (convertFormerLedger), never read: it only looks whether anything is there.
+ * converted (convertFormerLedger), never read: it only looks whether anything is there. A link or another kind of file
+ * where that folder should be is refused as the conversion refuses it.
  * @param {string} systemRoot
  */
 async function refuseUnconvertedLedger(systemRoot) {
-  const file = path.join(formerLedgerFolders(systemRoot).at(-1), LEDGER_FILE);
-  if (await ledgerExists(systemRoot) || !await somethingAt(file)) return;
+  const folders = formerLedgerFolders(systemRoot);
+  const file = path.join(folders.at(-1), LEDGER_FILE);
+  if (await ledgerExists(systemRoot) || !await folderChain(folders) || !await somethingAt(file)) return;
   throw new Error(`${file} holds a state upgrade ledger an editor before 1 Dec 2026 left where every session writes, ` +
     "and this state has none in the editor's private state, the only place this release reads it. Convert it first " +
     "(convertFormerLedger: the upgrade command's --apply and the editor's start do), then retry.");

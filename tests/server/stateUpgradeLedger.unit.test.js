@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { convertFormerLedger, ledgerExists, readLedgerSource } from "../../packages/vibe64-core/src/server/stateUpgradeLedger.js";
+import { convertFormerLedger, ledgerExists, readLedgerSource, refuseUnconvertedLedger } from "../../packages/vibe64-core/src/server/stateUpgradeLedger.js";
 
 const exec = promisify(execFile);
 const ledgerOf = ids => `${JSON.stringify({ version: 1, applied: ids.map(id => ({ id, completedAt: "2026-11-20T00:00:00.000Z" })) }, null, 2)}\n`;
@@ -115,6 +115,31 @@ test("the conversion refuses, naming it, a link, a FIFO or anything but a ledger
     const elsewhere = await readFile(path.join(f.root, "elsewhere/applied.json"), "utf8").catch(() => null);
     assert.ok(elsewhere === null || elsewhere === earlier || elsewhere === later, name);
   }
+});
+
+// What the check and the baseline refuse before the conversion (refuseUnconvertedLedger) is what the conversion
+// refuses: with no ledger in the private state, a link or another kind of file where the old folder should be, whatever
+// it leads to, is refused by name. With one there, the old place is not looked at, by either.
+test("with no private ledger, the old folder as a link or a file is refused as the conversion refuses it", async t => {
+  for (const [name, place] of [
+    ["a link to a folder with no ledger", async f => {
+      await mkdir(path.join(f.root, "elsewhere"));
+      await symlink(path.join(f.root, "elsewhere"), path.join(f.systemRoot, "upgrades"));
+    }],
+    ["a link to nothing", async f => symlink(path.join(f.root, "missing"), path.join(f.systemRoot, "upgrades"))],
+    ["a file", async f => f.put(path.join(f.systemRoot, "upgrades"), earlier)]
+  ]) {
+    const f = await state(t);
+    await place(f);
+    const refused = error => error.message.includes(`${path.join(f.systemRoot, "upgrades")} is not a folder`);
+    await assert.rejects(refuseUnconvertedLedger(f.systemRoot), refused, name);
+    await assert.rejects(convertFormerLedger(f.systemRoot), refused, name);
+  }
+  const f = await state(t);
+  await f.put(f.current, later);
+  await symlink(f.root, path.join(f.systemRoot, "upgrades"));
+  await refuseUnconvertedLedger(f.systemRoot);
+  assert.equal(await convertFormerLedger(f.systemRoot), "current");
 });
 
 // From the release after the one that converted every receiver, the ledger is read only in the private state: one left

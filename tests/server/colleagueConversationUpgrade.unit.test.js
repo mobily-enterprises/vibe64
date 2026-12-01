@@ -144,9 +144,11 @@ test("fresh-conversation preflight accepts pending earlier conversion and refuse
   const f = await fixture(t);
   const file = await f.write("owner", original);
   const before = await readFile(file, "utf8");
-  const run = apply => upgradeColleagueConversationHistory({ ...f, apply, report: () => {} });
-  await run(false);
+  const run = (apply, pendingUpgrades = ["20261006-colleague-conversation-history"]) => upgradeColleagueConversationHistory({ ...f, apply, pendingUpgrades, report: () => {} });
+  await run(false, ["20261002-colleague-conversation", "20261003-conversation-native-journal", "20261006-colleague-conversation-history"]);
   assert.equal(await readFile(file, "utf8"), before);
+  // Once the upgrade that converts it is recorded, the check refuses it as the apply does.
+  await assert.rejects(run(false), /earlier Colleague conversation upgrade/);
   await assert.rejects(run(true), /earlier Colleague conversation upgrade/);
   await writeFile(file, JSON.stringify({ ...original, schemaVersion: 2, runtimeId: "unexpected" }));
   await assert.rejects(run(true), /conflicting fresh-chat/);
@@ -161,6 +163,8 @@ test("fresh-conversation preflight accepts pending earlier conversion and refuse
   const backup = path.join(f.backupRoot, "owner", "conversation.json");
   await mkdir(path.dirname(backup), { recursive: true });
   await writeFile(backup, "different original");
+  // The check refuses it as the apply does, before anything is recorded begun.
+  await assert.rejects(run(false), /differs from its fresh-conversation upgrade backup/);
   await assert.rejects(run(true), /differs from its fresh-conversation upgrade backup/);
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), valid);
   await writeFile(backup, JSON.stringify(valid));

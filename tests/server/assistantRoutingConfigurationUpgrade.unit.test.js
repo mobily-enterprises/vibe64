@@ -401,6 +401,23 @@ test("terminal legacy versioned requests retain evidence across original convers
 });
 
 
+// Routing V2 and the role names convert older routing first: a later upgrade's check leaves it to them only while they
+// are still to run in the same apply, and refuses it, as its apply does, once they are recorded.
+test("the role and Helper checks refuse routing an earlier upgrade converts once that upgrade is recorded", async t => {
+  const f = await fixture(t, { populated: false });
+  await mkdir(path.dirname(f.routingPath), { recursive: true });
+  await writeFile(f.routingPath, JSON.stringify(old()));
+  const before = await readFile(f.routingPath, "utf8");
+  const check = (upgrade, pendingUpgrades) => upgrade({ systemRoot: f.systemRoot, apply: false, pendingUpgrades, report() {},
+    backupRoot: path.join(f.systemRoot, "upgrades/backups/check") });
+  await check(upgradeAssistantRoles, ["20260923-routing-v2", "20260926-assistant-role-names"]);
+  await assert.rejects(check(upgradeAssistantRoles, ["20260926-assistant-role-names"]), /preceding routing V2 upgrade/u);
+  await check(upgradeAssistantHelpers, ["20260926-assistant-role-names", "20260927-assistant-helper"]);
+  await assert.rejects(check(upgradeAssistantHelpers, ["20260927-assistant-helper"]), /preceding model-routing upgrades/u);
+  assert.equal(await readFile(f.routingPath, "utf8"), before);
+  await assert.rejects(stat(path.join(f.systemRoot, "upgrades")), { code: "ENOENT" });
+});
+
 test("historical routing keeps the original shared Codex/Claude readiness inventory before the independent reset", async t => {
   const f = await fixture(t, { populated: false });
   const root = path.join(f.systemRoot, "ai-connections", "codex", "deepseek");

@@ -92,8 +92,12 @@ async function restoreColleagueNativeContinuity({
   apply,
   backupRoot,
   report,
-  env
+  env,
+  pendingUpgrades
 }, historicalInteractive = false) {
+  // What an earlier upgrade converts is left to it only while it is still to run in this apply (the runner's
+  // pendingUpgrades); otherwise a check refuses it as an apply does.
+  const leftTo = id => !apply && Boolean(pendingUpgrades?.includes(id));
   const root = path.join(systemRoot, "colleague");
   await verifyUpgradeParents(systemRoot, path.join(root, "placeholder"));
   const entries = await readdir(root, { withFileTypes: true }).catch(error => {
@@ -134,7 +138,7 @@ async function restoreColleagueNativeContinuity({
       const runtime = chat.conversationMetadata?.runtime;
       if (runtime) {
         const checked = upgradeConversationRuntimeState({ metadata: chat.conversationMetadata, conversationLog: chat.conversationLog });
-        if (apply && checked.changed) {
+        if (checked.changed && !leftTo("20261003-conversation-native-journal")) {
           throw new Error("Complete the earlier native delivery upgrade before restoring Colleague continuity.");
         }
       }
@@ -650,7 +654,7 @@ async function restoreColleagueNativeContinuity({
       for (const record of records) {
         const update = await inspect(record);
         if (!update) continue;
-        if (apply && record.saved.schemaVersion !== 3) {
+        if (record.saved.schemaVersion !== 3 && !leftTo("20261006-colleague-conversation-history")) {
           throw new Error("Complete earlier numbered Colleague upgrades before restoring native continuity.");
         }
         report(

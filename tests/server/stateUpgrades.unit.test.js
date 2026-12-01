@@ -309,7 +309,8 @@ test("apply backs up and upgrades the connection without changing credentials or
   const { loginId, ...remaining } = JSON.parse(await readFile(f.markerPath, "utf8"));
   assert.equal(typeof loginId, "string");
   assert.deepEqual(remaining, JSON.parse(original));
-  const backup = path.join(f.systemRoot, "upgrades/backups", id, "codex-status.json");
+  // Written in the same apply before the stores' move, which takes it into the private state with the other backups.
+  const backup = path.join(f.systemRoot, "editor-private/upgrades/backups", id, "codex-status.json");
   assert.equal(await readFile(backup, "utf8"), original);
   assert.equal((await stat(backup)).mode & 0o777, 0o600);
   assert.equal((await stat(f.markerPath)).mode & 0o777, 0o600);
@@ -414,17 +415,22 @@ test("unsupported ledger histories prevent state writes", async t => {
   }
 });
 
-test("an existing apply lock is never stolen or removed", async t => {
+test("an apply lock naming no process this code can check is never stolen or removed, and the check refuses it as its apply does", async t => {
   const f = await fixture(t);
   await f.marker();
   const lockPath = f.lockPath;
   await mkdir(path.dirname(lockPath), { recursive: true });
   await writeFile(lockPath, "other process");
+  await assert.rejects(f.run(), /lock exists/);
   await assert.rejects(f.run(true), /lock exists/);
   assert.equal(await readFile(lockPath, "utf8"), "other process");
   assert.equal(await readCodexLoginId(f.systemRoot), "");
 });
 
+// The check only reads the lock and takes nothing. It refuses only a lock its apply refuses whatever runs, one naming
+// no process it can check (the test above). A host checks while the release before still runs, so a running process's
+// lock is normal then: the check names it and passes, and the apply takes it over once the host's stops have ended that
+// process, and refuses it otherwise, before its first change.
 test("an apply lock whose process is gone (an earlier boot's, exited, or its pid reused) is taken over; a running one's is kept", async t => {
   const bootId = await readFile("/proc/sys/kernel/random/boot_id", "utf8").then(text => text.trim(), () => null);
   if (!bootId) {
@@ -449,9 +455,14 @@ test("an apply lock whose process is gone (an earlier boot's, exited, or its pid
     await mkdir(upgradeRoot, { recursive: true });
     await writeFile(path.join(upgradeRoot, "apply.lock"), JSON.stringify(holder));
     if (gone) {
+      assert.deepEqual((await f.run()).pending, upgradeIds, name);
+      assert.equal(await readFile(path.join(upgradeRoot, "apply.lock"), "utf8"), JSON.stringify(holder), `${name}: the check takes nothing`);
       assert.deepEqual((await f.run(true)).applied, upgradeIds, name);
       assert.deepEqual((await readdir(upgradeRoot)).filter(entry => entry.startsWith("apply.lock")), [], name);
     } else {
+      assert.deepEqual((await f.run()).pending, upgradeIds, `${name}: check`);
+      assert.ok(f.messages.some(({ level, message }) => level === "info" &&
+        message.startsWith(`apply.lock is held by a running process (pid ${holder.pid}); the apply takes it over once`)), `${name}: named`);
       await assert.rejects(f.run(true), /lock exists, and the process it names is still running/u, name);
       assert.equal(await readFile(path.join(upgradeRoot, "apply.lock"), "utf8"), JSON.stringify(holder), name);
       assert.equal(await readCodexLoginId(f.systemRoot), "", name);
@@ -863,9 +874,11 @@ test("personal assistant boundary preserves all legacy and private bytes while c
     assert.equal(metadata.mtimeMs, original.metadata.mtimeMs);
   }
   assert.deepEqual(JSON.parse(await readFile(legacyPath, "utf8")), { colleagueName: "Ada" });
-  assert.deepEqual(await readFile(path.join(f.systemRoot, "upgrades/backups", workspaceAssistantNameOnlyId, "before/assistant-settings.json")),
+  // Backups written in the same apply before the stores' move go into the private state with the stores.
+  assert.deepEqual(await readFile(path.join(f.systemRoot, "editor-private/upgrades/backups", workspaceAssistantNameOnlyId, "before/assistant-settings.json")),
     originals.find(({ filename }) => filename === legacyPath).bytes);
-  await assert.rejects(stat(path.join(f.systemRoot, "upgrades/backups", personalPreferencesId)), { code: "ENOENT" });
+  await assert.rejects(stat(path.join(f.systemRoot, "editor-private/upgrades/backups", personalPreferencesId)), { code: "ENOENT" });
+  await assert.rejects(stat(path.join(f.systemRoot, "upgrades/backups")), { code: "ENOENT" });
   await assert.rejects(stat(path.join(f.systemRoot, "assistant-preferences/MTAwMA/coding.json")), { code: "ENOENT" });
 });
 

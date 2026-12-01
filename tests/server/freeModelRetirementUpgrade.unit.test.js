@@ -39,7 +39,10 @@ test("routing roles on the retired free model become unset with read-only check,
   await run(true);
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), upgraded, "retry changes nothing more");
   await writeFile(file, JSON.stringify({ schemaVersion: 1, revision: 1, orchestrators: {} }));
-  await retireFreeModelRouting({ systemRoot, backupRoot: path.join(systemRoot, "upgrades/backups/other"), apply: false,
-    report: (level, message) => reports.push({ level, message }) });
+  const check = pendingUpgrades => retireFreeModelRouting({ systemRoot, backupRoot: path.join(systemRoot, "upgrades/backups/other"),
+    apply: false, pendingUpgrades, report: (level, message) => reports.push({ level, message }) });
+  await check(["20260927-assistant-helper", "20261022-free-model-retirement"]);
   assert.ok(reports.some(({ message }) => /Earlier upgrades will prepare/u.test(message)));
+  // Once the upgrade that converts it to the current format is recorded, the check refuses it as the apply does.
+  await assert.rejects(check(["20261022-free-model-retirement"]), /not in the current format/u);
 });

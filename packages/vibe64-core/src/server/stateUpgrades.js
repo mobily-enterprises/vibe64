@@ -1,8 +1,8 @@
 import { lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
-import { acquireUpgradeLock } from "./stateUpgradeLock.js";
+import { acquireUpgradeLock, readUpgradeLock } from "./stateUpgradeLock.js";
 import { convertFormerLedger, ledgerExists, ledgerFolder, makeLedgerFolder, readLedgerSource, refuseUnconvertedLedger, writeLedger } from "./stateUpgradeLedger.js";
-import { createStateUpgradePlan } from "./stateUpgradeFiles.js";
+import { createStateUpgradePlan, refuseShortSpace } from "./stateUpgradeFiles.js";
 import { privateStatePath } from "./privateStores.js";
 import codexLoginId from "./stateUpgrades/20260923-codex-login-id.js";
 import routingV2 from "./stateUpgrades/20260923-routing-v2.js";
@@ -227,6 +227,11 @@ function requireSystemRoot(systemRoot) {
   }
 }
 
+function upgradeLockHeldError() {
+  return new Error("State upgrade lock exists, and the process it names is still running or cannot be checked (an older " +
+    "release's lock names none). Check for a running upgrade; remove a stale lock only after confirming it has stopped.");
+}
+
 /**
  * One apply.lock, beside the ledger in the private state, excludes ordinary
  * upgrades, explicit repairs, baselines and backup retention. It names its
@@ -240,8 +245,7 @@ async function withUpgradeLock(ledgerRoot, operation, options = {}) {
   const release = await acquireUpgradeLock(lockPath);
   if (!release) {
     if (busy) return busy();
-    throw new Error("State upgrade lock exists, and the process it names is still running or cannot be checked (an older " +
-      "release's lock names none). Check for a running upgrade; remove a stale lock only after confirming it has stopped.");
+    throw upgradeLockHeldError();
   }
   try {
     return await operation(lockPath);
@@ -335,7 +339,19 @@ async function runStateUpgrades({
     const ledgerMissingHint = await ledgerExists(systemRoot) ? "" :
       " This installation has no state upgrade ledger. If a release that already included these upgrades created its state (for example, provisioning that skipped the baseline), its data is current: inspect it and record that history deliberately as docs/state-upgrades.md describes instead of replaying the upgrades.";
     const ledger = await readLedger(systemRoot);
+    if (!apply) {
+      // A check only reads the lock. It refuses one its apply refuses whatever runs (withUpgradeLock), and names one a
+      // running process holds, normal while the release before still runs, which the apply takes over once that
+      // process has stopped, and refuses otherwise, before its first change.
+      const lock = await readUpgradeLock(path.join(ledgerRoot, "apply.lock"));
+      if (lock?.state === "unparseable") throw upgradeLockHeldError();
+      if (lock?.state === "live") {
+        report("info", `apply.lock is held by a running process (pid ${lock.pid}); the apply takes it over once that ` +
+          "process has stopped, and refuses it otherwise.");
+      }
+    }
     const pending = upgrades.slice(ledger.applied.length);
+    const pendingUpgrades = pending.map(upgrade => upgrade.id);
     report("info", `${pending.length} pending state upgrade(s).`);
     if (ledger.begun) {
       report("info", `${ledger.begun.id} began in an earlier apply that stopped part way; this release runs it again, and no ` +
@@ -344,6 +360,8 @@ async function runStateUpgrades({
     // An apply's check and apply of one upgrade share its plan: an upgrade that names its inputs publishes what its
     // check prepared when nothing it read has changed since (stateUpgradeFiles.js), instead of reading it all again.
     const plans = new Map(apply ? pending.map(upgrade => [upgrade.id, createStateUpgradePlan()]) : []);
+    // What each pending upgrade's check says its apply writes into its backups and stages (refuseShortSpace).
+    const upgradeWrites = [];
     // An upgrade before the stores' move keeps its backups where its time kept them until the move has run.
     const movedAt = upgrades.indexOf(privateSecretStores);
     const backupsFor = upgrade => upgrades.indexOf(upgrade) < movedAt &&
@@ -354,6 +372,13 @@ async function runStateUpgrades({
       projectsRoot,
       managedSourceRoot,
       apply: write,
+      // Each upgrade's check leaves what an earlier upgrade converts to that upgrade only while it is among these, still
+      // to run in this apply, and otherwise refuses it as its apply does, before the first change.
+      pendingUpgrades,
+      // This upgrade's begun time once the ledger records it begun (a rerun's check and apply, or this apply), else null:
+      // where its backups resume (stateUpgradeRunBackupRoots).
+      begunAt: ledger.begun?.id === upgrade.id ? ledger.begun.begunAt : null,
+      upgradeWrites,
       backupRoot: path.join(backupsFor(upgrade), upgrade.id, backupSuffix),
       ...(plans.has(upgrade.id) && !backupSuffix ? { plan: plans.get(upgrade.id) } : {}),
       report: (level, message) => report(level, `${upgrade.id}: ${message}`)
@@ -371,13 +396,14 @@ async function runStateUpgrades({
         apply,
         "before-continuity-bootstrap"
       );
-      return { pending: pending.map(upgrade => upgrade.id), applied: [] };
+      return { pending: pendingUpgrades, applied: [] };
     }
     try {
       // Check all pending work before the first mutation. Apply re-reads each input, unless its upgrade's check kept
       // what it prepared and nothing it read has changed since.
       for (const upgrade of pending) await run(upgrade, false);
-      if (!apply) return { pending: pending.map(upgrade => upgrade.id), applied: [] };
+      await refuseShortSpace(upgradeWrites);
+      if (!apply) return { pending: pendingUpgrades, applied: [] };
       const applied = [];
       for (const upgrade of pending) {
         // Recorded as begun before its first change: from here on no earlier release starts on this state, and a

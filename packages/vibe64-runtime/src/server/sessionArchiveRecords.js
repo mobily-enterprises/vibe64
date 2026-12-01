@@ -301,7 +301,8 @@ function createSessionArchiveRecords({ state, storePaths }) {
     ], {
       allowedRoots: [path.dirname(archivePath)],
       cwd: state.normalizedProjectContextRoot,
-      execution: ARCHIVE_EXECUTIONS.check
+      execution: ARCHIVE_EXECUTIONS.check,
+      sizedBy: archivePath
     });
     if (!result.ok) {
       throw archiveCommandError(

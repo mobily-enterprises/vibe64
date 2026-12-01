@@ -114,7 +114,8 @@ export async function upgradeColleagueConversationRuntime({
   systemRoot,
   apply,
   backupRoot,
-  report
+  report,
+  pendingUpgrades
 }) {
   const root = path.join(systemRoot, "colleague");
   let entries;
@@ -157,10 +158,10 @@ export async function upgradeColleagueConversationRuntime({
       throw new Error("Colleague history has an unsupported shape. Inspect it before upgrading.");
     }
     if (saved.schemaVersion === 1) {
-      if (saved.conversationMetadata?.runtime || apply) {
+      if (saved.conversationMetadata?.runtime || apply || !pendingUpgrades?.includes("20261002-colleague-conversation")) {
         throw new Error("Complete the earlier Colleague conversation upgrade before upgrading its runtime metadata.");
       }
-      // The runner checks every pending step before applying the earlier one.
+      // The runner checks every pending step before applying the earlier one, still to run in this apply.
       report(
         "info",
         `${entry.name}: the earlier Colleague upgrade will retain this pre-runtime transcript; no native journal needs conversion.`
@@ -224,7 +225,8 @@ export async function upgradeColleagueConversationHistory({
   systemRoot,
   apply,
   backupRoot,
-  report
+  report,
+  pendingUpgrades
 }) {
   const root = path.join(systemRoot, "colleague");
   let entries;
@@ -261,7 +263,10 @@ export async function upgradeColleagueConversationHistory({
       continue;
     }
     if (saved.schemaVersion === 1) {
-      if (apply) throw new Error("Complete the earlier Colleague conversation upgrade before retaining conversation history.");
+      // Left to that upgrade only while it is still to run in this apply (pendingUpgrades, the runner's).
+      if (apply || !pendingUpgrades?.includes("20261002-colleague-conversation")) {
+        throw new Error("Complete the earlier Colleague conversation upgrade before retaining conversation history.");
+      }
       report("info", `${entry.name}: earlier numbered upgrades will retain this conversation before adding fresh-chat identity support.`);
       continue;
     }
@@ -269,7 +274,9 @@ export async function upgradeColleagueConversationHistory({
       throw new Error("Colleague history contains conflicting fresh-chat identity fields. Inspect it before upgrading.");
     }
     const runtime = upgradeConversationRuntimeState({ metadata: saved.conversationMetadata || {}, conversationLog: saved.conversationLog });
-    if (apply && runtime.changed) throw new Error("Complete the earlier native delivery upgrade before retaining conversation history.");
+    if (runtime.changed && (apply || !pendingUpgrades?.includes("20261003-conversation-native-journal"))) {
+      throw new Error("Complete the earlier native delivery upgrade before retaining conversation history.");
+    }
     const next = { ...saved, schemaVersion: 3, runtimeId: entry.name, previousConversations: [] };
     validateColleagueConversationRecord(next, entry.name);
     report(
@@ -277,6 +284,16 @@ export async function upgradeColleagueConversationHistory({
       `${entry.name}: retain the exact active native identity, history and user policy while enabling explicit fresh conversations. Stop all writers before applying; nothing will be sent or resumed.`
     );
     updates.push({ file, original, next, backup: path.join(backupRoot, entry.name, "conversation.json") });
+  }
+  // A backup an earlier attempt left must hold this original: the check refuses one that does not, as the apply does.
+  for (const update of updates) {
+    const saved = await lstat(update.backup).catch(error => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (saved && (!saved.isFile() || await readFile(update.backup, "utf8") !== update.original)) {
+      throw new Error("Colleague history differs from its fresh-conversation upgrade backup. Inspect both before retrying.");
+    }
   }
   if (!apply || !updates.length) return;
   // Same original backup and atomic-publication contract as the older owners.

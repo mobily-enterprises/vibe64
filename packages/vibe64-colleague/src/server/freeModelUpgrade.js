@@ -20,7 +20,8 @@ export async function retireColleagueFreeModel({
   systemRoot,
   apply,
   backupRoot,
-  report
+  report,
+  pendingUpgrades
 }) {
   const root = path.join(systemRoot, "colleague");
   await verifyUpgradeParents(systemRoot, path.join(root, "placeholder"));
@@ -50,7 +51,10 @@ export async function retireColleagueFreeModel({
         validateColleagueConversationRecord(saved, entry.name);
         if (!retiredModel(saved.assistantSelection)) continue;
         if (saved.schemaVersion !== 3) {
-          if (apply) throw new Error(`${entry.name}: upgrade this Colleague history to the current format first.`);
+          // Left to 20261006-colleague-conversation-history only while it is still to run in this apply.
+          if (apply || !pendingUpgrades?.includes("20261006-colleague-conversation-history")) {
+            throw new Error(`${entry.name}: upgrade this Colleague history to the current format first.`);
+          }
           report("info", `${entry.name}: earlier upgrades will prepare this Colleague history first; apply checks it again.`);
           continue;
         }
