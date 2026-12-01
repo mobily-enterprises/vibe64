@@ -7,14 +7,15 @@ import {
 } from "../fixtures/assistantPlanFlow.js";
 import { readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 
-// What goes on from a plan has one owner: the person's Continue of a request waiting at one of the plan's steps decides
-// what comes next as the end of that step's turn does (continuePlanPasses), so the two never disagree. The owner's
-// screen of 1 Dec, 7:24 AM: their Senior chat's last pass, Deslop, had ticked its item, the person steered a question
-// into its turn, and the turn that answered it ended without a confirmed outcome (a steer makes a reported one stale).
-// The chat said "Deslop waits for you", and Continue was refused: "This plan has no pass left to run. Open the plan to
-// check it.", so nothing could finish the plan.
+// What goes on from a plan has one owner (continuePlanPasses): the end of a pass's turn, the person's Continue of a
+// request waiting at one of the plan's steps, and a new message's plan Continue all decide what comes next through it,
+// so none of them disagrees. The owner's screen of 1 Dec, 7:24 AM: their Senior chat's last pass, Deslop, had ticked its
+// item, the person steered a question into its turn (a steer makes a reported outcome stale), and the turn that
+// answered it ended without reporting again. The chat said "Deslop waits for you", and Continue was refused: "This
+// plan has no pass left to run. Open the plan to check it.", so nothing could finish the plan.
 
 const NO_OUTCOME = "The turn ended without a confirmed workflow outcome. Resume the retained stage to finish it.";
+const PASSES = ["Security pass: whole app", "Deslop: whole app"];
 const idle = async () => ({ turn: { active: false } });
 
 /** The person steers a question into the request's running turn, which takes it: its reported outcome is stale. */
@@ -35,6 +36,14 @@ async function answeredAndEnded(f) {
   assert.deepEqual([f.state().status, f.state().delivery, f.state().error, f.state().outcome],
     ["waiting", "pending", NO_OUTCOME, undefined], "the turn's end waits for Continue");
   assert.ok(f.state().followup, "its step is prepared for Continue");
+}
+
+/** The person stops the running pass: it waits, paused, for Continue. */
+async function stopped(f) {
+  const running = f.state();
+  await f.service.stop("session-1", f.context);
+  await f.service.afterTurn("session-1", end(running, "interrupted"), f.context);
+  assert.deepEqual([f.state().status, f.state().stopped], ["waiting", true]);
 }
 
 /** The request's own Continue, as the chat's next step sends it, or the plan's Continue, as Colleague may. */
@@ -61,8 +70,8 @@ async function atPasses(t, mode, passes, onPlanCompleted) {
   return f;
 }
 
-/** What the end of the plan's last pass leaves: the request, the plan, its history, the saves and the chat's notices. */
-async function finishedPlan(f, saves) {
+/** What finishing the plan left: the request, the plan, its history, the saves and the chat's notices since `from`. */
+async function finishedPlan(f, saves, from) {
   return {
     status: f.state().status,
     wholeChecks: f.state().wholeChecks,
@@ -71,48 +80,91 @@ async function finishedPlan(f, saves) {
     plan: await readWorkPlan(f.context),
     history: (await planHistory(f)).map(({ status }) => status),
     saves: saves.length,
-    notices: noticeTexts(f).filter((text) => !/ started: the plan's next pass /u.test(text))
+    notices: noticeTexts(f).slice(from)
   };
 }
 
-for (const mode of ["senior", "auto"]) for (const how of ["retry", "the plan's Continue"]) {
-  test(`${mode}: ${how} at a pass whose plan has every pass ticked finishes the plan as that pass's own end does, never refused`, async (t) => {
-    const passes = ["Security pass: whole app", "Deslop: whole app"];
-    // The plan's last pass reports complete and ends: the plan is completed, archived, saved and the checks asked.
-    const doneSaves = [];
-    const done = await atPasses(t, mode, passes, async () => { doneSaves.push(1); return "Saved automatically."; });
-    await passDone(done);
-    assert.equal(done.state().pass.id, "deslop");
-    await passDone(done);
-    const expected = await finishedPlan(done, doneSaves);
-    assert.equal(expected.status, "complete");
-    assert.deepEqual(expected.history, ["completed"]);
+/** How the plan's last pass finishes it when it reports complete and ends: completed, archived, saved, checks asked. */
+async function lastPassFinished(t, mode) {
+  const saves = [];
+  const done = await atPasses(t, mode, PASSES, async () => { saves.push(1); return "Saved automatically."; });
+  await passDone(done);
+  assert.equal(done.state().pass.id, "deslop");
+  const from = noticeTexts(done).length;
+  await passDone(done);
+  const finished = await finishedPlan(done, saves, from);
+  assert.equal(finished.status, "complete");
+  assert.deepEqual(finished.history, ["completed"]);
+  return finished;
+}
 
-    // The same last pass ticks its item and reports complete, then the person steers a question into its turn, which
-    // answers it and ends without reporting again.
+// One rule for a turn that ends without a confirmed outcome: when the plan shows its step done, the plan moves on as a
+// reported completion would. A pass's step is done once its own Passes item is ticked.
+for (const mode of ["senior", "auto"]) {
+  test(`${mode}: the last pass ticked its item and reported complete, then a steer made that stale: its turn's end finishes the plan by itself`, async (t) => {
+    const expected = await lastPassFinished(t, mode);
     const saves = [];
-    const f = await atPasses(t, mode, passes, async () => { saves.push(1); return "Saved automatically."; });
+    const f = await atPasses(t, mode, PASSES, async () => { saves.push(1); return "Saved automatically."; });
     await passDone(f);
     await tickPass(f);
     await reportOutcome(f, "complete", { involved: true });
     await steerIn(f);
-    await answeredAndEnded(f);
-    assert.equal(f.state().pass.id, "deslop");
     const sent = f.sends.length;
-    const answer = await continueAs(f, how);
-    assert.equal(answer.ok, true);
+    const from = noticeTexts(f).length;
+    await f.service.afterTurn("session-1", end(f.state()), f.context);
     assert.equal(f.sends.length, sent, "no pass runs again, and nothing else is sent");
-    assert.deepEqual(await finishedPlan(f, saves), expected);
+    assert.deepEqual(await finishedPlan(f, saves, from), expected);
   });
 }
 
-test("Continue at a pass with one pass left runs that pass in the same request, as the turn's end would have", async (t) => {
-  const f = await atPasses(t, "auto", ["Security pass: whole app", "Deslop: whole app"]);
+test("a pass that ticked its item and ended without reporting starts the plan's next pass by itself", async (t) => {
+  const f = await atPasses(t, "auto", PASSES);
+  const running = f.state();
+  await tickPass(f);
+  await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(f.sends.at(-1).input.genesisTask, "deslop");
+  assert.deepEqual([f.state().messageId, f.state().stage, f.state().pass.item, f.state().status],
+    [running.messageId, "pass", "Deslop: whole app", "working"]);
+  assert.deepEqual(noticeTexts(f).filter((text) => text.startsWith("Deslop started")), ["Deslop started: the plan's next pass (Deslop: whole app)"]);
+});
+
+for (const mode of ["senior", "auto"]) for (const how of ["retry", "the plan's Continue"]) {
+  test(`${mode}: ${how} at a stopped pass whose plan has every pass ticked finishes the plan as that pass's own end does, never refused`, async (t) => {
+    const expected = await lastPassFinished(t, mode);
+    const saves = [];
+    const f = await atPasses(t, mode, PASSES, async () => { saves.push(1); return "Saved automatically."; });
+    await passDone(f);
+    await tickPass(f);
+    await stopped(f);
+    assert.equal(f.state().pass.id, "deslop");
+    const sent = f.sends.length;
+    const from = noticeTexts(f).length;
+    const answer = await continueAs(f, how);
+    assert.deepEqual([answer.ok, answer.delivered, answer.status], [true, false, "complete"]);
+    assert.equal(f.sends.length, sent, "no pass runs again, and nothing else is sent");
+    assert.deepEqual(await finishedPlan(f, saves, from), expected);
+  });
+}
+
+for (const mode of ["senior", "auto"]) {
+  test(`${mode}: the plan's Continue with no request waiting, at a plan whose every pass is ticked, finishes it under a request completed at once`, async (t) => {
+    const expected = await lastPassFinished(t, mode);
+    const saves = [];
+    const f = await fixture(t, { mode }, { readyPlan: false, source: true, onPlanCompleted: async () => { saves.push(1); return "Saved automatically."; } });
+    await publishPlanFixture(f.context, planWith(PASSES).replace("- [~] Required-name", "- [x] Required-name").replaceAll("- [ ] ", "- [x] "));
+    const answer = await continueAs(f, "the plan's Continue");
+    assert.deepEqual([answer.ok, answer.delivered, answer.status], [true, false, "complete"]);
+    assert.equal(f.sends.length, 0, "no AI turn");
+    assert.equal(f.state().messageId, "continue-1");
+    assert.deepEqual(await finishedPlan(f, saves, 0), expected);
+  });
+}
+
+test("Continue at a stopped pass that ticked its item runs the plan's next pass in the same request, as the turn's end would have", async (t) => {
+  const f = await atPasses(t, "auto", PASSES);
   const waiting = f.state();
   await tickPass(f);
-  await reportOutcome(f, "complete", { involved: true });
-  await steerIn(f);
-  await answeredAndEnded(f);
+  await stopped(f);
   await continueAs(f, "retry");
   assert.equal(f.sends.at(-1).input.genesisTask, "deslop");
   assert.equal(requestOf(f.sends.at(-1)), "Deslop the whole app.");
@@ -121,8 +173,8 @@ test("Continue at a pass with one pass left runs that pass in the same request, 
   assert.deepEqual(noticeTexts(f).filter((text) => text.startsWith("Deslop started")), ["Deslop started: the plan's next pass (Deslop: whole app)"]);
 });
 
-test("Continue at a pass with every pass left runs the plan's first pass again", async (t) => {
-  const f = await atPasses(t, "auto", ["Security pass: whole app", "Deslop: whole app"]);
+test("a pass whose item is not ticked waits for Continue at its turn's end, and Continue runs the plan's first pass again", async (t) => {
+  const f = await atPasses(t, "auto", PASSES);
   const waiting = f.state();
   await steerIn(f);
   await answeredAndEnded(f);

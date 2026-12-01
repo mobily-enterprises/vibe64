@@ -7,8 +7,8 @@ import test from "node:test";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
-import { fixture, planCommands, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
-import { end, implement, implementAndReview, noticeTexts, planWith, tickPass } from "../fixtures/assistantPlanFlow.js";
+import { fixture, planCommands, publishPlanFixture } from "../fixtures/assistantRouting.js";
+import { end, implement, implementAndReview, noticeTexts, planWith } from "../fixtures/assistantPlanFlow.js";
 import { terminalsServiceCollaborators } from "../fixtures/terminalsServiceCollaborators.js";
 import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { createService } from "../../packages/vibe64-terminals/src/server/service.js";
@@ -71,8 +71,6 @@ const WAITING = {
   "a pass, stopped": async (f) => { await implementAndReview(f, ["Security pass: whole app", "Deslop: whole app"]); await stopped(f); },
   "a pass, after its turn ended without a confirmed outcome": async (f) => {
     await implementAndReview(f, ["Security pass: whole app", "Deslop: whole app"]);
-    await tickPass(f);
-    await reportOutcome(f, "complete", { involved: true });
     await steeredAndEnded(f);
   },
   "Senior's review of the plan, stopped": async (f) => { await implement(f, ["Deslop: whole app"]); await stopped(f); },
