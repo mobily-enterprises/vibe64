@@ -10,6 +10,7 @@
     "./server/capture": "./src/server/engines/capture.js",
     "./server/commandSpawner": "./src/server/engines/commandSpawner.js",
     "./server/credentialHomes": "./src/server/credentialHomes.js",
+    "./server/filesBeneath": "./src/server/filesBeneath.js",
     "./server/gitIdentityEnv": "./src/server/env/gitIdentityEnv.js",
     "./server/gitTurnCheckpoint": "./src/server/gitTurnCheckpoint.js",
     "./server/hostProfile": "./src/server/hostProfile.js",
@@ -51,6 +52,10 @@
           {
             "subpath": "./server/commandSpawner",
             "summary": "Starts one finite command as Node's spawn or execFile would, with exactly the environment given, in the editor's command spawner once the server has started it at boot: for Vibe64's own fixed tools; a project's commands go through the gateway."
+          },
+          {
+            "subpath": "./server/filesBeneath",
+            "summary": "Files below a folder a session can change, opened, read, listed and resolved without following a link out of it (or, where asked, any link at all), with one refusal that names the path."
           },
           {
             "subpath": "./server/hostProfile",
