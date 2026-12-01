@@ -26,6 +26,8 @@ import { sessionSecretsLines } from "./sessionSecrets.js";
 // folder, not its files, since the provider replaces them while units run; the leading "-" lets a unit start on a host
 // without one.
 const HOST_PROVIDER_RUNTIME_LINE = "InaccessiblePaths=-/run/mobilynet";
+// No core dump of a unit's processes: systemd-coredump skips a process whose core limit is 0.
+const NO_CORE_DUMP_LINE = "LimitCORE=0";
 
 // A person's or the daemon's execution runs as a member of the shared group;
 // an application's only as itself, inside its sandbox, where its area and its
@@ -40,6 +42,10 @@ const HOST_PROVIDER_RUNTIME_LINE = "InaccessiblePaths=-/run/mobilynet";
 // other account's processes, and a Staging login enters its service through its main process. So does a managed
 // service, whose unit may fork (systemd refuses PrivatePIDs= with Type=forking) and whose PID file's process the
 // helper signals by the host's pid (managedServiceUnit).
+//
+// Nor does any of them leave a core dump (NO_CORE_DUMP_LINE): a host that collects them (systemd-coredump) keeps each
+// readable by the process's own account, which every session runs as, and a dump holds what the process held, a
+// session's given values or another program's keys among them.
 function accountUnitLines(targetUser = {}, { receiptRoot = "", sandboxAllowances = [] } = {}) {
   if (!targetUser.stagingAccount) {
     return [
@@ -48,7 +54,8 @@ function accountUnitLines(targetUser = {}, { receiptRoot = "", sandboxAllowances
       "SupplementaryGroups=nix-users",
       "UMask=0007",
       HOST_PROVIDER_RUNTIME_LINE,
-      "PrivatePIDs=yes"
+      "PrivatePIDs=yes",
+      NO_CORE_DUMP_LINE
     ];
   }
   return [
@@ -252,7 +259,8 @@ function serviceAccountUnitLines(owner = {}, { serviceFolder = "", settings = {}
     ...stagingWorkspaceAreaLines(owner, settings),
     ...managedServicesLines(owner, { serviceFolder }),
     ...sessionSecretsLines(owner),
-    HOST_PROVIDER_RUNTIME_LINE
+    HOST_PROVIDER_RUNTIME_LINE,
+    NO_CORE_DUMP_LINE
   ];
 }
 
