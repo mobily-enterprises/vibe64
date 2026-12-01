@@ -6,6 +6,7 @@ import { performance } from "node:perf_hooks";
 
 import { Agent, fetch as undiciFetch } from "undici";
 
+import { approvalAsked, approvalOf, approvalWords } from "./approvals.js";
 import { prebuiltTar } from "./prebuilt.js";
 
 // The deploy engine's client of mobilynet's API (its OpenAPI document at mobilynet main c6af5ca3: openApiServices.js,
@@ -40,19 +41,23 @@ import { prebuiltTar } from "./prebuilt.js";
 // name whatever it sends to, kept sending to nothing when its App Service goes or no longer asks for it, and taken by
 // the next service asking for the name, or moved with `take`; until mobilynet runs it, a service's route answers the
 // service's own name and goes with it.
+// A key that needs approval (mobilynet's held keys) is answered `428 approval_required`, which the client waits out for
+// the approver's answer and sends again as it was, once (approvals.js).
 
 // mobilynet's refusals that a retry of the same request would only repeat: the step waits for a person (a new key, a
 // raised quota, more capacity, a choice) rather than for time, or (`host_not_updated`) for mobilynet to update a
 // machine's server, which sending the request again, a prebuilt release's whole output with it, doesn't hasten. A
 // secret's read refused for its proof (a code missing, wrong or used, a key that may not read) waits for the person's
-// next code: sent again, a wrong code only counts towards their lock (`authenticator_locked`, which waits for time).
+// next code: sent again, a wrong code only counts towards their lock (`authenticator_locked`, which waits for time). A
+// key that needs approval refused (`approval_refused`), or asked for an approval the client can't wait for (one named
+// none, or asked again once approved: `approval_required`), waits for its approver: sent again, it would ask them again.
 const REFUSALS = new Set([
   "unauthenticated", "key_expired", "key_revoked", "address_not_allowed", "payment_required", "organisation_suspended",
   "scope_missing", "no_capacity", "quota_exceeded", "name_taken", "size_unknown", "size_not_offered", "validation_failed",
   "invalid_request", "idempotency_key_reused", "settings_missing", "invalid_state", "need_linked", "hosted_service_linked",
   "no_previous_version", "domain_in_use", "no_backup_store", "lease_held", "spending_cap_reached", "refresh_not_running",
   "host_not_updated", "setting_restore_only", "authenticator_code_required", "authenticator_code_refused",
-  "authenticator_not_set_up", "key_creator_role_required", "secret_read_key_refused"
+  "authenticator_not_set_up", "key_creator_role_required", "secret_read_key_refused", "approval_required", "approval_refused"
 ]);
 // The refusals a token source may answer by refreshing its access token, once.
 const TOKEN_REFUSALS = new Set(["unauthenticated", "key_expired"]);
@@ -611,8 +616,11 @@ function createMobilynetClient({
     throw new TypeError("A mobilynet credential is an API key, or a token source with token().");
   }
 
-  /** One exchange with mobilynet: its status, body and request id, or the failure that left no answer. */
-  async function exchange(method, path, { body, query, idempotencyKey, contentSha256, tar, release, authenticatorCode, signal, timeoutMs: givenMs }, token) {
+  /**
+   * One exchange with mobilynet: its status, body and request id, or the failure that left no answer. `approval` names
+   * the approval it is sent again with (a key that needs approval), which nothing else of it changes.
+   */
+  async function exchange(method, path, { body, query, idempotencyKey, contentSha256, tar, release, authenticatorCode, signal, timeoutMs: givenMs }, token, approval) {
     const upload = Buffer.isBuffer(body);
     const url = new URL(path, root);
     for (const [name, value] of Object.entries(query ?? {})) {
@@ -626,6 +634,7 @@ function createMobilynetClient({
     if (upload || tar) headers["mobilynet-content-sha256"] = String(contentSha256 ?? "");
     if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
     if (authenticatorCode) headers["mobilynet-authenticator-code"] = String(authenticatorCode);
+    if (approval) headers["mobilynet-approval"] = approval;
     const response = await fetchImpl(url, {
       method,
       headers,
@@ -655,11 +664,14 @@ function createMobilynetClient({
    *   body, streamed, each time it is sent, as a `release` (`prebuilt`) with its output's SHA-256; `authenticatorCode`
    *   goes as `MobilyNet-Authenticator-Code` (a secret's read); `signal` ends it early (as no answer); `timeoutMs` gives
    *   a long poll longer than the client's own time. Sent at the key's pace (`pace`), and a `429 rate_limited` with a
-   *   short wait waited out and sent again (RATE_RETRIES), a write too: mobilynet refused it before doing anything.
+   *   short wait waited out and sent again (RATE_RETRIES), a write too: mobilynet refused it before doing anything. A
+   *   key that needs approval answered `428 approval_required` waits for its approver and is sent again, once.
    */
   async function send(method, path, request = {}) {
     let refreshed = false;
     let rateWaits = 0;
+    // The approval the request is sent again with, once its approver approved it.
+    let approved = null;
     for (;;) {
       const token = await tokenOf(credential);
       const keyPace = pace ? paceOf(root, token, pace) : null;
@@ -670,7 +682,7 @@ function createMobilynetClient({
       let answer = null;
       let failure = null;
       try {
-        answer = await exchange(method, path, request, token);
+        answer = await exchange(method, path, request, token, approved);
       } catch (error) {
         failure = error;
       } finally {
@@ -707,10 +719,19 @@ function createMobilynetClient({
         await waitFor(ms, request.signal);
         continue;
       }
+      // A key that needs approval: the request waits for its approver's answer (each read of it a long poll), then is
+      // sent again naming it, once; a second 428 is thrown.
+      const asked = approvalAsked({ status, code, errorBody, approved, path });
+      if (asked) {
+        const answered = await approvalOf(asked, (at, wait) => send("GET", at, { query: { wait }, signal: request.signal, timeoutMs: (wait + LONG_POLL_SPARE_SECONDS) * 1000 }));
+        if (answered.refused) throw new MobilynetError(answered.refused);
+        approved = answered.approved;
+        continue;
+      }
       throw new MobilynetError({
         status,
         code,
-        message: String(errorBody.message || `mobilynet answered ${status}`),
+        message: approvalWords(code, errorBody, approved) ?? String(errorBody.message || `mobilynet answered ${status}`),
         details: errorBody.details ?? null,
         requestId: answer.requestId ?? errorBody.requestId ?? null
       });
