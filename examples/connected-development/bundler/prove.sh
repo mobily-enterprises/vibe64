@@ -13,7 +13,10 @@ export http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=h
 unset BUNDLE_GEMFILE RUBYOPT
 cp -R "$here/library" "$work/library"; cp -R "$here/app" "$work/app"
 cd "$work/app"
-git init -q && git add -A && git -c user.name=proof -c user.email=proof@example.com commit -qm baseline
+# One line each, so set -e stops the proof at a step that fails: left of an && it ignored the failure.
+git init -q
+git add -A
+git -c user.name=proof -c user.email=proof@example.com commit -qm baseline
 before="$(sha256sum Gemfile Gemfile.lock)"
 # Simulate an unpublished local change in the connected checkout.
 sed -i 's/"library 1.0.0"/"library 1.0.0 + local change"/' "$work/library/lib/acme_library.rb"
@@ -33,7 +36,9 @@ out="$(BUNDLE_GEMFILE="$PWD/Gemfile.connected" ruby app.rb)"; echo "BUNDLE_GEMFI
 # and uses the tracked Gemfile.lock (the published gem, not installed here).
 if out="$(ruby app.rb 2>&1)"; then echo "plain ruby app.rb (limitation) prints: $out"; else echo "plain ruby app.rb (limitation) uses the tracked lock: $(printf '%s\n' "$out" | head -1)"; fi
 [ "$before" = "$(sha256sum Gemfile Gemfile.lock)" ] || { echo "FAIL: tracked Gemfile/Gemfile.lock changed"; exit 1; }
-[ -z "$(git status --porcelain)" ] || { echo "FAIL: working tree not clean:"; git status --porcelain; exit 1; }
+# Read first: inside [ ] a git status that failed read as a clean tree.
+changes="$(git status --porcelain)"
+[ -z "$changes" ] || { echo "FAIL: working tree not clean:"; printf '%s\n' "$changes"; exit 1; }
 # Undo the connection: drop the local setting, so bundle exec uses the tracked Gemfile again.
 bundle config unset --local gemfile
 if node "$adapter" proof .development/connected.json 2>"$work/refused.log"; then echo "FAIL: the proof passed with the connection undone"; exit 1; fi

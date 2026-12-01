@@ -164,6 +164,8 @@ else
   git --git-dir "$mirror_path" remote add origin "$remote_url"
 fi
 git --git-dir "$mirror_path" fetch --prune --atomic origin '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'
+# Kept: an unknown remote HEAD, or a lookup that fails after the fetch above, keeps the mirror's own until the next
+# refresh.
 remote_head_ref="$(git --git-dir "$mirror_path" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's/^ref: \\(refs\\/heads\\/[^[:space:]]*\\)[[:space:]][[:space:]]*HEAD$/\\1/p' | head -n 1 || true)"
 case "$remote_head_ref" in
   refs/heads/*)
@@ -338,12 +340,16 @@ function canonicalRepositoryInstallRefScript({
     "exec 9>\"$CANONICAL_REPOSITORY_ROOT/mutation.lock\"",
     "flock -x 9",
     "CANONICAL_INCOMING_REF=\"refs/vibe64/incoming/install-$$\"",
+    // Kept: the incoming ref may not exist when the run fails before its fetch, and one left behind is named by this
+    // run's PID.
     "cleanup_canonical_incoming_ref() {",
     "  git --git-dir \"$CANONICAL_REPOSITORY_PATH\" update-ref -d \"$CANONICAL_INCOMING_REF\" >/dev/null 2>&1 || true",
     "}",
     "trap cleanup_canonical_incoming_ref EXIT",
     "git --git-dir \"$CANONICAL_REPOSITORY_PATH\" fetch --no-tags \"$CANONICAL_SOURCE_REPOSITORY\" \"+$CANONICAL_SOURCE_REF:$CANONICAL_INCOMING_REF\"",
     "CANONICAL_NEW_OBJECT=\"$(git --git-dir \"$CANONICAL_REPOSITORY_PATH\" rev-parse \"$CANONICAL_INCOMING_REF^{commit}\")\"",
+    // Kept: an absent target is a create; any other failure also reads as absent, and the transaction's create then
+    // refuses a ref that exists.
     "CANONICAL_OLD_OBJECT=\"$(git --git-dir \"$CANONICAL_REPOSITORY_PATH\" rev-parse --verify \"$CANONICAL_TARGET_REF^{commit}\" 2>/dev/null || true)\"",
     "if [ -n \"$CANONICAL_OLD_OBJECT\" ] && [ \"$CANONICAL_ALLOW_NON_FAST_FORWARD\" != \"yes\" ] && ! git --git-dir \"$CANONICAL_REPOSITORY_PATH\" merge-base --is-ancestor \"$CANONICAL_OLD_OBJECT\" \"$CANONICAL_NEW_OBJECT\"; then",
     "  printf '[vibe64] Canonical repository branch updates must be fast-forwards.\\n' >&2",

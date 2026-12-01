@@ -12,6 +12,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/connected-gomod.XXXXXX")
 
 cleanup() {
   # The module cache is read-only by design; let Go remove it.
+  # Kept: go may be missing when the proof stops early; rm -rf below still fails on a cache it cannot remove.
   GOMODCACHE="$WORK/modcache" go clean -modcache >/dev/null 2>&1 || true
   rm -rf -- "$WORK"
 }

@@ -89,6 +89,7 @@ cmp -s .cargo/config.toml "$WORK/config.first" || fail "second apply produced a 
 cmp -s .development/cargo/Cargo.lock "$WORK/lock.first" || fail "second apply produced a different derived lock"
 cat .cargo/config.toml
 echo "--- tracked Cargo.lock vs derived .development/cargo/Cargo.lock"
+# Kept: diff exits 1 because the two locks differ, as they should; both files were read above.
 diff -u Cargo.lock .development/cargo/Cargo.lock || true
 
 say "proof"

@@ -93,10 +93,13 @@ open(os.path.join(d, "extra-1.0.0.pom"), "w").write('<project xmlns="http://mave
 PY
 python3 -c 'import http.server, functools, sys, socketserver
 h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])
-s = socketserver.TCPServer(("127.0.0.1", 0), h); print(s.server_address[1], flush=True); s.serve_forever()' "$REPO" > "$WORK/http.port" 2>/dev/null &
+s = socketserver.TCPServer(("127.0.0.1", 0), h); print(s.server_address[1], flush=True); s.serve_forever()' "$REPO" > "$WORK/http.port" 2> "$WORK/http.log" &
 HTTP_PID=$!
-trap 'kill $HTTP_PID 2>/dev/null; cleanup' EXIT
+# Kept: a server that already ended can't be killed; set -e in the trap would then skip cleanup.
+trap 'kill $HTTP_PID 2>/dev/null || true; cleanup' EXIT
 for _ in $(seq 50); do [[ -s "$WORK/http.port" ]] && break; sleep 0.1; done
+# A server that didn't start says why (its error was dropped, and the proof failed later naming the download).
+[[ -s "$WORK/http.port" ]] || { cat "$WORK/http.log" >&2; fail "the local Maven repository server did not start"; }
 PORT="$(head -1 "$WORK/http.port")"
 mkdir -p "$WORK/seeder"
 echo 'rootProject.name = "seeder"' > "$WORK/seeder/settings.gradle.kts"
@@ -108,6 +111,7 @@ tasks.register("resolveExtra") { val files: FileCollection = seed; doLast { prin
 KTS
 gradle -q --console=plain -p "$WORK/seeder" -Prepo="http://127.0.0.1:$PORT/" resolveExtra | grep -qx "EXTRA extra-1.0.0.jar" ||
   fail "the default home did not download the remote module"
+# Kept: wait reports the server's TERM (143), the expected end.
 kill $HTTP_PID; wait $HTTP_PID 2>/dev/null || true
 trap cleanup EXIT
 
@@ -193,6 +197,8 @@ grep -qx "\[Connected\] Library: com.example:library 1.2.0 is not published; Sta
   fail "bump took a version nothing publishes"
 [[ "$(git diff --unified=0 -- build.gradle.kts | grep -c '^+ ')" == 1 ]] || fail "an unpublished version moved the build script"
 git checkout -q -- build.gradle.kts
-[[ -z "$(git status --porcelain --untracked-files=all)" ]] || { git status --porcelain --untracked-files=all; fail "git status is not clean"; }
+# Read first: inside [[ ]] a git status that failed read as a clean tree.
+changes="$(git status --porcelain --untracked-files=all)"
+[[ -z "$changes" ]] || { printf '%s\n' "$changes"; fail "git status is not clean"; }
 
 printf '\nPASS gradle\n'

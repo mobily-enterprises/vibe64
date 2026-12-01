@@ -147,6 +147,8 @@ grep -qx "\[Connected\] Library: com.example:library 1.2.0 is not published; Sta
   fail "bump took a version only the connected install holds"
 [[ "$(git diff --unified=0 -- pom.xml | grep -c '^+ ')" == 1 ]] || fail "an unpublished version moved pom.xml"
 git checkout -q -- pom.xml
-[[ -z "$(git status --porcelain --untracked-files=all)" ]] || { git status --porcelain --untracked-files=all; fail "git status is not clean"; }
+# Read first: inside [[ ]] a git status that failed read as a clean tree.
+changes="$(git status --porcelain --untracked-files=all)"
+[[ -z "$changes" ]] || { printf '%s\n' "$changes"; fail "git status is not clean"; }
 
 printf '\nPASS maven\n'

@@ -12,6 +12,7 @@ adapters="$here/../../../packages/vibe64-project/src/server/connectedAdapters"
 if ! command -v dotnet >/dev/null && [[ -n "${DOTNET_ROOT:-}" ]]; then PATH="$DOTNET_ROOT:$PATH"; fi
 command -v dotnet >/dev/null || { echo "dotnet SDK not found (set PATH or DOTNET_ROOT)" >&2; exit 1; }
 work="$(mktemp -d "${TMPDIR:-/tmp}/connected-nuget-proof.XXXXXX")"
+# Kept: shutting the build servers down is best effort and must not replace the proof's status.
 trap 'dotnet build-server shutdown >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 export DOTNET_CLI_HOME="${DOTNET_CLI_HOME:-$work/dotnet-home}"
@@ -151,7 +152,9 @@ step "Save: the checkout declares 1.1.0, which the feed does not have yet, so no
 sed -i 's#<Version>1.0.0</Version>#<Version>1.1.0</Version>#' "$work/library/Example.Library.csproj"
 save bump .development/connected.json | tee "$work/save1.log"
 grep -q "Example.Library 1.1.0 is not published" "$work/save1.log" || fail "an unpublished version was not reported"
-[[ -z "$(git -C "$app" status --porcelain --untracked-files=all)" ]] || fail "an unpublished version moved tracked files"
+# Read first: inside [[ ]] a git status that failed read as a clean tree.
+unmoved="$(git -C "$app" status --porcelain --untracked-files=all)"
+[[ -z "$unmoved" ]] || fail "an unpublished version moved tracked files"
 connected proof
 
 step "Save once 1.1.0 is published: the project and its lock move to it, and the connection stays in effect"
