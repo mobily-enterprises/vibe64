@@ -28,14 +28,19 @@ import {
   STAGING_ACCOUNT_USERNAME_PREFIX,
   assertEnabledForVibe64,
   DAEMON_USERNAME_PREFIX,
-  MANAGED_ROOT
+  MANAGED_ROOT,
+  MEMBERSHIP_DIRECTORY
 } from "../../packages/vibe64-execution/src/host/hostAccounts.js";
 import {
   ensureManagedServiceProcessOwnership,
   restartManagedServiceUnit,
   stopManagedServiceUnit
 } from "../../packages/vibe64-execution/src/host/serviceOperations.js";
-import { editorPrivateStateLine, editorPrivateStateLines } from "../../packages/vibe64-execution/src/host/editorPrivateState.js";
+import {
+  editorPrivateStateLine,
+  editorPrivateStateLines,
+  editorPrivateStateRoot
+} from "../../packages/vibe64-execution/src/host/editorPrivateState.js";
 import { stagingUnitFile, managedServiceFolder, managedServiceUnit } from "../../packages/vibe64-execution/src/host/systemdUnits.js";
 import {
   assertManagedServiceFolder,
@@ -990,6 +995,9 @@ test("a user's Vibe64 membership is read only as the daemon's regular file", asy
   await mkdir(users, { recursive: true });
   const owner = { home, uid: process.getuid(), username: daemonUser("test") };
   const active = (username) => JSON.stringify({ status: "active", username });
+  // The helper reads it there, inside the private state every unit hides (editorPrivateState.js owns both).
+  assert.deepEqual(MEMBERSHIP_DIRECTORY, MEMBERSHIP_PLACE);
+  assert.ok(path.join(home, ...MEMBERSHIP_DIRECTORY).startsWith(`${editorPrivateStateRoot(owner)}${path.sep}`));
   // A membership in the old place, which any session could write as the daemon, enables no one.
   const retired = path.join(home, ".local", "state", "vibe64", "users");
   await mkdir(retired);
