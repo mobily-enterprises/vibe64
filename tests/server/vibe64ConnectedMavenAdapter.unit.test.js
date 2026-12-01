@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -368,4 +368,15 @@ test("maven: a record naming an installed jar outside the session's source (a fo
   const applied = await mavenAdapter.apply(context(fakeMaven({ home, calls }))).catch(error => error);
   assert.equal(await readFile(path.join(victim, "editor.key"), "utf8").catch(error => error.code), "SECRET");
   assert.equal(applied?.code, "vibe64_path_outside_root");
+});
+
+test("maven: bump writes no pom.xml that is a link out of the session's source", async t => {
+  const { root, home, app, copy, calls, context } = await fixture(t);
+  await writeFile(path.join(copy, "pom.xml"), libraryPom("1.1.0"));
+  const outside = path.join(root, "outside-pom.xml");
+  await writeFile(outside, APP_POM);
+  await rm(path.join(app, "pom.xml"));
+  await symlink(outside, path.join(app, "pom.xml"));
+  await mavenAdapter.bump(context(fakeMaven({ home, calls, published: ["com.example:library:1.1.0"] }))).catch(() => null);
+  assert.equal(await readFile(outside, "utf8"), APP_POM);
 });

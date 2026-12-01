@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -374,4 +374,17 @@ test("bundler: an unpublished version, an unreachable source, an undeclared gem 
   const same = await bundlerFixture(t);
   assert.deepEqual(await bundlerAdapter.bump(lifecycle(same, fakeToolchain(calls))), { bumped: [], lines: [] });
   assert.equal(calls.length, 0);
+});
+
+test("bundler: once no Bundler connection remains, no setting is removed through a .bundle that is a link out of the session's source", async t => {
+  const fixture = await bundlerFixture(t);
+  assert.equal((await step(fixture, "apply", fakeToolchain([]))).ok, true);
+  const outside = path.join(path.dirname(fixture.app), "outside-bundle");
+  const config = "---\nBUNDLE_GEMFILE: \"Gemfile.connected\"\n";
+  await mkdir(outside, { recursive: true });
+  await writeFile(path.join(outside, "config"), config);
+  await rm(path.join(fixture.app, ".bundle"), { recursive: true, force: true });
+  await symlink(outside, path.join(fixture.app, ".bundle"));
+  await restoreDisconnected({ repositories: [], sessionSourceRoot: fixture.app }).catch(() => null);
+  assert.equal(await readFile(path.join(outside, "config"), "utf8").catch(error => error.code), config);
 });

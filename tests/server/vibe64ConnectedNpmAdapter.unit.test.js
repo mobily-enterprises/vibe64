@@ -748,3 +748,30 @@ test("npm: a swap record naming a source outside the connection's packages is ne
   assert.equal(await readFile(path.join(installed, "editor.key"), "utf8").catch(() => null), null, "the editor copies nothing from it");
   assert.equal((await swappedNpmSources([tree], connection)).has(secret), false, "nor watches it");
 });
+
+test("npm: Vite's cache is cleaned only inside the tree, never through a link out of it", async t => {
+  const { root, tree, writeState } = await recordsFixture(t);
+  const vite = path.join(root, "outside", "vite");
+  await mkdir(path.join(vite, "deps"), { recursive: true });
+  await writeFile(path.join(vite, "deps", "_metadata.json"), "SECRET");
+  await symlink(vite, path.join(tree, "node_modules", ".vite"));
+  await writeState([{ repository: "https://github.com/example/gone", name: "gone", path: path.join("node_modules", "gone"), backup: "originals/000000000000000000000000", files: {} }]);
+  await restoreNpm({ keep: [], trees: [tree] }).catch(() => null);
+  assert.equal(await readFile(path.join(vite, "deps", "_metadata.json"), "utf8").catch(error => error.code), "SECRET");
+});
+
+test("npm: the swap state is read and written only inside the tree, never through a link out of it", async t => {
+  const { root, tree, stateDir } = await recordsFixture(t);
+  const elsewhere = path.join(root, "outside", "state");
+  await mkdir(elsewhere, { recursive: true });
+  const forged = JSON.stringify({
+    schema: "vibe64.connected-npm-swaps.v1",
+    copies: [{ repository: "https://github.com/example/gone", name: "gone", path: path.join("node_modules", "gone"), backup: "originals/000000000000000000000000", files: {} }],
+    installedDependencies: {}
+  });
+  await writeFile(path.join(elsewhere, "npm-swaps.json"), forged);
+  await rm(stateDir, { recursive: true });
+  await symlink(elsewhere, stateDir);
+  await restoreNpm({ keep: [], trees: [tree] }).catch(() => null);
+  assert.equal(await readFile(path.join(elsewhere, "npm-swaps.json"), "utf8"), forged);
+});

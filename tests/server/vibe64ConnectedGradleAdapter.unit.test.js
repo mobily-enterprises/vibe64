@@ -421,3 +421,23 @@ test("gradle: a link inside the default home's dependency cache is not copied in
   assert.equal(await readFile(path.join(roRoot, "current", "modules-2", "files-2.1", "org.example", "other", "other-1.0.jar"), "utf8"), "jar");
   assert.equal(await exists(path.join(roRoot, "current", "modules-2", "files-2.1", "org.secret", "secret-1.0.jar")), false);
 });
+
+test("gradle: bump writes no build script that is a link out of the session's source, even one swapped in after it was read", async t => {
+  const { app, copy, calls, envs, defaultHome, context } = await fixture(t);
+  const outside = path.join(path.dirname(defaultHome), "outside.gradle.kts");
+  await writeFile(outside, APP_BUILD);
+  const runner = fakeGradle({ app, copy, calls, envs, defaultHome, published: ["com.example:library:1.1.0"] });
+  let swapped = false;
+  // The session swaps its build script for a link while a command of the bump runs.
+  const swapping = async (request) => {
+    if (request.command === "sh" && !swapped) {
+      swapped = true;
+      await rm(path.join(app, "build.gradle.kts"));
+      await symlink(outside, path.join(app, "build.gradle.kts"));
+    }
+    return runner(request);
+  };
+  await gradleAdapter.bump(context(swapping)).catch(() => null);
+  assert.equal(swapped, true);
+  assert.equal(await readFile(outside, "utf8"), APP_BUILD);
+});
