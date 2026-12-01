@@ -237,6 +237,20 @@ test("pip: the proof says exactly why the checkout is not in effect", async t =>
   await notInEffect(`acme-library is not installed in .venv; prepare the workspace to install it from ${f.copy}.`);
 });
 
+test("pip: the proof reads .venv's distributions only inside the session's source, never through a link out of it", async t => {
+  const f = await fixture(t);
+  assert.equal((await step(f, "apply", toolchain())).ok, true);
+  const info = path.join(f.source, SITE, "acme_library-1.0.0.dist-info");
+  const outside = path.join(path.dirname(f.source), "outside-METADATA");
+  await writeFile(outside, "Metadata-Version: 2.1\nName: acme-library\nVersion: 9.9.9-SECRET\n");
+  await rm(path.join(info, "METADATA"));
+  await symlink(outside, path.join(info, "METADATA"));
+  await rm(path.join(info, "direct_url.json"));
+  const proved = await step(f, "proof", toolchain());
+  assert.equal(proved.ok, false);
+  assert.doesNotMatch(proved.error, /SECRET/u, "nothing the link leads to is read");
+});
+
 test("pip: once a connection is gone, preparation removes the derived requirements and names its editable install", async t => {
   const f = await fixture(t);
   assert.deepEqual(await restoreDisconnected({ repositories: [], sessionSourceRoot: f.source }), []);
