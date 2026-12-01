@@ -10,6 +10,7 @@
 //     set(name, value, { idempotencyKey }): { name, setAt, revision }
 //     remove(name, { idempotencyKey }): { name, removed: true }
 //     deployed?(listed)   a live Deploy runs these revisions now: the provider keeps them, and lets go of what none runs
+//     readsMost?          the most of them one service may read at once, where the provider has a most (AWS's roles)
 //   }
 //
 // `revision` is the provider's own word for the value it holds now, which every set changes (an AWS version id, a Google
@@ -160,12 +161,14 @@ async function untilSettled(call) {
  * An adapter's ProductionSecrets with the shared rules in front of its provider's calls: a name or a value refused
  * before any request, a write another writer moved tried again, every value kept out of what it throws, and `list`
  * answered in names' order. `raw` is the provider's: the same shape, its calls unchecked.
- * @param {{ applies: "deploy" | "now", list: () => Promise<any[]>, read: Function, set: Function, remove: Function, deployed?: Function }} raw
+ * @param {{ applies: "deploy" | "now", list: () => Promise<any[]>, read: Function, set: Function, remove: Function, deployed?: Function, readsMost?: number }} raw
  */
 function productionSecretsOf(raw) {
   if (!["deploy", "now"].includes(raw?.applies)) throw new TypeError("A provider's secrets apply at the next Deploy or now.");
+  if (raw.readsMost !== undefined && !(Number.isInteger(raw.readsMost) && raw.readsMost > 0)) throw new TypeError("A provider's most secrets one service reads is a whole number above 0.");
   const secrets = {
     applies: raw.applies,
+    ...(raw.readsMost ? { readsMost: raw.readsMost } : {}),
     async list() {
       const listed = await raw.list();
       return listed.map(({ name, setAt = null, revision, restoreOnly = false }) => ({ name, setAt: setAt ?? null, revision: String(revision), restoreOnly: restoreOnly === true }))

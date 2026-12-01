@@ -953,7 +953,13 @@ A Deploy given `secrets`:
    would go to, is given to that service by neither a plain Production Env
    entry nor the provider (`missingSecrets`); a name the provider holds is its
    alone, so a plain entry of that name gives it no service the provider's
-   doesn't go to;
+   doesn't go to. Where the provider has a most one service reads
+   (`readsMost`, AWS's 48), it is refused `production_secrets_too_many` (422,
+   "AWS reads at most 48 Production secrets per service: web would read 49
+   while this Deploy runs, …", `details` `{ service, reads, most }`) where a
+   service would read more while the Deploy runs: those it runs now (the
+   inventory's `secretRevisions`) and those it is given, generated and made
+   ones too;
 2. under its lease, makes each generated secret, and each the host makes
    (`secrets.makers`: the setup code, on a first Deploy), that the provider
    doesn't list, once (`ensureGenerated`, with the run's idempotency key): the
@@ -1475,11 +1481,32 @@ refreshed once.
   reaching service's group; each database's group lets in the services linked
   to it.
 - **Roles.** The build has the deployment's one role; each service has its
-  own, made as it is first given what it runs: its tasks' execution role (pull
-  the deployment's images, write its logs) or its machines' role with their
-  instance profile (the same, its private names, its readiness, its own spec
-  alone), each reading by ARN only the secrets its service runs (Production's
-  secrets above).
+  own under `/vibe64/<short>/`, made as it is first given what it runs: its
+  tasks' execution role (pull the deployment's images, write its logs) or its
+  machines' role with their instance profile (the same, its private names, its
+  readiness, its own spec alone), each reading only the secrets its service
+  runs (Production's secrets above), each by a pattern of its name
+  (`arn:aws:secretsmanager:*:*:secret:<name>-??????`). IAM holds 10,240
+  characters of a role's inline policies, so a service reads at most 48
+  Production secrets (its own policy, its own secret settings and up to ten
+  resources' secrets besides, each name at most 64 characters): more is
+  refused before a Deploy changes anything, and a refresh whose read would
+  pass its role's policies is `aws_secret_reads_too_many`, its read unwritten.
+  IAM is eventually consistent, and ECS refuses a role, EC2 an instance
+  profile, it doesn't see yet: a step that makes a role or an instance profile,
+  or adds the role to it, is `aws_role_propagating`, tried again until 15
+  seconds after IAM made it (its CreateDate), so nothing starts with one AWS's
+  other services don't see. A deleted service's role reads nothing at once,
+  unless a service made in its place runs with it; the role and its instance
+  profile, which what stops still uses (Fargate's tasks send their logs with
+  it, a machine leaves the private names with it), go once a Deploy is live
+  and no service of the deployment has them, of either kind. The two roles
+  every service shared before release 23, each reading all of the
+  deployment's secrets, stay while a service's running or starting revision
+  (its PRIMARY or ACTIVE deployment's) or a group's current template uses
+  them, and go, with the machines' instance profile, at the first live Deploy
+  after none does. A Deploy taken offline leaves its services' roles, as it
+  leaves the deployment's base, until a later Deploy is live.
 - **Resources.** `postgresql` is RDS for PostgreSQL and `mysql` RDS for MariaDB
   (a standby copy is Multi-AZ), private, encrypted, backed up for 7 days, its
   login kept by RDS in Secrets Manager; deleting one takes a final snapshot. A

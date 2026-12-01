@@ -2,7 +2,7 @@
 // contract): the host's scope of each secret refused where it names a service there isn't, and the provider's list read
 // once before anything changes, refused where it is not the list the owner saw; the Deploy stopped, before any change,
 // naming each setting neither a plain Production Env entry nor the provider gives a service that needs it, with those
-// services; once it holds its lease, each generated secret and the setup code the provider lacks made there once, its
+// services, and naming a service that would read more of them than the provider lets one; once it holds its lease, each generated secret and the setup code the provider lacks made there once, its
 // value in memory alone and hidden in the report; then each service given references to the secrets of the list that go
 // to it (`secretRefsByService`, secrets.js secretServices), never a value (serviceValues.js); and once live, the
 // provider told which revisions run, so it lets go of what none runs.
@@ -16,15 +16,18 @@ import { ensureGenerated, generatedSecretValue, missingSecrets, secretServices, 
  * doesn't have, before the provider is asked anything; `production_plan_changed` where `asked.hash` is not their
  * secretsHash; and `production_secrets_missing` naming each setting a service requires or a supplied resource needs that
  * neither a plain Production Env entry (one no service declares secret) nor the provider gives the services that need
- * it, with those services (missingSecrets). Null where the host gives no `secrets` (the Production Env holds them, as
- * before release A).
+ * it, with those services (missingSecrets); and `production_secrets_too_many` where a service would read more than the
+ * provider's `readsMost` while the Deploy runs: those it runs now (`observed`, the inventory's `secretRevisions`) and
+ * those it is given, generated and made ones too. Null where the host gives no `secrets` (the Production Env holds them,
+ * as before release A).
  * @param {object} options
- * @param {any} options.adapter @param {{ hash?: string, scope?: Record<string, string[]> } | null} options.asked deploy's `secrets`
+ * @param {any} options.adapter @param {{ hash?: string, scope?: Record<string, string[]>, makers?: Record<string, Function> } | null} options.asked deploy's `secrets`
  * @param {any} options.record @param {any} options.needs @param {any} options.release deploy's release
+ * @param {any[]} [options.observed] the adapter's inventory
  * @param {{ tell: (event: any) => void, pause: () => Promise<void> | void }} options.reading
  * @returns {Promise<{ secrets: any, listed: any[] } | null>}
  */
-async function secretsBeforeDeploy({ adapter, asked, record, needs, release, reading }) {
+async function secretsBeforeDeploy({ adapter, asked, record, needs, release, observed = [], reading }) {
   if (!asked) return null;
   const secrets = typeof adapter.secretsOf === "function" ? adapter.secretsOf({ deploymentId: record.deploymentId, app: record.app }) : null;
   if (secrets?.applies !== "deploy") {
@@ -42,6 +45,18 @@ async function secretsBeforeDeploy({ adapter, asked, record, needs, release, rea
   if (missing.length > 0) {
     const named = missing.map(({ name, services }) => `${name} (for ${services.join(", ")})`).join(", ");
     throw deployError("production_secrets_missing", `Set these first: ${named}.`, 409, { missing });
+  }
+  if (secrets.readsMost) {
+    const names = [...new Set([...listed.map((one) => one.name), ...needs.generatedSecrets, ...Object.keys(asked.makers ?? {})])];
+    for (const service of needs.services) {
+      const running = observed.find((thing) => thing.id === record.items?.[`service.${service.id}`]?.id)?.secretRevisions ?? {};
+      const reads = new Set([...Object.keys(running), ...names.filter((name) => secretServices(name, { needs, scope: asked.scope }).includes(service.id))]);
+      if (reads.size > secrets.readsMost) {
+        throw deployError("production_secrets_too_many", `${adapter.title} reads at most ${secrets.readsMost} Production secrets per service: ${service.id} would read `
+          + `${reads.size} while this Deploy runs, those it runs now and those it is given. Give it fewer, then deploy to production.`, 422,
+        { service: service.id, reads: reads.size, most: secrets.readsMost });
+      }
+    }
   }
   return { secrets, listed };
 }

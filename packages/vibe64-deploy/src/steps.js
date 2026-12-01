@@ -652,7 +652,7 @@ async function deploy({
   // addresses itself names none: package.js's PROXIES_SETTING).
   const trustedProxies = typeof adapter.trustedProxies === "function" ? await firstRead(adapter, () => adapter.trustedProxies(), reading) : "";
   const full = { ...release, digests, port: adapter.servicePort, trustedProxies, migrations: migrationsOf(adapter, needs, release) };
-  const provided = await secretsBeforeDeploy({ adapter, asked: secrets, record: start, needs, release, reading });
+  const provided = await secretsBeforeDeploy({ adapter, asked: secrets, record: start, needs, release, observed, reading });
   // Taken once the release is read, so a release refused gives up no lease it holds.
   const lease = await takeDeployLease(adapter, start, holder);
   const run = { id: `run_${randomBytes(6).toString("hex")}`, release: release.id, planHash, state: "deploying", domain: null, services: {}, failure: null };

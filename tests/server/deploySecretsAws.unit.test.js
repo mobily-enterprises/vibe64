@@ -313,7 +313,9 @@ test("AWS: the two roles every service shared before each had its own stay, read
   await makeShared();
   const first = await run({ record, commit: "c1" });
   assert.equal(first.outcome, "live", first.message);
-  assert.deepEqual(shared(), { roles: [], profiles: [] }, "no service uses them: they go once the Deploy is live");
+  const secrets = adapter.secretsOf({ deploymentId: record.deploymentId, app: record.app });
+  await secrets.deployed(await secrets.list());
+  assert.deepEqual(shared(), { roles: [], profiles: [] }, "no service uses them: they go once a Deploy is live");
 
   // web's tasks start with the shared role again (a service a Deploy didn't move): it stays, reading what it read.
   await makeShared();
@@ -324,7 +326,6 @@ test("AWS: the two roles every service shared before each had its own stay, read
   const { taskDefinition: own } = await client.json("ecs", "DescribeTaskDefinition", { taskDefinition: service.taskDefinition });
   const { taskDefinition: onShared } = await client.json("ecs", "RegisterTaskDefinition", { ...own, executionRoleArn: standIn.view().roles.find((one) => one.name === `v64-${short}-execution`).arn });
   await client.json("ecs", "UpdateService", { cluster, service: web, taskDefinition: onShared.taskDefinitionArn });
-  const secrets = adapter.secretsOf({ deploymentId: record.deploymentId, app: record.app });
   await secrets.deployed(await secrets.list());
   assert.deepEqual(shared(), { roles: [`v64-${short}-execution`], profiles: [] }, "the execution role stays while web's revision uses it; the machine role goes");
   assert.equal(standIn.mayRead("shop-web", `vibe64/${record.deploymentId}/services/web`), true);
