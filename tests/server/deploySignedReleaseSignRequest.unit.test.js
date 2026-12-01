@@ -91,6 +91,15 @@ async function refused(promise) {
   return assert.fail("the engine went on where it should refuse");
 }
 
+// Each event the engine reports carries the real clock's time (`at`), whose month, day, hours or minutes can be the
+// code: on 1 Dec 2026 a code of 12 matched "2026-12-01T06:30:39.503Z" and one of 30 its minutes, failing the check below.
+test("the code check reads the events' words, not their times", () => {
+  const at = "2026-12-01T06:30:39.503Z";
+  assert.equal(carriesCode([{ kind: "wait", for: "signer", at }], "12"), false);
+  assert.equal(carriesCode([{ kind: "wait", for: "signer", at, expiresAt: at }], "30"), false);
+  assert.equal(carriesCode([{ kind: "wait", for: "signer", at, message: "Pick 12 on your device" }], "12"), true);
+});
+
 test("a release waiting for its signature files a sign request for its manifest, and the device's approval hands the app the release with no paste", async (t) => {
   const { standIn, projectId, vps, key, sent, releases, kept, events, parts, start, approve } = askingWorld(t);
 
