@@ -1992,8 +1992,8 @@ test("a new App Service's first refresh is held until it is linked to every reso
     const startedAt = asked.findIndex((request) => request.path === `/v1/services/${id}/refreshes/${create.id}/actions/start`);
     assert.equal(links.length, 2);
     assert.ok(made < Math.min(...links) && Math.max(...links) < startedAt, `${service} is made, linked to both resources, then started`);
-    const steps = create.steps.map((one) => one.step);
-    assert.deepEqual(steps.slice(0, steps.indexOf("instance_started") + 1), ["build_started", "build_passed", "held", "started", "instance_started"]);
+    // Nothing, its migrations' task (computers runs them) or an instance, started before it was started.
+    assert.deepEqual(create.steps.slice(0, 4).map((one) => one.step), ["build_started", "build_passed", "held", "started"]);
   }
   assert.equal(first.steps.filter((step) => step.startsWith("startRefresh")).length, 2, "each service's held refresh started once");
 });
@@ -2050,7 +2050,7 @@ test("a Deploy cut short while a refresh it held waits for its links leaves noth
     releaseDigest(adapter.serviceUpload(made.archive, made.declarations[service.id]), made.declarations[service.id])]));
   const release = { ...made, digests, port: adapter.servicePort, holds: true };
   const next = async () => nextStep({ plan, needs: stack.needs, record: kept, observed: await adapter.inventory({ fresh: true }), release });
-  assert.deepEqual(await next(), { kind: "wait", words: "Waiting for computers's link to files" });
+  assert.deepEqual(await next(), { kind: "wait", words: "Waiting for the link of computers to files" });
   settle(standIn);
   assert.deepEqual(await next(), { kind: "startRefresh", service: "computers", id: computersId, refreshId: state.refreshId });
   // Never started, it waits at mobilynet with its build passed and no instance, holding computers' next refreshes.

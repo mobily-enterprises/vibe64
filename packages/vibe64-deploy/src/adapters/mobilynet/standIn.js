@@ -55,7 +55,8 @@ import { createStandInSignRequests } from "./standIn/signRequests.js";
 //                      the step it starts, as mobilynet's reconcile does with a reused build (one transaction:
 //                      currentRefresh, advanceBuild, roll), so it is never seen building: a production Deploy handed
 //                      a service a release at 23:42:09 and its refresh's build_started, build_passed and first
-//                      instance_started were all at 23:42:10 (18 Nov)
+//                      instance_started were all at 23:42:10 (18 Nov). A refresh asked held still waits, its build
+//                      passed, until it is started (services.js)
 //   releaseTaskFails   a release task a refresh runs fails, and so does the refresh, release_task_failed, before any
 //                      instance starts: `true`, its command exited with an error; `{ outcome, output }`, the outcome
 //                      (`failed`, `timeout`, `machine_failed`) and the lines its instance's logs then hold
@@ -119,7 +120,7 @@ const ROUTES = Object.freeze([
   [`^/v1/services/${ID}/settings$`, { PUT: "services:manage" }],
   [`^/v1/services/${ID}/(releases|actions/rollback)$`, { POST: "services:deploy" }],
   [`^/v1/services/${ID}/(instances|refreshes)(/${ID})?$`, { GET: "services:read" }],
-  [`^/v1/services/${ID}/refreshes/${ID}/actions/abort$`, { POST: "services:deploy" }],
+  [`^/v1/services/${ID}/refreshes/${ID}/actions/(abort|start)$`, { POST: "services:deploy" }],
   [`^/v1/services/${ID}/logs$`, { GET: "services:read" }],
   [`^/v1/builds/${ID}/log$`, { GET: "vps:read" }],
   [`^/v1/builds/${ID}$`, { GET: "services:read" }],

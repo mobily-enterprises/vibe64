@@ -508,9 +508,31 @@ making it twice. In order:
      into the refresh, and mobilynet replaces any instance the refresh started
      without them (`link_changed`). So a new service, one whose first release
      failed and a release naming a new resource are linked as soon as their
-     refresh is open, and with a reused build mobilynet replaces the instances
-     it started first. Starting none without the link needs mobilynet to take
-     links before a refresh starts.
+     refresh is open.
+   - A refresh the provider holds starts nothing before every link is in
+     place. Where the adapter has `startRefresh` (mobilynet's held refresh,
+     M-B: its docs/stages/held-refresh.md), a service made, or handed a
+     release, while a resource is not linked to it asks its refresh held
+     (`hold: true` on the create or the release): mobilynet builds it, records
+     `build_passed` and `held`, and keeps it `building` with no release task
+     and no instance started. The engine links the service to each resource
+     while it waits, waits while any of its links is `issuing` ("Waiting for
+     the link of web to files"), then starts it (`startRefresh`, `POST
+     /v1/services/{id}/refreshes/{rid}/actions/start`; one mobilynet no longer
+     holds, `409 refresh_not_held`, is taken as started), so its first
+     instance and its migrations start with every resource's settings and
+     credential, however soon mobilynet would start them. Before, a reused
+     build started a new service's first instances as its refresh started,
+     before the link: on 1 Dec a Production Deploy's new web started without
+     its bucket's settings and crash-looped about 8 minutes until the link was
+     in place. A held refresh no Deploy starts would hold every later refresh
+     of its service behind it, so the next Deploy ends one the last left
+     (`settleLastRun`: "It was held for its links and never started, so it was
+     ended."), and one a Deploy cut short made before its record kept it is
+     read as the service's open update before its release is handed
+     (`settleOpenRefresh`) and ended. A stop is allowed while a refresh is
+     held: past its build, it started nothing (`refreshProgress`). An adapter
+     without `startRefresh` (Google Cloud, AWS) links as before.
    - Linked first, a service whose running release names the resource gets the
      link's settings before its release's refresh starts. Its refresh starts
      every instance with them, and a failed refresh never ends that link.
@@ -846,7 +868,8 @@ brought (a settings or size refresh runs on the release its service runs as it
 starts, never the one it ran when queued). That is why the engine links such a
 service before handing it its release. The stand-in's `instantBuilds` switch
 starts a refresh whose build is done, and its first instances, in the step it
-starts, as mobilynet does with a reused build. Until mobilynet runs M14, mobilynet links only against the
+starts, as mobilynet does with a reused build; a refresh asked held waits all
+the same, its build passed, until it is started. Until mobilynet runs M14, mobilynet links only against the
 release a service runs, and the first Deploy of an application whose serve
 script needs its database there fails.
 
@@ -868,7 +891,8 @@ record)` (`stop.js`) decides, from the record as the Deploy kept it last:
 - an update past its build (the adapter's `refreshProgress` says `started`:
   its build passed, its release task, the migrations, or a new instance
   started, or it rolls) is refused, a settings update's instances restarting
-  likewise;
+  likewise; one held for its links (The steps, 4) started nothing and is not
+  past its build, and its passed build is left alone;
 - otherwise allowed, naming each update still `queued` or `building` with its
   build.
 
@@ -1197,9 +1221,14 @@ is `409 invalid_state`. `abortServiceRefresh` (`POST
 /v1/services/{id}/refreshes/{rid}/actions/abort`, `services:deploy`) ends a
 queued refresh at once and makes one building or rolling `aborting`, which
 mobilynet's next pass ends `aborted`, its new instances drained and the version
-before kept; one that ended is `409 refresh_not_running`. The adapter's
-`refreshProgress()` and `stopRefresh()` use them to stop a Deploy (Stopping a
-Deploy); a build mobilynet refuses to end leaves the refresh aborted all the
+before kept; one that ended is `409 refresh_not_running`. `startServiceRefresh`
+(`POST /v1/services/{id}/refreshes/{rid}/actions/start`, `services:deploy`,
+mobilynet's M-B) starts a refresh asked `hold: true` (`createService`,
+`releaseServiceVersion`): no longer `held`, step `started`, it rolls once its
+build passed; one not held, or ended, is `409 refresh_not_held`, a refusal. A
+refresh's view carries `held`; a service's view of its refresh does not. The
+adapter's `refreshProgress()` and `stopRefresh()` use them to stop a Deploy
+(Stopping a Deploy); a build mobilynet refuses to end leaves the refresh aborted all the
 same, which the stop says. A refresh onto a release whose build failed builds
 it again as it starts, as mobilynet's does (the stand-in, one whose build was
 ended). The
