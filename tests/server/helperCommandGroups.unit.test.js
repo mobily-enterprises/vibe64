@@ -24,7 +24,7 @@ import { Vibe64TerminalsFeature } from "../../packages/vibe64-terminals/src/serv
 // Without a host, vibe64-helper is exactly its own groups.
 
 const PUBLIC_GROUPS = ["preview", "playwright", "env", "staging", "database", "github", "pages", "session", "services",
-  "plan", "need-help", "secret", "training", "spec"];
+  "plan", "raise-problem", "secret", "training", "spec"];
 // vibe64-helper --help with no host groups.
 const OWN_HELP = `Usage: vibe64-helper <group> [arguments]
 
@@ -39,7 +39,7 @@ Groups:
   session      Session status, Update, Save, setup retry, rename, and listing and messaging project sessions
   services     The project's servers: state, logs, restart, stop, start, and its database connections and locks
   plan         Read and maintain the current plan and archived plans
-  need-help    Ask for help with what this session can't fix itself, read the answer, clear it
+  raise-problem Raise a problem this session can't fix itself (the platform, a managed service, access) with the host
   secret       Ask the person for a private value (a password, token or key) kept in a file, never the chat
   training     Validate, bundle and pin local teaching content
   spec         Exact Vibe64 contracts: Stack sections and command protocols

@@ -162,6 +162,9 @@ function testHost() {
 }
 
 async function harness(t, { host = testHost(), hosted = true } = {}) {
+  // The session's cards as Report a problem's consents service records them (problemConsents.unit.test.js covers it).
+  const asked = [];
+  const consents = { ask: async (sessionId, consent) => { asked.push([sessionId, consent]); return consent; } };
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-problem-report-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const planted = await plantSession(root);
@@ -187,7 +190,7 @@ async function harness(t, { host = testHost(), hosted = true } = {}) {
       })
     }
   });
-  const problemReports = createProblemReportService({ sessions, host, reporter: createReporter(hosted), systemRoot });
+  const problemReports = createProblemReportService({ sessions, host, reporter: createReporter(hosted), systemRoot, consents });
   const projectContext = {
     projectsRoot: path.join(root, "projects"),
     currentPracticeProjectScope: () => null,
@@ -231,6 +234,7 @@ async function harness(t, { host = testHost(), hosted = true } = {}) {
     payload
   });
   return {
+    asked,
     host,
     collect: (person, payload) => post(`/api/app/${SLUG}/vibe64/problem-report`, person, payload),
     collectOutside: (person, payload) => post("/api/studio/problem-report", person, payload),
@@ -327,10 +331,12 @@ test("sending delivers the reviewed draft with the person's masked note and only
     consents: { access: true, everything: true }
   });
   assert.equal(sent.statusCode, 200, sent.body);
-  assert.equal(sent.json().reference, "PR-UNIT0001");
+  assert.deepEqual(sent.json(), { ok: true, reference: "PR-UNIT0001", message: "", link: "" });
   const [delivered] = h.host.deliveries;
   assert.deepEqual(delivered.consents, { access: true }, "only the consents the host declared");
   assert.equal(delivered.actor.username, "ada");
+  assert.equal(delivered.raisedBy, "person");
+  assert.equal(delivered.title, `It broke after I pasted ${PROBLEM_REPORT_HIDDEN} and ${PROBLEM_REPORT_HIDDEN}`, "the note's first line, masked");
   assert.equal(delivered.bundle.reportId, bundle.reportId, "the draft the person reviewed");
   assert.ok(delivered.bundle.note.startsWith("It broke after I pasted"));
   assert.equal(delivered.bundle.masking.hidden, bundle.masking.hidden + 2);
@@ -339,6 +345,39 @@ test("sending delivers the reviewed draft with the person's masked note and only
   const again = await h.send("ada", { draftId });
   assert.equal(again.statusCode, 404, "a sent draft is gone");
   assert.equal(again.json().code, "vibe64_problem_report_draft_missing");
+});
+
+test("the host's answer comes back with its link and words; its question becomes the session's card; a report without a note is titled by its page", async (t) => {
+  const answers = [];
+  const host = { ...testHost(), deliver: async (request) => { host.deliveries.push(request); return answers.shift(); } };
+  const h = await harness(t, { host });
+  answers.push({ reference: "PR-UNIT0002", message: "We read it within a day.", link: "https://help.example.test/requests/PR-UNIT0002",
+    consent: { id: "access-14d", question: "Let the team read this project for 14 days?" } });
+  const first = await h.send("ada", { draftId: (await h.collect("ada", SESSION_PAGE)).json().draftId,
+    note: `\n\n  The   Preview\tstays blank  \nIt showed the shop yesterday.\n${"x".repeat(400)}` });
+  assert.equal(first.statusCode, 200, first.body);
+  assert.deepEqual(first.json(), { ok: true, reference: "PR-UNIT0002", message: "We read it within a day.",
+    link: "https://help.example.test/requests/PR-UNIT0002" });
+  assert.equal(host.deliveries[0].title, "The Preview stays blank");
+  assert.deepEqual(h.asked, [[SESSION, { id: "access-14d", question: "Let the team read this project for 14 days?", reference: "PR-UNIT0002" }]]);
+
+  // No note: the page names it. A link that is not an absolute https address is not shown.
+  answers.push({ reference: "PR-UNIT0003", link: "javascript:alert(1)" });
+  const second = await h.send("ada", { draftId: (await h.collect("ada", SESSION_PAGE)).json().draftId });
+  assert.deepEqual(second.json(), { ok: true, reference: "PR-UNIT0003", message: "", link: "" });
+  assert.equal(host.deliveries[1].title, "Problem on Session");
+  answers.push({ reference: "PR-UNIT0004", link: "http://help.example.test/requests/PR-UNIT0004" });
+  const long = `${"y".repeat(310)}`;
+  const third = await h.send("ada", { draftId: (await h.collect("ada", SESSION_PAGE)).json().draftId, note: long });
+  assert.equal(third.json().link, "");
+  assert.equal(host.deliveries[2].title.length, 300, "a title is at most 300 characters");
+
+  // Outside a project there is no session for a card.
+  answers.push({ reference: "PR-UNIT0005", consent: { id: "access-14d", question: "Let the team read your workspace?" } });
+  const outside = await h.collectOutside("ada", { page: "Projects", route: "/", client: { errors: [] } });
+  assert.equal((await h.send("ada", { draftId: outside.json().draftId })).statusCode, 200);
+  assert.equal(host.deliveries[3].title, "Problem on Projects");
+  assert.equal(h.asked.length, 1);
 });
 
 test("a draft is its person's: another person, or nobody, cannot send it", async (t) => {
