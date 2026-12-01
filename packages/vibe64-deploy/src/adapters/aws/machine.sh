@@ -18,22 +18,29 @@ V64_PRIVATE_ADDRESS="$(imds meta-data/local-ipv4)"
 export V64_INSTANCE_ID V64_PRIVATE_ADDRESS
 export V64_INSTANCE_URL="http://$V64_PRIVATE_ADDRESS:$port"
 export V64_WORK_DIR=/srv/work
-mkdir -p "$V64_WORK_DIR" && chown 10001:10001 "$V64_WORK_DIR"
+# Two lines, so a failed mkdir stops the script: left of an && set -e ignored it.
+mkdir -p "$V64_WORK_DIR"
+chown 10001:10001 "$V64_WORK_DIR"
 names=(V64_INSTANCE_ID V64_PRIVATE_ADDRESS V64_INSTANCE_URL V64_WORK_DIR)
+# Each list is read first, so jq's failure stops the script: read as the loop's < <( ), it was an empty list.
+setting_names="$(jq -r '.env | keys[]' <<<"$spec")"
 while IFS= read -r name; do
+  [ -n "$name" ] || continue
   value="$(jq -r --arg name "$name" '.env[$name]' <<<"$spec")"
   export "$name=$value"
   names+=("$name")
-done < <(jq -r '.env | keys[]' <<<"$spec")
+done <<<"$setting_names"
 # Each secret: a key of a JSON secret, or (its key empty) the whole of one. Fields are split on \x1f, which bash never
 # merges as it merges tabs, so an empty key stays in its place.
+secret_lines="$(jq -r '.secrets | to_entries[] | [.key, .value.arn, (.value.key // ""), (.value.versionId // "")] | join("\u001f")' <<<"$spec")"
 while IFS=$'\x1f' read -r name arn key version; do
+  [ -n "$name" ] || continue
   value="$(aws secretsmanager get-secret-value --region "$region" --secret-id "$arn" ${version:+--version-id "$version"} \
     --query SecretString --output text)"
   if [ -n "$key" ]; then value="$(jq -er --arg key "$key" '.[$key]' <<<"$value")"; fi
   export "$name=$value"
   names+=("$name")
-done < <(jq -r '.secrets | to_entries[] | [.key, .value.arn, (.value.key // ""), (.value.versionId // "")] | join("\u001f")' <<<"$spec")
+done <<<"$secret_lines"
 image="$(field image)"
 aws ecr get-login-password --region "$region" | docker login --username AWS --password-stdin "${image%%/*}"
 flags=()
@@ -45,12 +52,13 @@ docker run -d --name app --restart unless-stopped --network host -v /srv/work:/s
 until curl -fsS -o /dev/null "http://127.0.0.1:$port$(field healthPath)"; do sleep 5; done
 # The machine in the deployment's private names while its service runs: a container that adds it once the service's
 # port answers (again after a reboot, by Docker's restart policy) and takes it out as Docker stops it at shutdown,
-# before the machine's network goes. Nothing is written outside Docker.
+# before the machine's network goes. Nothing is written outside Docker. A registration that fails ends the job, so
+# Docker starts it again, rather than leave it waiting unregistered; a stop ends with its deregistration's status.
 names="--region $region --service-id $(field namesService) --instance-id $V64_INSTANCE_ID"
 docker run -d --name names --restart unless-stopped --stop-timeout 30 --network host --entrypoint /bin/bash "$(field namesImage)" -c \
   "until (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; do sleep 5; done
-aws servicediscovery register-instance $names --attributes AWS_INSTANCE_IPV4=$V64_PRIVATE_ADDRESS,AWS_INSTANCE_PORT=$port
-trap 'aws servicediscovery deregister-instance $names; exit 0' TERM
+aws servicediscovery register-instance $names --attributes AWS_INSTANCE_IPV4=$V64_PRIVATE_ADDRESS,AWS_INSTANCE_PORT=$port || exit
+trap 'aws servicediscovery deregister-instance $names; exit \$?' TERM
 while :; do sleep 3600 & wait \$!; done"
 aws autoscaling complete-lifecycle-action --region "$region" --auto-scaling-group-name "$(field group)" --lifecycle-hook-name vibe64-ready \
   --instance-id "$V64_INSTANCE_ID" --lifecycle-action-result CONTINUE

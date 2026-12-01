@@ -46,30 +46,42 @@ function startupScript({ image, region, port, reached, machineFeatures }) {
     "while IFS= read -r line; do",
     "  [ -n \"$line\" ] || continue",
     "  name=\"${line%%=*}\"",
-    "  export \"$name=$(printf '%s' \"${line#*=}\" | base64 -d)\"",
+    // Each value is decoded into a variable first: inside export's $( ) a failure is export's success, and the
+    // container started with what base64 made of it.
+    "  value=\"$(printf '%s' \"${line#*=}\" | base64 -d)\"",
+    "  export \"$name=$value\"",
     "  args+=(-e \"$name\")",
+    // Kept: a template whose service has no setting of a kind may hold no such attribute, which the metadata server
+    // answers 404, read here as no lines.
     "done <<< \"$(md instance/attributes/vibe64-env || true)\"",
     "while IFS= read -r line; do",
     "  [ -n \"$line\" ] || continue",
     "  name=\"${line%%=*}\"",
     "  data=\"$(curl -fsS -H \"Authorization: Bearer $token\" \"https://secretmanager.googleapis.com/v1/${line#*=}:access\" | field data)\"",
-    "  export \"$name=$(printf '%s' \"$data\" | base64 -d)\"",
+    "  value=\"$(printf '%s' \"$data\" | base64 -d)\"",
+    "  export \"$name=$value\"",
     "  args+=(-e \"$name\")",
     "done <<< \"$(md instance/attributes/vibe64-secrets || true)\"",
     "instance=\"$(md instance/name)\"",
     "zone=\"$(md instance/zone)\"",
-    "export V64_INSTANCE_ID=\"$instance\" V64_PRIVATE_ADDRESS=\"$(md instance/network-interfaces/0/ip)\" V64_WORK_DIR=" + WORK_DIR,
+    // Read first for the same reason: a failed read inside export's $( ) gave the container an empty fact.
+    "address=\"$(md instance/network-interfaces/0/ip)\"",
+    "export V64_INSTANCE_ID=\"$instance\" V64_PRIVATE_ADDRESS=\"$address\" V64_WORK_DIR=" + WORK_DIR,
     "args+=(-e V64_INSTANCE_ID -e V64_PRIVATE_ADDRESS -e V64_WORK_DIR)",
     ...(reached === "each"
       ? [
-        `export V64_INSTANCE_URL="http://$instance.\${zone##*/}.c.$(md project/project-id).internal:${port}"`,
+        "project=\"$(md project/project-id)\"",
+        `export V64_INSTANCE_URL="http://$instance.\${zone##*/}.c.$project.internal:${port}"`,
         "args+=(-e V64_INSTANCE_URL)"
       ]
       : []),
-    `mkdir -p ${HOST_WORK_DIR} && chown ${APP_USER} ${HOST_WORK_DIR}`,
+    // Two lines, so a failed mkdir stops the script: left of an && set -e ignored it.
+    `mkdir -p ${HOST_WORK_DIR}`,
+    `chown ${APP_USER} ${HOST_WORK_DIR}`,
     // Container-Optimized OS keeps /root read-only: Docker's credentials live beside the work folder.
     `export HOME=${HOST_ROOT}`,
     `docker-credential-gcr configure-docker --registries=${region}-docker.pkg.dev`,
+    // Kept: the first boot has no app container to remove.
     "docker rm -f app > /dev/null 2>&1 || true",
     `docker pull ${image}`,
     `docker run -d --name app --restart=always --network=host --log-driver=gcplogs -v ${HOST_WORK_DIR}:${WORK_DIR} "\${args[@]}"${flags ? ` ${flags}` : ""} ${image}`,
