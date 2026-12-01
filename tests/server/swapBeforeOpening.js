@@ -39,4 +39,34 @@ function swapFolderBeforeOpening(t, { name, folder, target, aside }) {
   return () => swapped;
 }
 
-export { swapFolderBeforeOpening };
+/**
+ * For the rest of test t, once fs.promises.lstat has answered for exactly
+ * `lookup` (found or not), renames `folder` aside to `aside` and puts a link to
+ * `target` in its place (once): the moment after an editor's own check of a
+ * path, before what it does with it. Returns whether the swap happened.
+ * @param {import("node:test").TestContext} t
+ * @param {{ lookup: string, folder: string, target: string, aside: string }} swap
+ */
+function swapFolderAfterLookup(t, { lookup, folder, target, aside }) {
+  const original = fs.promises.lstat;
+  let swapped = false;
+  fs.promises.lstat = async function lstatThenSwap(file, ...rest) {
+    try {
+      return await Reflect.apply(original, this, [file, ...rest]);
+    } finally {
+      if (!swapped && typeof file === "string" && path.resolve(file) === path.resolve(lookup)) {
+        swapped = true;
+        fs.renameSync(folder, aside);
+        fs.symlinkSync(target, folder);
+      }
+    }
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    fs.promises.lstat = original;
+    syncBuiltinESMExports();
+  });
+  return () => swapped;
+}
+
+export { swapFolderAfterLookup, swapFolderBeforeOpening };
