@@ -2694,7 +2694,8 @@ scope folders (`colleague/<owner>/colleague_<scope>/`,
 `colleague/<learner>/learn/<thread>/`) and engine histories. A project archive
 still being built stays where it is built (below); only finished bundles move.
 Practice archives stay in `training/practice-archives/`, outside the private
-state; a practice project's Env values are not kept in its archive.
+state; a practice project's Env values are not kept in its archive. Their
+teacher conversations move later, by `20261203-archived-learn-transcripts`.
 
 Nothing is read, hashed or copied, and no old copy is kept: the runner records
 this upgrade as begun before its first change, so no earlier release starts on
@@ -2816,6 +2817,39 @@ stopped. Focused evidence: `privateSecretStores.unit.test.js`,
 Putting the release before back after this upgrade: it does not start (the
 ledger is newer, or records this upgrade begun). Putting back a release before
 `20261201` is not supported once either has begun.
+
+## Archived Learn transcripts in the private state (`20261203-archived-learn-transcripts`)
+
+Until this release, Training's learning space archived a lesson attempt's
+teacher conversation in its practice archive bundle below the state root,
+`training/practice-archives/<learnerKey>/<attemptId>/conversation.json`, where
+every session, agent and Preview reads as the editor's own account. It now
+keeps it at the same path in the editor's private state,
+`editor-private/training/practice-archives/<learnerKey>/<attemptId>/conversation.json`;
+the bundle's `attempt.json` and `project/` stay below the state root, and
+deleting an archive removes both parts. This upgrade moves each conversation an
+earlier release left in a bundle there, by rename, never by copy
+(`moveArchivedLearnTranscripts`, `privateStores.js`).
+
+Every path is checked by `lstat` before anything moves: a link, a special file,
+a plain file with a second name, one on another filesystem than the editor's
+private state, or one whose place there is already taken refuses the move,
+naming each, and nothing moves. A link where a learner's or an attempt's folder
+should be is left where it is, never followed, and named. Each moved file gets
+mode `0600` in a `0700` folder. Nothing is read or changed in place, so it keeps
+no backup; the runner records it as begun before the first rename, so no earlier
+release starts on the state, and a retry moves what is left. State without
+practice archives has nothing to move and nothing is made.
+
+Cost: one `lstat` per learner folder, attempt folder and conversation, and one
+`rename` per conversation; it reads none.
+
+Run it as the OS user that owns the state, with Vibe64 and every session process
+stopped. Focused evidence: `archivedLearnTranscriptsUpgrade.unit.test.js`,
+`vibe64TrainingLearningSpace.unit.test.js` and `stateUpgrades.unit.test.js`.
+
+Putting the release before back after this upgrade: it does not start (the
+ledger is newer, or records this upgrade begun).
 
 ## Auto plan handoff (no upgrade)
 

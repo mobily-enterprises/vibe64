@@ -1,8 +1,8 @@
-import { constants as fsConstants } from "node:fs";
-import { copyFile, lstat, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { practiceSlug } from "@local/vibe64-core/server/learningSpace";
 import { learnThreadFile } from "@local/vibe64-core/server/learnThreads";
+import { privateStatePath } from "@local/vibe64-core/server/privateStores";
 import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { learnerIdentity } from "./learnerState.js";
 import { pinnedLessonKey } from "./installedContent.js";
@@ -31,8 +31,11 @@ const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a
  * start-with-archive and delete. Archiving keeps one bundle per attempt:
  *   <sys>/training/practice-archives/<learnerKey>/<attemptId>/
  *     attempt.json        the attempt record with its step results
- *     conversation.json   the teacher thread, moved out of Colleague's store
  *     project/            the shared project archive (only with a project)
+ * and its teacher conversation, which no session, agent or Preview may read,
+ * in the editor's private state at the same path (privateStores.js):
+ *   <sys>/editor-private/training/practice-archives/<learnerKey>/<attemptId>/
+ *     conversation.json   the teacher thread, moved out of Colleague's store
  * Admission and paths are core's (runWithPracticeProjectScope); the project
  * archive lifecycle is the shared archive service, the host's
  * (trainingHost.projectArchive) or a standalone one. A host may keep a
@@ -65,6 +68,8 @@ function createTrainingLearningSpace({
   const archivesRoot = path.join(systemRoot, "training", "practice-archives");
   const learnerArchiveRoot = actor => path.join(archivesRoot, learnerIdentity(actor).key);
   const bundleRoot = (actor, attemptId) => path.join(learnerArchiveRoot(actor), attemptId);
+  const privateBundleRoot = (actor, attemptId) =>
+    privateStatePath(systemRoot, "training", "practice-archives", learnerIdentity(actor).key, attemptId);
 
   /**
    * This learner's practice project of an attempt, or null (none, or another learner's).
@@ -206,7 +211,9 @@ function createTrainingLearningSpace({
   /**
    * Step 3, once the attempt has ended, so Colleague no longer resolves its
    * thread: Colleague releases the thread's live runtime, then its file moves
-   * into the bundle (archive) or goes (delete). A thread already moved is done.
+   * by rename to the bundle's private part (archive) or goes (delete). Both
+   * are in the editor's private state, so it never passes where a session
+   * reads. A thread already moved is done.
    */
   async function closeThread(actor, attemptId, archive) {
     const learnerKey = learnerIdentity(actor).key;
@@ -214,15 +221,9 @@ function createTrainingLearningSpace({
     await learnThreads.releaseLearnThread({ learnerKey, attemptId });
     if (!archive) return removePath(file, { force: true });
     if (!await lstat(file).then(() => true, missingAsFalse)) return;
-    const destination = path.join(bundleRoot(actor, attemptId), "conversation.json");
+    const destination = path.join(privateBundleRoot(actor, attemptId), "conversation.json");
     await mkdir(path.dirname(destination), { recursive: true, mode: PRIVATE.directoryMode });
-    // The thread's file is in the editor's private state, which a host may keep on a mount of its own: then it is
-    // copied into the bundle and removed.
-    await rename(file, destination).catch(async error => {
-      if (error.code !== "EXDEV") throw error;
-      await copyFile(file, destination, fsConstants.COPYFILE_EXCL);
-      await removePath(file, { force: true });
-    });
+    await rename(file, destination);
   }
 
   /**
@@ -297,7 +298,9 @@ function createTrainingLearningSpace({
   }
 
   /**
-   * Removes one archived attempt bundle of this learner.
+   * Removes one archived attempt bundle of this learner, its private part
+   * (the conversation) first: the bundle is what lists it, so a removal that
+   * stops part way leaves it listed, and deleting it again finishes.
    */
   async function deleteArchive({ actor, attemptId } = {}) {
     const state = await learners.readState({ actor });
@@ -306,6 +309,7 @@ function createTrainingLearningSpace({
     if (!archived) {
       throw conflictFailure("This archived lesson is not in your archive.", "VIBE64_TRAINING_PRACTICE_ARCHIVE_MISSING", 404);
     }
+    await removePath(privateBundleRoot(actor, attemptId), { recursive: true, force: true });
     await removePath(bundleRoot(actor, attemptId), { recursive: true, force: true });
     return { ok: true, attemptId, removed: true };
   }

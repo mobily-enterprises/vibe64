@@ -104,6 +104,7 @@ stored outside that source under the real OS user's state directory:
     ai-connections/   # AI provider keys
     projects/<key>/env/  # Development Env values
     colleague/        # Colleague's transcripts
+    training/practice-archives/  # archived lessons' teacher conversations
     upgrades/         # the state upgrade ledger, its lock and backups
     project-archives/ # finished project archives
 ```
