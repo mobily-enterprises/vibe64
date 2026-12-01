@@ -58,8 +58,8 @@ on every entry), so none starts on state an apply has begun changing; the next
 apply runs that upgrade again, keeping its `begunAt`, and records it completed.
 A check changes nothing and records nothing, so a refused check leaves the
 release before free to start. A host that puts a release back after a failed
-start also reads its own forward-only mark, which Online's start writes before
-the apply (Online's `docs/state-upgrades.md`). Each upgrade's apply must
+start also reads its own forward-only mark, which the host's start writes before
+the apply. Each upgrade's apply must
 therefore resume from wherever an apply stopped: write each step so a rerun
 finds it done or not done, never half done.
 
@@ -2773,10 +2773,10 @@ artifact's size and digest against its manifest). vibe64-project's
 Release 20's `20261201-private-secret-stores` copied each file of the stores
 that may hold secrets into the editor's private state, recorded each copied file
 in `editor-private/converted-stores.json`, and left the old copies below the
-state root. On state its copy finished (the six workspaces release 20 reached),
-this upgrade deletes each old copy that record names, unread, with no digest: a
-file the person changed or a session planted at that path since was never read
-by release 20 or after, and goes with it. It removes the folders a store held
+state root. On state its copy finished, this upgrade deletes each old copy that
+record names, unread, with no digest: a file the person changed or a session
+planted at that path since was never read by release 20 or after, and goes with
+it. It removes the folders a store held
 alone that this empties (a project's `env/`, `upgrades/backups/` and `upgrades/`
 itself, a finished archive's folders below `project-archives/`), never an
 engine's home, a Colleague scope folder or `project-archives/` itself. A file

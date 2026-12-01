@@ -10,7 +10,7 @@ import * as stateUpgrades from "../../packages/vibe64-core/src/server/stateUpgra
 // move (20261201) renames: on a workspace with GBs of archives and backups and thousands of files, its check and
 // apply read no file's contents, so the bytes they read, their memory and their time stay those of a small one. The
 // removal of release 20's old copies (20261202) deletes them unread, from its record. Release 20's copy read every byte
-// about seven times, and its removal three: 4 min 42 s and 13 GB of page cache on mercmobily.
+// about seven times, and its removal three: 4 min 42 s and 13 GB of page cache on a hosted workspace.
 const MOVE_ID = "20261201-private-secret-stores";
 const REMOVAL_ID = "20261202-former-secret-stores-removed";
 const MiB = 1024 * 1024;
