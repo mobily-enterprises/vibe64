@@ -8,7 +8,8 @@ import { createVibe64SessionRepositoryStatusQueue } from "../../src/composables/
 import { provideShellContext } from "./helpers/shellContext.js";
 
 const route = reactive({
-  path: "/app/project/chat-test/dashboard/env"
+  path: "/app/project/chat-test/dashboard/env",
+  query: {}
 });
 const router = {
   push: vi.fn(),

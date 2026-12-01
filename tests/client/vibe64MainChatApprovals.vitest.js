@@ -26,7 +26,7 @@ vi.mock("@jskit-ai/http-web/client/composables/useEndpointResource", () => ({
 vi.mock("@jskit-ai/realtime/client/composables/useRealtimeEvent", () => ({
   useRealtimeEvent: (options) => { mocks.realtime.push(options); }
 }));
-const route = reactive({ path: "/app/project/chat-test/dashboard/env" });
+const route = reactive({ path: "/app/project/chat-test/dashboard/env", query: {} });
 vi.mock("vue-router", () => ({ useRoute: () => route, useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 vi.mock("@/composables/useVibe64ProjectScope.js", async () => {
   const { ref: vueRef } = await import("vue");
