@@ -688,15 +688,13 @@ or one that is not a plain folder of the daemon's directly below the services
 folder, reached without a link. The values a person gives a session's secret
 questions are the daemon's files too, in the session's folder of the sessions'
 secrets folder (`v64-session-secrets/<the session's temporary folder's name>`
-in the workspace's temporary folder, Execution's `sessionSecrets.js`): every
-unit for the daemon or a person, executions and managed services alike, sees
-that folder as an empty, read-only folder with, for an execution whose `TMPDIR`
-is a session's temporary folder (as `sessionTempDirectory` checks it), only that
-session's folder bound back, read-only (`sessionSecretsLines`). Root makes the
-folder, and the session's, where missing before it starts the unit, so a value
-given while the unit runs appears there, and a unit that started before another
-session's value was given sees none of it; the workspace's temporary folder
-above is pinned by every unit, so no session moves either out of view. Every unit the helper starts, executions, managed services and
+in the workspace's temporary folder, Execution's `sessionSecrets.js`). A
+workspace is one trust domain and its sessions one another's (the owner's
+principle, 1 Dec 2026), so every execution of the daemon or a person sees every
+session's values; a managed service, which needs none, sees that folder as an
+empty, read-only folder (`sessionSecretsLines`). Root makes the folder, and the
+session's whose temporary folder is an execution's `TMPDIR` (as
+`sessionTempDirectory` checks it), where missing before it starts the unit. Every unit the helper starts, executions, managed services and
 staging services alike, also hides the host provider's runtime folder
 (`HOST_PROVIDER_RUNTIME_LINE` in `systemdUnits.js`), where the agent of the
 provider that made the machine hands the editor's own service credentials as
