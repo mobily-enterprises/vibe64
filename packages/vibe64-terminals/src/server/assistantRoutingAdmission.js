@@ -1,5 +1,7 @@
 import { readWorkPlan } from "./assistantWorkPlan.js";
-import { workPlanAtPasses, workPlanPausedAt, workPlanPausedStep, workPlanStep, workPlanWork } from "../shared/assistantWorkPlan.js";
+import {
+  workPlanAtPasses, workPlanAwaitsApproval, workPlanPausedAt, workPlanPausedStep, workPlanStep, workPlanWork
+} from "../shared/assistantWorkPlan.js";
 import { applyPlanPasses, listSessionPasses, passesListedNote, planReviewPass, readPassRequest } from "./planPasses.js";
 import { sameVibe64AssistantSelection, vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import {
@@ -84,16 +86,30 @@ function waitingForReply(state, input) {
 }
 
 /**
- * The implementation the plan's Continue goes on with while the person has it paused (the saved request holds it paused,
- * workPlanPausedStep: they stopped an item, then sent a message, say): the plan's first item not yet built, as Implement
- * plan starts it, on Auto's Junior or the chat's own agent; not in a Custom chat, whose one model only reads a plan.
- * Null otherwise: the plan's Continue waits while an item is still open.
- * @param {string} mode the chat's mode
- * @param {{ status: string, text: string } | null} plan the current plan
+ * What the request a new message replaces holds of the plan, read before it is marked stopped there: the step the person
+ * paused (keptPlanPause), and whether the plan waits for their approval (keptApproval).
+ * @param {object | null} state the saved request
+ * @param {{ messageId: string }} input the new message
  */
-function pausedImplementation(mode, plan) {
+const heldBefore = (state, input) => state?.messageId !== input.messageId
+  ? { pausedBefore: workPlanPausedStep(state), approvalBefore: workPlanAwaitsApproval(state) } : {};
+
+/**
+ * The implementation the plan's Continue goes on with while the person has it paused (the saved request holds it paused,
+ * workPlanPausedStep: they stopped an item of the plan they approved, then sent a message, say): the plan's first item
+ * not yet built, as Implement plan starts it, on Auto's Junior or the chat's own agent; not in a Custom chat, whose one
+ * model only reads a plan. Null otherwise: the plan's Continue waits while an item is still open, and never starts a
+ * plan the person hasn't approved, which nothing pauses (workPlanAwaitsApproval).
+ * @param {{ action: string } | null} passRequest the message's plan action
+ * @param {ReturnType<typeof workPlanPausedStep>} paused the step the saved request holds paused
+ * @param {string} mode the chat's mode
+ * @param {object} context the routing context
+ */
+async function pausedImplementation(passRequest, paused, mode, context) {
+  if (passRequest?.action !== "continue" || paused?.stage !== "implementation" || ["custom", "fix"].includes(mode)) return null;
+  const plan = await readWorkPlan(context);
   const step = plan?.status === "active" ? workPlanStep(plan) : null;
-  return !["custom", "fix"].includes(mode) && step?.step === "implementation" ? step : null;
+  return step?.step === "implementation" ? step : null;
 }
 
 /**
@@ -110,6 +126,18 @@ function implementationContinued(step, mode, plan) {
     displayMessage: "Continue implementing the plan.",
     ...(mode === "auto" ? { planRevision: plan.revision } : {})
   };
+}
+
+/**
+ * The plan the person hasn't approved (workPlanAwaitsApproval) that a new message's request keeps waiting for their
+ * approval, with its current revision for Implement plan, unless the message is Implement plan itself (a planRevision)
+ * or the plan is no longer active.
+ * @param {boolean} awaited whether the request the message replaces held the plan unapproved
+ * @param {boolean} approves whether the message is Implement plan
+ * @param {{ status: string, revision: string } | null} plan the current plan
+ */
+function keptApproval(awaited, approves, plan) {
+  return awaited && !approves && plan?.status === "active" ? { planAwaitsApproval: { revision: plan.revision } } : {};
 }
 
 /**
@@ -362,7 +390,7 @@ function createAssistantRoutingAdmission({
       const store = context.runtime.store;
       state = await read(store, sessionId);
       if (state?.messageId === input.messageId) refusedBeforeAdmission = false;
-      const pausedBefore = state?.messageId !== input.messageId ? workPlanPausedStep(state) : null;
+      const { pausedBefore = null, approvalBefore = false } = heldBefore(state, input);
       // A finished plan's question about the whole-project checks: the Yes runs them, any other message ends it.
       const wholeChecks = answerWholeChecks(state, input);
       const { pass: waitingPass = null, review: waitingReview = false } = waitingForReply(state, input);
@@ -511,8 +539,7 @@ function createAssistantRoutingAdmission({
         // The plan's Continue at Senior's review (every item outside Passes built, not yet reviewed) starts it on Senior, as
         // Vibe64 does after Auto's Junior or in a Senior chat; not in a Custom chat, whose one model only reads a plan.
         let reviewStart = false;
-        const implementStart = finishes && passRequest?.action === "continue" && pausedBefore?.stage === "implementation" &&
-          pausedImplementation(mode, await readWorkPlan(context));
+        const implementStart = finishes && await pausedImplementation(passRequest, pausedBefore, mode, context);
         if (finishes && (passRequest || waitingPass)) {
           let current = await readWorkPlan(context);
           reviewStart = passRequest?.action === "continue" && !["custom", "fix"].includes(mode) && current?.status === "active" &&
@@ -622,6 +649,7 @@ function createAssistantRoutingAdmission({
           stalledTurns: 0,
           steering: [],
           planInvolved: hasPlanRevision || Boolean(planPass) || reviewing || Boolean(implementStart),
+          ...keptApproval(approvalBefore, hasPlanRevision, plan),
           submittedBy: context.vibe64User ? Object.fromEntries(["username", "id", "role", "email", "preferredName"]
             .filter((name) => context.vibe64User[name] !== undefined)
             .map((name) => [name, context.vibe64User[name]])) : null

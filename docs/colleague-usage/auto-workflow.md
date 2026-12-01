@@ -301,7 +301,9 @@ new stage, state or delivery); inspect the current state before trying again.
 if that request cannot start.
 
 When Auto is waiting at Planning with an active saved plan, the next step says
-**Plan ready** and offers **Implement plan** and **View plan**. These are
+**Plan ready** and offers **Implement plan** and **View plan**, and goes on
+offering them once the answer to any other message you send meanwhile ends, or
+you stop it, until you approve the plan. These are
 specific alternatives, not a generic “resume” command. **View plan** opens the
 existing Current plan dialog without sending anything. To revise the saved plan,
 send the requested changes through the composer. **Implement plan** sends

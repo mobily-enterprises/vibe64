@@ -256,6 +256,8 @@ function createAssistantRoutingOutcomes({
       // A turn that built another of the plan's items has made progress: its next steps get a fresh allowance.
       if (involvesPlan && builtItems(plan) > builtItems(state.workPlan)) state.steps = 0;
       state.planInvolved = involvesPlan;
+      // A turn that worked a plan the person hadn't approved did so at their word (they asked in chat): it is approved.
+      if (involvesPlan && state.stage !== "planning") delete state.planAwaitsApproval;
       state.workPlan = involvesPlan ? plan : null;
       state.outcome = {
         decision: input.decision,

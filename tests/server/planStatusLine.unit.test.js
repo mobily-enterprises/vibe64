@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { workPlanFreshness, workPlanStatusLine, workPlanStep } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
+import {
+  workPlanAwaitsApproval, workPlanFreshness, workPlanPausedStep, workPlanStatusLine, workPlanStep
+} from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 
 const plan = (items, passes = [], status = "active") => ({
   status,
@@ -94,6 +96,20 @@ test("a plan the person stopped stays paused through their later messages, while
   // A plan that is no longer at the step the person stopped is not paused there.
   assert.equal(workPlanStatusLine(workPlanStep(plan(work, passes)), { request: { status: "working", stage: "implementation", planPaused } }),
     "Plan: implementing item 2 of 3, Replies join their thread");
+});
+
+test("a plan the person hasn't approved has not started: a Stop pauses nothing of it, and the line says it waits for their approval", () => {
+  const unstarted = workPlanStep(plan(["- [ ] One thread per contact", "- [ ] Replies join their thread"], passes));
+  const awaiting = { status: "waiting", stage: "implementation", stopped: true, planAwaitsApproval: { revision: "saved-plan" } };
+  assert.equal(workPlanPausedStep(awaiting), null, "nothing of the plan is paused");
+  assert.equal(workPlanStatusLine(unstarted, { request: awaiting }), "Plan ready: approve it to start item 1 of 2, One thread per contact");
+  assert.equal(workPlanStatusLine(unstarted, { request: { ...awaiting, stopped: false, status: "complete" } }),
+    "Plan ready: approve it to start item 1 of 2, One thread per contact");
+  // Auto's planning request that saved it holds it unapproved too; the approval, and a turn that worked it, end that.
+  const planning = { mode: "auto", stage: "planning", status: "waiting", delivery: "accepted", workPlan: { status: "active", revision: "saved-plan" } };
+  assert.deepEqual([workPlanAwaitsApproval(planning), workPlanAwaitsApproval({ ...planning, mode: "senior" }),
+    workPlanAwaitsApproval({ ...planning, status: "complete" }), workPlanAwaitsApproval(awaiting), workPlanAwaitsApproval({ ...awaiting, helper: {} }),
+    workPlanAwaitsApproval({ ...awaiting, planAwaitsApproval: undefined })], [true, false, false, true, false, false]);
 });
 
 test("a waiting plan's line names what waits and never an action: the chat's next step offers the one that continues it", () => {

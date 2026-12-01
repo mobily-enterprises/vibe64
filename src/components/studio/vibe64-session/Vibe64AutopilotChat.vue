@@ -432,8 +432,9 @@ async function sendRoutingAction(kind) {
     } else if (action === "lost") {
       await continueConversation();
     } else if (action === "implement") {
+      // The plan the request works from, or the one it keeps waiting for the person's approval (planAwaitsApproval).
       result = await props.sendAgentMessage({ message: "Implement the saved plan. I authorize implementation within its agreed scope.",
-        planRevision: request.workPlan.revision, submissionKind: "send" });
+        planRevision: request.workPlan?.revision || request.planAwaitsApproval.revision, submissionKind: "send" });
     } else if (action === "run-checks") {
       // The person's Yes to the whole-project checks once a plan is finished: their message starts the one turn that runs them.
       result = await props.sendAgentMessage({ message: WHOLE_CHECKS_YES_MESSAGE, wholeChecks: "run", submissionKind: "send" });
