@@ -86,10 +86,13 @@ A host's answer may carry `consent: { id, question }`, a question about the
 problem. For a problem delivered from a session (the AI's, or a person's report
 sent from the session's page) it becomes a card on that session: its metadata
 `problem_consents`, one JSON document `vibe64.problem-consents.v1` of
-`{ id, question, reference, askedAt }` (an id of at most 64 characters, one line
-of at most 300, the newest five kept), changed one at a time per session and
-published as `problem-consents-changed` with a list refresh. The chat shows each
-above the message box until the signed-in person answers:
+`{ id, question, reference, link, askedAt }` (an id of at most 64 characters,
+one line of at most 300, the answer's reference and its https `link` or "", the
+newest five kept), changed one at a time per session and published as
+`problem-consents-changed` with a list refresh. The host writes the whole
+question, naming who reads; public names no host. The chat shows each above the
+message box, its reference linked to the host's page where there is one, until
+the signed-in person answers:
 `POST /api/app/:slug/vibe64/sessions/:sessionId/problem-consents/:consentId/allow`
 calls the host's `answerConsent({ consentId, allow: true, actor })` and shows
 its `message`, a refusal keeping the card, and `…/dismiss` puts it away without

@@ -12,7 +12,9 @@
       <div class="vibe64-problem-consent__text">
         <p :id="`${idPrefix}-${consent.id}`" class="text-title-small">{{ consent.question }}</p>
         <p v-if="consent.reference" class="text-body-small vibe64-problem-consent__muted">
-          About the problem raised as {{ consent.reference }}.
+          About the problem raised as
+          <a v-if="consent.link" :href="consent.link" rel="noopener noreferrer" target="_blank">{{ consent.reference }}</a>
+          <template v-else>{{ consent.reference }}</template>.
         </p>
         <p v-if="errors[consent.id]" class="text-body-small vibe64-problem-consent__error" role="alert">{{ errors[consent.id] }}</p>
       </div>

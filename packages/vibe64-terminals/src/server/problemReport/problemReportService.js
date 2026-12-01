@@ -15,6 +15,7 @@ import {
   maskProblemText,
   withProblemReportNote
 } from "@local/vibe64-core/shared/problemReport";
+import { problemLink } from "../../shared/problemConsents.js";
 
 // Report a problem (vibe64-core/shared/problemReport.js holds the bundle's definition and masking): `collect` reads
 // what the editor saw around the person's problem into one masked bundle, kept as a draft for that person alone while
@@ -98,14 +99,6 @@ function oneLine(value) {
   return String(value ?? "").replace(/\s+/gu, " ").trim();
 }
 
-/** The host's link when it is an absolute https address, else "". @param {unknown} value */
-function httpsLink(value) {
-  try {
-    return typeof value === "string" && new URL(value).protocol === "https:" ? value : "";
-  } catch {
-    return "";
-  }
-}
 
 /** @param {any} errors what the page sent */
 function clientErrors(errors) {
@@ -164,7 +157,8 @@ function withinSize(bundle) {
  *   an action's input names (`vibe64User`), or whom the host's absence lets stand for this computer's person; null
  *   refuses
  * @param {string} [dependencies.systemRoot] the editor's system root, where its crash records are
- * @param {{ ask: (sessionId: string, consent: { id: unknown, question: unknown, reference: string }) => Promise<unknown> }} dependencies.consents
+ * @param {{ ask: (sessionId: string, consent: { id: unknown, question: unknown, reference: string, link: string })
+ *   => Promise<unknown> }} dependencies.consents
  *   the session's cards for the host's questions
  * @param {(projectSlug: string, operation: () => Promise<unknown>) => Promise<unknown>} [dependencies.runInProject] runs
  *   an operation in a project's request context, as a session's card is written
@@ -289,13 +283,14 @@ function createProblemReportService({
   async function deliver({ bundle, consents: given, person, raisedBy, title, place }) {
     const answer = await host.deliver({ bundle, consents: given, actor: person, raisedBy, title });
     const reference = String(answer?.reference || "");
+    const link = problemLink(answer?.link);
     if (answer?.consent && place.projectSlug && place.sessionId) {
       const { id, question } = answer.consent;
       // The problem is the host's already: a card that can't be shown never takes that back.
-      await runInProject(place.projectSlug, () => consents.ask(place.sessionId, { id, question, reference }))
+      await runInProject(place.projectSlug, () => consents.ask(place.sessionId, { id, question, reference, link }))
         .catch((error) => logger.warn({ err: error, sessionId: place.sessionId }, "A problem's question could not be shown on its session."));
     }
-    return { reference, message: String(answer?.message || ""), link: httpsLink(answer?.link) };
+    return { reference, message: String(answer?.message || ""), link };
   }
 
   /**

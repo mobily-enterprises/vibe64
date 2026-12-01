@@ -5,6 +5,7 @@ import {
   PROBLEM_CONSENT_LIMITS,
   problemConsentId,
   problemConsentQuestion,
+  problemLink,
   readProblemConsents
 } from "../../shared/problemConsents.js";
 
@@ -73,15 +74,15 @@ function createProblemConsentsService({ project, host, reporter, publishSessionC
    * Shows the host's question as the session's card; the same question again replaces it. Nothing when the host takes
    * no answers or the question is not one the card can show.
    * @param {string} sessionId
-   * @param {{ id: unknown, question: unknown, reference?: unknown }} consent
+   * @param {{ id: unknown, question: unknown, reference?: unknown, link?: unknown }} consent
    */
-  async function ask(sessionId, { id: rawId, question: rawQuestion, reference = "" }) {
+  async function ask(sessionId, { id: rawId, question: rawQuestion, reference = "", link = "" }) {
     const id = problemConsentId(rawId);
     const question = problemConsentQuestion(rawQuestion);
     // readable-check: allow method-probe - optional operation: a host without answerConsent asks the person nothing
     if (typeof host.answerConsent !== "function" || !id || !question) return null;
     const store = await sessionStore(sessionId);
-    const card = { id, question, reference: String(reference || ""), askedAt: new Date(now()).toISOString() };
+    const card = { id, question, reference: String(reference || ""), link: problemLink(link), askedAt: new Date(now()).toISOString() };
     await oneAtATime(sessionId, async () => {
       const consents = readProblemConsents(await store.readMetadataValue(sessionId, PROBLEM_CONSENTS_METADATA));
       await write(store, sessionId, [...consents.filter((entry) => entry.id !== id), card].slice(-PROBLEM_CONSENT_LIMITS.consents));

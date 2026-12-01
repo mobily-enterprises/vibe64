@@ -1,8 +1,9 @@
 // Problem consents: a host that was given a problem (raised by the person with Report a problem or by the session's AI
-// with vibe64-helper raise-problem) may ask the person a question about it, such as leave to read the project for 14
-// days to diagnose it. The session shows each as a card in its chat until the signed-in person allows it or puts it
-// away. The questions are the session's metadata PROBLEM_CONSENTS_METADATA, one JSON document; this file reads it the
-// one way the server and the session's pages read it.
+// with vibe64-helper raise-problem) may ask the person a question about it, such as leave for its support staff to
+// read the project for 14 days to diagnose it. The host writes the whole question; Vibe64 names no host. The session
+// shows each as a card in its chat, about the problem's reference and the host's link for it, until the signed-in
+// person allows it or puts it away. The questions are the session's metadata PROBLEM_CONSENTS_METADATA, one JSON
+// document; this file reads it the one way the server and the session's pages read it.
 
 import { isRecord, isTime, text } from "./metadataValues.js";
 
@@ -22,6 +23,7 @@ const PROBLEM_CONSENT_LIMITS = Object.freeze({
  * @property {string} id the host's name for the question
  * @property {string} question what the card asks the person
  * @property {string} reference the problem the host asks about
+ * @property {string} link the host's https address for that problem, or ""
  * @property {string} askedAt
  */
 
@@ -37,13 +39,22 @@ function problemConsentQuestion(value) {
   return question.length <= PROBLEM_CONSENT_LIMITS.questionCharacters ? question : "";
 }
 
+/** The host's link for a problem when it is an absolute https address, else "". @param {unknown} value */
+function problemLink(value) {
+  try {
+    return typeof value === "string" && new URL(value).protocol === "https:" ? value : "";
+  } catch {
+    return "";
+  }
+}
+
 /** @param {unknown} value @returns {ProblemConsent | null} */
 function problemConsent(value) {
   if (!isRecord(value)) return null;
   const id = problemConsentId(value.id);
   const question = problemConsentQuestion(value.question);
   if (!id || !question || !isTime(value.askedAt)) return null;
-  return { id, question, reference: text(value.reference), askedAt: value.askedAt };
+  return { id, question, reference: text(value.reference), link: problemLink(value.link), askedAt: value.askedAt };
 }
 
 /**
@@ -78,5 +89,6 @@ export {
   PROBLEM_CONSENT_LIMITS,
   problemConsentId,
   problemConsentQuestion,
+  problemLink,
   readProblemConsents
 };

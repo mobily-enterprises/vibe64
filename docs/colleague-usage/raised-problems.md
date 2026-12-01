@@ -29,9 +29,10 @@ where its problems go and who reads them.
 
 A host may ask you something about a problem raised in a session, by its AI or
 by you with **Report a problem** on the session's page: for example, whether its
-team may read the project for a while to diagnose it. The question is a card in
-the session's chat, above the message box, and it stays there, through reloads,
-until you answer it.
+support staff may read the project for a while to diagnose it. The question is a
+card in the session's chat, above the message box, and it stays there, through
+reloads, until you answer it. It names the problem's reference; where the host
+gave a page for the problem, the reference opens it in a new tab.
 
 - **Allow** tells the host. Its answer shows in the chat until you select
   **Close**. If the host refuses, the card stays and says why below the question.
