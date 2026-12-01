@@ -7,8 +7,8 @@ import { prepareSessionTempFolder, sessionSecretsPath } from "@local/vibe64-runt
 // The files that hold the values a person gives a session's secret questions: one per name in the session's folder of
 // the sessions' secrets folder, beside the sessions' temporary folders (sessionSecretsPath; Execution's
 // sessionSecrets.js), each folder only this account enters (0700), each file only this account reads (0600). On a
-// managed host every session runs as this account, so modes keep no session from another's values: the exec helper
-// shows each unit only its own session's folder of them, read-only, and none of the rest. There the temporary folder is
+// managed host every session runs as this account, and every session's units see every session's values, as a
+// workspace's sessions are one another's; a managed service's see none. There the temporary folder is
 // 2770 with a default ACL for the vibe64 group: a folder made 0700 there takes that ACL with an empty mask, so the group
 // reaches nothing, and nothing repairs it afterwards. A value is written atomically, never through a link or over
 // anything but a file. Archive, renewal and project deletion remove the session's folder of values with its temporary

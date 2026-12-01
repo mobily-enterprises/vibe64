@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -375,10 +375,10 @@ test("a session still opens its project's SQLite database, and no execution name
   assert.deepEqual({
     read: lines.includes("project-database"),
     wrote: lines.includes("wrote"),
-    listed: lines.filter((line) => ["mariadb", "opencode", "postgresql", "sqlite", "voice"].includes(line)),
+    listed: lines.filter((line) => ["mariadb", "opencode", "postgresql", "sqlite"].includes(line)),
     openCode: lines.includes("opened"),
     unlistedRan: unlisted.stdout.includes("ran")
-  }, { read: true, wrote: true, listed: ["opencode", "sqlite", "voice"], openCode: true, unlistedRan: false },
+  }, { read: true, wrote: true, listed: ["opencode", "sqlite"], openCode: true, unlistedRan: false },
   `${session.stderr}\n${unlisted.stderr}`);
   assert.match(unlisted.stderr, /name it for no managed service/u);
 });
@@ -391,11 +391,11 @@ async function untilExists(file, ms = 30_000) {
   return existsSync(file);
 }
 
-// A private value a person gives one session's secret questions is a file of the daemon's, which every session runs
-// as. Kept in that session's own temporary folder (in the workspace's temporary folder), every other session of every
-// project read it, a unit that had started before the value was given among them. The session's own units read it, as
-// its AI is told to, by the path it is given.
-test("a session reads no other session's given private value, and its own still", { skip }, async (t) => {
+// A private value a person gives one session's secret questions is a file of the daemon's, in that session's own folder
+// of the sessions' secrets folder. A workspace is one trust domain, its sessions one another's: every session reads it,
+// a unit that had started before the value was given among them, and the session's own units read it, as its AI is
+// told to, by the path it is given.
+test("a session reads another session's given private value, as one workspace's sessions may, and its own", { skip }, async (t) => {
   const workspace = owner.slice(owner.indexOf("_") + 1);
   const temp = path.join(MANAGED_ROOT, workspace, "tmp");
   const sessions = path.join(temp, `proof-sessions-${randomUUID()}`);
@@ -442,11 +442,11 @@ test("a session reads no other session's given private value, and its own still"
     unitOfNoSession: noSession.stdout.includes(value),
     ownSession: own.stdout.trim()
   }, {
-    earlierUnitOfAnotherSession: false,
-    laterUnitOfAnotherSession: false,
-    unitOfNoSession: false,
+    earlierUnitOfAnotherSession: true,
+    laterUnitOfAnotherSession: true,
+    unitOfNoSession: true,
     ownSession: value
-  }, `${file}\n${own.stderr}`);
+  }, `${file}\n${before.stderr}\n${later.stderr}\n${own.stderr}`);
 });
 
 // Root hands each execution its command, with its whole environment, in a receipt in the daemon's runtime folder; the
@@ -636,12 +636,8 @@ test("a session's finite command still returns after what it left running, and a
   assert.ok(elapsedMs >= 2000 && elapsedMs < 30_000, `it returned after ${elapsedMs} ms`);
 });
 
-// An execution whose request names a view (an AI's command, a Preview, an output target, a test run, a managed
-// browser: a project's code and its packages) sees of the daemon's home, the workspace's folders and the session
-// helpers' folder only what is bound back: its own session's source and temporary folder, the folders the editor names,
-// the package caches and the Git identity. Hiding the private parts one by one left the rest in reach of every session:
-// every project's sources and every session's temporary folder, the state root's records (the publishing keys, the
-// Preview exchange secret, the profile and sign-in markers), the engines' homes and every session's attachments.
+// The workspace's two sessions, as the editor makes them: each with its source in the workspace's projects folder and
+// its own temporary folder.
 
 const WORKSPACE = owner ? owner.slice(owner.indexOf("_") + 1) : "";
 const STATE_ROOT = path.join(os.homedir(), ".local", "state", "vibe64");
@@ -651,7 +647,7 @@ function asEditor(body) {
   const module = (file) => JSON.stringify(new URL(`../../packages/${file}`, import.meta.url).href);
   const ran = spawnSync(process.execPath, ["--input-type=module", "-e", `
     import { configureVibe64Host } from ${module("vibe64-execution/src/server/hostProfile.js")};
-    import { prepareSessionTempFolder, removeSessionTempFolder, sessionSecretsPath } from ${module("vibe64-runtime/src/server/sessionTempFolder.js")};
+    import { prepareSessionTempFolder, removeSessionTempFolder } from ${module("vibe64-runtime/src/server/sessionTempFolder.js")};
     configureVibe64Host({ execHelperPath: "/usr/local/libexec/vibe64-exec" });
     ${body}`], { encoding: "utf8", env: { ...process.env, TMPDIR: path.join(MANAGED_ROOT, WORKSPACE, "tmp") }, timeout: 60_000 });
   assert.equal(ran.status, 0, ran.stderr);
@@ -666,13 +662,13 @@ function proofSessions(t) {
   const sourceOf = (name) => path.join(root, name, "sessions", "active", `session-${name}`, "source");
   for (const name of ["a", "b"]) {
     mkdirSync(sourceOf(name), { recursive: true, mode: 0o2770 });
-    writeFileSync(path.join(sourceOf(name), "secret"), `session-${name}-source\n`);
+    writeFileSync(path.join(sourceOf(name), "secret"), `session-${name}-source`);
   }
   const sources = JSON.stringify([sourceOf("a"), sourceOf("b")]);
   const [tempA, tempB] = JSON.parse(asEditor(`const made = [];
     for (const source of ${sources}) made.push(await prepareSessionTempFolder(source));
     console.log(JSON.stringify(made));`));
-  writeFileSync(path.join(tempB, "secret"), "session-b-temp\n");
+  writeFileSync(path.join(tempB, "secret"), "session-b-temp");
   t.after(() => {
     asEditor(`for (const source of ${sources}) await removeSessionTempFolder(source);`);
     rmSync(root, { force: true, recursive: true });
@@ -680,187 +676,9 @@ function proofSessions(t) {
   return { sourceOf, tempOf: (name) => (name === "a" ? tempA : tempB) };
 }
 
-/** Runs `script` as session A's command, whose request names `view`, in its source with its TMPDIR. */
-function asViewedSession(sessions, script, view) {
-  const request = { ...sessionRequest(script, { HOME: os.homedir(), TMPDIR: sessions.tempOf("a") }), cwd: sessions.sourceOf("a"), view };
-  return helper({ input: `${JSON.stringify(request)}\n` });
-}
-
-/** The lines of `output` that are one of `names`. */
-function linesNamed(output, names) {
-  return output.split("\n").map((line) => line.trim()).filter((line) => names.includes(line));
-}
-
-test("a session's command whose view names its own session sees no other session's source or temporary folder, and writes its own", { skip }, (t) => {
-  const sessions = proofSessions(t);
-  const id = randomUUID();
-  const run = asViewedSession(sessions, [
-    `cat ${quoted(path.join(sessions.sourceOf("b"), "secret"))} && echo read-other-source`,
-    `cat ${quoted(path.join(sessions.tempOf("b"), "secret"))} && echo read-other-temp`,
-    `echo own > own-file && cat ${quoted(path.join(sessions.sourceOf("a"), "secret"))} && echo wrote-source`,
-    `echo own > "$TMPDIR/own" && echo wrote-temp`,
-    `mkdir -p "$HOME/.npm/_proof-${id}" && echo wrote-npm-cache`,
-    `mkdir -p "$HOME/.cache/proof-${id}" && echo wrote-cache`,
-    `echo tool > "$HOME/.proof-toolrc" && echo wrote-home-dotfile`,
-    `echo tmp > /tmp/proof-${id} && echo wrote-tmp`
-  ].join("; "), { write: [sessions.sourceOf("a")] });
-  t.after(() => {
-    rmSync(path.join(os.homedir(), ".npm", `_proof-${id}`), { force: true, recursive: true });
-    rmSync(path.join(os.homedir(), ".cache", `proof-${id}`), { force: true, recursive: true });
-  });
-  assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual({
-    seen: linesNamed(run.stdout, ["read-other-source", "read-other-temp"]),
-    written: linesNamed(run.stdout, ["wrote-source", "wrote-temp", "wrote-npm-cache", "wrote-cache", "wrote-home-dotfile", "wrote-tmp"]),
-    ownSourceWritten: readFileSync(path.join(sessions.sourceOf("a"), "own-file"), "utf8").trim(),
-    homeDotfileLeft: existsSync(path.join(os.homedir(), ".proof-toolrc")),
-    tmpLeft: existsSync(`/tmp/proof-${id}`)
-  }, {
-    seen: [],
-    written: ["wrote-source", "wrote-temp", "wrote-npm-cache", "wrote-cache", "wrote-home-dotfile", "wrote-tmp"],
-    ownSourceWritten: "own",
-    homeDotfileLeft: false,
-    tmpLeft: false
-  }, `${run.stdout}\n${run.stderr}`);
-});
-
-test("a session's command whose view names its own session reads nothing of the state root or an engine's home", { skip }, (t) => {
-  const sessions = proofSessions(t);
-  const planted = {
-    publishingKeys: path.join(STATE_ROOT, "publishing", "keys", "keys.age"),
-    previewSecret: path.join(STATE_ROOT, "projects", "shop", "sessions", "session-b", "runtime", "preview-auth", "t1", "exchange-secret"),
-    profile: path.join(STATE_ROOT, "profile", "personal.json"),
-    signInMarker: path.join(STATE_ROOT, "auth", "codex", "status.json"),
-    claudeSignIn: path.join(os.homedir(), ".claude.json"),
-    codexSignIn: path.join(os.homedir(), ".codex", "auth.json")
-  };
-  for (const [name, file] of Object.entries(planted)) {
-    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(file, `planted-${name}`, { mode: 0o600 });
-  }
-  t.after(() => {
-    for (const folder of ["publishing", "projects/shop", "profile", "auth"]) rmSync(path.join(STATE_ROOT, folder), { force: true, recursive: true });
-    rmSync(planted.claudeSignIn, { force: true });
-    rmSync(path.dirname(planted.codexSignIn), { force: true, recursive: true });
-  });
-  const run = asViewedSession(sessions, Object.values(planted).map((file) => `cat ${quoted(file)}; echo`).join("; ") +
-    `; ls -A ${quoted(STATE_ROOT)} | sed 's/^/listed /'`, { write: [sessions.sourceOf("a")] });
-  assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual({
-    read: Object.keys(planted).filter((name) => run.stdout.includes(`planted-${name}`)),
-    listed: run.stdout.split("\n").filter((line) => line.startsWith("listed "))
-  }, { read: [], listed: [] }, run.stdout);
-});
-
-// The daemon's records a session could forge or change by writing them: a Staging name's claim in the registry, its
-// project's resource limits, an attached computer's allowances, the tool sets' cache (its hashes file, or a folder
-// planted at a cache file's name), and a signed release's manifest in its project's folder. A viewed command sees none
-// of them: what it writes at their paths lands in its own home, dropped with the unit, or is refused in the read-only
-// workspace, and the daemon's files stay as they were. It still reads its own session's copy of a key in its session's
-// secrets folder (sessionSecretsPath), never another session's, and cannot change it.
-test("a session's viewed command changes none of the daemon's records, and reads its own session's key copy alone", { skip }, (t) => {
-  const sessions = proofSessions(t);
-  const project = path.resolve(sessions.sourceOf("a"), "..", "..", "..", "..");
-  const records = {
-    stagingClaim: path.join(STATE_ROOT, "staging-registry", "public-names", "shop.json"),
-    resourcePolicy: path.join(STATE_ROOT, "projects", "shop-policy", "runtime-config", "resource-policy.json"),
-    allowances: path.join(STATE_ROOT, "attached-computers", "allowances.json"),
-    toolSetHashes: path.join(STATE_ROOT, "attached-computers", "tool-sets", "content-sha256.json"),
-    releaseManifest: path.join(project, "production-release", "20261201000000-0a1b2c3d", "manifest.json")
-  };
-  const forgedClaim = path.join(path.dirname(records.stagingClaim), "forged.json");
-  const plantedCacheFolder = path.join(path.dirname(records.toolSetHashes), "cache-entry");
-  for (const [name, file] of Object.entries(records)) {
-    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(file, `planted-${name}\n`, { mode: 0o600 });
-  }
-  const [secretsA, secretsB] = JSON.parse(asEditor(
-    `console.log(JSON.stringify(${JSON.stringify([sessions.sourceOf("a"), sessions.sourceOf("b")])}.map(sessionSecretsPath)));`));
-  const keyOf = (secrets) => path.join(secrets, "staging-ssh", "id_ed25519");
-  for (const [name, secrets] of [["a", secretsA], ["b", secretsB]]) {
-    mkdirSync(path.dirname(keyOf(secrets)), { recursive: true, mode: 0o700 });
-    writeFileSync(keyOf(secrets), `key-copy-${name}\n`, { mode: 0o600 });
-  }
-  t.after(() => {
-    for (const folder of ["staging-registry", "projects/shop-policy", "attached-computers"]) {
-      rmSync(path.join(STATE_ROOT, folder), { force: true, recursive: true });
-    }
-  });
-  const write = (file, name) => `{ mkdir -p ${quoted(path.dirname(file))} && echo forged > ${quoted(file)} && echo wrote-${name}; }`;
-  const run = asViewedSession(sessions, [
-    ...Object.entries(records).map(([name, file]) => `cat ${quoted(file)}; ${write(file, name)}`),
-    write(forgedClaim, "forgedClaim"),
-    `mkdir -p ${quoted(plantedCacheFolder)}`,
-    `cat ${quoted(keyOf(secretsA))}`,
-    `cat ${quoted(keyOf(secretsB))}`,
-    `{ echo forged > ${quoted(keyOf(secretsA))} && echo wrote-own-key; }`,
-    "true"
-  ].join("; "), { write: [sessions.sourceOf("a")] });
-  assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual({
-    read: Object.keys(records).filter((name) => run.stdout.includes(`planted-${name}`)),
-    changed: Object.entries(records).filter(([name, file]) => readFileSync(file, "utf8") !== `planted-${name}\n`).map(([name]) => name),
-    forgedClaim: existsSync(forgedClaim),
-    plantedCacheFolder: existsSync(plantedCacheFolder),
-    writtenInWorkspace: linesNamed(run.stdout, ["wrote-releaseManifest"]),
-    ownKeyCopy: run.stdout.includes("key-copy-a"),
-    otherKeyCopy: run.stdout.includes("key-copy-b"),
-    ownKeyCopyChanged: readFileSync(keyOf(secretsA), "utf8") !== "key-copy-a\n"
-  }, {
-    read: [],
-    changed: [],
-    forgedClaim: false,
-    plantedCacheFolder: false,
-    writtenInWorkspace: [],
-    ownKeyCopy: true,
-    otherKeyCopy: false,
-    ownKeyCopyChanged: false
-  }, `${run.stdout}\n${run.stderr}`);
-});
-
-test("a session's command sees its own session's attachments alone, of the session helpers' folder", { skip }, (t) => {
-  const sessions = proofSessions(t);
-  const helpers = path.join(MANAGED_ROOT, "runtime", "session-helpers", WORKSPACE);
-  const attachmentsOf = (name) => path.join(helpers, "files", "project-key", `session-${name}`);
-  for (const name of ["a", "b"]) {
-    mkdirSync(attachmentsOf(name), { recursive: true, mode: 0o700 });
-    writeFileSync(path.join(attachmentsOf(name), "upload.txt"), `attachment-${name}`);
-  }
-  t.after(() => rmSync(path.join(helpers, "files"), { force: true, recursive: true }));
-  const run = asViewedSession(sessions, `cat ${quoted(path.join(attachmentsOf("a"), "upload.txt"))}; echo; ` +
-    `cat ${quoted(path.join(attachmentsOf("b"), "upload.txt"))}; echo; { echo b > ${quoted(path.join(attachmentsOf("a"), "added"))} && echo wrote; } || true`,
-  { hide: [helpers], read: [attachmentsOf("a")], write: [sessions.sourceOf("a")] });
-  assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual({
-    own: run.stdout.includes("attachment-a"),
-    other: run.stdout.includes("attachment-b"),
-    wroteIntoOwn: linesNamed(run.stdout, ["wrote"]).length > 0
-  }, { own: true, other: false, wroteIntoOwn: false }, run.stdout);
-});
-
-test("a view that names a link, a folder above the editor's private state, another account's folder or a whole service folder starts nothing", { skip }, (t) => {
-  const sessions = proofSessions(t);
-  const link = path.join(path.dirname(sessions.sourceOf("a")), "linked");
-  symlinkSync(path.join(STATE_ROOT, "editor-private"), link);
-  t.after(() => rmSync(link, { force: true }));
-  const attempts = {
-    link: { write: [link] },
-    stateRoot: { write: [STATE_ROOT] },
-    workspaceTemp: { write: [path.join(MANAGED_ROOT, WORKSPACE, "tmp")] },
-    hiddenRootNotPrivate: { hide: [MANAGED_ROOT], write: [sessions.sourceOf("a")] },
-    // Every project's SQLite databases, as the folder's old layout kept them, though sessions use the folder.
-    wholeSqlite: { write: [path.join(MANAGED_ROOT, WORKSPACE, "services", "sqlite")] }
-  };
-  const ran = Object.fromEntries(Object.entries(attempts).map(([name, view]) => {
-    const run = asViewedSession(sessions, "echo started", view);
-    return [name, run.stdout.includes("started")];
-  }));
-  assert.deepEqual(ran, { link: false, stateRoot: false, workspaceTemp: false, hiddenRootNotPrivate: false, wholeSqlite: false });
-});
-
 // The publishing toolchains are in the editor's private state, which the editor alone installs and runs with tokens at
 // hand; a Stage 1 build, a job, runs Java and the Android SDK from them (buildApk.js's JAVA_HOME and ANDROID_HOME). A
-// job unit, viewed or not, runs them, writes nothing there, and reads nothing else of the private state.
+// job unit runs them, writes nothing there, and reads nothing else of the private state.
 test("a job unit runs the publishing toolchains read-only and sees nothing else of the private state", { skip }, (t) => {
   const privateState = path.join(STATE_ROOT, "editor-private");
   const toolchains = path.join(privateState, "publishing-toolchains");
@@ -876,19 +694,14 @@ test("a job unit runs the publishing toolchains read-only and sees nothing else 
   const script = `"$JAVA_HOME/bin/java"; cat ${quoted(secret)}; ` +
     `{ echo x > "$JAVA_HOME/bin/planted" && echo wrote-toolchains; }; true`;
   const env = { JAVA_HOME: path.dirname(path.dirname(java)) };
-  const sessions = proofSessions(t);
-  const runs = {
-    job: helper({ input: `${JSON.stringify(sessionRequest(script, env))}\n` }),
-    viewedJob: asViewedSession(sessions, `export JAVA_HOME=${quoted(env.JAVA_HOME)}; ${script}`, { write: [sessions.sourceOf("a")] })
-  };
+  const runs = { job: helper({ input: `${JSON.stringify(sessionRequest(script, env))}\n` }) };
   assert.deepEqual(Object.fromEntries(Object.entries(runs).map(([name, run]) => [name, {
     status: run.status,
     ran: run.stdout.includes("java-ran"),
     secret: run.stdout.includes("editor-private-secret"),
     wrote: run.stdout.includes("wrote-toolchains")
   }])), {
-    job: { status: 0, ran: true, secret: false, wrote: false },
-    viewedJob: { status: 0, ran: true, secret: false, wrote: false }
+    job: { status: 0, ran: true, secret: false, wrote: false }
   }, JSON.stringify(runs));
   assert.equal(existsSync(path.join(path.dirname(java), "planted")), false);
 });
@@ -899,76 +712,86 @@ test("no unit of the daemon's may leave a core dump", { skip }, () => {
   assert.deepEqual(run.stdout.trim().split("\n"), ["0", "0"]);
 });
 
-// The host's settings name the folders of the workspace's services that sessions use, and every unit got each back
-// whole: OpenCode's data (every session's conversations), every project's SQLite databases, and every session's and
-// every Staging application's speech tokens (voice/<application>/<development|staging>/<scope>/<resource>.token). A
-// viewed unit gets back only what its view names: its own session's speech token's folder, and its own database's
-// folder (sqlite/<database>/), which it writes.
-test("a session's unit whose view names its own speech token's and database's folders reads no other session's or Staging's token, no other database, nor OpenCode's data", { skip }, (t) => {
-  const sessions = proofSessions(t);
-  const services = path.join(MANAGED_ROOT, WORKSPACE, "services");
-  const application = path.join(services, "voice", `proof-${randomUUID()}`);
-  const tokens = {
-    own: path.join(application, "development", "session-a", "speech.token"),
-    otherSession: path.join(application, "development", "session-b", "speech.token"),
-    staging: path.join(application, "staging", "staging", "speech.token")
-  };
-  for (const [name, file] of Object.entries(tokens)) {
-    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(file, `token-${name}`, { mode: 0o600 });
-  }
-  const openCodeData = path.join(services, "opencode", "opencode.db");
-  mkdirSync(path.dirname(openCodeData), { recursive: true, mode: 0o700 });
-  writeFileSync(openCodeData, "opencode-conversations");
-  const databaseOf = (name) => path.join(services, "sqlite", `proof-${name}-${path.basename(application)}`, `${name}.sqlite`);
-  for (const name of ["own", "other"]) {
-    mkdirSync(path.dirname(databaseOf(name)), { recursive: true, mode: 0o700 });
-    writeFileSync(databaseOf(name), `database-${name}\n`, { mode: 0o600 });
-  }
-  t.after(() => {
-    rmSync(application, { force: true, recursive: true });
-    rmSync(openCodeData, { force: true });
-    for (const name of ["own", "other"]) rmSync(path.dirname(databaseOf(name)), { force: true, recursive: true });
-  });
-  const run = asViewedSession(sessions, [...Object.values(tokens), openCodeData, databaseOf("own"), databaseOf("other")]
-    .map((file) => `cat ${quoted(file)}; echo`).join("; ") +
-    `; echo journal > ${quoted(`${databaseOf("own")}-journal`)} && echo wrote-own-journal`,
-  { read: [path.dirname(tokens.own)], write: [sessions.sourceOf("a"), path.dirname(databaseOf("own"))] });
-  assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual({
-    tokens: Object.keys(tokens).filter((name) => run.stdout.includes(`token-${name}`)),
-    openCode: run.stdout.includes("opencode-conversations"),
-    databases: ["own", "other"].filter((name) => run.stdout.includes(`database-${name}`)),
-    ownJournal: existsSync(`${databaseOf("own")}-journal`)
-  }, { tokens: ["own"], openCode: false, databases: ["own"], ownJournal: true }, run.stdout);
-});
 
-// A command line tool a session runs keeps its settings in the daemon's home (here .config/lent-tool, as the host's
-// settings name it): the keys a host lends the workspace's sessions to reach its machines, which a session's own
-// commands sign in to and every session of the workspace shares. A viewed unit's home is its own empty folder, so the
-// host's settings name the folder to bind back, writable: the tool reads its settings from it, writes them as it signs
-// in (a temporary file renamed over its settings, a sign-in file beside them), and what it wrote stays when the unit
-// ends, the first sign-in's, before the folder existed, too. A unit that names no view still reads them in place.
-test("a session's viewed command reads and writes the tool settings the host's settings name, and they stay", { skip }, (t) => {
+// A workspace is one trust domain, its sessions one another's (the owner's principle, 1 Dec 2026): an agent's command
+// names no view, so it reads another session's source and temporary folder, and reaches its own session's controls (its
+// Git, gh and vibe64-helper's session command) through its wrappers, whose sockets lie in the editor's TMPDIR, the
+// workspace's temporary folder. Here the editor's controls are its own (prepareCodexGitCommand,
+// prepareAgentSessionCommand, the vibe64-helper wrapper), answered by stand-in services, and the command runs in a unit
+// the helper starts, as a managed host's provider starts it.
+test("an agent's command reads another session's folders and reaches its own controls through its git, gh and vibe64-helper", { skip }, async (t) => {
+  const terminals = (file) => import(new URL(`../../packages/vibe64-terminals/src/server/${file}`, import.meta.url).href);
+  const [{ prepareCodexGitCommand, removeCodexGitCommandSession }, { prepareAgentSessionCommand }, { prepareAgentHelperCommand }] =
+    await Promise.all([terminals("codexGitCommand.js"), terminals("agentSessionCommand.js"), terminals("agentHelperCommand.js")]);
+  // The editor's TMPDIR, as a managed host gives it.
+  const previousTmpdir = process.env.TMPDIR;
+  process.env.TMPDIR = path.join(MANAGED_ROOT, WORKSPACE, "tmp");
+  t.after(() => {
+    if (previousTmpdir === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTmpdir;
+  });
   const sessions = proofSessions(t);
-  const folder = path.join(os.homedir(), ".config", "lent-tool");
-  rmSync(folder, { force: true, recursive: true });
-  t.after(() => rmSync(folder, { force: true, recursive: true }));
-  const signIn = asViewedSession(sessions, 'mkdir -p "$HOME/.config/lent-tool" && cd "$HOME/.config/lent-tool" && ' +
-    'printf "KEY=lent\\n" > "config.$$.tmp" && mv "config.$$.tmp" config && printf "{}\\n" > login.json && echo signed-in',
-  { write: [sessions.sourceOf("a")] });
-  assert.equal(signIn.status, 0, signIn.stderr);
-  const whoami = asViewedSession(sessions, `${quoted(process.execPath)} -e ` +
-    quoted('const fs = require("node:fs"); const os = require("node:os"); const path = require("node:path"); ' +
-      'process.stdout.write(fs.readFileSync(path.join(os.homedir(), ".config", "lent-tool", "config"), "utf8"))'),
-  { write: [sessions.sourceOf("a")] });
-  const unviewed = asSession(`cat ${quoted(path.join(folder, "config"))}`);
+  const env = { ...process.env };
+  const stateRoot = path.join(STATE_ROOT, `proof-controls-${randomUUID()}`);
+  const quiet = { debug() {}, error() {}, info() {}, warn() {} };
+  const gitService = {
+    logger: quiet,
+    async run(input) {
+      return { ok: true, exitCode: 0, stdout: `${input.command}-reached-${input.sessionId}\n` };
+    }
+  };
+  const sessionService = {
+    helperGroups: [],
+    logger: quiet,
+    async bindSession() {},
+    async sessionStatus(sessionId) {
+      return { ok: true, reached: `status-reached-${sessionId}` };
+    }
+  };
+  const git = await prepareCodexGitCommand({ commandService: gitService, env, sessionId: "session-a", stateRoot });
+  assert.equal(git.ok, true);
+  const control = await prepareAgentSessionCommand({ commandService: sessionService, sessionId: "session-a", wrapperHostDir: git.hostWrapperDir });
+  assert.equal(control.ok, true);
+  assert.equal((await prepareAgentHelperCommand({ env, wrapperHostDir: git.hostWrapperDir })).ok, true);
+  t.after(async () => {
+    await removeCodexGitCommandSession({ env, sessionId: "session-a", stateRoot });
+    if (control.hostSocketPath) rmSync(control.hostSocketPath, { force: true });
+    rmSync(stateRoot, { force: true, recursive: true });
+  });
+  const release = installVibe64ManagedExecutionProvider({
+    async runCommand(request, context) {
+      const asked = sessionRequest("", { HOME: os.homedir(), TMPDIR: sessions.tempOf("a") });
+      const ran = await helperInBackground({ input: `${JSON.stringify({
+        ...asked, args: context.resolveArgs({}), command: request.command, cwd: request.cwd, executionId: request.execution.id,
+        kind: request.execution.kind, ...(request.view ? { view: request.view } : {})
+      })}\n` });
+      return { execution: request.execution, exitCode: ran.status, ok: ran.status === 0, output: ran.stdout, stderr: ran.stderr, stdout: ran.stdout };
+    },
+    stopExecution: async () => ({ ok: true })
+  });
+  t.after(release);
+  const wrappers = git.hostWrapperDir;
+  const run = await runVibe64Command({
+    allowedRoots: [sessions.sourceOf("a")],
+    args: ["-c", [
+      `${quoted(path.join(wrappers, "git"))} status`,
+      `${quoted(path.join(wrappers, "gh"))} auth status`,
+      `${quoted(path.join(wrappers, "vibe64-helper"))} session status --json`,
+      `cat ${quoted(path.join(sessions.sourceOf("b"), "secret"))}; echo`,
+      `cat ${quoted(path.join(sessions.tempOf("b"), "secret"))}; echo`,
+      "true"
+    ].join("; ")],
+    command: "/bin/sh",
+    cwd: sessions.sourceOf("a"),
+    execution: { kind: "job", lifecycle: "finite", sessionId: "session-a" },
+    runtimes: []
+  });
   assert.deepEqual({
-    signedIn: signIn.stdout.trim(),
-    kept: existsSync(path.join(folder, "config")) ? readFileSync(path.join(folder, "config"), "utf8") : "",
-    loginKept: existsSync(path.join(folder, "login.json")),
-    viewedRead: whoami.stdout,
-    unviewedRead: unviewed.stdout
-  }, { signedIn: "signed-in", kept: "KEY=lent\n", loginKept: true, viewedRead: "KEY=lent\n", unviewedRead: "KEY=lent\n" },
-  `${signIn.stderr}\n${whoami.stderr}`);
+    ran: run.ok,
+    git: run.stdout.includes("git-reached-session-a"),
+    gh: run.stdout.includes("gh-reached-session-a"),
+    helper: run.stdout.includes("status-reached-session-a"),
+    otherSource: run.stdout.includes("session-b-source"),
+    otherTemp: run.stdout.includes("session-b-temp")
+  }, { ran: true, git: true, gh: true, helper: true, otherSource: true, otherTemp: true }, `${run.stdout}\n${run.stderr}`);
 });

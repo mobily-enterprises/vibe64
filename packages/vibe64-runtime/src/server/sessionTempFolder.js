@@ -105,8 +105,8 @@ async function removeOwnFolder(folder) {
 
 /**
  * The folder that holds the private values a person gave the session's secret
- * questions: beside its temporary folder, in the sessions' secrets folder,
- * which no other session's units see (Execution's sessionSecrets.js).
+ * questions: beside its temporary folder, in the sessions' secrets folder
+ * (Execution's sessionSecrets.js).
  * @param {string} sourcePath the session's managed source
  */
 function sessionSecretsPath(sourcePath = "") {

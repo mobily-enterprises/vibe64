@@ -160,9 +160,7 @@ export {
   assertNormalizedPayload,
   consumeManagedExecutionRequestPayload,
   ensureManagedExecutionPayloadFolder,
-  MANAGED_EXECUTION_PAYLOAD_PARTS,
   managedExecutionPayloadFolderLines,
-  managedExecutionWorkspaceRoot,
   INPUT_LIMIT_BYTES,
   readPayload
 };

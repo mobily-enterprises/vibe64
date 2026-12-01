@@ -96,11 +96,8 @@ I exec "$vm" -- bash -euo pipefail -c "
   install -d -o root -g root -m 0755 /etc/vibe64
   # The helper's settings, which root alone writes: the Staging area, and which folders of a workspace's services its
   # sessions use and which its managed services own.
-  printf '%s\\n' VIBE64_STAGING_AREA_ROOT=/srv/vibe64-staging 'VIBE64_SESSION_SERVICE_FOLDERS=sqlite voice' \\
-    'VIBE64_MANAGED_SERVICE_FOLDERS=mariadb postgresql' VIBE64_SESSION_HOME_FOLDERS=.config/lent-tool > /etc/vibe64/exec-helper.env
-  # The workspace's session helpers' folder, outside its folders: the daemon's alone, in root's runtime folder.
-  install -d -o root -g root -m 0711 /var/lib/vibe64/runtime /var/lib/vibe64/runtime/session-helpers
-  install -d -o '$owner' -g vibe64 -m 0700 '/var/lib/vibe64/runtime/session-helpers/$workspace'
+  printf '%s\\n' VIBE64_STAGING_AREA_ROOT=/srv/vibe64-staging VIBE64_SESSION_SERVICE_FOLDERS=sqlite \\
+    'VIBE64_MANAGED_SERVICE_FOLDERS=mariadb postgresql' > /etc/vibe64/exec-helper.env
   # A Staging application's area, as the helper makes it: root's folders down to the project's, and the daemon's
   # handover folder there, holding the application's environment and start script.
   for folder in /srv/vibe64-staging /srv/vibe64-staging/$workspace /srv/vibe64-staging/$workspace/shop; do

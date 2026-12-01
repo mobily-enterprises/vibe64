@@ -30,7 +30,6 @@ import {
 } from "./vibe64OutputTargets.js";
 import { createLaunchRestartBaseline } from "./launchRestart.js";
 import { previewPublicOriginForLaunch } from "./previewPublicOrigin.js";
-import { sessionExecutionView } from "./sessionExecutionView.js";
 import { launchExecutionProject } from "./launchPreviewAuth.js";
 import {
   clearLaunchMetadataForTerminal,
@@ -104,19 +103,6 @@ function previewStartedBefore(sessionId, time) {
     launchTerminalIsRunning(terminal) &&
     terminal.metadata?.outputPresentationKind === "web" &&
     String(terminal.createdAt || "") < String(time || "");
-}
-
-/**
- * What a launch's unit sees of the daemon's state (sessionExecutionView.js): the folders it may run in, its recording's
- * and its managed resources', and nothing else.
- */
-function launchView({ env, recorder, resources, roots, sessionId }) {
-  return sessionExecutionView({
-    env,
-    resourceFolders: resources.resourceFolders,
-    sessionId,
-    write: [...roots, ...(recorder?.recordingDirectory ? [recorder.recordingDirectory] : [])]
-  });
 }
 
 /**
@@ -385,7 +371,6 @@ function createOutputTargetLaunchStart({
         try {
           const terminalEnvRecords = await loadProjectExecutionEnvRecords({
             includeResourceConfiguration: true,
-            includeResourceFolders: true,
             project,
             runCommand,
             runtime: context.runtime,
@@ -516,7 +501,6 @@ function createOutputTargetLaunchStart({
               ...(usageLaunch?.usageRecordingPreload ? { usageRecordingPreload: usageLaunch.usageRecordingPreload } : {}),
               ...(usageLaunch ? { usageRecordingEnvironment: usageLaunch.usageRecordingEnvironment } : {}),
               session: context.session || {},
-              view: launchView({ env, recorder: usageLaunch, resources: terminalEnvRecords, roots: commandAllowedRoots, sessionId }),
               terminal: {
                 commandPreview: spec.commandPreview,
                 maxRunning: 1,

@@ -2928,8 +2928,9 @@ session runs as the workspace's daemon, so every other session's commands,
 Previews and agents could read it whatever its mode. This release keeps a
 session's values in its own folder of the sessions' secrets folder,
 `v64-session-secrets/<the session's temporary folder's name>`, beside the
-sessions' temporary folders (Runtime's `sessionSecretsPath`), which the exec
-helper shows only to that session's own units (Execution's `sessionSecrets.js`).
+sessions' temporary folders (Runtime's `sessionSecretsPath`), where every
+session's units read them, as a workspace's sessions are one another's, and a
+managed service's none (Execution's `sessionSecrets.js`).
 This upgrade follows `20261203-archived-learn-transcripts` and moves each
 session's folder of values there. The owner is Runtime's
 `sessionSecretsUpgrade.js`, supplied by the candidate CLI; the script refuses to

@@ -64,8 +64,7 @@ import {
 } from "./managedWorkflows.js";
 import { editorPrivateStateUnitLines, ensureEditorPrivateState } from "./editorPrivateState.js";
 import { ensureManagedExecutionPayloadFolder, managedExecutionPayloadFolderLines } from "./helperPayload.js";
-import { ensureSessionSecretsFolders, sessionSecretsLines } from "./sessionSecrets.js";
-import { ensureExecutionViewFolders, executionViewLines, parseExecutionView } from "./executionView.js";
+import { ensureSessionSecretsFolders } from "./sessionSecrets.js";
 import {
   assertManagedServiceFolder,
   ensureManagedServicesFolder,
@@ -145,8 +144,6 @@ function handleManagedExecutionOperation(payload = {}) {
   if (stagingAccount && mode !== "capture") {
     throw new Error("A staging account runs only finite commands.");
   }
-  // The folders of the daemon's state its unit sees, when the editor names them (executionView.js).
-  const view = parseExecutionView(payload.view, { kind, owner, stagingAccount, targetUser });
   const commandOperation = String(payload.commandOperation || "").trim();
   const cwd = stagingAccount
     ? resolveStagingAccountCwd(payload.cwd || "", stagingAccount)
@@ -257,15 +254,14 @@ function handleManagedExecutionOperation(payload = {}) {
   }, { privateDirectory: mode === "detached" });
   // The runner reads its command as the target user, with no privilege to lend.
   const runnerPayloadPath = path.join(receiptRoot, "command.json");
-  // The session whose temporary folder is the command's TMPDIR, as helperChildEnv checked it: its unit alone sees that
-  // session's given values (sessionSecretsLines).
+  // The session whose temporary folder is the command's TMPDIR, as helperChildEnv checked it: root makes its folder of
+  // given values where it is missing. Every execution sees every session's, as a workspace's sessions are one another's.
   const sessionTemp = stagingAccount ? "" : sessionTempDirectory(env.TMPDIR, targetUser, owner.username);
   if (!stagingAccount) {
     ensureEditorPrivateState(owner, groupId);
     ensureManagedExecutionPayloadFolder(owner, groupId);
     ensureSessionSecretsFolders(owner, groupId, sessionTemp);
     ensureManagedServicesFolder(owner, groupId, sessionFolders);
-    if (view) ensureExecutionViewFolders(owner, groupId, settings);
     if (hostHasStagingArea(settings)) ensureStagingWorkspaceArea(owner, { areaRoot: stagingAreaRoot(settings) });
   }
 
@@ -278,26 +274,18 @@ function handleManagedExecutionOperation(payload = {}) {
     `--property=Description=${description}`,
     // Every execution's account lines hide the host provider's runtime folder (accountUnitLines).
     ...accountUnitLines(targetUser, { receiptRoot, sandboxAllowances }).map((line) => `--property=${line}`),
-    // An execution whose request names a view sees of the daemon's home, the workspace's folders and the folders the
-    // editor names to hide only the folders bound back, its own session's and project's (executionViewLines), and so
-    // neither the daemon's private state nor the editor's payload folder.
-    ...(view ? executionViewLines(owner, view, { cwd, gid: groupId, sessionTemp, settings }) : []).map((line) => `--property=${line}`),
-    // Any other execution of the daemon's or a person's never sees the daemon's private state, nor moves a folder
-    // above it out of its next unit's view; a job (a Stage 1 build) sees its publishing toolchains, read-only, and
-    // nothing else of it (editorPrivateStateUnitLines); a staging account's sandbox has no home at all.
-    ...(stagingAccount ? [] : editorPrivateStateUnitLines(owner, { job: kind === "job", viewed: Boolean(view) }))
-      .map((line) => `--property=${line}`),
+    // The daemon's and a person's executions never see the daemon's private state, nor move a folder above it out of
+    // their next unit's view; a job (a Stage 1 build) sees its publishing toolchains, read-only, and nothing else of it
+    // (editorPrivateStateUnitLines); a staging account's sandbox has no home at all.
+    ...(stagingAccount ? [] : editorPrivateStateUnitLines(owner, { job: kind === "job" })).map((line) => `--property=${line}`),
     // Nor the editor's payload folder, where root reads the editor's requests (managedExecutionPayloadFolderLines).
-    ...(stagingAccount || view ? [] : managedExecutionPayloadFolderLines(owner)).map((line) => `--property=${line}`),
+    ...(stagingAccount ? [] : managedExecutionPayloadFolderLines(owner)).map((line) => `--property=${line}`),
     // Nor the workspace's own folder of the Staging area, where the editor hands each application its environment and
     // start script (stagingWorkspaceAreaLines).
     ...(stagingAccount ? [] : stagingWorkspaceAreaLines(owner, settings)).map((line) => `--property=${line}`),
     // Nor its services folder, but for the folders sessions use and the one the editor named for its own operation for
-    // a managed service (managedServicesLines); a viewed unit gets back only the folders its view names.
-    ...(stagingAccount ? [] : managedServicesLines(owner, { serviceFolder, sessionFolders: view ? [] : sessionFolders }))
-      .map((line) => `--property=${line}`),
-    // Nor any session's given values but its own session's (sessionSecretsLines).
-    ...(stagingAccount ? [] : sessionSecretsLines(owner, sessionTemp)).map((line) => `--property=${line}`),
+    // a managed service (managedServicesLines).
+    ...(stagingAccount ? [] : managedServicesLines(owner, { serviceFolder, sessionFolders })).map((line) => `--property=${line}`),
     // Nor any other execution's receipt, its command and environment, or a service's private folder there
     // (executionReceiptLines); a staging account's receipts are its own, in root's folder.
     ...(stagingAccount ? [] : executionReceiptLines(owner, receiptRoot)).map((line) => `--property=${line}`),
