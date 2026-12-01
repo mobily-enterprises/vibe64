@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { lstat, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { writeSourceFileAtomic } from "../projectEnvironmentFiles.js";
 
@@ -17,9 +18,14 @@ function inside(tree, relative) {
   return target;
 }
 
-/** A derived file's text, or null when it does not exist. */
+/**
+ * A file's text in a session tree, or null when it does not exist. The session can write its trees, and what is read
+ * here is copied into derived files and named in proofs, so a link is followed only while it stays inside the tree
+ * (filesBeneath): one to the editor's own files or another project's is refused.
+ */
 async function readDerivedFile(tree, relative) {
-  return readFile(inside(tree, relative), "utf8").catch(error => {
+  inside(tree, relative);
+  return readFileBeneath(tree, relative, { area: "the session's source", encoding: "utf8" }).catch(error => {
     if (error?.code === "ENOENT") return null;
     throw error;
   });

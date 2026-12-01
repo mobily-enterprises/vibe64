@@ -4,6 +4,7 @@ import { mkdir, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { tryAcquireExclusiveFileLock, stableHash } from "@local/vibe64-execution/server";
+import { statBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { targetRuntimeIdentity } from "@local/vibe64-core/server/projectRuntimeIdentity";
 import { codexAttachmentHostRoot } from "@local/vibe64-runtime/server/codexAttachmentPaths";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
@@ -17,6 +18,12 @@ const ATTACHMENT_SUGGESTION_PIN_PREFIX = ".suggestion-pin-";
 const ATTACHMENT_LOCK_POLL_MS = 25;
 
 const ATTACHMENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+/**
+ * How the editor opens what a session's upload folder holds: the session can write there, so every folder from the
+ * files root down, and each file, is opened as itself, never through a link (filesBeneath, links: "none").
+ */
+const ATTACHMENT_FILES = Object.freeze({ links: "none", area: "the session's attachments" });
 
 function attachmentSessionKey(executionRoot, sessionId) {
   return path.join(stableHash(targetRuntimeIdentity(executionRoot)), stableHash(sessionId));
@@ -71,6 +78,36 @@ function attachmentHostDirectory(executionRoot, sessionId, attachmentId, options
     parts.push(attachmentId);
   }
   return path.join(...parts);
+}
+
+/**
+ * An attachment's folder (or a session's, with attachmentId "") as a path below the files root, for filesBeneath.
+ * @param {string} executionRoot
+ * @param {string} sessionId
+ * @param {string} attachmentId
+ */
+function attachmentRelativeDirectory(executionRoot, sessionId, attachmentId) {
+  const parts = attachmentSessionKey(executionRoot, sessionId).split(path.sep);
+  if (attachmentId) parts.push(attachmentId);
+  return parts.join("/");
+}
+
+/**
+ * Whether an attachment's folder is there below the files root, every folder on the way a real one: a link anywhere
+ * from the files root down is refused (vibe64_path_link), so nothing is locked, read or copied through it.
+ * @param {string} executionRoot
+ * @param {string} sessionId
+ * @param {string} attachmentId
+ * @param {AttachmentRootOptions} options
+ */
+async function attachmentFolderBeneath(executionRoot, sessionId, attachmentId, options) {
+  try {
+    const folder = attachmentRelativeDirectory(executionRoot, sessionId, attachmentId);
+    return (await statBeneath(attachmentFilesRoot(options), folder, ATTACHMENT_FILES)).isDirectory();
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return false;
+    throw error;
+  }
 }
 
 function assertAttachmentId(attachmentId = "") {
@@ -254,7 +291,10 @@ async function readDirectoryEntries(directory) {
 }
 
 export {
+  ATTACHMENT_FILES,
   acquireAttachmentDirectoryLock,
+  attachmentFolderBeneath,
+  attachmentRelativeDirectory,
   acquireAttachmentSessionKeyLock,
   acquireAttachmentSessionLock,
   assertAttachmentId,

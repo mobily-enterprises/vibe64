@@ -1,11 +1,12 @@
-import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
+
+import { readdirBeneath, statBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
 import { sourceEditorPathExcluded } from "./filePolicy.js";
 import { sourceEditorLanguageForPath } from "./sourceEditorLanguage.js";
 import {
-  absoluteSourceEditorPath,
   normalizeSourceEditorRelativePath,
+  SOURCE_EDITOR_FILES,
   sourceEditorError,
   sourceEditorPathStats
 } from "./sourceEditorPaths.js";
@@ -33,7 +34,6 @@ async function sourceEditorDirectoryPage(context = {}, options = {}) {
       path: relativePath
     }, 403);
   }
-  const absolutePath = absoluteSourceEditorPath(sourceRoot, relativePath);
   if (relativePath) {
     const stats = await sourceEditorPathStats(sourceRoot, relativePath);
     if (!stats.isDirectory()) {
@@ -58,7 +58,8 @@ async function sourceEditorDirectoryPage(context = {}, options = {}) {
     });
   }
 
-  const entries = await readdir(absolutePath, {
+  const entries = await readdirBeneath(sourceRoot, relativePath, {
+    ...SOURCE_EDITOR_FILES,
     withFileTypes: true
   });
   entries.sort((left, right) => {
@@ -123,7 +124,7 @@ function directoryNode(relativePath = "", children = [], metadata = {}) {
 }
 
 async function sourceEditorFileNode(sourceRoot = "", relativePath = "") {
-  const stats = await lstat(absoluteSourceEditorPath(sourceRoot, relativePath));
+  const stats = await statBeneath(sourceRoot, relativePath, SOURCE_EDITOR_FILES);
   return {
     language: sourceEditorLanguageForPath(relativePath),
     name: path.posix.basename(relativePath),

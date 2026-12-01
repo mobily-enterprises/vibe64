@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -264,6 +264,46 @@ test("a command refresh runs its script on the project as last saved, through th
   assert.notEqual(request.cwd, world.source);
   assert.ok(request.cwd.startsWith(path.join(world.pagesRoot, ".refresh-runs") + path.sep), "the checkout is in the project's own state");
   await assert.rejects(stat(request.cwd), { code: "ENOENT" }, "the throwaway checkout is gone once the run ends");
+});
+
+// The refresh script runs on a checkout of the saved project and can write it,
+// and the saved project is the session's to commit, so a link can stand where
+// the editor reads the script's data or writes the script. The editor must
+// neither publish the file a link names (its own state, another project) nor
+// write the script through a committed link.
+test("a refresh script that leaves a link in its data's place does not publish the file the link names", async (t) => {
+  const world = await refreshWorld(t);
+  const secret = path.join(world.root, "editor-private.json");
+  await writeFile(secret, JSON.stringify({ total: "SECRET editor token" }));
+  const page = await world.publish({ total: 0 });
+  await world.setCommand(page.id, `import { symlinkSync } from "node:fs";
+symlinkSync(${JSON.stringify(secret)}, process.env.VIBE64_PAGE_DATA);
+`);
+  await world.refreshNow(page.id);
+  const settled = await world.settled(page.id, 1);
+  assert.equal(settled.version, 1, "no version is made from the linked file");
+  assert.equal(settled.refresh.lastRun.outcome, "failed");
+  assert.match(settled.refresh.lastRun.message, /link/u);
+  assert.doesNotMatch(JSON.stringify(await world.runs(page.id)), /SECRET/u);
+  assert.doesNotMatch(await world.versionFile(page.id, 1, "data.json"), /SECRET/u);
+});
+
+test("a saved project whose refresh folder is a link out of the checkout gets no script written through it", async (t) => {
+  const world = await refreshWorld(t);
+  const outside = path.join(world.root, "editor-private");
+  await mkdir(outside);
+  await symlink(outside, path.join(world.source, ".vibe64-refresh"));
+  const git = (...args) => run("git", ["-C", world.source, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args]);
+  await git("add", ".vibe64-refresh");
+  await git("commit", "--quiet", "-m", "Refresh folder link");
+  const page = await world.publish({ total: 0 });
+  await world.setCommand(page.id, TOTAL_SCRIPT);
+  await world.refreshNow(page.id);
+  const settled = await world.settled(page.id, 1);
+  assert.deepEqual(await readdir(outside), [], "nothing was written into the folder the link names");
+  assert.equal(settled.version, 1);
+  assert.equal(settled.refresh.lastRun.outcome, "failed");
+  assert.match(settled.refresh.lastRun.message, /link/u);
 });
 
 test("a failing refresh keeps the last good version and says why, with its log, and three failures in a row pause it until someone resumes it", async (t) => {

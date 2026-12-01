@@ -104,6 +104,26 @@ test("a Preview locator file is a regular file of at most 64 KiB inside the sour
   });
 });
 
+// The session can write its source, node_modules included: a package link
+// naming a folder outside the source and the connected copies beside it (the
+// editor's own state, another project) must not get the editor to read and
+// serve a .js file there.
+test("a Preview locator's linked package folder outside the source and its connected copies is not read", async () => {
+  await withSource(async ({ root, sourceRoot }) => {
+    const outside = path.join(root, "editor-private", "inspector");
+    await mkdir(path.join(outside, "src"), { recursive: true });
+    await writeFile(path.join(outside, "src", "previewLocator.js"), "SECRET editor key\n");
+    await mkdir(path.join(sourceRoot, "node_modules", "@linked"), { recursive: true });
+    await symlink(outside, path.join(sourceRoot, "node_modules", "@linked", "inspector"));
+    const read = readArchitecturePreviewLocator(sourceRoot, "node_modules/@linked/inspector/src/previewLocator.js");
+    await assert.rejects(read.then((locator) => assert.fail(`read ${JSON.stringify(locator)}`)), (error) => {
+      assert.doesNotMatch(error.message, /SECRET/u);
+      assert.match(error.message, /links a package outside this project and its connected copies/u);
+      return true;
+    });
+  });
+});
+
 test("a Preview locator may pass one linked package folder, as node resolution does, and no other symlink", async () => {
   await withSource(async ({ root, sourceRoot }) => {
     // A connected checkout outside the project, linked in as a package.

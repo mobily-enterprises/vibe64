@@ -14,11 +14,12 @@
 // user's, is not one. The runner is named by the pid its start answered, this host's: on a managed host each command
 // runs in a process space of its own, where the pid its runner reads of itself names another process here, or none.
 
-import { appendFile, readdir, readFile, readlink } from "node:fs/promises";
+import { readdir, readFile, readlink } from "node:fs/promises";
 import path from "node:path";
+import { appendFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { linuxProcessStat, processEnded } from "@local/vibe64-execution/server/processEnded";
-import { databaseServerInCommandNotice } from "./agentSessionCommandRun.js";
+import { COMMAND_RUN_FILES, databaseServerInCommandNotice } from "./agentSessionCommandRun.js";
 
 const DATABASE_SERVER_EXECUTABLES = Object.freeze(new Set(["mariadbd", "mysqld", "postgres"]));
 const DATABASE_SERVER_SCAN_MS = 5000;
@@ -179,7 +180,8 @@ function commandDatabaseServerWatch(options) {
         pid: server.pid,
         sessionId
       }, "An agent command started a database server among its own processes.");
-      await appendFile(outputPath, `\n${notice}\n`).catch(() => null);
+      await appendFileBeneath(path.dirname(outputPath), path.basename(outputPath), `\n${notice}\n`, COMMAND_RUN_FILES)
+        .catch(() => null);
       const turn = await requestTurn(context.store, sessionId, context.binding).catch(() => null);
       await noteAgent(sessionId, notice, { actor: turn?.actor || null, projectSlug: context.binding.projectSlug, nextTurn: true });
     }

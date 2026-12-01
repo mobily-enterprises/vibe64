@@ -53,7 +53,8 @@ test("the first declared locator is read from the session source, node_modules i
 
 test("a linked package folder is followed as node resolution follows it", async (t) => {
   const project = await sessionProject(t);
-  const linked = path.join(project.root, "connected", "inspector");
+  // The session's connected copy, beside its source.
+  const linked = path.join(path.dirname(project.sourceRoot), "connected", "inspector");
   await mkdir(path.join(linked, "src"), { recursive: true });
   await writeFile(path.join(linked, "src", "previewLocator.js"), LOCATOR);
   await symlink(linked, path.join(project.sourceRoot, "node_modules", "@acme", "inspector"));

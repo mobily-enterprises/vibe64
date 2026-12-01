@@ -252,6 +252,27 @@ gh commands that reach GitHub with your sign-in, the AI's and Save's, run no
 program the AI or the repository picked
 (see [What the AI's Git does with your GitHub sign-in](ai-save-and-update.md#what-the-ais-git-does-with-your-github-sign-in)).
 
+## Links in a session's files
+
+The AI and its commands can change everything in the session's source, its
+connected copies and the folders Vibe64 keeps for the session, and Vibe64
+itself reads, shows, copies and serves files there. So that a link there cannot
+make Vibe64 read something the session cannot reach (Vibe64's own records, or
+another project), Vibe64 follows a link in the session's source only while it
+stays inside the source: a link to a file or folder elsewhere is refused with a
+message naming the path, for example **“requirements.txt” is a link to a place
+outside the session's source, and Vibe64 does not follow links out of the
+session's source.** In the folders Vibe64 keeps for the session (its chat
+attachments, the folder each AI command writes its output to, its artifacts,
+a page refresh's checkout) it follows no link at all. The editor and Files
+already refuse every link. The places this covers are what Vibe64 shows
+or copies: files the editor opens, chat attachments, a command's answer to the
+AI, Architecture's Cities and call web, managed app identities, the Preview
+locator (whose one linked package folder may lead only into the source or the
+session's connected copies), the files a connected dependency is derived from
+or published from, a page refresh's data, and Claude's settings file. Replace
+such a link with the file itself, or keep what it points to inside the source.
+
 ## Leave a dashboard tool
 
 On mobile, use the **Dashboard** button at the top of Database, Files, Changes or

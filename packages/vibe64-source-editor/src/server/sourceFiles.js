@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, mkdir, open, readFile } from "node:fs/promises";
+import { lstat, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { isMissingPathError } from "@local/vibe64-core/server/core";
+import { openFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64ErrorResponse } from "@local/vibe64-core/server/serverResponses";
 import { runVibe64Command } from "@local/vibe64-execution/server";
 import { writeSourceFileAtomic } from "@local/vibe64-project/server/projectEnvironmentFiles";
@@ -22,6 +22,7 @@ import {
 import {
   absoluteSourceEditorPath,
   normalizeSourceEditorRelativePath,
+  SOURCE_EDITOR_FILES,
   sourceEditorError,
   sourceEditorPathStats
 } from "./sourceEditorPaths.js";
@@ -137,7 +138,7 @@ function streamSourceEditorFileChanges(context, file, stream, fileObserver) {
 
 async function downloadSessionFile(context, relativePath) {
   const file = await sourceEditorExistingFile(context, relativePath, { maxFileBytes: Infinity });
-  const handle = await open(file.absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const { handle } = await openFileBeneath(context.sourceRoot, file.relativePath, SOURCE_EDITOR_FILES);
   try {
     const stats = await handle.stat();
     if (!stats.isFile() || stats.dev !== file.stats.dev || stats.ino !== file.stats.ino) {
@@ -496,13 +497,12 @@ async function createSourceEditorFile(context = {}, input = {}) {
     }
     throw error;
   }
-  const savedBuffer = await readFile(absolutePath);
-  const savedStats = await lstat(absolutePath);
-  if (!savedStats.isFile() || savedStats.isSymbolicLink()) {
+  const { buffer: savedBuffer, stats: savedStats } = await readSourceEditorBytes(context, relativePath).catch((error) => {
+    if (error?.code !== "vibe64_invalid_source_editor_not_file" && error?.code !== "vibe64_path_link") throw error;
     throw sourceEditorError("Source editor created path is not a regular file.", "vibe64_invalid_source_editor_created_path", {
       path: relativePath
     });
-  }
+  });
   return sourceEditorFilePayload(relativePath, savedBuffer, savedStats);
 }
 
@@ -543,16 +543,44 @@ async function sourceEditorExistingFile(context = {}, relativePathValue = "", op
   };
 }
 
+/**
+ * The bytes of a checked source file, read through its folders held open and
+ * never through a link (SOURCE_EDITOR_FILES), with what it is as it was read.
+ */
+async function readSourceEditorBytes(context = {}, relativePath = "") {
+  const { handle } = await openFileBeneath(context.sourceRoot, relativePath, SOURCE_EDITOR_FILES);
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile()) {
+      throw sourceEditorError("Choose a source file, not a directory.", "vibe64_invalid_source_editor_not_file", {
+        path: relativePath
+      });
+    }
+    if (stats.size > context.policy.maxFileBytes) {
+      throw sourceEditorError("The selected file is too large for the source editor.", "vibe64_source_editor_file_too_large", {
+        maxFileBytes: context.policy.maxFileBytes,
+        path: relativePath,
+        size: stats.size
+      }, 413, {
+        messageCode: "vibe64_source_editor_selected_file_too_large"
+      });
+    }
+    return { buffer: await handle.readFile(), stats };
+  } finally {
+    await handle.close();
+  }
+}
+
 async function readSourceEditorFile(context = {}, relativePathValue = "") {
   const file = await sourceEditorExistingFile(context, relativePathValue);
-  const buffer = await readFile(file.absolutePath);
+  const { buffer, stats } = await readSourceEditorBytes(context, file.relativePath);
   assertTextBuffer(buffer, file.relativePath);
-  return sourceEditorFilePayload(file.relativePath, buffer, file.stats);
+  return sourceEditorFilePayload(file.relativePath, buffer, stats);
 }
 
 async function saveSourceEditorFile(context = {}, input = {}) {
   const file = await sourceEditorExistingFile(context, input.path);
-  const currentBuffer = await readFile(file.absolutePath);
+  const { buffer: currentBuffer } = await readSourceEditorBytes(context, file.relativePath);
   assertTextBuffer(currentBuffer, file.relativePath);
   const currentHash = sourceEditorHash(currentBuffer);
   const baseHash = toText(input.baseHash);
@@ -576,8 +604,7 @@ async function saveSourceEditorFile(context = {}, input = {}) {
   }
   assertTextBuffer(nextBuffer, file.relativePath);
   await writeSourceFileAtomic(context.sourceRoot, file.absolutePath, nextBuffer, { fileMode: file.stats.mode & 0o777 });
-  const savedBuffer = await readFile(file.absolutePath);
-  const savedStats = await lstat(file.absolutePath);
+  const { buffer: savedBuffer, stats: savedStats } = await readSourceEditorBytes(context, file.relativePath);
   return sourceEditorFilePayload(file.relativePath, savedBuffer, savedStats, {
     text: undefined
   });

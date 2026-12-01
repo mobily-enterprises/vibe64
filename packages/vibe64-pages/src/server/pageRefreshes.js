@@ -6,17 +6,19 @@
 // data.json changes, so a refresh cannot break the layout, and a failure keeps
 // the last good version.
 import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { runVibe64Command } from "@local/vibe64-execution/server";
+import { isBeneathRefusal, readFileBeneath, withFolderBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { projectCommandRequest } from "@local/vibe64-packaging/server/projectCommands";
 
 import { logTail } from "./pageRefreshRecords.js";
 import { nextRefreshAt } from "./pageRefreshSchedule.js";
-import { readSavedSource, withSavedCheckout } from "./pageRefreshSource.js";
+import { REFRESH_CHECKOUT_FILES, REFRESH_FOLDER, readSavedSource, withSavedCheckout } from "./pageRefreshSource.js";
 import { currentProjectPages, pageFolder } from "./pageStore.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
@@ -175,10 +177,14 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
     const script = await records.readScript(folder, record.script);
     return withSavedCheckout(saved, path.join(pagesRoot, SCRATCH_DIR), async (temporary) => {
       const checkout = path.join(temporary, "project");
-      const work = path.join(checkout, ".vibe64-refresh");
+      const work = path.join(checkout, REFRESH_FOLDER);
       const scriptPath = path.join(work, record.script);
       const dataPath = path.join(work, "data.json");
-      await writeFile(scriptPath, script, { mode: 0o700 });
+      // Written into the refresh folder itself, never through a link the saved project holds in its place or the script's.
+      await withFolderBeneath(checkout, REFRESH_FOLDER, ({ at }) => writeFile(at(record.script), script, {
+        mode: 0o700,
+        flag: constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW
+      }), REFRESH_CHECKOUT_FILES);
       const result = await runCommand(projectCommandRequest({
         command: INTERPRETERS[path.extname(record.script)],
         args: [scriptPath],
@@ -193,7 +199,14 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
         .map((text) => String(text || "").trimEnd()).filter((text) => text.trim()).join("\n");
       if (signal.aborted) return { outcome: "cancelled", message: "The refresh was cancelled.", log };
       if (result?.ok !== true) return failure(commandFailure(result || {}), log);
-      const data = await readFile(dataPath).catch(() => null);
+      // The script can write the checkout: its data is read as the file it wrote, never through a link it left there.
+      let data;
+      try {
+        data = await readFileBeneath(checkout, `${REFRESH_FOLDER}/data.json`, REFRESH_CHECKOUT_FILES);
+      } catch (error) {
+        if (isBeneathRefusal(error)) return failure(error.message, log);
+        data = null;
+      }
       const problem = dataProblem(data);
       if (problem) return failure(problem, log);
       const updated = await writeData(pagesRoot, page.id, data, record.scheduledBy, "");

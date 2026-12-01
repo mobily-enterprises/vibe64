@@ -1,6 +1,8 @@
-import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { readFileBeneath, withFolderBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { practiceIdFromSlug } from "@local/vibe64-core/server/learningSpace";
 
 /** @typedef {import("@local/vibe64-runtime/server/runtime").Vibe64SessionRuntime} Vibe64SessionRuntime */
@@ -17,6 +19,10 @@ function isPracticeProjectRuntime(runtime = null) {
   return Boolean(practiceIdFromSlug(path.basename(String(runtime?.projectContextRoot || ""))));
 }
 
+// The session can write its clone's .git folder: info/exclude is read and written as itself, never through a link in
+// its place or its folder's (filesBeneath, links: "none").
+const GIT_FOLDER_FILES = Object.freeze({ links: "none", area: "the practice clone's .git folder" });
+
 /**
  * Idempotent: appends only missing patterns to the clone's own info/exclude.
  * Tracked files (an exercise that ships guidance) remain tracked.
@@ -29,7 +35,7 @@ async function excludeAgentGuidanceFromPracticeHistory(projectRoot = "") {
   });
   if (!stats?.isDirectory()) return false;
   const excludePath = path.join(gitDirectory, "info", "exclude");
-  const current = await readFile(excludePath, "utf8").catch((error) => {
+  const current = await readFileBeneath(projectRoot, ".git/info/exclude", { ...GIT_FOLDER_FILES, encoding: "utf8" }).catch((error) => {
     if (error.code === "ENOENT") return "";
     throw error;
   });
@@ -38,7 +44,10 @@ async function excludeAgentGuidanceFromPracticeHistory(projectRoot = "") {
   if (!missing.length) return false;
   await mkdir(path.dirname(excludePath), { recursive: true });
   const prefix = current && !current.endsWith("\n") ? `${current}\n` : current;
-  await writeFile(excludePath, `${prefix}${lines.has(EXCLUDE_HEADER) ? "" : `${EXCLUDE_HEADER}\n`}${missing.join("\n")}\n`);
+  const text = `${prefix}${lines.has(EXCLUDE_HEADER) ? "" : `${EXCLUDE_HEADER}\n`}${missing.join("\n")}\n`;
+  await withFolderBeneath(projectRoot, ".git/info", ({ at }) => writeFile(at("exclude"), text, {
+    flag: constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW
+  }), GIT_FOLDER_FILES);
   return true;
 }
 

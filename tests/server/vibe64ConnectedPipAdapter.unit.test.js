@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -157,6 +157,23 @@ test("pip: apply installs the checkout editable in .venv with the tracked requir
     // The example's requirement is a range, so no published version is pinned.
     published: [{ package: "acme-library", connected: "1.0.0", locked: null }]
   });
+});
+
+// The session can write its source, so requirements.txt can be a link naming a
+// file of the editor's own; the editor derives requirements.connected.txt from
+// it, in the session's source, and must not copy the linked file there.
+test("pip: a requirements.txt that is a link out of the session's source is not copied into the derived requirements", async t => {
+  const f = await fixture(t);
+  const outside = path.join(path.dirname(path.dirname(f.source)), "editor-private.txt");
+  await writeFile(outside, "SECRET-editor-token\n");
+  await rm(path.join(f.source, "requirements.txt"));
+  await symlink(outside, path.join(f.source, "requirements.txt"));
+  const applied = await step(f, "apply", toolchain());
+  await assert.rejects(readFile(path.join(f.source, "requirements.connected.txt"), "utf8").then(text => assert.fail(`derived ${JSON.stringify(text)}`)),
+    { code: "ENOENT" });
+  assert.equal(applied.ok, false);
+  assert.match(applied.error, /outside/u);
+  assert.doesNotMatch(JSON.stringify(applied), /SECRET/u);
 });
 
 test("pip: a connection the requirements do not name is still installed editable and in effect, so pip has no unused one", async t => {

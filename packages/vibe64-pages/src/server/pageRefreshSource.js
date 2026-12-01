@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { statBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { COMMIT_ID, releaseGit } from "@local/vibe64-packaging/server/git";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -55,6 +56,16 @@ async function readSavedSource(project) {
  * @param {(folder: string) => Promise<T>} operation
  * @returns {Promise<T>}
  */
+// The folder of the checkout a command refresh's script works in: Vibe64 writes the script there and the script
+// writes the page's data.
+const REFRESH_FOLDER = ".vibe64-refresh";
+
+/**
+ * How the editor reaches the refresh folder: the saved project is the session's to commit and the script can write
+ * the checkout, so every folder and file there is reached as itself, never through a link (filesBeneath, links: "none").
+ */
+const REFRESH_CHECKOUT_FILES = Object.freeze({ links: "none", area: "the refresh's checkout" });
+
 async function withSavedCheckout({ root, commit }, scratchRoot, operation) {
   await mkdir(scratchRoot, { recursive: true });
   const folder = await mkdtemp(path.join(scratchRoot, "run-"));
@@ -62,11 +73,15 @@ async function withSavedCheckout({ root, commit }, scratchRoot, operation) {
     const checkout = path.join(folder, "project");
     await git(root, ["clone", "--quiet", "--no-checkout", "--shared", root, checkout]);
     await git(checkout, ["-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", commit]);
-    await mkdir(path.join(checkout, ".vibe64-refresh", "home"), { recursive: true });
+    // A committed link in the refresh folder's place is refused before anything is made or written through it.
+    await statBeneath(checkout, REFRESH_FOLDER, REFRESH_CHECKOUT_FILES).catch((error) => {
+      if (error?.code !== "ENOENT") throw error;
+    });
+    await mkdir(path.join(checkout, REFRESH_FOLDER, "home"), { recursive: true });
     return await operation(folder);
   } finally {
     await rm(folder, { force: true, recursive: true });
   }
 }
 
-export { readSavedSource, withSavedCheckout };
+export { REFRESH_CHECKOUT_FILES, REFRESH_FOLDER, readSavedSource, withSavedCheckout };

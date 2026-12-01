@@ -1,6 +1,7 @@
-import { constants } from "node:fs";
-import { copyFile, mkdir, open, readFile, readdir, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { randomUUID } from "node:crypto";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { prepareConversationAttachmentMessage } from "@jskit-ai/assistant-core/shared/conversation";
@@ -18,6 +19,7 @@ import {
   storeCodexAttachment,
   withUploadedAgentAttachment
 } from "./codexAttachments.js";
+import { openFileBeneath, readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 
@@ -31,11 +33,28 @@ function attachmentDirectory(paths, id) {
   return path.join(paths.artifactsRoot, "attachments", id);
 }
 
+/**
+ * How the editor opens a sent attachment: it lives in the session's state, which the session can write, so every
+ * folder from the artifacts folder down, and each file, is opened as itself, never through a link (filesBeneath,
+ * links: "none").
+ */
+const SAVED_ATTACHMENT_FILES = Object.freeze({ links: "none", area: "the session's sent attachments" });
+const SAVED_ATTACHMENT_RECORD_MAX_BYTES = 64 * 1024;
+
+function savedAttachmentFile(paths, id, name) {
+  attachmentDirectory(paths, id);
+  return `attachments/${id}/${name}`;
+}
+
 async function readSavedAttachment(paths, id) {
   const directory = attachmentDirectory(paths, id);
   let record;
   try {
-    record = JSON.parse(await readFile(path.join(directory, "attachment.json"), "utf8"));
+    record = JSON.parse(await readFileBeneath(paths.artifactsRoot, savedAttachmentFile(paths, id, "attachment.json"), {
+      ...SAVED_ATTACHMENT_FILES,
+      encoding: "utf8",
+      maxBytes: SAVED_ATTACHMENT_RECORD_MAX_BYTES
+    }));
   } catch (error) {
     if (error.code === "ENOENT") return null;
     throw error;
@@ -50,6 +69,14 @@ async function readSavedAttachment(paths, id) {
     contentType: conversationAttachmentContentType(attachment.fileName),
     path: path.join(directory, "file")
   };
+}
+
+/**
+ * An uploaded attachment's record without the ways to open and touch it, for messages and answers.
+ * @param {Record<string, unknown>} upload
+ */
+function plainUpload(upload) {
+  return Object.fromEntries(Object.entries(upload).filter(([, value]) => typeof value !== "function"));
 }
 
 /**
@@ -81,8 +108,17 @@ function createSessionAttachments({ project, env }) {
         const staging = `${directory}.preparing-${randomUUID()}`;
         await mkdir(staging, { recursive: true, mode: vibe64SharedModes().directory });
         try {
-          await copyFile(upload.path, path.join(staging, "file"));
-          const [record] = normalizeVibe64ConversationAttachments([upload]);
+          // The upload is copied from the file itself, never through a link the session put in its place.
+          const source = await upload.open();
+          try {
+            await pipeline(source.createReadStream({ autoClose: false }), createWriteStream(path.join(staging, "file"), {
+              flags: "wx",
+              mode: vibe64SharedModes().file
+            }));
+          } finally {
+            await source.close();
+          }
+          const [record] = normalizeVibe64ConversationAttachments([plainUpload(upload)]);
           await writeFile(path.join(staging, "attachment.json"), JSON.stringify({
             ...record,
             conversationId
@@ -145,9 +181,8 @@ function createSessionAttachments({ project, env }) {
           attachments.push(await retainAttachment(resolved, id, conversationId));
         } else {
           attachments.push(await withUploadedAgentAttachment(resolved.executionRoot, resolved.sessionId, id, async (upload) => {
-            const now = new Date();
-            await utimes(upload.path, now, now);
-            return upload;
+            await upload.touch(new Date());
+            return plainUpload(upload);
           }, { env }));
         }
       }
@@ -187,21 +222,25 @@ function createSessionAttachments({ project, env }) {
     const { sessionId } = context;
     const runtime = context.runtime || await project.createRuntimeWithoutSource();
     const session = context.session || await runtime.getSessionWithoutSource(sessionId);
-    const openAttachment = async (attachment) => ({
-      attachment: { ...attachment, contentType: conversationAttachmentContentType(attachment.fileName) },
-      fileHandle: await open(attachment.path, constants.O_RDONLY | constants.O_NOFOLLOW)
-    });
     return runtime.store.withReadableSessionPaths(sessionId, async (paths) => {
+      // Served from the file itself, never through a link the session put in its place or a folder's.
+      const openAttachment = async (attachment, openFile) => ({
+        attachment: { ...plainUpload(attachment), contentType: conversationAttachmentContentType(attachment.fileName) },
+        fileHandle: await openFile()
+      });
+      const openSavedFile = async () => (
+        await openFileBeneath(paths.artifactsRoot, savedAttachmentFile(paths, id, "file"), SAVED_ATTACHMENT_FILES)
+      ).handle;
       const saved = await readSavedAttachment(paths, id);
       if (!saved) {
         const executionRoot = sessionSourcePath(session);
         if (!executionRoot || !vibe64SessionStatusIsOpen(session.status)) {
           throw new AppError(404, "This session has no such attachment.", { code: "vibe64_agent_attachment_not_found" });
         }
-        return withUploadedAgentAttachment(executionRoot, sessionId, id, openAttachment, { env });
+        return withUploadedAgentAttachment(executionRoot, sessionId, id, (upload) => openAttachment(upload, upload.open), { env });
       }
       try {
-        return await openAttachment(saved);
+        return await openAttachment(saved, openSavedFile);
       } catch (error) {
         if (error.code === "ENOENT" && !vibe64SessionStatusIsOpen(session.status)) {
           throw new AppError(410, "This attachment is no longer retained. Its description remains in the chat.", { code: "vibe64_agent_attachment_expired" });
