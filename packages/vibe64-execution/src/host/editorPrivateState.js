@@ -14,12 +14,20 @@
 // below the host's /home), so nothing above it can move either. Root makes the chain, where it is missing, before it
 // starts each unit (ensureEditorPrivateState), so no unit starts while there is nothing to hide or pin, which would
 // let a session make the folder itself and keep it open.
+//
+// One folder of the private state is shown to job units, read-only: the publishing toolchains (Java, the Android SDK),
+// which the editor alone installs, in its own process, and runs itself with tokens and keys at hand, so no session may
+// write them; a Stage 1 build (Packaging's buildApk.js, run as a job) runs them. A job unit sees the private state as
+// an empty read-only folder of its own with the toolchains bound back read-only, and nothing else of it.
 
+import { lstatSync } from "node:fs";
 import path from "node:path";
 
 import { ensureOwnedFolders } from "./hostFiles.js";
 
 const EDITOR_PRIVATE_STATE_FOLDER = "editor-private";
+/** The publishing toolchains' folder in the private state (vibe64-publishing's service.js, publishingRoots). */
+const PUBLISHING_TOOLCHAINS_FOLDER = "publishing-toolchains";
 /** The daemon's state root (~/.local/state/vibe64), below its home. */
 const DAEMON_STATE_PARTS = Object.freeze([".local", "state", "vibe64"]);
 /**
@@ -84,6 +92,32 @@ function editorPrivateStateLines(owner = {}) {
 }
 
 /**
+ * The lines that keep the daemon's private state from a unit, by its kind: a job unit's show it the publishing
+ * toolchains alone, read-only, while they are a plain folder of the daemon's (a link there is refused); a viewed unit's
+ * home is hidden whole already (executionView.js), so it gets only that bind; every other unit's hide it whole
+ * (editorPrivateStateLines).
+ * @param {{ home?: string, uid: number }} owner the workspace daemon's account
+ * @param {{ job?: boolean, viewed?: boolean }} unit
+ */
+function editorPrivateStateUnitLines(owner, { job = false, viewed = false } = {}) {
+  const toolchains = job ? publishingToolchainsLines(owner) : [];
+  if (viewed) return toolchains;
+  const lines = editorPrivateStateLines(owner);
+  if (!toolchains.length) return lines;
+  return [...lines.slice(0, -1), `TemporaryFileSystem=${editorPrivateStateRoot(owner)}:ro`, ...toolchains];
+}
+
+function publishingToolchainsLines(owner) {
+  const folder = path.join(editorPrivateStateRoot(owner), PUBLISHING_TOOLCHAINS_FOLDER);
+  const info = lstatSync(folder, { throwIfNoEntry: false });
+  if (!info) return [];
+  if (info.isSymbolicLink() || !info.isDirectory() || info.uid !== owner.uid) {
+    throw new Error(`Vibe64 exec helper refused the publishing toolchains: ${folder} is not a plain folder of the workspace daemon's.`);
+  }
+  return [`BindReadOnlyPaths=${folder}`];
+}
+
+/**
  * Makes the daemon's private state and the folders above it, where they are missing, as the daemon's own private
  * folders, and refuses a chain with a link or another account's folder in it, or a home whose parent the daemon
  * could write. Root runs it before it starts each unit for the daemon or a person.
@@ -103,6 +137,8 @@ export {
   editorPrivateStateLine,
   editorPrivateStateLines,
   editorPrivateStateRoot,
+  editorPrivateStateUnitLines,
   MEMBERSHIP_STATE_PARTS,
-  pinnedHiddenFolderLines
+  pinnedHiddenFolderLines,
+  PUBLISHING_TOOLCHAINS_FOLDER
 };

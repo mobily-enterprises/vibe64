@@ -62,7 +62,7 @@ import {
   managedWorkflowOperation,
   managedWorkflowState
 } from "./managedWorkflows.js";
-import { editorPrivateStateLines, ensureEditorPrivateState } from "./editorPrivateState.js";
+import { editorPrivateStateUnitLines, ensureEditorPrivateState } from "./editorPrivateState.js";
 import { ensureManagedExecutionPayloadFolder, managedExecutionPayloadFolderLines } from "./helperPayload.js";
 import { ensureSessionSecretsFolders, sessionSecretsLines } from "./sessionSecrets.js";
 import { ensureExecutionViewFolders, executionViewLines, parseExecutionView } from "./executionView.js";
@@ -283,8 +283,10 @@ function handleManagedExecutionOperation(payload = {}) {
     // neither the daemon's private state nor the editor's payload folder.
     ...(view ? executionViewLines(owner, view, { cwd, gid: groupId, sessionTemp, settings }) : []).map((line) => `--property=${line}`),
     // Any other execution of the daemon's or a person's never sees the daemon's private state, nor moves a folder
-    // above it out of its next unit's view (editorPrivateStateLines); a staging account's sandbox has no home at all.
-    ...(stagingAccount || view ? [] : editorPrivateStateLines(owner)).map((line) => `--property=${line}`),
+    // above it out of its next unit's view; a job (a Stage 1 build) sees its publishing toolchains, read-only, and
+    // nothing else of it (editorPrivateStateUnitLines); a staging account's sandbox has no home at all.
+    ...(stagingAccount ? [] : editorPrivateStateUnitLines(owner, { job: kind === "job", viewed: Boolean(view) }))
+      .map((line) => `--property=${line}`),
     // Nor the editor's payload folder, where root reads the editor's requests (managedExecutionPayloadFolderLines).
     ...(stagingAccount || view ? [] : managedExecutionPayloadFolderLines(owner)).map((line) => `--property=${line}`),
     // Nor the workspace's own folder of the Staging area, where the editor hands each application its environment and

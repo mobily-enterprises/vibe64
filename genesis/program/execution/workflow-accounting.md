@@ -705,7 +705,14 @@ replaces the files in it, and its `-` lets a unit start on a host without one.
 No unit of the daemon's or a person's, executions and managed services alike,
 leaves a core dump (`LimitCORE=0`, `NO_CORE_DUMP_LINE` in `systemdUnits.js`): a
 host that collects dumps keeps each readable by the process's own account,
-every session's.
+every session's. One folder of the private state reaches units: the publishing
+toolchains (`publishing-toolchains`: Java, the Android SDK), which the editor
+alone installs, in its own process, and runs with tokens and keys at hand. A job
+unit (a Stage 1 build, which Packaging's `buildApk.js` hands `JAVA_HOME` and
+`ANDROID_HOME` there) sees the private state as an empty read-only folder with
+the toolchains bound back read-only, and a viewed job unit gets that bind into
+its empty home (`editorPrivateStateUnitLines`); root refuses a link there, and
+no other unit sees them.
 
 Hiding the private parts one by one left everything else of the daemon's in
 reach of every session: every project's sources, every session's temporary

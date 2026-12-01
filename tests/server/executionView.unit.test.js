@@ -5,6 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { privateStatePath } from "../../packages/vibe64-core/src/server/privateStores.js";
+import { projectCommandRequest } from "../../packages/vibe64-packaging/src/server/projectCommands.js";
+import {
+  editorPrivateStateLines,
+  editorPrivateStateRoot,
+  editorPrivateStateUnitLines,
+  PUBLISHING_TOOLCHAINS_FOLDER
+} from "../../packages/vibe64-execution/src/host/editorPrivateState.js";
 import {
   executionViewLines,
   parseExecutionView,
@@ -166,6 +174,33 @@ test("a viewed unit whose working folder is in none of its folders starts nothin
   for (const cwd of [home, path.join(home, "projects/b"), `${WORKSPACE}/projects`]) {
     assert.throws(() => lines(cwd), /working folder .* is in none of the folders it names/u, cwd);
   }
+});
+
+// The publishing toolchains (Java, the Android SDK) are in the editor's private state, which the editor alone writes; a
+// Stage 1 build, a job, runs them (Packaging's buildApk.js hands it JAVA_HOME and ANDROID_HOME there).
+test("a job unit sees the publishing toolchains alone of the private state, read-only, and no other unit sees them", (t) => {
+  const { home, own, owner } = daemon(t);
+  const pinsAndHide = editorPrivateStateLines(owner);
+  const lines = (unit) => editorPrivateStateUnitLines(owner, unit);
+  own(".local/state/vibe64/editor-private");
+  // Before the editor installs any, every unit hides the private state whole.
+  assert.deepEqual([lines({ job: true }), lines({ job: true, viewed: true })], [pinsAndHide, []]);
+  const toolchains = own(`.local/state/vibe64/editor-private/${PUBLISHING_TOOLCHAINS_FOLDER}`);
+  assert.deepEqual(lines({ job: true }), [
+    ...pinsAndHide.slice(0, -1),
+    `TemporaryFileSystem=${editorPrivateStateRoot(owner)}:ro`,
+    `BindReadOnlyPaths=${toolchains}`
+  ]);
+  assert.deepEqual(lines({ job: true, viewed: true }), [`BindReadOnlyPaths=${toolchains}`]);
+  assert.deepEqual([lines({}), lines({ viewed: true })], [pinsAndHide, []]);
+  // A link at the toolchains' name starts no job.
+  rmSync(toolchains, { recursive: true });
+  symlinkSync(home, toolchains);
+  assert.throws(() => lines({ job: true }), /refused the publishing toolchains/u);
+  // The folder is the one the publishing service installs them in by default, and a Stage 1 build runs as a job.
+  assert.equal(privateStatePath(path.join(home, ".local", "state", "vibe64"), "publishing-toolchains"), toolchains);
+  assert.equal(projectCommandRequest({ command: "gradle", cwd: "/build", env: { HOME: "/build-home" }, operationId: "publish-build" })
+    .execution.kind, "job");
 });
 
 test("the host's settings name home folders for sessions only as plain folders of the home", (t) => {

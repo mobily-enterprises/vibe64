@@ -1273,7 +1273,8 @@ test("every unit pins the folders above the daemon's private state, so no sessio
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
   // A unit whose request names a view hides the daemon's whole home instead, the private state with it, and binds back
   // nothing in it (executionView.js, executionView.unit.test.js).
-  assert.match(args, /\.\.\.\(stagingAccount \|\| view \? \[\] : editorPrivateStateLines\(owner\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+  // A job unit sees its publishing toolchains alone of it, read-only (editorPrivateStateUnitLines, executionView.unit.test.js).
+  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : editorPrivateStateUnitLines\(owner, \{ job: kind === "job", viewed: Boolean\(view\) \}\)\)\s*\.map\(\(line\) => `--property=\$\{line\}`\),/u);
   assert.match(args, /\.\.\.\(view \? executionViewLines\(owner, view, \{ cwd, gid: groupId, sessionTemp, settings \}\) : \[\]\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 
