@@ -2704,8 +2704,10 @@ this upgrade as begun before its first change, so no earlier release starts on
 the state from then on. Before any rename, every path that moves is checked by
 `lstat`: a link, a special file (a FIFO included), a plain file with a second
 name (a session holding that name would reach the file once private) or a path
-on another filesystem than `editor-private` is refused, naming each, and nothing
-moves. A link where a folder would be is left where it is, named, never
+on another filesystem than `editor-private`, or on another mount of its
+filesystem (a bind mount, which `st_dev` does not tell apart and `rename` cannot
+cross either; `/proc/self/mountinfo` names each), is refused, naming each, and
+nothing moves. A link where a folder would be is left where it is, named, never
 followed. Each moved folder gets mode `0700` and each moved file `0600`; one
 another account owns (a hand restore as root) keeps its owner and mode and is
 named. Nothing is reported but paths and counts, never a value. Nothing is
@@ -2804,7 +2806,8 @@ part way (its lifecycle journal still where it was built) is assembled in the
 building area from both halves and renamed into place whole. Its check refuses,
 naming each path, what would stop one of those renames: an entry in both
 halves, a link, a second name, an entry on another filesystem than
-`editor-private`, or a bundle's place in the building area already taken. The
+`editor-private` or another mount of it, or a bundle's place in the building
+area already taken. The
 next apply finishes one stopped part way, gathering each bundle from where it
 stopped, its built half's folder gone or not. This release's archiver finishes
 bundles in the building area too; one its editor left there part way (run

@@ -35,7 +35,7 @@
 // No value is ever reported, only paths.
 
 import { constants as fsConstants } from "node:fs";
-import { chmod, lstat, mkdir, open, readdir, rename, rm, rmdir, unlink } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { EDITOR_PRIVATE_STATE_FOLDER } from "@local/vibe64-execution/server/editorPrivateState";
 import { syncDirectory, writeJsonFileAtomic } from "./atomicFile.js";
@@ -103,8 +103,50 @@ function kindProblem(info) {
   return info.isSymbolicLink() ? "a link" : "not a plain file or folder";
 }
 
-// Why an entry on another filesystem is refused: a rename cannot take it there, and nothing is copied.
-const OTHER_FILESYSTEM = "on another filesystem than the editor's private state, so it is never copied there";
+// Why an entry on another filesystem, or another mount of it, is refused: a rename cannot take it there, and nothing is
+// copied.
+const OTHER_FILESYSTEM = "on another filesystem than the editor's private state, or another mount of it, so it is never " +
+  "copied there";
+
+/** The mount points /proc/self/mountinfo names, in the order they were mounted; none where there is no such file. */
+async function mountPoints() {
+  let text;
+  try {
+    text = await readFile("/proc/self/mountinfo", "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+  // Each line's fifth field, with a space, tab, newline or backslash in it written as an octal escape.
+  return text.split("\n").filter(Boolean)
+    .map(line => line.split(" ")[4].replace(/\\([0-7]{3})/gu, (_, code) => String.fromCharCode(Number.parseInt(code, 8))));
+}
+
+/**
+ * Whether an entry (its path below the state root, and its st_dev) is where no rename into the editor's private state
+ * reaches: another filesystem, or another mount of the same one (a bind mount), which st_dev does not tell apart and a
+ * rename cannot cross either (EXDEV). A path's mount is the longest mount point above it. privateInfo is the private
+ * folder's lstat, or the state root's where the folder is missing (the move makes it there); without either, nothing is
+ * compared.
+ * @param {string} systemRoot
+ * @param {import("node:fs").Stats | null} privateInfo
+ * @returns {Promise<(relative: string, dev: number) => boolean>}
+ */
+async function elsewhereThanPrivate(systemRoot, privateInfo) {
+  if (!privateInfo) return () => false;
+  const points = await mountPoints();
+  const root = await realpath(systemRoot);
+  const mountOf = relative => {
+    const file = path.join(root, relative);
+    let found = "";
+    for (const point of points) {
+      if (point.length > found.length && (file === point || file.startsWith(point.endsWith("/") ? point : `${point}/`))) found = point;
+    }
+    return found;
+  };
+  const privateMount = mountOf(EDITOR_PRIVATE_STATE_FOLDER);
+  return (relative, dev) => dev !== privateInfo.dev || mountOf(relative) !== privateMount;
+}
 
 /** What may make a plain file unfit to move: a second name. */
 function fileProblem(info) {
@@ -429,13 +471,13 @@ async function planMove(systemRoot, record) {
   const ctx = planningContext(systemRoot);
   const plan = { record: record.state, leftovers: [], gathers: [], wholes: [], emptyBackups: false };
   if (record.state === "copied") return { plan, ctx };
-  const privateInfo = await privateFolder(systemRoot) ?? await entryAt(systemRoot);
+  const elsewhere = await elsewhereThanPrivate(systemRoot, await privateFolder(systemRoot) ?? await entryAt(systemRoot));
   const moving = record.state === "moving";
   if (!moving) plan.leftovers = await copyLeftovers(ctx);
   // After the leftovers go, a store's private folder exists only once its move is done.
   const done = async folder => moving && Boolean(await entryAt(privateStatePath(systemRoot, folder)));
   const otherDevice = (relative, dev) => {
-    if (privateInfo && dev !== privateInfo.dev) ctx.refused.push(`${relative}: ${OTHER_FILESYSTEM}`);
+    if (elsewhere(relative, dev)) ctx.refused.push(`${relative}: ${OTHER_FILESYSTEM}`);
   };
   for (const store of GATHERED_STORES) {
     const gathering = privateStatePath(systemRoot, gatheringFolder(store));
@@ -663,9 +705,10 @@ async function namesIn(folder) {
  * a bundle's private part, kept in its private bundle while the bundle is built ("part"), and a bundle it moved entry
  * by entry and did not finish ("partWay", resumed in project-archives-building, where it is gathered). What would stop
  * one of the gathering's renames is refused here, before anything changes: a place already taken, an entry in both
- * halves, a link, a second name, or an entry on another filesystem than the private state (privateInfo).
+ * halves, a link, a second name, or an entry on another filesystem than the private state, or another mount of it
+ * (elsewhere, elsewhereThanPrivate's).
  */
-async function archiveStragglers(systemRoot, ctx, recorded, privateInfo) {
+async function archiveStragglers(systemRoot, ctx, recorded, elsewhere) {
   const items = [];
   const kept = privateStatePath(systemRoot, ARCHIVES_FOLDER);
   const building = privateStatePath(systemRoot, ARCHIVES_BUILDING_FOLDER);
@@ -724,7 +767,7 @@ async function archiveStragglers(systemRoot, ctx, recorded, privateInfo) {
       const info = await lstat(path.join(built, name));
       if (taken.has(name)) ctx.refused.push(`${path.join(ARCHIVES_FOLDER, item.bundle, name)}: also in its private bundle`);
       else if (!info.isDirectory() && fileProblem(info)) ctx.refused.push(`${path.join(ARCHIVES_FOLDER, item.bundle, name)}: ${fileProblem(info)}`);
-      else if (info.dev !== privateInfo.dev) ctx.refused.push(`${path.join(ARCHIVES_FOLDER, item.bundle, name)}: ${OTHER_FILESYSTEM}`);
+      else if (elsewhere(path.join(ARCHIVES_FOLDER, item.bundle, name), info.dev)) ctx.refused.push(`${path.join(ARCHIVES_FOLDER, item.bundle, name)}: ${OTHER_FILESYSTEM}`);
     }
   }
   return items;
@@ -803,7 +846,9 @@ async function removeFormerCopies(systemRoot, { apply = true, report = () => {},
     if (info && !info.isDirectory()) present.push(relative);
   }
   const ctx = planningContext(systemRoot);
-  const stragglers = copiedAll ? await archiveStragglers(systemRoot, ctx, new Set(record.copied), privateInfo) : [];
+  const stragglers = copiedAll
+    ? await archiveStragglers(systemRoot, ctx, new Set(record.copied), await elsewhereThanPrivate(systemRoot, privateInfo))
+    : [];
   for (const relative of ctx.skipped) {
     report("warning", `${relative} is not a bundle this release keeps in its finished store, nor one it can gather; it is left where it is.`);
   }
