@@ -22,6 +22,7 @@ import { gatherCredentialFacts } from "@local/vibe64-packaging/server/preflight/
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { runVibe64Command } from "@local/vibe64-execution/server";
 import { getStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
+import { privateStatePath } from "@local/vibe64-core/server/privateStores";
 import { resolveDefaultLocalEditorSystemRoot } from "@local/vibe64-core/server/studioRoots";
 
 import { PUBLISH_ACCOUNT_KINDS, PUBLISH_DESTINATION_CATALOG } from "../shared/destinationCatalog.js";
@@ -45,11 +46,18 @@ import { publishingError } from "./publishingError.js";
 
 const TWINE_VERSION = "6.1.0";
 
+/**
+ * Where publishing keeps the person's own files. Their publishing store (the passphrase-sealed keys file, its index and
+ * the licence acceptances) is in the editor's private state, which every session, agent and Preview has hidden though
+ * each runs as the editor's own account: below the state root a session could copy the keys file and guess the
+ * passphrase offline (20261203-publishing-private-store moved it from there).
+ * @param {RuntimeEnv} env
+ */
 function publishingRoots(env) {
   const systemRoot = String(getStudioProjectContext()?.systemRoot || "").trim() || resolveDefaultLocalEditorSystemRoot({ env });
   const cacheHome = String(env.XDG_CACHE_HOME || "").trim() || path.join(os.homedir(), ".cache");
   return {
-    personalRoot: path.resolve(env.VIBE64_PUBLISHING_HOME || path.join(systemRoot, "publishing")),
+    personalRoot: path.resolve(env.VIBE64_PUBLISHING_HOME || privateStatePath(systemRoot, "publishing")),
     toolchainsRoot: path.resolve(env.VIBE64_PUBLISHING_TOOLCHAINS || path.join(cacheHome, "vibe64", "publishing", "toolchains")),
     cacheRoot: path.resolve(env.VIBE64_PUBLISHING_CACHE || path.join(cacheHome, "vibe64", "publishing", "build-cache"))
   };

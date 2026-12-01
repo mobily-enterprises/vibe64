@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import upgrade from "../../packages/vibe64-core/src/server/stateUpgrades/20261203-publishing-private-store.js";
 import { movePublishingStore } from "../../packages/vibe64-core/src/server/privateStores.js";
+import { configureStudioProjectContext } from "../../packages/vibe64-core/src/server/studioProjectContext.js";
 import { publishingRoots } from "../../packages/vibe64-publishing/src/server/service.js";
 
 // Publishing kept the person's publishing store below the state root (<state root>/publishing): keys/keys.age, the npm,
@@ -65,10 +66,12 @@ async function assertMoved(f, before) {
 
 test("the publishing store's default place is the editor's private state; VIBE64_PUBLISHING_HOME still names another", async t => {
   const f = await fixture(t);
-  const env = { XDG_STATE_HOME: f.root };
-  assert.equal(publishingRoots(env).personalRoot, path.join(f.root, "vibe64", "editor-private", "publishing"));
+  // The server configures the Studio project context, whose state root publishing reads, before any feature starts.
+  configureStudioProjectContext({ env: {}, home: f.root, explicitSystemRoot: f.systemRoot,
+    explicitProjectsRoot: path.join(f.root, "projects"), explicitManagedSourceRoot: path.join(f.root, "sources") });
+  assert.equal(publishingRoots({}).personalRoot, path.join(f.systemRoot, "editor-private", "publishing"));
   const elsewhere = path.join(f.root, "my-publishing");
-  assert.equal(publishingRoots({ ...env, VIBE64_PUBLISHING_HOME: elsewhere }).personalRoot, elsewhere);
+  assert.equal(publishingRoots({ VIBE64_PUBLISHING_HOME: elsewhere }).personalRoot, elsewhere);
 });
 
 test("the check moves nothing; the apply renames the whole store into the private state, each folder 0700 and file 0600", async t => {

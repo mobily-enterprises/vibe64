@@ -30,8 +30,10 @@ phone", review the change and Save it.
 ### Publishing keys and accounts
 
 **Accounts & keys** keeps every sign-in and install key Vibe64 uses for
-publishing in one file in your home folder, encrypted under a passphrase of at
-least 12 characters (an `age` file any age tool can open). Create it once;
+publishing in one file in Vibe64's private folder in your home folder (on a
+host that keeps sessions apart, no session, agent or Preview can read it),
+encrypted under a passphrase of at least 12 characters (an `age` file any age
+tool can open). Create it once;
 afterwards **Unlock** it for 15 minutes when you add accounts or publish, and
 **Lock** it any time. Vibe64 cannot recover a forgotten passphrase.
 
