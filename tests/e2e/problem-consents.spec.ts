@@ -148,8 +148,10 @@ test("@problem-consents a host's question shows at once as a card in the chat; A
 
     // Allow: the answer goes to its own route, the card goes, and the host's words stay until Close.
     await card(ACCESS).getByRole("button", { name: "Allow", exact: true }).click();
-    await expect(answer).toContainText(`Allowed: ${ACCESS.question}`);
+    // The card is now the host's answer, titled Allowed; the question is not shown again.
+    await expect(answer.locator(".text-title-small")).toHaveText("Allowed");
     await expect(answer).toContainText(HOST_ANSWER);
+    await expect(answer).not.toContainText(ACCESS.question);
     await expect(card(ACCESS)).toHaveCount(0);
     for (const width of [360, 1280]) {
       await page.setViewportSize({ width, height: 800 });
