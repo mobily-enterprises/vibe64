@@ -97,8 +97,8 @@ function javaToolEnvironment(environment, folder) {
   };
 }
 
-async function runOrFail(argv, { cwd, env, label, runCommand = runPackagingTool }) {
-  const result = await runCommand({ command: argv[0], args: argv.slice(1), cwd, env });
+async function runOrFail(argv, { cwd, env, label, signal, runCommand = runPackagingTool }) {
+  const result = await runCommand({ command: argv[0], args: argv.slice(1), cwd, env, ...(signal ? { signal } : {}) });
   if (result?.ok !== true) {
     const exit = result?.exitCode == null ? "" : ` with exit code ${result.exitCode}`;
     throw publishError("VIBE64_PUBLISH_TOOLCHAIN_COMMAND_FAILED", `${label} failed${exit}.`, {

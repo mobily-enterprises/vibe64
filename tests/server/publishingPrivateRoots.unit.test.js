@@ -124,7 +124,7 @@ test("every credential operation names the private temporary folder to packaging
   await broker.facts({ targets: [target] });
   await broker.dryRun({ target, version: "1.0.0", artifacts: {} });
   await broker.publish({ target, version: "1.0.0", artifacts: {} });
-  await broker.createSideloadKey({ target, appName: "Shop", javaHome: "/opt/jdk" });
+  await broker.createSideloadKey({ target, appName: "Shop", javaHome: path.join(f.root, "jdk") });
   assert.deepEqual(seen, ["facts", "credentials", "dry run", "publish", "install key"].map((step) => [step, f.roots.tempRoot]));
 });
 

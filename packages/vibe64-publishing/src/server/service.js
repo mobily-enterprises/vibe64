@@ -2,7 +2,7 @@
 // licences and toolchains are theirs (one set on this computer); targets,
 // history, confirmations and results are each project's own state.
 import { createReadStream } from "node:fs";
-import { mkdir, stat } from "node:fs/promises";
+import { chmod, mkdir, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -18,9 +18,10 @@ import {
   withStageCredentials
 } from "@local/vibe64-packaging/server";
 import { createAgeStore, createRecoveryKit, restoreRecoveryKit } from "@local/vibe64-packaging/server/keys";
+import { installTwine } from "@local/vibe64-packaging/server/toolchains";
 import { gatherCredentialFacts } from "@local/vibe64-packaging/server/preflight/registries";
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
-import { runVibe64Command } from "@local/vibe64-execution/server";
+import { runtimePackBinPaths } from "@local/vibe64-execution/server";
 import { getStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 import { privateStatePath } from "@local/vibe64-core/server/privateStores";
 import { resolveDefaultLocalEditorSystemRoot } from "@local/vibe64-core/server/studioRoots";
@@ -44,13 +45,15 @@ import { publishingError } from "./publishingError.js";
 /** @typedef {import("@local/vibe64-source-editor/server/types").SourceEditorService} SourceEditorService */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 
-const TWINE_VERSION = "6.1.0";
-
 /**
  * Where publishing keeps the person's own files. Their publishing store (the passphrase-sealed keys file, its index and
  * the licence acceptances) is in the editor's private state, which every session, agent and Preview has hidden though
  * each runs as the editor's own account: below the state root a session could copy the keys file and guess the
- * passphrase offline (20261203-publishing-private-store moved it from there).
+ * passphrase offline (20261203-publishing-private-store moved it from there). So are the toolchains and the folder the
+ * tools get their throwaway homes in, since the editor runs those tools itself, with a token or an install key at hand
+ * (java, sdkmanager, apksigner, keytool, twine): a session that wrote either could have it run a tool of its own, or
+ * read the token while a tool ran. The build cache stays in the cache folder: only Stage 1 builds use it, inside
+ * units that have the private state hidden.
  * @param {RuntimeEnv} env
  */
 function publishingRoots(env) {
@@ -58,8 +61,22 @@ function publishingRoots(env) {
   const cacheHome = String(env.XDG_CACHE_HOME || "").trim() || path.join(os.homedir(), ".cache");
   return {
     personalRoot: path.resolve(env.VIBE64_PUBLISHING_HOME || privateStatePath(systemRoot, "publishing")),
-    toolchainsRoot: path.resolve(env.VIBE64_PUBLISHING_TOOLCHAINS || path.join(cacheHome, "vibe64", "publishing", "toolchains")),
-    cacheRoot: path.resolve(env.VIBE64_PUBLISHING_CACHE || path.join(cacheHome, "vibe64", "publishing", "build-cache"))
+    toolchainsRoot: path.resolve(env.VIBE64_PUBLISHING_TOOLCHAINS || privateStatePath(systemRoot, "publishing-toolchains")),
+    cacheRoot: path.resolve(env.VIBE64_PUBLISHING_CACHE || path.join(cacheHome, "vibe64", "publishing", "build-cache")),
+    tempRoot: privateStatePath(systemRoot, "publishing-tmp")
+  };
+}
+
+/**
+ * The folder the publishing tools get their throwaway homes in, made private (0700) each time it is about to be used.
+ * @param {string} folder
+ * @returns {() => Promise<string>}
+ */
+function privateFolderOf(folder) {
+  return async () => {
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    await chmod(folder, 0o700);
+    return folder;
   };
 }
 
@@ -77,34 +94,6 @@ async function publishingResult(operation) {
       ...(error?.messageCode ? { messageCode: String(error.messageCode) } : {}),
       ...(error?.details && typeof error.details === "object" ? { details: error.details } : {})
     };
-  }
-}
-
-/**
- * The Python publishing tools install through Vibe64's command gateway, with
- * the Python Vibe64 finds for project commands.
- */
-async function installTool(toolchainsRoot, command, args, timeout, runCommand) {
-  await mkdir(toolchainsRoot, { recursive: true });
-  const result = await runCommand({
-    actor: "daemon",
-    allowedRoots: [toolchainsRoot],
-    command,
-    args,
-    cwd: toolchainsRoot,
-    envPolicy: "project",
-    inheritProcessEnv: true,
-    mode: "capture",
-    purpose: "workspace-cache",
-    runtimes: ["python"],
-    timeout,
-    maxBuffer: 4 * 1024 * 1024
-  });
-  if (result?.ok !== true) {
-    throw Object.assign(
-      new Error(`Installing the Python publishing tools failed: ${String(result?.stderr || result?.error || "").trim().slice(-600)}`),
-      { code: "vibe64_publishing_toolchain_failed" }
-    );
   }
 }
 
@@ -163,9 +152,11 @@ function createPublishingPackaging() {
  * @param {ProjectService} dependencies.project
  * @param {SourceEditorService} dependencies.sourceEditor
  * @param {RuntimeEnv} dependencies.env the process environment: publishing folders, PATH and locale for the tools
- * @param {{ personalRoot: string, toolchainsRoot: string, cacheRoot: string } | null} [dependencies.roots]
+ * @param {{ personalRoot: string, toolchainsRoot: string, cacheRoot: string, tempRoot: string } | null} [dependencies.roots]
  * @param {() => string} [dependencies.now]
- * @param {typeof runVibe64Command} [dependencies.runCommand]
+ * @param {typeof import("@local/vibe64-packaging/server/stages").runPackagingTool} [dependencies.runCommand] what runs
+ *   the Python publishing tools' install (by default packaging's own runner, outside every unit: a unit has the
+ *   private state they install into hidden)
  */
 function createPublishingService({
   logger,
@@ -174,15 +165,18 @@ function createPublishingService({
   env,
   roots = null,
   now = () => new Date().toISOString(),
-  runCommand = runVibe64Command
+  runCommand
 }) {
-  const { personalRoot, toolchainsRoot, cacheRoot } = roots || publishingRoots(env);
+  const { personalRoot, toolchainsRoot, cacheRoot, tempRoot } = roots || publishingRoots(env);
+  if (!path.isAbsolute(tempRoot || "")) throw new TypeError("Publishing needs a temporary folder of its own for its tools.");
+  const tempFolder = privateFolderOf(tempRoot);
   const keys = createAgeStore({ directory: path.join(personalRoot, "keys") });
   const pythonTools = path.join(toolchainsRoot, "python-publish");
   const baseToolchains = createToolchainManager({
     personalRoot,
     toolchainsRoot,
     baseEnvironment: env,
+    tempFolder,
     now
   });
   const toolchains = createPublishingToolchains({ baseToolchains, pythonTools });
@@ -191,6 +185,7 @@ function createPublishingService({
     keys,
     packaging,
     baseEnvironment: env,
+    tempFolder,
     now
   });
   const lanShare = createLanShare({ logger });
@@ -542,16 +537,21 @@ function createPublishingService({
     return publishingResult(async () => ({ install: await toolchains.installAndroid() }));
   }
 
+  /**
+   * Installs the Python publishing tools into the toolchains folder, outside every unit, with the python3 project
+   * commands get: the host's runtime pack first, then the editor's PATH.
+   */
   function installPythonTools() {
     return publishingResult(async () => {
-      await installTool(toolchainsRoot, "python3", ["-m", "venv", pythonTools], 120_000, runCommand);
-      await installTool(
-        toolchainsRoot,
-        path.join(pythonTools, "bin", "python"),
-        ["-m", "pip", "install", "--quiet", "--disable-pip-version-check", `twine==${TWINE_VERSION}`],
-        300_000,
-        runCommand
-      );
+      await mkdir(toolchainsRoot, { recursive: true, mode: 0o700 });
+      const searchPath = [...runtimePackBinPaths("python"), env.PATH].filter(Boolean).join(path.delimiter);
+      try {
+        const tools = { directory: pythonTools, baseEnvironment: { ...env, PATH: searchPath }, tempRoot: await tempFolder() };
+        await installTwine(tools, { runCommand });
+      } catch (error) {
+        const said = String(error?.details?.output || error?.message || "").trim().slice(-600);
+        throw publishingError(`Installing the Python publishing tools failed: ${said}`, "vibe64_publishing_toolchain_failed");
+      }
       return { python: { ready: true, folder: pythonTools } };
     });
   }

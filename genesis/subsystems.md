@@ -483,7 +483,12 @@ release history, confirmations, verification and build results) and the
 personal store, `editor-private/publishing/` below the state root (the
 age-encrypted keys file and its index, and licence acceptances), which no
 session, agent or Preview can read; `20261203-publishing-private-store` moved it
-there from the state root's `publishing/`. Preflight's toolchain check, version suggestions and each
+there from the state root's `publishing/`. Beside it in the private state are
+the toolchains (`publishing-toolchains/`: the JDK, the Android SDK and the
+Python upload tools, installed outside every unit) and `publishing-tmp/`, where
+each tool the editor runs with a token or an install key gets its throwaway
+home; the build cache, which only Stage 1 builds use inside units, stays in the
+cache folder (`~/.cache/vibe64/publishing/build-cache`). Preflight's toolchain check, version suggestions and each
 target's latest outcome look through the whole release history, not only its
 newest records, so dry runs never push the last successful release out of
 view; the history store reads each record file once per process. It reads the

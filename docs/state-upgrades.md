@@ -2937,6 +2937,19 @@ stopped. Focused evidence: `publishingPrivateStoreUpgrade.unit.test.js`,
 Putting the release before back after this upgrade: it does not start (the
 ledger is newer, or records this upgrade begun).
 
+The same release keeps the publishing toolchains (Java, the Android SDK and the
+Python upload tools, which the editor runs itself with a token or an install key
+at hand) in `editor-private/publishing-toolchains/`, and the throwaway homes
+those tools get in `editor-private/publishing-tmp/`, rather than in
+`~/.cache/vibe64/publishing/toolchains` and the process's `TMPDIR`, which every
+session writes. Nothing moves them: the old
+`~/.cache/vibe64/publishing/toolchains` folder is left where it is, nothing reads
+it any more, and it can be deleted. The Packages page shows the Android build
+tools and the Python tools as not set up until the person sets them up again,
+which downloads them into the new place. `VIBE64_PUBLISHING_TOOLCHAINS` still
+names another folder, and the build cache stays in
+`~/.cache/vibe64/publishing/build-cache`.
+
 ## Auto plan handoff (no upgrade)
 
 The saved Auto request (`assistant_routing_request`, schema version 7) may hold

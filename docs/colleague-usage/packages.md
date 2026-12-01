@@ -147,7 +147,8 @@ Package registries Vibe64 releases to:
   earlier version (npm versions cannot be replaced).
 - **PyPI** (or TestPyPI): a `python-dist` package's sdist and wheel pass
   `twine check` first. Versions use PyPI's spelling, so `1.5.0-rc.1` is
-  published as `1.5.0rc1`. Undo means yanking the release on pypi.org, which
+  published as `1.5.0rc1`. Vibe64 installs twine once, into its private
+  folder, when it sets up the Python publishing tools. Undo means yanking the release on pypi.org, which
   Vibe64 links to; a file name can never be reused.
 - **GitHub Releases**: the built files are attached to the release of the tag
   Vibe64 put on your saved commit, as draft, prerelease or latest. Undo means
@@ -171,12 +172,13 @@ Package registries Vibe64 releases to:
   with exactly those and stops if the lockfile disagrees.
 - The build needs Java 21 and the Android SDK (platform 36). Vibe64 shows the
   Android SDK licence; only after **you** accept it does it download the SDK
-  into a folder in your home directory. It never accepts the licence for you.
+  into Vibe64's private folder in your home folder. It never accepts the
+  licence for you.
   The first build downloads about 2 GB in all and needs about 2 GB of free
   memory; later builds take a minute or two.
 - The card lists three one-time tasks in order. **Android build tools → Set
   up** shows Google's licence in full; **Accept and download** records your
-  acceptance and downloads Java and the SDK into your user cache folder.
+  acceptance and downloads Java and the SDK into Vibe64's private folder.
   **Install key → Create** makes the app's **install key** in your publishing
   keys. **Recovery kit → Save kit** downloads a kit that includes it. Preflight
   stops a phone release until all three are done.
