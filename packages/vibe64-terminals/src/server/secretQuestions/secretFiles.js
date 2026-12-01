@@ -2,16 +2,17 @@ import { chmod, lstat, mkdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { vibe64Error } from "@local/vibe64-core/server/core";
-import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
-import { prepareSessionTempFolder } from "@local/vibe64-runtime/server/sessionTempFolder";
-import { SECRET_QUESTIONS_FOLDER } from "../../shared/secretQuestions.js";
+import { prepareSessionTempFolder, sessionSecretsPath } from "@local/vibe64-runtime/server/sessionTempFolder";
 
-// The files that hold the values a person gives a session's secret questions: one per name in `secrets`, a folder of
-// the session's temporary folder (its AI's TMPDIR) that only this account enters (0700), each file only this account
-// reads (0600). On a managed host the temporary folder is 2770 with a default ACL for the vibe64 group: a folder made
-// 0700 there takes that ACL with an empty mask, so the group reaches nothing, and nothing repairs it afterwards. A
-// value is written atomically, never through a link or over anything but a file. Archive, renewal and project
-// deletion remove the temporary folder, and these files with it.
+// The files that hold the values a person gives a session's secret questions: one per name in the session's folder of
+// the sessions' secrets folder, beside the sessions' temporary folders (sessionSecretsPath; Execution's
+// sessionSecrets.js), each folder only this account enters (0700), each file only this account reads (0600). On a
+// managed host every session runs as this account, so modes keep no session from another's values: the exec helper
+// shows each unit only its own session's folder of them, read-only, and none of the rest. There the temporary folder is
+// 2770 with a default ACL for the vibe64 group: a folder made 0700 there takes that ACL with an empty mask, so the group
+// reaches nothing, and nothing repairs it afterwards. A value is written atomically, never through a link or over
+// anything but a file. Archive, renewal and project deletion remove the session's folder of values with its temporary
+// folder.
 
 /** The process's own uid, which the secrets folder must have. */
 function processUid() {
@@ -21,7 +22,7 @@ function processUid() {
 
 /** The file that holds `name`'s value for the session whose managed source is `sourceRoot`. */
 function secretFilePath(sourceRoot, name) {
-  return path.join(sessionTempPath(sourceRoot), SECRET_QUESTIONS_FOLDER, name);
+  return path.join(sessionSecretsPath(sourceRoot), name);
 }
 
 function refused(message) {
@@ -29,7 +30,7 @@ function refused(message) {
 }
 
 /**
- * The secrets folder as it is: null when missing, else a folder of this account's that nobody else enters.
+ * A folder of the values as it is: null when missing, else a folder of this account's that nobody else enters.
  * @param {string} folder
  */
 async function checkedFolder(folder) {
@@ -46,28 +47,36 @@ async function checkedFolder(folder) {
 }
 
 /**
- * Writes `value` as `name`'s file, making the session's temporary folder and its secrets folder when missing.
+ * Makes `folder` when missing, exactly 0700, and checks it as checkedFolder does.
+ * @param {string} folder
+ */
+async function ownFolder(folder) {
+  if (await checkedFolder(folder)) return;
+  try {
+    await mkdir(folder, { mode: 0o700 });
+    // Exactly 0700: below the setgid temporary folder it would take the setgid bit too.
+    await chmod(folder, 0o700);
+  } catch (error) {
+    if (error?.code !== "EEXIST") throw error;
+  }
+  await checkedFolder(folder);
+}
+
+/**
+ * Writes `value` as `name`'s file, making the session's temporary folder, the sessions' secrets folder and the
+ * session's folder there when missing.
  * @param {string} sourceRoot the session's managed source
  * @param {string} name a name the session asked
  * @param {string} value
  * @returns {Promise<string>} the file's path
  */
 async function writeSecretFile(sourceRoot, name, value) {
-  const tempPath = await prepareSessionTempFolder(sourceRoot);
-  if (!tempPath) {
+  if (!await prepareSessionTempFolder(sourceRoot)) {
     throw vibe64Error("This session's folder is gone, so its value can't be kept.", "vibe64_secret_question_session_gone", { status: 409 });
   }
-  const folder = path.join(tempPath, SECRET_QUESTIONS_FOLDER);
-  if (!await checkedFolder(folder)) {
-    try {
-      await mkdir(folder, { mode: 0o700 });
-      // Exactly 0700: below the setgid temporary folder it would take the setgid bit too.
-      await chmod(folder, 0o700);
-    } catch (error) {
-      if (error?.code !== "EEXIST") throw error;
-    }
-    await checkedFolder(folder);
-  }
+  const folder = sessionSecretsPath(sourceRoot);
+  await ownFolder(path.dirname(folder));
+  await ownFolder(folder);
   const filePath = path.join(folder, name);
   const existing = await lstat(filePath).catch((error) => {
     if (error?.code === "ENOENT") return null;
@@ -85,8 +94,8 @@ async function writeSecretFile(sourceRoot, name, value) {
  * @param {string} sourceRoot @param {string} name
  */
 async function removeSecretFile(sourceRoot, name) {
-  const folder = path.join(sessionTempPath(sourceRoot), SECRET_QUESTIONS_FOLDER);
-  if (!await checkedFolder(folder)) return false;
+  const folder = sessionSecretsPath(sourceRoot);
+  if (!await checkedFolder(path.dirname(folder)) || !await checkedFolder(folder)) return false;
   const filePath = path.join(folder, name);
   const entry = await lstat(filePath).catch((error) => {
     if (error?.code === "ENOENT") return null;

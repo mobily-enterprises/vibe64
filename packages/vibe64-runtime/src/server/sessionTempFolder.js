@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { sessionTempPath, sessionTempRoot } from "@local/vibe64-core/server/sessionSourcePath";
+import { sessionSecretsFolder } from "@local/vibe64-execution/server/sessionSecrets";
 
 // A session's own temporary folder, `v64s-<key>` in the editor's own temporary
 // folder (sessionTempPath). Its AI's commands get it as TMPDIR, so their
@@ -86,27 +87,52 @@ async function prepareSessionTempFolder(sourcePath = "") {
 }
 
 /**
- * Removes the session's temporary folder and everything in it (a link in its
- * place is removed, never followed). Anything another account put in its place
- * is left alone.
- * @param {string} sourcePath the session's managed source
+ * Removes `folder` and everything in it (a link in its place is removed, never
+ * followed), when it is this account's; false when it is missing or another
+ * account's, which is left alone.
+ * @param {string} folder
  */
-async function removeSessionTempFolder(sourcePath = "") {
-  const tempPath = sessionTempPath(sourcePath);
-  if (!tempPath) return false;
-  const entry = await lstat(tempPath).catch((error) => {
+async function removeOwnFolder(folder) {
+  const entry = await lstat(folder).catch((error) => {
     if (error?.code === "ENOENT") return null;
     throw error;
   });
   const uid = processUid();
   if (!entry || (uid !== null && entry.uid !== uid)) return false;
-  await rm(tempPath, { force: true, maxRetries: 20, recursive: true, retryDelay: 100 });
+  await rm(folder, { force: true, maxRetries: 20, recursive: true, retryDelay: 100 });
   return true;
+}
+
+/**
+ * The folder that holds the private values a person gave the session's secret
+ * questions: beside its temporary folder, in the sessions' secrets folder,
+ * which no other session's units see (Execution's sessionSecrets.js).
+ * @param {string} sourcePath the session's managed source
+ */
+function sessionSecretsPath(sourcePath = "") {
+  const tempPath = sessionTempPath(sourcePath);
+  return tempPath ? sessionSecretsFolder(tempPath) : "";
+}
+
+/**
+ * Removes the session's temporary folder and everything in it, and the
+ * session's given values with it (sessionSecretsPath). A link in either place
+ * is removed, never followed; anything another account put there is left
+ * alone. True when the temporary folder was removed.
+ * @param {string} sourcePath the session's managed source
+ */
+async function removeSessionTempFolder(sourcePath = "") {
+  const tempPath = sessionTempPath(sourcePath);
+  if (!tempPath) return false;
+  await removeOwnFolder(sessionSecretsFolder(tempPath));
+  return removeOwnFolder(tempPath);
 }
 
 export {
   assertSessionTempFolderFits,
   assertSessionTempRootFits,
   prepareSessionTempFolder,
-  removeSessionTempFolder
+  processUid,
+  removeSessionTempFolder,
+  sessionSecretsPath
 };

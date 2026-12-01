@@ -9,10 +9,8 @@ import { isRecord, isTime, text } from "./metadataValues.js";
 
 const SECRET_QUESTIONS_METADATA = "secret_questions";
 const SECRET_QUESTIONS_SCHEMA = "vibe64.secret-questions.v1";
-// The folder below the session's temporary folder (its AI's TMPDIR) that holds the given values, one file per name.
-const SECRET_QUESTIONS_FOLDER = "secrets";
 const SECRET_QUESTION_LIMITS = Object.freeze({
-  // A name is a file's name in the secrets folder, and Env's names are not bounded.
+  // A name is a file's name in the session's folder of values, and Env's names are not bounded.
   nameCharacters: 128,
   // What the card shows the person: what the value is and what the AI needs it for.
   labelCharacters: 200,
@@ -81,7 +79,6 @@ function pendingSecretQuestions(questions) {
 }
 
 export {
-  SECRET_QUESTIONS_FOLDER,
   SECRET_QUESTIONS_METADATA,
   SECRET_QUESTIONS_SCHEMA,
   SECRET_QUESTION_LIMITS,

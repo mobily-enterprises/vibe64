@@ -31,6 +31,7 @@ can measure their simultaneous memory use and retain a trustworthy final peak.
 - `packages/vibe64-execution/src/host/hostSettings.js`
 - `packages/vibe64-execution/src/host/editorPrivateState.js`
 - `packages/vibe64-execution/src/host/workspaceHiddenFolders.js`
+- `packages/vibe64-execution/src/host/sessionSecrets.js`
 - `packages/vibe64-execution/src/host/executionReceipts.js`
 - `packages/vibe64-execution/src/host/executionState.js`
 - `packages/vibe64-execution/src/server/policy/cwdPolicy.js`
@@ -171,6 +172,18 @@ left the directory to the daemon; the next start takes it back. The helper
 reads the runner's result the same way, only as the target user's regular
 `result.json` in that receipt within a size limit; a link, FIFO or anything
 else there counts as no result.
+
+Each receipt of the daemon's executions is the daemon's, and every session runs
+as the daemon, so the receipts directory alone would let a session list every
+other execution's receipt, read its command with its whole environment before
+its runner took it, and read a service's private directory while it ran. So
+every execution for the daemon or a person sees the receipts directory as an
+empty, read-only folder (`TemporaryFileSystem=`) with only its own receipt bound
+back (`BindPaths=`), where its runner reads its command and leaves its result
+and a service keeps its private directory (`executionReceiptLines`); inside the
+unit the directory is a mount point, which `rename(2)` refuses, and the runtime
+directory above it is in root's `/run`. A Staging application's receipts are
+already in root's own directory, which its account only traverses.
 
 A detached execution's receipt also holds its private directory, created for
 its target user with mode `0700` and named to the unit as
@@ -622,7 +635,18 @@ editor runs for one service (its administration over its socket) names that
 folder as its command's `serviceFolder`, which only the daemon's own commands
 may name. Root refuses a folder the settings do not name for a managed service,
 or one that is not a plain folder of the daemon's directly below the services
-folder, reached without a link. Every unit the helper starts, executions, managed services and
+folder, reached without a link. The values a person gives a session's secret
+questions are the daemon's files too, in the session's folder of the sessions'
+secrets folder (`v64-session-secrets/<the session's temporary folder's name>`
+in the workspace's temporary folder, Execution's `sessionSecrets.js`): every
+unit for the daemon or a person, executions and managed services alike, sees
+that folder as an empty, read-only folder with, for an execution whose `TMPDIR`
+is a session's temporary folder (as `sessionTempDirectory` checks it), only that
+session's folder bound back, read-only (`sessionSecretsLines`). Root makes the
+folder, and the session's, where missing before it starts the unit, so a value
+given while the unit runs appears there, and a unit that started before another
+session's value was given sees none of it; the workspace's temporary folder
+above is pinned by every unit, so no session moves either out of view. Every unit the helper starts, executions, managed services and
 staging services alike, also hides the host provider's runtime folder
 (`HOST_PROVIDER_RUNTIME_LINE` in `systemdUnits.js`), where the agent of the
 provider that made the machine hands the editor's own service credentials as

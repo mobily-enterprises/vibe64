@@ -221,6 +221,26 @@ function openManagedExecutionReceipts(directory = "", {
   };
 }
 
+// The workspace's receipts' folder is root's, and its shared group's to list (each execution's target user traverses
+// it to its own receipt), and each receipt of the daemon's executions is the daemon's, which every session runs as: a
+// session listed every other execution's receipt, read its command, with its whole environment, before its runner took
+// it, and read a service's private folder while the service ran. So every unit for the daemon or a person sees the
+// folder as an empty, read-only folder with its own receipt alone bound back, where its runner reads its command and
+// leaves its result, and a service keeps its private folder. Inside the unit the folder is a mount point, which
+// rename(2) refuses (EBUSY); the runtime folder above it is in root's /run.
+/**
+ * The unit lines that keep every other execution's receipt from what a unit runs.
+ * @param {{ username?: string }} owner the workspace daemon's account
+ * @param {string} receiptRoot this execution's own receipt, directly in the workspace's receipts' folder
+ */
+function executionReceiptLines(owner = {}, receiptRoot = "") {
+  const executions = path.join(managedExecutionRuntimeBase(owner), "executions");
+  if (path.dirname(receiptRoot) !== executions || path.basename(receiptRoot) !== managedExecutionId(path.basename(receiptRoot))) {
+    throw new Error("Vibe64 exec helper rejected a receipt outside the workspace's receipts' folder.");
+  }
+  return [`TemporaryFileSystem=${executions}:ro`, `BindPaths=${receiptRoot}`];
+}
+
 function readManagedExecutionResult(owner = {}, executionId = "") {
   const receipts = openAllExecutionReceipts(owner);
   try {
@@ -244,6 +264,7 @@ function writeManagedExecutionResult(executionRoot = "", result = {}) {
 
 export {
   ensureWorkspaceRuntimeBase,
+  executionReceiptLines,
   openAllExecutionReceipts,
   openStagingExecutionReceipts,
   openManagedExecutionReceipts,

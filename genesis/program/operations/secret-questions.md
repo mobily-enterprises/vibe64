@@ -57,10 +57,12 @@ The person's card uses `POST /api/app/:slug/vibe64/sessions/:sessionId/secrets/:
 the signed-in person, refused for a session that isn't open and for a name it
 isn't waiting for. A value is a string that is not blank, at most 16 KiB in
 UTF-8, sent only in the body and never repeated by a refusal. A given value is
-written atomically, as 0600, to `<the session's temporary folder>/secrets/<NAME>`
-(the folder 0700, exactly, so a setgid temporary folder's bit and its default
-ACL's group reach nothing); a link or anything but a file in its place, or a
-secrets folder that is a link, another account's or one others may enter, is
+written atomically, as 0600, to `v64-session-secrets/<the session's temporary
+folder's name>/<NAME>` beside the sessions' temporary folders, in the editor's
+own temporary folder (`sessionSecretsPath`; Execution's `sessionSecrets.js`),
+each folder 0700, exactly, so a setgid temporary folder's bit and its default
+ACL's group reach nothing; a link or anything but a file in its place, or a
+folder of values that is a link, another account's or one others may enter, is
 refused and never followed. The main chat's AI is then told only the name and
 the file, with "use it by path (for example `$(cat <file>)` inside a command,
 or a tool's file option); never print, echo, log or commit it" (`noteMainChat`,
@@ -70,10 +72,15 @@ answer or Git.
 
 The files go with the session's temporary folder: `forget`, archive (**Archive
 session**, which closes it), renewal and project deletion, which removes each
-active session's temporary folder before its namespace. Every session of a
-workspace runs as one account, so a 0600 file separates the value from the
-chat and records, not from another session; an AI that prints the file puts
-the value in its own transcript.
+active session's temporary folder, and its folder of values with it, before its
+namespace. On a managed host every session of a workspace runs as one account,
+so a file's mode keeps no session from another's: the exec helper shows every
+unit it starts for the daemon or a person the sessions' secrets folder as an
+empty, read-only folder, with only the folder of the session whose temporary
+folder is the unit's TMPDIR bound back, read-only. Another session's commands,
+Preview and agents, whether they started before the value was given or after,
+see none of it, and the session's own commands read its values by the path the
+AI is told. An AI that prints the file puts the value in its own transcript.
 
 The header shows **Private value asked** (or **N private values asked**) while
 any waits; its card lists each with its label, a masked field

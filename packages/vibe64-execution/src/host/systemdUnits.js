@@ -17,6 +17,7 @@ import { managedExecutionPayloadFolderLines } from "./helperPayload.js";
 import { canonicalPath, relativePathParts } from "./hostFiles.js";
 import { helperSystemdUnitRoot, RUNTIME_PACK_ROOT_ENV } from "./hostSettings.js";
 import { managedServicesLines, stagingWorkspaceAreaLines } from "./workspaceHiddenFolders.js";
+import { sessionSecretsLines } from "./sessionSecrets.js";
 
 // The host provider's runtime folder: where the agent of the provider that made the machine hands the editor's own
 // service what it alone may read, credentials among them, as files of the workspace's own account, which every agent,
@@ -239,6 +240,7 @@ function serviceAccountUnitLines(owner = {}, { serviceFolder = "", settings = {}
     ...managedExecutionPayloadFolderLines(owner),
     ...stagingWorkspaceAreaLines(owner, settings),
     ...managedServicesLines(owner, { serviceFolder }),
+    ...sessionSecretsLines(owner),
     HOST_PROVIDER_RUNTIME_LINE
   ];
 }

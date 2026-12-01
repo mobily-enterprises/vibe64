@@ -10,9 +10,11 @@ import {
   helperChildEnv,
   helperCommandPath,
   helperSettings,
+  managedExecutionRuntimeBase,
   parseEnvironmentFile
 } from "../../packages/vibe64-execution/src/host/commandEnvironment.js";
-import { openManagedExecutionReceipts } from "../../packages/vibe64-execution/src/host/executionReceipts.js";
+import { executionReceiptLines, openManagedExecutionReceipts } from "../../packages/vibe64-execution/src/host/executionReceipts.js";
+import { sessionSecretsFolder, sessionSecretsLines } from "../../packages/vibe64-execution/src/host/sessionSecrets.js";
 import { ensureOwnedFolders } from "../../packages/vibe64-execution/src/host/hostFiles.js";
 import {
   managedExecutionOomBoundary,
@@ -1338,6 +1340,23 @@ test("every unit sees only its own session's given values, and every execution o
     startScript: `${services}/postgresql/start`, unitName: "vibe64-managed-acme-postgresql.service",
     workingDirectory: `${services}/postgresql` }).split("\n");
   assert.ok(unit.includes(`TemporaryFileSystem=${MANAGED_ROOT}/acme/tmp/v64-session-secrets:ro`), unit.join("\n"));
+  const values = path.join(MANAGED_ROOT, "acme", "tmp", "v64-session-secrets");
+  const session = path.join(MANAGED_ROOT, "acme", "tmp", "v64s-0123456789ab");
+  assert.equal(sessionSecretsFolder(session), path.join(values, "v64s-0123456789ab"));
+  assert.deepEqual(sessionSecretsLines(owner), [`TemporaryFileSystem=${values}:ro`]);
+  assert.deepEqual(sessionSecretsLines(owner, session),
+    [`TemporaryFileSystem=${values}:ro`, `BindReadOnlyPaths=${values}/v64s-0123456789ab`]);
+  for (const notASession of ["relative/v64s-0123456789ab", `${MANAGED_ROOT}/acme/tmp`, `${MANAGED_ROOT}/acme/tmp/v64s-x`]) {
+    assert.throws(() => sessionSecretsLines(owner, notASession), /session's own temporary folder/u, notASession);
+  }
+  const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const executions = path.join(managedExecutionRuntimeBase(owner), "executions");
+  const othersExecutions = path.join(managedExecutionRuntimeBase({ username: daemonUser("other") }), "executions");
+  assert.deepEqual(executionReceiptLines(owner, `${executions}/${id}`),
+    [`TemporaryFileSystem=${executions}:ro`, `BindPaths=${executions}/${id}`]);
+  for (const notItsOwn of [`${othersExecutions}/${id}`, `${executions}/x`, executions]) {
+    assert.throws(() => executionReceiptLines(owner, notItsOwn), /receipt|execution id/u, notItsOwn);
+  }
   const source = await helperSource();
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : sessionSecretsLines\(owner, sessionTemp\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);

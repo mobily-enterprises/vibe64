@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, rmdir, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -14,7 +14,7 @@ import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectR
 import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
 import { flushSessionTimeline } from "@local/vibe64-core/server/sessionTimeline";
 import { readSessionTimeline } from "@local/vibe64-core/server/sessionTimelineCli";
-import { prepareSessionTempFolder, removeSessionTempFolder } from "@local/vibe64-runtime/server/sessionTempFolder";
+import { prepareSessionTempFolder, removeSessionTempFolder, sessionSecretsPath } from "@local/vibe64-runtime/server/sessionTempFolder";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import {
   SECRET_QUESTIONS_METADATA,
@@ -33,8 +33,8 @@ import { testRouteApp } from "./vibe64RouteTestHelpers.js";
 
 // Secret questions end to end on real session records: the session's AI asks for a private value through the real
 // vibe64-helper, the person gives it (or declines) on the session's routes as the signed-in person, the value goes to
-// a 0600 file in a 0700 folder of the session's temporary folder and nowhere else, and the AI is told only its name
-// and file. The owner asked for it back on 30 Nov 2026: the private workflow input it replaces was deleted by accident.
+// a 0600 file in the session's 0700 folder of the sessions' secrets folder and nowhere else, and the AI is told only its
+// name and file. The owner asked for it back on 30 Nov 2026: the private workflow input it replaces was deleted by accident.
 
 const execFileAsync = promisify(execFile);
 const SESSION = "2026-11-30_10-00-00";
@@ -52,6 +52,10 @@ async function fixture(t, { noteMainChat } = {}) {
   t.after(async () => {
     for (const id of [SESSION, OTHER]) await removeSessionTempFolder(sourceOf(id));
     await rm(root, { recursive: true, force: true });
+    // The sessions' secrets folder beside the sessions' temporary folders, once this file's sessions' folders are gone.
+    await rmdir(path.dirname(sessionSecretsPath(sourceOf(SESSION)))).catch((error) => {
+      if (!["ENOENT", "ENOTEMPTY"].includes(error.code)) throw error;
+    });
   });
   const store = createVibe64SessionStore({ projectContextRoot: root, projectRuntimeRoot: runtimeRoot });
   for (const id of [SESSION, OTHER]) {
@@ -72,7 +76,7 @@ async function fixture(t, { noteMainChat } = {}) {
   return {
     root, runtimeRoot, store, sourceOf, events, notes, secretQuestions, inProject,
     questions: async (id = SESSION) => readSecretQuestions(await store.readMetadataValue(id, SECRET_QUESTIONS_METADATA)),
-    fileOf: (name, id = SESSION) => path.join(sessionTempPath(sourceOf(id)), "secrets", name)
+    fileOf: (name, id = SESSION) => path.join(sessionSecretsPath(sourceOf(id)), name)
   };
 }
 
@@ -395,14 +399,13 @@ test("a given value reaches only its file: never the metadata, the chat, the tim
   await assert.rejects(git("grep", "-I", "--untracked", "-e", SENTINEL), { code: 1 });
   assert.equal((await git("log", "--all", "-p")).stdout.includes(SENTINEL), false);
   // Every file the fixture holds (the session records, the runtime state, the source and its Git objects as stored),
-  // and every file in the session's temporary folder but the two values' own.
+  // and every file in the session's temporary folder; the values are in the session's folder of them alone.
   const filesBelow = async (folder) => (await readdir(folder, { recursive: true, withFileTypes: true }))
     .filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
-  const temp = sessionTempPath(source);
-  const files = [...await filesBelow(f.root), ...(await filesBelow(temp)).filter((file) => path.dirname(file) !== path.join(temp, "secrets"))];
+  const files = [...await filesBelow(f.root), ...await filesBelow(sessionTempPath(source))];
   assert.ok(files.length > 10, `searched ${files.length} files`);
   for (const file of files) assert.equal((await readFile(file)).includes(SENTINEL), false, `the value reached ${file}`);
-  assert.deepEqual((await readdir(path.join(temp, "secrets"))).sort(), ["API_TOKEN", "DATABASE_PASSWORD"]);
+  assert.deepEqual((await readdir(sessionSecretsPath(source))).sort(), ["API_TOKEN", "DATABASE_PASSWORD"]);
 });
 
 test("under the managed creation rules the secrets folder stays 0700 and each file 0600, which preparing the folder again leaves alone, and a link or folder in their place is refused", async (t) => {
@@ -460,25 +463,26 @@ test("under the managed creation rules the secrets folder stays 0700 and each fi
   await assert.rejects(f.inProject(() => f.secretQuestions.forget(SESSION, { name: "FOLDERED", actor: ADA })),
     { code: "vibe64_secret_question_file_invalid" });
 
-  // A secrets folder that is a link, or that others may enter, is refused before anything is written.
-  const otherTemp = await prepareSessionTempFolder(f.sourceOf(OTHER));
+  // A session's folder of values that is a link, or that others may enter, is refused before anything is written.
+  const otherValues = sessionSecretsPath(f.sourceOf(OTHER));
   const elsewhere = path.join(f.root, "elsewhere");
   await mkdir(elsewhere);
-  await symlink(elsewhere, path.join(otherTemp, "secrets"));
+  await symlink(elsewhere, otherValues);
   await ask(f, "OTHER_KEY", "A key", OTHER);
   await assert.rejects(f.inProject(() => f.secretQuestions.give(OTHER, { name: "OTHER_KEY", value: SENTINEL, actor: ADA })),
     { code: "vibe64_secret_question_file_invalid" });
   assert.deepEqual(await readdir(elsewhere), []);
-  await rm(path.join(otherTemp, "secrets"));
-  await mkdir(path.join(otherTemp, "secrets"), { mode: 0o750 });
-  await chmod(path.join(otherTemp, "secrets"), 0o750);
+  await rm(otherValues);
+  await mkdir(otherValues, { mode: 0o750 });
+  await chmod(otherValues, 0o750);
   await assert.rejects(f.inProject(() => f.secretQuestions.give(OTHER, { name: "OTHER_KEY", value: SENTINEL, actor: ADA })),
     { code: "vibe64_secret_question_file_invalid" });
-  assert.deepEqual(await readdir(path.join(otherTemp, "secrets")), []);
+  assert.deepEqual(await readdir(otherValues), []);
 
   // The session's temporary folder goes, with its values, when the session is archived, renewed or closed.
   assert.equal(await removeSessionTempFolder(source), true);
   await assert.rejects(lstat(sessionTempPath(source)), { code: "ENOENT" });
+  await assert.rejects(lstat(sessionSecretsPath(source)), { code: "ENOENT" });
 });
 
 // On a managed host every session runs as the workspace's daemon, so a file of the daemon's is every session's to read:
