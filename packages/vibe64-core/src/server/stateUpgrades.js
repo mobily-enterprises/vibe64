@@ -351,6 +351,7 @@ async function runStateUpgrades({
       }
     }
     const pending = upgrades.slice(ledger.applied.length);
+    const pendingUpgrades = pending.map(upgrade => upgrade.id);
     report("info", `${pending.length} pending state upgrade(s).`);
     if (ledger.begun) {
       report("info", `${ledger.begun.id} began in an earlier apply that stopped part way; this release runs it again, and no ` +
@@ -369,6 +370,9 @@ async function runStateUpgrades({
       projectsRoot,
       managedSourceRoot,
       apply: write,
+      // Each upgrade's check leaves what an earlier upgrade converts to that upgrade only while it is among these, still
+      // to run in this apply, and otherwise refuses it as its apply does, before the first change.
+      pendingUpgrades,
       backupRoot: path.join(backupsFor(upgrade), upgrade.id, backupSuffix),
       ...(plans.has(upgrade.id) && !backupSuffix ? { plan: plans.get(upgrade.id) } : {}),
       report: (level, message) => report(level, `${upgrade.id}: ${message}`)
@@ -386,13 +390,13 @@ async function runStateUpgrades({
         apply,
         "before-continuity-bootstrap"
       );
-      return { pending: pending.map(upgrade => upgrade.id), applied: [] };
+      return { pending: pendingUpgrades, applied: [] };
     }
     try {
       // Check all pending work before the first mutation. Apply re-reads each input, unless its upgrade's check kept
       // what it prepared and nothing it read has changed since.
       for (const upgrade of pending) await run(upgrade, false);
-      if (!apply) return { pending: pending.map(upgrade => upgrade.id), applied: [] };
+      if (!apply) return { pending: pendingUpgrades, applied: [] };
       const applied = [];
       for (const upgrade of pending) {
         // Recorded as begun before its first change: from here on no earlier release starts on this state, and a

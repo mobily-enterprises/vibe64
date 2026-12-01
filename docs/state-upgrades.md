@@ -57,7 +57,12 @@ earlier release refuses that ledger (releases 19 and 20 require a `completedAt`
 on every entry), so none starts on state an apply has begun changing; the next
 apply runs that upgrade again, keeping its `begunAt`, and records it completed.
 A check changes nothing and records nothing, so a refused check leaves the
-release before free to start. A host that puts a release back after a failed
+release before free to start. A check therefore refuses what its apply would
+refuse. State in a format an earlier upgrade converts is left to that upgrade
+only while it is still to run in the same apply: the runner gives each upgrade
+the ids still pending (`pendingUpgrades`, this one's included), and a check that
+finds such state with its converting upgrade already recorded refuses it,
+naming it, as the apply does. A host that puts a release back after a failed
 start also reads its own forward-only mark, which the host's start writes before
 the apply. Each upgrade's apply must
 therefore resume from wherever an apply stopped: write each step so a rerun
@@ -2327,7 +2332,8 @@ which this release never reads. Both are kept under
 record, `after/` the new file and the note) until backup retention removes a
 completed upgrade's backups, 14 days after it completed and after their newest
 file changed. A chat still in the per-turn layout is
-`20261002-session-conversations`'s, which runs first.
+`20261002-session-conversations`'s, which runs first; once that upgrade is
+recorded, such a chat is refused, by the check as by the apply.
 
 Check is read-only and reports, per project, how many chats it would convert.
 A standalone check converts and compares every chat, archived ones included,
@@ -2501,8 +2507,10 @@ The originals are kept under `upgrades/backups/20261129-chat-history-segments/`
 until backup retention removes them.
 
 Check is read-only and reports, per project, how many chats it would convert,
-counting the chats the upgrades before it still have to convert (`transcript.json`
-that is not 20261124's note, or the per-turn layout), which an apply refuses. A
+counting the chats the upgrades before it still have to convert in the same apply
+(`transcript.json` that is not 20261124's note, or the per-turn layout), which an
+apply refuses; once `20261124-chat-transcript-log` is recorded, the check refuses
+them too. A
 rerun after it finished changes nothing: a current file of version 3 is
 converted already.
 
@@ -2584,8 +2592,10 @@ removes them. A chat with 64 turns or fewer becomes a version 4 current file
 alone.
 
 Check is read-only and reports, per project, how many chats it would convert,
-counting the chats the upgrades before it still have to convert, which an apply
-refuses. A rerun after it finished changes nothing: a version 4 current file is
+counting the chats the upgrades before it still have to convert in the same
+apply, which an apply refuses; once `20261129-chat-history-segments` is
+recorded, the check refuses them too. A rerun after it finished changes nothing:
+a version 4 current file is
 converted already.
 
 This release reads both versions, so a workspace never depends on the order in

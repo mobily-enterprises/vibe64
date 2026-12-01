@@ -9,11 +9,15 @@ import { createVibe64SessionStore } from "./sessionStore.js";
  * An upgrade of every chat, in every project's active, closing and archived sessions and prepared renewal archives,
  * through Core's publisher, which backs up each original and each replacement before the first change and publishes
  * in the order the preparation gives.
- * @param {{ systemRoot: string, apply: boolean, backupRoot: string, report: (level: string, message: string) => void }} context
+ * A chat in the layout the upgrade before this one converts (converter) is left to that upgrade only by a check while
+ * it is still to run in the same apply (pendingUpgrades, the runner's); otherwise a check refuses it as an apply does.
+ * @param {{ systemRoot: string, apply: boolean, backupRoot: string, pendingUpgrades?: string[], report: (level: string, message: string) => void }} context
+ * @param {string} converter the id of the upgrade before this one that converts chats
  * @param {(store: import("./types.js").Vibe64SessionStore, options: object) => Promise<{ updates: object[], reusable: boolean, message: string }>} prepareProject
- *   one project's preparation, given `{ temporaryRoot, apply, stage, publishedEarlier }`
+ *   one project's preparation, given `{ temporaryRoot, apply, stage, publishedEarlier, earlierPending }`
  */
-async function upgradeEveryChat(context, prepareProject) {
+async function upgradeEveryChat(context, converter, prepareProject) {
+  const earlierPending = Boolean(context.pendingUpgrades?.includes(converter));
   // A rollout's rollback can start the previous release on a workspace whose apply stopped part way: that release
   // refuses the chats already converted but may write to the others and start new ones, which the stopped run's
   // manifest would refuse ("differs from both upgrade copies") or leave unconverted after recording the upgrade. So
@@ -44,7 +48,7 @@ async function upgradeEveryChat(context, prepareProject) {
       let reusable = true;
       for (const projectRuntimeRoot of await listProjectRuntimeRoots(context.systemRoot)) {
         const store = createVibe64SessionStore({ projectContextRoot: projectRuntimeRoot, projectRuntimeRoot });
-        const prepared = await prepareProject(store, { temporaryRoot, apply: context.apply, stage, publishedEarlier });
+        const prepared = await prepareProject(store, { temporaryRoot, apply: context.apply, stage, publishedEarlier, earlierPending });
         context.report("info", `${path.basename(projectRuntimeRoot)}: ${prepared.message}`);
         updates.push(...prepared.updates);
         reusable &&= prepared.reusable;
@@ -57,10 +61,10 @@ async function upgradeEveryChat(context, prepareProject) {
 /**
  * 20261124-chat-transcript-log: every chat's transcript.json becomes the transcript.jsonl that later messages are
  * appended to, and the old file the note the previous release refuses; the new file is published before the note.
- * @param {{ systemRoot: string, apply: boolean, backupRoot: string, report: (level: string, message: string) => void }} context
+ * @param {{ systemRoot: string, apply: boolean, backupRoot: string, pendingUpgrades?: string[], report: (level: string, message: string) => void }} context
  */
 async function upgradeChatTranscriptLogs(context) {
-  return upgradeEveryChat(context, async (store, options) => {
+  return upgradeEveryChat(context, "20261002-session-conversations", async (store, options) => {
     const prepared = await store.prepareChatTranscriptLogUpgrade(options);
     return {
       updates: prepared.updates,
@@ -75,10 +79,10 @@ async function upgradeChatTranscriptLogs(context) {
 /**
  * 20261129-chat-history-segments: every chat's transcript.jsonl, the whole chat in one record, becomes its current
  * file and its history (sessionTranscriptHistory.js): history's files are published first, the current file last.
- * @param {{ systemRoot: string, apply: boolean, backupRoot: string, report: (level: string, message: string) => void }} context
+ * @param {{ systemRoot: string, apply: boolean, backupRoot: string, pendingUpgrades?: string[], report: (level: string, message: string) => void }} context
  */
 async function upgradeChatHistorySegments(context) {
-  return upgradeEveryChat(context, async (store, options) => {
+  return upgradeEveryChat(context, "20261124-chat-transcript-log", async (store, options) => {
     const prepared = await store.prepareChatHistorySegmentsUpgrade(options);
     return {
       updates: prepared.updates,
@@ -94,10 +98,10 @@ async function upgradeChatHistorySegments(context) {
  * 20261130-chat-history-revisions: every chat's release 12 current file (version 3) becomes version 4, its history
  * header and index holding the revisions found by reading each history segment once (sessionHistoryRevisionsUpgrade.js):
  * a chat's new index is published first, its current file last.
- * @param {{ systemRoot: string, apply: boolean, backupRoot: string, report: (level: string, message: string) => void }} context
+ * @param {{ systemRoot: string, apply: boolean, backupRoot: string, pendingUpgrades?: string[], report: (level: string, message: string) => void }} context
  */
 async function upgradeChatHistoryRevisions(context) {
-  return upgradeEveryChat(context, async (store, options) => {
+  return upgradeEveryChat(context, "20261129-chat-history-segments", async (store, options) => {
     const prepared = await store.prepareChatHistoryRevisionsUpgrade(options);
     return {
       updates: prepared.updates,

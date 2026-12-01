@@ -55,10 +55,12 @@ function createSessionHistoryRevisionsUpgrade({ recordFiles, prepareSessionState
    *
    * `stage: false` (a standalone check) reads and compares every chat but stages nothing and repacks no archive.
    * What a preparation holds follows the one chat it converts: its current turns and one segment at a time.
-   * @param {{ temporaryRoot: string, apply: boolean, stage?: boolean }} options
+   * A chat in an earlier layout is counted by a check while 20261129-chat-history-segments is still to run in the same
+   * apply (earlierPending), and refused otherwise, as an apply refuses it.
+   * @param {{ temporaryRoot: string, apply: boolean, stage?: boolean, earlierPending?: boolean }} options
    * @returns {Promise<{ updates: object[], chats: number, earlierLayouts: number }>}
    */
-  async function prepareChatHistoryRevisionsUpgrade({ temporaryRoot, apply, stage = true }) {
+  async function prepareChatHistoryRevisionsUpgrade({ temporaryRoot, apply, stage = true, earlierPending = false }) {
     let chats = 0;
     let earlierLayouts = 0;
     const updates = await prepareSessionStateUpgrade({
@@ -86,7 +88,7 @@ function createSessionHistoryRevisionsUpgrade({ recordFiles, prepareSessionState
           // folders for its turns' attachments and decisions.
           if (legacy || (converted && version < 3) || (!converted && entries.some((entry) =>
             CONVERSATION_TURN_ID_PATTERN.test(entry.name) || ["rewound.json", "message-ids.json"].includes(entry.name)))) {
-            if (apply) {
+            if (apply || !earlierPending) {
               throw new Error(`A chat is still in an earlier layout: ${logRoot}. Apply the upgrades before 20261130-chat-history-revisions first; inspect it if they are already recorded.`);
             }
             earlierLayouts += 1;
