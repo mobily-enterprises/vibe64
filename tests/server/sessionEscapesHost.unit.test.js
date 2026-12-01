@@ -847,6 +847,41 @@ test("a view that names a link, a folder above the editor's private state, anoth
   assert.deepEqual(ran, { link: false, stateRoot: false, workspaceTemp: false, hiddenRootNotPrivate: false, wholeSqlite: false });
 });
 
+// The publishing toolchains are in the editor's private state, which the editor alone installs and runs with tokens at
+// hand; a Stage 1 build, a job, runs Java and the Android SDK from them (buildApk.js's JAVA_HOME and ANDROID_HOME). A
+// job unit, viewed or not, runs them, writes nothing there, and reads nothing else of the private state.
+test("a job unit runs the publishing toolchains read-only and sees nothing else of the private state", { skip }, (t) => {
+  const privateState = path.join(STATE_ROOT, "editor-private");
+  const toolchains = path.join(privateState, "publishing-toolchains");
+  const java = path.join(toolchains, "jdk", "bin", "java");
+  const secret = path.join(privateState, `proof-${randomUUID()}`);
+  mkdirSync(path.dirname(java), { recursive: true, mode: 0o700 });
+  writeFileSync(java, "#!/bin/sh\necho java-ran\n", { mode: 0o700 });
+  writeFileSync(secret, "editor-private-secret\n", { mode: 0o600 });
+  t.after(() => {
+    rmSync(toolchains, { force: true, recursive: true });
+    rmSync(secret, { force: true });
+  });
+  const script = `"$JAVA_HOME/bin/java"; cat ${quoted(secret)}; ` +
+    `{ echo x > "$JAVA_HOME/bin/planted" && echo wrote-toolchains; }; true`;
+  const env = { JAVA_HOME: path.dirname(path.dirname(java)) };
+  const sessions = proofSessions(t);
+  const runs = {
+    job: helper({ input: `${JSON.stringify(sessionRequest(script, env))}\n` }),
+    viewedJob: asViewedSession(sessions, `export JAVA_HOME=${quoted(env.JAVA_HOME)}; ${script}`, { write: [sessions.sourceOf("a")] })
+  };
+  assert.deepEqual(Object.fromEntries(Object.entries(runs).map(([name, run]) => [name, {
+    status: run.status,
+    ran: run.stdout.includes("java-ran"),
+    secret: run.stdout.includes("editor-private-secret"),
+    wrote: run.stdout.includes("wrote-toolchains")
+  }])), {
+    job: { status: 0, ran: true, secret: false, wrote: false },
+    viewedJob: { status: 0, ran: true, secret: false, wrote: false }
+  }, JSON.stringify(runs));
+  assert.equal(existsSync(path.join(path.dirname(java), "planted")), false);
+});
+
 test("no unit of the daemon's may leave a core dump", { skip }, () => {
   const run = asSession("ulimit -H -c; ulimit -S -c");
   assert.equal(run.status, 0, run.stderr);
