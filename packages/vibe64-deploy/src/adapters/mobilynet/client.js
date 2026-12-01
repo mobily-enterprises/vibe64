@@ -102,11 +102,10 @@ const PACE_IDLE_MS = 10 * 60_000;
 const KEPT_READS = Object.freeze({ sharedMs: 5 * 60_000, pictureMs: 10_000 });
 // The reads a client keeps at most, the oldest let go past it.
 const KEPT_MAX = 500;
-// How long a read of the project's overview that waits for a change (the picture's `wait`) asks mobilynet to hold it, in
-// seconds: mobilynet answers it at once when its version is another than the one read last, else once it is, or at the
-// end of these whatever it is (its docs/stages/project-overview.md, "Waiting for a change").
+// How long mobilynet holds a read of the project's overview that waits for a change (the picture's `wait`), in seconds
+// (its docs/stages/project-overview.md, "Waiting for a change").
 const OVERVIEW_WAIT_SECONDS = 20;
-/** How a read of the overview asks: mobilynet's (`true`), mobilynet's once it changed (`{ signal }`), or kept. @typedef {boolean | { signal?: AbortSignal }} OverviewFresh */
+/** A read of the overview: kept, mobilynet's, or a moment's first (picture). @typedef {boolean | { wait: boolean, signal?: AbortSignal | null }} OverviewFresh */
 // An app's name as mobilynet's lists take it (its apps' appName.js): its list of an app's secrets refuses any other
 // `422`, which the overview, holding none of it, can't say.
 const APP_NAME = /^[a-z][a-z0-9-]{0,40}$/u;
@@ -392,8 +391,7 @@ function createKeptReads(keep) {
     /**
      * A read kept and shared: one going on is joined and one answered within its time answered again, each caller its
      * own copy of what it takes of it (`pick`, the whole answer by default), unless a change was sent since (a picture
-     * read's) or `fresh` asks for mobilynet's, then kept in its place. One that `waits` for a change is never joined: a
-     * page's read doesn't wait with it.
+     * read's) or `fresh` asks for mobilynet's, then kept in its place. One that `waits` for a change is never joined.
      * @template T @template [P=T] @param {"shared" | "picture"} kind @param {string} id what was asked @param {boolean} fresh
      * @param {() => Promise<T>} read @param {(value: T) => P} [pick] @param {boolean} [waits] @returns {Promise<P>}
      */
@@ -461,8 +459,14 @@ function listedHosted(one) {
  */
 function createPictureLists({ reads, call, pictureList, pictureRead, projectAt, hostedPath }) {
   const overviewAt = `${projectAt}/overview`;
-  // The version of each overview read last (by its tags), which a read that waits asks mobilynet to wait for a change of.
-  const versions = new Map();
+  // The version of each overview (by its tags) a moment's first read read last, by its reader (its `signal`, or none),
+  // which its read that waits waits for a change of: another Deploy's read in between, or a page's, never hides one.
+  const versionsRead = new WeakMap();
+  const unsignalled = new Map();
+  const versionsOf = (/** @type {AbortSignal | null | undefined} */ signal) => {
+    if (signal && !versionsRead.has(signal)) versionsRead.set(signal, new Map());
+    return signal ? versionsRead.get(signal) : unsignalled;
+  };
 
   /**
    * A list of the project's picture as its overview answers it (mobilynet's `GET …/overview`: the project's App
@@ -471,9 +475,9 @@ function createPictureLists({ reads, call, pictureList, pictureRead, projectAt, 
    * or the list's own read (`list`, which asks mobilynet as it was asked) where the overview doesn't answer it: while
    * the reads aren't kept (one list would cost a whole overview), where `pick` answers null (a part whose scope the key
    * lacks, which its list then refuses as it does), and where mobilynet has no overview to give (overviewMissing),
-   * which it is then not asked for again within `sharedMs`. Any other refusal is thrown as a list's. An `overviewFresh`
-   * that is `{ signal }` asks mobilynet's once it changed: `since` the version read last, held by mobilynet until it is
-   * another (OVERVIEW_WAIT_SECONDS at most), `signal` ending the wait early, as no answer.
+   * which it is then not asked for again within `sharedMs`. Any other refusal is thrown as a list's. A moment's first
+   * read (`{ wait, signal }`) keeps its version for its reader, and with `wait` asks `since` the version that reader read
+   * last, mobilynet holding it until it is another (OVERVIEW_WAIT_SECONDS at most), `signal` ending it as no answer.
    * @template T
    * @param {{ tags?: Record<string, string>, overviewFresh: OverviewFresh }} asked
    * @param {(overview: any) => T | null} pick @param {() => Promise<T>} list
@@ -483,19 +487,19 @@ function createPictureLists({ reads, call, pictureList, pictureRead, projectAt, 
     if (!reads.keeps || reads.lacks(overviewAt)) return list();
     const tag = tagQuery(tags);
     const id = `${overviewAt} ${JSON.stringify({ tag })}`;
-    const waitFor = typeof overviewFresh === "object" && versions.has(id) ? overviewFresh : null;
+    const moment = typeof overviewFresh === "object" ? overviewFresh : null;
+    const versions = moment && versionsOf(moment.signal);
+    const since = moment?.wait ? versions.get(id) : undefined;
     const read = async () => {
-      const overview = await call("GET", overviewAt, waitFor ? {
-        query: { tag, since: versions.get(id), wait: OVERVIEW_WAIT_SECONDS }, signal: waitFor.signal, timeoutMs: (OVERVIEW_WAIT_SECONDS + LONG_POLL_SPARE_SECONDS) * 1000
+      const overview = await call("GET", overviewAt, since ? {
+        query: { tag, since, wait: OVERVIEW_WAIT_SECONDS }, signal: moment.signal ?? undefined, timeoutMs: (OVERVIEW_WAIT_SECONDS + LONG_POLL_SPARE_SECONDS) * 1000
       } : { query: { tag } });
-      versions.delete(id);
-      versions.set(id, overview.version);
-      if (versions.size > KEPT_MAX) versions.delete(versions.keys().next().value);
+      versions?.set(id, overview.version);
       return overview;
     };
     let part;
     try {
-      part = await reads.read("picture", id, Boolean(overviewFresh), read, pick, Boolean(waitFor));
+      part = await reads.read("picture", id, Boolean(overviewFresh), read, pick, Boolean(since));
     } catch (error) {
       if (!overviewMissing(error)) throw error;
       reads.lack(overviewAt);
@@ -564,13 +568,12 @@ function createPictureLists({ reads, call, pictureList, pictureRead, projectAt, 
      * overview is mobilynet's when `fresh`, and its later reads take that answer, kept in its place, unless a change was
      * sent since; so on mobilynet's overview one read answers all of it. A list the overview doesn't answer is read as
      * its own read is, each of them mobilynet's when `fresh`. With `wait` too, that first read is mobilynet's once the
-     * overview is another than the one read last (overviewOr), `signal` ending the wait early, as no answer.
-     * @param {{ fresh?: boolean, wait?: boolean, signal?: AbortSignal }} [asked]
+     * overview is another than its reader (`signal`, or none) read last (overviewOr), `signal` ending it as no answer.
+     * @param {{ fresh?: boolean, wait?: boolean, signal?: AbortSignal | null }} [asked]
      */
-    picture: ({ fresh = false, wait = false, signal } = {}) => {
-      /** @type {OverviewFresh} */
-      let first = fresh && wait ? { signal } : fresh;
-      /** How this read of the overview asks: mobilynet's (and waiting, with `wait`) for the moment's first when it is fresh. */
+    picture: ({ fresh = false, wait = false, signal = null } = {}) => {
+      let first = /** @type {OverviewFresh} */ (fresh ? { wait, signal } : false);
+      /** How this read of the overview asks: the moment's first, when it is fresh, mobilynet's (waiting, with `wait`). */
       const overviewFresh = () => {
         const asked = first;
         first = false;

@@ -512,6 +512,26 @@ test("while nothing changes, a Deploy that waits reads mobilynet's overview a fe
   assert.ok(after.every((read) => read.waits), "each read in the wait waited for a change");
 });
 
+test("a read that waits asks since the version its own reader read last: another Deploy's read in between, or a page's, never makes it miss a change", async () => {
+  const standIn = createMobilynetStandIn({ now: () => AT });
+  const { adapter, calls } = editorOf(standIn);
+  const versionNow = async () => (await (await standIn.fetch(`${standIn.baseUrl}/v1/projects/${standIn.projectId}/overview`, {
+    headers: { authorization: `Bearer ${standIn.key}` }
+  })).json()).version;
+  const [one, other] = [new AbortController().signal, new AbortController().signal];
+  await adapter.inventory({ fresh: true, signal: one });
+  const read = await versionNow();
+  // The project changes; another Deploy reads it, and a page.
+  await calls.createDomain("later.example.com", { idempotencyKey: "later" });
+  await adapter.inventory({ fresh: true, signal: other });
+  await adapter.inventory();
+  const before = standIn.requests().length;
+  await adapter.inventory({ fresh: true, wait: true, signal: one });
+  const asked = standIn.requests().slice(before).filter((request) => request.path.endsWith("/overview"));
+  assert.deepEqual(asked.map((request) => [request.query.since, request.query.wait]), [[[read], ["20"]]], "since its own read");
+  assert.notEqual(await versionNow(), read);
+});
+
 test("Take offline reads mobilynet's overview again only once it changed: each read after its first waits for a change", async () => {
   const standIn = createMobilynetStandIn({ now: () => AT, secondMs: 5 });
   standIn.setQuota(standIn.projectId, { vcpus: 96, memoryGib: 192 });

@@ -787,7 +787,9 @@ every 5 minutes.
 
 A Deploy's read right after a wait step, and each of Take offline's reads after
 its first, asks the overview to wait for a change (`inventory({ fresh: true,
-wait: true, signal })`): the client sends `since` the version it read last and
+wait: true, signal })`): the client sends `since` the version its reader read
+last (the reads with the same `signal`, the Deploy's, or with none; so another
+Deploy's read in between, or a page's, never makes it miss a change) and
 `wait=20`, and mobilynet holds the read until its version is another, or 20
 seconds (its docs/stages/project-overview.md, "Waiting for a change"). Such a
 read is answered first, on its own, the moment's other lists taking its answer,
