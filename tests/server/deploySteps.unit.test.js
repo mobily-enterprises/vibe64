@@ -579,6 +579,93 @@ test("a redeploy of unchanged code and Stack sends the provider nothing but its 
   assert.deepEqual(standIn.services.instances(items["service.computers"].id).map((one) => one.id), instances, "the same machines");
 });
 
+// The host's pause between a Deploy's reads while mobilynet works (an editor's 5 seconds).
+const HOST_PAUSE_SECONDS = 5;
+
+/**
+ * A Deploy run with what it tells and each of its pauses in one timeline (`start <words>`, `done <words>`, `wait`,
+ * `retry`, `pause`), the stand-in moving on at each pause: its result, its pauses, and those that came straight after a
+ * step that finished with no step of the same words after them (a pause before doing the same step again is a poll).
+ */
+async function pausesOf({ run, standIn }, options) {
+  const timeline = [];
+  const result = await run({
+    ...options,
+    report: (event) => timeline.push(event.kind === "step" ? `${event.phase} ${event.words}` : event.kind),
+    pause: () => {
+      timeline.push("pause");
+      standIn.advance();
+    }
+  });
+  const nextStepAt = (index) => timeline.slice(index).find((one) => one !== "pause") ?? "";
+  const afterDone = timeline.filter((one, index) => one === "pause" && timeline[index - 1]?.startsWith("done ")
+    && nextStepAt(index) !== `start ${timeline[index - 1].slice("done ".length)}`).length;
+  return { result, timeline, pauses: timeline.filter((one) => one === "pause").length, afterDone };
+}
+
+test("a Deploy pauses only while mobilynet is still at work, never after a step that finished: a redeploy of unchanged code pauses not at all, and one of a new commit adding the domain's www name pauses at its waits alone", async (t) => {
+  const parts = setup();
+  const { standIn, run, record } = parts;
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  settle(standIn);
+
+  // Unchanged: its steps (the domain, each service keeping its release) are answered at once, and it is live at once.
+  const unchanged = await pausesOf(parts, { record: first.record, commit: "c1" });
+  assert.equal(unchanged.result.outcome, "live", unchanged.result.message);
+  t.diagnostic(`a redeploy of unchanged code: ${unchanged.pauses} pauses, ${unchanged.afterDone} after a step that finished`);
+
+  // A new commit with the domain's www name (as a Production Deploy of 1 Dec: the domain, its www name, then each
+  // service's release with its migrations): it pauses while mobilynet builds and rolls, never after a step it answered.
+  settle(standIn);
+  const moved = await pausesOf(parts, { record: unchanged.result.record, commit: "c2", aliases: [WWW] });
+  assert.equal(moved.result.outcome, "live", moved.result.message);
+  t.diagnostic(`a Deploy of c2 adding ${WWW}: ${moved.pauses} pauses (${moved.pauses * HOST_PAUSE_SECONDS} s at the host's ${HOST_PAUSE_SECONDS} s), `
+    + `${moved.afterDone} after a step that finished (${moved.afterDone * HOST_PAUSE_SECONDS} s)`);
+  assert.deepEqual([unchanged.pauses, unchanged.afterDone], [0, 0], unchanged.timeline.join(" | "));
+  assert.equal(moved.afterDone, 0, `${moved.afterDone} of ${moved.pauses} pauses came after a step that finished, `
+    + `${moved.afterDone * HOST_PAUSE_SECONDS} s at the host's ${HOST_PAUSE_SECONDS} s:\n${moved.timeline.join("\n")}`);
+  assert.ok(moved.pauses > 0, "it waited for the builds and the rolls");
+});
+
+test("a step done before in the same Deploy is decided again from a read after a pause, never asked again at once: a link mobilynet takes only once the refresh is open", async () => {
+  const parts = setup();
+  const { adapter, run, record, standIn } = parts;
+  // mobilynet takes computers' link to the database only at its third ask (the refresh it moves to isn't open yet).
+  let refusals = 2;
+  const asked = [];
+  const waiting = {
+    ...adapter,
+    linkResource: (...args) => {
+      asked.push("link");
+      if (args[2] === adapter.needOf("database") && refusals > 0) {
+        refusals -= 1;
+        return Promise.reject(Object.assign(new Error("The refresh this link waits for is not open yet."), { code: "link_needs_release", retryable: false }));
+      }
+      return adapter.linkResource(...args);
+    }
+  };
+  const timeline = [];
+  const first = await run({
+    record, commit: "c1", using: waiting,
+    report: (event) => event.kind === "step" && timeline.push(`${event.phase} ${event.words}`),
+    pause: () => {
+      timeline.push("pause");
+      standIn.advance();
+    }
+  });
+  assert.equal(first.outcome, "live", first.message);
+  assert.equal(refusals, 0, timeline.join("\n"));
+  // Each ask of the same link after the first comes after a pause: the Deploy never asks mobilynet again at once.
+  const linking = timeline.map((one, index) => [one, index]).filter(([one]) => one.startsWith("start Linking computers to database"));
+  assert.ok(linking.length >= 3, timeline.join("\n"));
+  for (const [, index] of linking.slice(1)) {
+    const before = timeline.slice(0, index);
+    const last = before.findLastIndex((one) => one.startsWith("start Linking computers to database"));
+    assert.ok(before.slice(last).includes("pause"), `asked again at once:\n${timeline.join("\n")}`);
+  }
+});
+
 test("a redeploy where one of two services built apart changed hands that one alone its release: no hosted service, link or other service is touched", async () => {
   const { standIn, projectId, run, record } = setup();
   const first = await run({ stack: apart(stackOf()), record, commit: "c1" });
