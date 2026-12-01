@@ -19,11 +19,17 @@ I() { "${incus[@]}" "$@" < /dev/null; }
 vm=vibe64-escapes-proof-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')
 
 cleanup() {
-  local status=$?
+  local status=$? said="" attempt
   trap - EXIT INT TERM
-  "${incus[@]}" delete --force "$vm" > /dev/null 2>&1 < /dev/null || true
+  # A left VM holds its memory and disk until someone deletes it, so a refused deletion is tried twice more, and its
+  # last answer is printed (one, right after the system container step, once left the VM running without a word).
+  for attempt in 1 2 3; do
+    said=$("${incus[@]}" delete --force "$vm" 2>&1 < /dev/null) && break
+    I list "^${vm}\$" --columns n --format csv | grep -q . || break
+    [ "$attempt" = 3 ] || sleep 5
+  done
   if I list "^${vm}\$" --columns n --format csv | grep -q .; then
-    echo "proof: $vm was not deleted" >&2
+    echo "proof: $vm was not deleted: $said" >&2
     exit 1
   fi
   echo "proof: deleted $vm"
@@ -124,4 +130,40 @@ skipped=$(sed -n 's/^ℹ skipped \([0-9]*\)$/\1/p' "$log")
 rm -f "$log"
 [ "$status" = 0 ] || { echo "proof: failed (exit $status)" >&2; exit 1; }
 [ "${passed:-0}" -ge 1 ] && [ "${skipped:-1}" = 0 ] || { echo "proof: did not run (pass ${passed:-?}, skipped ${skipped:-?})" >&2; exit 1; }
-echo "proof: passed ($passed tests, none skipped)"
+
+# A host that is itself a system container, with a user namespace of its own and its image read-only: the process space
+# the helper gives each execution (accountUnitLines' PrivatePIDs=) needs the container's systemd to mount a fresh /proc
+# there, which systemd.exec(5) says a masked /proc refuses an unprivileged user manager. Here the VM's own image boots
+# that way (systemd-nspawn's own user namespace, files not remapped, root read-only) and starts a unit with it, as root
+# would start the helper's, which must see itself as PID 1.
+echo "proof: booting the VM's own image as a system container with a user namespace of its own"
+I exec "$vm" -- bash -euo pipefail -c "
+  DEBIAN_FRONTEND=noninteractive apt-get -qq update > /dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get -qq install -y systemd-container > /dev/null
+  # The image: the VM's root filesystem alone, seen a second time (none of the VM's own mounts on it, its /run among
+  # them), which carries the folder the container mounts on below /run, as a read-only image does.
+  install -d /srv/v64-guest
+  mount --bind / /srv/v64-guest
+  install -d /srv/v64-guest/run/host
+  # Its network of its own is never online: nothing waits for it, as such a host's container runner sees to.
+  systemctl mask --quiet systemd-networkd-wait-online.service
+  # systemd-run --quiet says nothing of a start that failed: the container's own log does.
+  systemd-run --quiet --unit=v64-guest --service-type=notify --property=Delegate=yes --property=TimeoutStartSec=240 \\
+    systemd-nspawn --quiet --directory=/srv/v64-guest --read-only --private-users=524288:65536 \\
+    --private-users-ownership=off --keep-unit --register=no --notify-ready=yes --private-network --boot || {
+    echo 'proof: the system container did not start; its log:' >&2
+    journalctl --unit=v64-guest --no-pager --lines=60 >&2
+    exit 1
+  }
+  trap 'echo \"proof: the system container step failed; its log:\" >&2; journalctl --unit=v64-guest --no-pager --lines=60 >&2' ERR
+  supervisor=\$(systemctl show --property=MainPID --value v64-guest)
+  init=\$(cut -d' ' -f1 /proc/\$supervisor/task/\$supervisor/children)
+  [ \"\$(cat /proc/\$init/comm)\" = systemd ] || { echo \"proof: the container's first process is not systemd\" >&2; exit 1; }
+  echo \"proof: the container's systemd is \$(nsenter --target \$init --all systemctl is-system-running || true)\"
+  seen=\$(nsenter --target \$init --all systemd-run --quiet --wait --pipe --collect --uid=nobody --property=PrivatePIDs=yes \\
+    /bin/cat /proc/1/comm)
+  echo \"proof: in the container, a unit with its own process space reads its PID 1 as: \$seen\"
+  systemctl stop v64-guest
+  [ \"\$seen\" = cat ]
+" || { echo "proof: an execution's process space failed inside a system container" >&2; exit 1; }
+echo "proof: passed ($passed tests, none skipped, and an execution's process space inside a system container)"

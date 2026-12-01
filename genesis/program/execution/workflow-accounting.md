@@ -66,10 +66,13 @@ command (`node --version`) through it and refuses to start when it cannot, so
 an editor whose spawner runs nothing never answers while every command fails;
 a managed editor then refuses to start with the sessions' group (`vibe64`) as its
 real, effective, saved or filesystem group (`editorGroup.js`), since that group
-alone keeps every session, which runs as the same account, out of the editor's
-`/proc` (its environment and memory), and a supplementary one is how it shares
-project files (`editorGroup.unit.test.js`; the host proof reads a daemon process
-started with the shared group from a session, and is refused the editor's);
+keeps what runs as the same account with the shared group in the host's process
+space, as a managed service does, out of the editor's `/proc` (its environment
+and memory), as each session's own process space keeps that session out, and a
+supplementary one is how it shares project files (`editorGroup.unit.test.js`;
+the host proof reads a daemon process started with the shared group with that
+group from the host's process space, and is refused the editor's, and from a
+session reads neither);
 a managed host without that group (getent's "not found") starts the editor
 unchecked, since the helper runs no session without it, and any other failure
 to read the group refuses, saying what getent did;
@@ -130,8 +133,55 @@ unit ends when its runner ends (`ExitType=main`, `managedExecutionExitType`):
 systemd then stops whatever the command left running (`&`, `nohup`, `setsid`,
 `disown`, a double fork, `screen -dm`), so nothing a command starts outlives
 it. Work the agent's own tool keeps in its background mode is still that
-command running. A service's first process may leave the rest of it running,
-and a finite capture's or terminal's caller waits for its descendants.
+command running.
+
+Each execution the helper starts for the daemon or a person also runs in a
+process space of its own (`PrivatePIDs=yes` in `accountUnitLines`). The
+setting needs systemd 257 or later, which every supported managed host has
+(they run systemd 259), so the helper sets it without a condition; an older
+systemd would refuse the property and start no execution at all. Every session
+runs as the daemon, so before,
+one session's commands, agents, terminals and Previews could list another's
+processes (`ps`, `/proc`: their command lines and environments) and signal
+them. Now each lists only its own: its runner (`run-managed`) is that space's
+PID 1, `/proc` is remounted for it, and a `kill` by any other pid reaches
+nothing. The editor, outside every unit, still reaches each process by the
+host's pid: the gateway's detached `pid` is the unit's main process as the host
+numbers it, the helper's Stop works on the unit, and `SIGKILL` to a runner ends
+everything in its space. A pid read inside a unit names a process only there,
+so a command's database server watch reads the runner by the pid its start
+answered (`agentCommandDatabaseServers.js`), never one the command wrote.
+
+When the runner, its space's init, ends, the kernel ends every process left
+there. So what a service (Preview, the assistant, a browser) leaves running
+ends with its first process, as an agent's command's does. A finite capture's
+or a terminal's caller still waits for what its command left running: its
+runner waits until it is alone in its unit's control group before it ends
+(`awaitManagedExecutionLeftovers`), whose process list leaves out an orphan
+that has ended and waits to be reaped (the runner, a Node process, reaps only
+its own child, so such a zombie stays until the unit ends). No signal ends an
+init, so a runner whose command a signal ended ends with 128 + its number; a
+detached execution's unit counts 129, 130, 141 and 143 (`SIGHUP`, `SIGINT`,
+`SIGPIPE`, `SIGTERM`) clean (`SuccessExitStatus=`), as systemd counts those
+signals, and an inspection reports how the command itself ended from the
+runner's receipt (`execMainCode` `killed`, `execMainStatus` `SIGTERM`),
+systemd's record answering only while the command runs or when the runner
+ended before its receipt.
+
+An application's own commands and Staging service keep the host's process
+space: their account is theirs alone and `ProtectProc=invisible` already hides
+every other account's processes, and a Staging login enters its service through
+its main process. So does a managed service, whose unit may fork (systemd
+refuses `PrivatePIDs=` with `Type=forking`) and whose PID file's process the
+helper signals by the host's pid. The exit types above still decide for
+executions without a process space of their own: an application's finite
+captures, and every execution on a kernel without PID namespaces, where systemd
+ignores `PrivatePIDs=`.
+`tests/server/vibe64ExecutionHostSettings.unit.test.js` covers which units get
+it, `tests/server/vibe64ManagedJobContainment.integration.test.js` proves it
+with the real runner on the machine's own systemd, and
+`tests/server/sessionEscapesHost.unit.test.js` with the helper's own units in
+the session escape VM.
 
 Managed execution Stop asks systemd to stop the exact unit before attempting
 forced cgroup cleanup. This lets host-owned ExecStop hooks drain delegated

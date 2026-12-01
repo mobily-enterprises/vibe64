@@ -46,9 +46,22 @@ Inside the VM, `run.sh` makes by hand what a managed host's setup would make:
 - **A sudo rule** that lets that account run the helper's `execute` alone, as a
   managed host's root command does. The tests run as that account, as the
   editor does: its own group first, the shared group beside it.
+- **The editor's controller lease**, which a Preview's runner holds while it
+  runs: the tests listen on it themselves, in the daemon's runtime folder,
+  which the helper makes at an execution's start.
 - **Node as that account with the shared group as its own** (`sudo -g vibe64`),
-  standing in for a host that started the editor that way, which the tests
-  show every session can read, and which a managed editor refuses.
+  standing in for a host that started the editor that way, which a managed
+  editor refuses, and for a managed service, which runs that way: the tests
+  show it reads the first and not the editor, and that a session, in its own
+  process space, reads neither.
+
+Then the VM boots its own image as a system container (`systemd-nspawn` with
+a user namespace of its own, files not remapped, the root read-only), as a
+host that is itself a container runs, and starts a unit with the process space
+the helper gives each execution (`PrivatePIDs=yes`), which must see itself as
+PID 1: `systemd.exec(5)` says an unprivileged user manager is refused one when
+`/proc` is masked, as `systemd-nspawn` masks it, and a host refused one would
+start no execution at all.
 
 The proof covers public's helper and the units it starts on a real systemd and
 kernel. It does not prove how a host makes the account, its folders or its sudo

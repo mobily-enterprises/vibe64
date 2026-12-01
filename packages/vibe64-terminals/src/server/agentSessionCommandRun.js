@@ -47,8 +47,6 @@ const VIBE64_WRAPPER_ENV = "VIBE64_WRAPPER";
 const VIBE64_AGENT_SESSION_RUN_COMMAND_ENV = "VIBE64_AGENT_SESSION_RUN_COMMAND_BASE64";
 const VIBE64_AGENT_SESSION_RUN_OUTPUT_ENV = "VIBE64_AGENT_SESSION_RUN_OUTPUT_PATH";
 const VIBE64_AGENT_SESSION_RUN_RESULT_ENV = "VIBE64_AGENT_SESSION_RUN_RESULT_PATH";
-// Where the runner writes its process ID, which names the command's processes (agentCommandDatabaseServers.js).
-const VIBE64_AGENT_SESSION_RUN_PID_ENV = "VIBE64_AGENT_SESSION_RUN_PID_PATH";
 const AGENT_SESSION_COMMAND_TIMEOUT_MINUTES = AGENT_SESSION_COMMAND_TIMEOUT_MS / 60_000;
 // Where each long-lived thing an AI might keep alive through a command runs instead, for the timeout's answer and the
 // notice of a database server inside a command.
@@ -108,8 +106,7 @@ function commandRunsHostPath(wrapperHostDir = "") {
 
 /**
  * Makes a command's own run folder under the session's runs, private to this server, where the runner writes what the
- * command prints (output.log), its exit code (result.txt) and its own process ID (pid, which names the command's
- * processes to agentCommandDatabaseServers.js); `env` names them to the runner, with the command itself.
+ * command prints (output.log) and its exit code (result.txt); `env` names them to the runner, with the command itself.
  * @param {string} wrapperHostDir
  * @param {string} commandId
  * @param {string} command
@@ -117,18 +114,15 @@ function commandRunsHostPath(wrapperHostDir = "") {
 async function createCommandRun(wrapperHostDir, commandId, command) {
   const root = path.join(commandRunsHostPath(wrapperHostDir), commandId);
   const outputPath = path.join(root, "output.log");
-  const pidPath = path.join(root, "pid");
   const resultPath = path.join(root, "result.txt");
   await mkdir(root, { mode: 0o700, recursive: true });
   return {
     root,
     outputPath,
-    pidPath,
     resultPath,
     env: {
       [VIBE64_AGENT_SESSION_RUN_COMMAND_ENV]: Buffer.from(command, "utf8").toString("base64"),
       [VIBE64_AGENT_SESSION_RUN_OUTPUT_ENV]: outputPath,
-      [VIBE64_AGENT_SESSION_RUN_PID_ENV]: pidPath,
       [VIBE64_AGENT_SESSION_RUN_RESULT_ENV]: resultPath
     }
   };
@@ -324,7 +318,6 @@ set +e
 command_base64="\${${VIBE64_AGENT_SESSION_RUN_COMMAND_ENV}:-}"
 output_path="\${${VIBE64_AGENT_SESSION_RUN_OUTPUT_ENV}:-}"
 result_path="\${${VIBE64_AGENT_SESSION_RUN_RESULT_ENV}:-}"
-pid_path="\${${VIBE64_AGENT_SESSION_RUN_PID_ENV}:-}"
 
 if [ -z "$command_base64" ] || [ -z "$output_path" ] || [ -z "$result_path" ]; then
   exit 125
@@ -333,8 +326,6 @@ fi
 unset ${VIBE64_AGENT_SESSION_RUN_COMMAND_ENV}
 unset ${VIBE64_AGENT_SESSION_RUN_OUTPUT_ENV}
 unset ${VIBE64_AGENT_SESSION_RUN_RESULT_ENV}
-unset ${VIBE64_AGENT_SESSION_RUN_PID_ENV}
-[ -z "$pid_path" ] || printf '%s\\n' "$$" >"$pid_path"
 
 exec >>"$output_path" 2>&1
 
@@ -530,7 +521,6 @@ export {
   VIBE64_AGENT_SESSION_COMMAND_TOKEN_ENV,
   VIBE64_AGENT_SESSION_RUN_COMMAND_ENV,
   VIBE64_AGENT_SESSION_RUN_OUTPUT_ENV,
-  VIBE64_AGENT_SESSION_RUN_PID_ENV,
   VIBE64_AGENT_SESSION_RUN_RESULT_ENV,
   VIBE64_WRAPPER_ENV,
   waitForCommandResult,

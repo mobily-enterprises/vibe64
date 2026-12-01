@@ -8,7 +8,10 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
-import { commandDatabaseServer } from "../../packages/vibe64-terminals/src/server/agentCommandDatabaseServers.js";
+import {
+  commandDatabaseServer,
+  watchCommandDatabaseServers
+} from "../../packages/vibe64-terminals/src/server/agentCommandDatabaseServers.js";
 import { createAgentSessionCommandService } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
 import {
   AGENT_SESSION_COMMAND_TIMEOUT_MS,
@@ -73,6 +76,35 @@ test("a command's database server is found by its executable in its unit's contr
   assert.deepEqual(await commandDatabaseServer(100, roots), { executable: "mysqld", pid: 103 });
   // A runner that has gone has no processes.
   assert.equal(await commandDatabaseServer(999, roots), null);
+});
+
+// On a managed host each command runs in a process space of its own, where the pid its runner reads of itself is
+// another process's here, or none: the watch reads the command's processes from the runner's pid its start answered,
+// this host's.
+test("a running command's processes are read from the runner's pid its start answered", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-command-db-watch-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const procRoot = path.join(root, "proc");
+  const cgroupRoot = path.join(root, "cgroup");
+  const unit = "vibe64.slice/vibe64-ws.slice/vibe64-ws-work.slice/vibe64-exec-ws-4567cdef.service";
+  for (const [pid, cgroup, exe] of [["self", "system.slice/vibe64-ws-editor.service", ""],
+    [4100, unit, "/usr/bin/bash"], [4101, unit, "/srv/runtime-packs/postgresql/bin/postgres"]]) {
+    await mkdir(path.join(procRoot, String(pid)), { recursive: true });
+    await writeFile(path.join(procRoot, String(pid), "cgroup"), `0::/${cgroup}\n`);
+    if (exe) await symlink(exe, path.join(procRoot, String(pid), "exe"));
+  }
+  await mkdir(path.join(cgroupRoot, unit), { recursive: true });
+  await writeFile(path.join(cgroupRoot, unit, "cgroup.procs"), "4100\n4101\n");
+  const found = await new Promise((resolve) => {
+    const stop = watchCommandDatabaseServers({ runnerPid: 4100, intervalMs: 10, roots: { procRoot, cgroupRoot },
+      onFound: resolve });
+    const late = setTimeout(() => resolve(null), 3000);
+    t.after(() => {
+      clearTimeout(late);
+      stop();
+    });
+  });
+  assert.deepEqual(found, { executable: "postgres", pid: 4101 });
 });
 
 // 29 Nov: on a busy test host (some 2,400 processes) a command's database server living 1.5 seconds was never told: with
@@ -185,7 +217,7 @@ async function realRunnerService(t, { commandTimeoutMs } = {}) {
       });
       const id = `execution-${++executions}`;
       children.set(id, child);
-      return { execution: { id }, ok: true };
+      return { execution: { id }, ok: true, pid: child.pid };
     },
     async stopExecution(executionId, options) {
       stops.push([executionId, options?.reason]);

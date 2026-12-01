@@ -11,7 +11,8 @@
 // double fork without setsid) is not found; a kernel that lists no children (/proc/<pid>/task/<tid>/children) is read
 // whole, as before. A process is a database server by the name of its executable (/proc/<pid>/exe): never by the
 // command's text, and never by its environment, which holds secrets. A process whose executable cannot be read, another
-// user's, is not one.
+// user's, is not one. The runner is named by the pid its start answered, this host's: on a managed host each command
+// runs in a process space of its own, where the pid its runner reads of itself names another process here, or none.
 
 import { appendFile, readdir, readFile, readlink } from "node:fs/promises";
 import path from "node:path";
@@ -115,18 +116,17 @@ async function commandDatabaseServer(runnerPid, roots = {}) {
 
 /**
  * Reads a running command's processes every `intervalMs` until it reports a database server among them, once, or is
- * stopped. The runner writes its process ID to `pidPath` as it starts.
- * @param {{ pidPath: string, onFound: (server: { executable: string, pid: number }) => Promise<unknown> | unknown,
+ * stopped. `runnerPid` is the runner's pid its start answered; a start that answered none is not read.
+ * @param {{ runnerPid: number, onFound: (server: { executable: string, pid: number }) => Promise<unknown> | unknown,
  *   intervalMs?: number, roots?: { procRoot?: string, cgroupRoot?: string } }} options
  * @returns {() => void} stops the reading
  */
-function watchCommandDatabaseServers({ pidPath, onFound, intervalMs = DATABASE_SERVER_SCAN_MS, roots = {} }) {
-  if (process.platform !== "linux") return () => {};
+function watchCommandDatabaseServers({ runnerPid, onFound, intervalMs = DATABASE_SERVER_SCAN_MS, roots = {} }) {
+  if (process.platform !== "linux" || !Number.isSafeInteger(runnerPid) || runnerPid <= 1) return () => {};
   let stopped = false;
   let timer = null;
   async function scan() {
-    const runnerPid = Number.parseInt(await readFile(pidPath, "utf8").catch(() => ""), 10);
-    const found = runnerPid > 0 ? await commandDatabaseServer(runnerPid, roots).catch(() => null) : null;
+    const found = await commandDatabaseServer(runnerPid, roots).catch(() => null);
     if (stopped) return;
     if (found) {
       stopped = true;
@@ -161,13 +161,13 @@ function watchCommandDatabaseServers({ pidPath, onFound, intervalMs = DATABASE_S
  * @param {string} [options.procRoot] tests give their own /proc
  * @param {string} [options.cgroupRoot] and cgroup2 mount
  * @returns {(command: { context: { store: object, binding: { projectSlug: string } }, executionId: string,
- *   outputPath: string, pidPath: string, sessionId: string }) => () => void} starts watching a command, and answers
+ *   outputPath: string, runnerPid: number, sessionId: string }) => () => void} starts watching a command, and answers
  *   what stops it
  */
 function commandDatabaseServerWatch(options) {
   const { logger, noteAgent, requestTurn, intervalMs, procRoot, cgroupRoot } = options;
   return function watch(command) {
-    const { context, executionId, outputPath, pidPath } = command;
+    const { context, executionId, outputPath, runnerPid } = command;
     const sessionId = String(command.sessionId || "").trim();
     async function tell(server) {
       const notice = databaseServerInCommandNotice(server);
@@ -183,7 +183,7 @@ function commandDatabaseServerWatch(options) {
       const turn = await requestTurn(context.store, sessionId, context.binding).catch(() => null);
       await noteAgent(sessionId, notice, { actor: turn?.actor || null, projectSlug: context.binding.projectSlug, nextTurn: true });
     }
-    return watchCommandDatabaseServers({ pidPath, intervalMs, roots: { procRoot, cgroupRoot }, onFound: tell });
+    return watchCommandDatabaseServers({ runnerPid, intervalMs, roots: { procRoot, cgroupRoot }, onFound: tell });
   };
 }
 
