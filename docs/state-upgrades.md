@@ -99,8 +99,8 @@ node /candidate/bin/upgrade-state.js --system-root=/absolute/vibe64/state --appl
 `--check` does not create installation directories or change metadata. Archive
 inspection may use temporary scratch space outside the installation, removed
 after inspection. It inspects every
-pending upgrade and prints INFO and WARNING diagnostics, and refuses an
-`apply.lock` that `--apply` would refuse (below), only reading it. `--apply` holds an
+pending upgrade and prints INFO and WARNING diagnostics. It only reads
+`apply.lock` (below), and refuses one that names no process it can check. `--apply` holds an
 exclusive lock, checks pending work again, then applies it in order. It records
 each completed script atomically and durably in
 `<systemRoot>/editor-private/upgrades/applied.json`: the ledger's data and its
@@ -258,9 +258,13 @@ boot (a power cut), one whose pid names no process (a start step killed at its
 time limit), or one whose pid a later process reused. A lock held by a running
 process is refused, and so is one that names no process this release can check
 (an older release's empty lock, or a damaged one): confirm its process and all
-other writers have stopped before removing it. `--check` refuses the same locks
-and passes one `--apply` would take over; it only reads the lock, and takes
-over or removes none.
+other writers have stopped before removing it. `--check` only reads the lock,
+and takes over or removes none. It refuses one that names no process it can
+check, which `--apply` refuses whatever runs. One a running process holds is
+normal while the release before still runs (its backup retention, say), so
+`--check` names it and its pid on an INFO line and passes: `--apply` takes it
+over once that process has stopped, and refuses it otherwise, before its first
+change.
 Do not delete or edit `applied.json` to force a repair. Malformed, reordered,
 unknown, or newer ledger history is an error requiring operator inspection.
 Backups live below `editor-private/upgrades/backups/<upgrade-id>/`, with private

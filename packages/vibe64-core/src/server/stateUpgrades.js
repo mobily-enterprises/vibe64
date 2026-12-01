@@ -1,6 +1,6 @@
 import { lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
-import { acquireUpgradeLock, upgradeLockHeld } from "./stateUpgradeLock.js";
+import { acquireUpgradeLock, readUpgradeLock } from "./stateUpgradeLock.js";
 import { convertFormerLedger, ledgerExists, ledgerFolder, makeLedgerFolder, readLedgerSource, refuseUnconvertedLedger, writeLedger } from "./stateUpgradeLedger.js";
 import { createStateUpgradePlan } from "./stateUpgradeFiles.js";
 import { privateStatePath } from "./privateStores.js";
@@ -339,8 +339,17 @@ async function runStateUpgrades({
     const ledgerMissingHint = await ledgerExists(systemRoot) ? "" :
       " This installation has no state upgrade ledger. If a release that already included these upgrades created its state (for example, provisioning that skipped the baseline), its data is current: inspect it and record that history deliberately as docs/state-upgrades.md describes instead of replaying the upgrades.";
     const ledger = await readLedger(systemRoot);
-    // A check refuses the lock its apply would refuse (withUpgradeLock), only reading it.
-    if (!apply && await upgradeLockHeld(path.join(ledgerRoot, "apply.lock"))) throw upgradeLockHeldError();
+    if (!apply) {
+      // A check only reads the lock. It refuses one its apply refuses whatever runs (withUpgradeLock), and names one a
+      // running process holds, normal while the release before still runs, which the apply takes over once that
+      // process has stopped, and refuses otherwise, before its first change.
+      const lock = await readUpgradeLock(path.join(ledgerRoot, "apply.lock"));
+      if (lock?.state === "unparseable") throw upgradeLockHeldError();
+      if (lock?.state === "live") {
+        report("info", `apply.lock is held by a running process (pid ${lock.pid}); the apply takes it over once that ` +
+          "process has stopped, and refuses it otherwise.");
+      }
+    }
     const pending = upgrades.slice(ledger.applied.length);
     report("info", `${pending.length} pending state upgrade(s).`);
     if (ledger.begun) {
