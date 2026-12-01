@@ -80,6 +80,4 @@ const answers = {
   }
 };
 process.on("message", async (message) => process.send(await answers[message]()));
-// A start that takes this much longer, as the editor's does on a busy host.
-await new Promise((resolve) => setTimeout(resolve, Number(process.env.PEER_RESET_START_DELAY_MS || 0)));
 process.send({ type: "ready", port: app.server.address().port, previewHref: preview.href });
