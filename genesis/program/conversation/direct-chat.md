@@ -5990,8 +5990,10 @@ The in-process dispatch does not add durable restart recovery. A reply invokes t
 same command with the exact source project and session ID. Reply instructions
 include `--session`, so selection and pin changes cannot redirect the reply.
 
-The native context also accepts optional host guidance bounded to 1700 UTF-8
-bytes (1280 until a host's rules had been squeezed to fit it), which a host may also use to describe its own `vibe64-helper` groups.
+The native context also accepts optional host guidance bounded to 2400 UTF-8
+bytes (1280 until a host's rules had been squeezed to fit it, 1700 until held mn keys' rules took a host's guidance to
+that end: the bound is raised rather than a host's detail trimmed), which a host may also use to describe its own
+`vibe64-helper` groups.
 Every capability combination with that maximum stays at least 2 KiB under the
 session contribution bound the installed Genesis exports
 (`HOST_CONTEXT_MAX_BYTES.session`) and passes its instruction composer
