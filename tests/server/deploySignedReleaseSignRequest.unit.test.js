@@ -24,8 +24,14 @@ const NEXT_COMMIT = "fedcba9876543210fedcba9876543210fedcba98";
 const SIGN_SCOPES = Object.freeze([...MACHINE_SCOPES, "signatures:request"]);
 // A match code as mobilynet makes it (its docs/sign-requests.md, "Match code"): a number from 10 to 99, as text.
 const CODE = /^[1-9][0-9]$/u;
-/** Whether any text of the events carries the code as a word of its own (a 2-digit code is part of many hex ids). */
-const carriesCode = (events, code) => new RegExp(`\\b${code}\\b`, "u").test(JSON.stringify(events));
+// A time as the events carry it (`at`, the real clock's, and a request's `expiresAt`).
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/u;
+/**
+ * Whether any text of the events carries the code as a word of its own (a 2-digit code is part of many hex ids), their
+ * times left out, whose month, day, hours or minutes can be any code.
+ */
+const carriesCode = (events, code) => new RegExp(`\\b${code}\\b`, "u")
+  .test(JSON.stringify(events, (_key, value) => (typeof value === "string" && TIME.test(value) ? undefined : value)));
 
 /**
  * The stand-in with the shop's machine and release key, a signer of that key online unless `signer` is false, a key of
