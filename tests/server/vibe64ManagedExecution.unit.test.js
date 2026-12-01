@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { createServer } from "node:net";
 import path from "node:path";
@@ -205,6 +205,34 @@ test("an installed provider's command names the runtime guard's record, and its 
   });
   assert.equal(application.ok, false);
   assert.equal(records[1], "");
+});
+
+// The record lives in the command's temporary folder, which the command can
+// write: a link it leaves in the record's place must not get the file it names
+// (the editor's own, another project's) read into the command's failure.
+test("a command that puts a link in its blocked-tools record's place does not get the linked file into its failure", async (t) => {
+  const packRoot = await mkdtemp(path.join(os.tmpdir(), "v64-managed-guard-link-"));
+  configureVibe64Host({ runtimePackRoot: packRoot });
+  t.after(async () => {
+    configureVibe64Host(null);
+    await rm(packRoot, { force: true, recursive: true });
+  });
+  const secret = path.join(packRoot, "editor-private.tsv");
+  await writeFile(secret, "SECRETTOKEN\tpython\n");
+  const release = installVibe64ManagedExecutionProvider({
+    async stopExecution() { throw new Error("Unexpected stop"); },
+    async runCommand(normalized, context) {
+      const record = context.env.VIBE64_BLOCKED_TOOLS_FILE || "";
+      await rm(record);
+      await symlink(secret, record);
+      return { execution: normalized.execution, exitCode: 1, ok: false, output: "failed", stderr: "failed" };
+    }
+  });
+  t.after(release);
+  const result = await runVibe64Command({ command: "npm", args: ["ci"], actor: "app", runtimes: ["node26"] });
+  assert.equal(result.ok, false);
+  assert.doesNotMatch(JSON.stringify(result), /SECRETTOKEN/u);
+  assert.equal(result.output, "failed");
 });
 
 // The editor cannot enter an application's area; the host helper resolves and

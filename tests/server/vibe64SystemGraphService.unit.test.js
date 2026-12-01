@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import {
+  GENESIS_CALL_WEB_PATH,
   GENESIS_MACHINE_CITY_PATH,
   GENESIS_PROGRAM_CITY_PATH
 } from "../../packages/vibe64-genesis/src/server/index.js";
@@ -16,6 +18,7 @@ import {
 import { INPUT_LIMIT_BYTES } from "../../packages/vibe64-execution/src/host/helperPayload.js";
 import { configureVibe64Host } from "../../packages/vibe64-execution/src/server/hostProfile.js";
 import {
+  readGenesisCallWeb,
   readGenesisCity
 } from "../../packages/vibe64-system-graph/src/server/genesisCities.js";
 import {
@@ -166,6 +169,44 @@ async function withTempRoot(operation) {
     await rm(temporaryRoot, { recursive: true, force: true });
   }
 }
+
+// A session can write its own source, where the Cities and the call web live,
+// so it can put a link in a City's place, or in the place of the folder that
+// holds the call web, naming another project's (or the editor's own) file.
+// The editor shows what it reads there to whoever opens Architecture.
+test('a City or a call web that is a link out of the source is not read, not even another project\'s', async () => {
+  await withTempRoot(async root => {
+    const other = path.join(path.dirname(root), 'other-project');
+    const otherCity = path.join(other, GENESIS_MACHINE_CITY_PATH);
+    await writeJson(otherCity, { ...machineCityFixture(), codeHash: 'other-project' });
+    await mkdir(path.dirname(path.join(root, GENESIS_MACHINE_CITY_PATH)), { recursive: true });
+    await symlink(otherCity, path.join(root, GENESIS_MACHINE_CITY_PATH));
+    await assert.rejects(readGenesisCity(root, 'machine').then(read => assert.fail(`read ${read.city?.codeHash}`)), { code: 'vibe64_path_outside_root' });
+
+    const callWeb = JSON.stringify({ secret: 'SECRET other project call web' });
+    await mkdir(path.join(other, path.dirname(GENESIS_CALL_WEB_PATH)), { recursive: true });
+    await writeFile(path.join(other, GENESIS_CALL_WEB_PATH), callWeb);
+    await rm(path.join(root, path.dirname(GENESIS_CALL_WEB_PATH)), { recursive: true, force: true });
+    await symlink(path.join(other, path.dirname(GENESIS_CALL_WEB_PATH)), path.join(root, path.dirname(GENESIS_CALL_WEB_PATH)));
+    const architecture = {
+      callWeb: { path: GENESIS_CALL_WEB_PATH, identity: `sha256:${createHash('sha256').update(callWeb).digest('hex')}` },
+      files: []
+    };
+    const read = readGenesisCallWeb(root, architecture, { validate: document => document });
+    // The call web is never read through a link, not even one that stays inside: it is not the regular file a scan wrote.
+    await assert.rejects(read.then(document => assert.fail(`read ${JSON.stringify(document)}`)), { code: 'vibe64_invalid_genesis_call_web_file' });
+  });
+});
+
+test('a City reached through a link that stays in the source still reads', async () => {
+  await withTempRoot(async root => {
+    const kept = path.join(root, 'kept', 'machine.json');
+    await writeJson(kept, machineCityFixture());
+    await mkdir(path.dirname(path.join(root, GENESIS_MACHINE_CITY_PATH)), { recursive: true });
+    await symlink(kept, path.join(root, GENESIS_MACHINE_CITY_PATH));
+    assert.equal((await readGenesisCity(root, 'machine')).city.codeHash, 'machine-code-hash');
+  });
+});
 
 test('validated City reads share an unchanged snapshot and invalidate replacements, failures and deletion', async () => {
   await withTempRoot(async root => {

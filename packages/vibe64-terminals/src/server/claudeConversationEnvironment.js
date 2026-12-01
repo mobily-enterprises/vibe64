@@ -417,4 +417,4 @@ function createClaudeConversationEnvironment({
   });
 }
 
-export { claudeAiPurpose, createClaudeConversationEnvironment };
+export { claudeAiPurpose, createClaudeConversationEnvironment, markClaudeTerminalReady };

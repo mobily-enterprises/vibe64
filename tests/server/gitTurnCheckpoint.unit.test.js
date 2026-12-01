@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -362,6 +362,38 @@ test("a worktree tree hashes the files that changed, not every tracked file, and
     }
   }
   assert.equal(freshened[400], freshened[40], `objects stored: ${JSON.stringify(freshened)}`);
+});
+
+// The session can write its own .git folder, so it can put a link in its
+// index's place naming a file of the editor's own, or another project's index
+// (its file names and contents' hashes). The editor copies the index to seed
+// the temporary one the session's Git reads, and must not copy the file the
+// link names there.
+test("a worktree index that is a link is not copied into the temporary index the session's Git reads", async () => {
+  const root = await createRepository();
+  const other = await createRepository();
+  try {
+    await writeFile(path.join(other, "SECRET-other-project.txt"), "other\n");
+    await git(other, ["add", "SECRET-other-project.txt"]);
+    await git(other, ["commit", "-m", "other"]);
+    await rm(path.join(root, ".git", "index"));
+    await symlink(path.join(other, ".git", "index"), path.join(root, ".git", "index"));
+    const seeded = [];
+    const tree = await writeGitWorktreeTree({
+      worktreePath: root,
+      runCommand: async (request) => {
+        if (request.args.includes("read-tree") && request.env?.GIT_INDEX_FILE) {
+          seeded.push(await readFile(request.env.GIT_INDEX_FILE, "latin1").catch(() => ""));
+        }
+        return runVibe64Command(request);
+      }
+    });
+    assert.doesNotMatch(seeded.join("\n"), /SECRET-other-project/u);
+    assert.equal(tree, await emptyIndexTree(root), "the tree is the one an empty index gives");
+  } finally {
+    await rm(root, { force: true, recursive: true });
+    await rm(other, { force: true, recursive: true });
+  }
 });
 
 test("a worktree tree records files Git's index is told to skip, and is written during an unresolved merge", async () => {

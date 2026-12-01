@@ -248,7 +248,8 @@ test("saved attachment reads reject symlink replacement and other project identi
     await assert.rejects(otherAttachments.readAttachment({ sessionId: "one" }, uploaded.attachmentId));
     await rm(prepared.attachments[0].path);
     await symlink(uploaded.path, prepared.attachments[0].path);
-    await assert.rejects(attachments.readAttachment({ sessionId: "one" }, uploaded.attachmentId), { code: "ELOOP" });
+    // Refused by the one rule for links in session-writable folders (filesBeneath), with its clear message.
+    await assert.rejects(attachments.readAttachment({ sessionId: "one" }, uploaded.attachmentId), { code: "vibe64_path_link", status: 403 });
   });
 });
 

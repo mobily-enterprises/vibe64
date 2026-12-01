@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -123,6 +123,35 @@ async function filesBelow(dir, prefix = "") {
   }
   return files.sort();
 }
+
+// The connected copy is the session's to change, and the session's own npm
+// says which files it publishes: a published file that is a link out of the
+// copy (the editor's own state, another project) must not be copied into the
+// session's node_modules.
+test("npm: a published file that is a link out of the connected copy is not copied into the session", { timeout: 120_000 }, async t => {
+  const f = await fixture(t);
+  const secret = path.join(f.root, "editor-private.txt");
+  await writeFile(secret, "SECRET editor key\n");
+  await rm(path.join(f.libDir, "lib", "message.js"));
+  await symlink(secret, path.join(f.libDir, "lib", "message.js"));
+  // npm's packlist leaves a link out; the session's own npm can list anything.
+  const runCommand = async (request) => {
+    const result = await f.runCommand(request);
+    if (request.command !== "npm" || request.args[0] !== "pack" || result.ok !== true) return result;
+    const packed = JSON.parse(result.stdout);
+    for (const entry of packed) {
+      if (!entry.files.some(file => file.path === "lib/message.js")) entry.files.push({ path: "lib/message.js" });
+    }
+    return { ...result, stdout: JSON.stringify(packed) };
+  };
+  const applied = await runConnectedAdapterStep({
+    action: "apply", repository, repositories: f.repositories, sessionSourceRoot: f.app, runCommand
+  });
+  const top = path.join(f.app, "node_modules", "@proof", "lib");
+  assert.doesNotMatch(await readFile(path.join(top, "lib", "message.js"), "utf8").catch(() => ""), /SECRET/u);
+  assert.equal(applied.ok, false);
+  assert.match(applied.error, /outside/u);
+});
 
 test("npm: every installed copy, nested ones included, becomes exactly what the connected package publishes, sharing the app's dependencies", { timeout: 120_000 }, async t => {
   const f = await fixture(t);
