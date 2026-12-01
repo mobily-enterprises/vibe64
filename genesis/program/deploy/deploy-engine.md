@@ -757,9 +757,33 @@ and app secrets' names) for 10 seconds, joined while one goes on and emptied by
 any change it sends, so every part of the Deploy page reads it once. The read
 at the top of each step, and Take offline's between its deletes, asks
 mobilynet again (`inventory({ fresh: true })`). On 1 Dec one load of the page
-had sent 149 requests in a minute and met the limit; one project's page now
-sends 13 (tests/server/vibe64DeployMobilynetReads.unit.test.js). A client over a
+had sent 149 requests in a minute and met the limit; one project's page then
+sent 13 (tests/server/vibe64DeployMobilynetReads.unit.test.js). A client over a
 stand-in neither paces nor keeps unless told.
+
+While it keeps its reads, the client reads the picture through the project's
+overview where mobilynet answers one (`GET /v1/projects/{p}/overview`: the App
+Services, app secrets' names, hosted services, their links, domains, routes and
+quotas, each as its list shows it, in one read; `createPictureLists`). Each list
+is taken from it as its own read would answer it: the hosted services without
+the backups' counts the overview adds, a hosted service's links only where the
+overview lists the hosted service, an app's secrets only for a name mobilynet's
+list takes, the domains and routes only when there are some (a mobilynet with
+no edge answers them empty there and refuses their lists). A part the overview
+leaves null (its scope one the key lacks) is read from its list, which refuses
+it as before. A `404` (a mobilynet before its overview, or a project the key
+doesn't reach), a `409 overview_too_large` or a `403 scope_missing` is read from
+the lists, and the overview isn't asked again for 5 minutes; any other refusal
+is thrown as a list's. The inventory reads one moment of the picture
+(`picture`): its first read of the overview is mobilynet's when fresh and its
+later reads (the hosted services, each one's links) take that answer unless a
+change was sent since, so each step of a Deploy reads the overview once. The
+backups' detail (restorable windows, disk backups) stays its own read. One
+project's page now sends 6 requests (the overview, each hosted service's
+backups, the prices, the catalogue and the regions), and the Deploy press of the
+two-service Stack 35 where the lists cost 93 (20 reads of the overview for 21 of
+the picture); an older mobilynet's page sends its 13 and one overview asked
+every 5 minutes.
 
 A Deploy first reads how each refresh
 the Deploy before it started, and never read, ended (`settleLastRun`: that one
