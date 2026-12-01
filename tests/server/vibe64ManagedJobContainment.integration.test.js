@@ -3,11 +3,14 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { managedExecutionExitType } from "../../packages/vibe64-execution/src/host/managedExecution.js";
+import { accountUnitLines } from "../../packages/vibe64-execution/src/host/systemdUnits.js";
 import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
 import { execHelperSource as helperSource } from "../fixtures/execHelperSource.js";
 
@@ -15,8 +18,9 @@ import { execHelperSource as helperSource } from "../fixtures/execHelperSource.j
 // runner ends, so systemd stops whatever the command left running, however it left it (`&`, nohup, setsid, a double
 // fork; screen -dm is setsid and a fork), where before the unit kept it until the session closed: a test suite the
 // session's AI started "fully detached" outlived its command, the turn, Stop and editor restarts (25 Nov 2026). Work the
-// agent's own tool keeps in its background mode is untouched, since that command is still running. A service's unit
-// (Preview, the assistant, a browser) and a finite capture's still run while any of their processes does.
+// agent's own tool keeps in its background mode is untouched, since that command is still running. Every other
+// execution's unit runs while any of its processes does: what that means where an execution has a process space of
+// its own, as each of the daemon's and a person's has, is below.
 
 test("a detached job's unit ends with its runner; every other execution's runs while any of its processes does", async () => {
   assert.equal(managedExecutionExitType("job", "detached"), "main");
@@ -115,13 +119,175 @@ test("an agent's command keeps its background work while it runs, and ends what 
   await until(() => job.active() !== "active" && job.active() !== "deactivating", "the job's unit to end");
 });
 
-test("a service keeps what its first process leaves running after that process ends", {
-  skip: userManagerSkipReason()
+// Each execution of the daemon or a person runs in a process space of its own (PrivatePIDs=, accountUnitLines), where
+// the helper's runner is the init. Every session runs as the daemon, so before, one session's commands, agents and
+// Previews listed another's processes and signalled them. Here the real runner runs in units with the lines a person's
+// execution gets and the helper's lifetime properties, on this machine's own systemd through the user's manager.
+const HELPER = fileURLToPath(new URL("../../packages/vibe64-execution/src/host/execHelper.js", import.meta.url));
+const PROCESS_SPACE = accountUnitLines({ username: "alice" }).filter((line) => line.startsWith("PrivatePIDs="));
+// A detached execution's runner ends with 128 + the signal its command ended by, which the helper's unit counts clean
+// for SIGHUP, SIGINT, SIGPIPE and SIGTERM (vibe64ExecutionHostSettings.unit.test.js pins the line).
+const DETACHED_SUCCESS = "SuccessExitStatus=129 130 141 143";
+
+function processSpaceSkipReason() {
+  const manager = userManagerSkipReason();
+  if (manager) return manager;
+  const probe = spawnSync("systemd-run", ["--user", "--quiet", "--wait", "--pipe", "--collect", "--property=PrivatePIDs=yes",
+    "/bin/cat", "/proc/1/comm"], { encoding: "utf8", timeout: 15_000 });
+  return probe.status === 0 && probe.stdout.trim() === "cat" ? false
+    : "it needs a systemd that gives a unit a process space of its own (PrivatePIDs=, systemd 257 on)";
+}
+
+/** The pids a process has in each process space it is in, this host's first (/proc/<pid>/status's NSpid). */
+function processSpaces(pid) {
+  try {
+    return readFileSync(`/proc/${pid}/status`, "utf8").match(/^NSpid:\s+(.*)$/mu)?.[1].split(/\s+/u).map(Number) || [];
+  } catch {
+    return [];
+  }
+}
+
+/** The editor's resource controller's lease, which a detached execution's runner holds while its command runs. */
+async function controllerLease(t) {
+  const folder = await mkdtemp("/tmp/v64-ps-");
+  const leaseName = path.join(folder, "resource-controller.sock");
+  const held = new Set();
+  const server = net.createServer((socket) => {
+    held.add(socket);
+    socket.on("error", () => {});
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(leaseName, resolve);
+  });
+  t.after(async () => {
+    for (const socket of held) socket.destroy();
+    await new Promise((resolve) => server.close(resolve));
+    await rm(folder, { force: true, recursive: true });
+  });
+  return leaseName;
+}
+
+/**
+ * Runs the helper's runner for SCRIPT in a transient unit, as the helper starts a KIND execution in MODE: a detached one
+ * starts and is returned, a capture is waited for and answers its output and how long it took.
+ */
+async function runner(t, { kind, mode, script, lease = "" }) {
+  const receipt = await mkdtemp(path.join(os.tmpdir(), "v64-process-space-"));
+  const unit = `v64-process-space-${randomUUID()}.service`;
+  t.after(async () => {
+    spawnSync("systemctl", ["--user", "stop", unit], { timeout: 30_000 });
+    spawnSync("systemctl", ["--user", "reset-failed", unit], { timeout: 15_000 });
+    await rm(receipt, { force: true, recursive: true });
+  });
+  await writeFile(path.join(receipt, "command.json"), `${JSON.stringify({
+    schema: "vibe64.managed-execution.command", schemaVersion: 1, executionId: randomUUID(), command: "/bin/sh",
+    args: ["-c", script], cwd: receipt, env: { PATH: process.env.PATH }, inputBase64: "", inputPresent: false,
+    controllerLeaseName: lease
+  })}\n`);
+  const args = ["--user", "--quiet", `--unit=${unit}`, "--service-type=exec", "--property=KillMode=control-group",
+    `--property=ExitType=${managedExecutionExitType(kind, mode)}`, "--property=TimeoutStopSec=10s",
+    ...PROCESS_SPACE.map((line) => `--property=${line}`),
+    ...(mode === "detached" ? [`--property=${DETACHED_SUCCESS}`] : ["--wait", "--pipe"]),
+    process.execPath, HELPER, "run-managed", path.join(receipt, "command.json")];
+  const startedAt = Date.now();
+  const ran = spawnSync("systemd-run", args, { encoding: "utf8", timeout: 60_000 });
+  const result = () => JSON.parse(readFileSync(path.join(receipt, "result.json"), "utf8"));
+  if (mode === "detached") assert.equal(ran.status, 0, ran.stderr);
+  return { elapsedMs: Date.now() - startedAt, result, status: ran.status, stderr: ran.stderr, stdout: ran.stdout, unit };
+}
+
+/** This host's pids of a unit's processes, from its control group, its main process (the runner) first. */
+async function unitProcesses(unit, count) {
+  const show = (property) => spawnSync("systemctl", ["--user", "show", `--property=${property}`, "--value", unit],
+    { encoding: "utf8" }).stdout.trim();
+  let listed = [];
+  await until(() => {
+    const group = show("ControlGroup");
+    listed = group ? readFileSync(path.join("/sys/fs/cgroup", group, "cgroup.procs"), "utf8").split("\n").map(Number)
+      .filter((pid) => pid > 0) : [];
+    return listed.length >= count && listed.includes(Number(show("MainPID")));
+  }, () => `${unit} to run ${count} processes (it runs ${listed.length})`);
+  const main = Number(show("MainPID"));
+  return [main, ...listed.filter((pid) => pid !== main)];
+}
+
+test("a command in its own process space neither sees nor signals another's, and the editor still reaches and stops each by pid", {
+  skip: processSpaceSkipReason()
 }, async (t) => {
-  const service = await startUnit(t, "service");
-  await writeFile(path.join(service.dir, "release"), "");
-  await until(() => service.mainPid() === "0", "the service's first process to end");
-  // Its unit and every process it left are still there, as a service's are.
-  assert.deepEqual(service.running(), LEFTOVERS);
-  assert.equal(service.active(), "active");
+  const lease = await controllerLease(t);
+  const preview = await runner(t, { kind: "preview", mode: "detached", script: "exec sleep 300", lease });
+  const [previewRunner, previewCommand] = await unitProcesses(preview.unit, 2);
+  // Its runner is the init of a process space of its own.
+  assert.deepEqual(processSpaces(previewRunner), [previewRunner, 1]);
+  const starts = [processStart(previewRunner), processStart(previewCommand)];
+
+  const look = await runner(t, { kind: "job", mode: "capture", script: [
+    "for entry in /proc/[0-9]*; do echo \"process ${entry#/proc/} $(cat \"$entry/comm\" 2> /dev/null)\"; done",
+    ...[previewRunner, previewCommand].map((pid) =>
+      `[ -e /proc/${pid} ] && echo "listed ${pid}"; kill -0 ${pid} 2> /dev/null && echo "reached ${pid}"`),
+    `kill -TERM ${previewCommand} ${previewRunner} 2> /dev/null && echo signalled`,
+    "true"
+  ].join("; ") });
+  assert.equal(look.status, 0, look.stderr);
+  const lines = look.stdout.split("\n");
+  const seen = lines.filter((line) => line.startsWith("process ")).map((line) => line.split(" ").slice(1));
+  assert.deepEqual({
+    listedTheOtherCommand: seen.some(([, name]) => name === "sleep"),
+    listedByPid: lines.filter((line) => line.startsWith("listed ")),
+    reachedByPid: lines.filter((line) => line.startsWith("reached ")),
+    signalled: lines.includes("signalled")
+  }, { listedTheOtherCommand: false, listedByPid: [], reachedByPid: [], signalled: false }, look.stdout);
+  // It lists its own processes alone: its runner, the init, and its shell.
+  assert.deepEqual(seen.map(([pid]) => pid).slice(0, 2), ["1", "2"], look.stdout);
+  assert.ok(seen.length <= 4, look.stdout);
+  assert.deepEqual([processStart(previewRunner), processStart(previewCommand)], starts, "the other command still runs");
+
+  // The editor, outside every unit, reaches the command by this host's pid, and its SIGTERM stops it: the runner
+  // records how the command ended and ends with it, and its unit counts the stop clean.
+  process.kill(previewCommand, 0);
+  process.kill(previewCommand, "SIGTERM");
+  await until(() => !processStart(previewRunner) && !processStart(previewCommand), "the stopped command and its runner to end");
+  assert.deepEqual([preview.result().execMainCode, preview.result().execMainStatus], ["killed", "SIGTERM"]);
+  await until(() => !["active", "deactivating"].includes(spawnSync("systemctl", ["--user", "is-active", preview.unit],
+    { encoding: "utf8" }).stdout.trim()), "the stopped unit to end");
+  assert.notEqual(spawnSync("systemctl", ["--user", "is-failed", preview.unit], { encoding: "utf8" }).stdout.trim(), "failed");
+
+  // SIGKILL to a runner, by this host's pid, ends everything in its process space.
+  const killed = await runner(t, { kind: "preview", mode: "detached", script: "sleep 300 & exec sleep 300", lease });
+  const processes = await unitProcesses(killed.unit, 3);
+  process.kill(processes[0], "SIGKILL");
+  await until(() => processes.every((pid) => !processStart(pid)), "every process of the killed runner's unit to end");
+});
+
+// In its own process space the kernel ends every process left there when its init, the runner, ends: what a Preview,
+// the assistant or a browser leaves running ends with its first process, as an agent's command's always has.
+test("what a detached execution leaves running ends when its first process ends", {
+  skip: processSpaceSkipReason()
+}, async (t) => {
+  const lease = await controllerLease(t);
+  const service = await runner(t, { kind: "service", mode: "detached", script: "sleep 300 & sleep 3", lease });
+  const processes = await unitProcesses(service.unit, 3);
+  assert.deepEqual(processSpaces(processes[0]), [processes[0], 1]);
+  await until(() => processes.every((pid) => !processStart(pid)), () =>
+    `what the service left to end with it (still running: ${processes.filter((pid) => processStart(pid)).join(", ")})`);
+  assert.deepEqual([service.result().execMainCode, service.result().execMainStatus], ["exited", "0"]);
+});
+
+// A finite command's caller waits for what the command left running, as it did while systemd kept the unit until its
+// last process ended: the runner, the init, waits for them before it ends, and its status is the command's. An orphan
+// that has ended waits for the init to reap it, which a Node runner never does for a process it did not start; it is
+// no longer in the unit's process list, so it holds nothing.
+test("a finite command in its own process space still returns after what it left running, and an ended orphan does not hold it", {
+  skip: processSpaceSkipReason()
+}, async (t) => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "v64-process-space-left-"));
+  t.after(() => rm(folder, { force: true, recursive: true }));
+  const late = path.join(folder, "late");
+  const capture = await runner(t, { kind: "job", mode: "capture", script:
+    `( sleep 0.2 & ); ( sleep 2; echo late > '${late}' ) & echo "init $(tr '\\0' ' ' < /proc/1/cmdline)"; exit 3` });
+  assert.equal(capture.status, 3, capture.stderr);
+  assert.match(capture.stdout, /^init .* run-managed /mu);
+  assert.equal(existsSync(late) ? readFileSync(late, "utf8").trim() : "", "late");
+  assert.ok(capture.elapsedMs >= 2000 && capture.elapsedMs < 30_000, `it returned after ${capture.elapsedMs} ms`);
 });

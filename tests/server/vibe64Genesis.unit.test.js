@@ -290,8 +290,9 @@ test("the Vibe64 driver contributes stable session rules and no turn context", (
   assert.match(session, /continue independent setup work/u);
   assert.match(session, /vibe64-helper --help/u);
   // A server or a long run goes in the AI tool's own background mode or Preview, never detached: on a managed host
-  // whatever a command leaves running is stopped when that command ends.
-  assert.match(session, /Run a server or a long run, such as a whole test suite, in your tool's own background mode with a long time limit, reading its output there, or run the application's servers as Preview; never detach one with `&`, `nohup`, `setsid`, `disown` or `screen`\. On a managed host, whatever a command leaves running is stopped when that command ends\./u);
+  // whatever a command leaves running is stopped when that command ends, and a command sees and signals only its own
+  // processes, so the application's servers are found and stopped through Preview.
+  assert.match(session, /Run a server or a long run, such as a whole test suite, in your tool's own background mode with a long time limit, reading its output there, or run the application's servers as Preview; never detach one with `&`, `nohup`, `setsid`, `disown` or `screen`\. On a managed host, whatever a command leaves running is stopped when that command ends, and each command sees and signals only its own processes: `ps`, `kill` and `\/proc` never reach Preview's servers or another command's, so restart or stop them through Preview\./u);
   assert.doesNotMatch(session, /vibe64-(?:preview|playwright|env|database|github)\b/u);
   // A repository's own instructions and scripts (npx playwright, a test:e2e script) never start Playwright in a
   // managed session: the same suite runs through vibe64-helper playwright, the helper's no-runtime advice aside.

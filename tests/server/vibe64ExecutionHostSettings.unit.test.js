@@ -187,6 +187,48 @@ test("no execution, managed service or staging service sees the host provider's 
   assert.match(execution, /\.\.\.accountUnitLines\(targetUser, \{ receiptRoot, sandboxAllowances \}\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 
+// Every session runs as the daemon, so the kernel let one session's commands, agents and Previews list another's
+// processes and signal them. Each execution of the daemon or a person runs in a process space of its own
+// (PrivatePIDs=). No other unit does: a staging account's commands and staging service see no other account's
+// processes already (ProtectProc=invisible), a Staging login enters its service through its main process, systemd
+// refuses PrivatePIDs= for a managed service that forks, and the helper signals that service's PID file's process.
+test("each execution of the daemon or a person runs in a process space of its own, and no other unit does", async () => {
+  const owner = { home: "/home/daemon", username: "daemon" };
+  const identity = { appRoot: "/area/app", databaseRoot: "/area/database" };
+  const staging = { stagingAccount: identity, username: "shop" };
+  const service = (processModel) => managedServiceUnit({ owner, pidFile: "/home/daemon/services/db/db.pid", processModel,
+    servicePath: "/usr/bin", startScript: "/home/daemon/services/db/start", unitName: "vibe64-managed-test-db.service",
+    workingDirectory: "/home/daemon/services/db" }).split("\n");
+  const release = stagingUnitFile({ environmentFile: "/area/handover/r1/environment", helperPath: "/helper/vibe64-exec-helper",
+    loopbackPort: 4100, owner, servicePath: "/usr/bin", startScript: "/area/handover/r1/start.sh",
+    unitName: RELEASE_UNIT, user: staging, workingDirectory: "/area/app/releases/r1/workspace" }).split("\n");
+  const units = {
+    "a person's or the daemon's execution": accountUnitLines({ username: "alice" }),
+    "an application's execution": accountUnitLines(staging, { receiptRoot: "/receipts/test/run" }),
+    "an application's execution with every allowance": accountUnitLines(staging, { receiptRoot: "/receipts/test/run",
+      sandboxAllowances: ["fuse", "gvisor"] }),
+    "a managed service": service("simple"),
+    "a managed service that forks": service("forking"),
+    "a staging service": release
+  };
+  assert.deepEqual(Object.fromEntries(Object.entries(units).map(([unit, lines]) =>
+    [unit, lines.filter((line) => line.startsWith("PrivatePIDs=")).join(" ")])), {
+    "a person's or the daemon's execution": "PrivatePIDs=yes",
+    "an application's execution": "",
+    "an application's execution with every allowance": "",
+    "a managed service": "",
+    "a managed service that forks": "",
+    "a staging service": ""
+  });
+  // There the runner is the process space's init, which no signal ends: a detached execution's runner ends with 128 +
+  // the signal its command ended by, and systemd counts those of SIGHUP, SIGINT, SIGPIPE and SIGTERM clean, as it
+  // counts the signals themselves. A finite capture's or a terminal's runner ends with that status too, which its
+  // caller reads as the command's.
+  const execution = await readFile(new URL("../../packages/vibe64-execution/src/host/managedExecution.js", import.meta.url), "utf8");
+  assert.match(execution, /\.\.\.\(mode === "detached" \? \["--property=SuccessExitStatus=129 130 141 143"\] : \[\]\),/u);
+  assert.equal(execution.match(/SuccessExitStatus=/gu).length, 1);
+});
+
 test("later runs start the helper by the command the host's settings name, else by the file it runs from", () => {
   assert.equal(helperCommand({}, "/usr/lib/vibe64/../vibe64/vibe64-exec-helper"), "/usr/lib/vibe64/vibe64-exec-helper");
   assert.equal(helperCommand({ VIBE64_EXEC_HELPER_COMMAND: " " }, "/usr/lib/vibe64/vibe64-exec-helper"),

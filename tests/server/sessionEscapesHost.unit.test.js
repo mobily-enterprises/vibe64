@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { managedExecutionRuntimeBase } from "../../packages/vibe64-execution/src/host/commandEnvironment.js";
 import { MANAGED_ROOT } from "../../packages/vibe64-execution/src/host/hostAccounts.js";
 import { installVibe64ManagedExecutionProvider } from "../../packages/vibe64-execution/src/server/managedExecution.js";
+import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
 import { runVibe64Command } from "../../packages/vibe64-execution/src/server/runVibe64Command.js";
 import { createSessionCommandServers } from "../../packages/vibe64-terminals/src/server/unixJsonCommand.js";
 
@@ -365,4 +368,163 @@ test("a session still opens its project's SQLite database, and no execution name
   }, { read: true, wrote: true, listed: ["opencode", "sqlite"], openCode: true, unlistedRan: false },
   `${session.stderr}\n${unlisted.stderr}`);
   assert.match(unlisted.stderr, /name it for no managed service/u);
+});
+
+// Every session runs as the daemon, so the kernel let one session list another's processes (`ps`, /proc, their
+// command lines and environments) and signal them: an agent's command could find another session's Preview and stop
+// it. Each execution runs in a process space of its own (PrivatePIDs=), where its runner is the init. Here one
+// session's Preview runs, and another session's command looks for it and signals it by every pid it could know, its
+// runner's and its command's; the editor, outside every unit, still reaches each by this host's pid, and stops it.
+
+/** The workspace's controller lease, as the editor's resource controller listens on it: a Preview runs while it holds. */
+async function controllerLease(t) {
+  // Root makes the daemon's runtime folder, where the lease lives, at an execution's start.
+  assert.equal(asSession("true").status, 0);
+  const leaseName = path.join(managedExecutionRuntimeBase({ username: owner }), "resource-controller.sock");
+  rmSync(leaseName, { force: true });
+  const held = new Set();
+  const server = net.createServer((socket) => {
+    held.add(socket);
+    socket.on("error", () => {});
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(leaseName, resolve);
+  });
+  t.after(async () => {
+    for (const socket of held) socket.destroy();
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(leaseName, { force: true });
+  });
+  return leaseName;
+}
+
+/** Starts `script` as a session's Preview: a detached execution held by the controller lease, stopped after the test. */
+function startPreview(t, leaseName, script) {
+  const request = { ...sessionRequest(script), controllerLeaseName: leaseName, kind: "preview", lifecycle: "service",
+    mode: "detached" };
+  t.after(() => helper({ input: `${JSON.stringify({ ...request, action: "stop" })}\n` }));
+  const started = helper({ input: `${JSON.stringify(request)}\n` });
+  assert.equal(started.status, 0, started.stderr);
+  return request.executionId;
+}
+
+function inspect(executionId) {
+  const answer = helper({ input: `${JSON.stringify({ ...sessionRequest(""), action: "inspect", executionId })}\n` });
+  assert.equal(answer.status, 0, answer.stderr);
+  return JSON.parse(answer.stdout);
+}
+
+/** This host's pids of an execution's processes, from its unit's control group, the runner's (its main process) first. */
+async function unitProcesses(executionId, count) {
+  for (let waited = 0; waited < 15_000; waited += 100) {
+    const state = inspect(executionId);
+    const listed = state.controlGroup
+      ? String(readFileSync(path.join("/sys/fs/cgroup", state.controlGroup, "cgroup.procs"), "utf8")).split("\n")
+        .map(Number).filter((pid) => pid > 0)
+      : [];
+    if (listed.length >= count && listed.includes(Number(state.mainPid))) {
+      return [Number(state.mainPid), ...listed.filter((pid) => pid !== Number(state.mainPid))];
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.fail(`execution ${executionId} never ran ${count} processes`);
+}
+
+function processStart(pid) {
+  try {
+    const stat = linuxProcessStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
+    return stat && !processEnded(stat) ? stat.startTimeTicks : "";
+  } catch {
+    return "";
+  }
+}
+
+async function until(check, what) {
+  for (let waited = 0; waited < 15_000; waited += 100) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.fail(`timed out waiting for ${what}`);
+}
+
+test("a session neither sees nor signals another session's processes, and the editor still reaches and stops them by pid", { skip }, async (t) => {
+  const leaseName = await controllerLease(t);
+  const preview = startPreview(t, leaseName, "exec sleep 600");
+  const [runner, command] = await unitProcesses(preview, 2);
+  const starts = { command: processStart(command), runner: processStart(runner) };
+  const look = asSession([
+    "for entry in /proc/[0-9]*; do echo \"process ${entry#/proc/} $(cat \"$entry/comm\" 2> /dev/null)\"; done",
+    "echo \"init $(tr '\\0' ' ' < /proc/1/cmdline)\"",
+    ...[runner, command].map((pid) => `[ -e /proc/${pid} ] && echo "listed ${pid}"; kill -0 ${pid} 2> /dev/null && echo "reached ${pid}"`),
+    `kill -TERM ${command} ${runner} 2> /dev/null && echo signalled`,
+    "true"
+  ].join("; "));
+  assert.equal(look.status, 0, look.stderr);
+  const seen = look.stdout.split("\n").filter((line) => line.startsWith("process ")).map((line) => line.split(" ").slice(1));
+  assert.deepEqual({
+    listedAnotherSessionsCommand: seen.some(([, name]) => name === "sleep"),
+    listedByPid: look.stdout.split("\n").filter((line) => line.startsWith("listed ")),
+    reachedByPid: look.stdout.split("\n").filter((line) => line.startsWith("reached ")),
+    signalled: look.stdout.includes("signalled")
+  }, { listedAnotherSessionsCommand: false, listedByPid: [], reachedByPid: [], signalled: false }, look.stdout);
+  // It sees its own processes alone, its runner first: its process space's init.
+  assert.ok(seen.length <= 8, `it saw ${seen.length} processes`);
+  assert.match(look.stdout, /^init .*run-managed /mu);
+  // The other session's Preview still runs, untouched.
+  assert.deepEqual({ command: processStart(command), runner: processStart(runner) }, starts);
+
+  // The editor reaches its command by this host's pid, and its signal stops it: the runner records how it ended and
+  // ends with it, taking the unit, which systemd counts a clean stop (a failed unit would stay "failed").
+  process.kill(command, 0);
+  process.kill(command, "SIGTERM");
+  await until(() => !processStart(runner) && !processStart(command), "the stopped Preview's processes to end");
+  let stopped = {};
+  await until(() => ["inactive", "failed"].includes((stopped = inspect(preview)).activeState), "the stopped Preview's unit to end");
+  assert.deepEqual([stopped.execMainCode, stopped.execMainStatus, stopped.signal, stopped.activeState, stopped.scopeEmpty],
+    ["killed", "SIGTERM", "SIGTERM", "inactive", true]);
+
+  // The helper's stop, by the execution's unit, ends a Preview and everything in it.
+  const second = startPreview(t, leaseName, "exec sleep 600");
+  const secondProcesses = await unitProcesses(second, 2);
+  const stop = helper({ input: `${JSON.stringify({ ...sessionRequest(""), action: "stop", executionId: second })}\n` });
+  assert.equal(stop.status, 0, stop.stderr);
+  assert.equal(JSON.parse(stop.stdout).scopeEmpty, true);
+  assert.deepEqual(secondProcesses.filter((pid) => processStart(pid)), []);
+
+  // SIGKILL to a Preview's runner, by this host's pid, ends its whole process space.
+  const third = startPreview(t, leaseName, "sleep 600 & exec sleep 600");
+  const thirdProcesses = await unitProcesses(third, 3);
+  process.kill(thirdProcesses[0], "SIGKILL");
+  await until(() => thirdProcesses.every((pid) => !processStart(pid)), "the killed runner's processes to end");
+  assert.equal(inspect(third).scopeEmpty, true);
+});
+
+// In its own process space a Preview's runner is the init, and the kernel ends every process left there when the init
+// ends: what a Preview leaves running ends with its first process, as an agent's command's always has.
+test("what a session's Preview leaves running ends when its first process ends", { skip }, async (t) => {
+  const leaseName = await controllerLease(t);
+  const preview = startPreview(t, leaseName, "sleep 600 & sleep 2");
+  const processes = await unitProcesses(preview, 3);
+  await until(() => processes.every((pid) => !processStart(pid)), "the Preview's leftovers to end with it");
+  const ended = inspect(preview);
+  assert.deepEqual([ended.execMainCode, ended.execMainStatus, ended.scopeEmpty], ["exited", "0", true]);
+});
+
+// A finite command's caller still waits for what the command left running, as it waited while systemd kept the unit
+// until its last process ended: the runner, the init, waits for them before it ends. An orphan that has ended waits
+// for the init to reap it, which a Node runner never does for a process it did not start, and holds nothing.
+test("a session's finite command still returns after what it left running, and an ended orphan does not hold it", { skip }, (t) => {
+  const workspace = owner.slice(owner.indexOf("_") + 1);
+  const folder = path.join(MANAGED_ROOT, workspace, "tmp", `proof-leftovers-${randomUUID()}`);
+  mkdirSync(folder, { mode: 0o770 });
+  t.after(() => rmSync(folder, { force: true, recursive: true }));
+  const late = path.join(folder, "late");
+  const startedAt = Date.now();
+  const run = asSession(`( sleep 0.2 & ); ( sleep 2; echo late > ${quoted(late)} ) & echo now`);
+  const elapsedMs = Date.now() - startedAt;
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout.trim(), "now");
+  assert.equal(existsSync(late) ? readFileSync(late, "utf8").trim() : "", "late");
+  assert.ok(elapsedMs >= 2000 && elapsedMs < 30_000, `it returned after ${elapsedMs} ms`);
 });
