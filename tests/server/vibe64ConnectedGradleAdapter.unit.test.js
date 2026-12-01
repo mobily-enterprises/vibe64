@@ -102,6 +102,10 @@ async function fixture(t) {
   const roRoot = path.join(root, "xdg-cache", "vibe64", "gradle-ro-dep-cache");
   // The person's own Gradle user home: settings, an init script and a dependency cache with its locks.
   const defaultHome = path.join(root, "person-gradle");
+  // The machine's own Gradle user home, as the editor's login has it: the one the shared cache is filled from.
+  const machineHome = process.env.GRADLE_USER_HOME;
+  process.env.GRADLE_USER_HOME = defaultHome;
+  t.after(() => { if (machineHome === undefined) delete process.env.GRADLE_USER_HOME; else process.env.GRADLE_USER_HOME = machineHome; });
   await mkdir(path.join(defaultHome, "init.d"), { recursive: true });
   await writeFile(path.join(defaultHome, "gradle.properties"), "systemProp.http.proxyHost=proxy.example\n");
   await writeFile(path.join(defaultHome, "init.d", "mirror.init.gradle.kts"), "// the person's mirror\n");
@@ -408,6 +412,20 @@ test("gradle: the shared read-only cache copies nothing a link in the default ho
   assert.equal(applied.ok, true, applied.error);
   assert.equal(await exists(path.join(roRoot, "current", "modules-2", "files-2.1", "secret-1.0.jar")), false);
   assert.match(applied.output, /could not refresh the shared read-only dependency cache/u);
+});
+
+// A session names its default home itself (GRADLE_USER_HOME in its Development Env), so the cache every
+// session reads is filled only from the machine's own home, never from a home the session named: another
+// session's home, with what that session downloaded, would otherwise reach every session.
+test("gradle: the shared read-only cache is filled only from the machine's own Gradle home, never one a session names", async t => {
+  const { app, copy, calls, defaultHome, roRoot, step } = await fixture(t);
+  const another = path.join(path.dirname(defaultHome), "another-session", HOME);
+  await mkdir(path.join(another, "caches", "modules-2", "files-2.1", "org.private"), { recursive: true });
+  await writeFile(path.join(another, "caches", "modules-2", "files-2.1", "org.private", "secret-1.0.jar"), "SECRET");
+  const applied = await step("apply", fakeGradle({ app, copy, calls, defaultHome: another }));
+  assert.equal(applied.ok, true, applied.error);
+  assert.equal(await exists(path.join(roRoot, "current", "modules-2", "files-2.1", "org.private", "secret-1.0.jar")), false);
+  assert.match(applied.output, /filled only from the machine's own Gradle user home/u);
 });
 
 test("gradle: a link inside the default home's dependency cache is not copied into the shared cache", async t => {
