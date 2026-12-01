@@ -192,6 +192,20 @@ test("an upgrade before the move keeps its backups where its time kept them, and
   assert.equal(await readFile(f.privatePath(`upgrades/backups/${REVISIONS_ID}/manifest.json`), "utf8"), "{}");
 });
 
+// Its check found no backups folder, so the apply's reuse of the check's plan has nothing of it to compare: the backups
+// an earlier upgrade of the same apply writes there still move, never left where every session reads them.
+test("backups an upgrade before the move writes in the same apply, where its check found no backups folder, move with the stores", async t => {
+  const files = Object.fromEntries(Object.entries({ ...storeFiles, ...otherFiles }).filter(([relative]) => !relative.startsWith("upgrades/")));
+  const f = await stateBeforeTheMove(t, { pending: 1, files });
+  const result = await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report,
+    upgradeChatHistoryRevisions: async ({ apply }) => {
+      if (apply) await put(f.systemRoot, { [`upgrades/backups/${REVISIONS_ID}/manifest.json`]: "{}" });
+    } });
+  assert.deepEqual(result.applied, [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
+  assert.equal(await readFile(f.privatePath(`upgrades/backups/${REVISIONS_ID}/manifest.json`), "utf8"), "{}");
+  assert.equal(await exists(f.statePath("upgrades")), false, "no backup is left where every session reads it");
+});
+
 test("the editor's start moves the stores of state that waits for the move alone, records it, and leaves earlier pending upgrades to the command", async t => {
   const earlier = await stateBeforeTheMove(t, { pending: 1 });
   assert.equal(await stateUpgrades.convertFormerStoresAtStart({ systemRoot: earlier.systemRoot, report: earlier.report }), "pending");
