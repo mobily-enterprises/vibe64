@@ -134,6 +134,11 @@ test("an apply reads every chat once, at either size, and a start after it reads
       assert.equal(await readFile(path.join(store.paths("2026-10-01_10-00-00_0000").conversationLogRoot, "transcript.json"), "utf8"), movedNote);
     }
     assert.deepEqual(await staged(temporary), [], "nothing the check kept for the apply outlives it");
+    // Each chat upgrade's apply marked its backups' folder with its begun time, where a rerun would resume.
+    for (const id of [chatUpgradeId, "20261129-chat-history-segments", "20261130-chat-history-revisions"]) {
+      const mark = await readFile(path.join(f.systemRoot, "editor-private/upgrades/backups", id, "begun-at"), "utf8");
+      assert.ok(Number.isFinite(Date.parse(mark)), `${id}: ${mark}`);
+    }
     // A start after it: the ledger says both are done, and nothing is read again.
     started = await bytesRead();
     assert.deepEqual((await f.run(false)).pending, []);

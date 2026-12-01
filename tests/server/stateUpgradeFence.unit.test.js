@@ -49,8 +49,11 @@ test("an apply records an upgrade as begun before its first change, which releas
   const f = await stateBeforeRevisions(t);
   const runs = [];
   const seen = [];
-  const revisions = fail => async ({ apply }) => {
+  const begunTimes = [];
+  const revisions = fail => async ({ apply, begunAt }) => {
     runs.push(apply);
+    // The begun time the runner gives the upgrade: none before it is recorded begun, then that entry's, on every rerun.
+    begunTimes.push(begunAt);
     if (!apply) return;
     seen.push((await f.readLedger()).applied.at(-1));
     if (fail) throw new Error("stopped part way");
@@ -82,6 +85,8 @@ test("an apply records an upgrade as begun before its first change, which releas
     upgradeChatHistoryRevisions: revisions(false) })).applied, [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
   assert.deepEqual(runs, [false, true]);
   assert.equal(seen[0].begunAt, stopped.applied.at(-1).begunAt, "the resumed upgrade keeps its first begun time");
+  const first = stopped.applied.at(-1).begunAt;
+  assert.deepEqual(begunTimes, [null, null, first, first, first, first]);
   const done = await f.readLedger();
   assert.deepEqual(done.applied.slice(-3).map(entry => entry.id), [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
   for (const entry of done.applied) {
