@@ -2,6 +2,7 @@ import { onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
 import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
+import { shownSessionId } from "@/lib/vibe64AssistantHost.js";
 import { vibe64ApiError } from "@/lib/vibe64ApiResponses.js";
 import { fileAreaLocation, SESSION_FILE_AREAS } from "@/lib/vibe64FileLinks.js";
 import { projectSlugFromRoute } from "@/lib/vibe64ProjectScope.js";
@@ -20,10 +21,16 @@ const OUTSIDE_FILES = "vibe64_files_link_outside";
  * by name, through any link into another area), and the Files address opens
  * it. A link to a page of the app, a server address or a web address keeps its
  * own behavior. A chat names its own session (`data-vibe64-links-session`,
- * an archived session's chat for one); otherwise the session on screen.
- * It listens before the app's in-app links, which leave a handled click alone.
+ * an archived session's chat for one); otherwise it is the session on screen
+ * (`shownSessionId`), as for Colleague, an AI task and a temporary chat.
+ * The shell context registers it, in every host, before the host's in-app
+ * links, which leave a handled click alone.
+ * @param {{
+ *   colleagueView: import("@/lib/vibe64AssistantHost.js").ShellSlot<{ projectSlug?: string, sessionId?: string }>,
+ *   assistantLayer: import("@/lib/vibe64AssistantHost.js").ShellSlot<{ sessionId?: string }>
+ * }} shell the shell context's slots that name the session on screen
  */
-export function useVibe64FileLinks() {
+export function useVibe64FileLinks({ colleagueView, assistantLayer }) {
   const router = useRouter();
   const feedback = useUiFeedback({ source: "vibe64.files" });
 
@@ -87,7 +94,7 @@ export function useVibe64FileLinks() {
     void open(target, {
       projectSlug,
       linkSessionId: String(anchor.closest("[data-vibe64-links-session]")?.getAttribute("data-vibe64-links-session") || ""),
-      shownSessionId: typeof route.query.session === "string" ? route.query.session : ""
+      shownSessionId: shownSessionId({ projectSlug, route, colleagueView, assistantLayer })
     });
   }
 

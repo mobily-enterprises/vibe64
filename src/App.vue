@@ -7,11 +7,8 @@ import Vibe64LearningRouteHold from "./components/learning/Vibe64LearningRouteHo
 import { RouterView } from "vue-router";
 import ShellErrorHost from "@jskit-ai/shell-web/client/components/ShellErrorHost";
 import { AiOnboardingHost } from "@local/vibe64-accounts/client";
-import { useVibe64FileLinks } from "./composables/useVibe64FileLinks.js";
 import { useVibe64InAppLinks } from "./composables/useVibe64InAppLinks.js";
 
-// File links in a chat open in Files first; other in-app links follow the router.
-useVibe64FileLinks();
 useVibe64InAppLinks();
 </script>
 

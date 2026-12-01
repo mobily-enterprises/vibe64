@@ -144,8 +144,10 @@ async function mockSession(page: Page, { owner = true } = {}) {
   }, { children: true });
 }
 
-async function realConversation(page: Page, text: string) {
-  const server = await assistantStatusServer({ session: directChatSessionPayload });
+type ConversationServer = Awaited<ReturnType<typeof assistantStatusServer>>;
+
+async function realConversation(page: Page, text: string, options: { temporaryEngineId?: "codex"; colleague?: boolean } = {}) {
+  const server = await assistantStatusServer({ session: directChatSessionPayload, ...options });
   conversationServers.push(server);
   await relayConversation(page, server);
   server.state.conversationLog = [{ turnId: "links", assistant: { at: "2026-12-01T08:00:00.000Z", role: "assistant", text } }];
@@ -287,6 +289,116 @@ for (const width of [390, 1280]) {
           expect(errors).toEqual([]);
         } finally {
           await page.screenshot({ path: testInfo.outputPath(`${name}-${width}-${scheme}.png`), animations: "disabled" }).catch(() => {});
+        }
+      });
+    }
+  }
+}
+
+// The other chats a file link can be in: Colleague's, an AI task's and a
+// temporary chat. The AI's reply in each holds a Session Dropzone link, which
+// opens the file in Files, in front of the chat it was clicked in.
+const OTHER_CHAT_REPLY = `The report is ready: [the Q3 report](${ROOTS["drop-zone"]}/reports/q3.csv).`;
+
+// Colleague's model at colleague.invalid answers here, in this process, with
+// the reply; every other request is the original fetch's.
+function answerColleagueModel(reply: string) {
+  const original = globalThis.fetch;
+  const frame = (delta: Record<string, unknown>, finishReason: string | null = null) =>
+    `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`;
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (new URL(input instanceof Request ? input.url : String(input)).origin !== "http://colleague.invalid") return original(input, init);
+    return new Response(frame({ role: "assistant", content: reply }) + frame({}, "stop"), { headers: { "content-type": "text/event-stream" } });
+  };
+  return () => { globalThis.fetch = original; };
+}
+
+const OTHER_CHATS: {
+  name: string;
+  server: { temporaryEngineId?: "codex"; colleague?: boolean };
+  // Before the page opens: what its address adds.
+  prepare?: (server: ConversationServer) => Promise<string>;
+  // Brings the AI's reply into the chat, and returns the chat.
+  reply: (page: Page, server: ConversationServer, width: number) => Promise<Locator>;
+}[] = [
+  { name: "colleague", server: { colleague: true }, async reply(page, _server, width) {
+    await page.getByRole("button", { name: "Open Colleague", exact: true }).click();
+    // Below 600px a full-screen dialog, from 600px a drawer beside the page.
+    const panel = width < 600
+      ? page.getByRole("dialog", { name: "Colleague conversation", exact: true })
+      : page.locator(".v-navigation-drawer--active").filter({ has: page.locator(".vibe64-colleague") });
+    await panel.getByLabel("Message Colleague", { exact: true }).fill("Where is the Q3 report?");
+    await panel.getByRole("button", { name: "Send to Colleague", exact: true }).click();
+    return panel;
+  } },
+  { name: "ai-task", server: { temporaryEngineId: "codex" }, async prepare(server) {
+    server.temporary!.captured.nativeTurn = () => ({ status: "inProgress" });
+    const { task } = await server.aiTasks.start("colleague", { message: "Find the Q3 report." });
+    return `?aiTask=${encodeURIComponent(task.id)}`;
+  }, async reply(page, server) {
+    const window = page.locator("[data-vibe64-ai-task]");
+    await expect(window).toHaveAttribute("data-vibe64-ai-task-phase", "working");
+    const { captured } = server.temporary!;
+    await expect.poll(() => captured.startedTurns).toBeGreaterThan(0);
+    await server.temporary!.endNativeTurn(new URL(page.url()).searchParams.get("aiTask") || "", { text: OTHER_CHAT_REPLY, message: OTHER_CHAT_REPLY });
+    await server.aiTasks.settled();
+    // The window opens on its Progress; the AI's reply is in its Chat.
+    await window.getByRole("tab", { name: /^Chat\b/u }).click();
+    return window;
+  } },
+  { name: "temporary-chat", server: { temporaryEngineId: "codex" }, async prepare(server) {
+    server.temporary!.captured.nativeTurn = () => ({ status: "inProgress" });
+    await server.temporary!.seed([{ conversationId: "links", title: "Links", draft: "", agentSettings: {} }]);
+    return "";
+  }, async reply(page, server) {
+    await showChat(page);
+    // The chat's header shows Open temporary AI, or keeps it in Session actions when narrow.
+    const open = page.getByRole("button", { name: /^Open temporary AI(?::|$)/u });
+    const actions = page.getByRole("button", { name: /^Session actions(?::|$)/u });
+    await expect(open.or(actions).first()).toBeVisible();
+    if (await open.isVisible()) await open.click();
+    else {
+      await actions.click();
+      await page.locator("[data-vibe64-temporary-ai-action]").click();
+    }
+    const workspace = page.getByRole("region", { name: "Temporary AI workspace", exact: true });
+    await workspace.getByLabel("Message temporary AI").fill("Where is the Q3 report?");
+    await workspace.getByRole("button", { name: "Send message", exact: true }).click();
+    // The AI's turn has started before it ends.
+    await expect.poll(() => server.temporary!.captured.startedTurns).toBe(1);
+    await server.temporary!.endNativeTurn("links", { text: OTHER_CHAT_REPLY, message: OTHER_CHAT_REPLY });
+    return workspace;
+  } }
+];
+
+for (const width of [390, 1280]) {
+  for (const scheme of ["light", "dark"] as const) {
+    for (const chat of OTHER_CHATS) {
+      test(`@file-links ${chat.name} a Session Dropzone link in this chat opens the file at ${width}px in ${scheme}`, async ({ page }, testInfo) => {
+        page.setDefaultTimeout(15_000);
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: scheme });
+        await mockSession(page);
+        const server = await realConversation(page, "Nothing here.", chat.server);
+        const restoreModel = chat.server.colleague ? answerColleagueModel(OTHER_CHAT_REPLY) : () => {};
+        const errors: string[] = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        try {
+          const query = await chat.prepare?.(server) || "";
+          await page.goto(`${BASE_URL}${DASHBOARD_PATH}${query}`);
+          await expect(page.locator(`.v-theme--${scheme}`).first()).toBeAttached();
+          const where = await chat.reply(page, server, width);
+          await where.locator(".assistant-transcript").getByRole("link", { name: "the Q3 report", exact: true }).click();
+          await expect(selectedTab(page, "Session Dropzone")).toBeVisible();
+          await expectAreaFile(dropZone(page), "q3.csv", FILES["drop-zone"]["reports/q3.csv"]);
+          // In front: nothing covers the file it opened.
+          await dropZone(page).getByRole("heading", { name: "q3.csv", exact: true }).click({ trial: true, timeout: 5_000 });
+          await expect(page).not.toHaveURL(/[?&](?:area|path)=/u);
+          await expectNoSidewaysScroll(page);
+          expect(errors).toEqual([]);
+        } finally {
+          restoreModel();
+          await page.screenshot({ path: testInfo.outputPath(`${chat.name}-link-${width}-${scheme}.png`), animations: "disabled" }).catch(() => {});
         }
       });
     }

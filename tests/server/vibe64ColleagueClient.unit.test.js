@@ -276,6 +276,32 @@ test("on a phone, the learner's own L hiding Learning opened from Colleague retu
   assert.equal(view.state.shown.value, false, "the phone dialog gives way to the Lesson pane");
 });
 
+test("on a phone, a link followed from Colleague's conversation shows what it opens; other clicks and widths keep the conversation", async t => {
+  const view = mount(t, async () => ({ ok: true, conversationId: "conversation", messages: [], status: "ready", assistantSelection: {} }));
+  await flush();
+  const follow = (href, init = {}) => view.state.adapter.value.actions.openLink({ event: { button: 0, ...init }, href, text: "the Q3 report" });
+  view.state.xs.value = true;
+  view.state.open.value = true;
+  await flush();
+  // A new-tab click, another button and a place in the conversation change nothing on screen.
+  for (const [href, init] of [["/srv/state/drop-zone/q3.csv", { ctrlKey: true }], ["/srv/state/drop-zone/q3.csv", { metaKey: true }],
+    ["/srv/state/drop-zone/q3.csv", { button: 1 }], ["#answer", {}]]) {
+    follow(href, init);
+    await flush();
+    assert.equal(view.state.shown.value, true, `${href} ${JSON.stringify(init)}`);
+  }
+  follow("/srv/state/drop-zone/q3.csv");
+  await flush();
+  assert.equal(view.state.shown.value, false, "the phone dialog gives way to the file the link opens");
+  // Beside the page, the drawer stays open.
+  view.state.xs.value = false;
+  view.state.open.value = true;
+  await flush();
+  follow("/app/project/books/dashboard/env");
+  await flush();
+  assert.equal(view.state.shown.value, true);
+});
+
 test("operation receipts open their exact target and prepare recovery without replaying an effect", async t => {
   const receipt = { id: "operation-one", actionId: "vibe64.sessions.rename", label: "Sessions rename", status: "unknown",
     error: "The outcome could not be verified. Inspect the target before requesting another execution.", canPrepareRetry: false,

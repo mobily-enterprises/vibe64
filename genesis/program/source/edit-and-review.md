@@ -225,14 +225,17 @@ and lives outside its Git source.
 
 A link to a file in any chat transcript (Main, AI tasks, temporary chats,
 Colleague, an archived session's) opens it in the area it is really in. The
-shell's document listener (`useVibe64FileLinks`, registered before in-app links)
-takes an anchor inside `.assistant-transcript` whose target names a file
+shell context's document listener (`useVibe64FileLinks`, registered by
+`Vibe64AssistantShellContext`, which every host renders inside its App, so it is
+added before the App's in-app links) takes an anchor inside `.assistant-transcript` whose target names a file
 (`fileLinkTarget`: an absolute path, a path relative to the session's source,
 or a path below `$VIBE64_DROP_ZONE`, `$VIBE64_PROJECT_DROP_ZONE` or
 `$VIBE64_PROJECT_BACKUPS`) and is not a page of the app, and asks the server
 where it is: `GET …/sessions/:sessionId/files/locate` for the chat's own session
-(`data-vibe64-links-session`, else the session on screen), or
-`GET …/project-files/locate` with none. `locateAreaLink` resolves the link and
+(`data-vibe64-links-session`, the Main and archived chats), else the session on
+screen (`shownSessionId`, the rule Colleague's focus uses: the selected session
+view, else the selected assistant layer, else `?session=`; Colleague, AI task and
+temporary chats name none), or `GET …/project-files/locate` with none. `locateAreaLink` resolves the link and
 each area root with realpath and answers the deepest area containing it among
 those the caller may open (Session only for the owner; an archived session's
 own areas are gone), with its path and whether it is a file, a folder or

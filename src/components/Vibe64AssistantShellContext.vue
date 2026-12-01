@@ -5,13 +5,19 @@ import { VIBE64_AI_TASK_TRAY_KEY, VIBE64_ASSISTANT_HOST_KEY, VIBE64_COLLEAGUE_VI
 import { createVibe64Learning, requestStudio } from "@/lib/vibe64Learning.js";
 import { createPageActivity } from "@/lib/vibe64PageActivity.js";
 import { VIBE64_COLLEAGUE_MODEL_KEY, createVibe64ColleagueModelBridge } from "@/lib/vibe64ColleagueModelBridge.js";
+import { useVibe64FileLinks } from "@/composables/useVibe64FileLinks.js";
 const props = defineProps({ local: Boolean });
 // Standalone's local display scope is not an authenticated user; a host with
 // sign-in supplies its real viewer to its authenticated children instead.
 if (props.local) provide(VIBE64_ASSISTANT_VIEWER_KEY, LOCAL_ASSISTANT_VIEWER);
-provide(VIBE64_ASSISTANT_HOST_KEY, shallowRef(null));
+const assistantLayer = shallowRef(null);
+provide(VIBE64_ASSISTANT_HOST_KEY, assistantLayer);
 const colleagueView = shallowRef(null);
 provide(VIBE64_COLLEAGUE_VIEW_KEY, colleagueView);
+// File links in any chat open in Files, in the session on screen. Every host
+// renders this context inside its App, so this listener is added before the
+// App's in-app links and sees a file link first.
+useVibe64FileLinks({ colleagueView, assistantLayer });
 provide(VIBE64_COLLEAGUE_PREVIEW_KEY, shallowRef(null));
 provide(VIBE64_COLLEAGUE_INTEGRATIONS_KEY, shallowRef(null));
 provide(VIBE64_COLLEAGUE_DATABASE_KEY, shallowRef(null));

@@ -85,6 +85,14 @@ async function toggleConversation() {
   }
   if (opening && bodyVisible.value) await focusConversationComposer();
 }
+// A phone shows one surface: a link the person follows from the conversation
+// (a file, a page of the app) shows what it opens. A modified or new-tab
+// click, or a link to a place in the conversation, leaves the conversation open.
+function followLink({ event, href }) {
+  if (!xs.value || !shown.value || href.startsWith("#")) return;
+  if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  toggleConversation().catch(reportFailure);
+}
 async function closeText() {
   try {
     if (voice.controller.state.session) await voice.controller.end({ discard: true });
@@ -159,7 +167,7 @@ const { conversation, working, voiceSession, staleVoice, voicePreview, bodyVisib
   readName: () => props.name, readFocus: () => props.focus,
   readFreshOperation: () => freshOperation.value, readFreshBusy: () => freshBusy.value,
   onMessageSubmit: messageId => emit("message-submit", messageId), onVoiceVisual: visual => emit("voice-visual", visual),
-  isMounted, reportFailure
+  isMounted, reportFailure, openLink: followLink
 });
 // While a switch away from Colleague's voice waits for its answer, the voice
 // host's one window shows this conversation with that choice, so Colleague's own

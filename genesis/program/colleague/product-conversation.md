@@ -187,7 +187,9 @@ again, and offers **Set up your AI**. `navigation.open-learning` (no project) op
 Courses at an attempt/step or closes it; `navigation.guide` points at a real
 place or opens it ("show me"). Both acknowledge truthfully with the guide receipt
 `{shown, step?, reason?}`. On a phone the dialog minimises itself before
-opening Courses or ringing a control; after it gave way to Courses (a Courses
+opening Courses or ringing a control, and when the person follows a link in the
+conversation (the adapter's `openLink`: a plain click on a link that is not
+`#…`), so the file or page it opens is what shows; after it gave way to Courses (a Courses
 command or **Open in Learning**), the learner's own hiding of Courses
 (controller `hiddenBy === "learner"`) reopens the dialog (`useColleagueLearning.js`), while Show me and
 other app navigation leave the app visible.

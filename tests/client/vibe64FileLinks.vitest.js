@@ -1,4 +1,4 @@
-import { createRenderer } from "vue";
+import { createRenderer, shallowRef } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -66,7 +66,8 @@ describe("a Files address", () => {
 // anchors inside (or outside) a chat transcript.
 const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
 
-async function mountLinks(start = "/app/project/p/dashboard/env?session=s1") {
+// The shell's session view on screen (Colleague's view) and its selected assistant layer.
+async function mountLinks(start = "/app/project/p/dashboard/env?session=s1", { colleagueView = null, assistantLayer = null } = {}) {
   const page = { render: () => null };
   const router = createRouter({
     history: createMemoryHistory(),
@@ -78,7 +79,10 @@ async function mountLinks(start = "/app/project/p/dashboard/env?session=s1") {
     ]
   });
   await router.push(start);
-  const app = renderer.createApp({ setup() { useVibe64FileLinks(); }, render: () => null });
+  const app = renderer.createApp({
+    setup() { useVibe64FileLinks({ colleagueView: shallowRef(colleagueView), assistantLayer: shallowRef(assistantLayer) }); },
+    render: () => null
+  });
   app.use(router).mount({});
   async function click(href, { transcript = true, linksSession = "", ...init } = {}) {
     const holder = linksSession ? { getAttribute: () => linksSession } : null;
@@ -121,6 +125,21 @@ describe("file links in a chat", () => {
     expect(event.defaultPrevented).toBe(true);
     expect(httpRequest).toHaveBeenCalledWith(expect.stringMatching(/\/sessions\/s1\/files\/locate\?path=%2Fsrv%2Fstate%2Fsessions%2Factive%2Fs1%2Fdrop-zone%2Freports%2Fq3\.csv$/u));
     expect(mounted.router.currentRoute.value.fullPath).toBe("/app/project/p/dashboard/files?session=s1&area=drop-zone&path=reports/q3.csv&type=file");
+  });
+
+  it("open a link in a chat with no session of its own (Colleague, an AI task, a temporary chat) in the session on screen", async () => {
+    // The address names no session: the session view on screen does.
+    mounted = await mountLinks("/app/project/p/dashboard/env", { colleagueView: { projectSlug: "p", sessionId: "s1" } });
+    httpRequest.mockResolvedValueOnce({ ok: true, area: "drop-zone", path: "q3.csv", type: "file" });
+    await mounted.click("$VIBE64_DROP_ZONE/q3.csv");
+    expect(httpRequest).toHaveBeenCalledWith(expect.stringMatching(/\/sessions\/s1\/files\/locate\?path=/u));
+    expect(mounted.router.currentRoute.value.fullPath).toBe("/app/project/p/dashboard/files?session=s1&area=drop-zone&path=q3.csv&type=file");
+    mounted.app.unmount();
+    // A view of another project is not on this page; the selected assistant layer's session is.
+    mounted = await mountLinks("/app/project/p/dashboard/env", { colleagueView: { projectSlug: "other", sessionId: "x" }, assistantLayer: { sessionId: "s2" } });
+    httpRequest.mockResolvedValueOnce({ ok: true, area: "drop-zone", path: "q3.csv", type: "file" });
+    await mounted.click("$VIBE64_DROP_ZONE/q3.csv");
+    expect(httpRequest).toHaveBeenLastCalledWith(expect.stringMatching(/\/sessions\/s2\/files\/locate\?path=/u));
   });
 
   it("open a project file in Project files, beside the session on screen", async () => {
