@@ -336,9 +336,30 @@ describe("the dialog", () => {
     expect(http.request.mock.calls[2]).toEqual(["/api/studio/problem-report/send",
       { method: "POST", body: { draftId: "0f8fad5b-d9cb-469f-a165-70867728950e", note: "It stopped after the review.", consents: { access: true } } }]);
     expect(state().reference).toBe("PR-ABCD2345");
+    expect(state().sentLink).toBe("");
     state().close();
     expect(report.state.open).toBe(false);
     app.unmount();
+  });
+
+  it("shows the link the host gives a sent report, only an https one", async () => {
+    const sent = [{ ok: true, reference: "PR-LINK0001", link: "https://help.example.test/requests/PR-LINK0001" },
+      { ok: true, reference: "PR-LINK0002", link: "javascript:alert(1)" }];
+    http.request.mockImplementation(async (url, { body }) => (url.endsWith("/send") ? sent.shift() : collected(body.includeChat)));
+    const { app, report, child } = mountShell(Host);
+    const state = () => child().setupState;
+    report.open();
+    await settle();
+    await state().send();
+    expect([state().reference, state().sentLink]).toEqual(["PR-LINK0001", "https://help.example.test/requests/PR-LINK0001"]);
+    state().close();
+    report.open();
+    await settle();
+    await state().send();
+    expect([state().reference, state().sentLink]).toEqual(["PR-LINK0002", ""]);
+    app.unmount();
+    const source = await readFile(new URL("../../src/components/studio/Vibe64ProblemReportHost.vue", import.meta.url), "utf8");
+    expect(source).toMatch(/<a [^>]*:href="sentLink"[^>]*rel="noopener noreferrer"[^>]*target="_blank"/u);
   });
 
   it("says why a report could not be gathered or sent, and keeps what was gathered", async () => {

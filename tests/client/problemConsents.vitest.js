@@ -1,0 +1,109 @@
+import { readFileSync } from "node:fs";
+import { createRenderer, ssrContextKey } from "vue";
+import { afterEach, expect, it, vi } from "vitest";
+
+// Each command the card makes, and what it sent: its method, path and body.
+const mocks = vi.hoisted(() => ({ commands: [], sent: [], fail: null, answer: { ok: true } }));
+vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
+  useCommand: (options) => {
+    mocks.commands.push(options);
+    return {
+      async run() {
+        if (mocks.fail) throw mocks.fail;
+        mocks.sent.push({ ...options.buildCommandOptions(), body: options.buildRawPayload(), placementSource: options.placementSource });
+        return mocks.answer;
+      }
+    };
+  }
+}));
+import ProblemConsents from "../../src/components/studio/vibe64-session/Vibe64ProblemConsents.vue";
+
+// A host's question about a problem raised in a session is a card in its chat, above the message box, until the
+// signed-in person answers it: Allow sends the answer and shows the host's words, or its refusal beside the card;
+// Not now puts it away. Need help is gone from the session's header and toolbar.
+
+const AT = "2026-12-01T10:00:00.000Z";
+const QUESTION = "Let the workspace's team read this project for 14 days to diagnose it?";
+const consent = (id, question = QUESTION) => ({ id, question, reference: "PR-1", askedAt: AT });
+const session = (consents) => ({ sessionId: "s-1",
+  metadata: consents ? { problem_consents: JSON.stringify({ schema: "vibe64.problem-consents.v1", consents }) } : {} });
+const read = (file) => readFileSync(new URL(`../../src/components/studio/vibe64-session/${file}`, import.meta.url), "utf8");
+
+let app;
+let emitted;
+function mount(props) {
+  emitted = [];
+  const renderer = createRenderer({ createComment: (text) => ({ text }), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
+  app = renderer.createApp({ ...ProblemConsents, render: () => null }, { ...props, onChanged: () => emitted.push("changed") });
+  app.provide(ssrContextKey, { modules: new Set() });
+  app.mount({});
+  return app._instance.setupState;
+}
+afterEach(() => {
+  app?.unmount();
+  mocks.commands.length = 0;
+  mocks.sent.length = 0;
+  mocks.fail = null;
+  mocks.answer = { ok: true };
+});
+
+it("shows each waiting question; Allow sends the answer on its own route and shows the host's words", async () => {
+  const sessionsApiPath = "/api/app/shop/vibe64/sessions";
+  const state = mount({ session: session([consent("access-14d"), consent("logs/7d", "Read this project's logs for 7 days?")]), sessionsApiPath });
+  expect(state.consents.map(({ id }) => id)).toEqual(["access-14d", "logs/7d"]);
+
+  mocks.answer = { ok: true, sessionId: "s-1", consentId: "access-14d", message: "The team can read this project until 15 December." };
+  await state.run("allow", "access-14d");
+  expect(mocks.sent).toEqual([{ method: "POST", path: `${sessionsApiPath}/s-1/problem-consents/access-14d/allow`, body: {},
+    placementSource: "vibe64.problem-report.consent.allow" }]);
+  expect(state.consents.map(({ id }) => id)).toEqual(["logs/7d"]);
+  expect(state.answers).toEqual([{ id: "access-14d", question: QUESTION, message: "The team can read this project until 15 December." }]);
+  expect(emitted).toEqual(["changed"]);
+  state.forget("access-14d");
+  expect(state.answers).toEqual([]);
+
+  // Not now puts it away; the id is one path segment.
+  await state.run("dismiss", "logs/7d");
+  expect(mocks.sent.at(-1)).toEqual({ method: "POST", path: `${sessionsApiPath}/s-1/problem-consents/logs%2F7d/dismiss`, body: {},
+    placementSource: "vibe64.problem-report.consent.dismiss" });
+  expect(state.consents).toEqual([]);
+  expect(state.answers).toEqual([]);
+  expect(emitted).toEqual(["changed", "changed"]);
+  for (const command of mocks.commands) expect(command).toMatchObject({ access: "never", writeMethod: "POST", suppressSuccessMessage: true });
+});
+
+it("keeps the card when the host refuses, saying why beside it, and shows nothing without a question", async () => {
+  const state = mount({ session: session([consent("access-14d")]), sessionsApiPath: "/api/app/shop/vibe64/sessions" });
+  mocks.fail = new Error("Only the workspace's owner can let the team in.");
+  await state.run("allow", "access-14d");
+  expect(state.consents.map(({ id }) => id)).toEqual(["access-14d"]);
+  expect(state.errors).toEqual({ "access-14d": "Only the workspace's owner can let the team in." });
+  expect(emitted).toEqual([]);
+  mocks.fail = null;
+  await state.run("dismiss", "access-14d");
+  expect(state.errors).toEqual({});
+  expect(state.consents).toEqual([]);
+  app.unmount();
+  app = null;
+
+  for (const stored of [null, { sessionId: "s-1", metadata: { problem_consents: "{not json" } }]) {
+    const empty = mount({ session: stored || session(null), sessionsApiPath: "/api/app/shop/vibe64/sessions" });
+    expect(empty.consents).toEqual([]);
+    app.unmount();
+    app = null;
+  }
+});
+
+it("is a card in the chat above the message box, with Allow as its one filled button, and Need help is gone from the session", () => {
+  const card = read("Vibe64ProblemConsents.vue");
+  expect(card).toMatch(/data-testid="vibe64-problem-consent"/u);
+  expect(card).toMatch(/>\s*Not now\s*</u);
+  expect(card).toMatch(/color="primary"[^>]*variant="flat"[^>]*>\s*Allow\s*</su);
+  expect(card).toMatch(/role="alert"/u);
+  const chat = read("Vibe64AutopilotChat.vue");
+  expect(chat.indexOf("<Vibe64ProblemConsents")).toBeGreaterThan(-1);
+  expect(chat.indexOf("<Vibe64ProblemConsents")).toBeLessThan(chat.indexOf("<Vibe64AutopilotPromptTextarea"));
+  for (const file of ["Vibe64AutopilotSessionHeader.vue", "Vibe64SessionToolbar.vue"]) {
+    expect(read(file), file).not.toMatch(/need.?help/iu);
+  }
+});
