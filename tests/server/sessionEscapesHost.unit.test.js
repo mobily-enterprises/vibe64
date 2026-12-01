@@ -712,3 +712,86 @@ test("no unit of the daemon's may leave a core dump", { skip }, () => {
   assert.deepEqual(run.stdout.trim().split("\n"), ["0", "0"]);
 });
 
+
+// A workspace is one trust domain, its sessions one another's (the owner's principle, 1 Dec 2026): an agent's command
+// names no view, so it reads another session's source and temporary folder, and reaches its own session's controls (its
+// Git, gh and vibe64-helper's session command) through its wrappers, whose sockets lie in the editor's TMPDIR, the
+// workspace's temporary folder. Here the editor's controls are its own (prepareCodexGitCommand,
+// prepareAgentSessionCommand, the vibe64-helper wrapper), answered by stand-in services, and the command runs in a unit
+// the helper starts, as a managed host's provider starts it.
+test("an agent's command reads another session's folders and reaches its own controls through its git, gh and vibe64-helper", { skip }, async (t) => {
+  const terminals = (file) => import(new URL(`../../packages/vibe64-terminals/src/server/${file}`, import.meta.url).href);
+  const [{ prepareCodexGitCommand, removeCodexGitCommandSession }, { prepareAgentSessionCommand }, { prepareAgentHelperCommand }] =
+    await Promise.all([terminals("codexGitCommand.js"), terminals("agentSessionCommand.js"), terminals("agentHelperCommand.js")]);
+  // The editor's TMPDIR, as a managed host gives it.
+  const previousTmpdir = process.env.TMPDIR;
+  process.env.TMPDIR = path.join(MANAGED_ROOT, WORKSPACE, "tmp");
+  t.after(() => {
+    if (previousTmpdir === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTmpdir;
+  });
+  const sessions = proofSessions(t);
+  const env = { ...process.env };
+  const stateRoot = path.join(STATE_ROOT, `proof-controls-${randomUUID()}`);
+  const quiet = { debug() {}, error() {}, info() {}, warn() {} };
+  const gitService = {
+    logger: quiet,
+    async run(input) {
+      return { ok: true, exitCode: 0, stdout: `${input.command}-reached-${input.sessionId}\n` };
+    }
+  };
+  const sessionService = {
+    helperGroups: [],
+    logger: quiet,
+    async bindSession() {},
+    async sessionStatus(sessionId) {
+      return { ok: true, reached: `status-reached-${sessionId}` };
+    }
+  };
+  const git = await prepareCodexGitCommand({ commandService: gitService, env, sessionId: "session-a", stateRoot });
+  assert.equal(git.ok, true);
+  const control = await prepareAgentSessionCommand({ commandService: sessionService, sessionId: "session-a", wrapperHostDir: git.hostWrapperDir });
+  assert.equal(control.ok, true);
+  assert.equal((await prepareAgentHelperCommand({ env, wrapperHostDir: git.hostWrapperDir })).ok, true);
+  t.after(async () => {
+    await removeCodexGitCommandSession({ env, sessionId: "session-a", stateRoot });
+    if (control.hostSocketPath) rmSync(control.hostSocketPath, { force: true });
+    rmSync(stateRoot, { force: true, recursive: true });
+  });
+  const release = installVibe64ManagedExecutionProvider({
+    async runCommand(request, context) {
+      const asked = sessionRequest("", { HOME: os.homedir(), TMPDIR: sessions.tempOf("a") });
+      const ran = await helperInBackground({ input: `${JSON.stringify({
+        ...asked, args: context.resolveArgs({}), command: request.command, cwd: request.cwd, executionId: request.execution.id,
+        kind: request.execution.kind, ...(request.view ? { view: request.view } : {})
+      })}\n` });
+      return { execution: request.execution, exitCode: ran.status, ok: ran.status === 0, output: ran.stdout, stderr: ran.stderr, stdout: ran.stdout };
+    },
+    stopExecution: async () => ({ ok: true })
+  });
+  t.after(release);
+  const wrappers = git.hostWrapperDir;
+  const run = await runVibe64Command({
+    allowedRoots: [sessions.sourceOf("a")],
+    args: ["-c", [
+      `${quoted(path.join(wrappers, "git"))} status`,
+      `${quoted(path.join(wrappers, "gh"))} auth status`,
+      `${quoted(path.join(wrappers, "vibe64-helper"))} session status --json`,
+      `cat ${quoted(path.join(sessions.sourceOf("b"), "secret"))}; echo`,
+      `cat ${quoted(path.join(sessions.tempOf("b"), "secret"))}; echo`,
+      "true"
+    ].join("; ")],
+    command: "/bin/sh",
+    cwd: sessions.sourceOf("a"),
+    execution: { kind: "job", lifecycle: "finite", sessionId: "session-a" },
+    runtimes: []
+  });
+  assert.deepEqual({
+    ran: run.ok,
+    git: run.stdout.includes("git-reached-session-a"),
+    gh: run.stdout.includes("gh-reached-session-a"),
+    helper: run.stdout.includes("status-reached-session-a"),
+    otherSource: run.stdout.includes("session-b-source"),
+    otherTemp: run.stdout.includes("session-b-temp")
+  }, { ran: true, git: true, gh: true, helper: true, otherSource: true, otherTemp: true }, `${run.stdout}\n${run.stderr}`);
+});
