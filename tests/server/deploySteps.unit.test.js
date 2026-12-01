@@ -1963,7 +1963,42 @@ test("a service that runs a release is linked to a resource it lost before it is
   assert.deepEqual(second.record.run.services.computers.linkedAhead ?? [], []);
 });
 
-test("a service whose first release failed is linked the moment its next refresh opens; with a build mobilynet reuses at once, mobilynet replaces the instances it started first", async () => {
+/** The write requests asked since `before`, in their order. */
+const writesSince = (standIn, before) => requestsAfter(standIn, before).filter(isWrite);
+
+test("a new App Service's first refresh is held until it is linked to every resource, then started: even with a build mobilynet reuses at once, no instance starts without a resource's settings (a production Deploy, 1 Dec: a new web's first instances started before its bucket link and failed to start for 8 minutes)", async () => {
+  const { standIn, run, record } = setup();
+  // A refresh whose build is done starts its instances in the step it starts, as mobilynet's reconcile does with a
+  // reused build (web takes computers' build, built once).
+  standIn.faults.instantBuilds = true;
+  const before = standIn.requests().length;
+  const first = await run({ record, commit: "c1" });
+  standIn.faults.instantBuilds = false;
+  assert.equal(first.outcome, "live", first.message);
+  const { items } = first.record;
+  const asked = writesSince(standIn, before);
+  for (const service of ["computers", "web"]) {
+    const id = items[`service.${service}`].id;
+    const [create, ...others] = standIn.services.refreshes(id);
+    assert.deepEqual([create.kind, create.state, others], ["create", "succeeded", []]);
+    const started = standIn.services.instances(id);
+    assert.ok(started.length >= 2, `${service}'s first refresh started its instances`);
+    assert.deepEqual(started.filter((one) => !withResources(one) || one.removedReason).map((one) => [one.id, one.removedReason]), [],
+      `every instance of ${service} started with both resources, none replaced for a late link`);
+    // Made held, linked to both resources while its refresh waited with its build passed, then started.
+    const made = asked.findIndex((request) => request.path === `/v1/projects/${standIn.projectId}/services` && request.body?.name === standIn.services.service(id).name);
+    assert.equal(asked[made].body.hold, true, `${service} is made held`);
+    const links = asked.flatMap((request, at) => (request.path.endsWith("/links") && request.body?.consumer?.service === id && request.status === 202 ? [at] : []));
+    const startedAt = asked.findIndex((request) => request.path === `/v1/services/${id}/refreshes/${create.id}/actions/start`);
+    assert.equal(links.length, 2);
+    assert.ok(made < Math.min(...links) && Math.max(...links) < startedAt, `${service} is made, linked to both resources, then started`);
+    const steps = create.steps.map((one) => one.step);
+    assert.deepEqual(steps.slice(0, steps.indexOf("instance_started") + 1), ["build_started", "build_passed", "held", "started", "instance_started"]);
+  }
+  assert.equal(first.steps.filter((step) => step.startsWith("startRefresh")).length, 2, "each service's held refresh started once");
+});
+
+test("a service whose first release failed is handed its next release held, linked while that refresh waits and started once linked: even with a build mobilynet reuses at once, no instance starts without both resources", async () => {
   const { standIn, run, record } = setup();
   standIn.faults.releaseBuildFails = true;
   const failed = await run({ record, commit: "c1" });
@@ -1971,30 +2006,29 @@ test("a service whose first release failed is linked the moment its next refresh
   assert.equal(failed.outcome, "failed");
   const computersId = failed.record.items["service.computers"].id;
   // computers runs no release, so mobilynet takes a link of it only ahead of a refresh under way (engine-support M14):
-  // with a build done at once, that refresh started its instances in the step it started.
+  // with a build done at once, that refresh would start its instances in the step it started; held, it waits for them.
   standIn.faults.instantBuilds = true;
   const second = await run({ record: failed.record, commit: "c2" });
   standIn.faults.instantBuilds = false;
   assert.equal(second.outcome, "live", second.message);
   assertLinkedAndServing(standIn, second.record);
-  // Linked at the first step its refresh was open, with no wait between.
   const handed = second.steps.indexOf("releaseService computers");
-  assert.deepEqual(second.steps.slice(handed, handed + 3), ["releaseService computers", "link computers", "link computers"]);
-  // mobilynet drained the instances it had started without them (link_changed) and started them again with both.
+  assert.deepEqual(second.steps.slice(handed).filter((step) => !step.startsWith("wait")).slice(0, 4),
+    ["releaseService computers", "link computers", "link computers", "startRefresh computers"]);
   const rolled = standIn.services.refreshes(computersId).find((one) => one.kind === "release" && one.toVersion === second.record.run.services.computers.version);
   const started = standIn.services.instances(computersId).filter((one) => one.refreshId === rolled.id);
-  assert.ok(started.some((one) => one.removedReason === "link_changed"), "the instances started before the links were replaced");
-  assert.ok(started.filter((one) => !one.removedReason).every(withResources));
+  assert.ok(started.length >= 2, "c2's refresh started computers' instances");
+  assert.deepEqual(started.filter((one) => !withResources(one) || one.removedReason === "link_changed").map((one) => one.id), [],
+    "none started without both resources, none replaced for a late link");
 });
 
-test("links mobilynet ended with a build no Deploy read are made again: the run that made them stopped, and the next started while that build still ran", async () => {
-  const { standIn, run, record } = setup();
-  const tooLarge = "The output is 4440 MiB; it may be at most 4096 MiB.";
-  // The first Deploy links computers to both resources while its first build runs (that build to fail on its output's
-  // size), then stops in its wait, as one that met a read it could not try again did: its record still deploying.
-  standIn.faults.releaseBuildFails = { code: "output_too_large", message: tooLarge };
+test("a Deploy cut short while a refresh it held waits for its links leaves nothing waiting: the step after waits for a link still issuing, and the next Deploy ends that refresh, which started no instance, and hands its release again", async () => {
+  const { standIn, adapter, run, record } = setup();
+  const stack = stackOf();
+  const plan = planOf({ needs: stack.needs, record, observed: await adapter.inventory(), offer: await adapter.offer() });
+  // The first Deploy makes computers held and links it to both resources, then stops before mobilynet moves on, as
+  // one that met a read it could not try again does: its record still deploying, the files' link still issuing.
   let kept = null;
-  const linkedTo = (resource) => Boolean(kept?.items[`resource.${resource}`]?.links?.computers);
   const stopped = await run({
     record, commit: "c1",
     save: (one) => {
@@ -2002,36 +2036,68 @@ test("links mobilynet ended with a build no Deploy read are made again: the run 
       return one;
     },
     pause: () => {
-      if (linkedTo("database") && linkedTo("files")) throw new TypeError("mobilynet did not answer: fetch failed");
-      // Held still between the two links, so both are made while the build runs.
-      if (!linkedTo("database")) standIn.advance();
+      if (kept?.items["resource.files"]?.links?.computers) throw new TypeError("mobilynet did not answer: fetch failed");
+      standIn.advance();
     }
   }).catch((error) => error);
   assert.equal(stopped.message, "mobilynet did not answer: fetch failed");
-  assert.deepEqual([kept.run.state, kept.run.services.computers.linkedAhead], ["deploying", ["database", "files"]]);
+  const state = kept.run.services.computers;
+  assert.deepEqual([kept.run.state, state.held, state.linkedAhead], ["deploying", true, ["database", "files"]]);
   const computersId = kept.items["service.computers"].id;
-  assert.equal(standIn.services.refreshes(computersId).at(-1).state, "building");
+  // Its refresh starts only once each of computers' links is in place: while the files' is issuing, the next step waits.
+  const made = releaseOf("c1", stack);
+  const digests = Object.fromEntries(stack.needs.services.map((service) => [service.id,
+    releaseDigest(adapter.serviceUpload(made.archive, made.declarations[service.id]), made.declarations[service.id])]));
+  const release = { ...made, digests, port: adapter.servicePort, holds: true };
+  const next = async () => nextStep({ plan, needs: stack.needs, record: kept, observed: await adapter.inventory({ fresh: true }), release });
+  assert.deepEqual(await next(), { kind: "wait", words: "Waiting for computers's link to files" });
+  settle(standIn);
+  assert.deepEqual(await next(), { kind: "startRefresh", service: "computers", id: computersId, refreshId: state.refreshId });
+  // Never started, it waits at mobilynet with its build passed and no instance, holding computers' next refreshes.
+  const waiting = () => standIn.services.refreshes(computersId).find((one) => one.id === state.refreshId);
+  assert.deepEqual([waiting().state, waiting().held], ["building", true]);
+  assert.deepEqual(standIn.services.instances(computersId), []);
 
-  // The next Deploy starts while that build still runs, so it has nothing to let go yet; the build then fails, and
-  // mobilynet ends both links with it, while the record still holds them.
-  standIn.faults.releaseBuildFails = false;
   const events = [];
-  const resumed = await run({ record: kept, commit: "c2", report: (event) => events.push(event) });
+  const resumed = await run({ record: kept, commit: "c1", report: (event) => events.push(event) });
   assert.equal(resumed.outcome, "live", resumed.message);
   const settled = events.filter((event) => event.step === "settleRefresh" && event.phase === "done");
-  assert.deepEqual(settled.map((event) => [event.service, event.message]), [["computers", "It is building."]]);
-  const first = standIn.services.refreshes(computersId).find((one) => one.kind === "create");
-  assert.deepEqual([first.state, first.error.message], ["failed", tooLarge]);
-  for (const item of ["resource.database", "resource.files"]) {
-    assert.equal(standIn.hosted.service(kept.items[item].id).links.find((link) => link.id === kept.items[item].links.computers).state, "revoked");
-  }
+  assert.deepEqual(settled.map((event) => [event.service, event.message]),
+    [["computers", "It was held for its links and never started, so it was ended. This Deploy hands computers its release again."]]);
+  assert.equal(waiting().state, "aborted");
   assert.equal(resumed.record.items["service.computers"].id, computersId, "computers is the App Service made before");
   assertLinkedAndServing(standIn, resumed.record);
-  // computers runs no release yet, so the links are made ahead of the release this Deploy handed it, whose own
-  // instances start with both resources: none started without its database.
-  const rolled = standIn.services.refreshes(computersId).find((one) => one.kind === "release" && one.toVersion === resumed.record.run.services.computers.version);
-  const started = standIn.services.instances(computersId).filter((one) => one.refreshId === rolled.id);
-  assert.ok(started.length > 0 && started.every(withResources), "the release's own instances started with both resources");
+  assert.ok(standIn.services.instances(computersId).every((one) => withResources(one) && one.removedReason !== "link_changed"),
+    "no instance of computers ever started without both resources");
+});
+
+test("a Deploy asked to stop while a refresh it held waits stops it: past its build but held, it started nothing", async () => {
+  const { standIn, run, record } = setup();
+  let kept = null;
+  // Asked once computers' first refresh passed its build: held, it started no task and no instance.
+  const passed = () => {
+    const id = kept?.items["service.computers"]?.id;
+    return Boolean(id) && standIn.services.refreshes(id).at(-1).steps.some((one) => one.step === "build_passed");
+  };
+  let asked = false;
+  const result = await run({
+    record, commit: "c1",
+    save: (one) => {
+      kept = structuredClone(one);
+      return one;
+    },
+    stopAsked: () => {
+      if (asked || !passed()) return false;
+      asked = true;
+      return true;
+    }
+  });
+  assert.equal(result.outcome, "stopped", `the Deploy ended ${result.outcome}: ${result.message ?? "no stop"}`);
+  const computersId = result.record.items["service.computers"].id;
+  settle(standIn);
+  assert.deepEqual(standIn.services.refreshes(computersId).map((one) => [one.kind, one.state]), [["create", "aborted"]]);
+  assert.deepEqual(standIn.services.instances(computersId), [], "no instance of computers started");
+  assert.deepEqual(standIn.services.taskInstances(computersId), [], "nor its migrations' task");
 });
 
 test("a record made again from labels, which holds no links, takes up the links mobilynet holds", async () => {
