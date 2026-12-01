@@ -84,11 +84,18 @@ function logMessageDeliveryFailed(logger, fields) {
  * Stop: the goal's next turn, the saved request, and the running answer. A request not yet sent (a step owed until
  * another answer ends, say), or one waiting for the person's answer, has no turn of its own to interrupt: it is
  * stopped, and the answer then running, if any, is interrupted too, so one Stop ends both; with reason
- * `cancel-routing` (the next-step card's "Don't start it") only that request is stopped.
+ * `cancel-routing` (the next-step card's "Don't start it") only that request is stopped. The person's Stop also
+ * pauses their goal, held for their Continue alone (pauseGoalOnStop).
  */
 async function stopSessionWork({ assistantContext, assistantRouting, goals, sessionAgent }, sessionId, input, options) {
   const sessionOptions = await assistantContext.assistantSessionOptions(sessionId, options);
   await goals.stopGoalIntent(sessionId, sessionOptions);
+  const stopped = await stopRequestAndTurn({ assistantRouting, sessionAgent }, sessionId, input, options, sessionOptions);
+  if (input.reason !== "cancel-routing") await goals.pauseGoalOnStop(sessionId, options);
+  return stopped;
+}
+
+async function stopRequestAndTurn({ assistantRouting, sessionAgent }, sessionId, input, options, sessionOptions) {
   if (!await assistantRouting.stop(sessionId, options)) return sessionAgent.interruptTurn(sessionId, input, options);
   const stopped = { ok: true, interrupted: true, routingCancelled: true };
   if (input.reason === "cancel-routing" || !(await sessionAgent.sessionState(sessionId, sessionOptions))?.turn?.active) return stopped;
@@ -501,7 +508,8 @@ function createServiceAssistant({
             sessionId
           }, "Session naming could not start.");
         }
-        // The person's message continues an active goal Stop left without continuation.
+        // The person's message continues an active goal "Don't start it" left without continuation; never one the
+        // person stopped or paused, which waits for their Continue.
         if (result.delivered === true) await goals.continueGoalIntentAfterMessage(sessionId, options);
       }
       if (result?.ok === false) {

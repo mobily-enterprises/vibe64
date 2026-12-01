@@ -113,7 +113,8 @@ itself when that turn ends. Only **Stop** pauses it.
 
 After **Stop** at one of the plan's passes or at Senior's review of the plan,
 the plan stays paused until you press its own **Continue** above the message box
-(or **Run again**, **Restart from the first pass** or **Run** in **Passes**).
+(or **Run again**, **Restart from the first pass** or **Run** in **Passes**, or
+ask Colleague to continue that session's plan, which it does only when you ask).
 A message you send meanwhile, whatever it asks, is answered as its own turn:
 when its turn ends Vibe64 starts no pass, review or plan check by itself, and
 the card still says **Passes stopped at …** (or **Senior review paused**) with

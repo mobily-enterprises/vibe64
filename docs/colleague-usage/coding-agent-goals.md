@@ -147,9 +147,11 @@ red and blinks, and the chip beside the message box shows the goal's clock, only
 while the AI is working on the goal. Paused goals use a steady orange light.
 A goal that is not running says so on the chip instead, with no red light and
 no clock. An active goal that nothing is working on right now (between turns,
-after **Stop**, or after a server restart until its continuation starts) shows
+or after a server restart until its continuation starts) shows
 **Goal not running**; open **Goal** to see any error that stopped it, and your
-next message continues it. The others show **Goal paused**, **Goal blocked** or
+next message continues it. **Stop** pauses the goal, which then shows **Goal
+paused** until you choose **Continue** above the message box: your messages
+meanwhile are answered as their own turns. The others show **Goal paused**, **Goal blocked** or
 **Goal budget reached**. A goal waiting
 because its AI account reached its usage limit shows **Goal waits: usage
 limit** when Vibe64 continues it by itself once the limit resets, or **Goal
@@ -248,14 +250,13 @@ stopped and started again 10 times in a row, each within 10 minutes, is
 paused the same way. No later restart continues a paused goal until you choose
 **Continue** above the message box.
 **Pause goal**,
-**Cancel goal**, and **Stop** (until your next message) prevent that automatic
-continuation. A completed
+**Cancel goal**, and **Stop** prevent that automatic
+continuation: **Stop** pauses the goal, and neither a restart nor your next
+message continues it, only its **Continue** above the message box. A completed
 or cleared goal is not restarted. A Claude goal whose turn ended any other way
 is not paused: it shows **Goal not running**, and a server restart or deploy
 continues it, including after Claude compacted its context during a long goal.
-After **Stop**, a restart does not continue it until you send your next
-message: that message continues the goal, and a restart during or after its
-turn continues it again, never twice. To keep it from continuing, choose **Goal** → **Pause goal**.
+To keep it from continuing, choose **Goal** → **Pause goal**, or **Stop**.
 
 A goal waiting at its AI account's usage limit (Claude or Codex) gets no AI turn
 while the limit holds. Vibe64 continues it by itself about a minute after the

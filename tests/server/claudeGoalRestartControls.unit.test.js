@@ -131,6 +131,7 @@ test("Stop pauses a Claude goal: the person's next message is answered as its ow
     await h.service.interruptAgentTurn("test", {}, h.options);
     await h.waitFor(async () => !await h.turnActive(), "Stop ends the goal's turn");
     assert.equal((await h.intent()).active, false, "Stop ends the goal's continuation");
+    assert.equal((await h.intent()).heldByPerson, true, "the goal is the person's, for their Continue alone");
     const commandsBefore = await h.goalCommands();
     // The person's next message, an ordinary one, is answered as its own turn and leaves the goal stopped.
     const sent = await h.waitFor(async () => {
@@ -142,6 +143,11 @@ test("Stop pauses a Claude goal: the person's next message is answered as its ow
     assert.equal((await h.intent()).active, false, "the message does not continue the goal");
     const stopped = await h.service.readCanonicalAgentGoal("test", h.options);
     assert.equal(stopped.goal.status, "paused", "Stop paused the goal, so Claude's goal checker does not continue it either");
+    // Claude reads that only the person's Continue resumes it, and not how to resume it itself.
+    const asked = (await h.trace()).filter(row => row.frame?.type === "user").map(row => String(row.frame.message.content))
+      .find(text => text.includes("Update to the latest jskit"));
+    assert.match(asked, /goal is paused, not cleared[\s\S]*only their Continue above the message box resumes it/u, asked);
+    assert.doesNotMatch(asked, /main-goal\.resume/u);
     assert.equal(await h.goalCommands(), commandsBefore, "nothing continues the goal");
     await h.restart();
     const recovery = await h.service.recoverActiveGoals({ retryDelaysMs: [] });
@@ -154,5 +160,6 @@ test("Stop pauses a Claude goal: the person's next message is answered as its ow
     assert.equal(resumed.status, "accepted", JSON.stringify(resumed));
     assert.equal(await h.goalCommands(), commandsBefore + 1, "Continue resumes it with exactly one native command");
     assert.equal((await h.service.readCanonicalAgentGoal("test", h.options)).goal.status, "active");
+    assert.equal((await h.intent()).heldByPerson, undefined, "Continue's goal is no longer held");
   });
 });

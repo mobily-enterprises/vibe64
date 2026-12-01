@@ -98,6 +98,42 @@ function readGoalIntent(session) {
   return intent;
 }
 
+/**
+ * The person's Stop pauses the session's goal, as their Pause goal does, once Stop has ended its continuation and
+ * turn: an active goal left active would go on by itself after their next message, through the engine's own goal
+ * checker (Claude's), and one waiting at its usage limit would go on at the reset. A session with no goal, or one
+ * paused, blocked or finished already, is left as it is, so a Stop of other work takes no Resume from a goal Claude
+ * paused. A failure is logged, and the goal is left as Stop left it, without its continuation.
+ * @param {{ assistantContext: object, logger: RuntimeLogger, readCanonicalAgentGoal: Function, updateCanonicalAgentGoal: Function }} goals
+ * @param {string} sessionId
+ * @param {object} options the Stop's own options
+ */
+async function pauseGoalAtStop({ assistantContext, logger, readCanonicalAgentGoal, updateCanonicalAgentGoal }, sessionId, options = {}) {
+  try {
+    const context = await assistantContext.assistantSessionOptions(sessionId, { ...options, session: undefined });
+    if (!readGoalIntent(context.session)?.native) return false;
+    const read = await readCanonicalAgentGoal(sessionId, context);
+    if (!["active", "usageLimited"].includes(read.goal?.status) || !read.target?.segmentId) return false;
+    const paused = await updateCanonicalAgentGoal(sessionId, {
+      ...options,
+      action: "pause",
+      expectedSegmentId: read.target.segmentId,
+      expectedGoalId: read.goal.id
+    });
+    if (paused?.ok === false) throw Object.assign(new Error(paused.error || "The goal could not be paused."), paused);
+    return true;
+  } catch (error) {
+    logOperationalEvent(logger, "warn", {
+      component: "vibe64.agent_goal",
+      event: "vibe64.agent_goal.stop_pause_failed",
+      sessionId,
+      code: error?.code,
+      error: error?.message
+    }, "Stop ended the goal's continuation, but its goal could not be paused.");
+    return false;
+  }
+}
+
 async function changeGoalIntent(sessionId, context, change) {
   const store = context.runtime.store;
   const result = await store.runSessionExclusive(sessionId, "assistant-settings", async () => {
@@ -168,11 +204,22 @@ function createServiceGoals({
     void state.trackShutdownWork(saving);
   }
 
-  async function stopGoalIntent(sessionId, context, expectedId) {
+  /**
+   * Ends the goal's continuation. The person's own Pause goal or Cancel goal, and the pause their Stop makes
+   * (pauseGoalAtStop), also mark the goal as theirs (`byPerson`: `heldByPerson`), so only their Continue carries it on:
+   * neither their next message nor Main Claude's Resume asked for in chat continues it. Continue's Resume, or a new
+   * goal, writes an intent without the mark.
+   * @param {string} sessionId
+   * @param {object} context the session's assistant options
+   * @param {string} [expectedId] the intent the stop is for, when it is for one
+   * @param {{ byPerson?: boolean }} [stop]
+   */
+  async function stopGoalIntent(sessionId, context, expectedId, { byPerson = false } = {}) {
     await changeGoalIntent(sessionId, context, intent => {
-      if (!intent?.active || expectedId && intent.id !== expectedId) return null;
-      goalAdmissions.get(intent.id)?.abort(new Error("Goal continuation was stopped before dispatch."));
-      return { ...intent, active: false, error: null };
+      if (!intent || expectedId && intent.id !== expectedId) return null;
+      if (!intent.active && (!byPerson || intent.heldByPerson)) return null;
+      if (intent.active) goalAdmissions.get(intent.id)?.abort(new Error("Goal continuation was stopped before dispatch."));
+      return { ...intent, ...(intent.active ? { active: false, error: null } : {}), ...(byPerson ? { heldByPerson: true } : {}) };
     });
   }
 
@@ -199,6 +246,11 @@ function createServiceGoals({
         active: !goalStatusIsComplete(result.goal.status)
       };
     });
+  }
+
+  /** The person's Stop pauses the session's goal (pauseGoalAtStop). */
+  function pauseGoalOnStop(sessionId, options) {
+    return pauseGoalAtStop({ assistantContext, logger, readCanonicalAgentGoal, updateCanonicalAgentGoal }, sessionId, options);
   }
 
   /**
@@ -632,7 +684,9 @@ function createServiceGoals({
         ? current.target?.segmentId === input.expectedSegmentId && current.goal?.id === input.expectedGoalId
         : current.threadId === input.threadId && current.goal?.createdAt === input.createdAt && current.goal?.objective === input.objective;
       const capturedIntent = readGoalIntent(context.session);
-      if (same && capturedIntent) await stopGoalIntent(sessionId, context, capturedIntent.id);
+      // The canonical pause and cancel are the person's (Pause goal, Cancel goal, Stop); Claude's own and Vibe64's
+      // loop rule pause through updateAgentGoal.
+      if (same && capturedIntent) await stopGoalIntent(sessionId, context, capturedIntent.id, { byPerson: canonical });
     }
     const completeResult = async result => {
       if (result?.ok !== false && result.status === "available" && pinned) {
@@ -694,6 +748,7 @@ function createServiceGoals({
     continueGoalAfterAccountSet: accountWait.continueAfterAccountSet,
     continueGoalIntentAfterMessage: chatContinuation.continueAfterMessage,
     continueGoalWhenLimitResets: limitReset.continueWhenLimitResets,
+    pauseGoalOnStop,
     readAgentGoal,
     readCanonicalAgentGoal,
     readGoalIntent,

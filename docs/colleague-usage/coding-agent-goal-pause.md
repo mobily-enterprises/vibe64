@@ -9,14 +9,18 @@ acknowledging it. Vibe64 also stands Claude's own goal checker down with
 Claude's local `/goal clear` command, which makes no AI request: right away when
 Claude is idle or paused the goal itself, otherwise the next time Claude starts,
 for your next message. The chat then shows **Goal cleared:**, but Vibe64 keeps
-the goal, paused, and tells Claude so with each message; ask Claude to resume or
-continue it, or choose **Continue** above the message box. **Cancel goal** clears the goal with the
-same local command. Only **Pause goal**, or Claude's own structured Pause action, makes
-a Claude goal paused. When a turn ends any other way, for example after
-**Stop** or a server restart, the goal stays active and its chip says **Goal not
+the goal, paused, and tells Claude so with each message; choose **Continue**
+above the message box to carry on. **Cancel goal** clears the goal with the
+same local command. **Pause goal**, **Stop**, or Claude's own structured Pause
+action makes a Claude goal paused. A goal you paused or stopped yourself is
+yours: only its **Continue** above the message box resumes it. A message you
+send meanwhile, whatever it says, is answered as its own turn; Claude reads that
+only your **Continue** resumes the goal, and if you ask it to, it tells you to
+choose **Continue**. A server restart, a deploy, reconnecting or reloading the
+page leaves it paused too. When a turn ends any other way, for example at a
+server restart, the goal stays active and its chip says **Goal not
 running**, with no red light and no clock: **Pause goal** is offered, and your
-next message continues it. A server restart or deploy continues it too, except
-after **Stop** until your next message. At the account's usage limit the chip
+next message continues it. A server restart or deploy continues it too. At the account's usage limit the chip
 shows **Goal waits: usage limit** instead: Vibe64 continues the goal by itself
 about a minute after the limit resets, also after a server restart or deploy;
 open **Goal** to see when. Out of credit, or when no reset time is known, it
@@ -56,11 +60,14 @@ a server restart must not resume it. An assistant reply saying “paused” alon
 not confirmation: check that the goal chip shows **Goal paused**. If it does not,
 use **Pause goal**.
 
-To carry on, ask Claude in Main chat to resume or continue the goal (for
+To carry on after Claude paused the goal itself, or a goal that is blocked or
+waits, ask Claude in Main chat to resume or continue the goal (for
 example “Deployment is done, continue!”), or choose **Continue** above the
 message box.
 Claude invokes the application's structured Resume action, which works on a
-paused, blocked or waiting goal and is refused when there is nothing to resume.
+paused, blocked or waiting goal and is refused when there is nothing to resume,
+and for a goal you paused or stopped yourself, which only your **Continue**
+resumes.
 The goal continues as soon as that reply ends, through the same Resume as the
 goal's **Continue**, once, as you; until then the chip still shows the
 goal's previous state. A server restart or deploy before then continues it too.
@@ -135,7 +142,8 @@ show your objective without internal role instructions. Nothing is deleted from
 native history, and quoted command examples remain readable.
 
 For a Codex goal, **Pause goal** stops automatic scheduling and the current
-conversation turn while preserving the goal. To use a different model sooner,
+conversation turn while preserving the goal; **Stop** pauses it the same way,
+and only **Continue** above the message box resumes it. To use a different model sooner,
 choose **Pause goal**, wait for the turn to stop, change the model in **Chat mode**,
 then choose **Continue** above the message box. The same sequence works for Claude.
 For a blocked Claude goal, **Pause goal** is also available: it preserves the

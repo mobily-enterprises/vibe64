@@ -100,6 +100,29 @@ test("a goal waiting at its usage limit that the person pauses stays paused when
   });
 });
 
+// The owner, 1 Dec 2026: "if I STOP a pass, it should only be started if I PRESS a button." Stop pauses a goal that
+// waits at its usage limit as Pause goal does: neither the reset nor the person's next message continues it.
+test("a goal waiting at its usage limit that the person stops is paused, held for their Continue, and the reset leaves it alone", { timeout: 60_000 }, async t => {
+  const h = await goalHarness(t);
+  await h.inProject(async () => {
+    const continuation = holdLimitResetWork(h);
+    try {
+      await h.startRunningGoal("Until the usage limit: every check succeeds", { limit: usageLimit(CONTINUES_IN_MS - LIMIT_RESET_MARGIN_MS) });
+      assert.equal((await h.service.readCanonicalAgentGoal("test", h.options)).goal.status, "usageLimited");
+      await h.service.interruptAgentTurn("test", {}, h.options);
+      const stopped = await h.service.readCanonicalAgentGoal("test", h.options);
+      assert.equal(stopped.goal.status, "paused", JSON.stringify(stopped));
+      assert.deepEqual([(await h.intent()).active, (await h.intent()).heldByPerson], [false, true]);
+      const commandsBefore = await h.goalCommands();
+      continuation.release();
+      assert.deepEqual(await continuation.result, { sessionId: "test", skipped: true });
+      assert.equal(await h.goalCommands(), commandsBefore, "the stopped goal is not continued at the reset");
+    } finally {
+      continuation.release();
+    }
+  });
+});
+
 test("a goal waiting at its usage limit across restarts continues once the limit has reset, and out of credit waits for the person", { timeout: 60_000 }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {

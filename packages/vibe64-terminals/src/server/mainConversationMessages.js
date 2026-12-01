@@ -220,16 +220,22 @@ function sessionNeedsOpeningPrompt(session = {}) {
 /**
  * What Claude reads with the person's message while its goal is paused or blocked: its own goal checker is then
  * stood down (`/goal clear`), so without this Claude takes the goal for gone. It names Resume's exact calls, so a
- * person's "continue" resumes the goal in one step.
+ * person's "continue" resumes the goal in one step; a goal the person stopped or paused themselves (heldByPerson,
+ * serviceGoals.js) only their Continue resumes, which Resume refuses, so the notice says that instead.
  * @param {{ status: string, objective?: string }} goal the goal the conversation retains
+ * @param {object} [session] the chat's session, whose goal intent says whether the person holds the goal
  */
-function retainedGoalNotice(goal) {
+function retainedGoalNotice(goal, session) {
   const resume = "\"actionId\":\"vibe64.terminals.main-goal.resume\"";
+  const held = JSON.parse(session?.metadata?.assistant_goal_intent || "null")?.heldByPerson === true;
+  const asked = held
+    ? "The person stopped or paused it themselves, so only their Continue above the message box resumes it: if they ask to " +
+      "resume or continue the goal, tell them to choose Continue, and answer this message as its own request. "
+    : `If the person asks to resume or continue the goal, call the application tool assistant_action_contract with {${resume}}, ` +
+      `then assistant_action_execute with {${resume},"input":{}}, then end your reply briefly: the goal continues once this reply ends. `;
   return `\n\n[Vibe64: this chat's goal is ${goal.status}, not cleared. A "Goal cleared" line in this chat only means Vibe64 ` +
     `switched Claude's own goal checker off while the goal is ${goal.status}; Vibe64 keeps the goal. ` +
-    `Objective: ${JSON.stringify(String(goal.objective || "").slice(0, 500))}. If the person asks to resume or continue the goal, ` +
-    `call the application tool assistant_action_contract with {${resume}}, then assistant_action_execute with {${resume},"input":{}}, ` +
-    "then end your reply briefly: the goal continues once this reply ends. Otherwise leave it as it is.]";
+    `Objective: ${JSON.stringify(String(goal.objective || "").slice(0, 500))}. ${asked}Otherwise leave it as it is.]`;
 }
 
 const PERSON_STEER_LABEL = "[The person sent this while you were working. It is them talking to you, not a tool result or " +
@@ -311,7 +317,7 @@ function createClaudeConversationMessagePolicy({
     }
     const retainedGoal = entry.main && !renewal && !entry.profile && !ctx.assistantScope && !/^\/goal(?:\s|$)/u.test(message)
       ? entry.pausedGoal || entry.blockedGoal : null;
-    if (retainedGoal) prompt += retainedGoalNotice(retainedGoal);
+    if (retainedGoal) prompt += retainedGoalNotice(retainedGoal, ctx.session);
     // Main chat, temporary chats and AI tasks. Colleague's own chat and bounded helpers run tool-free, with no
     // background notices to mistake a message for.
     if (steering && !entry.profile && !ctx.assistantScope) prompt = claudeSteerPrompt(input, message, prompt);
