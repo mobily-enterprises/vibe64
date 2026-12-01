@@ -579,6 +579,93 @@ test("a redeploy of unchanged code and Stack sends the provider nothing but its 
   assert.deepEqual(standIn.services.instances(items["service.computers"].id).map((one) => one.id), instances, "the same machines");
 });
 
+// The host's pause between a Deploy's reads while mobilynet works (an editor's 5 seconds).
+const HOST_PAUSE_SECONDS = 5;
+
+/**
+ * A Deploy run with what it tells and each of its pauses in one timeline (`start <words>`, `done <words>`, `wait`,
+ * `retry`, `pause`), the stand-in moving on at each pause: its result, its pauses, and those that came straight after a
+ * step that finished with no step of the same words after them (a pause before doing the same step again is a poll).
+ */
+async function pausesOf({ run, standIn }, options) {
+  const timeline = [];
+  const result = await run({
+    ...options,
+    report: (event) => timeline.push(event.kind === "step" ? `${event.phase} ${event.words}` : event.kind),
+    pause: () => {
+      timeline.push("pause");
+      standIn.advance();
+    }
+  });
+  const nextStepAt = (index) => timeline.slice(index).find((one) => one !== "pause") ?? "";
+  const afterDone = timeline.filter((one, index) => one === "pause" && timeline[index - 1]?.startsWith("done ")
+    && nextStepAt(index) !== `start ${timeline[index - 1].slice("done ".length)}`).length;
+  return { result, timeline, pauses: timeline.filter((one) => one === "pause").length, afterDone };
+}
+
+test("a Deploy pauses only while mobilynet is still at work, never after a step that finished: a redeploy of unchanged code pauses not at all, and one of a new commit adding the domain's www name pauses at its waits alone", async (t) => {
+  const parts = setup();
+  const { standIn, run, record } = parts;
+  const first = await run({ record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  settle(standIn);
+
+  // Unchanged: its steps (the domain, each service keeping its release) are answered at once, and it is live at once.
+  const unchanged = await pausesOf(parts, { record: first.record, commit: "c1" });
+  assert.equal(unchanged.result.outcome, "live", unchanged.result.message);
+  t.diagnostic(`a redeploy of unchanged code: ${unchanged.pauses} pauses, ${unchanged.afterDone} after a step that finished`);
+
+  // A new commit with the domain's www name (as a Production Deploy of 1 Dec: the domain, its www name, then each
+  // service's release with its migrations): it pauses while mobilynet builds and rolls, never after a step it answered.
+  settle(standIn);
+  const moved = await pausesOf(parts, { record: unchanged.result.record, commit: "c2", aliases: [WWW] });
+  assert.equal(moved.result.outcome, "live", moved.result.message);
+  t.diagnostic(`a Deploy of c2 adding ${WWW}: ${moved.pauses} pauses (${moved.pauses * HOST_PAUSE_SECONDS} s at the host's ${HOST_PAUSE_SECONDS} s), `
+    + `${moved.afterDone} after a step that finished (${moved.afterDone * HOST_PAUSE_SECONDS} s)`);
+  assert.deepEqual([unchanged.pauses, unchanged.afterDone], [0, 0], unchanged.timeline.join(" | "));
+  assert.equal(moved.afterDone, 0, `${moved.afterDone} of ${moved.pauses} pauses came after a step that finished, `
+    + `${moved.afterDone * HOST_PAUSE_SECONDS} s at the host's ${HOST_PAUSE_SECONDS} s:\n${moved.timeline.join("\n")}`);
+  assert.ok(moved.pauses > 0, "it waited for the builds and the rolls");
+});
+
+test("a step done before in the same Deploy is decided again from a read after a pause, never asked again at once: a link mobilynet takes only once the refresh is open", async () => {
+  const parts = setup();
+  const { adapter, run, record, standIn } = parts;
+  // mobilynet takes computers' link to the database only at its third ask (the refresh it moves to isn't open yet).
+  let refusals = 2;
+  const asked = [];
+  const waiting = {
+    ...adapter,
+    linkResource: (...args) => {
+      asked.push("link");
+      if (args[2] === adapter.needOf("database") && refusals > 0) {
+        refusals -= 1;
+        return Promise.reject(Object.assign(new Error("The refresh this link waits for is not open yet."), { code: "link_needs_release", retryable: false }));
+      }
+      return adapter.linkResource(...args);
+    }
+  };
+  const timeline = [];
+  const first = await run({
+    record, commit: "c1", using: waiting,
+    report: (event) => event.kind === "step" && timeline.push(`${event.phase} ${event.words}`),
+    pause: () => {
+      timeline.push("pause");
+      standIn.advance();
+    }
+  });
+  assert.equal(first.outcome, "live", first.message);
+  assert.equal(refusals, 0, timeline.join("\n"));
+  // Each ask of the same link after the first comes after a pause: the Deploy never asks mobilynet again at once.
+  const linking = timeline.map((one, index) => [one, index]).filter(([one]) => one.startsWith("start Linking computers to database"));
+  assert.ok(linking.length >= 3, timeline.join("\n"));
+  for (const [, index] of linking.slice(1)) {
+    const before = timeline.slice(0, index);
+    const last = before.findLastIndex((one) => one.startsWith("start Linking computers to database"));
+    assert.ok(before.slice(last).includes("pause"), `asked again at once:\n${timeline.join("\n")}`);
+  }
+});
+
 test("a redeploy where one of two services built apart changed hands that one alone its release: no hosted service, link or other service is touched", async () => {
   const { standIn, projectId, run, record } = setup();
   const first = await run({ stack: apart(stackOf()), record, commit: "c1" });
@@ -1182,17 +1269,15 @@ test("a Deploy stopped once its migrations ran is resumed with new settings: web
   assert.equal(first.outcome, "live", first.message);
   settle(standIn);
   const web = first.record.items["service.web"].id;
-  // The Deploy of c2 stops in its wait once computers' release, and its migrations, ran.
+  // The Deploy of c2 stops once it kept how computers' release, and its migrations, ran, before it hands web its
+  // release (the step after follows at once: no pause between them).
   let kept = null;
   const stopped = await run({
     record: first.record, commit: "c2",
     save: (one) => {
       kept = structuredClone(one);
+      if (kept.run.services.computers?.version && !kept.run.services.computers.refreshId) throw new TypeError("the editor stopped");
       return one;
-    },
-    pause: () => {
-      if (kept?.run.services.computers?.version && !kept.run.services.computers.refreshId) throw new TypeError("the editor stopped");
-      standIn.advance();
     }
   }).catch((error) => error);
   assert.equal(stopped.message, "the editor stopped");
@@ -1793,10 +1878,13 @@ test("a provider read that fails while a Deploy waits (no answer, a 5xx, its rat
 test("reads of the provider that keep failing while a Deploy waits are tried again further apart, one pause, then two, four and at most six", async () => {
   const { standIn, record } = setup();
   const originalFetch = standIn.fetch;
+  // mobilynet answers no read of the project's App Services while `down` counts: each inventory reads them once.
   let down = 0;
+  const servicesAt = `/v1/projects/${standIn.projectId}/services`;
   const client = createMobilynetClient({
     baseUrl: standIn.baseUrl, credential: standIn.key,
-    fetch: (url, init) => (down > 0 && (down -= 1, true) ? Promise.reject(new TypeError("fetch failed")) : originalFetch(url, init))
+    fetch: (url, init) => (down > 0 && new URL(url).pathname === servicesAt && (down -= 1, true)
+      ? Promise.reject(new TypeError("fetch failed")) : originalFetch(url, init))
   });
   const adapter = createMobilynetAdapter({ client, project: standIn.projectId, leases: false });
   const stack = stackOf();
@@ -1808,8 +1896,8 @@ test("reads of the provider that keep failing while a Deploy waits are tried aga
     report: (event) => said.push({ ...event, pauses }),
     pause: () => {
       pauses += 1;
-      // Once the computers' build runs, mobilynet answers no read for its next six inventories (two calls each).
-      if (pauses === 4) down = 12;
+      // Once the computers' build runs, mobilynet answers none of its next six inventories.
+      if (pauses === 4) down = 6;
       standIn.advance();
     }
   });
@@ -1946,20 +2034,17 @@ test("a step the provider refuses fails the Deploy in that step's own words, as 
 test("a Deploy that stopped while its build ran, the build then failing, is resumed by the next: it reads how that refresh ended, names its reason, lets go of the links made against it and makes them again", async () => {
   const { standIn, run, record } = setup();
   const tooLarge = "The output is 4440 MiB; it may be at most 4096 MiB.";
-  // computers' build will fail, naming why. The editor's run stops at the first pause after computers is linked to the
-  // database while its build runs (a read it could not try again, or the editor stopping): its record says deploying,
-  // computers made, its link made ahead.
+  // computers' build will fail, naming why. The editor's run stops once it kept computers' link to the database while
+  // its build runs (a read it could not try again, or the editor stopping): its record says deploying, computers made,
+  // its link made ahead.
   standIn.faults.releaseBuildFails = { code: "output_too_large", message: tooLarge };
   let kept = null;
   const stopped = await run({
     record, commit: "c1",
     save: (one) => {
       kept = structuredClone(one);
+      if (kept.items["resource.database"]?.links?.computers) throw new Error("the editor stopped");
       return one;
-    },
-    pause: () => {
-      if (kept?.items["resource.database"]?.links?.computers) throw new Error("the editor stopped");
-      standIn.advance();
     }
   }).catch((error) => error);
   assert.equal(stopped.message, "the editor stopped");
@@ -2124,8 +2209,9 @@ test("a Deploy cut short while a refresh it held waits for its links leaves noth
   const { standIn, adapter, run, record } = setup();
   const stack = stackOf();
   const plan = planOf({ needs: stack.needs, record, observed: await adapter.inventory(), offer: await adapter.offer() });
-  // The first Deploy makes computers held and links it to both resources, then stops before mobilynet moves on, as
-  // one that met a read it could not try again does: its record still deploying, the files' link still issuing.
+  // The first Deploy makes computers held and links it to both resources, one step after the other, then stops before
+  // mobilynet moves on, as one that met a read it could not try again does: its record still deploying, both links
+  // still issuing.
   let kept = null;
   const stopped = await run({
     record, commit: "c1",
@@ -2142,13 +2228,13 @@ test("a Deploy cut short while a refresh it held waits for its links leaves noth
   const state = kept.run.services.computers;
   assert.deepEqual([kept.run.state, state.held, state.linkedAhead], ["deploying", true, ["database", "files"]]);
   const computersId = kept.items["service.computers"].id;
-  // Its refresh starts only once each of computers' links is in place: while the files' is issuing, the next step waits.
+  // Its refresh starts only once each of computers' links is in place: while one is issuing, the next step waits.
   const made = releaseOf("c1", stack);
   const digests = Object.fromEntries(stack.needs.services.map((service) => [service.id,
     releaseDigest(adapter.serviceUpload(made.archive, made.declarations[service.id]), made.declarations[service.id])]));
   const release = { ...made, digests, port: adapter.servicePort, holds: true };
   const next = async () => nextStep({ plan, needs: stack.needs, record: kept, observed: await adapter.inventory({ fresh: true }), release });
-  assert.deepEqual(await next(), { kind: "wait", words: "Waiting for the link of computers to files" });
+  assert.deepEqual(await next(), { kind: "wait", words: "Waiting for the link of computers to database" });
   settle(standIn);
   assert.deepEqual(await next(), { kind: "startRefresh", service: "computers", id: computersId, refreshId: state.refreshId });
   // Never started, it waits at mobilynet with its build passed and no instance, holding computers' next refreshes.

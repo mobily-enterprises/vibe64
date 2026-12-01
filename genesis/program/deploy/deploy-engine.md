@@ -464,7 +464,23 @@ Deploy's run, so a call tried again gets its first answer while a later Deploy
 asking the same again is not answered with an old one; a Deploy cut short
 between a create and keeping its record is made whole by the next, which adopts
 the thing labelled as that item (and a link already standing) rather than
-making it twice. In order:
+making it twice.
+
+A Deploy pauses (the caller's `pause`, 5 seconds at a host) only while it polls
+something the provider has not done yet: after a wait step, after a call tried
+again, and before a step it did already in this run, which it then decides
+again from a read after that pause (the provider doesn't show yet what that
+step did, or takes it only once something else ended, as a link asked before
+the refresh that takes it is open: never asked again at once). It never pauses
+after a step that finished, so steps the provider answers at once follow each
+other at once. Until 1 Dec it paused after every step: a Production Deploy that
+day paused 5 seconds after each of six steps answered at once, about 30
+seconds of its 7 minutes. Measured on the two-service Stack
+(tests/server/deploySteps.unit.test.js, at a host's 5 seconds): a redeploy of
+unchanged code paused 3 times (15 s), each after a step that finished, and now
+not at all; a Deploy of a new commit adding the domain's www name paused 20
+times (100 s), 7 of them after a step that finished, and now 15 (75 s), each
+while mobilynet built or rolled. In order:
 
 1. a service whose exposure changed is deleted, to be made again;
 2. each resource's hosted service is made, labelled, or resized, and waited for;
@@ -646,7 +662,23 @@ making it twice. In order:
    never its schema. The provider runs them once, on
    a temporary machine of the new release with its settings and links, after
    its build passed and before any of its instances starts; a later release in
-   the same Deploy carries none. Migrations that fail fail that refresh with
+   the same Deploy carries none. That machine is the size of the service whose
+   release carries them: mobilynet runs a release task on one instance of its
+   service's size and takes no other, and the Stack's Deployment gives Migrate
+   no size. The first release handed is the first service in this step's order,
+   so a two-service app whose public service reaches the larger internal one
+   migrates on the internal one's size (a Production Deploy on 1 Dec: 8 vCPU
+   and 16 GiB for about 50 seconds, metered only while it lives). It asks
+   mobilynet for as much room as that service's first new instance, which
+   starts as the task ends, so a region too full for one refuses that release
+   either way (`no_capacity`, naming each host's rule).
+   No order of the engine's makes it smaller: the migrations must ride the
+   first release, and a service is never handed its release before the
+   services it reaches. The simplest sound rule, the smallest size among the
+   release's services that run Migrate, needs mobilynet to take a release
+   task's size with the release that asks for it; the engine would then name
+   it, and an adapter without it would keep the service's. Migrations that
+   fail fail that refresh with
    nothing rolled out and the Deploy with the provider's reason (mobilynet's
    names how the task ended, `failed`, `timeout` or `machine_failed`, and where
    its output is), the version before still serving, and the next Deploy runs
@@ -658,7 +690,10 @@ making it twice. In order:
    `replaced`, above) is made again beside it: its release is its build's, an
    upload or another service's version, and the new App Service takes the
    name it always had, or `<name>-2` while the old one holds it (the one after
-   takes the name again). Each service that reaches it is given a connection to
+   takes the name again, once an App Service of that name an earlier Deploy
+   deleted is gone: mobilynet drains it first, and the Deploy waits for it,
+   "Waiting for the old computers to go", as it does for a service made again
+   under its own name). Each service that reaches it is given a connection to
    the new one ahead of the release or settings that reach it, never losing the
    old one's until 6. The new one is linked to every resource as a new service
    is, once its refresh is open, and the old one serves until 8. A Deploy cut

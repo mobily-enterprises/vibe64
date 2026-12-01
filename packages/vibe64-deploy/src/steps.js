@@ -54,9 +54,11 @@
 //      that fails may end the links made against the release it moved to (mobilynet's do), which the record lets go so
 //      the next Deploy makes them again, and fails the deployment with that service's reason; the services not yet
 //      moved keep serving their version. Where the adapter runs a release's task, the first release a Deploy hands
-//      carries the migrations, once, unless the database ran that code's (the record's `migrated`). An App Service
+//      carries the migrations, once, unless the database ran that code's (the record's `migrated`), on a temporary
+//      machine of that service's size (the provider's: mobilynet takes no size for a release task). An App Service
 //      whose app is not its build's (made when each service was its own app) can't take the build's release: a new one
-//      is made beside it (`<name>-2`), connected ahead to what it reaches, while the old one serves on;
+//      is made beside it (`<name>-2`, or its own name again once one an earlier Deploy deleted under it is gone),
+//      connected ahead to what it reaches, while the old one serves on;
 //   5. a resource the Stack no longer names is unlinked from every service that stays, now that none runs a release
 //      naming it, and kept running with its data;
 //   6. each service's settings (package.js settingValues, the public one's with the other names as APP_REDIRECT_HOSTS,
@@ -97,9 +99,14 @@
 // build may meet) and the end. A report names the step, the service or resource and the refresh it started, never a
 // setting's value, and one that throws or rejects never stops the run. A read of the provider that may answer later is
 // tried again, waiting one pause, then two, four and at most six, so a Deploy waiting for a build lives until it is
-// live or fails. A Deploy first reads how the refreshes a Deploy before it started and never read ended (that one
-// stopped in its wait), letting go of a failed one's links and release as that Deploy would have, and counting the
-// settings a succeeded one brought as given (lastRun.js).
+// live or fails. A Deploy pauses (the caller's `pause`) only while it polls something the provider has not done yet:
+// after a wait step, after a call tried again, and before a step it did already in this run, which it decides again
+// from a read after that pause (the provider doesn't show yet what that step did, or takes it only once something
+// else ended, as a link asked before the refresh that takes it is open). It never pauses after a step that finished,
+// so steps the provider answers at once follow each other at once: a Production Deploy of 1 Dec paused 5 seconds
+// after each of six such steps, about 30 seconds of its 7 minutes. A Deploy first reads how the refreshes a Deploy
+// before it started and never read ended (that one stopped in its wait), letting go of a failed one's links and
+// release as that Deploy would have, and counting the settings a succeeded one brought as given (lastRun.js).
 //
 // A Deploy the owner asks to stop (`stopAsked`) stops at its next step's boundary while nothing it did has reached what
 // Production serves, and otherwise says why not and goes on (stop.js).
@@ -167,6 +174,9 @@ function keyOf(record, call, item, asked = null) {
 function releaseDigest(upload, declaration) {
   return `sha256:${createHash("sha256").update(stableJson({ upload: upload.sha256, declaration })).digest("hex")}`;
 }
+
+/** A step as the Deploy knows it was asked before in its run: a digest of all it asks. @param {any} step */
+const stepDigest = (step) => createHash("sha256").update(stableJson(step)).digest("hex");
 
 /** What a call's idempotency key names of the secrets' list it gives (valuesOf's `secretsHash`), and what the run keeps. */
 const secretsAsked = (values) => (values?.secretsHash ? { secrets: values.secretsHash } : {});
@@ -347,7 +357,9 @@ function nextStep({ plan, needs, record, observed, release }) {
     }
     if (!thing || replacing) {
       const name = replacementName(service, { record, release }, replacing);
-      const leaving = replacing ? null : observed.find((one) => one.name === name);
+      // One made in another's place takes the name an App Service an earlier Deploy deleted may still hold while
+      // mobilynet drains it (8: a service moved apart from its build, then back): it waits for that one to go too.
+      const leaving = observed.find((one) => one.name === name && (!replacing || one.state === "deleting"));
       if (leaving) return { kind: "wait", words: `Waiting for the old ${service.id} to go` };
       // Made after the services it reaches, so one not made yet reaches it back: none can start without another's
       // address, which a provider gives only once it is made (mobilynet refuses a release without a declared setting).
@@ -756,6 +768,9 @@ async function deploySteps({
   const run = { id: `run_${randomBytes(6).toString("hex")}`, release: release.id, planHash, state: "deploying", domain: null, services: {}, failure: null };
   let record = await save({ ...(await settleLastRun(adapter, start, tell)), run });
   const steps = [];
+  // Each step this run did, by its digest, and the one the Deploy last paused before doing again (the header's pauses).
+  const done = new Set();
+  let rested = null;
   let waiting = null;
   let failedReads = 0;
   let stopping = false;
@@ -813,7 +828,18 @@ async function deploySteps({
         tell({ kind: "end", outcome: step.kind, ...(step.message ? { message: step.message } : {}), ...(migrations ? { migrations } : {}) });
         return { outcome: step.kind, ...(step.message ? { message: step.message } : {}), record, steps };
       }
+      // A step this run did already is the provider not showing what it did, or not taking it yet: decided again from
+      // a read after a pause, then done.
+      const digest = step.kind === "wait" ? null : stepDigest(step);
+      if (digest && done.has(digest) && rested !== digest) {
+        [rested, waiting] = [digest, null];
+        await pause();
+        continue;
+      }
+      rested = null;
       steps.push(step.kind === "wait" ? `wait: ${step.words}` : `${step.kind}${step.service ? ` ${step.service}` : step.resource ? ` ${step.resource}` : ""}`);
+      // Whether the provider is still at work on something this Deploy waits for: a wait, or a call tried again.
+      let polling = step.kind === "wait";
       if (step.kind === "wait") {
         if (step.words !== waiting) tell({ kind: "wait", words: step.words });
         waiting = step.words;
@@ -822,15 +848,18 @@ async function deploySteps({
         const words = stepWords(step, { needs, release: full });
         tell({ ...stepEvent(step, words), phase: "start" });
         try {
-          const done = await applyStep(adapter, step, { record, needs, plan, release: full });
-          record = await save(done.record);
-          tell({ ...stepEvent(step, words, record), phase: "done", ...(done.message ? { message: done.message } : {}) });
+          const applied = await applyStep(adapter, step, { record, needs, plan, release: full });
+          record = await save(applied.record);
+          done.add(digest);
+          tell({ ...stepEvent(step, words, record), phase: "done", ...(applied.message ? { message: applied.message } : {}) });
         } catch (error) {
           // A refusal waits for a person: the Deploy fails with it, its record kept as far as it got. Anything the
           // provider may answer later (no answer, its rate limit, a thing busy) is tried again at the next step.
           if (typeof error?.retryable !== "boolean") throw error;
-          if (error.retryable) tell({ ...stepEvent(step, words), kind: "retry", message: error.message });
-          else {
+          if (error.retryable) {
+            tell({ ...stepEvent(step, words), kind: "retry", message: error.message });
+            polling = true;
+          } else {
             // In the step's own words, as the log said it, never its kind ("createResource database").
             record = await save({ ...structuredClone(record), run: { ...record.run, failure: `${words}: ${error.message}` } });
             tell({ ...stepEvent(step, words), phase: "refused", message: error.message });
@@ -845,7 +874,8 @@ async function deploySteps({
           }
         }
       }
-      await pause();
+      // Never after a step that finished: the next one starts at once.
+      if (polling) await pause();
     }
     throw deployError("production_deploy_unfinished", `The Deploy took more than ${maxSteps} steps; its record keeps where it stopped.`, 500);
   } finally {

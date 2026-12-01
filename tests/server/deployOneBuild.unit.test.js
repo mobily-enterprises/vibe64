@@ -17,7 +17,7 @@ import { planOf } from "../../packages/vibe64-deploy/src/plan.js";
 import { LABEL, newRecord } from "../../packages/vibe64-deploy/src/record.js";
 import { deploy } from "../../packages/vibe64-deploy/src/steps.js";
 import { MEMOBOT_COMPUTERS_PACKAGES, MEMOBOT_DEPLOYMENT_LINES, MEMOBOT_RESOURCES } from "../fixtures/deploymentServices.js";
-import { world } from "./vibe64DeployStandInHelpers.js";
+import { settle, world } from "./vibe64DeployStandInHelpers.js";
 
 // One build per Deployment build: a two-service app whose services build from one source is one app at mobilynet, its
 // one release uploaded once and built once, each App Service running that app with its own settings, exposure, count
@@ -207,6 +207,8 @@ test("a Production made with one app per service moves to one app on its next De
   const web = standIn.services.service(oldWeb);
   const computers = standIn.services.service(newComputers);
   assert.deepEqual([web.app, computers.app, web.version === computers.version], ["memobot-web", "memobot-web", true]);
+  // Live once its delete is asked: mobilynet removes it once its instances drained.
+  settle(standIn);
   assert.equal(standIn.services.service(oldComputers).state, "deleted");
   const deletes = asked.filter((request) => request.method === "DELETE" && !request.path.startsWith("/v1/leases/"));
   assert.deepEqual(deletes.map((request) => request.path), [`/v1/services/${oldComputers}`]);
@@ -249,6 +251,8 @@ test("a move to one app cut short once the new App Service is made, before its r
   assert.equal(finished.record.items["service.computers"].id, orphan.id, "the new computers adopted");
   assert.equal(finished.record.items["service.computers"].replaces, undefined);
   assert.equal(madeOf(standIn.requests().slice(at)).length, 1, "one App Service made in both Deploys");
+  // Live once its delete is asked: mobilynet removes it once its instances drained.
+  settle(standIn);
   assert.equal(standIn.services.service(oldComputers).state, "deleted");
   const computers = standIn.services.all().filter((one) => one.state !== "deleted" && one.tags?.[LABEL.item] === "service.computers");
   assert.deepEqual(computers.map((one) => one.id), [orphan.id], "one computers runs");
