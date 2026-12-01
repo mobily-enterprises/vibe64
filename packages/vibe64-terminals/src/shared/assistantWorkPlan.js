@@ -72,6 +72,16 @@ function workPlanPassItems(text) {
 }
 
 /**
+ * The plan's next pass, one rule wherever it is read: its first Passes item not yet ticked. Its `index` among the
+ * plan's Passes items (workPlanPassItems) is -1 when every one is ticked.
+ * @param {string} text the plan's text
+ */
+function workPlanNextPass(text) {
+  const items = workPlanPassItems(text);
+  return { items, index: items.findIndex((item) => !item.checked) };
+}
+
+/**
  * The Passes item Senior's review of the plan runs in the same turn: the plan's next pass (its first Passes item not
  * ticked) when it names the Review pass, by Genesis's title, or null. The plan's review step is that review and this
  * pass, one Senior turn, Done once every item outside Passes and this item are ticked; every other pass runs after it,
@@ -80,7 +90,8 @@ function workPlanPassItems(text) {
  * @returns {ReturnType<typeof workPlanPassItems>[number] | null}
  */
 function workPlanReviewPassItem(text) {
-  const next = workPlanPassItems(text).find((item) => !item.checked);
+  const { items, index } = workPlanNextPass(text);
+  const next = items[index];
   return next?.title.toLowerCase() === AFTER_PLAN_PASS_TITLES[PLAN_REVIEW_PASS].toLowerCase() ? next : null;
 }
 
@@ -156,8 +167,7 @@ function workPlanStep(plan) {
   const work = items.filter((entry) => !entry.passes);
   const open = work.findIndex((entry) => !entry.built);
   if (open >= 0) return { step: "implementation", item: open + 1, items: work.length, title: work[open].text };
-  const passes = workPlanPassItems(plan.text);
-  const pass = passes.findIndex((item) => !item.checked);
+  const { items: passes, index: pass } = workPlanNextPass(plan.text);
   const review = workPlanReviewPassItem(plan.text);
   if (!work.every((entry) => entry.checked) || pass < 0 || review) {
     return { step: "review", ...(review ? { pass: { title: review.title, scope: review.scope, item: pass + 1, items: passes.length } } : {}) };
@@ -286,6 +296,7 @@ export {
   workPlanFreshness,
   workPlanLastPass,
   workPlanReviewPassItem,
+  workPlanNextPass,
   workPlanStatusLine,
   workPlanStep,
   workPlanTitleInText,
