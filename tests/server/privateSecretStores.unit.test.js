@@ -545,7 +545,7 @@ test("an apply stopped after a bundle moved part way left its built half, before
     } }), /stopped after the last entry left/u);
   // What the apply does next, before the bundle takes its place.
   await rmdir(f.statePath(`project-archives/${PART_WAY}`));
-  assert.deepEqual((await runUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied, [REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID]);
+  assert.deepEqual((await runUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied, [REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID]);
   assert.deepEqual((await readdir(f.privatePath(`project-archives/${PART_WAY}`))).sort(), ["lifecycle.json", "manifest.json", "private-state", "source.tgz"]);
   assert.equal((await lstat(f.privatePath(`project-archives/${PART_WAY}/source.tgz`))).ino, source);
   assert.equal(await exists(f.privatePath(`project-archives-building/${PART_WAY}`)), false);
@@ -566,7 +566,7 @@ test("a bundle in the building area with its private part beside it is gathered 
   const f = await stateRelease20Copied(t);
   await put(f.systemRoot, { ...bundleFiles, [part]: `${SECRET}-delta` });
   const values = (await lstat(f.statePath(part))).ino;
-  assert.deepEqual((await runUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied, [REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID]);
+  assert.deepEqual((await runUpgrades({ systemRoot: f.systemRoot, apply: true, report: f.report })).applied, [REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID]);
   assert.deepEqual((await readdir(f.privatePath(`project-archives/${finishing}`))).sort(), ["lifecycle.json", "manifest.json", "private-state", "source.tgz"]);
   assert.equal((await lstat(f.privatePath(`project-archives/${finishing}/private-state/k4/env/user-values.json`))).ino, values);
   assert.equal(await exists(f.privatePath(path.dirname(`project-archives-building/${finishing}`))), false, "nothing is left in the building area");
