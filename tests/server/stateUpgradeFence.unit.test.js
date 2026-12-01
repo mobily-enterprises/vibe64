@@ -117,7 +117,7 @@ test("an apply whose backups and staged files do not fit is refused by its check
   syncBuiltinESMExports();
   try {
     for (const apply of [false, true]) {
-      await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply, report() {},
+      await assert.rejects(runUpgrades({ systemRoot: f.systemRoot, apply, report() {},
         upgradeChatHistoryRevisions: revisions }), /Not enough free space for this apply/u, `apply: ${apply}`);
     }
   } finally {
@@ -127,7 +127,7 @@ test("an apply whose backups and staged files do not fit is refused by its check
   assert.equal(await readFile(f.ledgerPath, "utf8"), before, "nothing is recorded begun");
   assert.equal(await readFile(file, "utf8"), original);
   // With the space there, the same apply runs.
-  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
+  assert.deepEqual((await runUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
     upgradeChatHistoryRevisions: revisions })).applied.slice(0, 3), [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
   assert.equal(await readFile(file, "utf8"), "n".repeat(64 * 1024));
 });
