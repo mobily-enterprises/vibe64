@@ -237,8 +237,14 @@ test("the full suites run under the machine's test budget", async () => {
     assert.doesNotMatch(command, /node --test /u, `${scriptName} must run Node tests through a budgeted runner`);
     assert.doesNotMatch(command, /--test-concurrency|--maxWorkers|--no-file-parallelism|--workers|\s-j\s*\d/u, `${scriptName} must not fix its own concurrency`);
   }
-  assert.equal(
-    manifest.scripts.verify,
-    "npm run lint && npm run verify:genesis && npm run test:full && npm run test:client && npm run build && npm run verify:packages"
-  );
+  // npm run verify is jskit verify, which runs these parts in order and never again on a tree and inputs they passed on.
+  assert.equal(manifest.scripts.verify, "jskit verify");
+  assert.deepEqual(manifest.jskitVerify, {
+    parts: ["lint", "verify:genesis", "test:full", "test:client", "build", "verify:packages"],
+    settings: ["VIBE64_*"]
+  });
+  for (const part of manifest.jskitVerify.parts) {
+    assert.equal(typeof manifest.scripts[part], "string", `npm run ${part} is a script`);
+    assert.doesNotMatch(manifest.scripts[part], /\bjskit\s+verify\b/u, `${part} doesn't run jskit verify itself`);
+  }
 });

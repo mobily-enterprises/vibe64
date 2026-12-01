@@ -37,6 +37,22 @@ its CI shard may not run, never look cut. The whole run stops at its wall-clock 
 a hold, a child or an event also stops waiting when the work it waits on has
 already ended.
 
+## A whole run once per tree
+
+`npm run verify` is `jskit verify` (JSKIT's guide,
+[A check runs once per tree](https://mobily-enterprises.github.io/jskit-ai/guide/framework/typed-features#a-check-runs-once-per-tree)):
+it runs the parts package.json's `jskitVerify` declares (lint, the Genesis
+check, the server suite, the client suite, the build and the package
+boundaries) in order, stopping at the first that fails. A whole run that passes
+records exactly what it checked: the tree of `HEAD` with no working change, the
+installed dependencies, the `VIBE64_*` settings (one that names a checkout, such
+as a selected JSKIT or Genesis source, by that checkout's tree), Node's version
+and the parts, in `node_modules/.cache/jskit/verify-passes/`. The next whole run
+on the same inputs prints that record and runs nothing. A checkout with working
+changes, a failed or interrupted run, a tree that changed while it ran and a
+run given files (`npm run verify -- <file>`, which go to the last part) run and
+record nothing. Remove the record to run the check again.
+
 ## CI
 
 CI runs every check of `npm run verify` in parallel jobs, the server suite in

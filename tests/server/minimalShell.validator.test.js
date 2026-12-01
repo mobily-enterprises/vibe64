@@ -11,7 +11,8 @@ const APP_ROOT = path.resolve(__dirname, "../..");
 const EXPECTED_APPLICATION_SCRIPTS = Object.freeze({
   "jskit:check": "jskit check",
   "jskit:update": "npx --yes @jskit-ai/jskit-catalog@latest update",
-  verify: "npm run lint && npm run verify:genesis && npm run test:full && npm run test:client && npm run build && npm run verify:packages"
+  // jskit verify runs package.json's jskitVerify parts, which app-owned CI runs as jobs (below).
+  verify: "jskit verify"
 });
 
 const REQUIRED_TOP_LEVEL_ENTRIES = Object.freeze([
@@ -144,9 +145,9 @@ test("app-owned CI verifies the application on Node 26", async () => {
   assert.doesNotMatch(workflowSource, /run: npm run db:migrate/);
   // Every check of npm run verify runs, in parallel jobs; the server suite runs in shards that,
   // every one run to its end, together run every server test file.
-  const { scripts } = await readPackageJson();
-  for (const command of scripts.verify.split(" && ")) {
-    assert.match(workflowSource, new RegExp(`^ +run: ${command}(?: |$)`, "mu"), `CI runs ${command}`);
+  const { jskitVerify } = await readPackageJson();
+  for (const part of jskitVerify.parts) {
+    assert.match(workflowSource, new RegExp(`^ +run: npm run ${part}(?: |$)`, "mu"), `CI runs npm run ${part}`);
   }
   assert.match(workflowSource, /^ +run: npm run test:full -- --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\}$/mu);
   assert.match(workflowSource, /fail-fast: false/u);

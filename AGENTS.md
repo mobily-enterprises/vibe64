@@ -370,6 +370,16 @@ since every test file owns its state.
   broken. When a run is over budget, find what got slow and fix it. Change a
   budget only when the work itself grew, with the new measurement, in the same
   change.
+- `npm run verify` is `jskit verify`: it runs the parts package.json's
+  `jskitVerify` declares, in order, and never runs them again on a tree and
+  inputs they passed on (JSKIT's
+  [A check runs once per tree](https://mobily-enterprises.github.io/jskit-ai/guide/framework/typed-features#a-check-runs-once-per-tree)).
+  A whole run that passes records the tree, the installed dependencies, the
+  `VIBE64_*` settings (a checkout one names by its tree), Node's version and
+  the parts in `node_modules/.cache/jskit/verify-passes/`; the next whole run
+  with the same inputs prints the record and runs nothing. Working changes, a
+  failed or interrupted run and a run of named files record nothing; remove a
+  record to run that check again.
 - `npm run verify` runs the project's own `genesis check` with the pinned
   Genesis (`npm run verify:genesis`, `tooling/verify-genesis-check.mjs`): an
   invalid Program module or managed Agent Skill copies that are not that
