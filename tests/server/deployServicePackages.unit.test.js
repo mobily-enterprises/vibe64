@@ -424,3 +424,29 @@ test("the release's service script runs the service its V64_SERVICE names, whose
   assert.equal(migrated.steps, "npm --prefix .memobot-server-generated/app run db:migrate\n");
   for (const text of Object.values(scripts)) assert.doesNotMatch(text, /jq|settings\.json|_mobilynet/u, "no script reads the settings");
 });
+
+test("a role's steps run one line each in the build script, so the first that fails stops it before the next step and Build", async (t) => {
+  // Joined with &&, a failed first step never stopped the script (bash ignores set -e for a command left of &&): the
+  // build went on to Build and could succeed on a release whose Prepare failed.
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-deploy-steps-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const deployment = vibe64DeploymentInspection({
+    environment: { stackHash: "sha256:stack", resources: MEMOBOT_RESOURCES },
+    section: {
+      status: "ready", stackHash: "sha256:stack", components: [], source: "project",
+      lines: MEMOBOT_DEPLOYMENT_LINES.flatMap((line) => (line.startsWith("- Prepare ") ? ["- Prepare `Check the lock`: `npm` `run` `deploy:check`", line] : [line]))
+    }
+  });
+  const { needs } = needsOfStack(deployment, { preferredAlternative, resourceKindIsDatabase });
+  const { scripts } = servicePackages({ app: "memobot", deployment, needs, settings: settingsPerService(needs, ENV) });
+  // npm records each step; the lock check fails.
+  const bin = path.join(root, "bin");
+  await mkdir(bin);
+  await writeFile(path.join(bin, "npm"), `#!/bin/sh\necho "npm $*" >> "${root}/steps"\n[ "$2" != deploy:check ] || exit 3\n`);
+  await chmod(path.join(bin, "npm"), 0o755);
+  const release = path.join(root, "release");
+  await mkdir(path.join(release, "vibe64-app"), { recursive: true });
+  for (const [file, text] of Object.entries(scripts)) await writeFile(path.join(release, file), text);
+  await assert.rejects(exec("bash", ["vibe64-app/build.sh"], { cwd: release, env: { PATH: `${bin}:${process.env.PATH}` } }), (error) => error.code === 3);
+  assert.equal(await readFile(path.join(root, "steps"), "utf8"), "npm run deploy:check\n");
+});

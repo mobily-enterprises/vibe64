@@ -122,6 +122,34 @@ test("the serve script maps the resources' settings to the app's names, gives th
   assert.match(workers.stdout, /^WORKER_MODE=jobs$/mu);
 });
 
+test("a role's steps run one line each, so the first that fails stops the script: a failed Prepare before Build, a failed Migrate before Serve", async (t) => {
+  // Two steps of a role, the first failing: joined with &&, a failure there never stopped the script (bash ignores set
+  // -e for a command left of &&), so Build ran after a failed Prepare and the service served after a failed Migrate.
+  const edit = (lines) => lines.flatMap((line) => {
+    if (line === "- Prepare `Install dependencies`: `npm` `ci`") return ["- Prepare `Check the lock`: `false`", "- Prepare `Install dependencies`: `echo` `prepared`"];
+    if (line === "- Build `Build`: `npm` `run` `build`") return ["- Build `Build`: `echo` `built`"];
+    if (line === "- Migrate `Migrate database`: `npm` `run` `db:migrate`") return ["- Migrate `Check the schema`: `false`", "- Migrate `Migrate database`: `echo` `migrated`"];
+    return [line.replace("- Serve `Start`: `node` `server.js`", "- Serve `Start`: `echo` `served`")];
+  });
+  const { scripts } = packagesOf(edit);
+  const folder = await mkdtemp(path.join(tmpdir(), "deploy-image-steps-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  for (const [name, text] of Object.entries(scripts)) await writeFile(path.join(folder, path.basename(name)), text);
+  const given = {
+    PATH: process.env.PATH, HOME: folder, HOSTNAME: "web-abc12",
+    V64_DATABASE_HOST: "10.20.0.3", V64_DATABASE_PORT: "5432", V64_DATABASE_DATABASE: "shop", V64_DATABASE_USER: "shop-web", V64_DATABASE_PASSWORD: "pw",
+    V64_FILES_BUCKET: "shop-files", V64_FILES_ENDPOINT: "https://storage.googleapis.com", V64_FILES_ACCESS_KEY_ID: "GOOG1", V64_FILES_SECRET_ACCESS_KEY: "sk",
+    V64_FILES_REGION: "auto"
+  };
+  const run = (script) => spawnSync("bash", [path.join(folder, script)], { cwd: folder, env: given, encoding: "utf8" });
+  const build = run("build.sh");
+  assert.equal(build.status, 1, build.stdout);
+  assert.doesNotMatch(build.stdout, /^(prepared|built)$/mu);
+  const web = run("serve-web.sh");
+  assert.equal(web.status, 1, web.stdout);
+  assert.doesNotMatch(web.stdout, /^(migrated|served)$/mu);
+});
+
 test("a Stack an image can't hold is refused, naming the service or the runtime", () => {
   const playwright = workersStack((lines) => lines.map((line) => (line === "- Runtimes: `nodejs`" ? "- Runtimes: `nodejs` `playwright`" : line)));
   assert.deepEqual(imagePackagesProblem(playwright.deployment), {
