@@ -105,7 +105,7 @@
 // Production serves, and otherwise says why not and goes on (stop.js).
 //
 // Where the host gives `secrets`, the provider holds Production's secrets (deploySecrets.js): each service is given
-// references to those of the list the Deploy read that go to it (`secretRefs`: each its release declares secret and
+// references to those of the list the Deploy read that go to it (`secretRefs`: each the Stack declares secret on it and
 // each the host's scope names for it, else the public service's), never a value, and its values again where the names
 // it is given change or the revisions it runs of its own differ from that list (serviceValues.js valuesDue); the record
 // keeps its plain settings' names, and a hash of them and of its secrets' names.

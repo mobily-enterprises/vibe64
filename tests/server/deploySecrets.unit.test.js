@@ -180,7 +180,7 @@ test("each of Production's secrets goes to every service the Stack declares it s
   assert.deepEqual(servicesOf("SETUP_CODE"), ["web"], "the setup code: the public service's");
   assert.deepEqual(servicesOf("STRIPE_KEY"), ["web"], "neither declared nor scoped: the public service alone");
   assert.deepEqual(servicesOf("STRIPE_KEY", { STRIPE_KEY: ["jobs"] }), ["jobs"]);
-  assert.deepEqual(servicesOf("SETUP_CODE", { SETUP_CODE: ["jobs"] }), ["web", "jobs"], "the scope adds to the Stack's, in the needs' order");
+  assert.deepEqual(servicesOf("STRIPE_KEY", { STRIPE_KEY: ["jobs", "web"] }), ["web", "jobs"], "in the needs' order");
   // A host's release settings (its Production Env entries, settingsPerService) are no second channel: the scope is the
   // host's one say, so a release declaring a name secret on every service gives it only where the scope does.
   const settings = settingsPerService(NEEDS, [{ key: "JOBS_TOKEN", secret: true, services: ["web", "jobs"] }, { key: "SHOP_OWNERS", secret: false, services: ["jobs"] }]);
@@ -214,6 +214,13 @@ test("the names a Deploy stops on, each with the services that lack it: those th
   assert.deepEqual(lacking({ scope: { SMTP_PASSWORD: ["jobs"] } }), ["SMTP_HOST: web", "SMTP_PASSWORD: jobs"]);
 });
 
+test("what the Stack makes itself goes where the Stack declares it, whatever a host's scope says of it: the setup code to the public service alone, a generated secret to every service", () => {
+  const scope = { SETUP_CODE: ["web", "jobs"], SESSION_SECRET: ["web"] };
+  assert.deepEqual(secretServices("SETUP_CODE", { needs: NEEDS, scope }), ["web"], "no scope widens the first account's setup code to an internal service");
+  assert.deepEqual(secretServices("SETUP_CODE", { needs: NEEDS, scope: { SETUP_CODE: ["jobs"] } }), ["web"]);
+  assert.deepEqual(secretServices("SESSION_SECRET", { needs: NEEDS, scope }), ["web", "jobs"], "nor narrows a generated secret, which every service declares");
+});
+
 /** A deployment's adapter whose secrets are these, and what a Deploy's secrets read before it changes anything. */
 const adapterOf = (secrets) => ({ title: "the stand-in", secretsOf: () => secrets });
 const BEFORE = Object.freeze({
@@ -228,6 +235,18 @@ test("a Deploy whose scope gives a secret to a service the Deployment doesn't ha
   assert.deepEqual([error.code, error.status], ["production_secrets_scope_invalid", 422]);
   assert.match(error.message, /^STRIPE_KEY is given to billing, which this Deployment doesn't have: its services are web, jobs\. /u);
   assert.deepEqual(provider.calls, [], "the provider was asked nothing");
+});
+
+test("a host's scope of what the Stack makes itself is no say: one naming a service there isn't refuses nothing, and under the lease the setup code reaches the public service alone", async () => {
+  const provider = fakeProvider();
+  const secrets = productionSecretsOf(provider.raw);
+  await secrets.set("SMTP_PASSWORD", SENTINEL);
+  const adapter = adapterOf(secrets);
+  const asked = { scope: { SETUP_CODE: ["web", "jobs", "site"], SESSION_SECRET: ["site"] }, makers: { SETUP_CODE: () => `setup-${SENTINEL}` } };
+  const provided = await secretsBeforeDeploy({ ...BEFORE, adapter, asked });
+  const given = await secretsUnderLease(provided, { asked, needs: NEEDS, title: adapter.title, keyOf: (name) => name, mask: () => {}, tell: () => {} });
+  const names = (id) => given.secretRefsByService[id].map((ref) => ref.name);
+  assert.deepEqual([names("web"), names("jobs")], [["SESSION_SECRET", "SETUP_CODE", "SMTP_PASSWORD"], ["SESSION_SECRET"]]);
 });
 
 test("a Deploy stops naming each setting with the services that lack it; under its lease it gives each service references to its own secrets alone, and hashes the whole list", async () => {

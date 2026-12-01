@@ -978,7 +978,11 @@ goes), and a name with neither to the public service alone, as a Production Env
 entry naming no service does (`secretServices`). The scope is the host's one
 say: a release's settings, which carry its Production Env entries too, never
 decide where a secret goes, nor what a Deploy stops on lacking
-(`missingSecrets`, from the Stack alone).
+(`missingSecrets`, from the Stack alone). Nor does a scope move what the Stack
+makes itself (`madeNames`: its generated secrets and its setup code), which
+goes where the Stack declares it alone, so no host's scope gives the first
+account's setup code to an internal service, and a scope of one naming a
+service there isn't refuses nothing.
 
 The rules every provider shares are checked before any of its calls
 (`productionSecretsOf`): a name an environment takes and no name Production
@@ -995,7 +999,8 @@ times.
 A Deploy given `secrets`:
 
 1. is refused `production_secrets_scope_invalid` (422) where `secrets.scope`
-   gives a secret to a service the Deployment doesn't have, before the
+   gives a secret to a service the Deployment doesn't have (but one the Stack
+   makes itself, whose scope is passed over), before the
    provider is asked anything, with the words of a Production Env entry naming
    one (`unknownServicesProblem`); then lists the provider's secrets once,
    before it changes anything. It is refused `production_plan_changed` where

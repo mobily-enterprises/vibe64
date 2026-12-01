@@ -128,9 +128,11 @@ instead, keeping no copy of its own. The same `env set production <KEY>
 APP_KEY at the provider: Vibe64 keeps no copy"), `env status production` lists
 the secret as held by the provider with the time it was set and its services,
 and `env remove production <KEY>` removes it there. Such a secret goes to the
-services `--services` names, as a plain setting does (a new one otherwise goes
-to the public service), and to each service the Stack declares it secret on:
-a generated secret goes to every service, the setup code to the public one. A
+services the host keeps for it: those `--services` names where the host takes
+them for a secret, else those the person chooses on the host's Deploy page (a
+new one otherwise goes to the public service), and to each service the Stack
+declares it secret on. A generated secret goes to every service and the setup
+code to the public one alone, whatever the host keeps for them. A
 Deploy to production makes the Stack's generated secrets there once, gives each
 service references to its own secrets as the provider holds them when it
 starts, never a value and never another service's, and stops before changing
