@@ -977,13 +977,24 @@ test("the helper reads no payload file outside its workspace payload directory",
   assert.equal(await readFile(path.join(victim, "secret"), "utf8"), SECRET);
 });
 
+// Where the daemon keeps its people's memberships, as written on every workspace since release 20 (1 Dec 2026): the
+// editor's private state, which no session, agent or Preview can reach (Online's membership store writes there). The
+// folder below the state root that every session writes (`users`, before release 20) holds no membership: release 22
+// read it there and refused every person on every workspace once the move left it empty.
+const MEMBERSHIP_PLACE = [".local", "state", "vibe64", "editor-private", "users"];
+
 test("a user's Vibe64 membership is read only as the daemon's regular file", async (t) => {
   const { root, victim } = await plantedRoot(t);
   const home = path.join(root, "home");
-  const users = path.join(home, ".local", "state", "vibe64", "users");
+  const users = path.join(home, ...MEMBERSHIP_PLACE);
   await mkdir(users, { recursive: true });
   const owner = { home, uid: process.getuid(), username: daemonUser("test") };
   const active = (username) => JSON.stringify({ status: "active", username });
+  // A membership in the old place, which any session could write as the daemon, enables no one.
+  const retired = path.join(home, ".local", "state", "vibe64", "users");
+  await mkdir(retired);
+  await writeFile(path.join(retired, "hank.json"), active("hank"));
+  assert.throws(() => assertEnabledForVibe64(owner, "hank"), /not enabled/u);
   await writeFile(path.join(users, "alice.json"), active("alice"));
   await writeFile(path.join(users, "bob.json"), JSON.stringify({ status: "disabled", username: "bob" }));
   await writeFile(path.join(users, "erin.json"), SECRET);
