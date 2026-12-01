@@ -421,6 +421,17 @@ test("a recording keeps the scan it ran against: the Machine City's architecture
   await call("stop", { recordingId: recording.id });
 });
 
+test("a recording takes no scan from a Machine City reached through a link out of the source", async (t) => {
+  const { call, root, sourceRoot } = await recorder(t);
+  const outside = path.join(root, "private-genesis");
+  await mkdir(outside);
+  await writeFile(path.join(outside, "machine-city.json"), JSON.stringify({ architecture: { sourceHash: `sha256:${"d".repeat(64)}` } }));
+  await symlink(outside, path.join(sourceRoot, ".genesis"));
+  const { recording } = await call("start", { targetId: "preview" });
+  assert.equal(recording.sourceIdentity, null, "the recording read a Machine City outside the source");
+  await call("stop", { recordingId: recording.id });
+});
+
 test("stop during starting succeeds, and a session that ends stops its recording", async (t) => {
   const { call, current } = await recorder(t);
   const { recording } = await call("start", { targetId: "preview" });
