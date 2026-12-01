@@ -1447,6 +1447,41 @@ test("explicit retired-operation bootstrap refuses missing owner and invalid led
 });
 
 
+// Both explicit Colleague repairs read Colleague's transcripts in colleague/ below the state root, where they were until
+// 20261201-private-secret-stores moved them into the editor's private state: on moved state they would find none and,
+// saying nothing, change nothing. So they are refused there, before anything is read or locked.
+test("an explicit Colleague repair is refused on state whose transcripts 20261201-private-secret-stores moved", async t => {
+  const f = await fixture(t);
+  await mkdir(path.dirname(f.ledgerPath), { recursive: true });
+  // Every upgrade before id completed, and id itself begun when asked: the ledger records a begun upgrade last.
+  const until = (id, begun = false) => JSON.stringify({ version: 1,
+    applied: [...upgradeIds.slice(0, upgradeIds.indexOf(id)).map(applied => ({ id: applied, completedAt: "2026-12-01T00:00:00.000Z" })),
+      ...(begun ? [{ id, begunAt: "2026-12-01T00:00:00.000Z" }] : [])] });
+  const repaired = [];
+  const options = { systemRoot: f.systemRoot, report() {},
+    repairColleagueRetiredOperation: async () => { repaired.push(retiredOperationId); },
+    upgradeColleagueHistoricalInteractiveContinuity: async () => { repaired.push(interactiveContinuityId); } };
+  // Moved (recorded), and begun by an apply that stopped part way.
+  for (const ledger of [until(formerSecretStoresRemovedId),
+    until(privateSecretStoresId, true)]) {
+    await writeFile(f.ledgerPath, ledger);
+    for (const repair of [{ repairRetiredOperation: true }, { repairInteractiveContinuity: true }]) {
+      for (const apply of [false, true]) {
+        await assert.rejects(runUpgrades({ ...options, ...repair, apply }),
+          /explicit Colleague repair reads Colleague's transcripts where they were before 20261201-private-secret-stores/u);
+      }
+    }
+    assert.equal(await readFile(f.ledgerPath, "utf8"), ledger);
+    await assert.rejects(stat(f.lockPath), { code: "ENOENT" });
+  }
+  assert.deepEqual(repaired, []);
+  // State the move has not reached still takes either repair.
+  await writeFile(f.ledgerPath, until(privateSecretStoresId));
+  await runUpgrades({ ...options, repairRetiredOperation: true });
+  await runUpgrades({ ...options, repairInteractiveContinuity: true });
+  assert.deepEqual(repaired, [retiredOperationId, interactiveContinuityId]);
+});
+
 test("original interactive bootstrap selects only its qualified owner and rejects combined repairs without ledger changes", async t => {
   const f = await fixture(t);
   await mkdir(path.dirname(f.ledgerPath), { recursive: true });
