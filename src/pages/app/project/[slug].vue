@@ -492,7 +492,9 @@ provide(VIBE64_WELCOME_NAME_KEY, welcomeName);
     margin-inline-end: 0.375rem;
   }
 
-  .studio-home-shell-local-remotes-host :deep(.local-remotes__branch) {
+  /* The branch button's phone form is its icon alone, which Vuetify shows below 600px: at exactly 600px it still
+     shows its name and arrows, which this width drew over the project name. */
+  .studio-home-shell-local-remotes-host :deep(.local-remotes__branch.v-btn--icon) {
     width: 2.5rem !important;
   }
 

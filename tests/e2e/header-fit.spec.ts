@@ -198,8 +198,38 @@ for (const width of WIDTHS) {
       await expect(header.locator(".studio-autopilot__approvals-chip")).toHaveAttribute("aria-label", "3 messages waiting for your approval");
       await page.screenshot({ path: info.outputPath(`header-${width}-${scheme}.png`), animations: "disabled" });
       expect.soft({ width, scheme, misfits: await headerMisfits(page) }).toEqual({ width, scheme, misfits: [] });
+      // A status chip the header keeps shows its whole label, to a fraction of a pixel (less ends it in an ellipsis);
+      // one without the room waits in Session actions.
+      const cut = await header.locator("[data-vibe64-header-status]").evaluateAll((chips) => chips
+        .filter((chip) => chip.checkVisibility({ visibilityProperty: true }))
+        .map((chip) => chip.querySelector<HTMLElement>(".studio-autopilot__status-label")!)
+        .map((label) => {
+          const text = document.createRange();
+          text.selectNodeContents(label);
+          return { label: label.textContent, shown: label.getBoundingClientRect().width, whole: text.getBoundingClientRect().width };
+        })
+        .filter(({ shown, whole }) => whole > shown + 0.01)
+        .map(({ label, shown, whole }) => `${label} shows ${shown}px of ${whole}px`));
+      expect.soft({ width, scheme, cut }).toEqual({ width, scheme, cut: [] });
       for (const root of [APP_BAR, SESSION_HEADER]) {
         expect.soft({ width, scheme, root, unusable: await unusableControls(page, root) }).toEqual({ width, scheme, root, unusable: [] });
+      }
+      // A status chip the header has no room for waits in Session actions, whose name says so and whose menu opens it.
+      const away: string[] = [];
+      for (const status of ["approvals", "need-help", "secret-questions"]) {
+        if (!await header.locator(`[data-vibe64-header-status=${status}]`).isVisible()) away.push(status);
+      }
+      if (away.length) {
+        const sessionActions = header.getByRole("button", { name: /^Session actions/u });
+        await expect(sessionActions).toHaveAccessibleName(/^Session actions: .*(waiting for your approval|Need help|private values)/u);
+        await sessionActions.click();
+        for (const status of away) {
+          await expect(page.locator(`.v-overlay--active [data-vibe64-header-status-item=${status}]`)).toBeVisible();
+        }
+        await page.screenshot({ path: info.outputPath(`header-${width}-${scheme}-session-actions.png`), animations: "disabled" });
+        expect.soft({ width, scheme, menu: await unusableControls(page, SESSION_HEADER) }).toEqual({ width, scheme, menu: [] });
+        await page.keyboard.press("Escape");
+        await expect(page.locator(".v-overlay--active [data-vibe64-header-status-item]")).toHaveCount(0);
       }
     }
     expect(errors).toEqual([]);

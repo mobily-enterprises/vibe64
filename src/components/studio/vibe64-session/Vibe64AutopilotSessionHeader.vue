@@ -54,22 +54,28 @@
       </template>
       <span role="status">{{ saveWorkChecking ? "Checking…" : saveWorkTitle }}</span>
     </v-tooltip>
+    <!-- The session's status chips: each keeps its place while it fits whole, and waits in Session actions while it
+         does not (still measured there, out of sight). -->
     <v-chip
       v-if="mainChatApprovals.isOwner && mainChatApprovals.waitingCount"
       class="studio-autopilot__approvals-chip studio-autopilot__header-fixed"
+      :class="{ 'studio-autopilot__header-fixed--away': headerStatus.overflow.includes('approvals') }"
       color="secondary"
       variant="tonal"
       size="small"
       prepend-icon="$schedule"
-      :aria-label="`${mainChatApprovals.waitingCount} ${mainChatApprovals.waitingCount === 1 ? 'message' : 'messages'} waiting for your approval`"
+      :aria-label="approvalsLabel"
+      :title="approvalsLabel"
+      data-vibe64-header-status="approvals"
       @click="revealApprovals"
     >
-      {{ mainChatApprovals.waitingCount }} waiting
+      <span class="studio-autopilot__status-label">{{ mainChatApprovals.waitingCount }} waiting</span>
     </v-chip>
     <!-- The session's Need help, until it's cleared: it says when nobody has answered for a while. -->
     <v-chip
       v-if="needHelp"
       class="studio-autopilot__need-help-chip studio-autopilot__header-fixed"
+      :class="{ 'studio-autopilot__header-fixed--away': headerStatus.overflow.includes('need-help') }"
       :color="needHelp.color"
       variant="tonal"
       size="small"
@@ -77,9 +83,10 @@
       :aria-label="`${needHelp.label}. ${needHelp.title}`"
       :title="needHelp.title"
       data-vibe64-need-help
+      data-vibe64-header-status="need-help"
       @click="needHelpOpen = true"
     >
-      {{ needHelp.label }}
+      <span class="studio-autopilot__status-label">{{ needHelp.label }}</span>
     </v-chip>
     <Vibe64NeedHelpDialog
       v-if="needHelpOpen && props.session?.sessionId && readRefOrGetterValue(props.sessionsApiPath)"
@@ -92,6 +99,7 @@
     <v-chip
       v-if="secretQuestions"
       class="studio-autopilot__secret-questions-chip studio-autopilot__header-fixed"
+      :class="{ 'studio-autopilot__header-fixed--away': headerStatus.overflow.includes('secret-questions') }"
       color="warning"
       variant="tonal"
       size="small"
@@ -99,9 +107,10 @@
       :aria-label="`${secretQuestions.label}. ${secretQuestions.title}`"
       :title="secretQuestions.title"
       data-vibe64-secret-questions
+      data-vibe64-header-status="secret-questions"
       @click="secretQuestionsOpen = true"
     >
-      {{ secretQuestions.label }}
+      <span class="studio-autopilot__status-label">{{ secretQuestions.label }}</span>
     </v-chip>
     <Vibe64SecretQuestionDialog
       v-if="secretQuestionsOpen && props.session?.sessionId && readRefOrGetterValue(props.sessionsApiPath)"
@@ -206,6 +215,38 @@
           </v-badge>
         </template>
         <v-list aria-label="Session actions" density="compact" min-width="17rem">
+          <!-- The status chips the header has no room for, each opening what its chip opens. -->
+          <v-list-item
+            v-if="headerStatus.overflow.includes('approvals')"
+            base-color="secondary"
+            class="studio-autopilot__session-action-item"
+            data-vibe64-header-status-item="approvals"
+            prepend-icon="$schedule"
+            :subtitle="approvalsLabel"
+            :title="`${mainChatApprovals.waitingCount} waiting`"
+            @click="revealApprovals"
+          />
+          <v-list-item
+            v-if="headerStatus.overflow.includes('need-help')"
+            :base-color="needHelp.color"
+            class="studio-autopilot__session-action-item"
+            data-vibe64-header-status-item="need-help"
+            prepend-icon="$support"
+            :subtitle="needHelp.title"
+            :title="needHelp.label"
+            @click="needHelpOpen = true"
+          />
+          <v-list-item
+            v-if="headerStatus.overflow.includes('secret-questions')"
+            base-color="warning"
+            class="studio-autopilot__session-action-item"
+            data-vibe64-header-status-item="secret-questions"
+            prepend-icon="$passkey"
+            :subtitle="secretQuestions.title"
+            :title="secretQuestions.label"
+            @click="secretQuestionsOpen = true"
+          />
+          <v-divider v-if="headerStatus.overflow.length && headerActions.overflow.length" />
           <v-list-item
             v-if="headerActions.overflow.includes('temporary-ai')"
             class="studio-autopilot__session-action-item"
@@ -267,7 +308,11 @@ import Vibe64NeedHelpDialog from "./Vibe64NeedHelpDialog.vue";
 import Vibe64SecretQuestionDialog from "./Vibe64SecretQuestionDialog.vue";
 import Vibe64SessionPin from "./Vibe64SessionPin.vue";
 import Vibe64SessionToolbar from "@/components/studio/vibe64-session/Vibe64SessionToolbar.vue";
-import { splitVibe64SessionHeaderActions, vibe64SessionNameStripWidth } from "@/lib/vibe64SessionToolbarVisibility.js";
+import {
+  splitVibe64SessionHeader,
+  vibe64SessionHeaderStatusWidth,
+  vibe64SessionNameStripWidth
+} from "@/lib/vibe64SessionToolbarVisibility.js";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { vibe64SessionSaveTarget } from "@/lib/vibe64SessionSaveTarget.js";
 import { saveWorkButtonPress } from "@/lib/vibe64SaveWorkButton.js";
@@ -304,6 +349,10 @@ const sessionRenewalActionPresentation = computed(() => (
   }
 ));
 const sessionActionsTrigger = ref(null);
+// The approvals chip's words for a screen reader, which Session actions repeats when the chip waits there.
+const approvalsLabel = computed(() => (
+  `${mainChatApprovals.waitingCount} ${mainChatApprovals.waitingCount === 1 ? "message" : "messages"} waiting for your approval`
+));
 // The session's Need help, with a clock that moves while it is shown, so its chip says when nobody has answered.
 const needHelpFlag = computed(() => vibe64SessionNeedHelp(props.session));
 const needHelpNow = ref(Date.now());
@@ -321,21 +370,29 @@ const needHelpOpen = ref(false);
 const secretQuestions = computed(() => vibe64SecretQuestionsPresentation(vibe64SessionSecretQuestions(props.session)));
 const secretQuestionsOpen = ref(false);
 const temporaryAiHasUnreadMessages = computed(() => temporaryAiWorkspace.value?.hasUnreadMessages === true);
-// Session names get the header's room first, then Save, then these actions in
-// priority order; whatever does not fit moves into Session actions.
+// Session names get the header's room first, then Save, then the status chips, then these actions in priority order;
+// whatever does not fit moves into Session actions (splitVibe64SessionHeader).
 const sessionHeader = ref(null);
-const headerActionRoom = ref(Infinity);
+const headerLayout = ref(null);
 const SESSION_NAME_MAX_WIDTH = 240; // the compact chip's max-width
 const HEADER_ACTION_WIDTH = 42; // a 40dp icon button and the 2px gap after it
+const READABLE_LABEL_WIDTH = 48; // a name's first few letters and its ellipsis
 function measureHeaderActionRoom() {
   const header = sessionHeader.value;
   if (!header) return;
   const style = getComputedStyle(header);
-  const names = vibe64SessionNameStripWidth(header.querySelector(".studio-ai-sessions__tabs")?.children, SESSION_NAME_MAX_WIDTH);
-  const fixed = [...header.querySelectorAll(".studio-autopilot__save-work, .studio-autopilot__header-fixed")]
-    .reduce((total, element) => total + element.offsetWidth + 2, 0);
-  const room = header.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - names - fixed - 8;
-  headerActionRoom.value = Math.floor(room / HEADER_ACTION_WIDTH);
+  const save = header.querySelector(".studio-autopilot__save-work");
+  headerLayout.value = {
+    names: vibe64SessionNameStripWidth(header.querySelector(".studio-ai-sessions__tabs")?.children, SESSION_NAME_MAX_WIDTH),
+    namesMinimum: vibe64SessionNameStripWidth(header.querySelector(".studio-ai-sessions__tabs")?.children,
+      SESSION_NAME_MAX_WIDTH, READABLE_LABEL_WIDTH),
+    room: header.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) -
+      (save ? save.offsetWidth + 2 : 0) - 8,
+    statuses: [...header.querySelectorAll("[data-vibe64-header-status]")].map((element) => ({
+      id: element.dataset.vibe64HeaderStatus,
+      width: vibe64SessionHeaderStatusWidth(element)
+    }))
+  };
 }
 watch(sessionHeader, (header, _previous, onCleanup) => {
   if (!header || typeof ResizeObserver === "undefined") return;
@@ -352,19 +409,23 @@ const headerActionsAvailable = computed(() => [
   githubProject.value && "pull-request",
   workspaceSetupActionVisible.value && "prepare-workspace"
 ].filter(Boolean));
-const headerActions = computed(() => {
-  const available = headerActionsAvailable.value;
-  const room = headerActionRoom.value;
-  // Everything fits without the menu, or one slot goes to Session actions.
-  const slots = room >= available.length ? room : room - 1;
-  return splitVibe64SessionHeaderActions(available, slots);
-});
-const sessionActionsMenuVisible = computed(() => headerActions.value.overflow.length > 0);
-const sessionActionsAttention = computed(() =>
+// Until the header is measured, everything is in it.
+const headerSplit = computed(() => headerLayout.value
+  ? splitVibe64SessionHeader({ ...headerLayout.value, actionWidth: HEADER_ACTION_WIDTH, actions: headerActionsAvailable.value })
+  : null);
+const headerActions = computed(() => headerSplit.value?.actions || { inline: headerActionsAvailable.value, overflow: [] });
+const headerStatus = computed(() => headerSplit.value?.statuses || { inline: [], overflow: [] });
+// The status chips that wait in Session actions, each in the words its chip says.
+const awayStatusLabels = computed(() => headerStatus.value.overflow.map((id) => (
+  id === "approvals" ? approvalsLabel.value : id === "need-help" ? needHelp.value?.label : secretQuestions.value?.label
+)).filter(Boolean));
+const sessionActionsMenuVisible = computed(() => headerActions.value.overflow.length + headerStatus.value.overflow.length > 0);
+const sessionActionsAttention = computed(() => awayStatusLabels.value.length > 0 ||
   (headerActions.value.overflow.includes("renew") && sessionRenewalActionPresentation.value.attention === true) ||
   (headerActions.value.overflow.includes("temporary-ai") && temporaryAiHasUnreadMessages.value));
 const sessionActionsLabel = computed(() => [
   "Session actions",
+  ...awayStatusLabels.value,
   headerActions.value.overflow.includes("renew") && sessionRenewalActionPresentation.value.attention ? sessionRenewalActionPresentation.value.label : "",
   headerActions.value.overflow.includes("temporary-ai") && temporaryAiHasUnreadMessages.value ? "Unread temporary AI messages" : ""
 ].filter(Boolean).join(": "));
@@ -472,19 +533,20 @@ watch(() => [
   min-width: 0;
   overflow: hidden;
   padding: 0.4rem 0.25rem;
+  position: relative;
   width: 100%;
 }
 
+/* The session names take the room the header leaves them, each ending in an ellipsis where it must; no tab shrinks
+   below its dot and icons, so none runs over its neighbour. */
 .studio-autopilot__session-header :deep(.studio-ai-sessions__toolbar) {
   flex: 1 1 auto;
   margin-inline-end: 0.35rem;
-  min-width: 0;
-  overflow: hidden;
+  min-width: min-content;
 }
 
 .studio-autopilot__session-header :deep(.studio-ai-sessions__tabs) {
-  min-width: 0;
-  overflow: hidden;
+  min-width: min-content;
 }
 
 .studio-autopilot__header-actions {
@@ -533,11 +595,21 @@ watch(() => [
   min-height: 3rem;
 }
 
+/* A status chip the header keeps is whole: splitVibe64SessionHeader keeps it only where it fits whole. */
 .studio-autopilot__approvals-chip,
 .studio-autopilot__need-help-chip,
 .studio-autopilot__secret-questions-chip {
   align-self: center;
   flex-shrink: 0;
+}
+
+/* A status chip waiting in Session actions keeps its size out of sight, so the header can measure it again. */
+.studio-autopilot__header-fixed--away {
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  pointer-events: none;
+  position: absolute;
+  visibility: hidden;
 }
 
 .studio-autopilot__save-work {

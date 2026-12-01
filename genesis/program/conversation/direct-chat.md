@@ -2124,11 +2124,23 @@ service policy. A goal read can target a retained Codex or Claude goal while the
 visible chat uses OpenCode; its native capability remains `goals: false`.
 
 The session header gives its room to session names first, then Save, which never
-leaves the header. Temporary AI, Renew session, Pin session, Pull request and
+leaves the header, then the status chips (messages waiting for approval, Need help,
+private values asked). Temporary AI, Renew session, Pin session, Pull request and
 Prepare workspace follow in that priority; when the pane is too narrow, the
 lowest-priority actions move into Session actions first. Header actions are JSKIT's
 40 px icon buttons with 48 px touch targets; the name strip's room counts 42 px for
-each (`HEADER_ACTION_WIDTH`).
+each (`HEADER_ACTION_WIDTH`). `splitVibe64SessionHeader` decides what stays: a
+status chip stays whole while it fits beside the names cut to their first few
+letters (`READABLE_LABEL_WIDTH`) and Session actions, and otherwise waits in
+Session actions (rendered out of sight, so it is still measured), from the last;
+the actions then stay while they fit beside the full names and the kept chips.
+Kept chips never shrink, so the names take what room is left. A session tab's
+name sits in a `minmax(0, max-content)` grid track, which adds its whole width
+to the tab's natural width and nothing to its minimum, and the tabs, the name
+strip and the toolbar keep `min-width: min-content`: names give way to an
+ellipsis, and no tab shrinks below its dot and icons, which would draw them over
+its neighbours. `tests/e2e/header-fit.spec.ts` fills the app bar and the
+session header with their longest contents at 360, 600, 840 and 1280 px.
 Update uses the commit icon, a vertical line through a circle, distinct from the
 pull-request branch glyph.
 
