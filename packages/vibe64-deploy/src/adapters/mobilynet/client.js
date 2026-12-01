@@ -15,7 +15,8 @@ import { prebuiltTar } from "./prebuilt.js";
 // (openApiVps.js, openApiApps.js, openApiReleaseKeys.js) its machines, their apps, a signed prebuilt release of one of
 // them and the project's release keys, and (openApiSignRequests.js, main 78b4c5079) the sign request that asks a release
 // key's holder to sign a release's manifest on their own device, and (openApiProjectOverview.js, 0cf8b7b9d) a project's
-// overview, its picture's lists in one read (createPictureLists). It takes `{ baseUrl, credential }`: mobilynet's
+// overview, its picture's lists in one read (createPictureLists), and its machines' apps in one paged list
+// (`GET /v1/projects/{p}/vps-apps`, being built 1 Dec). It takes `{ baseUrl, credential }`: mobilynet's
 // address and either an API key of one mobilynet project (`mnk_…`) or a token source that refreshes a grant's access
 // token. Every request
 // is JSON both ways but an upload (a release's tarball, sent as its bytes with its SHA-256; a prebuilt release's plain
@@ -428,6 +429,17 @@ function overviewMissing(error) {
 }
 
 /**
+ * Whether mobilynet answered that it has no such route, as one before it answers (its server.js not-found handler):
+ * `404 not_found` naming no resource ("No such endpoint: GET /v1/…", `details: {}`). A route it has answers a thing it
+ * has none of `404 not_found` naming it (`details.resource`, "No such project." for a project the key doesn't reach),
+ * which is no missing route.
+ * @param {unknown} error
+ */
+function routeMissing(error) {
+  return error instanceof MobilynetError && error.status === 404 && error.code === "not_found" && !(/** @type {any} */ (error.details)?.resource);
+}
+
+/**
  * A hosted service as its project's list shows it, from its overview, which adds its backups' counts (`bases`, `disk`).
  * @param {any} one
  */
@@ -780,6 +792,7 @@ function createMobilynetClient({
     /** @param {string} app @param {string} name */
     const appSecretPath = (app, name) => `${projectAt}/apps/${encodeURIComponent(app)}/secrets/${encodeURIComponent(name)}`;
     const lists = createPictureLists({ reads, call, pictureList, pictureRead, projectAt, hostedPath });
+    const vpsAppsAt = `${projectAt}/vps-apps`;
 
     return Object.freeze({
       projectId,
@@ -818,6 +831,23 @@ function createMobilynetClient({
       createRelease: (app, { archive, sha256 }) => call("POST", `${projectAt}/apps/${encodeURIComponent(app)}/releases`, { body: archive, contentSha256: sha256 }),
       /** The mobilynet project's machines not destroyed (`vps:read`), every page: each its id, name, state and region. */
       listVpses: () => listAll(`${projectAt}/vps`, { destroyed: "false" }),
+      /**
+       * Every app on the mobilynet project's machines not destroyed (`vps:read`), every page of one list: `[{ vps: { id,
+       * name, state, region }, app }]`, each app as its machine's own list (listVpsApps) shows it, a catalogue package's
+       * among them. Null from a mobilynet before the list (routeMissing), which is then not asked for it again within
+       * `sharedMs`, for its caller to read each machine's apps; any other refusal (a project the key doesn't reach,
+       * `404` naming it) is thrown.
+       */
+      listVpsApps: async () => {
+        if (reads.lacks(vpsAppsAt)) return null;
+        try {
+          return await listAll(vpsAppsAt);
+        } catch (error) {
+          if (!routeMissing(error)) throw error;
+          reads.lack(vpsAppsAt);
+          return null;
+        }
+      },
       /**
        * Files a release's manifest for the signature of one of the project's release keys (`signatures:request`), which
        * the key's holder approves on their own device: `{ signRequest }`, `waiting`, with the `matchCode` the holder

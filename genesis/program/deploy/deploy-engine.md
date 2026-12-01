@@ -1255,7 +1255,21 @@ carrying mobilynet's `field` (`signature`, `manifest`, `upload`, `output`,
 app is none of the project's), `listVpsApps()` every app of the project's
 releases on each machine not destroyed, `listReleaseKeys()` the project's
 release keys (each `vps:read`), and `readReleaseManifest(bytes)` a manifest's
-key, output and declaration. Its sign requests (mobilynet's
+key, output and declaration. `listVpsApps()` reads mobilynet's one list of the
+project's machines' apps (`GET /v1/projects/{p}/vps-apps`, `vps:read`, paged
+by `after`, `limit` and `next`, each item `{ vps: { id, name, state, region },
+app }`, a catalogue package's app among them, which the adapter leaves out), a
+request a page of 100 apps: the signed release card's 3 machines cost 1 request
+and 60 cost 1 (2 at 132 apps), where reading each machine's apps cost 4 and 61
+(tests/server/vibe64DeployMobilynetPrebuilt.unit.test.js). A mobilynet before
+that list answers it `404 not_found` naming no resource (its answer for a route
+it has none of, "No such endpoint", `details: {}`): then the machines are
+listed and each one's apps read as before, and a client that keeps its reads
+doesn't ask for the list again for 5 minutes. A `404` naming a resource (a
+project the key doesn't reach, `details: { resource: "project" }`) is thrown,
+never read machine by machine. The stand-in names the resource of each `404`
+as mobilynet does, answers a route it has none of as mobilynet does, and its
+`noVpsAppsList` fault is a mobilynet before the list. Its sign requests (mobilynet's
 `docs/sign-requests.md`, each `signatures:request`, a scope a project key can
 hold) ask a release key's holder to sign on their own device:
 `fileSignRequest({ key, manifest, name })` (`POST /v1/sign-requests`, `{ kind:

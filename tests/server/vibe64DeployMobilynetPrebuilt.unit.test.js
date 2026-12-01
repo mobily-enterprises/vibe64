@@ -152,14 +152,17 @@ test("the mobilynet project's machines' apps of releases, one app and the projec
   assert.deepEqual(await adapter.listReleaseKeys(), [
     { name: "Release key", fingerprint: key.fingerprint, publicKey: key.publicKey, createdBy: "owner@example.com", createdAt: AT.toISOString() }
   ]);
-  // Reads only, each needing vps:read.
+  // Reads only, each needing vps:read: the machines' apps one list of the project's, a page of mobilynet's largest.
   assert.deepEqual([...new Set(standIn.requests().map(({ method, path: asked }) => `${method} ${asked.replace(/^\/v1\/vps\/[^/]+/u, "/v1/vps/{vps}")}`))].sort(), [
     `GET /v1/projects/${projectId}/release-keys`,
-    `GET /v1/projects/${projectId}/vps`,
-    "GET /v1/vps/{vps}/apps",
+    `GET /v1/projects/${projectId}/vps-apps`,
     "GET /v1/vps/{vps}/apps/blog",
     "GET /v1/vps/{vps}/apps/shop"
   ]);
+  assert.deepEqual(standIn.requests().find((one) => one.path === `/v1/projects/${projectId}/vps-apps`).query.limit, ["100"]);
+  // A mobilynet before that list: its machines not destroyed, then each one's apps, as they were read before it.
+  standIn.faults.noVpsAppsList = true;
+  assert.equal((await adapter.listVpsApps()).length, 2);
   assert.deepEqual(standIn.requests().find((one) => one.path === `/v1/projects/${projectId}/vps`).query.destroyed, ["false"]);
 
   const reader = machineWorld({ scopes: ENGINE_SCOPES });

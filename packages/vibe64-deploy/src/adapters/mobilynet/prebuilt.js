@@ -212,6 +212,15 @@ const signRequestOf = (request) => ({
   signature: request.signature ?? null
 });
 
+/** Each machine's apps of the project, one machine after another: what a mobilynet before its list of them answers. */
+async function appsByMachine({ client, calls }) {
+  const listed = [];
+  for (const vps of await calls.listVpses()) {
+    for (const app of await client.listVpsApps(vps.id)) listed.push({ vps, app });
+  }
+  return listed;
+}
+
 /**
  * The adapter's calls for a signed release, over the client and the mobilynet project's calls.
  * @param {{ client: any, calls: any }} parts
@@ -245,18 +254,15 @@ function createPrebuiltCalls({ client, calls }) {
     },
     /**
      * Every app of the project's releases on each of its machines not destroyed (`vps:read`), by machine and app name:
-     * `{ vps: { id, name, state, region }, app: { name, version, state } }`. A catalogue package's app takes none.
+     * `{ vps: { id, name, state, region }, app: { name, version, state } }`. A catalogue package's app takes none. Read
+     * as mobilynet's one list of them, a request a page of 100 apps; a mobilynet before it is read as each machine's
+     * (appsByMachine), one request for its machines and one a machine.
      */
     async listVpsApps() {
-      const machines = (await calls.listVpses()).sort((one, other) => one.name.localeCompare(other.name));
-      const listed = [];
-      for (const machine of machines) {
-        const apps = (await client.listVpsApps(machine.id)).filter((app) => !app.package).sort((one, other) => one.name.localeCompare(other.name));
-        for (const app of apps) {
-          listed.push({ vps: { id: machine.id, name: machine.name, state: machine.state, region: machine.region }, app: { name: app.name, version: app.version ?? null, state: app.state } });
-        }
-      }
-      return listed;
+      const listed = (await calls.listVpsApps()) ?? await appsByMachine({ client, calls });
+      return listed.filter(({ app }) => !app.package)
+        .map(({ vps, app }) => ({ vps: { id: vps.id, name: vps.name, state: vps.state, region: vps.region }, app: { name: app.name, version: app.version ?? null, state: app.state } }))
+        .sort((one, other) => one.vps.name.localeCompare(other.vps.name) || one.vps.id.localeCompare(other.vps.id) || one.app.name.localeCompare(other.app.name));
     },
     /**
      * Asks the release key's holder to sign a manifest on their own device, through a sign request of the project's
