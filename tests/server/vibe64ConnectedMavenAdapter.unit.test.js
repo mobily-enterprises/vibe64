@@ -350,3 +350,22 @@ test("maven: the shared watcher watches each connected checkout and applies it a
   assert.equal(await mavenAdapter.watch.sync({ connections }), null, "a null sync puts the connection in effect again");
   assert.equal(gradleAdapter.watch, undefined);
 });
+
+// The install record is a file in the session's source, so the session can write it: the jars it
+// names as installed are the session's word, and taking one back never removes anything outside.
+test("maven: a record naming an installed jar outside the session's source (a forged record) removes nothing there", async t => {
+  const { root, home, app, calls, context } = await fixture(t);
+  const victim = path.join(root, "outside", "victim");
+  await mkdir(victim, { recursive: true });
+  await writeFile(path.join(victim, "editor.key"), "SECRET");
+  const installed = path.relative(path.join(app, CONNECTED_REPOSITORY), path.join(victim, "editor.key"));
+  await mkdir(path.join(app, ".development"), { recursive: true });
+  await writeFile(path.join(app, ".development", "maven-connected.json"), JSON.stringify({
+    schema: "vibe64.connected-maven.v1",
+    tail: "elsewhere",
+    connections: [{ name: "Forged", repository: "forged", sourceRoot: root, sources: {}, jars: [{ installed, size: 6, mtimeMs: 0, sha256: "0" }] }]
+  }));
+  const applied = await mavenAdapter.apply(context(fakeMaven({ home, calls }))).catch(error => error);
+  assert.equal(await readFile(path.join(victim, "editor.key"), "utf8").catch(error => error.code), "SECRET");
+  assert.equal(applied?.code, "vibe64_path_outside_root");
+});

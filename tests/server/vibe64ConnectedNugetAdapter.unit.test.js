@@ -397,3 +397,18 @@ test("nuget: locked reads what the tracked lock installs; bump moves project and
   ]);
   assert.equal(state.calls.filter(call => call.args[0] === "add").length, 3);
 });
+
+// Vibe64's import is a file in the session's source, so the session can write it: the restore output
+// folder it names is the session's word, and the proof reads restore's output only below the source.
+test("nuget: an import naming a restore output folder outside the session's source (a forged import) is not read", async (t) => {
+  const { app, csproj, project, status, targets } = await fixture(t);
+  const outside = path.join(path.dirname(path.dirname(app)), "outside", "obj");
+  await mkdir(outside, { recursive: true });
+  await writeFile(path.join(outside, "project.assets.json"), JSON.stringify({
+    version: 3, libraries: { "Example.Library/1.0.0-SECRET": { type: "package", path: "example.library/secret" } }
+  }));
+  await writeFile(targets, expectedTargets(project, csproj).replace(path.join(path.dirname(project), "obj"), outside));
+  const proof = await status();
+  assert.equal(proof.inEffect, false);
+  assert.doesNotMatch(JSON.stringify(proof), /SECRET/u);
+});

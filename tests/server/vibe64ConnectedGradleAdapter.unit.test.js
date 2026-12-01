@@ -393,3 +393,31 @@ test("gradle: bump moves the tracked build script (and gradle.lockfile) to a pub
   assert.deepEqual(await gradleAdapter.bump(context(runner({ published: ["com.example:library:1.1.0"] }))), { bumped: [], lines: [] },
     "the same version needs nothing");
 });
+
+// The default Gradle user home is what a session command says it is, and the session can change
+// what is in it: its dependency cache is copied into the cache every session reads only through
+// folders below that home, never through a link out of it (another session's home, the editor's).
+test("gradle: the shared read-only cache copies nothing a link in the default home leads to", async t => {
+  const { defaultHome, roRoot, step } = await fixture(t);
+  const elsewhere = path.join(path.dirname(defaultHome), "elsewhere");
+  await mkdir(path.join(elsewhere, "modules-2", "files-2.1"), { recursive: true });
+  await writeFile(path.join(elsewhere, "modules-2", "files-2.1", "secret-1.0.jar"), "SECRET");
+  await rm(path.join(defaultHome, "caches"), { recursive: true });
+  await symlink(elsewhere, path.join(defaultHome, "caches"));
+  const applied = await step("apply");
+  assert.equal(applied.ok, true, applied.error);
+  assert.equal(await exists(path.join(roRoot, "current", "modules-2", "files-2.1", "secret-1.0.jar")), false);
+  assert.match(applied.output, /could not refresh the shared read-only dependency cache/u);
+});
+
+test("gradle: a link inside the default home's dependency cache is not copied into the shared cache", async t => {
+  const { defaultHome, roRoot, step } = await fixture(t);
+  const elsewhere = path.join(path.dirname(defaultHome), "elsewhere");
+  await mkdir(elsewhere, { recursive: true });
+  await writeFile(path.join(elsewhere, "secret-1.0.jar"), "SECRET");
+  await symlink(elsewhere, path.join(defaultHome, "caches", "modules-2", "files-2.1", "org.secret"));
+  const applied = await step("apply");
+  assert.equal(applied.ok, true, applied.error);
+  assert.equal(await readFile(path.join(roRoot, "current", "modules-2", "files-2.1", "org.example", "other", "other-1.0.jar"), "utf8"), "jar");
+  assert.equal(await exists(path.join(roRoot, "current", "modules-2", "files-2.1", "org.secret", "secret-1.0.jar")), false);
+});
