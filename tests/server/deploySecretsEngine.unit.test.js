@@ -247,6 +247,16 @@ test("a Deploy whose secrets changed since the owner saw them is refused before 
   assert.equal(live.outcome, "live", live.message);
 });
 
+test("which services a provider's secret goes to is the Stack's and the host's scope's alone: a release's settings declaring it secret on every service give it only where the scope names", async () => {
+  const parts = setup();
+  await parts.secrets.set("STRIPE_SECRET_KEY", STRIPE, { idempotencyKey: "stripe" });
+  const records = [...PLAIN_RECORDS, { key: "STRIPE_SECRET_KEY", secret: true, services: ["web", "computers"] }];
+  const live = await parts.run({ record: parts.record, commit: "c1", records, secrets: { scope: { STRIPE_SECRET_KEY: ["computers"] } } });
+  assert.equal(live.outcome, "live", live.message);
+  const stripeOf = (service) => [...new Set(liveOf(parts, live.record, service).map((one) => one.environment.STRIPE_SECRET_KEY ?? null))];
+  assert.deepEqual([stripeOf("web"), stripeOf("computers")], [[null], [STRIPE]]);
+});
+
 // The two-service app of AWS's and Google's tests (tests/fixtures/deployWorkersApp.js): its Production Env's plain entry,
 // its generated secret and setup code, and the secret the person sets.
 const WORKERS_PLAIN = Object.freeze({ env: { MAX_JOBS: "8" }, records: [{ key: "MAX_JOBS", secret: false, services: ["workers"] }] });

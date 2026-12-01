@@ -174,40 +174,42 @@ test("a provider that echoes the value it was sent puts it in no refusal: messag
   assert.equal(error.code, "validation_failed");
 });
 
-test("each of Production's secrets goes to every service whose release declares it secret and each the host's scope names; one with neither to the public service alone", () => {
-  const settings = settingsPerService(NEEDS, [{ key: "JOBS_TOKEN", secret: true, services: ["jobs"] }, { key: "SHOP_OWNERS", secret: false, services: ["jobs"] }]);
-  const servicesOf = (name, scope) => secretServices(name, { needs: NEEDS, settings, scope });
-  assert.deepEqual(servicesOf("SESSION_SECRET"), ["web", "jobs"], "a generated secret: every service's release declares it");
+test("each of Production's secrets goes to every service the Stack declares it secret on and each the host's scope names; one with neither to the public service alone, whatever a release's settings declare", () => {
+  const servicesOf = (name, scope) => secretServices(name, { needs: NEEDS, scope });
+  assert.deepEqual(servicesOf("SESSION_SECRET"), ["web", "jobs"], "a generated secret: the Stack declares it on every service");
   assert.deepEqual(servicesOf("SETUP_CODE"), ["web"], "the setup code: the public service's");
-  assert.deepEqual(servicesOf("JOBS_TOKEN"), ["jobs"], "declared secret by jobs alone, so not the public service's");
   assert.deepEqual(servicesOf("STRIPE_KEY"), ["web"], "neither declared nor scoped: the public service alone");
-  assert.deepEqual(servicesOf("SHOP_OWNERS"), ["web"], "a plain declaration is no secret's");
   assert.deepEqual(servicesOf("STRIPE_KEY", { STRIPE_KEY: ["jobs"] }), ["jobs"]);
-  assert.deepEqual(servicesOf("SETUP_CODE", { SETUP_CODE: ["jobs"] }), ["web", "jobs"], "the scope adds to the release's, in the needs' order");
+  assert.deepEqual(servicesOf("SETUP_CODE", { SETUP_CODE: ["jobs"] }), ["web", "jobs"], "the scope adds to the Stack's, in the needs' order");
+  // A host's release settings (its Production Env entries, settingsPerService) are no second channel: the scope is the
+  // host's one say, so a release declaring a name secret on every service gives it only where the scope does.
+  const settings = settingsPerService(NEEDS, [{ key: "JOBS_TOKEN", secret: true, services: ["web", "jobs"] }, { key: "SHOP_OWNERS", secret: false, services: ["jobs"] }]);
+  const withSettings = (name, scope) => secretServices(name, { needs: NEEDS, settings, scope });
+  assert.deepEqual(withSettings("JOBS_TOKEN", { JOBS_TOKEN: ["jobs"] }), ["jobs"]);
+  assert.deepEqual(withSettings("JOBS_TOKEN"), ["web"]);
+  assert.deepEqual(withSettings("SHOP_OWNERS"), ["web"]);
   assert.deepEqual(servicesOf("STRIPE_KEY", { STRIPE_KEY: [] }), ["web"]);
   assert.deepEqual(servicesOf("toString", {}), ["web"], "a name an object's prototype holds is no scope's");
 });
 
-test("the names a Deploy stops on, each with the services that lack it: required, supplied but not allowed empty, held for that service by neither a plain entry with a value nor the provider", () => {
-  const settings = { web: { APP_ENV: { required: true }, SESSION_SECRET: { required: true }, SHOP_LICENCE: { required: true }, SETUP_CODE: { required: false }, JOBS_URL: { required: true } }, jobs: { SHOP_LICENCE: { required: true } } };
+test("the names a Deploy stops on, each with the services that lack it: those the Stack requires or a supplied resource needs but allows empty, held for that service by neither a plain entry with a value nor the provider", () => {
   const lacking = (options) => missingSecrets({ needs: NEEDS, ...options }).map(({ name, services }) => `${name}: ${services.join(", ")}`);
-  assert.deepEqual(lacking({ settings }), ["SHOP_LICENCE: web, jobs", "SMTP_HOST: web", "SMTP_PASSWORD: web"]);
   // From the Stack alone: the generated secret and the setup code are the Deploy's to make, Production's own and the
-  // Reaches setting Production's to give.
+  // Reaches setting Production's to give; the supplied resource's settings are the public service's, as no scope names them.
   assert.deepEqual(lacking({}), ["SMTP_HOST: web", "SMTP_PASSWORD: web"]);
+  // A host's release settings require nothing and give nothing more: what a service needs is the Stack's to say.
+  const settings = { web: { SHOP_LICENCE: { secret: true, required: true } }, jobs: { SHOP_LICENCE: { secret: true, required: true }, SMTP_PASSWORD: { secret: true, required: false } } };
+  assert.deepEqual(lacking({ settings }), ["SMTP_HOST: web", "SMTP_PASSWORD: web"]);
   const envRecords = [
     { key: "SMTP_HOST", secret: false },
     { key: "SMTP_PASSWORD", secret: true },
     { key: "SHOP_LICENCE", secret: false, valuePresent: false }
   ];
-  assert.deepEqual(lacking({ settings, envRecords }), ["SHOP_LICENCE: web, jobs", "SMTP_PASSWORD: web"], "a sealed copy holds nothing a Deploy gives");
-  // The provider's goes to the public service alone, unless the release declares it secret or the scope names others:
-  // jobs requires SHOP_LICENCE, which it lacks until the scope gives it jobs.
-  const listed = [{ name: "SMTP_PASSWORD", revision: "1" }, { name: "SHOP_LICENCE", revision: "2" }];
-  assert.deepEqual(lacking({ settings, envRecords, listed }), ["SHOP_LICENCE: jobs"]);
-  assert.deepEqual(lacking({ settings, envRecords, listed, scope: { SHOP_LICENCE: ["web", "jobs"] } }), []);
-  // A name the provider holds is its alone: a plain entry of that name gives it no service the provider's doesn't go to.
-  assert.deepEqual(lacking({ settings, envRecords: [...envRecords.slice(0, 2), { key: "SHOP_LICENCE", secret: false }], listed }), ["SHOP_LICENCE: jobs"]);
+  assert.deepEqual(lacking({ envRecords }), ["SMTP_PASSWORD: web"], "a sealed copy holds nothing a Deploy gives");
+  // The provider's goes where the scope says, else to the public service alone; a supplied resource's setting is wanted there.
+  const listed = [{ name: "SMTP_PASSWORD", revision: "1" }];
+  assert.deepEqual(lacking({ envRecords, listed }), []);
+  assert.deepEqual(lacking({ envRecords, listed, scope: { SMTP_PASSWORD: ["web", "jobs"] } }), []);
   // A supplied resource's setting no one holds is lacked by the services its scope names.
   assert.deepEqual(lacking({ scope: { SMTP_PASSWORD: ["jobs"] } }), ["SMTP_HOST: web", "SMTP_PASSWORD: jobs"]);
 });
