@@ -140,22 +140,22 @@ echo "proof: booting the VM's own image as a system container with a user namesp
 I exec "$vm" -- bash -euo pipefail -c "
   DEBIAN_FRONTEND=noninteractive apt-get -qq update > /dev/null
   DEBIAN_FRONTEND=noninteractive apt-get -qq install -y systemd-container > /dev/null
-  # A read-only image carries the folders the container mounts on, /run/host among them, which the VM's own root
-  # filesystem has not below the VM's /run: made there through a second view of it.
-  install -d /mnt/v64-guest-root
-  mount --bind / /mnt/v64-guest-root
-  install -d /mnt/v64-guest-root/run/host
-  umount /mnt/v64-guest-root
+  # The image: the VM's root filesystem alone, seen a second time (none of the VM's own mounts on it, its /run among
+  # them), which carries the folder the container mounts on below /run, as a read-only image does.
+  install -d /srv/v64-guest
+  mount --bind / /srv/v64-guest
+  install -d /srv/v64-guest/run/host
   # Its network of its own is never online: nothing waits for it, as such a host's container runner sees to.
   systemctl mask --quiet systemd-networkd-wait-online.service
   # systemd-run --quiet says nothing of a start that failed: the container's own log does.
   systemd-run --quiet --unit=v64-guest --service-type=notify --property=Delegate=yes --property=TimeoutStartSec=240 \\
-    systemd-nspawn --quiet --directory=/ --volatile=state --read-only --private-users=524288:65536 \\
+    systemd-nspawn --quiet --directory=/srv/v64-guest --read-only --private-users=524288:65536 \\
     --private-users-ownership=off --keep-unit --register=no --notify-ready=yes --private-network --boot || {
     echo 'proof: the system container did not start; its log:' >&2
     journalctl --unit=v64-guest --no-pager --lines=60 >&2
     exit 1
   }
+  trap 'echo \"proof: the system container step failed; its log:\" >&2; journalctl --unit=v64-guest --no-pager --lines=60 >&2' ERR
   supervisor=\$(systemctl show --property=MainPID --value v64-guest)
   init=\$(cut -d' ' -f1 /proc/\$supervisor/task/\$supervisor/children)
   [ \"\$(cat /proc/\$init/comm)\" = systemd ] || { echo \"proof: the container's first process is not systemd\" >&2; exit 1; }
