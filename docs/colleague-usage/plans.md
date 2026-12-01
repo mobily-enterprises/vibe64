@@ -238,6 +238,9 @@ update or archive-and-replace; Senior asks if that choice is unclear.
 Archiving preserves the exact Plan and Progress pair and removes it from the current slot;
 it does not mark unfinished work completed. Archive is disabled while the
 assistant or its review is running. Wait for that work to finish.
+A step of the plan that waits for you (its implementation, Senior's review or a
+pass, stopped or not) ends with the archived plan: the chat no longer offers
+**Continue** for it, and your next message starts a new request.
 If archiving fails, the plan stays visible and shared error feedback explains
 the problem. If the plan changed, refresh the viewer before trying again.
 

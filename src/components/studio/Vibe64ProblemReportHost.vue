@@ -28,6 +28,9 @@
           <p class="text-body-large font-weight-medium">Sent. Your reference is {{ reference }}.</p>
           <p v-if="sentMessage" class="text-body-medium">{{ sentMessage }}</p>
           <p v-else class="text-body-medium">Quote it if you write to us about this problem.</p>
+          <p v-if="sentLink" class="text-body-medium">
+            <a :href="sentLink" rel="noopener noreferrer" target="_blank">Follow this problem</a>
+          </p>
         </v-alert>
       </v-card-text>
 
@@ -176,6 +179,8 @@ const draftId = ref("");
 const delivery = ref(null);
 const reference = ref("");
 const sentMessage = ref("");
+// Where the person follows the sent report, when the host gives an https address.
+const sentLink = ref("");
 const consentChoices = reactive({});
 let collection = 0;
 
@@ -235,6 +240,7 @@ function reset() {
   delivery.value = null;
   reference.value = "";
   sentMessage.value = "";
+  sentLink.value = "";
   error.value = "";
   copied.value = false;
   collecting.value = false;
@@ -281,6 +287,7 @@ async function send() {
     if (answer?.ok === false) throw new Error(answer.error || "The report could not be sent.");
     reference.value = String(answer.reference || "");
     sentMessage.value = String(answer.message || "");
+    sentLink.value = /^https:\/\//u.test(String(answer.link || "")) ? String(answer.link) : "";
   } catch (failure) {
     error.value = String(failure?.message || "") || "The report could not be sent. Download it instead, or try again.";
   } finally {

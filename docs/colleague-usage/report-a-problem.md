@@ -73,9 +73,16 @@ your own words or a chat can still hold something private.
 ## When a host delivers reports
 
 An editor run by a hosting service may also show its own **Send** button, with
-its own choices (such as letting its team look at your project). Without one,
-nothing is sent, and the server refuses a send with "This editor sends problem
-reports nowhere: download or copy the report instead."
+its own choices (such as letting its team look at your project). Once sent, the
+dialog shows the reference the host gave, its message, and **Follow this
+problem** when the host gives a link to follow it (it opens in a new tab). The
+host may also ask you a question about it on a card in the session's chat (see
+[Problems the AI raises](raised-problems.md)). Without a host, nothing is sent,
+and the server refuses a send with "This editor sends problem reports nowhere:
+download or copy the report instead."
+
+A session's AI raises problems the same way, with a report of the session but
+never its chat's words: see [Problems the AI raises](raised-problems.md).
 
 ## If it fails
 

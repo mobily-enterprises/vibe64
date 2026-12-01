@@ -21,7 +21,7 @@ const VIBE64_HELPER_GROUPS = Object.freeze([
   ["session", "Session status, Update, Save, setup retry, rename, and listing and messaging project sessions"],
   [SERVICES_GROUP_NAME, SERVICES_GROUP_SUMMARY],
   ["plan", "Read and maintain the current plan and archived plans"],
-  ["need-help", "Ask for help with what this session can't fix itself, read the answer, clear it"],
+  ["raise-problem", "Raise a problem this session can't fix itself (the platform, a managed service, access) with the host"],
   ["secret", "Ask the person for a private value (a password, token or key) kept in a file, never the chat"],
   ["training", "Validate, bundle and pin local teaching content"],
   ["spec", "Exact Vibe64 contracts: Stack sections and command protocols"]
@@ -29,6 +29,11 @@ const VIBE64_HELPER_GROUPS = Object.freeze([
 const VIBE64_HELPER_GROUP_NAMES = Object.freeze(VIBE64_HELPER_GROUPS.map(([name]) => name));
 // The caller every host group shares, beside vibe64-helper in the session's wrapper directory.
 const HELPER_GROUP_CLIENT_NAME = "vibe64-helper-group";
+// Need help, replaced by raise-problem: an older session's AI, told of it before, still runs vibe64-helper need-help,
+// or the vibe64-need-help an older release wrote beside it, which posts to a session command route that is gone. Its
+// stub, written over that wrapper and reached by the group no help lists, says what replaced it and exits 1. The
+// release that drops the need_help metadata with its numbered state upgrade removes the stub.
+const RETIRED_NEED_HELP = 'Need help was replaced: run `vibe64-helper raise-problem "<title>" "<details>"`';
 
 /** vibe64-helper's help: its own groups, then a host's. @param {{ name: string, summary: string }[]} hostGroups */
 function helperUsage(hostGroups) {
@@ -87,7 +92,7 @@ case "\${1-}" in
     printf '%s\\n' ${shellQuote(helperUsage(hostGroups))}
     exit 0
     ;;
-  ${commandNames.join("|")})
+  ${[...commandNames, "need-help"].join("|")})
     command_group=$1
     shift
     ;;
@@ -117,6 +122,10 @@ if [ ! -x "$command_path" ]; then
   exit 127
 fi
 exec "$command_path" "$@"
+`);
+  await writeExecutableFileIfChanged(path.join(directory, "vibe64-need-help"), `#!/bin/sh
+printf '%s\\n' ${shellQuote(RETIRED_NEED_HELP)} >&2
+exit 1
 `);
   return { ok: true };
 }

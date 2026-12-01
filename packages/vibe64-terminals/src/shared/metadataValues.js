@@ -1,4 +1,4 @@
-// How a session's JSON metadata documents (Need help's, the secret questions') read their fields: a field of the
+// How a session's JSON metadata documents (the secret questions', the problem consents') read their fields: a field of the
 // wrong type reads as missing, never as a value.
 
 /** Whether `value` is a plain record, not an array or null. @param {unknown} value */

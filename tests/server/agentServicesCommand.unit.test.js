@@ -18,8 +18,9 @@ import { Vibe64TerminalsFeature } from "../../packages/vibe64-terminals/src/serv
 // connections, who waits on whom, and ends one, for the project's development or, with --staging, its Staging. Each
 // call reaches the host's service control only through the session control, for the session's own project and
 // session, never ones the caller names; the AI never gets a database login. A database server every project shares is
-// restarted or stopped only while the session's Need help is raised: the command checks the flag, gives it to the
-// host, and adds what was done to it. Without a host, Vibe64 runs no such servers and says so.
+// restarted or stopped only with a --reason: the command raises it as a problem first and gives the host the
+// problem's reference, and with nowhere to send problems it refuses and the AI asks the person. Without a host,
+// Vibe64 runs no such servers and says so.
 
 function run(command, args, { env, cwd }) {
   const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -33,25 +34,22 @@ function run(command, args, { env, cwd }) {
   });
 }
 
-/** The session's Need help as its feature fills the slot: raised or not, and the follow-ups added to it. */
-function needHelpService() {
-  const needHelp = {
-    flag: null,
+/** Report a problem's raise as its feature fills the slot: what was raised, and the host's answer. */
+function problemReportsService() {
+  const problems = {
     raised: [],
-    async read(sessionId) {
-      return { ok: true, sessionId, needHelp: needHelp.flag, text: "" };
-    },
-    async raise(sessionId, input) {
-      needHelp.raised.push([sessionId, input]);
-      return { ok: true };
+    answer: { ok: true, sent: true, reference: "PR-SERVER01", link: "", label: "Send to the workspace's team", message: "" },
+    async raise(input) {
+      problems.raised.push(input);
+      return problems.answer;
     }
   };
-  return needHelp;
+  return problems;
 }
 
 /**
  * A session whose agent commands are prepared as an engine prepares them, from the terminals' command services as the
- * terminals service composes them, with the host's `serviceControl` and the Need help feature's slot filled.
+ * terminals service composes them, with the host's `serviceControl` and Report a problem's slot filled.
  * @param {import("node:test").TestContext} t
  * @param {object} [serviceControl]
  */
@@ -87,8 +85,8 @@ async function fixture(t, serviceControl) {
     }
   };
   const state = createServiceState({ readClaudeAccountStatus: async () => ({ loggedIn: false }) });
-  const needHelp = needHelpService();
-  createServiceHostSlots({ state }).setNeedHelp(needHelp);
+  const problems = problemReportsService();
+  createServiceHostSlots({ state }).setProblemReports(problems);
   const { agentSessionCommand: service } = createServiceCommandServices({
     env: {},
     inspectAssistantAccess: async () => ({}),
@@ -118,7 +116,7 @@ async function fixture(t, serviceControl) {
   assert.deepEqual(await prepareAgentHelperCommand({ env: process.env, wrapperHostDir, sessionGroups: service.helperGroups }), { ok: true });
   const env = { ...process.env, ...prepared.env, PATH: [wrapperHostDir, process.env.PATH].join(path.delimiter) };
   const helper = (args) => run(path.join(wrapperHostDir, "vibe64-helper"), args, { cwd: sourceRoot, env });
-  return { helper, needHelp, service, sessionId, sourceRoot };
+  return { helper, problems, service, sessionId, sourceRoot, state };
 }
 
 const MARIADB = { id: "mariadb", label: "MariaDB", state: "active", shared: true, detail: "every project on the workspace shares it" };
@@ -187,8 +185,9 @@ test("vibe64-helper lists services among its own groups, and its help reaches no
     assert.equal(help.code, 0, help.stderr);
     assert.match(help.stdout, /^Usage: vibe64-helper services list \[--staging\] \[--json\]\n/u);
     assert.match(help.stdout, /vibe64-helper services db end <connection id> \[--service <service>\] \[--staging\]/u);
-    assert.match(help.stdout, /run only while\nthis session's Need help is raised/u);
-    assert.match(help.stdout, /raise Need help saying what you will restart and why, then vibe64-helper services db restart\./u);
+    assert.match(help.stdout, /vibe64-helper services restart\|stop\|start <service> \[--staging\] \[--reason "<why>"\]/u);
+    assert.match(help.stdout, /run only with --reason "<why>"/u);
+    assert.match(help.stdout, /vibe64-helper services db restart --reason "<what holds the lock and why only a restart clears it>"\./u);
     // No SQL of the AI's own, and no administrator's password (PostgreSQL is a name, not SQL).
     assert.doesNotMatch(help.stdout, /\bsql\b|\bSQL\b|administrator's password/u);
   }
@@ -216,7 +215,7 @@ test("list, logs, restart, stop, start and db sessions, locks and end reach the 
   assert.deepEqual([logs.code, logs.stdout], [0, "MariaDB (mariadb): active. Its last 2 log lines, newest first, from the server's own log.\nthird\nsecond\n"]);
   assert.equal((await f.helper(["services", "logs", "app", "--staging", "--lines=3"])).code, 0);
 
-  // A service no other project shares, and a start, need no Need help.
+  // A service no other project shares, and a start, raise no problem.
   assert.deepEqual([(await f.helper(["services", "start", "mariadb"])).stdout, (await f.helper(["services", "restart", "app", "--staging"])).stdout],
     ["MariaDB started.\n", "Staging app (shop) restarted.\n"]);
   // A service the host left as it was: its reason, and a failure status.
@@ -248,49 +247,71 @@ test("list, logs, restart, stop, start and db sessions, locks and end reach the 
     call("listServices", {}, "staging"),
     call("readServiceLogs", { serviceId: "mariadb", lines: 2 }),
     call("readServiceLogs", { serviceId: "app", lines: 3 }, "staging"),
-    call("controlService", { serviceId: "mariadb", action: "start", needHelp: { raised: false } }),
+    call("controlService", { serviceId: "mariadb", action: "start" }),
     call("listServices", {}, "staging"),
-    call("controlService", { serviceId: "app", action: "restart", needHelp: { raised: false } }, "staging"),
+    call("controlService", { serviceId: "app", action: "restart" }, "staging"),
     call("listServices"),
-    call("controlService", { serviceId: REDIS.id, action: "stop", needHelp: { raised: false } }),
+    call("controlService", { serviceId: REDIS.id, action: "stop" }),
     call("listDatabaseSessions", { serviceId: "" }),
     call("listDatabaseLocks", { serviceId: "mariadb" }),
     call("listDatabaseLocks", { serviceId: "" }, "staging"),
     call("endDatabaseConnection", { serviceId: "", connectionId: 40 }, "staging")
   ]);
-  assert.deepEqual(f.needHelp.raised, [], "nothing shared was restarted or stopped");
+  assert.deepEqual(f.problems.raised, [], "nothing shared was restarted or stopped");
 });
 
-test("a shared database server restarts or stops only while the session's Need help is raised, which the host is given, and what was done is added to it", async (t) => {
+test("a shared database server restarts or stops only with a reason, raised as a problem first, whose reference the host is given", async (t) => {
   const { calls, control } = shopServiceControl();
   const f = await fixture(t, control);
-  for (const args of [["services", "restart", "mariadb"], ["services", "stop", "mariadb", "--staging"], ["services", "db", "restart"]]) {
+  for (const [args, verb] of [[["services", "restart", "mariadb"], "restart"], [["services", "stop", "mariadb", "--staging"], "stop"],
+    [["services", "db", "restart"], "restart"]]) {
     const refused = await f.helper(args);
     assert.equal(refused.code, 1, args.join(" "));
-    assert.match(refused.stderr, /^MariaDB \(mariadb\) was not (restarted|stopped): every project on this workspace shares it, so it is (restarted|stopped) only while this session's Need help is raised\. Raise it saying what you will do and why \(vibe64-helper need-help raise "<message>"\), then run this again\.\n$/u);
+    assert.equal(refused.stderr, `MariaDB (mariadb) was not ${verb === "stop" ? "stopped" : "restarted"}: every project on this workspace `
+      + `shares it, so its ${verb} is raised as a problem first. Run this again with --reason "<what is wrong and why a ${verb} helps>".\n`);
   }
   assert.deepEqual(calls.map(([name]) => name), ["listServices", "listServices", "listServices"], "the host is never asked to act");
+  assert.deepEqual(f.problems.raised, []);
 
-  f.needHelp.flag = { id: "need-help-1" };
   calls.length = 0;
-  const restarted = await f.helper(["services", "db", "restart"]);
-  assert.deepEqual([restarted.code, restarted.stdout], [0, "MariaDB restarted.\n"]);
-  const stopped = await f.helper(["services", "stop", "mariadb", "--staging"]);
-  assert.deepEqual([stopped.code, stopped.stdout], [0, "MariaDB stopped.\n"]);
-  assert.deepEqual(calls.filter(([name]) => name === "controlService").map(([, request]) => [request.serviceId, request.action, request.target, request.needHelp]), [
-    ["mariadb", "restart", "development", { raised: true, id: "need-help-1" }],
-    ["mariadb", "stop", "staging", { raised: true, id: "need-help-1" }]
+  const restarted = await f.helper(["services", "db", "restart", "--reason", "Connection 40 stays Killed and holds the orders table's lock."]);
+  assert.deepEqual([restarted.code, restarted.stdout, restarted.stderr],
+    [0, "MariaDB restarted.\nRaised as problem PR-SERVER01: tell the person in your reply.\n", ""]);
+  f.problems.answer = { ...f.problems.answer, reference: "PR-SERVER02", link: "https://help.example.test/requests/PR-SERVER02" };
+  const stopped = await f.helper(["services", "stop", "mariadb", "--staging", "--reason=The Staging app is retired and nothing uses it."]);
+  assert.deepEqual([stopped.code, stopped.stdout],
+    [0, "MariaDB stopped.\nRaised as problem PR-SERVER02 (https://help.example.test/requests/PR-SERVER02): tell the person in your reply.\n"]);
+  assert.deepEqual(f.problems.raised, [
+    { sessionId: "session-1", title: "Restart MariaDB (mariadb), a server every project shares",
+      details: "Connection 40 stays Killed and holds the orders table's lock.", actor: { id: "person-1" } },
+    { sessionId: "session-1", title: "Stop MariaDB (mariadb), a server every project shares, for Staging",
+      details: "The Staging app is retired and nothing uses it.", actor: { id: "person-1" } }
   ]);
-  assert.deepEqual(f.needHelp.raised, [
-    ["session-1", { text: "This session's AI ran services restart of MariaDB (mariadb): MariaDB restarted.", from: "agent", actor: { id: "person-1" } }],
-    ["session-1", { text: "This session's AI ran services stop of MariaDB (mariadb) for its Staging: MariaDB stopped.", from: "agent", actor: { id: "person-1" } }]
+  assert.deepEqual(calls.filter(([name]) => name === "controlService").map(([, request]) => [request.serviceId, request.action, request.target, request.problem]), [
+    ["mariadb", "restart", "development", { reference: "PR-SERVER01" }],
+    ["mariadb", "stop", "staging", { reference: "PR-SERVER02" }]
   ]);
 
+  // With nowhere to send problems, a shared server is left as it is and the AI asks the person.
+  calls.length = 0;
+  f.problems.answer = { ok: true, sent: false, text: "This computer has nowhere to send problems: tell the person what is wrong and what you need." };
+  const nowhere = await f.helper(["services", "restart", "mariadb", "--reason", "It holds a lock."]);
+  assert.deepEqual([nowhere.code, nowhere.stderr], [1, "MariaDB (mariadb) was not restarted: every project on this workspace shares it, "
+    + "and this computer has nowhere to record its restart. Ask the person to restart it, and say why.\n"]);
+  // While Report a problem starts or stops, nothing is raised or done.
+  f.state.slots.problemReports = null;
+  const unavailable = await f.helper(["services", "restart", "mariadb", "--reason", "It holds a lock."]);
+  assert.deepEqual([unavailable.code, unavailable.stderr], [1, "Raising a problem is unavailable while Vibe64 starts or stops. Try again in a minute.\n"]);
+  assert.deepEqual(calls.map(([name]) => name), ["listServices", "listServices"], "the host is never asked to act");
+
+  f.state.slots.problemReports = f.problems;
+  f.problems.answer = { ok: true, sent: true, reference: "PR-SERVER03", link: "", label: "", message: "" };
   // db restart names the project's database server: --service when it uses more than one.
   control.servers.development = [MARIADB, POSTGRESQL, REDIS];
   const ambiguous = await f.helper(["services", "db", "restart"]);
   assert.deepEqual([ambiguous.code, ambiguous.stderr], [1, "This project uses more than one database server (mariadb, postgresql): name one with --service.\n"]);
-  assert.equal((await f.helper(["services", "db", "restart", "--service", "postgresql"])).stdout, "PostgreSQL restarted.\n");
+  assert.equal((await f.helper(["services", "db", "restart", "--service", "postgresql", "--reason", "It holds a lock."])).stdout,
+    "PostgreSQL restarted.\nRaised as problem PR-SERVER03: tell the person in your reply.\n");
   const notOne = await f.helper(["services", "db", "restart", "--service", REDIS.id]);
   assert.match(notOne.stderr, /^This project uses no database server "redis-development-0123456789abcdef" the host runs: vibe64-helper services list shows its servers\.\n$/u);
   control.servers.development = [REDIS];
@@ -306,8 +327,8 @@ test("words the commands do not take are refused with the usage, before the host
     [["services", "restart"], /services restart needs one service's id, as services list shows it\./u],
     [["services", "restart", "../mariadb"], /needs one service's id/u],
     [["services", "restart", "mariadb", "redis"], /needs one service's id/u],
-    [["services", "restart", "mariadb", "--now"], /services restart takes --staging, not --now\./u],
-    [["services", "restart", "mariadb", "--json"], /services restart takes --staging, not --json\./u],
+    [["services", "restart", "mariadb", "--now"], /services restart takes --staging, --reason, not --now\./u],
+    [["services", "restart", "mariadb", "--json"], /services restart takes --staging, --reason, not --json\./u],
     [["services", "list", "--all"], /services list takes --staging, --json, not --all\./u],
     [["services", "list", "mariadb"], /services list takes no mariadb\./u],
     [["services", "logs", "mariadb", "--lines", "0"], /--lines is a whole number from 1 to 2000\./u],
@@ -321,7 +342,10 @@ test("words the commands do not take are refused with the usage, before the host
     [["services", "db", "end", "0"], /needs one connection's id/u],
     [["services", "db", "sessions", "--service", "../x"], /--service names a service by its id/u],
     [["services", "db", "sessions", "--database", "v64_other"], /services db sessions takes --staging, --json, --service, not --database\./u],
-    [["services", "db", "restart", "--json"], /services db restart takes --staging, --service, not --json\./u]
+    [["services", "db", "restart", "--json"], /services db restart takes --staging, --service, --reason, not --json\./u],
+    [["services", "start", "mariadb", "--reason", "x"], /services start takes --staging, not --reason\./u],
+    [["services", "restart", "mariadb", "--reason", "  "], /--reason says why, in words: what is wrong and why this helps\./u],
+    [["services", "stop", "mariadb", "--reason"], /--reason says why, in words: what is wrong and why this helps\./u]
   ]) {
     const refused = await f.helper(args);
     assert.equal(refused.code, 2, args.join(" "));

@@ -79,7 +79,8 @@ New messages announce themselves in several places:
 - In any open tab where you have that project's Main chat open, a snackbar
   "{sender} sent a message for your approval in {project}" with **Review**,
   which selects the session and scrolls to the waiting messages.
-- A **{n} waiting** chip in the Main chat header; choose it to reveal the queue.
+- A **{n} waiting** chip in the Main chat header (in **Session actions** when the
+  header is too narrow); choose it to reveal the queue.
 - The browser tab title starts with "({n}) " while any messages wait.
 - Project lists that support it show a **{n} waiting** badge on the project.
 

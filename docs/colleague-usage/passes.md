@@ -154,13 +154,17 @@ message box.** The next step there shows the plan's passes, such as **Plan: 1
 of 9 passes done** and **Next: Security pass (the plan's changes), then 7 more
 passes.**, and its **Continue** runs the plan's next pass: its first one not
 ticked. When a pass of the plan waits (you stopped it, or it was interrupted),
-**Continue** carries on that pass instead of starting another. While a pass
+**Continue** carries on from that pass instead of starting another: the pass
+again while its item is not ticked, otherwise the plan's next pass, or, after
+the last, the plan's finish. While a pass
 runs, the card says **Running …** and where it is among the plan's passes,
 such as **Pass 2 of 9, then 7 more passes.** See [The next step above the
 message box](plan-steps.md#the-next-step-above-the-message-box).
 
 These, and the card's **Continue** when no pass waits, send a short message as
-yours, such as **Continue the plan's passes.** Before Senior's review, **Run
+yours, such as **Continue the plan's passes.** When every pass is already
+ticked, that **Continue** finishes the plan as its last pass would, without an AI
+turn. Before Senior's review, **Run
 again** and **Restart** are refused with **This plan's passes start once
 Senior has reviewed the plan.**, and so is **Continue** while an item is still
 being implemented; once every item is built, the card's **Continue** starts
@@ -213,6 +217,16 @@ the recommended answer and records the choice instead of waiting.
 
 **Stop** pauses the plan at that pass. **Continue** above the message box runs
 it again from the plan.
+
+When you ask a pass something while it runs, its answer may end the turn
+without saying the pass is finished. Once the pass has ticked its item, Vibe64
+goes on by itself, as the pass's own end would: the plan's next pass starts, or,
+after the last, the plan finishes as below. A pass that hasn't ticked its item
+waits for you, such as **Deslop waits for you**, and **Continue** runs it again.
+**Continue** at a pass you stopped after it ticked its item likewise starts the
+plan's next pass or finishes the plan, without running the pass again. Archive
+the plan instead and the waiting pass ends with it: **Continue** is no longer
+offered for it.
 
 The last pass (or Senior's review, for a plan without passes or whose only
 pass is the Review it runs) is the plan's

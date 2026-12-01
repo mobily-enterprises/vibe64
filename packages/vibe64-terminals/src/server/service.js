@@ -462,7 +462,8 @@ function createService({
     publishAgentSessionChanged,
     sessionAgent,
     sessionAttachments,
-    workspaceSetup
+    workspaceSetup,
+    planEnded: assistantRouting.planEnded
   });
   const sessionWork = createServiceSessionWork({
     state,
@@ -555,8 +556,8 @@ function createService({
     setSessionUpdate: hostSlots.setSessionUpdate,
     // readable-check: allow setter-seam - cycle: vibe64.database-tools requires vibe64.terminals
     setDatabaseToolsProvider: hostSlots.setDatabaseToolsProvider,
-    // readable-check: allow setter-seam - cycle: vibe64.need-help requires vibe64.terminals
-    setNeedHelp: hostSlots.setNeedHelp,
+    // readable-check: allow setter-seam - cycle: vibe64.problem-reports requires vibe64.terminals
+    setProblemReports: hostSlots.setProblemReports,
     // readable-check: allow setter-seam - cycle: vibe64.secret-questions requires vibe64.terminals
     setSecretQuestions: hostSlots.setSecretQuestions,
     // readable-check: allow setter-seam - cycle: vibe64.pages requires vibe64.terminals

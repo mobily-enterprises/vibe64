@@ -63,6 +63,13 @@
           :phone="phoneLayout"
           @show-in-chat="showApprovedMessage"
         />
+        <!-- A host's questions about the problems raised here, until the person answers them. -->
+        <Vibe64ProblemConsents
+          v-if="props.session?.sessionId && readRefOrGetterValue(props.sessionsApiPath) && !props.sessionSelectionArchived"
+          :session="props.session"
+          :sessions-api-path="readRefOrGetterValue(props.sessionsApiPath)"
+          @changed="props.refreshSessionData()"
+        />
         <Vibe64NextStep
           :step="nextStep"
           :request="routingRequest"
@@ -257,6 +264,7 @@ import { computed, nextTick, ref, useId, watch } from "vue";
 import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
 import Vibe64AgentPlanUsage from "@/components/studio/vibe64-session/Vibe64AgentPlanUsage.vue";
 import Vibe64NextStep from "./Vibe64NextStep.vue";
+import Vibe64ProblemConsents from "./Vibe64ProblemConsents.vue";
 import Vibe64WorkPlan from "./Vibe64WorkPlan.vue";
 import Vibe64ChatModeControls from "./Vibe64ChatModeControls.vue";
 import Vibe64SessionAssistantMenu from "@/components/studio/vibe64-session/Vibe64SessionAssistantMenu.vue";

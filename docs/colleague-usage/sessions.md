@@ -97,11 +97,11 @@ click or tap the work icon after the tab's name, such as the green tick of
 **All work is saved**: every device shows it, and it opens the same details
 without selecting the session; another click or tap closes them. With the
 keyboard, Tab to the icon and press Enter or Space. The details
-list **Status**, **Assistant**, **Model**, **Need help** (while it has one),
-**Work**, **Saves to**, **Session**, **Session branch** and **Created**, with
-**Rename session** and **Ask for help** (**Open Need help** while it has one; see
-[Need help](need-help.md)). A session that needs help also shows a lifebuoy icon
-after its name, and its header a **Need help** chip. While the session's AI waits
+list **Status**, **Assistant**, **Model**, **Work**, **Saves to**, **Session**,
+**Session branch** and **Created**, with **Rename session**. When the session's
+AI needs something it can't fix itself, it raises a problem and tells you in its
+reply; a host's question about it is a card in the session's chat (see
+[Problems the AI raises](raised-problems.md)). While the session's AI waits
 for a private value, such as a password or token, its header shows a **Private
 value asked** chip (see [Private values a session asks for](secret-questions.md)).
 **Saves to**
@@ -153,14 +153,20 @@ starts for the unknown session. Switching projects always starts the next
 project from its own sessions, never the previous project's.
 
 The session header gives its room to session names first, then **Save**, which
-never leaves the header. The other actions follow in priority order: **Temporary
+never leaves the header. The session's status chips come next: **N waiting**
+(messages waiting for your approval) and **Private values asked**. The other actions follow in priority order: **Temporary
 AI**, **Renew session**, **Pin session**, **Pull request** and **Prepare
 workspace**. When the pane is too narrow, the lowest-priority action moves into
 **Session actions** (three dots) first, so Prepare workspace goes first and
-Temporary AI last; widening the pane brings them back. All header actions use
-small, light outline icons. Update uses a vertical line through a circle,
-distinct from the branching pull-request icon. Hover or focus a control to read
-its action label.
+Temporary AI last; widening the pane brings them back. Session names then
+shorten, each ending in an ellipsis (hover or focus one to read it whole). A
+status chip that no longer fits whole beside names of a few letters waits in
+Session actions too, last one first, and a dot on Session actions says something
+is waiting there. Nothing in the header is ever drawn over something else or cut
+off at its edge, however long its names and labels. All header
+actions use small, light outline icons. Update uses a vertical line through a
+circle, distinct from the branching pull-request icon. Hover or focus a control
+to read its action label.
 
 During a session **Save** or **Update**, you can still open existing temporary
 chats or an open AI task, read their saved history and keep a plain text draft.

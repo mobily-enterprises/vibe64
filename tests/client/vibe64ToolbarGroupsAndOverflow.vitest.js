@@ -3,7 +3,9 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   SESSION_HEADER_ACTION_PRIORITY,
+  splitVibe64SessionHeader,
   splitVibe64SessionHeaderActions,
+  vibe64SessionHeaderStatusWidth,
   vibe64SessionNameStripWidth
 } from "../../src/lib/vibe64SessionToolbarVisibility.js";
 
@@ -65,11 +67,68 @@ describe("session name strip room", () => {
     expect(vibe64SessionNameStripWidth(undefined, 240)).toBe(0);
   });
 
+  it("counts chips with their labels cut to a readable few letters, and shorter labels whole", () => {
+    const chip = element(["studio-ai-sessions__tab"], 100, { clientWidth: 40, scrollWidth: 90 });
+    const shortChip = element(["studio-ai-sessions__tab"], 80, { clientWidth: 30, scrollWidth: 30 });
+    expect(vibe64SessionNameStripWidth([chip, shortChip], 240, 48)).toBe((60 + 48 + 6) + (50 + 30 + 6));
+  });
+
   it("measures the whole strip and leaves Save its state colour", () => {
     const view = read("src/components/studio/vibe64-session/Vibe64AutopilotSessionHeader.vue");
     expect(view).toContain('vibe64SessionNameStripWidth(header.querySelector(".studio-ai-sessions__tabs")?.children');
     expect(view).not.toContain(".studio-autopilot__save-work {\n  border-radius: 8px;\n  color:");
     expect(view).toContain(".studio-autopilot__save-work:not(.text-error):not(.text-warning) {");
+  });
+});
+
+describe("session header status chips", () => {
+  const ACTION = 42;
+  // Names: 600 px at full length, 200 px at their readable smallest. Each status chip: 100 px whole.
+  const layout = (room, actions = ALL) => splitVibe64SessionHeader({
+    actionWidth: ACTION,
+    actions,
+    names: 600,
+    namesMinimum: 200,
+    room,
+    statuses: ["approvals", "secret-questions"].map((id) => ({ id, width: 100 }))
+  });
+
+  it("keeps every status chip and action in the header while all fit at full width", () => {
+    expect(layout(600 + 200 + 5 * ACTION)).toEqual({
+      actions: { inline: SESSION_HEADER_ACTION_PRIORITY, overflow: [] },
+      statuses: { inline: ["approvals", "secret-questions"], overflow: [] }
+    });
+  });
+
+  it("keeps the status chips whole while each fits beside the names at their smallest and Session actions", () => {
+    // 200 + 42 + 2 × 100 = 442: both stay whole, the names give way, and every action waits in Session actions.
+    expect(layout(442)).toEqual({
+      actions: { inline: [], overflow: SESSION_HEADER_ACTION_PRIORITY },
+      statuses: { inline: ["approvals", "secret-questions"], overflow: [] }
+    });
+    // One pixel less and private values asked, the last, waits in Session actions too.
+    expect(layout(441).statuses).toEqual({ inline: ["approvals"], overflow: ["secret-questions"] });
+    expect(layout(200 + ACTION + 99).statuses).toEqual({ inline: [], overflow: ["approvals", "secret-questions"] });
+  });
+
+  it("keeps actions in priority order beside the full names and the kept chips", () => {
+    // 600 + 200 = 800 for names and chips, then Session actions and two actions.
+    expect(layout(800 + 3 * ACTION)).toEqual({
+      actions: { inline: ["temporary-ai", "renew"], overflow: ["pin", "pull-request", "prepare-workspace"] },
+      statuses: { inline: ["approvals", "secret-questions"], overflow: [] }
+    });
+  });
+
+  it("keeps every status chip when no action is available and all fit", () => {
+    expect(layout(800, [])).toEqual({
+      actions: { inline: [], overflow: [] },
+      statuses: { inline: ["approvals", "secret-questions"], overflow: [] }
+    });
+  });
+
+  it("measures a chip with its whole label, however short its label is drawn", () => {
+    const chip = { offsetWidth: 150, querySelector: () => ({ clientWidth: 60, scrollWidth: 120 }) };
+    expect(vibe64SessionHeaderStatusWidth(chip)).toBe(150 - 60 + 120 + 2);
   });
 });
 

@@ -807,14 +807,14 @@ around a person's problem (the page, the session's described turns, timeline,
 plan and routed request, its Preview, crashes, versions, and the chat only when
 included), kept as that person's draft and handed to an optional host's
 delivery; Core's problemReport module owns the bundle's shape and masking. The
-routing's delivery is observed for the session's timeline (its failed and
-refused deliveries), without changing a routing decision.
-
-Owns each session's Need help (its `need_help` metadata, written through the
-Runtime session store): the AI raises, reads and clears it through its
-vibe64-helper command and the person raises, answers and clears it through the
-session's routes; an optional host forwards each raised flag, and an answer is
-told to the Main chat's AI.
+session's AI raises a problem through its vibe64-helper command, with a report
+of the session and never its chat, and a shared server's restart or stop is
+raised the same way first. Owns each session's problem consents (its
+`problem_consents` metadata, written through the Runtime session store): the
+host's questions about a delivered problem, answered by the signed-in person
+through the session's routes. The routing's delivery is observed for the
+session's timeline (its failed and refused deliveries), without changing a
+routing decision.
 
 Owns each session's secret questions (its `secret_questions` metadata of names,
 labels and states, written through the Runtime session store, and the 0600
@@ -837,7 +837,6 @@ shows the person its numbers when it ends, never stopping or slowing a command.
 - `genesis/program/conversation/repeated-commands.md`
 - `genesis/program/conversation/temporary-assistance.md`
 - `genesis/program/execution/workspace-setup.md`
-- `genesis/program/operations/need-help.md`
 - `genesis/program/operations/problem-reports.md`
 - `genesis/program/operations/secret-questions.md`
 - `genesis/program/preview/managed-application.md`

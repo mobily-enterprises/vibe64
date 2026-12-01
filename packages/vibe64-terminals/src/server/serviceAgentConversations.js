@@ -56,6 +56,8 @@ function ephemeralInput(input = {}) {
  * @param {SessionAgentManager} dependencies.sessionAgent
  * @param {SessionAttachments} dependencies.sessionAttachments
  * @param {WorkspaceSetupRunner} dependencies.workspaceSetup
+ * @param {(context: object) => Promise<void>} dependencies.planEnded Ends the request waiting at one of the
+ *   archived plan's steps, under the lock the archive holds (assistantRoutingPlanPasses.js).
  */
 function createServiceAgentConversations({
   sessionAccess,
@@ -65,7 +67,8 @@ function createServiceAgentConversations({
   publishAgentSessionChanged,
   sessionAgent,
   sessionAttachments,
-  workspaceSetup
+  workspaceSetup,
+  planEnded
 }) {
   function changeSessionWorkPlan(sessionId, operation, input) {
     const restoring = operation === "restore";
@@ -92,6 +95,8 @@ function createServiceAgentConversations({
         // A plan becoming current marks where its changes start, unless a base is recorded.
         await rememberAfterPlanBase(context.runtime.store, context.session, { onlyWhenUnset: true });
       }
+      // A request waiting at one of the archived plan's steps, stopped or not, ends with it (its save announces it).
+      if (!restoring) await planEnded(context);
       await publishAgentSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: result.notice } });
       return { ok: true, sessionId, ...result };
     }, { operation: operation + "-work-plan" }));

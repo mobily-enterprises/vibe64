@@ -9,7 +9,7 @@ import path from "node:path";
 import { manageWorkPlan } from "./assistantWorkPlan.js";
 import { planPassItemsCheck, planPassListing, withAfterPlanPasses } from "./planPasses.js";
 import { planCommandSource } from "./agentPlanCommand.js";
-import { createAgentNeedHelpCommand, needHelpCommandSource } from "./needHelp/agentNeedHelpCommand.js";
+import { createAgentRaiseProblemCommand, raiseProblemCommandSource } from "./problemReport/agentRaiseProblemCommand.js";
 import { createAgentSecretCommand, secretCommandSource } from "./secretQuestions/agentSecretCommand.js";
 import { loadProjectExecutionEnv } from "./projectExecutionEnv.js";
 import { readAgentSessionStatus } from "./agentSessionStatus.js";
@@ -89,7 +89,6 @@ import { commandDatabaseServerWatch } from "./agentCommandDatabaseServers.js";
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
 /** @typedef {import("@local/vibe64-runtime/server/types").Vibe64SessionStore} Vibe64SessionStore */
 /** @typedef {import("./types.js").AgentSessionCommandService} AgentSessionCommandService */
-/** @typedef {import("./types.js").NeedHelpService} NeedHelpService */
 
 const AGENT_SESSION_COMMAND_REQUEST_MAX_BYTES = 4 * 1024 * 1024;
 // What plan outcome reads: the workflow identity a plan read returns, under the same names, and the outcome itself.
@@ -118,7 +117,7 @@ const commandServers = createSessionCommandServers({
     "/agent-session-command/update": controlRoute("updateSession"),
     "/agent-session-command/save": controlRoute("saveSession"),
     "/agent-session-command/plan": controlRoute("managePlan"),
-    "/agent-session-command/need-help": controlRoute("manageNeedHelp"),
+    "/agent-session-command/raise-problem": controlRoute("raiseProblem"),
     "/agent-session-command/secret": controlRoute("manageSecrets"),
     [HELPER_GROUP_ROUTE]: { handle: streamHelperGroup, token: "controlToken" },
     "/agent-session-command/run": {
@@ -170,7 +169,8 @@ const commandServers = createSessionCommandServers({
  * the destination it has now
  * @param {(sessionId: string, time: string) => boolean} dependencies.previewStartedBefore whether the session's
  * Preview runs in a process started before `time`
- * @param {() => NeedHelpService | null} dependencies.readNeedHelp Need help, or null while Vibe64 starts or stops
+ * @param {() => import("./types.js").ProblemReportsRaise | null} dependencies.readProblemReports Report a problem's raise,
+ *   or null while Vibe64 starts or stops
  * @param {() => import("./types.js").SecretQuestionsService | null} dependencies.readSecretQuestions secret questions, or null while Vibe64 starts or stops
  * @param {RuntimeLogger} dependencies.logger
  * @param {ProjectService} dependencies.project
@@ -196,7 +196,7 @@ function createAgentSessionCommandService({
   updateSessionWork,
   saveSessionWork,
   previewStartedBefore,
-  readNeedHelp,
+  readProblemReports,
   readSecretQuestions,
   logger,
   project,
@@ -476,7 +476,7 @@ function createAgentSessionCommandService({
     });
   }
 
-  const manageNeedHelp = createAgentNeedHelpCommand({ readNeedHelp, runInSessionProject, requestActor });
+  const raiseProblem = createAgentRaiseProblemCommand({ readProblemReports, runInSessionProject, requestActor });
   const manageSecrets = createAgentSecretCommand({ readSecretQuestions, runInSessionProject, requestActor });
 
   async function execute(input = {}, context = {}) {
@@ -677,7 +677,7 @@ function createAgentSessionCommandService({
     updateSession,
     saveSession,
     managePlan,
-    manageNeedHelp,
+    raiseProblem,
     manageSecrets,
     run,
     summarizeTurnCommands: repeats.summarize,
@@ -710,7 +710,7 @@ async function prepareAgentSessionCommand({
   const controlFilePath = agentControlFilePath(normalizedWrapperHostDir, "session");
   await Promise.all([
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-plan"), planCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
-    writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-need-help"), needHelpCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
+    writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-raise-problem"), raiseProblemCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-secret"), secretCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-session"), sessionRenameCommandSource(controlFilePath)),
     writeExecutableFileIfChanged(wrapperHostPath(normalizedWrapperHostDir), commandWrapperSource()),

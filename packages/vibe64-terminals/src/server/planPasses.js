@@ -14,6 +14,7 @@ import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";
 import {
   workPlanAtPasses,
+  workPlanNextPass,
   workPlanPassItems,
   workPlanReviewPassItem,
   withWorkPlanPasses,
@@ -197,8 +198,7 @@ async function resolvePlanPass(item, listing, session) {
  * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} listPasses
  */
 async function nextPlanPass(context, plan, listPasses) {
-  const items = workPlanPassItems(plan.text);
-  const index = items.findIndex((entry) => !entry.checked);
+  const { items, index } = workPlanNextPass(plan.text);
   if (index < 0) return null;
   const last = items.slice(index + 1).every((entry) => entry.checked);
   let listing;
