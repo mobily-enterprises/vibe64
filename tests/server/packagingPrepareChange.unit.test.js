@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -115,4 +115,22 @@ test("semantic versions order by precedence and map to PEP 440 only where PyPI c
   );
   assert.throws(() => pep440FromSemver("1.5.0+build.1"), /build metadata/u);
   assert.throws(() => pep440FromSemver("1.5.0-preview.1"), /no PyPI spelling/u);
+});
+
+test("a release reads its version, lockfile and changelog only from inside the project", async (t) => {
+  const root = await project(t, { "packages/sdk/package.json": PACKAGE_JSON });
+  const outside = await project(t, {
+    "CHANGELOG.md": "# SECRET changelog\n",
+    "package.json": "{\n  \"name\": \"secret\",\n  \"version\": \"9.9.9\"\n}\n"
+  });
+  await symlink(path.join(outside, "CHANGELOG.md"), path.join(root, "packages/sdk/CHANGELOG.md"));
+  const change = await prepareReleaseChange({ projectRoot: root, entry: npmEntry, version: "1.5.0", notes: "- Faster.", date: "2026-10-23" })
+    .catch((error) => error);
+  assert.ok(!change.files?.some((file) => /SECRET/u.test(file.before || "")), "the release read a changelog outside the project");
+  assert.equal(change.code, "vibe64_path_outside_root");
+  await rm(path.join(root, "packages/sdk/package.json"));
+  await symlink(path.join(outside, "package.json"), path.join(root, "packages/sdk/package.json"));
+  const version = await readSourceVersion({ projectRoot: root, entry: npmEntry }).catch((error) => error);
+  assert.notEqual(version, "9.9.9", "the version was read from a package.json outside the project");
+  assert.equal(version.code, "vibe64_path_outside_root");
 });
