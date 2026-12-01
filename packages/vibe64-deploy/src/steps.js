@@ -105,8 +105,10 @@
 // Production serves, and otherwise says why not and goes on (stop.js).
 //
 // Where the host gives `secrets`, the provider holds Production's secrets (deploySecrets.js): each service is given
-// references to the list the Deploy read (`secretRefs`), never a value, and its values again where the revisions it
-// runs differ from that list (serviceValues.js valuesDue); the record keeps its plain settings' alone.
+// references to those of the list the Deploy read that go to it (`secretRefs`: each its release declares secret and
+// each the host's scope names for it, else the public service's), never a value, and its values again where the names
+// it is given change or the revisions it runs of its own differ from that list (serviceValues.js valuesDue); the record
+// keeps its plain settings' names, and a hash of them and of its secrets' names.
 //
 // Each call's idempotency key names this Deploy's run, so a call tried again within it gets the first answer, and a
 // later Deploy asking the same again (a count put back, a service made again after it was taken offline) is not
@@ -238,9 +240,11 @@ function nextStep({ plan, needs, record, observed, release }) {
     && thing.version === item.release.version && !thing.lastError;
 
   // A setting a service requires that the Production Env has no value for (a generated secret it doesn't hold) would
-  // fail the release or the App Service requiring it, so the Deploy says so before it changes anything.
-  const held = { ...release.env, ...Object.fromEntries((release.secretRefs ?? []).map((ref) => [ref.name, ""])) };
+  // fail the release or the App Service requiring it, so the Deploy says so before it changes anything. A secret the
+  // provider holds holds it only for the services it goes to (deploySecrets.js secretRefsByService), as missingSecrets says.
   for (const service of needs.services) {
+    const refs = release.secretRefsByService?.[service.id] ?? release.secretRefs ?? [];
+    const held = { ...release.env, ...Object.fromEntries(refs.map((ref) => [ref.name, ""])) };
     const missing = requiredWithoutValue(release.settings[service.id], held, service.reaches.map((reach) => reach.setting));
     if (missing.length > 0) {
       return { kind: "failed", message: `${service.id} requires ${missing.join(", ")}, which the Production Env has no value for: `
@@ -697,8 +701,9 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
  *   ask is answered once): at the next step's boundary the Deploy stops where stop.js allows it, its updates under way
  *   stopped at the provider and its run kept `stopped` (`{ kind: "step", step: "stop", phase: "start" | "done" |
  *   "refused" }`, then `{ kind: "end", outcome: "stopped" }`), or says why it can't and goes on
- * @param {{ hash?: string, makers?: Record<string, () => string> }} [options.secrets] where the provider holds Production's
- *   secrets: `hash` the list the owner saw, `makers` the host's (the setup code's, on a first Deploy); deploySecrets.js
+ * @param {{ hash?: string, makers?: Record<string, () => string>, scope?: Record<string, string[]> }} [options.secrets] where
+ *   the provider holds Production's secrets: `hash` the list the owner saw, `makers` the host's (the setup code's, on a
+ *   first Deploy), `scope` the services the host's record says each secret goes to (secrets.js secretServices); deploySecrets.js
  * @param {number} [options.maxSteps]
  * @returns {Promise<{ outcome: "live" | "failed" | "stopped", message?: string, record: any, steps: string[] }>}
  */
@@ -742,7 +747,11 @@ async function deploy({
   let failedReads = 0;
   let stopping = false;
   try {
-    if (provided) Object.assign(full, await secretsUnderLease(provided, { asked: secrets, needs, title: adapter.title, keyOf: (name) => keyOf(record, "secret", "made", name), mask: masking.mask, tell }));
+    if (provided) {
+      Object.assign(full, await secretsUnderLease(provided, {
+        asked: secrets, needs, settings: release.settings, title: adapter.title, keyOf: (name) => keyOf(record, "secret", "made", name), mask: masking.mask, tell
+      }));
+    }
     for (let count = 0; count < maxSteps; count += 1) {
       // A stop asked: tried again at the next boundary while the provider doesn't answer, and the wait said again after a
       // refusal.

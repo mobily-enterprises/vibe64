@@ -205,16 +205,18 @@ function createGoogleBase({ client, project, region, buildServiceAccount, pause 
     return email;
   }
 
-  /** A secret's policy with `email` added to (or, `grant` false, taken from) those who read it. */
-  async function shareSecret(id, email, grant = true) {
+  /** A secret's policy with the account `emails` names (one, or a list) added to (or, `grant` false, taken from) those who read it. */
+  async function shareSecret(id, emails, grant = true) {
     const policy = await secrets("GET", `/${id}:getIamPolicy`);
     const role = "roles/secretmanager.secretAccessor";
-    const member = `serviceAccount:${email}`;
+    const members = [emails].flat().map((email) => `serviceAccount:${email}`);
     const others = (policy.bindings ?? []).filter((binding) => binding.role !== role);
     const readers = new Set((policy.bindings ?? []).find((binding) => binding.role === role)?.members ?? []);
-    if (grant === readers.has(member)) return;
-    if (grant) readers.add(member);
-    else readers.delete(member);
+    if (members.every((member) => grant === readers.has(member))) return;
+    for (const member of members) {
+      if (grant) readers.add(member);
+      else readers.delete(member);
+    }
     const bindings = [...others, ...(readers.size > 0 ? [{ role, members: [...readers].sort() }] : [])];
     await secrets("POST", `/${id}:setIamPolicy`, { body: { policy: { bindings, ...(policy.etag ? { etag: policy.etag } : {}) } } });
   }

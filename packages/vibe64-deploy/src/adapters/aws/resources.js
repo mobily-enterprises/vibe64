@@ -12,7 +12,7 @@
 // database, user and password (and sslmode=require for PostgreSQL), a bucket's name, region, endpoint and key; the
 // secret ones as references into Secrets Manager, which ECS (or the machine, as it starts) resolves.
 import { needSetting } from "../../image.js";
-import { allowSecrets, bucketTags, ensureBase, ensureBucket, ensureSecurityGroup, notOurs, unless } from "./base.js";
+import { bucketTags, ensureBase, ensureBucket, ensureSecurityGroup, notOurs, unless } from "./base.js";
 import { adapterError, keyValueTags, tagsOf } from "./context.js";
 import { DATABASE_STORAGE_GIB, ENGINES, databaseClassOf } from "./offer.js";
 import { asList } from "./xml.js";
@@ -207,8 +207,8 @@ async function resizeResource(ctx, id, size) {
 
 /**
  * What a service linked to a resource is given: `{ plain, refs, group, port }`, `refs` each secret setting's secret
- * ARN and JSON key, `group` the database's security group (null for a bucket) and `port` its port. The secret its
- * service reads is added to what the deployment's roles may read.
+ * ARN and JSON key, `group` the database's security group (null for a bucket) and `port` its port. The service's own
+ * role reads those secrets once they are in what it runs (base.js serviceRole).
  * @param {any} ctx @param {string} id the resource's ARN @param {string} as its need's name (V64_<ID>)
  */
 async function linkValues(ctx, id, as) {
@@ -226,7 +226,6 @@ async function linkValues(ctx, id, as) {
   const db = await ownDatabase(ctx, id);
   const secret = db.MasterUserSecret?.SecretArn;
   if (!db.Endpoint?.Address || !secret) throw adapterError("aws_database_starting", `${db.DBInstanceIdentifier} has no address or credentials yet.`, true);
-  await allowSecrets(ctx, (await ensureBase(ctx)).roles, [secret]);
   return {
     plain: {
       [name("host")]: db.Endpoint.Address,

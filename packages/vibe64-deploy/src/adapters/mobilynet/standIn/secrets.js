@@ -5,7 +5,8 @@ import { releaseNameProblem } from "./environment.js";
 // mobilynet for, being built: its docs/stages/app-secrets.md):
 //
 // - An app secret is a secret of one app of a project, held once, which every App Service taking that app's secrets
-//   (its `secretsApp`, its own app when unset) takes as it is when a release or settings refresh starts: its instances
+//   (its `secretsApp`, its own app when unset; only those it names, `appSecretNames`, when it names some) takes as it
+//   is when a release or settings refresh starts: its instances
 //   start with it, the service keeps that copy once the refresh succeeded (its `appSecrets` names each with its
 //   revision), and a restart, a replaced instance or a scale-out uses the copy taken (services.js, serviceEngine.js).
 //   `GET /v1/projects/{p}/apps/{app}/secrets` lists at most 100 by name (`services:read`), never a value; `PUT …/{name}`
@@ -67,8 +68,8 @@ function nameProblem(name) {
 /**
  * @param {any} world the stand-in's world (standIn.js)
  * @param {object} parts
- * @param {(projectId: string, app: string) => any[]} parts.declarationsTaking the releases the App Services taking an
- *   app's secrets run or move to (services.js), whose names a link fills or the release fixes
+ * @param {(projectId: string, app: string, name: string) => any[]} parts.declarationsTaking the releases the App Services
+ *   taking an app's secret of that name run or move to (services.js), whose names a link fills or the release fixes
  * @param {(caller: any, vpsId: string, app: string) => { machine: any, app: any } | null} parts.machineApp a machine's
  *   app the caller reaches (machines.js appOf)
  */
@@ -145,7 +146,7 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
     }
     if (method === "PUT") {
       return once(idempotencyKey, `${key} secret ${name} ${JSON.stringify(body)}`, () => {
-        const why = nameProblem(name) || releaseNameProblem(name, declarationsTaking(projectId, app));
+        const why = nameProblem(name) || releaseNameProblem(name, declarationsTaking(projectId, app, name));
         if (why) return invalid({ name: why });
         const valued = valueProblem(body?.value);
         if (valued) return invalid({ value: valued });

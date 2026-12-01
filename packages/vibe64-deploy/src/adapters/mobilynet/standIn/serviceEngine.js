@@ -1,4 +1,4 @@
-import { SETTING_NAME, runtimeSets, shellReadOnly } from "../settingNames.js";
+import { SETTING_NAME, declaredNameProblem, runtimeSets, shellReadOnly } from "../settingNames.js";
 import { EDGE_ADDRESSES, INSTANCE_SIZES, REGIONS, isRecord, projectLabel, randomText } from "./catalogue.js";
 import { formatRule, keepsFormat, valueFits } from "./declaredSettings.js";
 import { INSTANCE_SETTING, composedCount, ownOnReleaseNames } from "./environment.js";
@@ -16,7 +16,7 @@ const SERVICE_NAME = /^[a-z](?:[a-z0-9-]{0,38}[a-z0-9])?$/u;
 const APP_NAME = /^[a-z][a-z0-9-]{0,40}$/u;
 const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/u;
 const EXPOSURES = Object.freeze(["public", "internal"]);
-const LIMITS = Object.freeze({ instances: 100, routes: 20, connections: 20, minDrainSeconds: 30, maxDrainSeconds: 600, logsKeptDays: 2 });
+const LIMITS = Object.freeze({ instances: 100, routes: 20, connections: 20, minDrainSeconds: 30, maxDrainSeconds: 600, logsKeptDays: 2, appSecretNames: 100 });
 // How long a release task may run: its machine's start step's limit (machines' SERVICE_LIMITS.taskSeconds).
 const TASK_SECONDS = 280;
 // What a release task's failure says it did, by its outcome (machines' serviceTasks.js FAILURES).
@@ -134,6 +134,14 @@ function fieldsOf(invalid, input, current = {}) {
       return { refusal: invalid({ secretsApp: "An app's name: a lowercase letter, then up to 40 lowercase letters, digits and hyphens." }) };
     }
     fields.secretsApp = input.secretsApp;
+  }
+  // Which of that app's secrets it takes (mobilynet's appSecretNamesOf): each once and sorted, every one when null.
+  if (input.appSecretNames !== undefined) {
+    const named = input.appSecretNames;
+    if (named !== null && !(Array.isArray(named) && named.length <= LIMITS.appSecretNames && named.every((name) => !declaredNameProblem(name)))) {
+      return { refusal: invalid({ appSecretNames: `Up to ${LIMITS.appSecretNames} names of the app's secrets, or null for every one.` }) };
+    }
+    fields.appSecretNames = named === null ? null : [...new Set(named)].sort();
   }
   return { fields };
 }
@@ -270,6 +278,17 @@ function releaseRefusal(service, declaration, values, most) {
 
 /** The app whose secrets a service takes (secrets.js): the one it names, else its own. @param {any} service */
 const secretsAppOf = (service) => service.secretsApp ?? service.app;
+
+/**
+ * The app's secrets a service takes now, by name (mobilynet's takeAppSecrets): its `secretsApp`'s, of them only those it
+ * names (`appSecretNames`) when it names some; a name the app doesn't hold is not taken.
+ * @param {(projectId: string, app: string) => Record<string, any>} appSecretsOf @param {any} service
+ */
+function takenBy(appSecretsOf, service) {
+  const held = appSecretsOf(service.projectId, secretsAppOf(service));
+  const named = service.appSecretNames;
+  return Array.isArray(named) ? Object.fromEntries(Object.entries(held).filter(([name]) => named.includes(name))) : held;
+}
 
 /**
  * A service's own values under names it takes from its app's secrets (one writer per name: secrets.js), as field
@@ -536,7 +555,7 @@ function createStandInServiceEngine(world, parts) {
       // takes them only once it succeeded.
       if (refresh.brought) refresh.target = { ...refresh.target, ...withBrought(service, refresh.brought) };
       // It takes the app's secrets as they are now; the service keeps that copy only once it succeeded.
-      if (TAKING_SECRETS.includes(refresh.kind)) refresh.appSecrets = hooks.appSecretsOf(service.projectId, secretsAppOf(service));
+      if (TAKING_SECRETS.includes(refresh.kind)) refresh.appSecrets = takenBy(hooks.appSecretsOf, service);
       Object.assign(refresh, { state: "building", startedAt: at(), buildId: release?.buildId ?? null });
       refresh.steps.push(stepOf("build_started", null, refresh.buildId));
       // A build done already passes in the same step (`instantBuilds`), as mobilynet's reconcile passes a reused one.
@@ -673,5 +692,5 @@ function createStandInServiceEngine(world, parts) {
 
 export {
   APP_NAME, INSTANCE_SETTING, broughtOf, createStandInServiceEngine, fieldsOf, ownOnAppSecrets, secretsAppOf, settingsMissing, settingsMissingWords, specOf,
-  tooManySettings, valueErrors, valuesOf, withBrought
+  takenBy, tooManySettings, valueErrors, valuesOf, withBrought
 };

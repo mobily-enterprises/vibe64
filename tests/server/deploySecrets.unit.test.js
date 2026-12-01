@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { secretsBeforeDeploy, secretsUnderLease } from "../../packages/vibe64-deploy/src/deploySecrets.js";
 import { needsProblem } from "../../packages/vibe64-deploy/src/needs.js";
+import { settingsPerService, stackSettingsPerService } from "../../packages/vibe64-deploy/src/package.js";
 import {
   SECRET_ERRORS, ensureGenerated, generatedSecretValue, maskingReport, missingSecrets, moveSealed, productionSecretsOf, secretNameProblem,
-  secretValueProblem, secretsHash
+  secretServices, secretValueProblem, secretsHash
 } from "../../packages/vibe64-deploy/src/secrets.js";
+import { valuesDue, valuesOf } from "../../packages/vibe64-deploy/src/serviceValues.js";
 import { refuseNetwork } from "./deployNoNetwork.js";
 
-// The rules every provider's secrets share (secrets.js), and a Deploy's helpers, against a provider made of plain
-// functions that keeps each call it is asked: nothing here reaches a network.
+// The rules every provider's secrets share (secrets.js), and a Deploy's helpers (deploySecrets.js, and what a service is
+// given of them, serviceValues.js), against a provider made of plain functions that keeps each call it is asked: nothing
+// here reaches a network.
 
 const network = refuseNetwork();
 test.after(() => network.restore());
@@ -170,19 +174,108 @@ test("a provider that echoes the value it was sent puts it in no refusal: messag
   assert.equal(error.code, "validation_failed");
 });
 
-test("the names a Deploy stops on: required, supplied but not allowed empty, held by neither a plain entry with a value nor the provider", () => {
+test("each of Production's secrets goes to every service whose release declares it secret and each the host's scope names; one with neither to the public service alone", () => {
+  const settings = settingsPerService(NEEDS, [{ key: "JOBS_TOKEN", secret: true, services: ["jobs"] }, { key: "SHOP_OWNERS", secret: false, services: ["jobs"] }]);
+  const servicesOf = (name, scope) => secretServices(name, { needs: NEEDS, settings, scope });
+  assert.deepEqual(servicesOf("SESSION_SECRET"), ["web", "jobs"], "a generated secret: every service's release declares it");
+  assert.deepEqual(servicesOf("SETUP_CODE"), ["web"], "the setup code: the public service's");
+  assert.deepEqual(servicesOf("JOBS_TOKEN"), ["jobs"], "declared secret by jobs alone, so not the public service's");
+  assert.deepEqual(servicesOf("STRIPE_KEY"), ["web"], "neither declared nor scoped: the public service alone");
+  assert.deepEqual(servicesOf("SHOP_OWNERS"), ["web"], "a plain declaration is no secret's");
+  assert.deepEqual(servicesOf("STRIPE_KEY", { STRIPE_KEY: ["jobs"] }), ["jobs"]);
+  assert.deepEqual(servicesOf("SETUP_CODE", { SETUP_CODE: ["jobs"] }), ["web", "jobs"], "the scope adds to the release's, in the needs' order");
+  assert.deepEqual(servicesOf("STRIPE_KEY", { STRIPE_KEY: [] }), ["web"]);
+  assert.deepEqual(servicesOf("toString", {}), ["web"], "a name an object's prototype holds is no scope's");
+});
+
+test("the names a Deploy stops on, each with the services that lack it: required, supplied but not allowed empty, held for that service by neither a plain entry with a value nor the provider", () => {
   const settings = { web: { APP_ENV: { required: true }, SESSION_SECRET: { required: true }, SHOP_LICENCE: { required: true }, SETUP_CODE: { required: false }, JOBS_URL: { required: true } }, jobs: { SHOP_LICENCE: { required: true } } };
-  assert.deepEqual(missingSecrets({ needs: NEEDS, settings }), ["SHOP_LICENCE", "SMTP_HOST", "SMTP_PASSWORD"]);
+  const lacking = (options) => missingSecrets({ needs: NEEDS, ...options }).map(({ name, services }) => `${name}: ${services.join(", ")}`);
+  assert.deepEqual(lacking({ settings }), ["SHOP_LICENCE: web, jobs", "SMTP_HOST: web", "SMTP_PASSWORD: web"]);
   // From the Stack alone: the generated secret and the setup code are the Deploy's to make, Production's own and the
   // Reaches setting Production's to give.
-  assert.deepEqual(missingSecrets({ needs: NEEDS }), ["SMTP_HOST", "SMTP_PASSWORD"]);
+  assert.deepEqual(lacking({}), ["SMTP_HOST: web", "SMTP_PASSWORD: web"]);
   const envRecords = [
     { key: "SMTP_HOST", secret: false },
     { key: "SMTP_PASSWORD", secret: true },
     { key: "SHOP_LICENCE", secret: false, valuePresent: false }
   ];
-  assert.deepEqual(missingSecrets({ needs: NEEDS, settings, envRecords }), ["SHOP_LICENCE", "SMTP_PASSWORD"], "a sealed copy holds nothing a Deploy gives");
-  assert.deepEqual(missingSecrets({ needs: NEEDS, settings, envRecords, listed: [{ name: "SMTP_PASSWORD", revision: "1" }, { name: "SHOP_LICENCE", revision: "2" }] }), []);
+  assert.deepEqual(lacking({ settings, envRecords }), ["SHOP_LICENCE: web, jobs", "SMTP_PASSWORD: web"], "a sealed copy holds nothing a Deploy gives");
+  // The provider's goes to the public service alone, unless the release declares it secret or the scope names others:
+  // jobs requires SHOP_LICENCE, which it lacks until the scope gives it jobs.
+  const listed = [{ name: "SMTP_PASSWORD", revision: "1" }, { name: "SHOP_LICENCE", revision: "2" }];
+  assert.deepEqual(lacking({ settings, envRecords, listed }), ["SHOP_LICENCE: jobs"]);
+  assert.deepEqual(lacking({ settings, envRecords, listed, scope: { SHOP_LICENCE: ["web", "jobs"] } }), []);
+  // A name the provider holds is its alone: a plain entry of that name gives it no service the provider's doesn't go to.
+  assert.deepEqual(lacking({ settings, envRecords: [...envRecords.slice(0, 2), { key: "SHOP_LICENCE", secret: false }], listed }), ["SHOP_LICENCE: jobs"]);
+  // A supplied resource's setting no one holds is lacked by the services its scope names.
+  assert.deepEqual(lacking({ scope: { SMTP_PASSWORD: ["jobs"] } }), ["SMTP_HOST: web", "SMTP_PASSWORD: jobs"]);
+});
+
+/** A deployment's adapter whose secrets are these, and what a Deploy's secrets read before it changes anything. */
+const adapterOf = (secrets) => ({ title: "the stand-in", secretsOf: () => secrets });
+const BEFORE = Object.freeze({
+  record: { deploymentId: "dep_shop", app: "shop" }, needs: NEEDS, reading: { tell: () => {}, pause: () => {} },
+  release: { settings: stackSettingsPerService(NEEDS), env: { SMTP_HOST: "smtp.example.com" } }
+});
+
+test("a Deploy whose scope gives a secret to a service the Deployment doesn't have is refused before the provider is asked anything", async () => {
+  const provider = fakeProvider();
+  const error = await secretsBeforeDeploy({ ...BEFORE, adapter: adapterOf(productionSecretsOf(provider.raw)), asked: { scope: { STRIPE_KEY: ["web", "billing"] } } })
+    .then(() => assert.fail("taken"), (thrown) => thrown);
+  assert.deepEqual([error.code, error.status], ["production_secrets_scope_invalid", 422]);
+  assert.match(error.message, /^STRIPE_KEY is given to billing, which this Deployment doesn't have: its services are web, jobs\. /u);
+  assert.deepEqual(provider.calls, [], "the provider was asked nothing");
+});
+
+test("a Deploy stops naming each setting with the services that lack it; under its lease it gives each service references to its own secrets alone, and hashes the whole list", async () => {
+  const provider = fakeProvider();
+  const secrets = productionSecretsOf(provider.raw);
+  for (const name of ["JOBS_TOKEN", "SMTP_PASSWORD", "STRIPE_KEY"]) await secrets.set(name, SENTINEL);
+  const adapter = adapterOf(secrets);
+  const lacking = await secretsBeforeDeploy({ ...BEFORE, adapter, asked: { scope: { SMTP_HOST: ["web", "jobs"] } }, release: { ...BEFORE.release, env: {} } })
+    .then(() => assert.fail("taken"), (thrown) => thrown);
+  assert.deepEqual([lacking.code, lacking.message, lacking.details.missing],
+    ["production_secrets_missing", "Set these first: SMTP_HOST (for web, jobs).", [{ name: "SMTP_HOST", services: ["web", "jobs"] }]]);
+
+  const asked = { scope: { SMTP_PASSWORD: ["web", "jobs"], JOBS_TOKEN: ["jobs"] }, makers: { SETUP_CODE: () => `setup-${SENTINEL}` } };
+  const provided = await secretsBeforeDeploy({ ...BEFORE, adapter, asked });
+  const given = await secretsUnderLease(provided, {
+    asked, needs: NEEDS, settings: BEFORE.release.settings, title: adapter.title, keyOf: (name) => name, mask: () => {}, tell: () => {}
+  });
+  const listed = (await secrets.list()).map(({ name, revision }) => ({ name, revision }));
+  assert.deepEqual(given.secretRefs, listed);
+  assert.equal(given.secretsHash, secretsHash(listed), "the hash of the whole list, which every service's values carry");
+  const own = { web: ["SESSION_SECRET", "SETUP_CODE", "SMTP_PASSWORD", "STRIPE_KEY"], jobs: ["JOBS_TOKEN", "SESSION_SECRET", "SMTP_PASSWORD"] };
+  assert.deepEqual(given.secretRefsByService, Object.fromEntries(Object.entries(own).map(([id, names]) => [id, listed.filter((ref) => names.includes(ref.name))])));
+});
+
+test("a service is given references to its own secrets alone, and its values again where a revision of its own differs or the names it is given change", () => {
+  const whole = [{ name: "JOBS_TOKEN", revision: "r1" }, { name: "SESSION_SECRET", revision: "r2" }, { name: "STRIPE_KEY", revision: "r3" }];
+  const release = {
+    settings: settingsPerService(NEEDS, [{ key: "SHOP_OWNERS", secret: false, services: ["jobs"] }, { key: "STRIPE_KEY", secret: false, services: ["jobs"] }]),
+    env: { SHOP_OWNERS: "owner@example.com", STRIPE_KEY: "plain-copy" }, domain: "shop.example.com", port: 3000,
+    secretRefs: whole, secretRefsByService: { web: [whole[1], whole[2]], jobs: [whole[0], whole[1]] }, secretsHash: secretsHash(whole)
+  };
+  const jobs = NEEDS.services.find((service) => service.id === "jobs");
+  const valuesWith = (given) => valuesOf(jobs, { record: { items: {} }, release: given, needs: NEEDS }, new Map());
+  const values = valuesWith(release);
+  assert.deepEqual(values.secretRefs, [whole[0], whole[1]]);
+  assert.equal(values.secretsHash, secretsHash(whole));
+  assert.deepEqual([values.settings.SHOP_OWNERS, values.settings.STRIPE_KEY, values.secrets], ["owner@example.com", undefined, {}],
+    "a name the provider holds is its to give alone, even where it goes to another service");
+
+  const item = { settingsHash: values.hash };
+  const running = (secretRevisions) => ({ secretRevisions });
+  assert.equal(valuesDue(values, item, running({ JOBS_TOKEN: "r1", SESSION_SECRET: "r2" }), {}), false);
+  assert.equal(valuesDue(values, item, running({ JOBS_TOKEN: "r1", SESSION_SECRET: "r2", STRIPE_KEY: "r0" }), {}), false, "another service's secret is not its own");
+  assert.equal(valuesDue(values, item, running({ JOBS_TOKEN: "r0", SESSION_SECRET: "r2" }), {}), true, "one of its own at another revision");
+  assert.equal(valuesDue(values, item, running({ SESSION_SECRET: "r2" }), {}), true, "one of its own it doesn't run");
+  assert.equal(valuesDue(values, item, running({ SESSION_SECRET: "r2" }), { secretsGiven: values.secretsHash }), false, "given once in this Deploy");
+  // The names it is given are in its values' hash: a name taken out of its scope reaches it, though it runs its own.
+  const narrowed = valuesWith({ ...release, secretRefsByService: { ...release.secretRefsByService, jobs: [whole[1]] } });
+  assert.notEqual(narrowed.hash, values.hash);
+  assert.equal(valuesDue(narrowed, item, running({ JOBS_TOKEN: "r1", SESSION_SECRET: "r2" }), {}), true);
 });
 
 test("ensureGenerated makes each secret the provider lacks once, tells the mask, and answers the names and the list with them, never a value", async () => {

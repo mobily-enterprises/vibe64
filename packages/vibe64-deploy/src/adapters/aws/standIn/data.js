@@ -132,6 +132,11 @@ function createStandInData(world) {
       role.policies.set(required(params, "PolicyName"), document);
       return {};
     },
+    DeleteRolePolicy: (params) => {
+      const role = roles.get(params.RoleName) ?? (() => { throw noSuch("role", params.RoleName); })();
+      if (!role.policies.delete(params.PolicyName)) throw noSuch("role policy", params.PolicyName);
+      return {};
+    },
     GetRolePolicy: (params) => {
       const role = roles.get(params.RoleName) ?? (() => { throw noSuch("role", params.RoleName); })();
       const document = role.policies.get(params.PolicyName);

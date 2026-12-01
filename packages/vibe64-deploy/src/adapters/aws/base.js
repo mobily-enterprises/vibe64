@@ -8,10 +8,10 @@
 //     reach it;
 //   - two security groups: the endpoints' (HTTPS from the VPC) and the load balancer's (HTTP and HTTPS from anywhere);
 //   - its private names (a Cloud Map private DNS namespace), its ECS cluster and its log group (30 days);
-//   - three roles under /vibe64/: the tasks' execution role (pull this deployment's images, write its logs), the
-//     build's (read its releases, push its images) and the machines' (the same as the tasks', register in its private
-//     names, say a machine is ready), with the machines' instance profile; the execution and machine roles read the
-//     deployment's secrets alone (allowSecrets);
+//   - the build's role under /vibe64/ (read its releases, push its images). Each service has a role of its own, made as
+//     it is given what it runs (serviceRole): its tasks' execution role (pull this deployment's images, write its logs)
+//     or its machines' (the same, register in its private names, say a machine is ready, read its own spec), with their
+//     instance profile; each reads, by ARN, only the secrets its service runs (allowSecrets), never another service's;
 //   - its releases bucket and its image build (CodeBuild), which builds each service's upload with the Containerfile it
 //     carries (image.js) and pushes it to the deployment's ECR. The build holds no credential of Vibe64's: its role is
 //     the account's own.
@@ -81,14 +81,14 @@ function trustOf(service) {
   return JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Principal: { Service: service }, Action: "sts:AssumeRole" }] });
 }
 
-/** An IAM role under /vibe64/ with its one inline policy, made once; its name and ARN. */
-async function ensureRole(ctx, part, service, statements) {
+/** An IAM role under /vibe64/ with its one inline policy, made once, tagged as `item`; its name and ARN. */
+async function ensureRole(ctx, part, service, statements, item = `base.${part}`) {
   const name = ctx.nameOf(part, 64);
   let role = (await unless(["NoSuchEntity"], () => ctx.client.query("iam", "GetRole", { RoleName: name })))?.Role;
   if (role && !ctx.isOwn(asList(role.Tags?.member))) throw notOurs("The IAM role", name);
   if (!role) {
     role = (await ctx.client.query("iam", "CreateRole", {
-      RoleName: name, Path: ROLE_PATH, AssumeRolePolicyDocument: trustOf(service), "Tags.member": keyValueTags(ctx.tagsFor(`base.${part}`))
+      RoleName: name, Path: ROLE_PATH, AssumeRolePolicyDocument: trustOf(service), "Tags.member": keyValueTags(ctx.tagsFor(item))
     })).Role;
   }
   await ctx.client.query("iam", "PutRolePolicy", { RoleName: name, PolicyName: "vibe64", PolicyDocument: JSON.stringify({ Version: "2012-10-17", Statement: statements }) });
@@ -227,7 +227,7 @@ async function ensureBucket(ctx, name, tags) {
 
 /**
  * The shared parts, made or found: `{ vpcId, subnets, balancerGroup, namespace, cluster, logGroup, bucket, project,
- * repositoryPrefix, roles }`. Kept once complete.
+ * repositoryPrefix, rights }`, `rights` what a service's own role may do besides reading its secrets. Kept once complete.
  * @param {ReturnType<typeof import("./context.js").createContext>} ctx
  */
 async function ensureBase(ctx) {
@@ -257,7 +257,6 @@ async function ensureBase(ctx) {
     { Effect: "Allow", Action: ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"], Resource: repositories },
     { Effect: "Allow", Action: ["logs:CreateLogStream", "logs:PutLogEvents"], Resource: logs }
   ];
-  const execution = await ensureRole(ctx, "execution", "ecs-tasks.amazonaws.com", pull);
   const build = await ensureRole(ctx, "build", "codebuild.amazonaws.com", [
     { Effect: "Allow", Action: ["s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket", "s3:GetBucketLocation"], Resource: [`arn:aws:s3:::${bucket}`, `arn:aws:s3:::${bucket}/*`] },
     { Effect: "Allow", Action: "ecr:GetAuthorizationToken", Resource: "*" },
@@ -268,20 +267,16 @@ async function ensureBase(ctx) {
     },
     { Effect: "Allow", Action: ["logs:CreateLogStream", "logs:PutLogEvents"], Resource: logs }
   ]);
-  const machine = await ensureRole(ctx, "machine", "ec2.amazonaws.com", [
-    ...pull,
-    { Effect: "Allow", Action: ["servicediscovery:RegisterInstance", "servicediscovery:DeregisterInstance"], Resource: `arn:aws:servicediscovery:${region}:*:service/*` },
-    { Effect: "Allow", Action: ["route53:ChangeResourceRecordSets", "route53:GetHealthCheck", "route53:CreateHealthCheck", "route53:UpdateHealthCheck", "route53:DeleteHealthCheck", "ec2:DescribeInstances"], Resource: "*" },
-    { Effect: "Allow", Action: "autoscaling:CompleteLifecycleAction", Resource: `arn:aws:autoscaling:${region}:*:autoScalingGroup:*:autoScalingGroupName/${ctx.nameOf("")}*` },
-    { Effect: "Allow", Action: "s3:GetObject", Resource: `arn:aws:s3:::${bucket}/specs/*` }
-  ]);
-  const profile = (await unless(["NoSuchEntity"], () => client.query("iam", "GetInstanceProfile", { InstanceProfileName: machine.name })))?.InstanceProfile
-    ?? (await client.query("iam", "CreateInstanceProfile", { InstanceProfileName: machine.name, Path: ROLE_PATH, "Tags.member": keyValueTags(ctx.tagsFor("base.machine")) })).InstanceProfile;
-  if (!asList(profile.Roles?.member).some((role) => role.RoleName === machine.name)) {
-    await client.query("iam", "AddRoleToInstanceProfile", { InstanceProfileName: machine.name, RoleName: machine.name });
-  }
-  const roles = { execution: execution.arn, executionName: execution.name, machine: machine.arn, machineName: machine.name, instanceProfile: profile.Arn };
-  await allowSecrets(ctx, roles, []);
+  // What a service's own role may do besides reading its secrets (serviceRole): its tasks', or its machines'.
+  const rights = {
+    execution: pull,
+    machine: [
+      ...pull,
+      { Effect: "Allow", Action: ["servicediscovery:RegisterInstance", "servicediscovery:DeregisterInstance"], Resource: `arn:aws:servicediscovery:${region}:*:service/*` },
+      { Effect: "Allow", Action: ["route53:ChangeResourceRecordSets", "route53:GetHealthCheck", "route53:CreateHealthCheck", "route53:UpdateHealthCheck", "route53:DeleteHealthCheck", "ec2:DescribeInstances"], Resource: "*" },
+      { Effect: "Allow", Action: "autoscaling:CompleteLifecycleAction", Resource: `arn:aws:autoscaling:${region}:*:autoScalingGroup:*:autoScalingGroupName/${ctx.nameOf("")}*` }
+    ]
+  };
 
   await ensureBucket(ctx, bucket, ctx.tagsFor("base.releases"));
   const project = ctx.nameOf("image", 150);
@@ -300,27 +295,56 @@ async function ensureBase(ctx) {
       tags: lowerTags(ctx.tagsFor("base.build"))
     }));
   }
-  ctx.cache.base = { ...network, namespace, cluster, logGroup, bucket, project, repositoryPrefix, roles };
+  ctx.cache.base = { ...network, namespace, cluster, logGroup, bucket, project, repositoryPrefix, rights };
   return ctx.cache.base;
 }
 
+/** The part of a service's own role's name (serviceRole): its tasks' execution role, or its machines'. */
+const rolePart = (item, machine) => `${machine ? "machine" : "execution"}-${item}`;
+/** The name of a service's own role. */
+const serviceRoleName = (ctx, item, machine) => ctx.nameOf(rolePart(item, machine), 64);
+
 /**
- * The deployment's secrets the tasks and machines may read: its own (vibe64/<deployment>/…) and the databases'
- * credentials RDS keeps, each named; added to, never a wildcard over the account's.
- * @param {any} ctx @param {{ executionName: string, machineName: string }} roles @param {string[]} arns
+ * A service's own role, made once, as its tasks' execution role or, on whole machines, its machines' role with their
+ * instance profile (`base.rights`, and a machine's own spec to read), reading the secrets of `arns` besides those it
+ * reads already: what the service runs now stays readable until the Deploy is live (services.js narrowSecretReads).
+ * `{ arn, profile }`, the instance profile's ARN for machines.
+ * @param {any} ctx @param {any} base ensureBase's @param {string} item @param {boolean} machine @param {string[]} arns
  */
-async function allowSecrets(ctx, roles, arns) {
-  const own = `arn:aws:secretsmanager:${ctx.region}:*:secret:vibe64/${ctx.own().id}/*`;
-  for (const role of [roles.executionName, roles.machineName]) {
-    const kept = await unless(["NoSuchEntity"], () => ctx.client.query("iam", "GetRolePolicy", { RoleName: role, PolicyName: SECRETS_POLICY }));
-    const before = kept ? JSON.parse(decodeURIComponent(kept.PolicyDocument)).Statement[0].Resource : [];
-    const resources = [...new Set([own, ...asList(before), ...arns])].sort();
-    if (kept && resources.length === asList(before).length) continue;
-    await ctx.client.query("iam", "PutRolePolicy", {
-      RoleName: role, PolicyName: SECRETS_POLICY,
-      PolicyDocument: JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: "secretsmanager:GetSecretValue", Resource: resources }] })
-    });
+async function serviceRole(ctx, base, item, machine, arns) {
+  const statements = machine
+    ? [...base.rights.machine, { Effect: "Allow", Action: "s3:GetObject", Resource: `arn:aws:s3:::${base.bucket}/specs/${item}/*` }]
+    : base.rights.execution;
+  const role = await ensureRole(ctx, rolePart(item, machine), machine ? "ec2.amazonaws.com" : "ecs-tasks.amazonaws.com", statements, `service.${item}`);
+  await allowSecrets(ctx, role.name, arns);
+  if (!machine) return { arn: role.arn, profile: null };
+  const { client } = ctx;
+  const profile = (await unless(["NoSuchEntity"], () => client.query("iam", "GetInstanceProfile", { InstanceProfileName: role.name })))?.InstanceProfile
+    ?? (await client.query("iam", "CreateInstanceProfile", { InstanceProfileName: role.name, Path: ROLE_PATH, "Tags.member": keyValueTags(ctx.tagsFor(`service.${item}`)) })).InstanceProfile;
+  if (!asList(profile.Roles?.member).some((one) => one.RoleName === role.name)) {
+    await client.query("iam", "AddRoleToInstanceProfile", { InstanceProfileName: role.name, RoleName: role.name });
   }
+  return { arn: role.arn, profile: profile.Arn };
 }
 
-export { BUILDSPEC, allowSecrets, bucketTags, ensureBase, ensureBucket, ensureSecurityGroup, md5Of, notOurs, unless };
+/**
+ * What a role may read of Secrets Manager: the secrets of these ARNs, each named, never a wildcard; added to those it
+ * reads, or (`only`) in their place, none leaving it no read at all. A role that isn't there reads nothing already.
+ * @param {any} ctx @param {string} role @param {string[]} arns @param {{ only?: boolean }} [options]
+ */
+async function allowSecrets(ctx, role, arns, { only = false } = {}) {
+  const kept = await unless(["NoSuchEntity"], () => ctx.client.query("iam", "GetRolePolicy", { RoleName: role, PolicyName: SECRETS_POLICY }));
+  const before = kept ? asList(JSON.parse(decodeURIComponent(kept.PolicyDocument)).Statement[0].Resource) : [];
+  const resources = [...new Set([...(only ? [] : before), ...arns])].sort();
+  if (resources.length === before.length && resources.every((arn) => before.includes(arn))) return;
+  if (resources.length === 0) {
+    await unless(["NoSuchEntity"], () => ctx.client.query("iam", "DeleteRolePolicy", { RoleName: role, PolicyName: SECRETS_POLICY }));
+    return;
+  }
+  await ctx.client.query("iam", "PutRolePolicy", {
+    RoleName: role, PolicyName: SECRETS_POLICY,
+    PolicyDocument: JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: "secretsmanager:GetSecretValue", Resource: resources }] })
+  });
+}
+
+export { BUILDSPEC, allowSecrets, bucketTags, ensureBase, ensureBucket, ensureSecurityGroup, md5Of, notOurs, serviceRole, serviceRoleName, unless };

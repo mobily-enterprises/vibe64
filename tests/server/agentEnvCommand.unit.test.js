@@ -527,7 +527,7 @@ function createProductionProvider({ records = [], refuse = null, heldBy = null }
         key: input.key,
         owner: "user",
         secret: input.secret === true,
-        services: atProvider(input.secret) ? [] : input.services || ["web"],
+        services: input.services || ["web"],
         source: atProvider(input.secret) ? "provider" : "production_env",
         ...(atProvider(input.secret) ? { setAt: PROVIDER_SET_AT } : {}),
         valuePresent: true
@@ -604,7 +604,8 @@ test("agent Env production secrets a host keeps at its provider are set there by
   assert.equal(secret.ok, true);
   assert.match(secret.stdout, /^Set Production secret APP_KEY at the provider: Vibe64 keeps no copy, and the value was not printed\.\n/u);
   assert.match(secret.stdout, /reaches Production only when the person deploys to production/u);
-  const again = await run(["set", "production", "APP_KEY", "--secret", "--json"], "generated-provider-secret-again");
+  const again = await run(["set", "production", "APP_KEY", "--secret", "--services=web,worker", "--json"], "generated-provider-secret-again");
+  assert.deepEqual(productionEnvironmentProvider.state.sets.map((one) => one.services), [null, ["web", "worker"]], "a secret's services go to the host as a plain setting's do");
   assert.equal(JSON.parse(again.stdout).heldBy, "provider");
   const plain = await run(["set", "production", "PUBLIC_ORIGIN", "--json"], "https://example.test");
   assert.equal(Object.hasOwn(JSON.parse(plain.stdout), "heldBy"), false, "a plain entry stays the host's");
@@ -614,7 +615,7 @@ test("agent Env production secrets a host keeps at its provider are set there by
     ["APP_KEY", "provider", PROVIDER_SET_AT], ["PUBLIC_ORIGIN", "production_env", null]
   ]);
   const all = await run(["status", "all"]);
-  assert.match(all.stdout, new RegExp(`Production Env:\n {2}APP_KEY — configured, secret, editable, held by the provider, goes to every service, set ${PROVIDER_SET_AT}, set since the last Deploy to production`, "u"));
+  assert.match(all.stdout, new RegExp(`Production Env:\n {2}APP_KEY — configured, secret, editable, held by the provider, goes to web, worker, set ${PROVIDER_SET_AT}, set since the last Deploy to production`, "u"));
   const removed = await run(["remove", "production", "APP_KEY"]);
   assert.match(removed.stdout, /^Removed Production secret APP_KEY at the provider\.\n/u);
   for (const result of [secret, again, plain, all, removed]) {

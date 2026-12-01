@@ -22,11 +22,16 @@
 // linkValues): when it is made or handed a release, so its first tasks or machines start with them. The engine's link
 // step then finds them given and lets the service's group into a database's. The inventory reports the version of each
 // Production secret a service runs (`secretRevisions`).
+//
+// Each service's tasks or machines start with a role of its own (base.js serviceRole), which reads, by ARN, the secrets
+// its spec names, added as it is given them; once a Deploy is live, what it no longer runs is taken away
+// (narrowSecretReads), so a secret a scope no longer gives a service is read by it no more, while a revision ECS puts
+// back, or a machine of the version before, still starts until then.
 import { createHash } from "node:crypto";
 
 import { LABEL } from "../../record.js";
 import { shellWord } from "../mobilynet/declaration.js";
-import { ensureBase, ensureSecurityGroup, notOurs, unless } from "./base.js";
+import { allowSecrets, ensureBase, ensureSecurityGroup, notOurs, serviceRole, serviceRoleName, unless } from "./base.js";
 import { builtImage, declarationOf, uploadRelease } from "./build.js";
 import { SERVICE_PORT, adapterError, keyValueTags, lowerTags, tagSpecification, tagsOf, tokenOf } from "./context.js";
 import { routeTo, targetGroupOf } from "./domain.js";
@@ -56,6 +61,8 @@ const ENDED = new Set(["Successful", "Failed", "Cancelled"]);
 const itemOf = (tags) => String(tags[LABEL.item] ?? "").replace(/^service\./u, "");
 const labelsOf = (tags) => Object.fromEntries(Object.values(LABEL).filter((key) => key in tags).map((key) => [key, tags[key]]));
 const namesDomain = (ctx) => `${ctx.nameOf("names")}.internal`;
+/** The ARNs of the secrets a spec names. */
+const arnsOf = (spec) => [...new Set(Object.values(spec.secrets ?? {}).map((ref) => ref.arn))];
 
 /** Whether a release's service runs on whole machines: a sandbox allowance, or reached at each instance. */
 function needsMachine(declaration) {
@@ -257,9 +264,19 @@ async function servicesNow(ctx) {
   return things.map(({ reaches, specs, ...thing }) => ({ ...thing, connections: reaches.filter((name) => idOf.has(name)).map((name) => ({ to: idOf.get(name), port: SERVICE_PORT })) }));
 }
 
-/** The ARNs of the secrets the deployment's services run now, so none of them is deleted (secrets.js deployed). */
-async function secretArnsInUse(ctx) {
-  return new Set((await ownServices(ctx)).flatMap((one) => one.specs.flatMap((spec) => Object.values(spec.secrets ?? {}).map((ref) => ref.arn))));
+/**
+ * Once a Deploy is live (secrets.js deployed): each service's role reads the secrets its specs name (what it runs, and
+ * what it serves while ECS has put the revision before back) and no other; then the two roles every service shared
+ * before each had its own, each reading all of the deployment's secrets, read none (not before every service's own
+ * role was narrowed, so a service still on them keeps its read). Answers the ARNs the services run, so none is deleted.
+ */
+async function narrowSecretReads(ctx) {
+  const things = await ownServices(ctx);
+  for (const one of things.filter((thing) => thing.state !== "deleting")) {
+    await allowSecrets(ctx, serviceRoleName(ctx, itemOf(one.labels), isGroupId(one.id)), one.specs.flatMap(arnsOf), { only: true });
+  }
+  for (const part of ["execution", "machine"]) await allowSecrets(ctx, ctx.nameOf(part, 64), [], { only: true });
+  return new Set(things.flatMap((one) => one.specs.flatMap(arnsOf)));
 }
 
 // --- Security groups, names, settings and links ----------------------------------------------------------------------
@@ -370,6 +387,7 @@ async function linksOf(ctx, declaration, group) {
 /** A new task definition revision running the spec: its ARN. */
 async function registerRevision(ctx, base, spec, labels) {
   const { vcpus, memoryGib } = fargateShape(spec.size);
+  const role = await serviceRole(ctx, base, spec.service, false, arnsOf(spec));
   const place = await keepSpec(ctx, base, spec);
   const { taskDefinition } = await ctx.client.json("ecs", "RegisterTaskDefinition", {
     family: ctx.nameOf(`service-${spec.service}`, 255),
@@ -378,7 +396,7 @@ async function registerRevision(ctx, base, spec, labels) {
     cpu: String(vcpus * 1024),
     memory: String(memoryGib * 1024),
     runtimePlatform: { cpuArchitecture: "X86_64", operatingSystemFamily: "LINUX" },
-    executionRoleArn: base.roles.execution,
+    executionRoleArn: role.arn,
     containerDefinitions: [{
       name: "app",
       image: spec.image,
@@ -403,10 +421,11 @@ async function registerRevision(ctx, base, spec, labels) {
 async function templateVersionFor(ctx, base, spec, labels, group) {
   const { client } = ctx;
   const name = ctx.nameOf(`service-${spec.service}`, 128);
+  const role = await serviceRole(ctx, base, spec.service, true, arnsOf(spec));
   const data = {
     ImageId: AMI,
     InstanceType: spec.size,
-    IamInstanceProfile: { Arn: base.roles.instanceProfile },
+    IamInstanceProfile: { Arn: role.profile },
     NetworkInterface: [{ DeviceIndex: 0, AssociatePublicIpAddress: true, SecurityGroupId: [group] }],
     MetadataOptions: { HttpTokens: "required", HttpEndpoint: "enabled" },
     BlockDeviceMapping: [{ DeviceName: "/dev/xvda", Ebs: { VolumeSize: ROOT_DISK_GIB, VolumeType: "gp3", Encrypted: true, DeleteOnTermination: true } }],
@@ -672,6 +691,8 @@ async function deleteService(ctx, id) {
   // Its secret settings go with it, recoverable for a week (a Deploy that brings it back restores them).
   // (InvalidRequestException: already waiting out its window.)
   await unless(["ResourceNotFoundException", "InvalidRequestException"], () => ctx.client.json("secretsmanager", "DeleteSecret", { SecretId: secretNameOf(ctx, itemOf(current.tags)), RecoveryWindowInDays: 7 }));
+  // Its role reads no secret any more.
+  await allowSecrets(ctx, serviceRoleName(ctx, itemOf(current.tags), current.machine), [], { only: true });
 }
 
-export { changeService, createService, deleteService, linkResource, needsMachine, putSettings, readRefresh, releaseService, secretArnsInUse, servicesNow, unlinkResource };
+export { changeService, createService, deleteService, linkResource, narrowSecretReads, needsMachine, putSettings, readRefresh, releaseService, servicesNow, unlinkResource };

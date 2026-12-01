@@ -146,6 +146,29 @@ function createAwsStandIn({ region = "us-east-1", account = "123456789012", cred
     return { image: container.image, env, secrets: (container.secrets ?? []).map((one) => one.name) };
   }
 
+  /**
+   * Whether what a service starts may read a secret, by the service's ECS service's or Auto Scaling group's name and the
+   * secret's name: as its newest revision's execution role, or its machines' instance profile's role, would at AWS.
+   * @param {string} name @param {string} secretName
+   */
+  function mayRead(name, secretName) {
+    const { services, taskDefinitions, scalingGroups } = world.compute.view();
+    const { roles, profiles, secrets } = world.data.view();
+    const service = services.filter((one) => one.name === name && one.status === "ACTIVE").at(-1);
+    let roleArn;
+    if (service) {
+      const primary = service.deployments.find((one) => one.status === "PRIMARY");
+      roleArn = taskDefinitions.find((one) => one.taskDefinitionArn === primary.taskDefinition).executionRoleArn;
+    } else {
+      const group = scalingGroups.find((one) => one.name === name);
+      const data = group ? world.network.templateData(group.template.id, group.template.version) : null;
+      const profile = profiles.find((one) => one.arn === data?.IamInstanceProfile?.Arn);
+      roleArn = roles.find((one) => one.name === profile?.roles[0])?.arn;
+    }
+    const secret = secrets.find((one) => one.name === secretName);
+    return Boolean(roleArn && secret) && world.data.roleMay(roleArn, "secretsmanager:GetSecretValue", secret.arn);
+  }
+
   /** A service's security groups, by its ECS service's or Auto Scaling group's name. @param {string} name */
   function securityGroupsOf(name) {
     const { services, scalingGroups } = world.compute.view();
@@ -330,6 +353,7 @@ function createAwsStandIn({ region = "us-east-1", account = "123456789012", cred
     /** Runs a call as the stand-in's own account would at AWS (to make things the deployment didn't). */
     handlers,
     environmentOf,
+    mayRead,
     securityGroupsOf,
     /** Whether a service's security groups let another's in on a port. @param {string} from @param {string} to @param {number} port */
     reaches: (from, to, port) => {

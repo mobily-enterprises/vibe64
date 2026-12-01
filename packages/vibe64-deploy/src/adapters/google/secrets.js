@@ -10,17 +10,18 @@ import { KIND_LABEL, REMOVED_LABEL, SECRET_KIND, googleLabels, itemOfLabel, secr
 // adds a version: the value is the whole of its own secret, so no write reads another's. Secret Manager takes no
 // idempotency key, so a set sent again adds another version of the same value. A removal labels the secret removed and
 // keeps its versions, since a running service may run one; services run the version their Deploy pinned (services.js),
-// each read by the service's own account. Once a Deploy is live (`deployed`), every version but the one it pinned and
-// the latest is destroyed (each enabled version is billed), and a removed secret no service runs is deleted, as is a
-// service's own secret of before (`<service>-<KEY>`, labelled as the service's item), held by value before Production's
-// secrets were the provider's.
+// each read by the service's own account, shared with it as it is given the secret. Once a Deploy is live (`deployed`),
+// the accounts of the deployment's services that no longer run a secret read it no more (a scope narrowed), every
+// version but the one it pinned and the latest is destroyed (each enabled version is billed), and a removed secret no
+// service runs is deleted, as is a service's own secret of before (`<service>-<KEY>`, labelled as the service's item),
+// held by value before Production's secrets were the provider's.
 
 const ENVIRONMENT = "production";
 
 /**
- * @param {ReturnType<typeof import("./base.js").createGoogleBase> & { secretsInUse: () => Promise<Map<string, Set<string>>> }} g
+ * @param {ReturnType<typeof import("./base.js").createGoogleBase> & { secretsInUse: (deploymentId: string) => Promise<{ used: Map<string, Set<string>>, accounts: Map<string, Set<string>> }> }} g
  */
-function createGoogleSecrets({ secrets, listAll, orNull, orExisting, P, secretsInUse }) {
+function createGoogleSecrets({ secrets, listAll, orNull, orExisting, P, shareSecret, secretsInUse }) {
   /**
    * The secrets of one deployment's app, or null where `where` names none of Google's (a machine's app).
    * @param {{ deploymentId?: string, app?: string, vps?: string }} where
@@ -83,18 +84,21 @@ function createGoogleSecrets({ secrets, listAll, orNull, orExisting, P, secretsI
         await relabel(idOf(name), { ...found.labels, [REMOVED_LABEL]: "true" });
         return { name, removed: true };
       },
-      /** A live Deploy runs `listed` now: what neither it nor any service runs is let go. */
+      /** A live Deploy runs `listed` now: what neither it nor any service runs is let go, and who no longer runs a secret reads it no more. */
       async deployed(listed) {
         const pinned = new Map(listed.map((one) => [idOf(one.name), String(one.revision)]));
-        const used = await secretsInUse();
+        const { used, accounts } = await secretsInUse(deploymentId);
         for (const secret of await ofDeployment("")) {
           const id = last(secret.name);
           const own = secret.labels ?? {};
           if (own[KIND_LABEL] === SECRET_KIND) {
-            if (own[REMOVED_LABEL]) {
-              if (!used.has(id)) await orNull(() => secrets("DELETE", `/${id}`));
+            if (own[REMOVED_LABEL] && !used.has(id)) {
+              await orNull(() => secrets("DELETE", `/${id}`));
               continue;
             }
+            const strangers = [...accounts].filter(([, ids]) => !ids.has(id)).map(([email]) => email);
+            if (strangers.length > 0) await shareSecret(id, strangers, false);
+            if (own[REMOVED_LABEL]) continue;
             const versions = await listAll("secretmanager", `v1/${P}/secrets/${id}/versions`, "versions");
             const latest = String(Math.max(...versions.map((version) => Number(last(version.name)))));
             const keep = new Set([latest, pinned.get(id), ...(used.get(id) ?? [])]);

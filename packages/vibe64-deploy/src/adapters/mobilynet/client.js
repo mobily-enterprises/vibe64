@@ -876,9 +876,10 @@ function createMobilynetClient({
        * (`429 quota_exceeded`), and a project at its spending cap makes none (`409 spending_cap_reached`). `task` names a
        * task of the release's declaration its first refresh runs once before any instance starts, as a release's.
        * `secretsApp` names the app of the project whose secrets (listAppSecrets) the service takes as each release or
-       * settings refresh starts, its own app's unless named (a PATCH names another). `hold` keeps its first refresh
-       * held (mobilynet's M-B): built, then waiting with no instance and no task started until startServiceRefresh.
-       * @param {{ name: string, region: string, exposure?: "public" | "internal", size: string, instances: number, app: { name?: string, version: string }, settings?: Record<string, unknown>, secrets?: Record<string, string>, routes?: Array<{ host: string, tls?: "edge", take?: boolean }>, connections?: Array<{ to: string, port: number }>, healthCheck?: object, drainSeconds?: number, tags?: Record<string, string>, secretsApp?: string, task?: string, hold?: boolean }} spec
+       * settings refresh starts, its own app's unless named (a PATCH names another), and of them those `appSecretNames`
+       * names (sorted, at most 100), every one when null or not given (a PATCH names others). `hold` keeps its first
+       * refresh held (mobilynet's M-B): built, then waiting with no instance and no task started until startServiceRefresh.
+       * @param {{ name: string, region: string, exposure?: "public" | "internal", size: string, instances: number, app: { name?: string, version: string }, settings?: Record<string, unknown>, secrets?: Record<string, string>, routes?: Array<{ host: string, tls?: "edge", take?: boolean }>, connections?: Array<{ to: string, port: number }>, healthCheck?: object, drainSeconds?: number, tags?: Record<string, string>, secretsApp?: string, appSecretNames?: string[] | null, task?: string, hold?: boolean }} spec
        * @param {{ idempotencyKey: string }} context
        */
       createService: (spec, { idempotencyKey }) => call("POST", `${projectAt}/services`, { body: spec, idempotencyKey }),
