@@ -111,7 +111,12 @@ async function fixture(t, { headroom = async () => {}, release = async () => {},
 
   const progress = async actor => (await store.readState({ actor })).progress;
   const bundle = (actor, attemptId) => path.join(systemRoot, "training/practice-archives", key(actor), attemptId);
-  return { root, systemRoot, pins, store, space, projectContext, start, progress, bundle, released, closed, failClose, duringClose, unteachable,
+  // An archived attempt's teacher conversation: in the editor's private state, which no session, agent or Preview reads,
+  // at the path its bundle has below the state root, where every session reads.
+  const transcript = (actor, attemptId) => path.join(systemRoot, "editor-private", "training/practice-archives", key(actor), attemptId,
+    "conversation.json");
+  return { root, systemRoot, pins, store, space, projectContext, start, progress, bundle, transcript, released, closed, failClose, duringClose,
+    unteachable,
     title: code => content.readLesson({ ...pins.practice.topic, lessonCode: code,
       lessonHash: (code === "STEPS-ZERO" ? pins.zero : pins.practice).lesson.hash }).then(value => value.lesson.title) };
 }
@@ -148,8 +153,9 @@ test("archiving keeps one bundle per attempt: its record, its teacher conversati
   assert.deepEqual({ ...saved, archivedAt: undefined }, { schemaVersion: 1, attemptId: lesson.attemptId, learnerKey: key(ALICE),
     pin: f.pins.practice, lessonTitle: await f.title("STEPS-ONE"), reason: "archived", createdAt: record.attempt.createdAt,
     archivedAt: undefined, stepProgress: record.stepProgress });
-  assert.deepEqual(JSON.parse(await readFile(path.join(directory, "conversation.json"), "utf8")), { conversation: lesson.attemptId });
-  await assert.rejects(stat(lesson.thread), { code: "ENOENT" }, "the thread moved into the bundle");
+  assert.deepEqual(JSON.parse(await readFile(f.transcript(ALICE, lesson.attemptId), "utf8")), { conversation: lesson.attemptId });
+  await assert.rejects(stat(path.join(directory, "conversation.json")), { code: "ENOENT" }, "no session reads the conversation in the bundle");
+  await assert.rejects(stat(lesson.thread), { code: "ENOENT" }, "the thread moved into the archive's private place");
   const [projectBundle] = await readdir(path.join(directory, "project", lesson.slug));
   assert.ok((await stat(path.join(directory, "project", lesson.slug, projectBundle))).isDirectory());
 
@@ -164,6 +170,7 @@ test("archiving keeps one bundle per attempt: its record, its teacher conversati
   assert.deepEqual(await f.space.deleteArchive({ actor: ALICE, attemptId: lesson.attemptId }),
     { ok: true, attemptId: lesson.attemptId, removed: true });
   assert.deepEqual(await f.space.list(ALICE), { current: null, archived: [] });
+  await assert.rejects(stat(path.dirname(f.transcript(ALICE, lesson.attemptId))), { code: "ENOENT" }, "its conversation goes with it");
 });
 
 test("a lesson without a practice project (Lesson 0) archives its record and conversation only", async t => {
@@ -173,7 +180,8 @@ test("a lesson without a practice project (Lesson 0) archives its record and con
   assert.deepEqual((await f.space.list(ALICE)).current, { attemptId: lesson.attemptId,
     lesson: { code: "STEPS-ZERO", title: "Set yourself up" }, status: "in-progress" });
   await f.space.closeAttempt({ actor: ALICE, attemptId: lesson.attemptId, archive: true, reason: "archived" });
-  assert.deepEqual((await readdir(f.bundle(ALICE, lesson.attemptId))).sort(), ["attempt.json", "conversation.json"]);
+  assert.deepEqual(await readdir(f.bundle(ALICE, lesson.attemptId)), ["attempt.json"]);
+  assert.equal((await stat(f.transcript(ALICE, lesson.attemptId))).isFile(), true);
   assert.equal((await f.progress(ALICE)).attempts[0].ended.reason, "archived");
   assert.deepEqual(f.closed, []);
   const [archived] = (await f.space.list(ALICE)).archived;
@@ -252,8 +260,8 @@ test("only the newest archives keep their practice project; records, conversatio
   const second = await f.start(ALICE);
   await archive(second);
   assert.deepEqual(await projects(), [[second.attemptId, true], [zero.attemptId, false], [first.attemptId, false]]);
-  assert.deepEqual((await readdir(f.bundle(ALICE, first.attemptId))).sort(), ["attempt.json", "conversation.json"],
-    "the oldest archive keeps its record and conversation");
+  assert.deepEqual(await readdir(f.bundle(ALICE, first.attemptId)), ["attempt.json"], "the oldest archive keeps its record");
+  assert.equal((await stat(f.transcript(ALICE, first.attemptId))).isFile(), true, "and its conversation");
 
   const current = await f.start(ALICE);
   assert.equal(await f.space.exists({ actor: ALICE, attemptId: current.attemptId }), true, "the lesson in progress keeps its project");
@@ -297,6 +305,7 @@ test("a close that stops part-way keeps the lesson in progress and resumes, by a
   await assert.rejects(f.space.closeAttempt({ actor: ALICE, attemptId: second.attemptId, archive: true, reason: "archived" }));
   assert.equal((await f.space.closeAttempt({ actor: ALICE, attemptId: second.attemptId, archive: false, reason: "deleted" })).closed, true);
   await assert.rejects(stat(f.bundle(ALICE, second.attemptId)), { code: "ENOENT" });
+  await assert.rejects(stat(path.dirname(f.transcript(ALICE, second.attemptId))), { code: "ENOENT" });
   assert.deepEqual((await f.space.list(ALICE)).archived.map(value => value.attemptId), [lesson.attemptId]);
 });
 
@@ -322,8 +331,7 @@ test("the close holds the preparation barrier and releases the thread only once 
   assert.deepEqual(await f.space.closeAttempt({ actor: ALICE, attemptId: lesson.attemptId, archive: true, reason: "archived" }),
     { ok: true, attemptId: lesson.attemptId, closed: false });
   await assert.rejects(stat(lesson.thread), { code: "ENOENT" });
-  assert.deepEqual(JSON.parse(await readFile(path.join(f.bundle(ALICE, lesson.attemptId), "conversation.json"), "utf8")),
-    { conversation: lesson.attemptId });
+  assert.deepEqual(JSON.parse(await readFile(f.transcript(ALICE, lesson.attemptId), "utf8")), { conversation: lesson.attemptId });
 });
 
 test("a damaged attempt.json leaves that archive out, never the whole list", async t => {

@@ -12,6 +12,7 @@ import * as stateUpgrades from "../../packages/vibe64-core/src/server/stateUpgra
 const REVISIONS_ID = "20261130-chat-history-revisions";
 const MOVE_ID = "20261201-private-secret-stores";
 const REMOVAL_ID = "20261202-former-secret-stores-removed";
+const TRANSCRIPTS_ID = "20261203-archived-learn-transcripts";
 
 /**
  * Whether release 19 or 20 starts on a ledger: their readLedger's check, word for word (stateUpgrades.js at
@@ -32,16 +33,16 @@ async function stateBeforeRevisions(t) {
   const ledgerPath = path.join(systemRoot, "editor-private/upgrades/applied.json");
   const baseline = JSON.parse(await readFile(ledgerPath, "utf8"));
   const ids = baseline.applied.map(entry => entry.id);
-  assert.deepEqual(ids.slice(-3), [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
-  const ledger = { version: 1, applied: baseline.applied.slice(0, -3) };
+  assert.deepEqual(ids.slice(-4), [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID]);
+  const ledger = { version: 1, applied: baseline.applied.slice(0, -4) };
   await writeFile(ledgerPath, JSON.stringify(ledger));
   return {
     systemRoot,
     ledgerPath,
     readLedger: async () => JSON.parse(await readFile(ledgerPath, "utf8")),
     // Release 20 knows every upgrade up to the stores' move; release 19 every one before it.
-    release20Ids: ids.slice(0, -1),
-    release19Ids: ids.slice(0, -2)
+    release20Ids: ids.slice(0, -2),
+    release19Ids: ids.slice(0, -3)
   };
 }
 
@@ -57,7 +58,7 @@ test("an apply records an upgrade as begun before its first change, which releas
   };
   // The check records nothing.
   assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, report() {},
-    upgradeChatHistoryRevisions: revisions(false) })).pending, [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
+    upgradeChatHistoryRevisions: revisions(false) })).pending, [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID]);
   assert.ok(earlierReleaseAccepts(await f.readLedger(), f.release19Ids));
 
   await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
@@ -74,16 +75,16 @@ test("an apply records an upgrade as begun before its first change, which releas
   // A check of the begun state names it pending; the next apply runs it again, then the rest, and records each.
   const messages = [];
   assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, report: (level, message) => messages.push(message),
-    upgradeChatHistoryRevisions: revisions(false) })).pending, [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
+    upgradeChatHistoryRevisions: revisions(false) })).pending, [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID]);
   assert.ok(messages.some(message => message.includes(`${REVISIONS_ID} began in an earlier apply that stopped`)), messages.join("\n"));
   runs.length = 0;
   seen.length = 0;
   assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
-    upgradeChatHistoryRevisions: revisions(false) })).applied, [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
+    upgradeChatHistoryRevisions: revisions(false) })).applied, [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID]);
   assert.deepEqual(runs, [false, true]);
   assert.equal(seen[0].begunAt, stopped.applied.at(-1).begunAt, "the resumed upgrade keeps its first begun time");
   const done = await f.readLedger();
-  assert.deepEqual(done.applied.slice(-3).map(entry => entry.id), [REVISIONS_ID, MOVE_ID, REMOVAL_ID]);
+  assert.deepEqual(done.applied.slice(-4).map(entry => entry.id), [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID]);
   for (const entry of done.applied) {
     assert.deepEqual(Object.keys(entry).sort(), ["completedAt", "id"]);
   }
