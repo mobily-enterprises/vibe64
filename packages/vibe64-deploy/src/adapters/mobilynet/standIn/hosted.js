@@ -23,7 +23,8 @@ import { linkKeys, linkValues } from "./environment.js";
 // machine already is that size. Tags are set at create and replaced whole by a PATCH (`200`, no operation, when
 // nothing else changes), and a list filters by them (`tag=name:value`). Its machine counts against the project's
 // machines, vCPU, memory and disk quotas, and a project at its spending cap makes none and resizes none up (M12, M13:
-// `world.admit`). Faults: `neverBoots` (a hosted service stays `creating`) and `noCapacity`.
+// `world.admit`). Faults: `neverBoots` (a hosted service stays `creating`), `linksFail` (a link's credential sync fails:
+// it is `failed`, with mobilynet's error) and `noCapacity`.
 // STAND-IN ONLY: a link's consumer is an App Service alone (a mobilynet machine's app or another hosted service is refused `422`); a
 // link makes no allow rule; a restore (`fromBackup`) is refused; an operation is answered within the hosted service's
 // answers only; health has no metrics, and backups are on with no point yet.
@@ -31,6 +32,8 @@ import { linkKeys, linkValues } from "./environment.js";
 const MACHINE_NAME = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/u;
 const HELD = Object.freeze(["issuing", "active", "failed"]);
 const MAX_LINKS = 10;
+// A failed credential sync's error on the links it was issuing (hostedLinks.js credentialsEndOf).
+const CREDENTIALS_FAILED = Object.freeze({ code: "credentials_failed", message: "The credential sync failed." });
 // hostedLinks.js make's refusal while a move can't be checked yet: asked again once that refresh is building.
 const NOT_READ_WORDS = "The release it is moving to isn't read yet (its refresh is queued or starting): try again once that refresh is building; "
   + "its build reads the release first.";
@@ -473,6 +476,9 @@ function createStandInHosted(world, { services, prices }) {
     return answer(started ? 202 : 200, { hostedService: view(one), operation: started });
   }
 
+  /** Whether the `linksFail` fault fails a link as it is issued. @param {any} link */
+  const linkFails = (link) => (typeof faults.linksFail === "function" ? faults.linksFail(linkView(link)) === true : faults.linksFail === true);
+
   /** Moves every hosted service and link one step on. */
   function advance() {
     for (const one of hosted.values()) {
@@ -486,7 +492,8 @@ function createStandInHosted(world, { services, prices }) {
       }
       if (one.state !== "running") continue;
       for (const entry of linksOf(one.id)) {
-        if (entry.state === "issuing") Object.assign(entry, { state: "active", activeAt: at(), changedAt: at() });
+        if (entry.state === "issuing" && linkFails(entry)) Object.assign(entry, { state: "failed", error: { ...CREDENTIALS_FAILED }, changedAt: at() });
+        else if (entry.state === "issuing") Object.assign(entry, { state: "active", activeAt: at(), changedAt: at() });
         else if (entry.state === "revoking") Object.assign(entry, { state: "revoked", revokedAt: at(), changedAt: at() });
       }
     }

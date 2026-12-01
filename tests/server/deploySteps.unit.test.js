@@ -2100,6 +2100,41 @@ test("a Deploy asked to stop while a refresh it held waits stops it: past its bu
   assert.deepEqual(standIn.services.taskInstances(computersId), [], "nor its migrations' task");
 });
 
+test("a link that fails while its service's refresh is held stops the Deploy, naming the resource and mobilynet's error: each refresh it held ends with nothing started, the failed link is removed, and the next Deploy links it again", async () => {
+  const { standIn, run, record } = setup();
+  // The files' credential sync fails for each link issued while the fault is on (mobilynet's credentials_failed).
+  standIn.faults.linksFail = (link) => link.interface === "s3";
+  const first = await run({ record, commit: "c1" });
+  standIn.faults.linksFail = false;
+  assert.equal(first.outcome, "failed", `the Deploy ended ${first.outcome}: ${first.message ?? "no failure"}`);
+  const named = /^(web|computers) was not started/u.exec(first.message)?.[1];
+  assert.equal(first.message, `${named} was not started: its link to files failed at mobilynet (The credential sync failed.). `
+    + `Its update, held for its links, was ended with nothing of it started, and the link removed: the next Deploy links ${named} to files again.`);
+  const { items } = first.record;
+  const filesId = items["resource.files"].id;
+  const namedId = items[`service.${named}`].id;
+  settle(standIn);
+  const made = ["computers", "web"].filter((service) => items[`service.${service}`]);
+  for (const service of made) {
+    const id = items[`service.${service}`].id;
+    assert.deepEqual(standIn.services.refreshes(id).map((one) => one.state), ["aborted"], `${service}'s held refresh was ended`);
+    assert.deepEqual([standIn.services.instances(id), standIn.services.taskInstances(id)], [[], []], `nothing of ${service} started`);
+  }
+  const failed = standIn.hosted.service(filesId).links.filter((link) => link.consumer.id === namedId);
+  assert.deepEqual(failed.map((link) => [link.state, link.error?.code]), [["revoked", "credentials_failed"]], "the failed link was removed");
+  assert.equal(items["resource.files"].links?.[named], undefined, "the record holds no link of files to it");
+
+  const second = await run({ record: first.record, commit: "c1" });
+  assert.equal(second.outcome, "live", second.message);
+  assertLinkedAndServing(standIn, second.record);
+  assert.notEqual(second.record.items["resource.files"].links[named], failed[0].id, "files is linked to it again, by a new link");
+  for (const service of ["computers", "web"]) {
+    const id = second.record.items[`service.${service}`].id;
+    assert.ok(standIn.services.instances(id).every((one) => withResources(one) && one.removedReason !== "link_changed"),
+      `every instance of ${service} started with both resources`);
+  }
+});
+
 test("a record made again from labels, which holds no links, takes up the links mobilynet holds", async () => {
   const { standIn, adapter, run, record } = setup();
   const first = await run({ record, commit: "c1" });

@@ -46,6 +46,9 @@ import { createStandInSignRequests } from "./standIn/signRequests.js";
 //                      `true`, every one; a function of the instance (its version, settings and secrets), those it
 //                      answers true for, as an app that refuses a setting's value as it boots
 //   neverBoots         new hosted services stay `creating`
+//   linksFail          a link's credential sync fails as it is issued: the link is `failed`, its `error` mobilynet's
+//                      `{ code: "credentials_failed", message }` (hostedLinks.js credentialsEndOf); `true`, every link
+//                      issued while it is on; a function of the link's view, those it answers true for
 //   releaseBuildFails  a release's build fails, and a refresh onto it fails app_build_failed: `true`, its build
 //                      command exited; `{ code, message }`, that failure, the refresh naming its message too
 //   buildsWait         a release's new build stays `queued` until this is off, its read's `waiting` saying why: `true`,
@@ -89,7 +92,7 @@ const QUOTAS = Object.freeze(Object.keys(DEFAULT_LIMITS));
 // Each quota's unit, as mobilynet's machines.js QUOTAS name them.
 const QUOTA_UNITS = Object.freeze({ machines: "machines", vcpus: "vCPU", memoryGib: "GiB of RAM", diskGib: "GiB of data disk" });
 const FAULTS = Object.freeze([
-  "down", "noCapacity", "instancesUnhealthy", "neverBoots", "releaseBuildFails", "buildsWait", "instantBuilds", "releaseTaskFails", "olderHost",
+  "down", "noCapacity", "instancesUnhealthy", "neverBoots", "linksFail", "releaseBuildFails", "buildsWait", "instantBuilds", "releaseTaskFails", "olderHost",
   "switchBack", "hostNotUpdated", "noOverview", "overviewTooLarge"
 ]);
 // The bodies the stand-in reads as an upload's bytes: a release's tarball, gzip or (a prebuilt release) plain.
