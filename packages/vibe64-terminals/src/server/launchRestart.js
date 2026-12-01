@@ -1,9 +1,9 @@
 // Whether a running Preview must restart: the source baseline recorded at launch and what changed since.
 
 import crypto from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { runVibe64Command } from "@local/vibe64-execution/server";
+import { isBeneathRefusal, readFileBeneath, statBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import {
   launchRestartRulesMatcher,
   normalizeLaunchRestartPath,
@@ -106,14 +106,17 @@ async function fileContentSignature(root = "", relativePath = "") {
   if (!pathInsideOrEqual(root, absolutePath)) {
     return "outside";
   }
+  // The source is the session's to change: a link is followed only while it stays in it (filesBeneath).
+  const below = path.relative(path.resolve(root), absolutePath).split(path.sep).join("/");
   try {
-    const stats = await stat(absolutePath);
+    const stats = await statBeneath(root, below);
     if (!stats.isFile()) {
       return stats.isDirectory() ? "directory" : "other";
     }
-    const content = await readFile(absolutePath);
+    const content = await readFileBeneath(root, below);
     return crypto.createHash("sha256").update(content).digest("hex");
   } catch (error) {
+    if (isBeneathRefusal(error)) return "outside";
     return error?.code === "ENOENT" ? "missing" : "unreadable";
   }
 }
