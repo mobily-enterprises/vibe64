@@ -133,8 +133,11 @@ it. Work the agent's own tool keeps in its background mode is still that
 command running.
 
 Each execution the helper starts for the daemon or a person also runs in a
-process space of its own (`PrivatePIDs=yes` in `accountUnitLines`, systemd 257
-or later; managed hosts run 259). Every session runs as the daemon, so before,
+process space of its own (`PrivatePIDs=yes` in `accountUnitLines`). The
+setting needs systemd 257 or later, which every supported managed host has
+(they run systemd 259), so the helper sets it without a condition; an older
+systemd would refuse the property and start no execution at all. Every session
+runs as the daemon, so before,
 one session's commands, agents, terminals and Previews could list another's
 processes (`ps`, `/proc`: their command lines and environments) and signal
 them. Now each lists only its own: its runner (`run-managed`) is that space's
