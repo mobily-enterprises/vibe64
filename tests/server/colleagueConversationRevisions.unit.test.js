@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -33,7 +33,7 @@ function colleagueRecords(file, record = emptyRecord()) {
   });
   const state = { file, record, saving: Promise.resolve(), browserObservers: new Set() };
   conversationOwners.set(OWNER, state);
-  return { storage: records.storage, state };
+  return { storage: records.storage, persist: records.persist, state };
 }
 
 async function exchange(storage, number, question, answer) {
@@ -116,4 +116,27 @@ test("a development copy of a Colleague chat keeps its revisions, so the cursors
     "The copy's revision follows the original's, so a cursor saved in the original reads the copy's changes.");
   assert.deepEqual((await storage.read(OWNER, (transaction) => transaction.readChangesAfter(revision))).turns.map((turn) => turn.turnId),
     ["000002"], "Only the turn the copy changed reads as changed after the original's revision.");
+});
+
+// Each save rewrites the whole record durably: a new file renamed over the old one, which a busy disk delays. A
+// 24-response Colleague turn saves its record about 25 times a response, JSKIT's storage after each of its
+// transactions and the service after each of its changes, and about one save in five changes nothing.
+test("a Colleague save that changes nothing leaves the saved file as it is, and one that changes something writes it", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-colleague-saves-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, "colleague.json");
+  const { storage, persist, state } = colleagueRecords(file);
+  await exchange(storage, 1, "Question", "Answer");
+  const saved = await stat(file, { bigint: true });
+
+  // Checked after each save: a new file never takes the number of the file still in place.
+  await persist(state);
+  assert.equal((await stat(file, { bigint: true })).ino, saved.ino, "the service's save of the unchanged record wrote no new file");
+  await storage.write(OWNER, async () => {});
+  assert.equal((await stat(file, { bigint: true })).ino, saved.ino, "a storage transaction that changed nothing wrote no new file");
+
+  state.record.status = "ready";
+  await persist(state);
+  assert.notEqual((await stat(file, { bigint: true })).ino, saved.ino, "a save of a changed record writes it");
+  assert.equal(JSON.parse(await readFile(file, "utf8")).status, "ready");
 });
