@@ -216,9 +216,11 @@ function nextStep({ plan, needs, record, observed, release }) {
     && thing.version === item.release.version && !thing.lastError;
 
   // A setting a service requires that the Production Env has no value for (a generated secret it doesn't hold) would
-  // fail the release or the App Service requiring it, so the Deploy says so before it changes anything.
-  const held = { ...release.env, ...Object.fromEntries((release.secretRefs ?? []).map((ref) => [ref.name, ""])) };
+  // fail the release or the App Service requiring it, so the Deploy says so before it changes anything. A secret the
+  // provider holds holds it only for the services it goes to (deploySecrets.js secretRefsByService), as missingSecrets says.
   for (const service of needs.services) {
+    const refs = release.secretRefsByService?.[service.id] ?? release.secretRefs ?? [];
+    const held = { ...release.env, ...Object.fromEntries(refs.map((ref) => [ref.name, ""])) };
     const missing = requiredWithoutValue(release.settings[service.id], held, service.reaches.map((reach) => reach.setting));
     if (missing.length > 0) {
       return { kind: "failed", message: `${service.id} requires ${missing.join(", ")}, which the Production Env has no value for: `
