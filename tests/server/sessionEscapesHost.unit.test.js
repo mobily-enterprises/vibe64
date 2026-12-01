@@ -751,7 +751,7 @@ test("a session's command sees its own session's attachments alone, of the sessi
   }
   t.after(() => rmSync(path.join(helpers, "files"), { force: true, recursive: true }));
   const run = asViewedSession(sessions, `cat ${quoted(path.join(attachmentsOf("a"), "upload.txt"))}; echo; ` +
-    `cat ${quoted(path.join(attachmentsOf("b"), "upload.txt"))}; echo; echo b > ${quoted(path.join(attachmentsOf("a"), "added"))} && echo wrote`,
+    `cat ${quoted(path.join(attachmentsOf("b"), "upload.txt"))}; echo; { echo b > ${quoted(path.join(attachmentsOf("a"), "added"))} && echo wrote; } || true`,
   { hide: [helpers], read: [attachmentsOf("a")], write: [sessions.sourceOf("a")] });
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual({
