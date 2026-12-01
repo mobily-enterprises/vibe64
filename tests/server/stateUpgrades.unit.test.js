@@ -414,17 +414,20 @@ test("unsupported ledger histories prevent state writes", async t => {
   }
 });
 
-test("an existing apply lock is never stolen or removed", async t => {
+test("an existing apply lock is never stolen or removed, and the check refuses it as its apply does", async t => {
   const f = await fixture(t);
   await f.marker();
   const lockPath = f.lockPath;
   await mkdir(path.dirname(lockPath), { recursive: true });
   await writeFile(lockPath, "other process");
+  await assert.rejects(f.run(), /lock exists/);
   await assert.rejects(f.run(true), /lock exists/);
   assert.equal(await readFile(lockPath, "utf8"), "other process");
   assert.equal(await readCodexLoginId(f.systemRoot), "");
 });
 
+// The check reads the lock as its apply would and takes nothing: it passes a lock its apply takes over, and refuses
+// one its apply refuses, before a host writes anything that its apply's refusal would leave behind.
 test("an apply lock whose process is gone (an earlier boot's, exited, or its pid reused) is taken over; a running one's is kept", async t => {
   const bootId = await readFile("/proc/sys/kernel/random/boot_id", "utf8").then(text => text.trim(), () => null);
   if (!bootId) {
@@ -449,9 +452,12 @@ test("an apply lock whose process is gone (an earlier boot's, exited, or its pid
     await mkdir(upgradeRoot, { recursive: true });
     await writeFile(path.join(upgradeRoot, "apply.lock"), JSON.stringify(holder));
     if (gone) {
+      assert.deepEqual((await f.run()).pending, upgradeIds, name);
+      assert.equal(await readFile(path.join(upgradeRoot, "apply.lock"), "utf8"), JSON.stringify(holder), `${name}: the check takes nothing`);
       assert.deepEqual((await f.run(true)).applied, upgradeIds, name);
       assert.deepEqual((await readdir(upgradeRoot)).filter(entry => entry.startsWith("apply.lock")), [], name);
     } else {
+      await assert.rejects(f.run(), /lock exists, and the process it names is still running/u, `${name}: check`);
       await assert.rejects(f.run(true), /lock exists, and the process it names is still running/u, name);
       assert.equal(await readFile(path.join(upgradeRoot, "apply.lock"), "utf8"), JSON.stringify(holder), name);
       assert.equal(await readCodexLoginId(f.systemRoot), "", name);
