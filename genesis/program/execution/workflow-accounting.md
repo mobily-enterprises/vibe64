@@ -732,10 +732,9 @@ session's temporary folder, and the view's `write` and `read` folders. Root
 checks each first: below a hidden folder, reached through no link, the
 daemon's own, never in or above the editor's private state, the payload folder,
 the sessions' given values or the services folder, never a managed service's,
-and never a whole folder of the services (every project's or session's); the
+and a whole folder of the services only one the settings name for sessions; the
 working folder must lie in a bound folder. A viewed unit gets no services folder
-back whole, only what its view names: `sqlite/<database>/`, one database's own
-folder, and its own session's speech token's folder. Only the daemon's (and its sessions')
+back whole, only what its view names. Only the daemon's (and its sessions')
 job, Preview, terminal and browser executions may name a view
 (`parseExecutionView`; the request's `view`, `request.js`). The editor names it
 with `sessionExecutionView` (Terminals): an agent's command gets its session's
@@ -755,8 +754,9 @@ the Preview's managed browser, Workspace setup, packaging and training checks
 name none and keep the folders they always saw, the private parts hidden; one
 of them could swap a folder a later viewed unit binds for a link between root's
 check and the mount. A tool's settings in the home (`VIBE64_SESSION_HOME_FOLDERS`)
-and the package caches are every session's, writable; a unit that names no view
-still gets back whole each services folder the settings name for sessions.
+and the package caches are every session's, writable, and so is a whole
+services folder the settings name for sessions (a host's SQLite databases, until
+each lies in a folder of its own).
 `tests/server/executionView.unit.test.js` covers the view's lines and refusals,
 `tests/server/sessionExecutionView.unit.test.js` the editor's views and the
 request's checks, and `tests/server/sessionEscapesHost.unit.test.js` each reach

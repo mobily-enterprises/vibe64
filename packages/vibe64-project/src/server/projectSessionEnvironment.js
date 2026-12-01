@@ -25,9 +25,7 @@ import { envScope } from "./projectEnvironment.js";
  * The folders of the files the host's managed resources name in the environment (a project's SQLite database, a
  * session's speech token), which a session's executions get back where the host shows each only its own folders
  * (vibe64-terminals' sessionExecutionView.js): a database's writable, since SQLite writes its journal beside it, every
- * other read-only. A host keeps each database in a folder of its own (sqlite/<database>/), and the exec helper binds
- * no whole service folder, so a database still directly in sqlite/ starts nothing. Only the host's values count, never
- * one a person or a session set.
+ * other read-only. Only the host's values count, never one a person or a session set.
  * @param {{ platformEnvironment?: Record<string, string>, platformEnvironmentSources?: Record<string, string> }} resolved
  */
 function managedResourceFolders({ platformEnvironment = {}, platformEnvironmentSources = {} }) {

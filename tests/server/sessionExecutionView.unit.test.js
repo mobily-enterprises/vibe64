@@ -21,14 +21,14 @@ test("a session's view hides the session helpers' and agents' runtime folders an
       attachmentRoots: ["/projects/shop/sessions/a/source", "/projects/shop", ""],
       env,
       read: [path.join(helpers, "codex-git-command", "a"), "relative"],
-      resourceFolders: { read: ["/services/voice/app/development/a"], write: ["/services/sqlite/shop"] },
+      resourceFolders: { read: ["/services/voice/app/development/a"], write: ["/services/sqlite"] },
       sessionId: "a",
       write: ["/projects/shop/sessions/a/source", "/projects/shop/sessions/a/source/"]
     });
     assert.deepEqual(view, {
       hide: [helpers, "/state/agents"],
       read: [path.join(helpers, "codex-git-command", "a"), attachments("a"), "/services/voice/app/development/a"],
-      write: ["/projects/shop/sessions/a/source", "/services/sqlite/shop"]
+      write: ["/projects/shop/sessions/a/source", "/services/sqlite"]
     });
     // The attachment folder is that session's alone.
     assert.ok(attachments("a").startsWith(path.join(helpers, "files") + path.sep));
@@ -64,10 +64,10 @@ test("only the editor's own account's commands name a view, as lists of absolute
 test("a session's managed resources' folders are those of the host's own file values, a database's writable", () => {
   assert.deepEqual(managedResourceFolders({
     platformEnvironment: {
-      DATABASE_FILE: "/services/sqlite/shop/shop.sqlite",
+      DATABASE_FILE: "/services/sqlite/shop.sqlite",
       SPEECH_TOKEN_FILE: "/services/voice/app/development/a/speech.token",
       SPEECH_URL: "wss://speech.example/listen",
-      DATABASE_COPY: "/services/sqlite/shop/copy.sqlite",
+      DATABASE_COPY: "/services/sqlite/other.sqlite",
       UNNORMALIZED: "/services/../etc/x",
       ROOT: "/"
     },
@@ -77,7 +77,7 @@ test("a session's managed resources' folders are those of the host's own file va
       SPEECH_TOKEN_FILE: "vibe64-host:managed-resource:voice:speech",
       SPEECH_URL: "vibe64-host:managed-resource:voice:speech"
     }
-  }), { read: ["/services/voice/app/development/a"], write: ["/services/sqlite/shop"] });
+  }), { read: ["/services/voice/app/development/a"], write: ["/services/sqlite"] });
   // A person's or a session's own value is never in the host's platform environment.
   assert.deepEqual(managedResourceFolders({}), { read: [], write: [] });
 });

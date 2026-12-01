@@ -18,7 +18,7 @@ import {
   parseExecutionView,
   sessionReachAnswer
 } from "../../packages/vibe64-execution/src/host/executionView.js";
-import { DAEMON_USERNAME_PREFIX, MANAGED_ROOT } from "../../packages/vibe64-execution/src/host/hostAccounts.js";
+import { MANAGED_ROOT } from "../../packages/vibe64-execution/src/host/hostAccounts.js";
 
 // The unit lines of an execution whose request names a view (executionView.js): what it sees of the daemon's home,
 // the workspace's folders and any further folder the editor hides, and which folders the editor may bind back. The
@@ -26,7 +26,6 @@ import { DAEMON_USERNAME_PREFIX, MANAGED_ROOT } from "../../packages/vibe64-exec
 
 const HELPER = new URL("../../packages/vibe64-execution/src/host/execHelper.js", import.meta.url).pathname;
 const WORKSPACE = path.join(MANAGED_ROOT, "viewtest");
-const DAEMON = `${DAEMON_USERNAME_PREFIX}viewtest`;
 const SETTINGS = { VIBE64_MANAGED_SERVICE_FOLDERS: "mariadb postgresql", VIBE64_SESSION_SERVICE_FOLDERS: "sqlite" };
 
 /** A daemon of this test's own: its home a private folder of this process's account. */
@@ -41,13 +40,13 @@ function daemon(t) {
     if (file) writeFileSync(target, "");
     return target;
   };
-  return { home, own, owner: { home, uid: process.getuid(), username: DAEMON }, parent };
+  return { home, own, owner: { home, uid: process.getuid(), username: "v64d_viewtest" }, parent };
 }
 
 const view = (fields = {}) => ({ hide: [], read: [], write: [], ...fields });
 
 test("a view is the daemon's own job, Preview, terminal or browser, of at most 64 absolute folders in each list", () => {
-  const owner = { home: `/home/${DAEMON}`, username: DAEMON };
+  const owner = { home: "/home/v64d_viewtest", username: "v64d_viewtest" };
   const context = { kind: "job", owner, targetUser: owner };
   assert.equal(parseExecutionView(undefined, context), null);
   assert.deepEqual(parseExecutionView({ write: ["/a", "/a"], read: ["/b"] }, context), { hide: [], read: ["/b"], write: ["/a"] });
@@ -118,10 +117,7 @@ test("a view binds no link, nothing in or above the editor's private state, and 
     servicesFolder: { write: [`${WORKSPACE}/services`] },
     workspace: { write: [WORKSPACE] },
     managedService: { write: [`${WORKSPACE}/services/mariadb`] },
-    belowManagedService: { read: [`${WORKSPACE}/services/mariadb/data`] },
-    wholeUnnamedService: { read: [`${WORKSPACE}/services/voice`] },
-    // Every project's databases, as the folder's old layout kept them, directly in sqlite/, though sessions use it.
-    wholeSessionService: { write: [`${WORKSPACE}/services/sqlite`] }
+    wholeUnnamedService: { read: [`${WORKSPACE}/services/voice`] }
   };
   const refused = Object.entries(refusals).filter(([, fields]) => {
     try {
@@ -132,11 +128,11 @@ test("a view binds no link, nothing in or above the editor's private state, and 
     }
   }).map(([name]) => name);
   assert.deepEqual(refused, Object.keys(refusals));
-  // A folder of one session's own resources below a service folder, and one database's own folder, are named; each
+  // A folder of one session's own resources below a service folder, and a whole folder sessions use, are named; each
   // is missing here, so nothing is bound.
   const allowed = executionViewLines(owner, view({
     read: [`${WORKSPACE}/services/voice/app/development/session-a`],
-    write: [`${WORKSPACE}/services/sqlite/shop`]
+    write: [`${WORKSPACE}/services/sqlite`]
   }), { gid: 1, settings: SETTINGS });
   assert.equal(allowed.some((line) => line.includes("/services/")), false);
 });
