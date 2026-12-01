@@ -124,4 +124,27 @@ skipped=$(sed -n 's/^ℹ skipped \([0-9]*\)$/\1/p' "$log")
 rm -f "$log"
 [ "$status" = 0 ] || { echo "proof: failed (exit $status)" >&2; exit 1; }
 [ "${passed:-0}" -ge 1 ] && [ "${skipped:-1}" = 0 ] || { echo "proof: did not run (pass ${passed:-?}, skipped ${skipped:-?})" >&2; exit 1; }
-echo "proof: passed ($passed tests, none skipped)"
+
+# A host that is itself a system container, with a user namespace of its own and its image read-only: the process space
+# the helper gives each execution (accountUnitLines' PrivatePIDs=) needs the container's systemd to mount a fresh /proc
+# there, which systemd.exec(5) says a masked /proc refuses an unprivileged user manager. Here the VM's own image boots
+# that way (systemd-nspawn's own user namespace, files not remapped, root read-only) and starts a unit with it, as root
+# would start the helper's, which must see itself as PID 1.
+echo "proof: booting the VM's own image as a system container with a user namespace of its own"
+I exec "$vm" -- bash -euo pipefail -c "
+  DEBIAN_FRONTEND=noninteractive apt-get -qq update > /dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get -qq install -y systemd-container > /dev/null
+  systemd-run --quiet --unit=v64-guest --service-type=notify --property=Delegate=yes --property=TimeoutStartSec=240 \\
+    systemd-nspawn --quiet --directory=/ --volatile=state --read-only --private-users=524288:65536 \\
+    --private-users-ownership=off --keep-unit --register=no --notify-ready=yes --private-network --boot
+  supervisor=\$(systemctl show --property=MainPID --value v64-guest)
+  init=\$(cut -d' ' -f1 /proc/\$supervisor/task/\$supervisor/children)
+  [ \"\$(cat /proc/\$init/comm)\" = systemd ] || { echo \"proof: the container's first process is not systemd\" >&2; exit 1; }
+  echo \"proof: the container's systemd is \$(nsenter --target \$init --all systemctl is-system-running || true)\"
+  seen=\$(nsenter --target \$init --all systemd-run --quiet --wait --pipe --collect --uid=nobody --property=PrivatePIDs=yes \\
+    /bin/cat /proc/1/comm)
+  echo \"proof: in the container, a unit with its own process space reads its PID 1 as: \$seen\"
+  systemctl stop v64-guest
+  [ \"\$seen\" = cat ]
+" || { echo "proof: an execution's process space failed inside a system container" >&2; exit 1; }
+echo "proof: passed ($passed tests, none skipped, and an execution's process space inside a system container)"

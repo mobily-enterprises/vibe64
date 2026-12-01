@@ -55,6 +55,14 @@ Inside the VM, `run.sh` makes by hand what a managed host's setup would make:
   show it reads the first and not the editor, and that a session, in its own
   process space, reads neither.
 
+Then the VM boots its own image as a system container (`systemd-nspawn` with
+a user namespace of its own, files not remapped, the root read-only), as a
+host that is itself a container runs, and starts a unit with the process space
+the helper gives each execution (`PrivatePIDs=yes`), which must see itself as
+PID 1: `systemd.exec(5)` says an unprivileged user manager is refused one when
+`/proc` is masked, as `systemd-nspawn` masks it, and a host refused one would
+start no execution at all.
+
 The proof covers public's helper and the units it starts on a real systemd and
 kernel. It does not prove how a host makes the account, its folders or its sudo
 rule.
