@@ -4,6 +4,7 @@ import { gzipSync } from "node:zlib";
 
 import { vibe64DeploymentInspection } from "../../packages/vibe64-genesis/src/server/applicationDeployment.js";
 import { preferredAlternative, resourceKindIsDatabase } from "../../packages/vibe64-project/src/server/resourceEnvironment.js";
+import { accountIdOf } from "../../packages/vibe64-deploy/src/adapters/google/names.js";
 import { createMobilynetClient } from "../../packages/vibe64-deploy/src/adapters/mobilynet/client.js";
 import { servicePackages } from "../../packages/vibe64-deploy/src/adapters/mobilynet/declaration.js";
 import { createMobilynetAdapter } from "../../packages/vibe64-deploy/src/adapters/mobilynet/index.js";
@@ -24,7 +25,8 @@ import { world } from "./vibe64DeployStandInHelpers.js";
 // any change, the generated secrets and the setup code made once at the provider, each service given its own secrets as
 // its refresh starts (never a value of its own), a Set reaching Production at the next Deploy, and release A's first
 // Deploy taking the services' own copies off once. No value is in a report, the record, the request log or onRequest's
-// entries. AWS and Google, which wire exactly the references a service is given, show each service given its own alone.
+// entries. AWS and Google, which wire exactly the references a service is given, show each service given its own alone,
+// read by its own role or account alone, a scope narrowed taking that read away once the Deploy is live.
 
 const network = refuseNetwork();
 const DOMAIN = "memobot.example.com";
@@ -253,7 +255,7 @@ const WORKERS_SETUP = "workerssetupsentinel5e1a9c";
 /** The steps of a Deploy that give a service its values or a release: none where the provider runs what was listed. */
 const givingSteps = (done) => done.steps.filter((step) => /^(putSettings|releaseService|createService|uploadRelease)\b/u.test(step));
 
-test("AWS through the engine: each secret made once and given at its listed version to its own services alone, a Set rolled where it goes, a scope's change reaching the service it adds or takes away, VIBE64DEPLOYED on what runs", async () => {
+test("AWS through the engine: each secret made once and given at its listed version to its own services alone, read by their roles alone, a Set rolled where it goes, a scope's change reaching the service it adds or takes away and its read, VIBE64DEPLOYED on what runs", async () => {
   const { standIn, client, adapter, run, record } = awsWorld();
   const secrets = adapter.secretsOf({ deploymentId: record.deploymentId, app: record.app });
   await secrets.set("MAIL_PASSWORD", "mail-first", { idempotencyKey: "mail-1" });
@@ -263,6 +265,8 @@ test("AWS through the engine: each secret made once and given at its listed vers
   const group = `v64-${record.deploymentId.slice(-8)}-service-workers`;
   const running = (name) => ["shop-web", group].map((service) => standIn.environmentOf(service).env[name]);
   const describe = (name) => client.json("secretsmanager", "DescribeSecret", { SecretId: `vibe64/${record.deploymentId}/secrets/${name}` });
+  // Whether a task or machine each service starts could read a secret, with the role it starts with.
+  const reads = (name) => ["shop-web", group].map((service) => standIn.mayRead(service, `vibe64/${record.deploymentId}/secrets/${name}`));
   const listed = await secrets.list();
   assert.deepEqual(listed.map((one) => one.name), WORKERS_SECRETS);
   // The generated secret is every service's; the setup code and the mail password, which no scope names, web's alone.
@@ -270,6 +274,8 @@ test("AWS through the engine: each secret made once and given at its listed vers
   const [session] = running("SESSION_SECRET");
   assert.match(session, /^[A-Za-z0-9_-]{43}$/u);
   assert.deepEqual(running("SESSION_SECRET"), [session, session]);
+  // Each service's role reads its own secrets alone: workers' can't read web's mail password or setup code.
+  assert.deepEqual([reads("MAIL_PASSWORD"), reads("SETUP_CODE"), reads("SESSION_SECRET")], [[true, false], [true, false], [true, true]]);
   // No service holds a secret of its own (`…/services/<item>`), and each version the services run is pinned by the adapter.
   assert.deepEqual(standIn.view().secrets.filter((one) => one.name.includes("/services/")).map((one) => one.name), []);
   for (const one of listed) assert.ok((await describe(one.name)).VersionIdsToStages[one.revision].includes("VIBE64DEPLOYED"), one.name);
@@ -288,16 +294,17 @@ test("AWS through the engine: each secret made once and given at its listed vers
   // The host's scope gives the mail password to workers too, then takes it away: each reaches workers alone.
   const widened = await run({ record: rolled.record, commit: "c1", ...WORKERS_PLAIN, secrets: { scope: { MAIL_PASSWORD: ["web", "workers"] } } });
   assert.equal(widened.outcome, "live", widened.message);
-  assert.deepEqual([givingSteps(widened), running("MAIL_PASSWORD")], [["putSettings workers"], ["mail-second", "mail-second"]]);
+  assert.deepEqual([givingSteps(widened), running("MAIL_PASSWORD"), reads("MAIL_PASSWORD")], [["putSettings workers"], ["mail-second", "mail-second"], [true, true]]);
   const narrowed = await run({ record: widened.record, commit: "c1", ...WORKERS_PLAIN, secrets: {} });
   assert.equal(narrowed.outcome, "live", narrowed.message);
   assert.deepEqual([givingSteps(narrowed), running("MAIL_PASSWORD")], [["putSettings workers"], ["mail-second", undefined]]);
+  assert.deepEqual(reads("MAIL_PASSWORD"), [true, false], "once live, workers' role reads the mail password no more");
   const same = await run({ record: narrowed.record, commit: "c1", ...WORKERS_PLAIN, secrets: {} });
   assert.equal(same.outcome, "live", same.message);
   assert.deepEqual(givingSteps(same), []);
 });
 
-test("Google through the engine: each secret made once and given at its listed version to its own services alone, a Set rolled where it goes, a scope's change reaching the service it adds or takes away, older versions destroyed once live", async () => {
+test("Google through the engine: each secret made once and given at its listed version to its own services alone, read by their accounts alone, a Set rolled where it goes, a scope's change reaching the service it adds or takes away and its read, older versions destroyed once live", async () => {
   const { standIn, adapter, run, record } = googleWorld();
   const secrets = adapter.secretsOf({ deploymentId: record.deploymentId, app: record.app });
   await secrets.set("MAIL_PASSWORD", "mail-first", { idempotencyKey: "mail-1" });
@@ -305,12 +312,16 @@ test("Google through the engine: each secret made once and given at its listed v
   assert.equal(first.outcome, "live", first.message);
   const running = (name) => ["shop-web", "shop-workers"].map((service) => standIn.environmentOf(service)[name]);
   const versions = (name) => standIn.platform.secretVersions(`${record.deploymentId}-${name}`).map((one) => [one.version, one.state]);
+  // Whether each service's own account reads a secret, by the secret's policy.
+  const reads = (name) => ["shop-web", "shop-workers"].map((service) => (standIn.policy(`secrets/${record.deploymentId}-${name}`).bindings ?? [])
+    .some((binding) => binding.role === "roles/secretmanager.secretAccessor" && binding.members.includes(`serviceAccount:${accountIdOf(service)}@${standIn.project}.iam.gserviceaccount.com`)));
   assert.deepEqual((await secrets.list()).map((one) => one.name), WORKERS_SECRETS);
   // The generated secret is every service's; the setup code and the mail password (its Env entry declares it web's), web's alone.
   assert.deepEqual([running("MAIL_PASSWORD"), running("SETUP_CODE")], [["mail-first", undefined], [WORKERS_SETUP, undefined]]);
   const [session] = running("SESSION_SECRET");
   assert.match(session, /^[A-Za-z0-9_-]{43}$/u);
   assert.deepEqual(running("SESSION_SECRET"), [session, session]);
+  assert.deepEqual([reads("MAIL_PASSWORD"), reads("SETUP_CODE"), reads("SESSION_SECRET")], [[true, false], [true, false], [true, true]]);
   // No service holds a secret of its own (`<service>-<NAME>`): each runs the deployment's.
   assert.deepEqual(standIn.platform.secrets().map((one) => one.name.split("/").pop()).filter((id) => id.endsWith("SESSION_SECRET")), [`${record.deploymentId}-SESSION_SECRET`]);
 
@@ -325,10 +336,11 @@ test("Google through the engine: each secret made once and given at its listed v
   // The host's scope gives the mail password to workers too, then takes it away: each reaches workers alone.
   const widened = await run({ record: rolled.record, commit: "c1", env: WORKERS_PLAIN.env, secrets: { scope: { MAIL_PASSWORD: ["workers"] } } });
   assert.equal(widened.outcome, "live", widened.message);
-  assert.deepEqual([givingSteps(widened), running("MAIL_PASSWORD")], [["putSettings workers"], ["mail-second", "mail-second"]]);
+  assert.deepEqual([givingSteps(widened), running("MAIL_PASSWORD"), reads("MAIL_PASSWORD")], [["putSettings workers"], ["mail-second", "mail-second"], [true, true]]);
   const narrowed = await run({ record: widened.record, commit: "c1", env: WORKERS_PLAIN.env, secrets: {} });
   assert.equal(narrowed.outcome, "live", narrowed.message);
   assert.deepEqual([givingSteps(narrowed), running("MAIL_PASSWORD")], [["putSettings workers"], ["mail-second", undefined]]);
+  assert.deepEqual(reads("MAIL_PASSWORD"), [true, false], "once live, workers' account reads the mail password no more");
   const same = await run({ record: narrowed.record, commit: "c1", env: WORKERS_PLAIN.env, secrets: {} });
   assert.equal(same.outcome, "live", same.message);
   assert.deepEqual(givingSteps(same), []);
