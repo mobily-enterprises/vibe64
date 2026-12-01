@@ -32,7 +32,12 @@ const editorRoots = [];
 async function startEditor(t) {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-answer-compression-"));
   editorRoots.push(root);
-  t.after(() => rm(root, { force: true, recursive: true }));
+  let app = null;
+  // One hook, in this order: the editor writes its run's record below its folder until it has stopped.
+  t.after(async () => {
+    await app?.close();
+    await rm(root, { force: true, recursive: true });
+  });
   const appRoot = path.join(root, "app");
   await mkdir(appRoot);
   for (const entry of ["app.json", "package.json", "server.js", "server", "bin", "config"]) {
@@ -41,13 +46,12 @@ async function startEditor(t) {
   await symlink(path.join(sourceRoot, "node_modules"), path.join(appRoot, "node_modules"));
   await mkdir(path.join(appRoot, "dist"));
   await writeFile(path.join(appRoot, "dist/index.html"), PAGE);
-  const app = await createServer({
+  app = await createServer({
     appRoot,
     runtimeProfile: { authRequired: false, local: false, mode: "composed", projectCatalogEnabled: true, singleTargetRoot: "" },
     systemRoot: path.join(root, "state"),
     logLevel: "silent"
   });
-  t.after(() => app.close());
   app.get("/api/compression-proof/list", async () => LIST);
   app.get("/api/compression-proof/small", async () => ({ ok: true }));
   app.get("/api/compression-proof/stream", (request, reply) => reply.type("text/plain").send(Readable.from([JSON.stringify(LIST)])));

@@ -37,7 +37,10 @@ async function editorWith(t, settings) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-editor-proxies-"));
   editorRoots.push(root);
   const before = Object.fromEntries(PROXY_SETTINGS.map((name) => [name, process.env[name]]));
+  let app = null;
+  // One hook, in this order: the editor writes its run's record below its folder until it has stopped.
   t.after(async () => {
+    await app?.close();
     for (const [name, value] of Object.entries(before)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
@@ -46,13 +49,12 @@ async function editorWith(t, settings) {
   });
   for (const name of PROXY_SETTINGS) delete process.env[name];
   Object.assign(process.env, settings);
-  const app = await createServer({
+  app = await createServer({
     logLevel: "silent",
     projectsRoot: path.join(root, "projects"),
     runtimeProfile: COMPOSED,
     systemRoot: path.join(root, "state")
   });
-  t.after(() => app.close());
   app.get("/api/trust-proof/ip", (request) => ({ ip: request.ip }));
   return app;
 }
