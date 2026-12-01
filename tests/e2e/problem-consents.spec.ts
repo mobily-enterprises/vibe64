@@ -37,6 +37,18 @@ async function consentWorld(page: Page, server: Awaited<ReturnType<typeof assist
   };
   const recorded = () => JSON.parse(session.metadata.problem_consents || '{"consents":[]}').consents as Array<Record<string, unknown>>;
   await suppressAiOnboarding(page);
+  // The two reads the status server leaves to each spec: the project needs no setup, and its Preview is idle.
+  await page.route(/\/vibe64\/onboarding(?:\?.*)?$/u, (route: Route) => fulfillJson(route, {
+    ok: true, available: true, inspection: { state: "ready", diagnostics: [] }, templates: [],
+    environmentSetup: { missingKeys: [], warning: "" }
+  }));
+  const idle = { available: false, disabledReason: "Run an output target first.", href: "", kind: "url" };
+  await page.route(new RegExp(`/vibe64/sessions/${directChatSessionId}/outputs(?:\\?.*)?$`, "u"), (route: Route) => fulfillJson(route, {
+    ok: true, activeTerminal: null, outputRuns: [], outputTargets: [],
+    preview: { state: "idle", canStart: false, canRestart: false, canShowLog: false },
+    openTarget: { ...idle, label: "Open browser", previewHref: "" },
+    previewTarget: { ...idle, label: "Preview", targetHref: "" }
+  }));
   const answers = new RegExp(`/api(?:/app/[^/]+)?/vibe64/sessions/${directChatSessionId}/problem-consents/([^/?]+)/(allow|dismiss)(?:\\?.*)?$`, "u");
   await page.route(answers, (route: Route) => {
     const [, rawId, kind] = answers.exec(new URL(route.request().url()).pathname)!;
