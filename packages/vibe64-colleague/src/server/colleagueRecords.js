@@ -199,10 +199,18 @@ function createColleagueRecords({
         });
       }
       assignments.suspendDependencies(state);
-      await writeFileAtomic(state.file, JSON.stringify({ ...state.record, ...conversation }), {
-        directoryMode: 0o700,
-        fileMode: 0o600
-      });
+      // Each save is a durable rewrite of the whole record, which a busy disk delays; JSKIT's storage saves after each
+      // of its transactions and the service after each of its changes, and about one save in five changes nothing.
+      // The file then already holds that text (only this save writes it while the service holds the record), so it is
+      // left as it is.
+      const text = JSON.stringify({ ...state.record, ...conversation });
+      if (text !== state.savedText) {
+        await writeFileAtomic(state.file, text, {
+          directoryMode: 0o700,
+          fileMode: 0o600
+        });
+        state.savedText = text;
+      }
       if (conversation) {
         Object.assign(state.record, conversation);
         if (conversation.runtimeId) serviceState.conversationOwners.set(conversation.runtimeId, state);

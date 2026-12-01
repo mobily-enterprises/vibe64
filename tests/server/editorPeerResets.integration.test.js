@@ -26,7 +26,6 @@ const BROWSER_LIFECYCLE_PATH = "/api/studio/browser-lifecycle/ws";
 const UPGRADE_WARNING = "vibe64.server.upgrade_socket_error";
 // How long a reset that the editor handles in silence gets to reach it: a loopback reset takes well under a millisecond.
 const RESET_SETTLE_MS = 200;
-const WAIT_MS = 20_000;
 // The case that waits on Linux's TCP socket table (/proc/net/tcp) runs on Linux only.
 const linux = { skip: process.platform !== "linux" };
 
@@ -37,7 +36,7 @@ test("a peer's reset of any editor connection, or an address that is not one, le
     await editor?.kill();
     await rm(root, { force: true, recursive: true });
   });
-  editor = await startEditor(root);
+  editor = await startEditor(t, root);
   const origin = `http://127.0.0.1:${editor.port}`;
 
   await t.test("an upgrade reset while a host's sign-in check holds it", async () => {
@@ -74,16 +73,17 @@ test("a peer's reset of any editor connection, or an address that is not one, le
     const state = once(browser.socket, "message");
     await editor.next("held");
     await editor.ask("release", "released");
-    await withTimeout(state, "the editor's WebSocket opened");
+    await editor.until(state);
     browser.connection().resetAndDestroy();
     await editor.settle();
     editor.assertRunning();
-    await waitFor(async () => (await editor.ask("state", "state")).editorWebSockets === 0, "the editor closed its WebSocket");
+    // Until the editor has closed its WebSocket.
+    await waitFor(async () => (await editor.ask("state", "state")).editorWebSockets === 0);
   });
 
   await t.test("a realtime (Socket.IO) WebSocket reset by the browser", async () => {
     const browser = connectWebSocket(`ws://127.0.0.1:${editor.port}/socket.io/?EIO=4&transport=websocket`, { origin });
-    await withTimeout(once(browser.socket, "message"), "Socket.IO opened");
+    await editor.until(once(browser.socket, "message"));
     browser.connection().resetAndDestroy();
     await editor.settle();
     editor.assertRunning();
@@ -91,21 +91,22 @@ test("a peer's reset of any editor connection, or an address that is not one, le
 
   await t.test("a Preview WebSocket reset by the browser closes the app's side", async () => {
     const browser = connectWebSocket(previewWebSocketHref(editor.previewHref));
-    await withTimeout(once(browser.socket, "open"), "the Preview's WebSocket opened");
+    await editor.until(once(browser.socket, "open"));
     assert.equal(await echo(browser.socket, "before"), "echo:before");
     browser.connection().resetAndDestroy();
     await editor.settle();
     editor.assertRunning();
-    await waitFor(async () => (await editor.ask("state", "state")).appSockets === 0, "the Preview closed the app's side");
+    // Until the Preview has closed the app's side.
+    await waitFor(async () => (await editor.ask("state", "state")).appSockets === 0);
   });
 
   await t.test("a Preview WebSocket reset by the app closes the browser's side", async () => {
     const browser = connectWebSocket(previewWebSocketHref(editor.previewHref));
-    await withTimeout(once(browser.socket, "open"), "the Preview's WebSocket opened");
+    await editor.until(once(browser.socket, "open"));
     assert.equal(await echo(browser.socket, "before"), "echo:before");
     const closed = once(browser.socket, "close");
     await editor.ask("reset-app", "app-reset");
-    await withTimeout(closed, "the Preview closed the browser's side");
+    await editor.until(closed);
     editor.assertRunning();
   });
 
@@ -135,7 +136,10 @@ test("a peer's reset of any editor connection, or an address that is not one, le
     await once(socket, "connect");
     await new Promise((resolve) => socket.write(`GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:${editor.port}\r\n`, resolve));
     // The editor answers nothing to an unfinished head: the reset comes once it has read it.
-    await waitFor(() => editorReadAll(socket.localPort, editor.port), "the editor read the unfinished head");
+    await waitFor(() => {
+      editor.assertRunning();
+      return editorReadAll(socket.localPort, editor.port);
+    });
     socket.resetAndDestroy();
     await editor.settle();
     editor.assertRunning();
@@ -147,8 +151,11 @@ test("a peer's reset of any editor connection, or an address that is not one, le
   assert.doesNotMatch(editor.stderr, /Unhandled 'error' event/u);
 });
 
-/** The editor in a child process: its output kept, its messages read in order. */
-async function startEditor(root) {
+/**
+ * The editor in a child process: its output kept, its messages read in order. The test's end stops it, also when its
+ * start never finished (the test then holds no editor to stop).
+ */
+async function startEditor(t, root) {
   const child = fork(EDITOR, [root], {
     env: { ...process.env, [VIBE64_RUNTIME_NAMESPACE_ENV]: "unit-owner" },
     execArgv: [],
@@ -168,11 +175,17 @@ async function startEditor(root) {
     exit = { code, signal };
     return exit;
   });
+  t.after(async () => {
+    if (exit) return;
+    child.kill("SIGKILL");
+    await exited;
+  });
   const report = () => `exit ${JSON.stringify(exit)}\nstderr:\n${output.stderr}\nstdout:\n${output.stdout.slice(-4000)}`;
   const warnings = () => output.stdout.split("\n")
     .filter((line) => line.includes(UPGRADE_WARNING))
     .map((line) => JSON.parse(line));
 
+  // Until the editor sends the message, however long its start or its answer takes; it fails at once if it ends.
   async function next(type) {
     let message = null;
     await waitFor(() => {
@@ -180,7 +193,7 @@ async function startEditor(root) {
       const index = messages.findIndex((candidate) => candidate.type === type);
       if (index >= 0) [message] = messages.splice(index, 1);
       return Boolean(message);
-    }, `the editor sent "${type}":\n${report()}`);
+    });
     return message;
   }
 
@@ -200,16 +213,22 @@ async function startEditor(root) {
     assertRunning() {
       assert.equal(exit, null, `the editor ended:\n${report()}`);
     },
+    /** What the promise settles to, or a failure at once if the editor ends first. */
+    async until(promise) {
+      const ended = exited.then(() => assert.fail(`the editor ended:\n${report()}`));
+      ended.catch(() => {});
+      return Promise.race([promise, ended]);
+    },
     async settle() {
       await Promise.race([exited, delay(RESET_SETTLE_MS)]);
     },
     async untilEndedOr(check) {
-      await waitFor(() => exit !== null || check(), `the editor ended or logged the reset:\n${report()}`);
+      await waitFor(() => exit !== null || check());
     },
     async stop() {
       if (exit) return exit;
       child.send("exit");
-      return withTimeout(exited, `the editor exited when told:\n${report()}`);
+      return exited;
     },
     async kill() {
       if (exit) return;
@@ -249,7 +268,8 @@ async function rawExchange(port, headLines) {
   socket.on("error", () => {});
   await once(socket, "connect");
   socket.write([...headLines, "", ""].join("\r\n"));
-  await withTimeout(once(socket, "close"), "the server answered and closed the connection");
+  // Until the server has answered and closed the connection, as it does also when it ends.
+  await once(socket, "close");
   return answer;
 }
 
@@ -274,9 +294,13 @@ function previewWebSocketHref(previewHref) {
 }
 
 async function echo(socket, text) {
-  const reply = once(socket, "message");
+  const closed = once(socket, "close").then(() => {
+    throw new Error("The Preview's WebSocket closed before its app answered.");
+  });
+  closed.catch(() => {});
+  const reply = Promise.race([once(socket, "message"), closed]);
   socket.send(text);
-  return String((await withTimeout(reply, "the Preview's app answered"))[0]);
+  return String((await reply)[0]);
 }
 
 /**
@@ -299,17 +323,11 @@ function editorReadAll(clientPort, editorPort) {
   return client?.unacknowledged === 0 && editorEnd?.unread === 0;
 }
 
-async function waitFor(check, description) {
-  const deadline = Date.now() + WAIT_MS;
-  while (!(await check())) {
-    assert.ok(Date.now() < deadline, `timed out waiting until ${description}`);
-    await delay(25);
-  }
-}
-
-async function withTimeout(promise, description) {
-  const timeout = delay(WAIT_MS, "timeout", { ref: false });
-  const result = await Promise.race([promise, timeout]);
-  assert.notEqual(result, "timeout", `timed out waiting until ${description}`);
-  return result;
+/**
+ * Reads `check` every 25 ms until it answers truthy. A wait here ends when what it waits for happens, and each check
+ * fails at once once the editor has ended; nothing else bounds it but the test's own deadline (the server suite's
+ * testMs), as a loaded host can stretch the editor's start or any answer past a fixed window.
+ */
+async function waitFor(check) {
+  while (!(await check())) await delay(25);
 }

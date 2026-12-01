@@ -228,6 +228,8 @@ function createColleagueThreads({
       record,
       connections: serviceState.browsers.get(owner),
       saving: Promise.resolve(),
+      // The text the last save wrote to file, so a save that would write the same text again is left out.
+      savedText: null,
       admission: Promise.resolve(),
       running: null,
       streamEpoch: randomUUID(),
