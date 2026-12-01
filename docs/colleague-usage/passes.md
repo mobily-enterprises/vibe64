@@ -216,7 +216,10 @@ chat and it is written into Progress with the time; every later step then picks
 the recommended answer and records the choice instead of waiting.
 
 **Stop** pauses the plan at that pass. **Continue** above the message box runs
-it again from the plan.
+it again from the plan. Only that button (or **Run again**, **Restart from the
+first pass** or **Run** here) starts the passes again: a message you send
+meanwhile is answered as its own turn, the passes stay stopped while it runs and
+after it, and the list shows the stopped pass as **paused**.
 
 When you ask a pass something while it runs, its answer may end the turn
 without saying the pass is finished. Once the pass has ticked its item, Vibe64

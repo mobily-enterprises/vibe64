@@ -65,6 +65,28 @@ test("a plan whose next step another turn came before says it starts by itself w
     "Plan: pass Security (2 of 3) starts when this answer ends");
   // Stopped, it is the person's: paused.
   assert.equal(workPlanStatusLine({ step: "review" }, { request: owed("review", { stopped: true }) }), "Paused: Senior review. Send a message to go on");
+  // Senior's review of the plan the person stopped goes on only with the plan's Continue.
+  assert.equal(workPlanStatusLine({ step: "review" }, { request: owed("review", { stopped: true, planInvolved: true }) }),
+    "Paused: Senior review. Choose Continue to go on");
+});
+
+test("a plan the person stopped stays paused through their later messages, while a message's answer runs too, until the plan's Continue", () => {
+  // The owner's chat of 1 Dec 2026: Stop at "Plan: pass Security (2 of 5)", then "Update to the latest jskit"; the line
+  // went back to "Plan: pass Security (2 of 5)" while the message's answer ran.
+  const step = workPlanStep(plan(["- [x] One thread per contact"], passes));
+  const planPaused = { stage: "pass", title: "Security pass", item: "Security pass: the plan's changes" };
+  assert.equal(workPlanStatusLine(step, { request: { status: "working", stage: "implementation", planPaused } }),
+    "Paused: Security pass (the plan's changes). Choose Continue to go on");
+  assert.equal(workPlanStatusLine(step, { request: { status: "complete", stage: null, planPaused } }),
+    "Paused: Security pass (the plan's changes). Choose Continue to go on");
+  // Paused at the passes, a Review they reach is that pass; paused at Senior's review, its review.
+  const reviewStep = workPlanStep(plan(["- [x] One thread per contact"], ["- [ ] Review: the plan's changes", ...passes.slice(1)]));
+  assert.equal(workPlanStatusLine(reviewStep, { request: { status: "complete", planPaused } }), "Paused: Review (the plan's changes). Choose Continue to go on");
+  assert.equal(workPlanStatusLine({ step: "review" }, { request: { status: "complete", planPaused: { stage: "review" } } }),
+    "Paused: Senior review. Choose Continue to go on");
+  // A plan that is no longer at the step the person stopped is not paused there.
+  assert.equal(workPlanStatusLine(workPlanStep(plan(work, passes)), { request: { status: "working", stage: "implementation", planPaused } }),
+    "Plan: implementing item 2 of 3, Replies join their thread");
 });
 
 test("a waiting plan's line names what waits and never an action: the chat's next step offers the one that continues it", () => {
@@ -113,8 +135,9 @@ test("a title its author ended with a full stop keeps one stop in every line tha
   const pass = { step: "pass", item: 2, items: 3, title: "Security pass.", scope: "the billing screens." };
   assert.equal(workPlanStatusLine(pass), "Plan: pass Security (2 of 3)");
   assert.equal(workPlanStatusLine(pass, { request: { ...owed, stage: "pass" } }), "Plan: pass Security (2 of 3) starts when this answer ends");
-  assert.equal(workPlanStatusLine(pass, { request: stopped }), "Paused: Security pass (the billing screens). Send a message to go on");
-  assert.equal(workPlanStatusLine({ ...pass, title: "Deslop.", scope: "" }, { request: stopped }), "Paused: Deslop. Send a message to go on");
+  // A pass the person stopped goes on only with the plan's Continue: a message is answered as its own turn.
+  assert.equal(workPlanStatusLine(pass, { request: stopped }), "Paused: Security pass (the billing screens). Choose Continue to go on");
+  assert.equal(workPlanStatusLine({ ...pass, title: "Deslop.", scope: "" }, { request: stopped }), "Paused: Deslop. Choose Continue to go on");
   // A title that ends with its own question or exclamation mark is a sentence already.
   assert.equal(workPlanStatusLine({ ...item, title: "Why does sign-in fail?" }, { request: { ...owed, followup: { messageId: "followup" } } }),
     "Waiting: item 2 of 3, Why does sign-in fail? Send a message to go on");

@@ -1,6 +1,6 @@
 import { assistantRoutingRequestCanBeReplaced, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { WHOLE_CHECKS_QUESTION, assistantAsksWholeChecks, assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
-import { workPlanStatusLine, workPlanTitleInText, workPlanWork } from "./assistantWorkPlan.js";
+import { workPlanPausedAt, workPlanPausedWork, workPlanStatusLine, workPlanTitleInText, workPlanWork } from "./assistantWorkPlan.js";
 import { TURN_INTERRUPTION_CAUSES, turnInterruptionNamesDay } from "./turnInterruptionText.js";
 
 // When an action held by other work becomes available: during the assistant's turn, while the person's message is
@@ -146,7 +146,8 @@ function nextLine(work, passes, freshness) {
  * runs. It is the only place that decides whether something waits and what continues it, so the chat shows one
  * Continue for one waiting thing. Precedence, top wins: a decision (questions, Implement plan, the full test suite's
  * Yes or No); a step owed once the running answer ends; a delivery left unconfirmed; a request waiting for an AI
- * account; a request waiting to go on (stopped by the person, interrupted, or held); a goal waiting for Continue; what
+ * account; a request waiting to go on (stopped by the person, interrupted, or held); a goal waiting for Continue; a
+ * plan the person stopped that a message since replaced, which only the plan's Continue starts again; what
  * runs; the progress Vibe64 lost track of; the plan's passes left, or Senior's review of it ready; the plan's step.
  * Continue always carries on the work that waits: a waiting request (`continue`, the request's own Continue), a goal
  * (`goal`), the plan's next step when nothing waits (`passes`: Senior's review of the plan, or its next pass), or a
@@ -276,6 +277,20 @@ function assistantNextStep({
     }
     // Shown for its error alone (a routing helper's cleanup, say): no action, its Details say what went wrong.
     return card("notice", "$errorFilled", own.label, "", null, null, { reason: true });
+  }
+  // A plan the person stopped at a pass, or at Senior's review of it, that a message since replaced: it stays paused,
+  // while that message's answer runs too, until the plan's Continue (workPlanPausedStep). Stop stops the answer.
+  if (!assistantGoalWaits(goal) && request?.planPaused && workPlanPausedAt(step, request.planPaused)) {
+    const at = workPlanPausedWork(step, request.planPaused);
+    const primary = hold("passes", "Continue", options);
+    const stop = running ? STOP : null;
+    if (request.planPaused.stage !== "pass") {
+      return { ...facts("paused", "$pending", `${sentence(at)} paused`, "You stopped it. Continue carries it on."), primary, secondary: stop };
+    }
+    const left = passes?.total ? passes.total - passes.done : 0;
+    const count = left ? `${left} ${left === 1 ? "pass" : "passes"} left. ` : "";
+    const next = [left ? `${passes.done} of ${passes.total} done` : "", nextLine("", passes, freshness)].filter(Boolean).join(" · ");
+    return { ...facts("passes-stopped", "$pending", `Passes stopped at ${at}`, `${count}Continue restarts the passes from ${at}.`, next), primary, secondary: stop };
   }
   // A goal waiting for Continue: paused, blocked, or at its usage limit.
   if (assistantGoalWaits(goal)) {

@@ -283,3 +283,31 @@ test("Senior's review as the plan's next step, with nothing running or waiting, 
   assert.deepEqual([stopped.state, stopped.headline, stopped.supporting, stopped.primary],
     ["paused", "Senior review and Review pass paused", "You stopped it. Continue carries it on, or send a message to do something else.", continueAction()]);
 });
+
+// The owner, 1 Dec 2026: "if I STOP a pass, it should only be started if I PRESS a button." After Stop at a pass, the
+// person sent an unrelated message and the bar went back to "Plan: pass Security (2 of 5)" while its answer ran. A
+// request that replaced the person's stopped plan step keeps it paused (planPaused): the bar says so while that answer
+// runs and after it, with the plan's Continue, which waits for the answer to end; Stop stops the answer.
+test("a plan the person stopped stays paused through a message they send, while its answer runs and after it, with the plan's Continue", () => {
+  const security = { step: "pass", item: 2, items: 5, title: "Security pass", scope: "whole app" };
+  const planPaused = { stage: "pass", title: "Security pass", item: "Security pass: whole app" };
+  const message = { messageId: "message-2", status: "working", stage: "implementation", workflow: true, delivery: "accepted", turnId: "turn-2", planPaused };
+  const passes = { done: 1, total: 5 };
+  const plansContinue = (fields = {}) => ({ kind: "passes", label: "Continue", enabled: true, waits: "", progress: "", ...fields });
+  const running = next({ request: message, step: security, passes, running: true, busy: "turn" });
+  assert.deepEqual([running.state, running.headline, running.supporting, running.next, running.primary, running.secondary],
+    ["passes-stopped", "Passes stopped at Security pass (whole app)", "4 passes left. Continue restarts the passes from Security pass (whole app).",
+      "1 of 5 done", plansContinue({ enabled: false, waits: "available when this answer ends" }), { kind: "stop", label: "Stop" }]);
+  const answered = next({ request: { ...message, status: "complete" }, step: security, passes });
+  assert.deepEqual([answered.state, answered.primary, answered.secondary], ["passes-stopped", plansContinue(), null]);
+  assert.equal(next({ request: { ...message, status: "complete" }, step: security, passes, pendingAction: "passes" }).primary.progress, "Continuing…");
+  // Senior's review of the plan the person stopped: paused until the plan's Continue too.
+  const review = next({ request: { ...message, status: "complete", planPaused: { stage: "review" } }, step: { step: "review" }, passes });
+  assert.deepEqual([review.state, review.headline, review.supporting, review.primary], ["paused", "Senior review paused",
+    "You stopped it. Continue carries it on.", plansContinue()]);
+  // The message's own waiting state and decisions come first; a goal that waits holds the plan's passes.
+  assert.equal(next({ request: { ...message, status: "waiting", delivery: "pending", followup: { messageId: "f" } }, step: security, passes }).state, "waiting");
+  assert.equal(next({ request: { ...message, status: "complete" }, step: security, passes, goal: { status: "paused", objective: "Ship" } }).state, "goal");
+  // A plan no longer at the step the person stopped (its items reopened) is not paused there.
+  assert.equal(next({ request: message, step: implementing, running: true }).headline, "Plan: implementing item 2 of 3, Replies join their thread");
+});

@@ -35,11 +35,13 @@ const builtItems = (plan) => typeof plan?.text === "string"
  * left at its passes moves on too. A turn that only replies leaves a plan found there as it is: the
  * person may have stopped its passes. Only Senior's review brings a plan to its passes: Junior's
  * ticks leave it for that review, and a review that runs the plan's Review pass brings it there only
- * once that pass's item is ticked too (reviewPassTicked).
+ * once that pass's item is ticked too (reviewPassTicked). A request while the person has the plan paused (they stopped
+ * it, and a message since replaced their stopped step: planPaused) never moves it on: only the plan's Continue does.
  * @param {object} request the saved routing request
  * @param {{ status: string, revision: string, text: string } | null} plan the current plan
  */
 function planFinishedDuringRequest(request, plan) {
+  if (request?.planPaused) return false;
   const atPasses = workPlanAtPasses(plan) && reviewPassTicked(request, plan);
   const reviewed = request?.planInvolved === true && request.outcome?.decision === "complete" &&
     request.outcome.turnId === request.turnId && atPasses;

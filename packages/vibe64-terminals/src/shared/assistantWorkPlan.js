@@ -212,7 +212,9 @@ function workPlanFreshness(current, now = Date.now()) {
  * questions the chat shows), for another turn to end before its next step starts by itself, or to go on. A stopped
  * request (the person's Stop) pauses the plan ("Paused: …"); one that waits for any other reason says "Waiting: …".
  * Either says what waits (the item, Senior review, or the pass with its scope, such as "Paused: UI pass (whole app)").
- * The action that continues it is never named here: the chat's next step (assistantNextStep) shows the one that does,
+ * The person's Stop at a pass or at Senior's review of the plan keeps it paused through their later messages, until
+ * the plan's Continue (workPlanPausedStep): its line says so ("Choose Continue to go on"). Otherwise the action that
+ * continues it is never named here: the chat's next step (assistantNextStep) shows the one that does,
  * and a waiting request it offers none for goes on with a message. It never says whose turn runs meanwhile: a message
  * the person sends replaces a waiting request, or joins the running turn as a steer, so the turn running beside one
  * is not a request of theirs. A plan behind its work says so: how many files changed since its last update. The chat's
@@ -260,6 +262,36 @@ function workPlanWork(step, request = null) {
   return `item ${step.item} of ${step.items}, ${title}`;
 }
 
+/**
+ * The plan step the person stopped and has not continued since: their Stop at one of the plan's passes, or at Senior's
+ * review of the plan, which every request that replaces the stopped one keeps (`planPaused`, assistantRoutingAdmission)
+ * until the person presses the plan's own Continue (or Run again, Restart from the first pass, a pass they run, or
+ * Implement plan). Meanwhile nothing Vibe64 does by itself moves the plan on: a message is answered as its own turn.
+ * @param {{ planPaused?: { stage: string, title?: string, item?: string }, stopped?: boolean, stage?: string | null,
+ *   planInvolved?: boolean, pass?: { title?: string, item?: string } } | null | undefined} request the saved request
+ * @returns {{ stage: "pass" | "review", title?: string, item?: string } | null}
+ */
+function workPlanPausedStep(request) {
+  if (request?.planPaused) return request.planPaused;
+  if (request?.stopped !== true) return null;
+  if (request.stage === "pass") return { stage: "pass", ...(request.pass?.item ? { title: request.pass.title, item: request.pass.item } : {}) };
+  return request.stage === "review" && request.planInvolved === true ? { stage: "review" } : null;
+}
+
+/**
+ * Whether the plan's step is the one the person paused (workPlanPausedStep): its passes (Senior's review that runs the
+ * Review pass is that pass), or Senior's review of it.
+ * @param {ReturnType<typeof workPlanStep>} step
+ * @param {ReturnType<typeof workPlanPausedStep>} paused
+ */
+function workPlanPausedAt(step, paused) {
+  if (!paused || !step) return false;
+  return paused.stage === "pass" ? step.step === "pass" || step.step === "review" && Boolean(step.pass) : step.step === "review";
+}
+
+/** The paused step as the line and the next step name it: a Review the paused passes reach is that pass. */
+const pausedWork = (step, paused) => workPlanWork(paused.stage === "pass" && step.step === "review" ? { step: "pass", ...step.pass } : step);
+
 function workPlanStepLine(step, { questions, request }) {
   if (!step) return "";
   // A Review a request already runs as its own pass (one decided before Senior's review ran it) is named as that pass.
@@ -268,6 +300,12 @@ function workPlanStepLine(step, { questions, request }) {
   const waiting = request?.status === "waiting";
   if (waiting && request.awaitingAnswer || questions > 0) {
     return `Plan: needs you${questions > 0 ? ` (${questions} ${questions === 1 ? "question" : "questions"})` : ""}`;
+  }
+  // The person's Stop paused the plan: only its Continue goes on, never a message, which is answered as its own turn.
+  const paused = workPlanPausedStep(request);
+  if (workPlanPausedAt(step, paused)) {
+    const held = `Paused: ${pausedWork(step, paused)}`;
+    return `${held}${/[!?…]$/u.test(held) ? "" : "."} Choose Continue to go on`;
   }
   // A step another turn came before is owed: it starts by itself once that turn ends (assistantRoutingOwedSteps.js).
   if (waiting && request.followup?.owed && !request.stopped) {
@@ -292,9 +330,12 @@ function workPlanStepLine(step, { questions, request }) {
 
 export {
   parseWorkPlanLines,
+  pausedWork as workPlanPausedWork,
   workPlanAtPasses,
   workPlanFreshness,
   workPlanLastPass,
+  workPlanPausedAt,
+  workPlanPausedStep,
   workPlanReviewPassItem,
   workPlanNextPass,
   workPlanStatusLine,

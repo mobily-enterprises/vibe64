@@ -163,14 +163,15 @@ function createAssistantPlanCheck({ routingState, records, delivery }) {
    * bring the plan up to date or record that nothing needs a new mark. A request implements the plan when it is the
    * plan's (Implement plan, Vibe64's own handoff of it) or its AI said so by reporting an outcome on the plan
    * (`planInvolved`); any other request (a question, a small fix the person asked for) gets no check, and so no
-   * Senior's review it never asked for. Never for a turn the person stopped or a goal's. A turn that ended asking the
+   * Senior's review it never asked for. Never for a turn the person stopped, one while they have the plan paused
+   * (planPaused, workPlanPausedStep), or a goal's. A turn that ended asking the
    * person gets it too: the note asks the AI to ask again, and Senior's review, the passes and Save are never such a
    * question.
    * @returns {Promise<boolean>} whether the check was sent and the request waits for its turn
    */
   async function send(context, state, run, start) {
     const sessionId = context.session.sessionId;
-    if (!routingState.allowAuto || run.state !== "completed" || state.stopped || state.planInvolved !== true ||
+    if (!routingState.allowAuto || run.state !== "completed" || state.stopped || state.planPaused || state.planInvolved !== true ||
         !assistantPlanChecks(state)) return false;
     const { goal } = await records.currentGoal(sessionId, context);
     if (assistantGoalIsActive(goal)) return false;
@@ -234,12 +235,12 @@ function createAssistantPlanCheck({ routingState, records, delivery }) {
    * own (`planReview`), whose handoff would end the work. A Junior chat has no Senior turns. A
    * plan never waits at its last item, nor on a question about the steps Vibe64 runs. Vibe64 judges no item: the
    * marks are the AI's. The turn implements the plan when its request does (Implement plan, or an outcome naming
-   * the plan) or it changed the plan.
+   * the plan) or it changed the plan. A plan the person paused (planPaused) waits for its own Continue instead.
    * @param {{ ignored: boolean, start: object | null }} turn ignored: the plan check's turn left the plan as it found
    *   it; start: what the turn started from
    */
   async function reviewBuiltPlan(context, state, run, plan, { ignored, start }) {
-    if (!routingState.allowAuto || run.state !== "completed" || state.stopped || plan?.status !== "active") return;
+    if (!routingState.allowAuto || run.state !== "completed" || state.stopped || state.planPaused || plan?.status !== "active") return;
     const involved = state.planInvolved === true || Boolean(start) && plan.revision !== start.planRevision;
     const reported = state.outcome?.turnId === state.turnId ? state.outcome.decision : "";
     const senior = state.mode === "senior" && state.resolvedMode === "senior" && state.workflow === true && state.stage === "implementation";

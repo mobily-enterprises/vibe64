@@ -480,6 +480,8 @@ function planPassesView(plan, request, listing) {
   const at = running?.item ? { ...request, pass: running } : null;
   const state = (item) => {
     if (item.checked) return "done";
+    // The pass the person stopped, which a message since replaced: paused until the plan's Continue.
+    if (request?.planPaused?.item === item.text) return "paused";
     if (at?.pass.item !== item.text || at.status === "complete") return "";
     if (at.status === "working") return "running";
     if (at.awaitingAnswer) return "needs-you";
