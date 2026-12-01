@@ -66,7 +66,7 @@
     "cloc": "npm run cloc:src && npm run cloc:other",
     "cloc:src": "git ls-files | rg '^(src/|packages/[^/]+/src/client/)' | rg -v '(^|/)(test|tests)/|(^|/)package-lock\\.json$' | cloc --by-file --timeout 60 --exclude-ext=md,txt,text --list-file=-",
     "cloc:other": "git ls-files | rg -v '^(src/|packages/[^/]+/src/client/)' | rg -v '(^|/)(test|tests)/|(^|/)package-lock\\.json$' | cloc --by-file --timeout 60 --exclude-ext=md,txt,text --list-file=-",
-    "verify": "npm run lint && npm run verify:genesis && npm run test:full && npm run test:client && npm run build && npm run verify:packages",
+    "verify": "jskit verify",
     "verify:packages": "node ./tooling/verify-package-boundaries.mjs",
     "verify:genesis": "node ./tooling/verify-genesis-check.mjs",
     "smoke:package": "node ./tooling/package-install-smoke.mjs",
@@ -77,6 +77,19 @@
     "pack:release": "node ./tooling/release/pack-release.mjs",
     "test:client:file": "node tooling/run-targeted-client-tests.mjs",
     "npm-publish": "jskit-release publish"
+  },
+  "jskitVerify": {
+    "parts": [
+      "lint",
+      "verify:genesis",
+      "test:full",
+      "test:client",
+      "build",
+      "verify:packages"
+    ],
+    "settings": [
+      "VIBE64_*"
+    ]
   },
   "jskitRelease": {
     "pack": "node ./tooling/release/pack-release.mjs",
