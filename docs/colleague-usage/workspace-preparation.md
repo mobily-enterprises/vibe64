@@ -248,6 +248,18 @@ shows all of it. A one-paragraph refusal shows whole: its end says what to do.
 The database server panel below waits until no tool is missing, so there is one
 thing to fix at a time.
 
+On a host that provides pinned runtimes, a step gets only the runtimes the
+Stack declares for it, and a tool of any other runtime is blocked. The failed
+step's output then ends with one line per blocked tool, for example
+"Blocked by Vibe64: python3 needs the Stack runtime `python`; add it to this
+step's `with` runtimes in genesis/stack.md.", even when the program that ran it
+hid the refusal (an `npm ci` building a native module shows only node-gyp's
+"find Python - executable path is ''" above it). Add that runtime to the step's
+`with` runtimes in `genesis/stack.md` and **Retry**. A Node.js package that
+builds a native module (node-gyp) needs both `cpp` and `python`. Colleague can
+explain the line; changing the Stack is a source change the person or the
+coding assistant makes.
+
 ## A database server you run
 
 When the project's Stack declares a MySQL/MariaDB or PostgreSQL database and

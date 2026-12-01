@@ -49,6 +49,7 @@ import {
   vibe64ManagedExecutionRequired
 } from "./managedExecution.js";
 import { envRecord } from "./normalize.js";
+import { BLOCKED_TOOLS_FILE_ENV, openBlockedToolsRecord } from "./runtime/blockedTools.js";
 import { usageRecordingNodeOptions } from "./usageRecordingPreload.js";
 import { serverStopBegun, VIBE64_SERVER_STOPPING_CODE } from "./serverStop.js";
 
@@ -170,6 +171,9 @@ function stoppingResult(request) {
 
 async function runVibe64Command(input = {}) {
   let request = null;
+  // Where the host's runtime guard records a tool it refuses this finite command (blockedTools.js), so its failure
+  // names that tool and its fix whatever the tool that ran it did with the guard's own message.
+  let blockedTools = null;
   try {
     request = normalizeVibe64CommandRequest(input);
     if (request.signal?.aborted) {
@@ -178,6 +182,8 @@ async function runVibe64Command(input = {}) {
     // Once the server's stop has begun nothing new starts: a command that waits for the next server is started by it.
     if (serverStopBegun()) return stoppingResult(request);
     const actor = await resolveVibe64CommandActor(request);
+    if (request.mode === "capture") blockedTools = await openBlockedToolsRecord(request);
+    const annotated = (result) => blockedTools ? blockedTools.annotate(result, request.runtimeDeclaration) : result;
     const baseEnv = request.inheritProcessEnv
       ? {
           ...process.env,
@@ -186,7 +192,8 @@ async function runVibe64Command(input = {}) {
       : { ...request.baseEnv };
     const executionEnv = (value = {}) => ({
       ...value,
-      VIBE64_EXECUTION_ID: request.execution.id
+      VIBE64_EXECUTION_ID: request.execution.id,
+      ...(blockedTools ? { [BLOCKED_TOOLS_FILE_ENV]: blockedTools.path } : {})
     });
     const provider = vibe64ManagedExecutionProvider();
     const managedRequired = vibe64ManagedExecutionRequired(baseEnv) ||
@@ -255,7 +262,7 @@ async function runVibe64Command(input = {}) {
       // Its unit is named by its id, which its session's controls admit callers by.
       noteVibe64SessionExecution(request.execution);
       try {
-        return await provider.runCommand(request, {
+        return await annotated(await provider.runCommand(request, {
           actor,
           baseEnv,
           cwd,
@@ -263,7 +270,7 @@ async function runVibe64Command(input = {}) {
           resolveArgs,
           resolveEnv,
           runLocal: local
-        });
+        }));
       } finally {
         if (request.mode === "capture") forgetVibe64Execution(request.execution.id);
       }
@@ -282,13 +289,15 @@ async function runVibe64Command(input = {}) {
         }
       );
     }
-    return local();
+    return await annotated(await local());
   } catch (error) {
     return commandErrorResult(
       error?.message || "Vibe64 command failed.",
       error?.code || "vibe64_command_failed",
       { execution: request?.execution }
     );
+  } finally {
+    await blockedTools?.close();
   }
 }
 
