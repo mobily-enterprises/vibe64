@@ -36,6 +36,7 @@ import {
   startCodexAppServerProcess,
   stopCodexAppServerRuntime
 } from "./codexAppServerTestHelpers.js";
+import { createConversationProcessIdentity } from "@jskit-ai/assistant-core/server/conversation";
 import { codexAppServerRequestIsInvalid, codexTurnInput } from "@jskit-ai/assistant-core/server/codex-provider";
 import { CODEX_APP_SERVER_METADATA_SCHEMA_VERSION, CODEX_APP_SERVER_TRANSPORT, codexAppServerHelperHomeDir, codexAppServerHelperWorkspaceDir } from "@jskit-ai/assistant-core/server/codex-process";
 import {
@@ -1912,11 +1913,28 @@ test("renewal shutdown waits for a transient unmarked process-group member witho
         pid: fixture.processGroupId,
         processIdentity: fixture.processIdentity
       }));
+      // A busy host, as a whole run's other files make it: reading the fixture and writing its metadata outlast the
+      // transient member's own 400 ms, so the stop starts once it has left (exited, or a zombie its leader has not
+      // reaped, which the inspection leaves out).
+      for (;;) {
+        const stat = await readFile(`/proc/${fixture.transientPid}/stat`, "utf8").catch(() => "");
+        if (!stat || stat.slice(stat.lastIndexOf(")") + 1).trim().startsWith("Z")) break;
+        await delay(5);
+      }
       const startedAt = Date.now();
+      // The host's own process identity inspection, as the stop reads the group with it, each status it answered kept.
+      const host = createConversationProcessIdentity({ runtimeTokenEnvironmentName: "VIBE64_CODEX_APP_SERVER_RUNTIME_TOKEN",
+        commandHashEnvironmentName: "VIBE64_CODEX_APP_SERVER_COMMAND_HASH" });
+      const seen = [];
 
       const result = await stopCodexAppServerRuntime({
         preserveProcessExitProof: true,
         processIdentitySettleTimeoutMs: 2500,
+        async processIdentityInspector(metadata) {
+          const inspection = await host.inspect(metadata);
+          seen.push(inspection.status);
+          return inspection;
+        },
         runtimeDir
       });
 
@@ -1924,6 +1942,7 @@ test("renewal shutdown waits for a transient unmarked process-group member witho
       assert.equal(result.processExitVerified, true);
       assert.equal(result.runtimeDirPreserved, true);
       assert.ok(Date.now() - startedAt >= 100);
+      assert.equal(seen[0], "ambiguous", `the stop saw the unmarked member keep the group ambiguous: ${JSON.stringify(seen)}`);
       await assertProcessGroupStopped(fixture.processGroupId);
     } finally {
       try {
