@@ -4,6 +4,7 @@ import { performance } from "node:perf_hooks";
 
 import { Agent, fetch as undiciFetch } from "undici";
 
+import { approvalAsked, approvalOf, approvalWords } from "./approvals.js";
 import { prebuiltTar } from "./prebuilt.js";
 import { routableLookup } from "./routableLookup.js";
 
@@ -46,13 +47,14 @@ import { routableLookup } from "./routableLookup.js";
 // machine's server, which sending the request again, a prebuilt release's whole output with it, doesn't hasten. A
 // secret's read refused for its proof (a code missing, wrong or used, a key that may not read) waits for the person's
 // next code: sent again, a wrong code only counts towards their lock (`authenticator_locked`, which waits for time).
+// An approval refused, or one the client can't wait for (none named, or asked again once approved), waits for its approver.
 const REFUSALS = new Set([
   "unauthenticated", "key_expired", "key_revoked", "address_not_allowed", "payment_required", "organisation_suspended",
   "scope_missing", "no_capacity", "quota_exceeded", "name_taken", "size_unknown", "size_not_offered", "validation_failed",
   "invalid_request", "idempotency_key_reused", "settings_missing", "invalid_state", "need_linked", "hosted_service_linked",
   "no_previous_version", "domain_in_use", "no_backup_store", "lease_held", "spending_cap_reached", "refresh_not_running",
   "refresh_not_held", "host_not_updated", "setting_restore_only", "authenticator_code_required", "authenticator_code_refused",
-  "authenticator_not_set_up", "key_creator_role_required", "secret_read_key_refused"
+  "authenticator_not_set_up", "key_creator_role_required", "secret_read_key_refused", "approval_required", "approval_refused"
 ]);
 // The refusals a token source may answer by refreshing its access token, once.
 const TOKEN_REFUSALS = new Set(["unauthenticated", "key_expired"]);
@@ -568,6 +570,20 @@ function createPictureLists({ reads, call, pictureList, pictureRead, projectAt, 
   });
 }
 
+/** `action`'s answer, or `missing()`'s when mobilynet has no such thing (404). */
+async function on404(action, missing) {
+  try {
+    return await action();
+  } catch (error) {
+    if (error instanceof MobilynetError && error.status === 404) return missing();
+    throw error;
+  }
+}
+/** A read answered null when mobilynet has no such thing (404). @param {() => Promise<any>} read */
+const orNull = (read) => on404(read, () => null);
+/** A removal answered `{ removed: true }` when mobilynet no longer has it (404). @param {() => Promise<any>} remove */
+const removedOn404 = (remove) => on404(remove, () => ({ removed: true }));
+
 /**
  * The client.
  * @param {object} options
@@ -598,8 +614,8 @@ function createMobilynetClient({
     throw new TypeError("A mobilynet credential is an API key, or a token source with token().");
   }
 
-  /** One exchange with mobilynet: its status, body and request id, or the failure that left no answer. */
-  async function exchange(method, path, { body, query, idempotencyKey, contentSha256, tar, release, authenticatorCode, signal, timeoutMs: givenMs }, token) {
+  /** One exchange with mobilynet: its status, body and request id, or the failure that left no answer (`approval`: approvals.js). */
+  async function exchange(method, path, { body, query, idempotencyKey, contentSha256, tar, release, authenticatorCode, signal, timeoutMs: givenMs }, token, approval) {
     const upload = Buffer.isBuffer(body);
     const url = new URL(path, root);
     for (const [name, value] of Object.entries(query ?? {})) {
@@ -613,6 +629,7 @@ function createMobilynetClient({
     if (upload || tar) headers["mobilynet-content-sha256"] = String(contentSha256 ?? "");
     if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
     if (authenticatorCode) headers["mobilynet-authenticator-code"] = String(authenticatorCode);
+    if (approval) headers["mobilynet-approval"] = approval;
     const response = await fetchImpl(url, {
       method,
       headers,
@@ -647,6 +664,7 @@ function createMobilynetClient({
   async function send(method, path, request = {}) {
     let refreshed = false;
     let rateWaits = 0;
+    let approved = null; // The approval it is sent again with, once approved (approvals.js).
     for (;;) {
       const token = await tokenOf(credential);
       const keyPace = pace ? paceOf(root, token, pace) : null;
@@ -657,7 +675,7 @@ function createMobilynetClient({
       let answer = null;
       let failure = null;
       try {
-        answer = await exchange(method, path, request, token);
+        answer = await exchange(method, path, request, token, approved);
       } catch (error) {
         failure = error;
       } finally {
@@ -694,10 +712,18 @@ function createMobilynetClient({
         await waitFor(ms, request.signal);
         continue;
       }
+      // A key that needs approval: waits for its approver (long polls), then sent again naming it, once (approvals.js).
+      const asked = approvalAsked({ status, code, errorBody, approved, path });
+      if (asked) {
+        const answered = await approvalOf(asked, (at, wait) => send("GET", at, { query: { wait }, signal: request.signal, timeoutMs: (wait + LONG_POLL_SPARE_SECONDS) * 1000 }));
+        if (answered.refused) throw new MobilynetError(answered.refused);
+        approved = answered.approved;
+        continue;
+      }
       throw new MobilynetError({
         status,
         code,
-        message: String(errorBody.message || `mobilynet answered ${status}`),
+        message: approvalWords(code, errorBody, approved) ?? String(errorBody.message || `mobilynet answered ${status}`),
         details: errorBody.details ?? null,
         requestId: answer.requestId ?? errorBody.requestId ?? null
       });
@@ -723,26 +749,6 @@ function createMobilynetClient({
   const pictureList = (path, query = {}, { fresh = false } = {}) => reads.read("picture", `${path} ${JSON.stringify(query)}`, fresh, () => listAll(path, query));
   const pictureRead = (path, { fresh = false } = {}) => reads.read("picture", path, fresh, () => call("GET", path));
   const sharedRead = (path) => reads.read("shared", path, false, () => call("GET", path));
-
-  /** A read answered null when mobilynet has no such thing (404). @param {() => Promise<any>} read */
-  async function orNull(read) {
-    try {
-      return await read();
-    } catch (error) {
-      if (error instanceof MobilynetError && error.status === 404) return null;
-      throw error;
-    }
-  }
-
-  /** A removal answered `{ removed: true }` when mobilynet no longer has it (404). @param {() => Promise<any>} remove */
-  async function removedOn404(remove) {
-    try {
-      return await remove();
-    } catch (error) {
-      if (error instanceof MobilynetError && error.status === 404) return { removed: true };
-      throw error;
-    }
-  }
 
   /** @param {string} serviceId */
   const servicePath = (serviceId) => `/v1/services/${encodeURIComponent(serviceId)}`;

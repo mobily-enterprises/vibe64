@@ -1,8 +1,29 @@
 // What a Deploy and a Take offline say as they go (steps.js): each step in the engine's own words, the event a report
 // gets of it, and the caller's report itself, stamped with the time and never failing the run it reports on. A report
 // names the step, the service or resource and the refresh it started, never a setting's value.
+//
+// A provider's call that waits for a person (mobilynet's approval of a request of a key that needs one, client.js) is
+// told to the run that made it as one of its waits: the run goes on inside `tellingWaits`, and the provider's client
+// says each such wait with `tellWait`. Each call's own async context names its run, so a client that two runs and a
+// page share tells each run its own calls' waits alone; a call made outside any run waits as well, telling nobody.
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { namesWords } from "./address.js";
 import { MIGRATING } from "./migrations.js";
+
+/** The run each call belongs to: what it tells of a wait. @type {AsyncLocalStorage<(wait: any) => void>} */
+const runsWaiting = new AsyncLocalStorage();
+
+/**
+ * Runs `run`, telling `tell` each wait for a person its provider calls make (`{ for, words, ... }`).
+ * @template T @param {(wait: { for: string, words: string }) => void} tell @param {() => Promise<T>} run @returns {Promise<T>}
+ */
+const tellingWaits = (tell, run) => runsWaiting.run(tell, run);
+
+/** Tells the run this call belongs to, where it belongs to one, of a wait for a person. @param {{ for: string, words: string }} wait */
+function tellWait(wait) {
+  runsWaiting.getStore()?.(wait);
+}
 
 /**
  * What a step does, in the words a person reads in a Deploy's log: the step and the service or resource it is for.
@@ -89,4 +110,4 @@ function stepEvent(step, words, record = null) {
 /** Text ending as a sentence ends, its own full stop kept. @param {string} text */
 const sentence = (text) => (/[.!?]$/u.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 
-export { reporterOf, sentence, stepEvent, stepWords };
+export { reporterOf, sentence, stepEvent, stepWords, tellWait, tellingWaits };

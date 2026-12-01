@@ -125,7 +125,7 @@ import { LEASE_SECONDS, takeDeployLease } from "./lease.js";
 import { MIGRATED_NOTE, migrationDue, migrationsOf, noteHandOver, noteTask } from "./migrations.js";
 import { planOf, stableJson } from "./plan.js";
 import { LABEL, keptChoices, labelsFor } from "./record.js";
-import { reporterOf, stepEvent, stepWords } from "./report.js";
+import { reporterOf, stepEvent, stepWords, tellingWaits } from "./report.js";
 import { requiredWithoutValue } from "./package.js";
 import { maskingReport } from "./secrets.js";
 import { broughtOf, connectionsAhead, connectionsOf, givenOf, unmadeReach, valuesDue, valuesOf } from "./serviceValues.js";
@@ -694,10 +694,12 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
  *   stop comes at once
  * @param {(event: any) => unknown} [options.report] told each step as it starts and ends (`{ at, kind: "step", phase:
  *   "start" | "done" | "refused", step, words, service?, resource?, refresh?, message? }`), each wait when its words
- *   change (`{ kind: "wait", words }`), each call tried again (`{ kind: "retry", words, message }`) and the end (`{ kind:
- *   "end", outcome, message?, migrations? }`, `migrations` "ran", "failed", "asked" or "skipped" where the provider runs
- *   them once as a release's task). A step that hands the migrations, or reads how they went, says so in its `message`,
- *   which names the instance whose logs hold their output.
+ *   change (`{ kind: "wait", words }`), each call the provider holds for a person (`{ kind: "wait", for: "approval",
+ *   words, approval }`: mobilynet's approval of a request of a key that needs one, which its approver gives with `mn
+ *   approve`), each call tried again (`{ kind: "retry", words, message }`) and the end (`{ kind: "end", outcome,
+ *   message?, migrations? }`, `migrations` "ran", "failed", "asked" or "skipped" where the provider runs them once as a
+ *   release's task). A step that hands the migrations, or reads how they went, says so in its `message`, which names the
+ *   instance whose logs hold their output.
  * @param {() => boolean} [options.stopAsked] whether the owner asked to stop this Deploy since it was last called (each
  *   ask is answered once): at the next step's boundary the Deploy stops where stop.js allows it, its updates under way
  *   stopped at the provider and its run kept `stopped` (`{ kind: "step", step: "stop", phase: "start" | "done" |
@@ -708,12 +710,22 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
  * @param {number} [options.maxSteps]
  * @returns {Promise<{ outcome: "live" | "failed" | "stopped", message?: string, record: any, steps: string[] }>}
  */
-async function deploy({
-  adapter, needs, record: start, choices = {}, decisions = {}, planHash, release, holder, save = (kept) => kept, pause = () => {}, report = () => {},
-  stopAsked = () => false, secrets = null, maxSteps = 1000, signal = null
-}) {
-  const masking = maskingReport(report);
+async function deploy(options) {
+  const masking = maskingReport(options.report ?? (() => {}));
   const tell = reporterOf(masking.report);
+  // A provider's call that waits for a person (an approval) is this Deploy's wait, said as it starts (report.js).
+  return tellingWaits((wait) => tell({ kind: "wait", ...wait }), () => deploySteps(options, { masking, tell }));
+}
+
+/**
+ * deploy's run, told through `tell` (its report, masked).
+ * @param {Parameters<typeof deploy>[0]} options
+ * @param {{ masking: ReturnType<typeof maskingReport>, tell: (event: any) => void }} told
+ */
+async function deploySteps({
+  adapter, needs, record: start, choices = {}, decisions = {}, planHash, release, holder, save = (kept) => kept, pause = () => {},
+  stopAsked = () => false, secrets = null, maxSteps = 1000, signal = null
+}, { masking, tell }) {
   // The domain's other names, refused before the provider is asked anything where they can't be served.
   const aliases = release.aliases ?? [];
   const aliasesRefused = aliasesProblem(release.domain, aliases);

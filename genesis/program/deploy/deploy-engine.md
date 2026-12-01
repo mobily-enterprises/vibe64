@@ -35,6 +35,7 @@ mobilynet, Google Cloud and AWS.
 - `packages/vibe64-deploy/src/adapters/mobilynet/index.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/client.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/routableLookup.js`
+- `packages/vibe64-deploy/src/adapters/mobilynet/approvals.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/standIn.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/prebuilt.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/secrets.js`
@@ -794,6 +795,35 @@ had sent 149 requests in a minute and met the limit; one project's page then
 sent 13 (tests/server/vibe64DeployMobilynetReads.unit.test.js). A client over a
 stand-in neither paces nor keeps unless told.
 
+A mobilynet key can need approval (mobilynet's held keys): it opens nothing
+alone, and each request it makes but a few reads is answered `428
+approval_required`, naming an approval, until the organisation's approver
+answers it with `mn approve` on an owner's or admin's own computer. The client
+treats that answer as a wait, not a refusal (`approvals.js`): it tells the run that made the
+request (`tellWait` in `report.js`; a Deploy reports it as `{ kind: "wait",
+for: "approval", words, approval }`, "Waiting for approval: run mn approve on
+your computer (or ask an owner or admin of the mobilynet organisation to run it
+on theirs), and approve this request: …", the line the approver sees), reads
+the approval (`GET /v1/approvals/{id}?wait=25`, a long poll that holds no slot
+in flight) until it is no longer `waiting`, at most five times, and sends an
+approved request again as it was, byte for byte with its Idempotency-Key (the
+caller's, or none, never a new one), its body or its upload (a prebuilt
+release's tar made anew from its output's file, its SHA-256 named before it
+streams), adding `MobilyNet-Approval`. It does so once: a request asked to be
+approved again after it was, or answered `428` naming no approval, stops. So
+does every refusal of the approval, mobilynet's own `403 approval_refused` (no
+approver live as the request was filed) among them; both codes wait for a
+person, never tried again, in the engine's words by mobilynet's reason ("This
+key needs approval for each request, and no approver of its mobilynet
+organisation is running mn approve: run mn approve on your computer (or ask an
+owner or admin of the mobilynet organisation to run it on theirs), then try
+again."; for `refused`, "… and the approver refused it: ask the approver why
+before trying again."). Each call's own async context names its run
+(`tellingWaits`), so a client that two runs and a page share tells each run its
+own calls' waits alone, and a call made outside any run waits as well, telling
+nobody. A key that needs no approval is never answered `428`: it sends exactly
+what it sent before (tests/server/vibe64DeployMobilynetApproval.unit.test.js).
+
 While it keeps its reads, the client reads the picture through the project's
 overview where mobilynet answers one (`GET /v1/projects/{p}/overview`: the App
 Services, app secrets' names, hosted services, their links, domains, routes and
@@ -862,7 +892,8 @@ words (`stepWords`, in `report.js`: "Making the hosted service for database",
 load balancer at app.example.com", "Updating the settings of web", "Handing App
 Service web the new release", "Linking web to database", "Reading how the
 update of web ended", "Deleting App Service web"), each wait when its words
-change, each call
+change, each call the provider holds for a person as it starts (`{ kind:
+"wait", for: "approval", words, approval }`, a Deploy's), each call
 tried again (`{ kind: "retry", words, message }`), each service gone at Take
 offline and the end (`{ kind: "end", outcome, migrations? }`). Where the
 provider runs the migrations as a release's task, the step that hands them says
