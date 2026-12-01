@@ -117,8 +117,8 @@ const ROWS = [APP_BAR, ".studio-home-shell-heading", ".studio-home-shell-title-a
   SESSION_HEADER, ".studio-ai-sessions__toolbar", ".studio-ai-sessions__tabs", ".studio-autopilot__header-actions"];
 
 /**
- * Every way the header rows do not fit at this width: the page or a row scrolling sideways, an item cut off by a box
- * around it, and two items over each other. Empty when the rows fit.
+ * Every way the header rows do not fit at this width: the page or a row scrolling sideways, an item drawing its contents
+ * past its own edge or cut off by a box around it, and two items over each other. Empty when the rows fit.
  */
 async function headerMisfits(page: Page): Promise<string[]> {
   return page.evaluate(([rows, roots]) => {
@@ -140,6 +140,13 @@ async function headerMisfits(page: Page): Promise<string[]> {
         .filter((element) => element.checkVisibility({ visibilityProperty: true }) && element.getBoundingClientRect().width > 0);
       for (const item of items) {
         const box = item.getBoundingClientRect();
+        // An item squeezed below its own contents draws them past its edge, over its neighbours.
+        for (const part of item.children) {
+          const edge = part.getBoundingClientRect();
+          if (edge.width > 0 && (edge.left < box.left - 1 || edge.right > box.right + 1)) {
+            problems.push(`${describe(item)} draws ${describe(part)} past its own edge`);
+          }
+        }
         for (let parent = item.parentElement; parent && parent !== root.parentElement; parent = parent.parentElement) {
           if (getComputedStyle(parent).overflowX === "visible") continue;
           const clip = parent.getBoundingClientRect();
