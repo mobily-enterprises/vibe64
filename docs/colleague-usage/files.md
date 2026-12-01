@@ -187,12 +187,48 @@ match. Starring pages is described in the Pages guide.
 The coding agent finds the same folders through `VIBE64_DROP_ZONE` (Session
 Dropzone), `VIBE64_PROJECT_DROP_ZONE` (Project Dropzone) and
 `VIBE64_PROJECT_BACKUPS` (Project Backups). **Copy AI path** copies the open
-folder's path so you can paste it into a message, for example "Read the CSV in
-<path> and import it". Files refreshes the open folder when the agent finishes
+folder's path (the folder you are in, not only the area) so you can paste it
+into a message, for example "Read the CSV in <path> and import it". Files refreshes the open folder when the agent finishes
 a turn; **Refresh** reloads it at any time. Session Dropzone, Project Dropzone and Project
 Backups each keep unfinished uploads, copies and moves in a hidden
 `.vibe64-incoming` folder, which Files never shows and which nothing should
 change; Files clears what is left there after 7 days.
+
+## Open a file from a link
+
+A link to a file or folder in a chat opens it in Files, in the area it is in:
+Session Dropzone, Repo and Session in **Files**, Project Dropzone and Project
+Backups in **Project files**. This works in every chat: the main chat, AI tasks,
+temporary chats and Colleague. In an archived session's chat, links to the
+project's areas open; that session's own areas went with its archive. A link
+can be written as:
+
+- an absolute path, such as the path **Copy AI path** gives;
+- a path relative to the session's source, such as `src/app.js:12` (a line
+  number opens the file at that line);
+- a path starting with `$VIBE64_DROP_ZONE`, `$VIBE64_PROJECT_DROP_ZONE` or
+  `$VIBE64_PROJECT_BACKUPS` (or `${VIBE64_DROP_ZONE}` and so on), the names the
+  coding agent uses.
+
+A folder opens the folder; in Repo it opens in the file list, with the folders
+above it open. A path that passes through a link into another area, such as a
+folder in Repo that links to the Session Dropzone, opens in the area it leads
+to. A file that is no longer there shows its folder and says so. If the open
+file has unsaved changes, Files asks you to save or discard them first. The
+Session area opens for the workspace owner only. A link to anywhere else opens
+nothing and says why, for example **“passwd” is not in this session's or this
+project's Files, so Vibe64 cannot open it.** A link to a page of Vibe64 or to a
+website opens that page as before.
+
+Only links open files: a path the agent writes as plain text or as code is not a
+link, so ask it to write file paths as Markdown links, such as
+`[the report]($VIBE64_DROP_ZONE/report.csv)`.
+
+A Files address also opens a file or folder: add `area` (`repo`, `drop-zone`
+or `session` on **Files**, `project-drop-zone` or `backups` on **Project
+files**) and `path` (relative to the area) to the page's address, for example
+`…/dashboard/files?area=drop-zone&path=reports/q3.csv`. Files opens it once,
+then the address keeps only the page, so a reload stays where you are.
 
 ## On a phone
 

@@ -64,6 +64,15 @@ function areaPathQueryInput(request) {
   return areaInput(request, Object.hasOwn(query, "path") ? { path: query.path } : {});
 }
 
+// A link to locate names no area: the service finds it.
+function areaLinkQueryInput(request) {
+  const query = requestQuery(request);
+  return {
+    ...(Object.hasOwn(query, "path") ? { path: query.path } : {}),
+    ...(request.params.sessionId ? { sessionId: request.params.sessionId } : {})
+  };
+}
+
 function areaTreeQueryInput(request) {
   const query = requestQuery(request);
   return areaInput(request, {
@@ -75,6 +84,7 @@ function areaTreeQueryInput(request) {
 
 export {
   areaBodyInput,
+  areaLinkQueryInput,
   areaPathQueryInput,
   areaQueryInput,
   areaTreeQueryInput,

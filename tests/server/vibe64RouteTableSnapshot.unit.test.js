@@ -75,6 +75,7 @@ GET /api/app/:slug/vibe64/project-files/:area/archive public app - -
 GET /api/app/:slug/vibe64/project-files/:area/download public app - -
 GET /api/app/:slug/vibe64/project-files/:area/file public app 2097152 vibe64.source-editor.file-area.file
 GET /api/app/:slug/vibe64/project-files/:area/tree public app 2097152 vibe64.source-editor.file-area.tree
+GET /api/app/:slug/vibe64/project-files/locate public app 2097152 vibe64.source-editor.file-area.locate
 GET /api/app/:slug/vibe64/projects public app - vibe64.project.projects.list
 GET /api/app/:slug/vibe64/publishing public app 65536 vibe64.publication.state.read
 GET /api/app/:slug/vibe64/publishing/release/suggestion public app 65536 vibe64.publication.release.suggest
@@ -109,6 +110,7 @@ GET /api/app/:slug/vibe64/sessions/:sessionId/files/:area/archive public app - -
 GET /api/app/:slug/vibe64/sessions/:sessionId/files/:area/download public app - -
 GET /api/app/:slug/vibe64/sessions/:sessionId/files/:area/file public app 2097152 vibe64.source-editor.file-area.file
 GET /api/app/:slug/vibe64/sessions/:sessionId/files/:area/tree public app 2097152 vibe64.source-editor.file-area.tree
+GET /api/app/:slug/vibe64/sessions/:sessionId/files/locate public app 2097152 vibe64.source-editor.file-area.locate
 GET /api/app/:slug/vibe64/sessions/:sessionId/integrations public app - vibe64.source-editor.integrations.read
 GET /api/app/:slug/vibe64/sessions/:sessionId/integrations/providers public app - vibe64.source-editor.integrations.providers.read
 GET /api/app/:slug/vibe64/sessions/:sessionId/main-chat-approvals public app - vibe64.sessions.main-chat-approvals.read

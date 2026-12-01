@@ -6,6 +6,7 @@ import {
   areaArchiveInputValidator,
   areaConflictsInputValidator,
   areaCreateInputValidator,
+  areaLinkInputValidator,
   areaPathInputValidator,
   areaRenameInputValidator,
   areaSaveInputValidator,
@@ -33,6 +34,7 @@ import {
 
 const ACTION_READ_FILE_AREAS = "vibe64.source-editor.file-areas.read";
 const ACTION_READ_AREA_TREE = "vibe64.source-editor.file-area.tree";
+const ACTION_LOCATE_FILE_AREA_LINK = "vibe64.source-editor.file-area.locate";
 const ACTION_READ_AREA_FILE = "vibe64.source-editor.file-area.file";
 const ACTION_DOWNLOAD_AREA_FILE = "vibe64.source-editor.file-area.download";
 const ACTION_DOWNLOAD_AREA_ARCHIVE = "vibe64.source-editor.file-area.archive";
@@ -78,6 +80,13 @@ function createSourceEditorActions({ sourceEditor }) {
       input: sessionInputValidator,
       extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
       execute: (input) => sourceEditor.readFileAreas(input)
+    }),
+    Object.freeze({
+      ...VIBE64_QUERY,
+      id: ACTION_LOCATE_FILE_AREA_LINK,
+      input: areaLinkInputValidator,
+      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
+      execute: (input) => sourceEditor.locateFileAreaLink(input)
     }),
     Object.freeze({
       ...VIBE64_QUERY,
@@ -317,6 +326,7 @@ export {
   ACTION_FIND_AREA_CONFLICTS,
   ACTION_FIND_SOURCE_FILES,
   ACTION_READ_AREA_FILE,
+  ACTION_LOCATE_FILE_AREA_LINK,
   ACTION_READ_AREA_TREE,
   ACTION_READ_FILE_AREAS,
   ACTION_READ_INTEGRATIONS,

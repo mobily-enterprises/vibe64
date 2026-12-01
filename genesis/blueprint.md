@@ -126,8 +126,13 @@ When assistants refer to this project's issues, they prefer links that open the
 issue inside Vibe64 and may also provide the GitHub link.
 Ordinary links to pages in the current Vibe64 app change the route without
 reloading the app, including root-relative paths and full URLs on the same origin.
-File links keep opening Files. External links, downloads and deliberate new-tab
-clicks retain their browser behavior.
+A link to a file in any chat opens it in Files, in the area it is really in
+(Repo, Session Dropzone, the owner's Session, Project Dropzone or Project
+Backups), whether written as an absolute path, a path in the session's source or
+one below a folder the coding agent knows by name, and including a path through
+a link into another area; a link anywhere else opens nothing and says why.
+External links, downloads and deliberate new-tab clicks retain their browser
+behavior.
 Projects without a GitHub repository do not show Issues/PR,
 PR session actions, or PR publishing controls.
 Pull requests has the same project-wide, full-width Dashboard presentation.

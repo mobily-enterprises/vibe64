@@ -16,6 +16,11 @@ from saved project work, and inspect one exact file change at a time.
 - `src/composables/useVibe64FileAreaFocus.js`
 - `src/composables/useVibe64FileAreaUploads.js`
 - `src/lib/vibe64FileAreaRequest.js`
+- `src/lib/vibe64FileLinks.js`
+- `src/composables/useVibe64FileLinks.js`
+- `packages/vibe64-source-editor/src/server/fileAreaLinks.js`
+- `tests/server/fileAreaLinks.unit.test.js`
+- `tests/client/vibe64FileLinks.vitest.js`
 - `src/components/studio/files/Vibe64FileUploadQueue.vue`
 - `src/components/studio/files/Vibe64FileConflictDialog.vue`
 - `src/components/studio/files/Vibe64FileTransferDialog.vue`
@@ -216,7 +221,33 @@ Files presents Repo, Session Dropzone and Session as icon-labelled areas, separa
 folder navigation. The project Dashboard's Project files page presents Project
 Dropzone and Project Backups the same way. Repo retains source editing, stars,
 explanations and selected file sync. Drop Zone belongs to the selected session
-and lives outside its Git source. Project members may list, preview, download,
+and lives outside its Git source.
+
+A link to a file in any chat transcript (Main, AI tasks, temporary chats,
+Colleague, an archived session's) opens it in the area it is really in. The
+shell's document listener (`useVibe64FileLinks`, registered before in-app links)
+takes an anchor inside `.assistant-transcript` whose target names a file
+(`fileLinkTarget`: an absolute path, a path relative to the session's source,
+or a path below `$VIBE64_DROP_ZONE`, `$VIBE64_PROJECT_DROP_ZONE` or
+`$VIBE64_PROJECT_BACKUPS`) and is not a page of the app, and asks the server
+where it is: `GET …/sessions/:sessionId/files/locate` for the chat's own session
+(`data-vibe64-links-session`, else the session on screen), or
+`GET …/project-files/locate` with none. `locateAreaLink` resolves the link and
+each area root with realpath and answers the deepest area containing it among
+those the caller may open (Session only for the owner; an archived session's
+own areas are gone), with its path and whether it is a file, a folder or
+missing; anything else is `vibe64_files_link_outside` (404), the same whether it
+exists or not. It only names the area: the area then opens the item with its own
+rules and follows no link. So a Repo folder linking to the Session Dropzone, or
+the agent's spelling of a folder through a linked parent, opens in that area.
+The answer becomes a Files address (`fileAreaLocation`): `…/dashboard/files` or
+`…/dashboard/project-files` with `area`, `path`, `type` and an optional line.
+The session pane opens it in `Vibe64SessionFiles` (Repo files through the source
+editor's open request, Repo folders revealed open in its tree, other areas by
+`Vibe64FileArea`'s `openRequest`), asks for the project side, and drops those
+fields from the address; Project files does the same for its areas. A missing
+file shows its folder with a message, and an unsaved edit is kept with a
+message. **Copy AI path** copies the open folder's path, not only the area's. Project members may list, preview, download,
 upload, create text files and folders, rename, edit text and delete files or
 directory trees in every area except the read-only Session. Larger files placed
 there by the assistant remain downloadable. Unsaved text stays in its area when

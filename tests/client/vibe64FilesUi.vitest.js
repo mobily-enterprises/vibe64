@@ -1,8 +1,13 @@
 import { readFileSync } from "node:fs";
-import { createRenderer, nextTick, ref, ssrContextKey } from "vue";
+import { createRenderer, nextTick, reactive, ref, ssrContextKey } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ requests: [], responses: null, uploads: [], feedback: [], downloads: [] }));
+const mocks = vi.hoisted(() => ({ requests: [], responses: null, uploads: [], feedback: [], downloads: [], route: null, replaced: [] }));
+// Project files reads its address: the page's route, and the router it replaces it with.
+vi.mock("vue-router", () => ({
+  useRoute: () => mocks.route,
+  useRouter: () => ({ replace: (location) => mocks.replaced.push(location) })
+}));
 vi.mock("vuetify", () => ({ useDisplay: () => ({ smAndDown: ref(false) }) }));
 vi.mock("@jskit-ai/http-web/client/lib/httpClient", () => ({
   getHttpWebClient: () => ({
@@ -59,6 +64,8 @@ beforeEach(() => {
   mocks.uploads = [];
   mocks.feedback = [];
   mocks.downloads = [];
+  mocks.route = reactive({ path: "/app/project/books/dashboard/project-files", query: {} });
+  mocks.replaced = [];
   vi.useFakeTimers();
 });
 afterEach(() => {
@@ -84,6 +91,61 @@ describe("Files area", () => {
     expect(state.newFileOpen).toBe(false);
     expect(state.file).toMatchObject({ path: "docs/notes.md", text: "# Notes\n" });
     expect(state.canWrite).toBe(true);
+  });
+
+  it("opens the file a link names in its folder, once", async () => {
+    mocks.responses = (url) => url.includes("/tree?") ? tree([{ type: "file", name: "q3.csv", path: "reports/q3.csv", size: 3 }])
+      : { ok: true, file: { path: "reports/q3.csv", text: "q3\n", hash: "h1" } };
+    const { setupState: state } = mount(Vibe64FileArea, { area: "drop-zone", base: BASE, openRequest: { path: "reports/q3.csv", type: "file", sequence: 1 } });
+    await settle();
+    await settle();
+    expect(state.directory).toBe("reports");
+    expect(state.file).toMatchObject({ path: "reports/q3.csv", text: "q3\n" });
+    expect(mocks.requests.map((request) => request.url)).toContain(`${BASE}/file?path=reports%2Fq3.csv`);
+  });
+
+  it("opens a folder a link names, and a link to a file that is gone shows its folder and says so", async () => {
+    mocks.responses = () => tree([]);
+    const { setupState: folder } = mount(Vibe64FileArea, { area: "drop-zone", base: BASE, openRequest: { path: "reports/2026", type: "directory", sequence: 1 } });
+    await settle();
+    expect(folder.directory).toBe("reports/2026");
+    expect(folder.file).toBeNull();
+    const { setupState: gone } = mount(Vibe64FileArea, { area: "drop-zone", base: BASE, openRequest: { path: "reports/old.csv", type: "missing", sequence: 1 } });
+    await settle();
+    expect(gone.directory).toBe("reports");
+    expect(mocks.feedback).toContainEqual(["error", "“old.csv” is not in Session Dropzone any more."]);
+  });
+
+  it("keeps an unsaved edit open when a link names another file", async () => {
+    mocks.responses = (url) => url.includes("/tree?") ? tree([]) : { ok: true, file: { path: "a.txt", text: "a", hash: "h1" } };
+    const app = mount(Vibe64FileArea, { area: "drop-zone", base: BASE, openRequest: null });
+    const state = app.setupState;
+    await settle();
+    await state.openEntry({ type: "file", path: "a.txt", name: "a.txt" });
+    state.draft = "changed";
+    app.props.openRequest = { path: "b.txt", type: "file", sequence: 2 };
+    await settle();
+    expect(state.file.path).toBe("a.txt");
+    expect(state.draft).toBe("changed");
+    expect(mocks.feedback).toContainEqual(["error", "Save or discard your changes to “a.txt” first, then open the link again."]);
+  });
+
+  it("copies the open folder's AI path, not only the area's", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      mocks.responses = () => tree([]);
+      const { setupState: state } = mount(Vibe64FileArea, { area: "project-drop-zone", base: BASE });
+      await settle();
+      await state.loadDirectory("reports/2026");
+      await state.copyLocation();
+      expect(writeText).toHaveBeenCalledWith("/state/drop-zone/reports/2026");
+      await state.loadDirectory("");
+      await state.copyLocation();
+      expect(writeText).toHaveBeenLastCalledWith("/state/drop-zone");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("refuses a new file name with a folder in it", async () => {
@@ -336,6 +398,36 @@ describe("Files hosts", () => {
     await settle();
     expect(state.area).toBe("session");
     expect(state.destinations.map((destination) => destination.area)).toEqual(["project-drop-zone", "backups"]);
+  });
+
+  it("session Files shows the area a link names, and keeps it once the areas load", async () => {
+    mocks.responses = () => ({ ok: true, areas: ["repo", "drop-zone", "session"] });
+    const { setupState: state } = mount(Vibe64SessionFiles, {
+      sessionId: "s1", sessionsApiPath: "/api/vibe64/sessions", openRequest: { area: "session", path: "private.txt", type: "file", sequence: 1 }
+    });
+    expect(state.area).toBe("session");
+    await settle();
+    expect(state.area).toBe("session");
+    expect(state.repoOpenRequest).toBeNull();
+    const { setupState: archived } = mount(Vibe64SessionFiles, {
+      archived: true, sessionId: "s2", sessionsApiPath: "/api/vibe64/sessions", openRequest: { area: "drop-zone", path: "", type: "directory", sequence: 1 }
+    });
+    await settle();
+    expect(archived.area).toBe("drop-zone");
+  });
+
+  it("project Files opens the item its address names, then keeps only the page in the address", async () => {
+    mocks.responses = () => tree([]);
+    mocks.route.query = { session: "s1", area: "backups", path: "2026/db.sql", type: "file", line: "3" };
+    const { setupState: state } = mount(Vibe64ProjectFiles, { projectSlug: "books" });
+    expect(state.area).toBe("backups");
+    expect(state.openRequest).toMatchObject({ area: "backups", path: "2026/db.sql", type: "file" });
+    expect(mocks.replaced).toEqual([{ path: "/app/project/books/dashboard/project-files", query: { session: "s1" } }]);
+    // A session area is not this page's: the address is left for the session's Files.
+    mocks.route.query = { area: "drop-zone", path: "x" };
+    await settle();
+    expect(state.area).toBe("backups");
+    expect(mocks.replaced).toHaveLength(1);
   });
 
   it("project Files has the Project Dropzone and Project Backups, and reaches the open session's Repo and Dropzone", async () => {

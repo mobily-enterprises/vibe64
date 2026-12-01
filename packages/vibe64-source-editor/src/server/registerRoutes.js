@@ -10,6 +10,7 @@ import {
   ACTION_DISCOVER_N8N_INTEGRATION,
   ACTION_FIND_AREA_CONFLICTS,
   ACTION_FIND_SOURCE_FILES,
+  ACTION_LOCATE_FILE_AREA_LINK,
   ACTION_READ_AREA_FILE,
   ACTION_READ_AREA_TREE,
   ACTION_READ_FILE_AREAS,
@@ -32,6 +33,7 @@ import {
 } from "./sourceEditorActions.js";
 import {
   areaBodyInput,
+  areaLinkQueryInput,
   areaPathQueryInput,
   areaTreeQueryInput,
   explanationBodyInput,
@@ -78,6 +80,12 @@ function registerRoutes(http, {
     actionId: ACTION_READ_FILE_AREAS,
     buildInput: sessionInput,
     summary: "Read the session file areas available to this caller."
+  });
+  routes.actionRoute("GET", "/sessions/:sessionId/files/locate", {
+    actionId: ACTION_LOCATE_FILE_AREA_LINK,
+    buildInput: areaLinkQueryInput,
+    bodyLimit: FILE_AREA_BODY_LIMIT,
+    summary: "Find the file area and path a link names."
   });
   routes.actionRoute("GET", "/sessions/:sessionId/files/:area/tree", {
     actionId: ACTION_READ_AREA_TREE,
@@ -132,6 +140,12 @@ function registerRoutes(http, {
     buildInput: areaBodyInput,
     bodyLimit: FILE_AREA_BODY_LIMIT,
     summary: "Move or copy an item between authorized file areas without downloading it."
+  });
+  routes.actionRoute("GET", "/project-files/locate", {
+    actionId: ACTION_LOCATE_FILE_AREA_LINK,
+    buildInput: areaLinkQueryInput,
+    bodyLimit: FILE_AREA_BODY_LIMIT,
+    summary: "Find the project file area and path a link names."
   });
   routes.actionRoute("GET", "/project-files/:area/tree", {
     actionId: ACTION_READ_AREA_TREE,

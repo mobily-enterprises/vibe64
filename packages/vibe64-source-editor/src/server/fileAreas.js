@@ -43,6 +43,7 @@ import {
   withAreaFolder,
   withIncoming
 } from "./fileAreaIncoming.js";
+import { locateAreaLink } from "./fileAreaLinks.js";
 import { resolveTarget, transferEntry } from "./fileAreaTransfer.js";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -64,6 +65,11 @@ const WRITES = ["upload", "create", "save", "rename", "delete", "mkdir", "transf
 // change to let go of the exclusive write before it reports busy.
 const REPO_PUBLISH_WAIT_MS = 30_000;
 const CONFLICT_NAMES_MAX = 500;
+
+/** A live session's Session Dropzone folder, "" once the session has no folder of its own. */
+function sessionDropZoneRoot(session) {
+  return session?.sessionRoot ? path.join(session.sessionRoot, "drop-zone") : "";
+}
 
 /**
  * @param {ProjectService} project
@@ -190,7 +196,7 @@ function createFileArea(project, { repoChanged }) {
       if (operation === "tree") return { key, session, run: (perform) => perform({ expired: true }) };
       throw sourceEditorError("This session's Drop Zone has expired.", "vibe64_files_expired", {}, 410);
     }
-    const liveRoot = path.join(session.sessionRoot, "drop-zone");
+    const liveRoot = sessionDropZoneRoot(session);
     return {
       key,
       session,
@@ -235,6 +241,22 @@ function createFileArea(project, { repoChanged }) {
       if (operation === "areas") {
         await runtime.store.readSessionSummary(sessionId);
         return { ok: true, areas: ["repo", "drop-zone", ...(owner ? ["session"] : [])] };
+      }
+      if (operation === "locate") {
+        // A link may land only in the areas this caller may open: the
+        // session's (Session for the owner alone) and the project's.
+        const session = sessionId ? await runtime.store.readSessionSummary(sessionId) : null;
+        const { projectBackupsRoot, projectDropZoneRoot } = runtime.store.paths();
+        return locateAreaLink({
+          value: input.path,
+          roots: {
+            repo: session ? sessionSourcePath(session) : "",
+            "drop-zone": sessionDropZoneRoot(session),
+            session: owner ? toText(session?.sessionRoot) : "",
+            "project-drop-zone": projectDropZoneRoot,
+            backups: projectBackupsRoot
+          }
+        });
       }
       const area = String(input.area || "");
       if (operation === "transfer") {
@@ -286,6 +308,16 @@ function createFileArea(project, { repoChanged }) {
    */
   function readFileAreas(input) {
     return runFileArea(input, "areas");
+  }
+
+  /**
+   * The area and path a link names (absolute, relative to the session's
+   * source, or below a folder the coding agent knows by name), where it
+   * really is once links are resolved.
+   * @param {object} input
+   */
+  function locateFileAreaLink(input) {
+    return runFileArea(input, "locate");
   }
 
   /**
@@ -389,6 +421,7 @@ function createFileArea(project, { repoChanged }) {
 
   return Object.freeze({
     readFileAreas,
+    locateFileAreaLink,
     readAreaTree,
     readAreaFile,
     downloadAreaFile,

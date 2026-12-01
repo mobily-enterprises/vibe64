@@ -4,7 +4,8 @@ import { createApp, effectScope, nextTick, reactive, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const route = reactive({
-  path: "/app/project/chat-test/dashboard/files"
+  path: "/app/project/chat-test/dashboard/files",
+  query: {}
 });
 const router = {
   push: vi.fn(),
@@ -73,6 +74,7 @@ describe("useVibe64AutopilotView route hydration", () => {
     app = createApp({});
     scope = effectScope();
     route.path = "/app/project/chat-test/dashboard/files";
+    route.query = {};
     router.push.mockReset();
     router.replace.mockReset().mockImplementation(async (path) => {
       route.path = path;
@@ -337,6 +339,36 @@ describe("useVibe64AutopilotView route hydration", () => {
     await nextTick();
     expect(view.rightPaneTab.value).toBe("repository");
     expect(attention()).toBe(1);
+  });
+
+  it("opens what a Files address names once, and brings the project side forward even when Files shows", async () => {
+    route.query = { session: "session-1", area: "drop-zone", path: "reports/q3.csv", type: "file" };
+    router.replace.mockImplementation(async (location) => {
+      route.path = location.path;
+      route.query = location.query;
+    });
+    const emit = vi.fn();
+    const { useVibe64AutopilotView } = await import("../../src/composables/useVibe64AutopilotView.js");
+    const view = app.runWithContext(() => scope.run(() => useVibe64AutopilotView(attachConversationRuntime(viewProps()), emit)));
+    const attention = () => emit.mock.calls.filter(([name]) => name === "project-attention").length;
+    expect(view.rightPaneTab.value).toBe("editor");
+    expect(view.sourceEditorOpenRequest.value).toMatchObject({ area: "drop-zone", path: "reports/q3.csv", type: "file" });
+    expect(router.replace).toHaveBeenCalledWith({ path: "/app/project/chat-test/dashboard/files", query: { session: "session-1" } });
+    await nextTick();
+    expect(route.query).toEqual({ session: "session-1" });
+    const shown = attention();
+    expect(shown).toBeGreaterThan(0);
+    // Files already shows: a Repo file's address still opens it, at its line, and asks for the project side.
+    route.query = { area: "repo", path: "src/app.js", type: "file", line: "4" };
+    await nextTick();
+    expect(view.sourceEditorOpenRequest.value).toMatchObject({ path: "src/app.js", line: 4, presentation: "interface" });
+    expect(attention()).toBe(shown + 1);
+    await nextTick();
+    expect(route.query).toEqual({});
+    // A Repo folder opens as a folder.
+    route.query = { area: "repo", path: "src/lib", type: "directory" };
+    await nextTick();
+    expect(view.sourceEditorOpenRequest.value).toMatchObject({ area: "repo", path: "src/lib", type: "directory" });
   });
 
   it("opens a directly routed source tool when the selected source arrives", async () => {

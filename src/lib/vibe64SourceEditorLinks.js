@@ -119,6 +119,32 @@ function sourceEditorLinkTarget({
   };
 }
 
+// The folders the coding agent knows by name; a link may start with one,
+// written $NAME or ${NAME}, and the server says where it is.
+const FILE_AREA_VARIABLE_PATH = /^\$(?:\{VIBE64_[A-Z0-9_]+\}|VIBE64_[A-Z0-9_]+)(?:\/|$)/u;
+
+/**
+ * The file a chat link names, for Files to find: a path relative to the
+ * session's source (a session source path, of this session or an earlier one,
+ * becomes one), an absolute path, or a path below a folder the coding agent
+ * knows by name. Web addresses, other schemes and in-page anchors name no file.
+ * An absolute path may still be a page of the app; the caller tells them apart.
+ * @param {string} href
+ * @returns {{ column: number, line: number, path: string } | null}
+ */
+function fileLinkTarget(href = "") {
+  const candidate = safeDecodePath(stripFileUrl(href)).replace(/^<|>$/gu, "").trim();
+  if (!candidate || candidate.startsWith("#") || candidate.startsWith("//") || /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(candidate)) {
+    return null;
+  }
+  const { column, line, path: linkedPath } = splitLineSuffix(candidate);
+  const normalizedPath = linkedPath.replaceAll("\\", "/").replace(/(.)\/+$/u, "$1");
+  const target = (path) => path ? { column, line, path } : null;
+  if (FILE_AREA_VARIABLE_PATH.test(normalizedPath)) return target(normalizedPath);
+  if (normalizedPath.startsWith("/")) return target(sessionRelativeSourcePath(normalizedPath) || normalizedPath.replace(/\/+/gu, "/"));
+  return target(normalizeRelativeSourcePath(normalizedPath));
+}
+
 // A link inside a Markdown document names another file relative to that
 // document, or to the source root when it starts with "/". It never leaves the
 // source tree; external URLs, other schemes and in-page anchors return "".
@@ -215,6 +241,7 @@ function sourcePathReferenceTarget(value = "") {
 }
 
 export {
+  fileLinkTarget,
   markdownDocumentLinkTarget,
   normalizeSourceEditorDirectoryPaths,
   normalizeSourceEditorPath,

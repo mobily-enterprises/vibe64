@@ -509,9 +509,14 @@ function useVibe64SourceEditorFile({
     return savePromise;
   }
 
+  // A link names a file to open, or a folder to show in the tree.
   function openRequest(request = {}) {
     const filePath = normalizeSourceEditorPath(request.path);
     if (!filePath) {
+      return;
+    }
+    if (request.type === "directory") {
+      void tree.revealDirectory(filePath);
       return;
     }
     void openFile(filePath, {

@@ -225,7 +225,7 @@
 </template>
 
 <script setup>
-import { computed, ref, useId } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import { useDisplay } from "vuetify";
 import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
 import { useVibe64FileAreaBrowser } from "@/composables/useVibe64FileAreaBrowser.js";
@@ -254,6 +254,8 @@ const props = defineProps({
   // The area's API address, such as `<sessions>/<id>/files/drop-zone`.
   base: { type: String, required: true },
   destinations: { type: Array, default: () => [] },
+  // A file or folder a link names ({ path, type, sequence }), opened when it arrives.
+  openRequest: { type: Object, default: null },
   projectSlug: { type: String, default: "" },
   refreshKey: { type: Number, default: 0 },
   sessionId: { type: String, default: "" }
@@ -296,6 +298,7 @@ const {
   loading,
   location,
   openEntry,
+  openLocation,
   refresh,
   stepImage
 } = browser;
@@ -330,6 +333,20 @@ const {
   transferItem,
   transferred
 } = useVibe64FileAreaCommands({ browser, busy, emit, feedback, fileHeading, focus, props });
+
+// A link opens its file or folder here; one that is gone shows its folder and
+// says so. An unsaved edit stays open until it is saved or discarded.
+watch(() => props.openRequest, async (request) => {
+  if (!request) return;
+  if (dirty.value) {
+    feedback.error(new Error(`Save or discard your changes to “${fileName.value}” first, then open the link again.`));
+    return;
+  }
+  const shown = await openLocation(request);
+  if (shown === "missing") {
+    feedback.error(new Error(`“${request.path.split("/").at(-1)}” is not in ${areaInfo.value.label} any more.`));
+  }
+}, { immediate: true });
 
 function chooseFiles() {
   uploadInput.value?.click();

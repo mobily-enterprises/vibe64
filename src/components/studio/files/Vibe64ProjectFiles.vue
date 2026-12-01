@@ -14,6 +14,7 @@
       :area="value"
       :base="`${projectFilesBase}/${value}`"
       :destinations="destinations"
+      :open-request="openRequest?.area === value ? openRequest : null"
       :project-slug="projectSlug"
       :refresh-key="refreshKeys[value] || 0"
       @transferred="transferred"
@@ -23,7 +24,9 @@
 
 <script setup>
 import { computed, inject, reactive, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { useDisplay } from "vuetify";
+import { fileAreaOpenRequest, PROJECT_FILE_AREAS, withoutFileAreaOpen } from "@/lib/vibe64FileLinks.js";
 import { scopedDevelopmentApiUrl } from "@/lib/studioUrls.js";
 import { vibe64SessionPath } from "@/lib/vibe64SessionRequestConfig.js";
 import { NO_ACTIVE_SESSION_NAV, VIBE64_ACTIVE_SESSION_NAV_KEY } from "@/lib/vibe64ActiveSessionNav.js";
@@ -32,7 +35,7 @@ import Vibe64FileArea from "./Vibe64FileArea.vue";
 
 // The project's own file areas, shared by every session. Items can also go to
 // the Repo or Session Dropzone of the session open beside the dashboard.
-const AREAS = ["project-drop-zone", "backups"];
+const AREAS = PROJECT_FILE_AREAS;
 const props = defineProps({
   projectSlug: { type: String, default: "" }
 });
@@ -42,6 +45,20 @@ const activeSession = inject(VIBE64_ACTIVE_SESSION_NAV_KEY, NO_ACTIVE_SESSION_NA
 const projectFilesBase = computed(() => scopedDevelopmentApiUrl("/api/vibe64/project-files", props.projectSlug));
 const area = ref(AREAS[0]);
 const visited = ref([]);
+const route = useRoute();
+const router = useRouter();
+const openRequest = ref(null);
+let openSequence = 0;
+// A Files address (a file link, or a link someone shared) opens its file or
+// folder once; the address then keeps only the page.
+watch(() => [route.query.area, route.query.path], () => {
+  const request = fileAreaOpenRequest(route.query, AREAS);
+  if (!request) return;
+  openSequence += 1;
+  openRequest.value = { ...request, sequence: openSequence };
+  area.value = request.area;
+  void router.replace({ path: route.path, query: withoutFileAreaOpen(route.query) });
+}, { immediate: true });
 watch(area, (value) => {
   if (!visited.value.includes(value)) visited.value.push(value);
 }, { immediate: true });

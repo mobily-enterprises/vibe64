@@ -272,6 +272,11 @@ locator (whose one linked package folder may lead only into the source or the
 session's connected copies), the files a connected dependency is derived from
 or published from, a page refresh's data, and Claude's settings file. Replace
 such a link with the file itself, or keep what it points to inside the source.
+A chat link whose path passes through a link into one of the session's or the
+project's Files areas (a Repo folder linking to the Session Dropzone, for
+example) still opens, in the area it leads to, which shows the file without
+following any link
+(see [Open a file from a link](files.md#open-a-file-from-a-link)).
 
 ## Leave a dashboard tool
 

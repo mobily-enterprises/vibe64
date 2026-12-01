@@ -63,6 +63,12 @@ const areaTreeInputValidator = inputValidator({
   offset: text,
   type: { type: "string", enum: ["directory"], required: false }
 });
+// A link's path: absolute, relative to the session's source, or below a
+// folder the coding agent knows by name; the service finds its area.
+const areaLinkInputValidator = inputValidator({
+  sessionId: areaSessionId,
+  path: requiredFilePath
+});
 const areaPathInputValidator = inputValidator({
   sessionId: areaSessionId,
   area: requiredFileArea,
@@ -197,6 +203,7 @@ export {
   areaArchiveInputValidator,
   areaConflictsInputValidator,
   areaCreateInputValidator,
+  areaLinkInputValidator,
   areaPathInputValidator,
   areaRenameInputValidator,
   areaSaveInputValidator,

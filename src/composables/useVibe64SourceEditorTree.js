@@ -245,6 +245,27 @@ function useVibe64SourceEditorTree({
     }
   }
 
+  /**
+   * Shows a folder a link names, open, with the folders above it open too,
+   * even when it is past the first page of its parent.
+   * @param {string} directoryPath
+   */
+  async function revealDirectory(directoryPath = "") {
+    const parts = treePathKey(directoryPath).split("/").filter(Boolean);
+    if (!parts.length) return;
+    if (!tree.value) await loadDirectoryPage("");
+    if (!tree.value) return;
+    const paths = parts.map((_, index) => parts.slice(0, index + 1).join("/"));
+    const chain = paths.reduceRight((child, path) => ({
+      type: "directory", path, name: path.split("/").at(-1), children: child ? [child] : []
+    }), null);
+    tree.value = mergeRevealTree(tree.value, { type: "directory", path: "", name: tree.value.name, children: [chain] });
+    for (const path of paths) {
+      if (findTreeDirectory(tree.value, path)?.loaded !== true) await loadDirectoryPage(path);
+    }
+    revealedDirectoryPaths.value = normalizeSourceEditorDirectoryPaths(paths);
+  }
+
   /** Stops keeping a selected file's ancestors in the tree. */
   function clearSelectedReveal() {
     selectedRevealTree.value = null;
@@ -263,6 +284,7 @@ function useVibe64SourceEditorTree({
     loadTree,
     loadingTree,
     policy,
+    revealDirectory,
     revealLoadedFilePath,
     revealSelectedFile,
     revealedDirectoryPaths,

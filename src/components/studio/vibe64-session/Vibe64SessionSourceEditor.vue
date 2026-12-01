@@ -375,6 +375,7 @@ watch(editor.loadingPath, (filePath) => {
 
 watch(() => props.openRequest, (request = null) => {
   if (request?.path) {
+    if (request.type === "directory") expandFileList();
     if (request.path === editor.selectedPath.value && request.presentation === "code") showWholeFileCode();
     if (request.presentation === "interface") filePresentation.value = "interface";
     editor.openRequest(request);
