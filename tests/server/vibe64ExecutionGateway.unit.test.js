@@ -2060,6 +2060,20 @@ test("GitHub auth shell preserves an injected token without requiring askpass", 
   assert.equal(result.ok, true, result.output);
 });
 
+test("GitHub auth shell fails when it can't write its askpass helper, also for a caller that checks it with if", async () => {
+  // Called from if, set -e stops nothing inside the function: the failed write and chmod returned 0, with GIT_ASKPASS
+  // naming no helper, and git then failed on a prompt it may not give.
+  const script = [
+    "set -euo pipefail",
+    githubGitAuthScript(),
+    "gh() { if [ \"$1 $2\" = 'auth token' ]; then echo gh-token; fi; }",
+    "export TMPDIR=/nonexistent/vibe64-askpass",
+    "if vibe64_enable_github_git_auth_for_url https://github.com/vibe64/example.git 2> /dev/null; then echo enabled; else echo refused; fi"
+  ].join("\n");
+  const { stdout } = await execFileAsync("bash", ["-c", script], { env: { PATH: process.env.PATH } });
+  assert.equal(stdout.trim(), "refused");
+});
+
 test("execution gateway rejects token-backed GitHub git transport without a token", async () => {
   const result = await runVibe64Command({
     command: process.execPath,

@@ -23,12 +23,16 @@ cleanup() {
   trap - EXIT INT TERM
   # A left VM holds its memory and disk until someone deletes it, so a refused deletion is tried twice more, and its
   # last answer is printed (one, right after the system container step, once left the VM running without a word).
+  # A proof that stops before its launch has no VM to delete; the list below says whether one is left.
   for attempt in 1 2 3; do
     said=$("${incus[@]}" delete --force "$vm" 2>&1 < /dev/null) && break
     I list "^${vm}\$" --columns n --format csv | grep -q . || break
     [ "$attempt" = 3 ] || sleep 5
   done
-  if I list "^${vm}\$" --columns n --format csv | grep -q .; then
+  # Listed on its own: in a pipeline a list that failed read as "not listed", and the proof said it deleted the VM.
+  local listed
+  listed=$(I list "^${vm}\$" --columns n --format csv) || { echo "proof: cannot list $vm to check that it was deleted" >&2; exit 1; }
+  if [ -n "$listed" ]; then
     echo "proof: $vm was not deleted: $said" >&2
     exit 1
   fi

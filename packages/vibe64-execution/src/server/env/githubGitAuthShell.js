@@ -29,8 +29,10 @@ function githubGitAuthScript() {
     "  fi;",
     "  export VIBE64_GIT_AUTH_TOKEN;",
     "  VIBE64_GIT_ASKPASS=\"${TMPDIR:-/tmp}/vibe64-git-askpass-$$\";",
-    "  printf '%s\\n' '#!/bin/sh' 'case \"$1\" in' '*Username*) printf \"%s\\\\n\" \"x-access-token\" ;;' '*) printf \"%s\\\\n\" \"$VIBE64_GIT_AUTH_TOKEN\" ;;' 'esac' > \"$VIBE64_GIT_ASKPASS\";",
-    "  chmod 700 \"$VIBE64_GIT_ASKPASS\";",
+    "  printf '%s\\n' '#!/bin/sh' 'case \"$1\" in' '*Username*) printf \"%s\\\\n\" \"x-access-token\" ;;' '*) printf \"%s\\\\n\" \"$VIBE64_GIT_AUTH_TOKEN\" ;;' 'esac' > \"$VIBE64_GIT_ASKPASS\" || return 1;",
+    // Each step returns its failure: called from if or ||, set -e stops nothing inside the function, which returned 0
+    // with GIT_ASKPASS naming no helper.
+    "  chmod 700 \"$VIBE64_GIT_ASKPASS\" || return 1;",
     "  export GIT_ASKPASS=\"$VIBE64_GIT_ASKPASS\";",
     "  export GIT_TERMINAL_PROMPT=0;",
     "};",

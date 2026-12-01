@@ -57,7 +57,7 @@ test("a two-service deploy runs web on Cloud Run and workers on machines of thei
   const metadata = standIn.compute.metadataOf("shop-workers");
   assert.match(metadata["startup-script"], /--security-opt seccomp=unconfined --security-opt apparmor=unconfined/u);
   assert.match(metadata["startup-script"], /--device \/dev\/fuse --cap-add SYS_ADMIN/u);
-  assert.match(metadata["startup-script"], /export V64_INSTANCE_URL="http:\/\/\$instance\.\$\{zone##\*\/\}\.c\.\$\(md project\/project-id\)\.internal:3000"/u);
+  assert.match(metadata["startup-script"], /\nproject="\$\(md project\/project-id\)"\nexport V64_INSTANCE_URL="http:\/\/\$instance\.\$\{zone##\*\/\}\.c\.\$project\.internal:3000"/u);
   const template = standIn.compute.parts("instanceTemplates")[0];
   assert.deepEqual([template.properties.machineType, template.properties.disks[0].initializeParams.diskType], ["e2-standard-4", "pd-balanced"]);
   assert.deepEqual(standIn.compute.parts("forwardingRules").filter((rule) => rule.loadBalancingScheme === "INTERNAL").map((rule) => rule.serviceName),

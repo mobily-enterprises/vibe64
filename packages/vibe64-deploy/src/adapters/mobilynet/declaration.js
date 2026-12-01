@@ -98,14 +98,20 @@ const RUNTIME_PACKAGES = Object.freeze({
 // /home/build/src still loads them from the app's folder, /nix/var/mobilynet/apps/<app>. A copy of the interpreter made
 // to load them could not do that: a venv links to its interpreter by the build's path. Nothing goes into the
 // environment, so no child process sees the libraries.
+// The shared objects are listed into a file first, so a find that fails stops the build: read as the loop's < <( ), the
+// objects it missed went unpatched and the build passed. Kept: a file named like a shared object that patchelf cannot
+// read (a linker script) needs nothing, and is skipped.
 const PYTHON_LIBRARY_LINES = Object.freeze([
   "printf '%s\\n' 'Python: point native modules at the C++ runtime and zlib'",
+  "vibe64_objects=\"$(mktemp)\"",
+  "find \"$vibe64_release\" -type f \\( -name '*.so' -o -name '*.so.*' \\) -print0 > \"$vibe64_objects\"",
   "while IFS= read -r -d '' object; do",
   "  needed=\"$(patchelf --print-needed \"$object\" 2> /dev/null)\" || continue",
   "  if grep -qxE 'libstdc\\+\\+\\.so\\.6|libgcc_s\\.so\\.1|libz\\.so\\.1' <<< \"$needed\"; then",
   "    patchelf --add-rpath '/nix/var/mobilynet/packages/gcc-unwrapped^lib/lib:/nix/var/mobilynet/packages/zlib/lib' \"$object\"",
   "  fi",
-  "done < <(find \"$vibe64_release\" -type f \\( -name '*.so' -o -name '*.so.*' \\) -print0)"
+  "done < \"$vibe64_objects\"",
+  "rm -f -- \"$vibe64_objects\""
 ]);
 // What every package needs for its own steps: bash runs the scripts and the profile, coreutils' mkdir makes the sign-in
 // folder, curl is check.
@@ -568,7 +574,9 @@ function releasesOf(app, deployment, needs, defaults) {
   const runtimes = deployment.runtimeRequirements.map((runtime) => STACK_RUNTIME_PACKS[runtime]);
   const step = (role) => {
     const steps = deployment.steps.filter((entry) => entry.role === role);
-    return steps.length === 0 ? null : { command: steps.map((entry) => commandOf(entry.argv)).join(" && "), label: steps.map((entry) => entry.label).join("; ") };
+    // One line each, so set -e stops the script at the first that fails: joined with &&, bash ignored a failure left
+    // of the && and the script went on to the next role's steps.
+    return steps.length === 0 ? null : { command: steps.map((entry) => commandOf(entry.argv)).join("\n"), label: steps.map((entry) => entry.label).join("; ") };
   };
   // Like Heroku and Dokku, a Node app runs in production mode unless its service is given NODE_ENV: every process of the
   // app, never the build, so Prepare keeps the devDependencies Build needs.

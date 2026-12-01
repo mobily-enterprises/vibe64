@@ -83,13 +83,15 @@ function bindingExportLines(needs) {
       } else if (semantic === "url" && group === "database") {
         const scheme = resource.kind === "mysql" ? "mysql" : "postgresql";
         const query = resource.kind === "postgresql" ? '+ (if $sslmode == "" then "" else "?sslmode=" + ($sslmode | @uri) end)' : "";
-        lines.push(`export ${name}="$(jq -rn --arg user "${field("user")}" --arg password "${field("password")}" `
+        // Made first, then exported: inside export's $( ) a jq that failed was export's success, and the app served
+        // with an empty URL.
+        lines.push(`${name}="$(jq -rn --arg user "${field("user")}" --arg password "${field("password")}" `
           + `--arg host "${field("host")}" --arg port "${field("port")}" --arg database "${field("database")}" `
-          + `--arg sslmode "${field("sslmode")}" ${shellWord(`"${scheme}://" + ($user | @uri) + ":" + ($password | @uri) + "@" + $host + ":" + $port + "/" + ($database | @uri) ${query}`)})"`);
+          + `--arg sslmode "${field("sslmode")}" ${shellWord(`"${scheme}://" + ($user | @uri) + ":" + ($password | @uri) + "@" + $host + ":" + $port + "/" + ($database | @uri) ${query}`)})"`, `export ${name}`);
       } else if (semantic === "url" && group === "redis") {
-        lines.push(`export ${name}="$(jq -rn --arg user "${field("username")}" --arg password "${field("password")}" `
+        lines.push(`${name}="$(jq -rn --arg user "${field("username")}" --arg password "${field("password")}" `
           + `--arg host "${field("host")}" --arg port "${field("port")}" --arg db "${field("db")}" `
-          + `${shellWord('"redis://" + ($user | @uri) + ":" + ($password | @uri) + "@" + $host + ":" + $port + "/" + $db')})"`);
+          + `${shellWord('"redis://" + ($user | @uri) + ":" + ($password | @uri) + "@" + $host + ":" + $port + "/" + $db')})"`, `export ${name}`);
       }
     }
   }
@@ -175,7 +177,9 @@ function imagePackages({ app, deployment, needs, settings, defaults = {} }) {
   const runtimes = deployment.runtimeRequirements.map((runtime) => STACK_RUNTIME_PACKS[runtime]);
   const step = (role) => {
     const steps = deployment.steps.filter((entry) => entry.role === role);
-    return steps.length === 0 ? null : { command: steps.map((entry) => commandOf(entry.argv)).join(" && "), label: steps.map((entry) => entry.label).join("; ") };
+    // One line each, so set -e stops the script at the first that fails: joined with &&, bash ignored a failure left
+    // of the && and the script went on to the next role's steps.
+    return steps.length === 0 ? null : { command: steps.map((entry) => commandOf(entry.argv)).join("\n"), label: steps.map((entry) => entry.label).join("; ") };
   };
   const workdir = deployment.workdir ?? ".";
   const intoWorkdir = workdir === "." ? [] : [`cd -- ${shellWord(workdir)}`];
@@ -241,6 +245,7 @@ function containerfileOf({ service, packages, port, machineSetup = false }, { ni
     `ENV PATH=${PACKAGES_PROFILE}/bin:$PATH`,
     ...(machineSetup ? [
       `COPY ${MACHINE_SETUP_FILE} ${MACHINE_SETUP_PATH}`,
+      // Kept: read fails on a setup script shorter than two bytes, which then runs under bash -e like one without #!.
       `RUN chmod 0700 ${MACHINE_SETUP_PATH} && bash -c 'read -r -n 2 first < "$0" || true; if [ "$first" = "#!" ]; then "$0"; else bash -e "$0"; fi' `
         + `${MACHINE_SETUP_PATH} && rm -f ${MACHINE_SETUP_PATH}`
     ] : []),

@@ -28,7 +28,8 @@ fail() { printf 'PROVE FAIL: %s\n' "$*" >&2; exit 1; }
 connected() { node "$ADAPTER" "$@" .development/connected.json; }
 
 java -version 2>&1 | grep -v JAVA_TOOL_OPTIONS | head -1
-mvn -v 2>/dev/null | head -1
+# Its errors show (a broken JAVA_HOME, a missing Maven), as java's above do; only the agent's banner is left out.
+mvn -v 2>&1 | grep -v JAVA_TOOL_OPTIONS | head -1
 unset MAVEN_ARGS
 
 if [[ ! -f "$CACHE/.warm" ]]; then
@@ -147,6 +148,8 @@ grep -qx "\[Connected\] Library: com.example:library 1.2.0 is not published; Sta
   fail "bump took a version only the connected install holds"
 [[ "$(git diff --unified=0 -- pom.xml | grep -c '^+ ')" == 1 ]] || fail "an unpublished version moved pom.xml"
 git checkout -q -- pom.xml
-[[ -z "$(git status --porcelain --untracked-files=all)" ]] || { git status --porcelain --untracked-files=all; fail "git status is not clean"; }
+# Read first: inside [[ ]] a git status that failed read as a clean tree.
+changes="$(git status --porcelain --untracked-files=all)"
+[[ -z "$changes" ]] || { printf '%s\n' "$changes"; fail "git status is not clean"; }
 
 printf '\nPASS maven\n'

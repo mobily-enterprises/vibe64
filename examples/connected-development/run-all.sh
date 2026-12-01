@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs every connected-development proof whose toolchain is installed.
 # Usage: run-all.sh [type...]   (default: every directory with a prove.sh)
+# No -e: a failing proof is reported and the next one still runs.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 declare -A needs=(

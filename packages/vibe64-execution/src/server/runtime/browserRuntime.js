@@ -22,10 +22,11 @@ function installedPlaywrightCheckLines() {
     "  echo 'Playwright is not installed on this computer. See https://playwright.dev/docs/intro to install it.'",
     "  exit 1",
     "fi",
+    // Its status is not the check: the version it prints is, and what it said instead shows below when there is none.
     "playwright_output=\"$(\"$playwright_command\" --version 2>&1 || true)\"",
     "expected_playwright_version=\"$(printf '%s\\n' \"$playwright_output\" | sed -n 's/^Version[[:space:]]*//p' | sed 's/[[:space:]]*$//' | head -n 1)\"",
     "if ! [[ \"$expected_playwright_version\" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then",
-    "  printf 'Playwright did not report its version: %s\\n' \"$playwright_command\"",
+    "  printf 'Playwright did not report its version: %s said: %s\\n' \"$playwright_command\" \"$playwright_output\"",
     "  exit 1",
     "fi"
   ];
@@ -37,6 +38,7 @@ function installedBrowserLines() {
     "if [ -z \"$browsers_root\" ]; then",
     "  if [ \"$(uname -s)\" = Darwin ]; then browsers_root=\"$HOME/Library/Caches/ms-playwright\"; else browsers_root=\"${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright\"; fi",
     "fi",
+    // A browsers folder that isn't there is Chromium not installed, as the next lines say, so find's error is left out.
     "browser=\"$(find -H \"$browsers_root\" -maxdepth 4 -type f \\( -name headless_shell -o -name chrome-headless-shell \\) -print 2>/dev/null | sort | tail -n 1 || true)\"",
     "if [ -z \"$browser\" ] || [ ! -x \"$browser\" ]; then",
     "  echo 'Playwright Chromium is not installed. Install it with: playwright install chromium'",
@@ -127,7 +129,7 @@ function playwrightRuntimeContractCheckLines() {
     "playwright_output=\"$(\"$managed_playwright\" --version 2>&1 || true)\"",
     "observed_playwright_version=\"$(printf '%s\\n' \"$playwright_output\" | sed -n 's/^Version[[:space:]]*//p' | sed 's/[[:space:]]*$//' | head -n 1)\"",
     "if [ \"$observed_playwright_version\" != \"$expected_playwright_version\" ]; then",
-    "  printf 'Managed Playwright version mismatch: expected %s, observed %s.\\n' \"$expected_playwright_version\" \"${observed_playwright_version:-missing}\"",
+    "  printf 'Managed Playwright version mismatch: expected %s, observed %s.\\n' \"$expected_playwright_version\" \"${observed_playwright_version:-missing ($playwright_output)}\"",
     "  exit 1",
     "fi"
   ];
@@ -153,6 +155,7 @@ function playwrightRuntimeVersionCommandArgs() {
 function pinnedBrowserLines() {
   return [
     `expected_chromium="$${PLAYWRIGHT_BROWSERS_PATH_ENV}/chromium-$expected_chromium_revision"`,
+    // A revision folder that isn't there is that revision not installed, as the next lines say, so find's error is left out.
     "browser=\"$(find -H \"$expected_chromium\" -maxdepth 4 -type f -name chrome -print 2>/dev/null | sort | head -n 1 || true)\"",
     "if [ -z \"$browser\" ] || [ ! -x \"$browser\" ]; then",
     `  echo "The Playwright Chromium revision expected at $expected_chromium is not installed."`,
@@ -171,7 +174,8 @@ function pinnedBrowserLines() {
     "reported_chromium_version() {",
     "  local executable=\"$1\"",
     "  local output",
-    "  output=\"$(\"$executable\" --version 2>/dev/null || true)\"",
+    // Its errors show (a missing library stops a browser here), and the version it prints is the check, not its status.
+    "  output=\"$(\"$executable\" --version || true)\"",
     "  awk '/^(Chromium|Google Chrome)[[:space:]]+/ && !version { version = $NF } END { if (version) print version }' <<< \"$output\"",
     "}",
     "browser_version=\"$(reported_chromium_version \"$browser\")\"",

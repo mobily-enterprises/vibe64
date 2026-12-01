@@ -22,8 +22,12 @@ vm=vibe64-workflow-proof-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')
 cleanup() {
   local status=$?
   trap - EXIT INT TERM
+  # Kept: a proof that stops before its launch has no VM to delete; the list below says whether one is left.
   "${incus[@]}" delete --force "$vm" > /dev/null 2>&1 < /dev/null || true
-  if I list "^${vm}\$" --columns n --format csv | grep -q .; then
+  # Listed first: in the if's pipeline a list that failed read as "not listed", and the proof said it deleted the VM.
+  local listed
+  listed=$(I list "^${vm}\$" --columns n --format csv) || { echo "proof: cannot list $vm to check that it was deleted" >&2; exit 1; }
+  if [ -n "$listed" ]; then
     echo "proof: $vm was not deleted" >&2
     exit 1
   fi

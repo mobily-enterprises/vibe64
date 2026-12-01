@@ -72,6 +72,7 @@ if not connected or downloaded:
     sys.exit(f"connected-cmake: not proven; connected={connected} downloaded={downloaded}")
 print(f"connected-cmake: compiled from connected checkout: {', '.join(connected)}")
 PY
+    # Not a Git checkout: no tracked file to compare.
     if git -C "$project_root" rev-parse --git-dir >/dev/null 2>&1; then
       changed="$(git -C "$project_root" status --porcelain --untracked-files=no)"
       [[ -z "$changed" ]] || die "tracked files changed:"$'\n'"$changed"

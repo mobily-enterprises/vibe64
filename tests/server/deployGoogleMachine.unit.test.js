@@ -89,3 +89,48 @@ test("the startup script runs the image with every setting, the secrets read wit
   const plain = startupScript({ image, region: "us-central1", port: 3000, reached: "any", machineFeatures: [] });
   assert.doesNotMatch(plain, /V64_INSTANCE_URL|--device|--security-opt/u);
 });
+
+test("a machine whose instance fact, setting or work folder can't be had starts no container, and fails", async (t) => {
+  // Each read inside `export NAME="$(…)"`, and the work folder's mkdir left of an &&, lost its failure: the container
+  // started without the fact, with an empty setting, or with no work folder.
+  const root = await mkdtemp(path.join(tmpdir(), "google-machine-fails-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bin = path.join(root, "bin");
+  await mkdir(bin);
+  const stub = (name, body) => writeFile(path.join(bin, name), `#!/bin/bash\n${body}\n`).then(() => chmod(path.join(bin, name), 0o755));
+  const machine = async (failing) => {
+    await rm(path.join(root, "docker.log"), { force: true });
+    await stub("curl", [
+      `root=${JSON.stringify(root)}`,
+      "url=\"${@: -1}\"",
+      "case \"$url\" in",
+      "  */instance/service-accounts/default/token) printf '{\"access_token\": \"ya29.machine\"}';;",
+      `  */instance/attributes/vibe64-env) printf '%s\\n' ${failing === "setting" ? "'MODE=not*base64'" : "\"MODE=$(printf jobs | base64)\""};;`,
+      "  */instance/attributes/vibe64-secrets) ;;",
+      "  */instance/name) printf shop-workers-x1y2;;",
+      "  */instance/zone) printf projects/123456789012/zones/us-central1-b;;",
+      `  */instance/network-interfaces/0/ip) ${failing === "address" ? "echo 'curl: (22) The requested URL returned error: 503' >&2; exit 22" : "printf 10.64.0.7"};;`,
+      `  */project/project-id) ${failing === "project" ? "echo 'curl: (22) The requested URL returned error: 503' >&2; exit 22" : "printf shop-standin"};;`,
+      "  *) exit 22;;",
+      "esac"
+    ].join("\n"));
+    await stub("mkdir", failing === "folder" ? "echo 'mkdir: cannot create directory: Read-only file system' >&2; exit 1" : 'exec /bin/mkdir "$@"');
+    await stub("docker", `printf '%s\\n' "$*" >> ${JSON.stringify(path.join(root, "docker.log"))}`);
+    await stub("docker-credential-gcr", "exit 0");
+    await stub("chown", "exit 0");
+    const script = startupScript({ image: "us-central1-docker.pkg.dev/shop-standin/vibe64/shop-workers:r-1", region: "us-central1", port: 3000, reached: "each", machineFeatures: [] })
+      .replaceAll("/home/vibe64", path.join(root, "host"));
+    await writeFile(path.join(root, "startup.sh"), script);
+    const ran = spawnSync("bash", [path.join(root, "startup.sh")], { env: { PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
+    const docker = await readFile(path.join(root, "docker.log"), "utf8").catch(() => "");
+    return { status: ran.status, stderr: ran.stderr, docker };
+  };
+  const fine = await machine(null);
+  assert.equal(fine.status, 0, fine.stderr);
+  assert.match(fine.docker, /^run /mu);
+  for (const failing of ["address", "project", "setting", "folder"]) {
+    const ran = await machine(failing);
+    assert.notEqual(ran.status, 0, `${failing}: ${ran.stderr}`);
+    assert.doesNotMatch(ran.docker, /^(pull|run) /mu, failing);
+  }
+});

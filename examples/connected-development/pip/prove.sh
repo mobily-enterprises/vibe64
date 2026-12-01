@@ -12,7 +12,10 @@ fail() { echo "FAIL: $*"; exit 1; }
 export PIP_CACHE_DIR="$work/pip-cache" PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1
 cp -R "$here/library" "$work/library"; cp -R "$here/app" "$work/app"
 cd "$work/app"
-git init -q && git add -A && git -c user.name=proof -c user.email=proof@example.com commit -qm baseline
+# One line each, so set -e stops the proof at a step that fails: left of an && it ignored the failure.
+git init -q
+git add -A
+git -c user.name=proof -c user.email=proof@example.com commit -qm baseline
 echo "tools: $(python3 --version), $(git --version), node $(node --version)"
 # Simulate an unpublished local change in the connected checkout.
 sed -i 's/"library 1.0.0"/"library 1.0.0 + local change"/' "$work/library/src/acme_library/__init__.py"
@@ -28,7 +31,9 @@ out="$(.venv/bin/python app.py)"; echo "app prints: $out"
 sed -i 's/+ local change"/+ local change, edited again"/' "$work/library/src/acme_library/__init__.py"
 out="$(.venv/bin/python app.py)"; echo "after another edit: $out"
 [ "$out" = "library 1.0.0 + local change, edited again" ] || fail "the edit did not reach the app"
-[ -z "$(git status --porcelain --untracked-files=all)" ] || { git status --porcelain; fail "working tree not clean"; }
+# Read first: inside [ ] a git status that failed read as a clean tree.
+changes="$(git status --porcelain --untracked-files=all)"
+[ -z "$changes" ] || { printf '%s\n' "$changes"; fail "working tree not clean"; }
 
 echo "=== the checkout moves past the app's pin (acme-library==1.0.0)"
 sed -i 's/^version = "1.0.0"/version = "1.1.0"/' "$work/library/pyproject.toml"
@@ -50,7 +55,8 @@ node "$adapter" proof .development/connected.json
 out="$(.venv/bin/python app.py)"; echo "app prints: $out"
 [ "$out" = "library 1.0.0 + local change, edited again" ] || fail "the checkout left the session after Save"
 git -c user.name=proof -c user.email=proof@example.com commit -qam "Save: published acme-library 1.1.0"
-[ -z "$(git status --porcelain --untracked-files=all)" ] || { git status --porcelain; fail "working tree not clean after Save"; }
+changes="$(git status --porcelain --untracked-files=all)"
+[ -z "$changes" ] || { printf '%s\n' "$changes"; fail "working tree not clean after Save"; }
 unset PIP_FIND_LINKS
 # Undo the connection: an ordinary (non-editable) install of the same distribution.
 .venv/bin/python -m pip install --quiet --force-reinstall --no-deps "$work/library"

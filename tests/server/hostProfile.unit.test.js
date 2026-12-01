@@ -159,6 +159,21 @@ test("the Playwright check names the installed command without packs", () => {
   assert.equal(isValidPlaywrightRuntimeOutput("Playwright runtime ready: Version 1.50.1; command /usr/local/bin/playwright"), true);
 });
 
+test("a Playwright that doesn't report its version says what it said instead", async (t) => {
+  // Its answer was read and dropped: the person saw only the command's path, not the error that stopped it.
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const os = await import("node:os");
+  configureVibe64Host(null);
+  const bin = await mkdtemp(path.join(os.tmpdir(), "playwright-check-"));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  await writeFile(path.join(bin, "playwright"), "#!/bin/sh\necho 'Error: Cannot find module playwright-core/cli.js' >&2\nexit 1\n", { mode: 0o755 });
+  const [shell, flag, script] = playwrightRuntimeVersionCommandArgs();
+  const ran = spawnSync(shell, [flag, script], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, HOME: bin } });
+  assert.equal(ran.status, 1);
+  assert.match(ran.stdout, /did not report its version: .*playwright.*Cannot find module playwright-core\/cli\.js/su);
+});
+
 test("local data and project sources live in the person's own folders", () => {
   const home = "/Users/ada";
   assert.equal(resolveDefaultLocalEditorSystemRoot({ env: {}, home, platform: "darwin" }), "/Users/ada/Library/Application Support/Vibe64");

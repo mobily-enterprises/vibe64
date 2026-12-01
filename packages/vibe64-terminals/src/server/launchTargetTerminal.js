@@ -312,6 +312,8 @@ function commandWithHttpReadiness({
     "  wait \"$vibe64_launch_pid\"",
     "  vibe64_launch_status=$?",
     "  set -e",
+    // Kept: the probe recorded nothing and may have ended; it is stopped, and the launch's own status is the one
+    // reported.
     "  if [ ! -s \"$vibe64_readiness_status_file\" ]; then",
     "    kill \"$vibe64_readiness_pid\" 2>/dev/null || true",
     "    wait \"$vibe64_readiness_pid\" 2>/dev/null || true",

@@ -8,7 +8,10 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 export npm_config_cache="$work/npm-cache"
 cp -R "$here/library" "$work/library"; cp -R "$here/app" "$work/app"
 cd "$work/app"
-git init -q && git add -A && git -c user.name=proof -c user.email=proof@example.com commit -qm baseline
+# One line each, so set -e stops the proof at a step that fails: left of an && it ignored the failure.
+git init -q
+git add -A
+git -c user.name=proof -c user.email=proof@example.com commit -qm baseline
 # The published 1.0.0, installed as npm installs it from a registry: a copy, not a link.
 ( cd "$work/library" && npm pack --silent --offline --pack-destination "$work" >/dev/null )
 mkdir -p node_modules/@example/library
@@ -25,7 +28,9 @@ out="$(node index.js)"; echo "app prints: $out"
 [ "$out" = "library 1.0.0 + local change" ] || { echo "FAIL: app did not use the connected source"; exit 1; }
 [ ! -L node_modules/@example/library ] || { echo "FAIL: the installed package is a link"; exit 1; }
 [ ! -e node_modules/@example/library/notes.md ] || { echo "FAIL: a file npm does not publish was copied"; exit 1; }
-[ -z "$(git status --porcelain)" ] || { echo "FAIL: tracked files changed:"; git status --porcelain; exit 1; }
+# Read first: inside [ ] a git status that failed read as a clean tree.
+changes="$(git status --porcelain)"
+[ -z "$changes" ] || { echo "FAIL: tracked files changed:"; printf '%s\n' "$changes"; exit 1; }
 echo "export const marker = 'published again';" > node_modules/@example/library/index.js
 if node "$adapter" proof .development/connected.json 2>"$work/refused.log"; then echo "FAIL: the proof passed with the swap undone"; exit 1; fi
 echo "proof refused: $(tail -n1 "$work/refused.log")"
