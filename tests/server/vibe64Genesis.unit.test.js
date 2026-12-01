@@ -311,7 +311,7 @@ test("the Vibe64 driver contributes stable session rules and no turn context", (
   assert.match(session, /a worker or queue as an App Service declared for Preview/u);
   // The project's servers the host runs: one pointer to their command's help, and its one safety rule.
   assert.match(session, /`vibe64-helper services --help`: the project's database server and cache, their logs, and ending what holds a lock that never clears/u);
-  assert.match(session, /a server every project shares restarts only while Need help is raised\./u);
+  assert.match(session, /a server every project shares restarts or stops only with `--reason`, raised as a problem first\./u);
   assert.doesNotMatch(session, /services sql|as the database server's administrator/u);
   assert.match(session, /refers to a saved key, account or accounts hub, run `vibe64-helper env saved`/u);
   assert.match(session, /vibe64-helper database refresh/u);
@@ -473,8 +473,10 @@ test("Genesis accepts fully enabled main and temporary instructions with maximum
       assert.match(output, /first run `vibe64-helper session list-project <project>`/u);
       assert.match(output, /If exactly one other active session is listed, use it; ask only when several could be meant/u);
       // 2026-11-28: an AI stuck on a database lock it couldn't clear asked for help in a file nobody read, three times.
-      assert.match(output, /outside your reach and you can't fix it yourself \(the platform, a managed service such as the project's database server, access you don't have\), raise Need help with `vibe64-helper need-help raise "what's wrong, what you tried, what you need"` instead of waiting or guessing, and tell the person in your reply; then keep working on whatever you can\./u);
-      assert.match(output, /a follow-up adds to the same flag\. Read the answer with `vibe64-helper need-help read`/u);
+      // 2026-12-01: the AI raises a problem the host may turn into a ticket, tells the person and carries on.
+      assert.match(output, /outside your reach and you can't fix it yourself \(the platform, a managed service such as the project's database server, access you don't have\), raise a problem with `vibe64-helper raise-problem "<title>" "<what's wrong, what you tried, what you need>"` instead of waiting or guessing, and tell the person in your reply what you raised and where it went; then keep working on whatever you can\./u);
+      assert.match(output, /You are not told of replies, and each raise is a new problem\. Where nothing hosts this editor, nothing is sent: tell the person what is wrong and what you need\./u);
+      assert.doesNotMatch(output, /need-help/u);
       // 2026-11-30: a private value the main chat's AI needs is asked for on a card, never in the chat; a temporary
       // chat is never told where a given value is, so it doesn't ask.
       const secretLine = /Never ask for a password, token or key in the chat: `vibe64-helper secret ask NAME --label "what it is for"` asks the person on a card, and you are told the file that holds it \(`vibe64-helper secret --help`\)\./u;
