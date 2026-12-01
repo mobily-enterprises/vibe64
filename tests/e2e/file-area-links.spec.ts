@@ -1,0 +1,329 @@
+import path from "node:path";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { assistantStatusServer, relayConversation } from "./support/assistant-status-server";
+import { BASE_URL, DASHBOARD_PATH, directChatSessionId, directChatSessionPayload } from "./support/base-shell-data";
+import { mockDirectChatSession } from "./support/base-shell-mocks";
+import { fulfillJson, routeApiEndpoint } from "./support/base-shell/http";
+import { openMenu } from "./support/settled-ui";
+
+// Links to files in a chat open the file in Files, in the area it is in: the
+// session's Repo, Session Dropzone and Session (the owner's), and the project's
+// Dropzone and Backups. The server's locate answer is mocked here as the
+// server gives it (tests/server/fileAreaLinks.unit.test.js proves the server).
+
+const SESSION = directChatSessionId;
+const STATE = "/srv/vibe64-state/example";
+const SESSION_ROOT = `${STATE}/sessions/active/${SESSION}`;
+const SOURCE = `/managed-source/sessions/active/${SESSION}/source`;
+const ROOTS: Record<string, string> = {
+  repo: SOURCE,
+  "drop-zone": `${SESSION_ROOT}/drop-zone`,
+  session: SESSION_ROOT,
+  "project-drop-zone": `${STATE}/drop-zone`,
+  backups: `${STATE}/backups`
+};
+const VARIABLES: Record<string, string> = { VIBE64_DROP_ZONE: "drop-zone", VIBE64_PROJECT_DROP_ZONE: "project-drop-zone", VIBE64_PROJECT_BACKUPS: "backups" };
+const FILES: Record<string, Record<string, string>> = {
+  repo: { "README.md": "# Hello\n", "src/app.js": "export const ready = true;\n", "src/lib/util.js": "export const util = 1;\n" },
+  "drop-zone": { "reports/q3.csv": "region,total\nnorth,12\n", "notes.txt": "Notes the agent left.\n" },
+  session: { "private.txt": "The session's own record.\n" },
+  "project-drop-zone": { "brief.md": "# The brief\n" },
+  backups: { "db-2026-12-01.sql": "-- nightly dump\n" }
+};
+// Repo's `inbox` folder is a link to the Session Dropzone, as a project may keep.
+const REPO_LINKS: Record<string, string> = { [`${SOURCE}/inbox`]: ROOTS["drop-zone"] };
+
+function kind(area: string, filePath: string) {
+  if (!filePath || Object.keys(FILES[area]).some((name) => name.startsWith(`${filePath}/`))) return "directory";
+  return filePath in FILES[area] ? "file" : "missing";
+}
+
+// What the server answers: the area the path really lands in, among those the caller may open.
+function locate(value: string, { session = true, owner = true } = {}) {
+  const variable = /^\$(?:\{([A-Z0-9_]+)\}|([A-Z0-9_]+))(?=\/|$)(.*)$/u.exec(value);
+  let target = variable ? `${ROOTS[VARIABLES[variable[1] || variable[2]]] ?? "/nowhere"}${variable[3]}`
+    : value.startsWith("/") ? value : session ? `${SOURCE}/${value}` : "/nowhere";
+  target = path.posix.resolve(target);
+  for (const [link, destination] of Object.entries(REPO_LINKS)) {
+    if (target === link || target.startsWith(`${link}/`)) target = destination + target.slice(link.length);
+  }
+  const areas = Object.entries(ROOTS)
+    .filter(([area]) => (session || !["repo", "drop-zone", "session"].includes(area)) && (owner || area !== "session"))
+    .filter(([, root]) => target === root || target.startsWith(`${root}/`))
+    .sort(([, left], [, right]) => right.length - left.length);
+  if (!areas.length) {
+    const name = path.posix.basename(value) || value;
+    return { status: 404, body: { ok: false, code: "vibe64_files_link_outside", error: `“${name}” is not in this session's or this project's Files, so Vibe64 cannot open it.` } };
+  }
+  const [area, root] = areas[0];
+  const filePath = target.slice(root.length).replace(/^\//u, "");
+  return { status: 200, body: { ok: true, area, path: filePath, type: kind(area, filePath) } };
+}
+
+// One page of a folder, or a file, of a Files area, as its API answers.
+function areaAnswer(area: string, operation: string, filePath: string) {
+  if (operation === "tree") {
+    if (kind(area, filePath) !== "directory") return { status: 400, body: { ok: false, code: "vibe64_invalid_source_editor_folder", error: "Choose a folder." } };
+    const prefix = filePath ? `${filePath}/` : "";
+    const children = new Map<string, Record<string, unknown>>();
+    for (const [name, text] of Object.entries(FILES[area])) {
+      if (!name.startsWith(prefix)) continue;
+      const [first, ...rest] = name.slice(prefix.length).split("/");
+      children.set(first, rest.length ? { type: "directory", name: first, path: `${prefix}${first}` } : { type: "file", name: first, path: `${prefix}${first}`, size: text.length });
+    }
+    return { status: 200, body: { ok: true, location: ROOTS[area], tree: { type: "directory", name: filePath, path: filePath, loaded: true, hasMore: false, nextOffset: 0, children: [...children.values()] } } };
+  }
+  if (operation === "file" && filePath in FILES[area]) return { status: 200, body: { ok: true, file: { path: filePath, text: FILES[area][filePath], hash: `hash:${filePath}` } } };
+  return { status: 404, body: { ok: false, code: "vibe64_source_editor_not_found", error: "That file is not there." } };
+}
+
+const conversationServers: Awaited<ReturnType<typeof assistantStatusServer>>[] = [];
+test.afterEach(async () => {
+  await Promise.all(conversationServers.splice(0).map((server) => server.close()));
+});
+
+// The links an agent writes, one per kind, in one reply of the main chat.
+const LINKS = {
+  dropZoneFile: ["the Q3 report", `${ROOTS["drop-zone"]}/reports/q3.csv`],
+  dropZoneFolder: ["the reports folder", "$VIBE64_DROP_ZONE/reports"],
+  projectDropZone: ["the brief", `${ROOTS["project-drop-zone"]}/brief.md`],
+  backups: ["last night's backup", "${VIBE64_PROJECT_BACKUPS}/db-2026-12-01.sql"],
+  session: ["the session record", `${SESSION_ROOT}/private.txt`],
+  repoFile: ["app.js", "src/app.js:1"],
+  repoFolder: ["the lib folder", "src/lib"],
+  throughLink: ["the notes in inbox", "inbox/notes.txt"],
+  outside: ["the system password file", "/etc/passwd"]
+};
+
+async function mockSession(page: Page, { owner = true } = {}) {
+  await mockDirectChatSession(page);
+  const session = {
+    ...directChatSessionPayload,
+    sourcePath: SOURCE,
+    metadata: { source_path: SOURCE, source_kind: "session_clone", source_path_authority: "managed_session_source" }
+  };
+  await routeApiEndpoint(page, "/vibe64/sessions", (route) => fulfillJson(route, { ok: true, sessions: [session] }));
+  await routeApiEndpoint(page, `/vibe64/sessions/${SESSION}`, (route) => fulfillJson(route, session));
+  await routeApiEndpoint(page, `/vibe64/sessions/${SESSION}/agent-session`, (route) => fulfillJson(route, { ok: true, agentSession: session.agentSession }));
+  await routeApiEndpoint(page, `/vibe64/sessions/${SESSION}/assistant-access`, (route) => fulfillJson(route, { ok: true, available: true, canUse: true }));
+  await routeApiEndpoint(page, `/vibe64/sessions/${SESSION}/message-suggestions`, (route) => fulfillJson(route, { ok: true, suggestions: [] }));
+  await routeApiEndpoint(page, `/vibe64/sessions/${SESSION}/update-check`, (route) => fulfillJson(route, { ok: true, status: "up-to-date" }));
+  await routeApiEndpoint(page, "/vibe64/sessions/current", (route) => fulfillJson(route, { ok: true, sessionId: SESSION }));
+  await routeApiEndpoint(page, "/vibe64/pages/stars", (route) => fulfillJson(route, { ok: true, pages: [] }));
+  // Repo, through the source editor's own API.
+  await routeApiEndpoint(page, `/vibe64/sessions/${SESSION}/source-editor`, async (route) => {
+    const url = new URL(route.request().url());
+    const operation = url.pathname.split("/").at(-1);
+    const filePath = url.searchParams.get("path") || "";
+    if (operation === "stars") return fulfillJson(route, { ok: true, files: [{ path: "README.md", available: true }] });
+    if (operation === "tree") return fulfillJson(route, { ...areaAnswer("repo", "tree", filePath).body, policy: {} });
+    if (operation === "file") return fulfillJson(route, { ok: true, file: { path: filePath, text: FILES.repo[filePath] ?? "", hash: `hash:${filePath}`, language: "javascript" } });
+    if (url.pathname.endsWith("changes/stream")) return route.fulfill({ contentType: "text/event-stream", body: ": ready\n\n" });
+    return fulfillJson(route, { ok: true, files: [], results: [] });
+  }, { children: true });
+  // The session's Files areas and its locate.
+  await routeApiEndpoint(page, `/vibe64/sessions/${SESSION}/files`, async (route) => {
+    const url = new URL(route.request().url());
+    const [, area = "", operation = ""] = url.pathname.split(`/sessions/${SESSION}/files`)[1].split("/");
+    if (!area) return fulfillJson(route, { ok: true, areas: ["repo", "drop-zone", ...(owner ? ["session"] : [])] });
+    if (area === "locate") {
+      const answer = locate(url.searchParams.get("path") || "", { owner });
+      return route.fulfill({ status: answer.status, json: answer.body });
+    }
+    const answer = areaAnswer(area, operation, url.searchParams.get("path") || "");
+    return route.fulfill({ status: answer.status, json: answer.body });
+  }, { prefix: true });
+  // The project's Files areas and its locate.
+  await routeApiEndpoint(page, "/vibe64/project-files", async (route) => {
+    const url = new URL(route.request().url());
+    const [, area = "", operation = ""] = url.pathname.split("/project-files")[1].split("/");
+    const answer = area === "locate"
+      ? locate(url.searchParams.get("path") || "", { session: false })
+      : areaAnswer(area, operation, url.searchParams.get("path") || "");
+    return route.fulfill({ status: answer.status, json: answer.body });
+  }, { children: true });
+}
+
+async function realConversation(page: Page, text: string) {
+  const server = await assistantStatusServer({ session: directChatSessionPayload });
+  conversationServers.push(server);
+  await relayConversation(page, server);
+  server.state.conversationLog = [{ turnId: "links", assistant: { at: "2026-12-01T08:00:00.000Z", role: "assistant", text } }];
+  return server;
+}
+
+const reply = Object.values(LINKS).map(([label, href]) => `- [${label}](${href})`).join("\n");
+
+async function showChat(page: Page) {
+  const button = page.getByRole("button", { name: "Show chat", exact: true });
+  if (await button.isVisible()) await button.click();
+}
+
+async function clickLink(page: Page, [label]: string[]) {
+  await showChat(page);
+  await page.locator(".assistant-transcript").getByRole("link", { name: label, exact: true }).click();
+}
+
+function selectedTab(page: Page, name: string) {
+  return page.getByRole("tab", { name, exact: true, selected: true });
+}
+
+// An open file: editable text in a writable area, a preview in a read-only one.
+async function expectAreaFile(area: Locator, name: string, text: string, { readOnly = false } = {}) {
+  await expect(area.getByRole("heading", { name, exact: true })).toBeVisible();
+  const contents = area.getByLabel(`Contents of ${name}`, { exact: true });
+  await (readOnly ? expect(contents).toHaveText(text) : expect(contents).toHaveValue(text));
+}
+
+async function expectNoSidewaysScroll(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+}
+
+const sessionFiles = (page: Page) => page.getByLabel("Session files", { exact: true });
+const dropZone = (page: Page) => sessionFiles(page).getByLabel("Session Dropzone", { exact: true });
+const projectArea = (page: Page, label: string) => page.getByLabel("Project files", { exact: true }).getByLabel(label, { exact: true });
+const editor = (page: Page) => page.getByLabel("Session source editor", { exact: true });
+
+// Each kind of link, what it opens, and what is checked there.
+const CASES: { name: string; run: (page: Page) => Promise<void> }[] = [
+  { name: "session-dropzone-file", async run(page) {
+    // An absolute path into the Session Dropzone opens the file there, once.
+    await clickLink(page, LINKS.dropZoneFile);
+    await expect(selectedTab(page, "Session Dropzone")).toBeVisible();
+    await expectAreaFile(dropZone(page), "q3.csv", FILES["drop-zone"]["reports/q3.csv"]);
+    await expect(page).not.toHaveURL(/[?&](?:area|path)=/u);
+  } },
+  { name: "session-dropzone-folder", async run(page) {
+    // The coding agent's own name for the folder opens the folder.
+    await clickLink(page, LINKS.dropZoneFolder);
+    await expect(selectedTab(page, "Session Dropzone")).toBeVisible();
+    await expect(dropZone(page).locator("[aria-current=location]")).toHaveText("reports");
+    await expect(dropZone(page).getByText("q3.csv", { exact: true })).toBeVisible();
+  } },
+  { name: "copy-ai-path", async run(page) {
+    // Copy AI path copies the open folder, and that path, as a link, opens it again.
+    await clickLink(page, LINKS.dropZoneFolder);
+    await expect(dropZone(page).locator("[aria-current=location]")).toHaveText("reports");
+    const more = dropZone(page).getByRole("button", { name: "More folder actions", exact: true });
+    if (await more.isVisible()) {
+      await more.click();
+      await openMenu(page).getByText("Copy AI path", { exact: true }).click();
+    } else {
+      await dropZone(page).getByRole("button", { name: "Copy AI path", exact: true }).click();
+    }
+    await expect(page.getByText("AI path copied.", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(COPIED_FOLDER);
+    await dropZone(page).getByRole("button", { name: "Session Dropzone", exact: true }).click();
+    await expect(dropZone(page).locator("[aria-current=location]")).toHaveCount(0);
+    await clickLink(page, ["the copied folder"]);
+    await expect(dropZone(page).locator("[aria-current=location]")).toHaveText("reports");
+  } },
+  { name: "project-dropzone", async run(page) {
+    await clickLink(page, LINKS.projectDropZone);
+    await expect(page).toHaveURL(/\/dashboard\/project-files(?:\?|$)/u);
+    await expect(selectedTab(page, "Project Dropzone")).toBeVisible();
+    await expectAreaFile(projectArea(page, "Project Dropzone"), "brief.md", FILES["project-drop-zone"]["brief.md"]);
+    await expect(page).not.toHaveURL(/[?&](?:area|path)=/u);
+  } },
+  { name: "project-backups", async run(page) {
+    await clickLink(page, LINKS.backups);
+    await expect(page).toHaveURL(/\/dashboard\/project-files(?:\?|$)/u);
+    await expect(selectedTab(page, "Project Backups")).toBeVisible();
+    await expectAreaFile(projectArea(page, "Project Backups"), "db-2026-12-01.sql", FILES.backups["db-2026-12-01.sql"]);
+  } },
+  { name: "session-area", async run(page) {
+    // The owner's Session area, read only.
+    await clickLink(page, LINKS.session);
+    await expect(selectedTab(page, "Session")).toBeVisible();
+    await expectAreaFile(sessionFiles(page).getByLabel("Session files, read only", { exact: true }), "private.txt", FILES.session["private.txt"], { readOnly: true });
+  } },
+  { name: "repo-file", async run(page) {
+    await clickLink(page, LINKS.repoFile);
+    await expect(selectedTab(page, "Repo")).toBeVisible();
+    // The file's header and its Interface both name it; its source view holds its text.
+    await expect(editor(page).getByRole("heading", { name: "app.js", exact: true }).first()).toBeVisible();
+    await editor(page).getByRole("button", { name: "Code", exact: true }).click();
+    await expect(editor(page).locator(".cm-content")).toContainText(FILES.repo["src/app.js"].trim());
+  } },
+  { name: "repo-folder", async run(page) {
+    await clickLink(page, LINKS.repoFolder);
+    await expect(selectedTab(page, "Repo")).toBeVisible();
+    await expect(editor(page).locator(".vibe64-source-tree__button").filter({ hasText: "util.js" })).toBeVisible();
+  } },
+  { name: "through-repo-link", async run(page) {
+    // A folder in Repo that links to the Session Dropzone opens there.
+    await clickLink(page, LINKS.throughLink);
+    await expect(selectedTab(page, "Session Dropzone")).toBeVisible();
+    await expectAreaFile(dropZone(page), "notes.txt", FILES["drop-zone"]["notes.txt"]);
+  } },
+  { name: "outside-refused", async run(page) {
+    // A path outside every area says so and stays put.
+    const before = page.url();
+    await clickLink(page, LINKS.outside);
+    await expect(page.getByText("“passwd” is not in this session's or this project's Files, so Vibe64 cannot open it.", { exact: true })).toBeVisible();
+    expect(page.url()).toBe(before);
+  } }
+];
+const COPIED_FOLDER = `${ROOTS["drop-zone"]}/reports`;
+
+for (const width of [390, 1280]) {
+  for (const scheme of ["light", "dark"] as const) {
+    for (const { name, run } of CASES) {
+      test(`@file-links ${name} at ${width}px in ${scheme}`, async ({ page, context }, testInfo) => {
+        page.setDefaultTimeout(15_000);
+        await page.setViewportSize({ width, height: 900 });
+        await page.emulateMedia({ colorScheme: scheme });
+        await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: BASE_URL });
+        await mockSession(page);
+        await realConversation(page, `Here is everything:\n\n${reply}\n- [the copied folder](${COPIED_FOLDER})`);
+        const errors: string[] = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        try {
+          await page.goto(`${BASE_URL}${DASHBOARD_PATH}`);
+          await expect(page.locator(`.v-theme--${scheme}`).first()).toBeAttached();
+          await expect(page.getByLabel("Message AI assistant")).toBeAttached();
+          await run(page);
+          await expectNoSidewaysScroll(page);
+          expect(errors).toEqual([]);
+        } finally {
+          await page.screenshot({ path: testInfo.outputPath(`${name}-${width}-${scheme}.png`), animations: "disabled" }).catch(() => {});
+        }
+      });
+    }
+  }
+}
+
+for (const width of [390, 1280]) {
+  for (const scheme of ["light", "dark"] as const) {
+    test(`@file-links archived-chat a link in an archived session's chat opens the project's file at ${width}px in ${scheme}`, async ({ page }, testInfo) => {
+      page.setDefaultTimeout(15_000);
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockSession(page);
+      await realConversation(page, "Nothing here.");
+      const archived = { ...directChatSessionPayload, sessionId: "archived-1", status: "archived", archivedAt: "2026-11-30T10:00:00.000Z", sourcePath: "" };
+      await routeApiEndpoint(page, "/vibe64/sessions/archived-1", (route) => fulfillJson(route, archived));
+      // An archived session's own areas went with its archive: only the project's remain.
+      await routeApiEndpoint(page, "/vibe64/sessions/archived-1/files/locate", (route) => {
+        const answer = locate(new URL(route.request().url()).searchParams.get("path") || "", { session: false });
+        return route.fulfill({ status: answer.status, json: answer.body });
+      });
+      await routeApiEndpoint(page, "/vibe64/sessions/archived-1/conversation-log", (route) => fulfillJson(route, {
+        ok: true, pagination: { count: 1, totalTurnCount: 1 },
+        conversationLog: [{ turnId: "old", assistant: { at: "2026-11-30T09:00:00.000Z", role: "assistant", text: `See [the brief](${ROOTS["project-drop-zone"]}/brief.md).` } }]
+      }));
+      await page.goto(`${BASE_URL}${DASHBOARD_PATH}/history/archived-1`);
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      // On a phone the chat stays in front; History is on the project side.
+      if (width < 600) await page.getByRole("button", { name: "Show project", exact: true }).click();
+      await page.locator(".studio-archived-session-detail__conversation .assistant-transcript").getByRole("link", { name: "the brief", exact: true }).click();
+      await expect(page).toHaveURL(/\/dashboard\/project-files(?:\?|$)/u);
+      await expect(selectedTab(page, "Project Dropzone")).toBeVisible();
+      await expectAreaFile(page.getByLabel("Project files", { exact: true }).getByLabel("Project Dropzone", { exact: true }), "brief.md", FILES["project-drop-zone"]["brief.md"]);
+      await expectNoSidewaysScroll(page);
+      await page.screenshot({ path: testInfo.outputPath(`archived-chat-link-${width}-${scheme}.png`), animations: "disabled" });
+      expect(errors).toEqual([]);
+    });
+  }
+}

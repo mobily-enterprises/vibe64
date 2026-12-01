@@ -219,6 +219,7 @@ function createService({
 
   const {
     readFileAreas,
+    locateFileAreaLink,
     readAreaTree,
     readAreaFile,
     downloadAreaFile,
@@ -427,6 +428,7 @@ function createService({
 
   return Object.freeze({
     readFileAreas,
+    locateFileAreaLink,
     readAreaTree,
     readAreaFile,
     downloadAreaFile,

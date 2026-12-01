@@ -18,7 +18,7 @@
       :session-id="sessionId"
       :sessions-api-path="sessionsApiPath"
       :project-slug="projectSlug"
-      :open-request="openRequest"
+      :open-request="repoOpenRequest"
       :refresh-key="refreshKeys.repo"
       files-actions
       @ask-assistant-about-file="$emit('ask-assistant-about-file', $event)"
@@ -55,6 +55,7 @@
       :area="visitedArea"
       :base="`${filesBase}/${visitedArea}`"
       :destinations="destinations"
+      :open-request="openRequest?.area === visitedArea ? openRequest : null"
       :project-slug="projectSlug"
       :refresh-key="refreshKeys[visitedArea] || 0"
       :session-id="sessionId"
@@ -97,11 +98,14 @@ const props = defineProps({
   sessionId: { type: String, required: true },
   sessionsApiPath: { type: String, required: true },
   projectSlug: { type: String, default: "" },
+  // A file or folder to open: in Repo (no area, or "repo") as a source link,
+  // or in the area it names ({ area, path, type, sequence }).
   openRequest: { type: Object, default: null }
 });
 const feedback = useUiFeedback({ source: "vibe64.files" });
 const { smAndDown: mobile } = useDisplay();
 const filesBase = computed(() => vibe64SessionPath(props.sessionsApiPath, props.sessionId, "/files"));
+const repoOpenRequest = computed(() => (props.openRequest?.area || "repo") === "repo" ? props.openRequest : null);
 const area = ref(props.archived || !props.repoAvailable ? "drop-zone" : "repo");
 const visitedAreas = ref([]);
 watch(area, (value) => {
@@ -195,7 +199,10 @@ async function loadAreas() {
     if (result?.ok === false) throw new Error(vibe64ApiResponseError(result, "File areas could not load."));
     if (current !== generation) return;
     areas.value = result.areas;
-    if (props.archived) area.value = areas.value.includes("session") ? "session" : "drop-zone";
+    // An area a link asked for stays chosen when this session has it.
+    const linked = props.openRequest?.area;
+    if (linked && linked !== "repo" && areas.value.includes(linked)) area.value = linked;
+    else if (props.archived) area.value = areas.value.includes("session") ? "session" : "drop-zone";
     else if (!props.repoAvailable) area.value = "drop-zone";
     else if (!areas.value.includes(area.value)) area.value = "repo";
   } catch (error) {
@@ -208,7 +215,9 @@ async function loadAreas() {
   }
 }
 watch(() => [props.sessionsApiPath, props.sessionId], loadAreas, { immediate: true });
-watch(() => props.openRequest, () => { area.value = "repo"; });
+watch(() => props.openRequest, (request) => {
+  if (request) area.value = request.area || "repo";
+}, { immediate: true });
 onScopeDispose(() => {
   generation += 1;
   clearTimeout(repoUploadRefresh);

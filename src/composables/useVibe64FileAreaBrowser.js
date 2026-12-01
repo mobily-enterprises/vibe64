@@ -110,6 +110,28 @@ function useVibe64FileAreaBrowser({
     }
   }
 
+  /**
+   * Opens a file or folder a link names: a folder lists itself, a file opens
+   * in its folder, and a missing one shows its folder (when that is there).
+   * Without a type, the path is a folder when it lists as one.
+   * @param {{ path?: string, type?: string }} location
+   * @returns {Promise<"directory" | "file" | "missing" | "">} what was shown, "" when it was superseded or failed
+   */
+  async function openLocation({ path = "", type = "" } = {}) {
+    const target = path.split("/").filter(Boolean).join("/");
+    let kind = target ? type : "directory";
+    if (!kind) {
+      kind = await fileAreaRequest(fileAreaUrl(props.base, "tree", target)).then(() => "directory", () => "file");
+    }
+    const folder = kind === "directory" ? target : target.split("/").slice(0, -1).join("/");
+    const loaded = loadDirectory(folder, false, { focus: kind === "directory" });
+    const current = generation;
+    await loaded;
+    if (current !== generation || loadError.value || directory.value !== folder) return "";
+    if (kind === "file") await openEntry({ type: "file", path: target, name: target.split("/").at(-1) });
+    return kind;
+  }
+
   // Shows the folder again, with focus on the file that was open.
   async function closeFile() {
     const path = file.value?.path || "";
@@ -179,6 +201,7 @@ function useVibe64FileAreaBrowser({
     loading,
     location,
     openEntry,
+    openLocation,
     refresh,
     reloadListing,
     stepImage

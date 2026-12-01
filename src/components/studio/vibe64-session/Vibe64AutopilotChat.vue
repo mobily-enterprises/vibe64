@@ -19,14 +19,12 @@
     :load-more-error="props.conversationLog?.loadMoreError"
     :reloading="chatReloading"
     :scroll-key="conversationScrollKey"
-    :source-root="sessionSourceRoot"
     :turns="chatTurns"
     :visible="conversationLogVisible && !chatCollapsed && !temporaryAiWorkspace?.visible"
     :welcome-message="emptyConversationWelcome"
     @cancel-turn="cancelOptimisticMessage"
     @edit-turn="editOptimisticMessage"
     @load-more="loadMoreChatTurns"
-    @open-source-file="openSourceEditorFile"
     @open-plan-history="workPlanViewer?.showPlan('history')"
     @open-integration="openIntegrationRequest"
     @open-page="showOpenedPage"
@@ -306,7 +304,7 @@ const {
   openWorkingFile, phoneLayout, previewAttachmentState, projectSlug, props, questionAnswers,
   reasoningActive, reloadAssistantAccess, reloadChatPane, requestAgentInterrupt, resendOptimisticMessage,
   routingRequest, runIntegrationRequest, saveWorkOperationActive, saveWorkSending, selectedAnswerChoice,
-  sendLessonMessage, sessionId, sessionSourceRoot, showOpenedPage, sourceOperationsSuspended, submitComposerMessage,
+  sendLessonMessage, sessionId, showOpenedPage, sourceOperationsSuspended, submitComposerMessage,
   temporaryAiWorkspace, testApproval, thinkingLabel, thinkingVisible, updateComposerAttachments
 } = view;
 const conversationView = ref(null);

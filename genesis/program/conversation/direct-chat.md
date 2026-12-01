@@ -4242,8 +4242,10 @@ paths and full URLs preserve their query and fragment without reloading the
 document. This applies to rendered Markdown and teleported dialogs as well as
 ordinary page content. The shell's not-found route does not turn API, download
 or unknown URLs into app navigation. Modified clicks, explicit targets,
-downloads, external links and component-handled file links keep their existing
-owners. The document listener is removed when the shell unmounts.
+downloads and external links keep their existing owners. File links in a chat
+transcript are taken first by the shell's file link listener, which opens them
+in Files (source/edit-and-review); the conversation log no longer handles them
+itself. The document listener is removed when the shell unmounts.
 Explicit numbered questions may include explanatory sentences after the question
 mark; those sentences remain attached to their question and do not suppress the
 answer fields. Numbered statements alone still do not create answer fields.

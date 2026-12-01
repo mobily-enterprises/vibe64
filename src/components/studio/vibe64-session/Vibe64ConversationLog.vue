@@ -1,5 +1,6 @@
 <template>
-  <AssistantConversationElement class="vibe64-conversation-log" :adapter="adapter" v-model:avatar-size="avatarSize">
+  <!-- File links in this chat open in this session's Files (useVibe64FileLinks). -->
+  <AssistantConversationElement class="vibe64-conversation-log" :data-vibe64-links-session="sessionId || undefined" :adapter="adapter" v-model:avatar-size="avatarSize">
     <template v-if="voiceBinding && visible && avatarVisible !== null" #avatar="size">
       <component :is="voice.Avatar || VoiceAvatar" v-bind="avatarVisual" :binding="voiceBinding" :size="size.size" :height="size.height" />
     </template>
@@ -163,7 +164,6 @@ import Vibe64ConversationStatus from "./Vibe64ConversationStatus.vue";
 import Vibe64ProjectMessage from "./Vibe64ProjectMessage.vue";
 import Vibe64TurnInterruption from "./Vibe64TurnInterruption.vue";
 import Vibe64ConversationAttachments from "./Vibe64ConversationAttachments.vue";
-import { sourceEditorLinkTarget } from "@/lib/vibe64SourceEditorLinks.js";
 import { usesCommentaryForThinking } from "@/lib/vibe64ThinkingPresentation.js";
 import { conversationTurnPresentation } from "@/lib/vibe64ConversationPresentation.js";
 import { useVibe64ConversationVoice } from "@/composables/useVibe64ConversationVoice.js";
@@ -220,10 +220,6 @@ const props = defineProps({
     default: "",
     type: [Number, String]
   },
-  sourceRoot: {
-    default: "",
-    type: String
-  },
   turns: {
     default: () => [],
     type: Array
@@ -250,7 +246,6 @@ const emit = defineEmits([
   "open-integration",
   // { action: "connect" | "check" | "cancel" | "skip" | "resume", sessionId, turnId, requestId }
   "integration-action",
-  "open-source-file",
   // A page card's Open: the page shows beside the chat.
   "open-page",
   "open-plan-history",
@@ -322,16 +317,11 @@ const adapter = computed(() => ({
     checkDelivery: (id) => emit("resend-turn", id),
     cancel: (id) => emit("cancel-turn", id),
     edit: (id) => emit("edit-turn", id),
+    // File links open in Files through the app's file link handler (useVibe64FileLinks).
     openLink(payload) {
-      if (payload.href === "#vibe64-plan-history") {
-        payload.event.preventDefault();
-        emit("open-plan-history");
-        return;
-      }
-      const target = sourceEditorLinkTarget({ href: payload.href, sourceRoot: props.sourceRoot, text: payload.text });
-      if (!target) return;
+      if (payload.href !== "#vibe64-plan-history") return;
       payload.event.preventDefault();
-      emit("open-source-file", target);
+      emit("open-plan-history");
     }
   }
 }));

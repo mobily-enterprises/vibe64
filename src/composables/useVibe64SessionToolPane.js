@@ -10,6 +10,12 @@ import {
   normalizeProjectRoutePath,
   projectAppPath
 } from "@/lib/vibe64ProjectScope.js";
+import {
+  fileAreaOpenRequest,
+  PROJECT_FILE_AREAS,
+  SESSION_FILE_AREAS,
+  withoutFileAreaOpen
+} from "@/lib/vibe64FileLinks.js";
 import { normalizeProjectPane } from "@/lib/vibe64SessionPanelModel.js";
 import {
   vibe64SessionShortLabel,
@@ -263,6 +269,21 @@ function useVibe64SessionToolPane(props, emit, {
     return selectSessionTool("editor");
   }
 
+  /**
+   * Opens a file or folder of one of the session's areas in Files: Repo as a
+   * source link does, Session Dropzone and Session in their own area.
+   * @param {{ area?: string, path?: string, type?: string, line?: number, column?: number }} request
+   */
+  function openFileAreaItem({ area = "repo", path = "", type = "", line = 0, column = 0 } = {}) {
+    if (area === "repo" && path && type !== "directory") {
+      return openSourceEditorFile({ path, line, column });
+    }
+    systemReturnContext.value = null;
+    sourceEditorOpenSequence += 1;
+    sourceEditorOpenRequest.value = { area, path, type, sequence: sourceEditorOpenSequence };
+    return selectSessionTool("editor");
+  }
+
   function openSubsystemTable(target = {}) {
     if (!target.qualifiedName) return false;
     systemReturnContext.value = { ...target.systemContext, sessionId: sessionId.value };
@@ -318,6 +339,22 @@ function useVibe64SessionToolPane(props, emit, {
     rightPaneTab.value = "dashboard";
   }, { immediate: true });
 
+  // A Files address (a file link, or a link someone shared) opens its file once:
+  // Files opens it, the address keeps only the tool, and on a phone the
+  // project side comes forward, even when Files was already showing.
+  watch(() => [props.active, routeSessionToolId.value, route.path, route.query.area, route.query.path].join("|"), () => {
+    if (!props.active) return;
+    const projectFiles = normalizeProjectRoutePath(route.path) === projectAppPath(projectSlug.value, "/dashboard/project-files");
+    if (projectFiles && fileAreaOpenRequest(route.query, PROJECT_FILE_AREAS)) {
+      emit("project-attention");
+      return;
+    }
+    const request = routeSessionToolId.value === "editor" && fileAreaOpenRequest(route.query, SESSION_FILE_AREAS);
+    if (!request) return;
+    openFileAreaItem(request);
+    void router.replace({ path: route.path, query: withoutFileAreaOpen(route.query) });
+  }, { immediate: true });
+
   watch([sessionId, projectSlug, actorKey], () => {
     systemReturnContext.value = null;
     systemRestoreRequest.value = null;
@@ -332,6 +369,7 @@ function useVibe64SessionToolPane(props, emit, {
     openArchitecture,
     openDashboard,
     openedFromArchitecture,
+    openFileAreaItem,
     openSourceEditorFile,
     openSubsystemTable,
     rightPaneTab,

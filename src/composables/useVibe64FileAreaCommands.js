@@ -2,6 +2,7 @@ import { computed, nextTick, ref } from "vue";
 import { writeClipboardText } from "@/lib/clipboard.js";
 import { vibe64FileTransferMessage } from "@/lib/vibe64FileAreas.js";
 import { fileAreaRequest } from "@/lib/vibe64FileAreaRequest.js";
+import { fileAreaAiPath } from "@/lib/vibe64FileLinks.js";
 
 function validName(name) {
   const trimmed = name.trim();
@@ -142,9 +143,10 @@ function useVibe64FileAreaCommands({
     emit("transferred", event);
   }
 
+  // The open folder's path, as the coding agent reaches it.
   function copyLocation() {
     return command(async () => {
-      await writeClipboardText(browser.location.value);
+      await writeClipboardText(fileAreaAiPath(browser.location.value, browser.directory.value));
       feedback.success("AI path copied.");
     });
   }

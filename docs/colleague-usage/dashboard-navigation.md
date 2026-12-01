@@ -13,7 +13,9 @@ section's icon and title with a one-line description and its actions.
 On mobile, **Show project** reveals the project from chat. Use **Dashboard section**
 to choose a tool and the tool's **Dashboard** button to return from its detail. **Show chat**
 returns to the coding conversation. A link, reload or the browser's Back to a session tool such
-as Files, Changes, Database or Architecture opens on that tool, not on chat. On a
+as Files, Changes, Database or Architecture opens on that tool, not on chat. A link to a file in a
+chat, or a Files address naming an area and a path, opens that file in Files or Project files and
+shows the project on a phone (see [Open a file from a link](files.md#open-a-file-from-a-link)). On a
 desktop the header's **Preview** and **Dash** (Dashboard) switch between the two panes. Preview and Dashboard retain their own selected
 state when hidden; leaving the preview does not stop its application.
 
