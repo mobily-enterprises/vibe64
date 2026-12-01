@@ -30,7 +30,9 @@ async function fixture(t) {
   const systemRoot = path.join(root, "state");
   const createStore = () => createVibe64SessionStore({ projectContextRoot: root, projectRuntimeRoot: path.join(systemRoot, "projects/example") });
   const backupRoot = path.join(systemRoot, "upgrades/backups/20261129-chat-history-segments");
-  const run = (apply, report = () => {}) => upgradeChatHistorySegments({ systemRoot, backupRoot, apply, report });
+  // The runner names the upgrades still to run in its apply: here only this one, unless a test says otherwise.
+  const run = (apply, report = () => {}, pendingUpgrades = ["20261129-chat-history-segments"]) =>
+    upgradeChatHistorySegments({ systemRoot, backupRoot, apply, report, pendingUpgrades });
   return { root, systemRoot, store: createStore(), createStore, backupRoot, run };
 }
 
@@ -206,12 +208,14 @@ test("the upgrade refuses an unreadable chat before changing anything, and a cha
     assert.equal(await readFile(good.file, "utf8"), good.contents);
     await assert.rejects(readFile(path.join(f.backupRoot, "manifest.json")), { code: "ENOENT" });
   }
-  // A transcript.json 20261124 has not converted yet: a check counts it, an apply refuses it.
+  // A transcript.json 20261124 has not converted yet: a check counts it while that upgrade is still to run in the
+  // same apply, and refuses it, as an apply does, once that upgrade is recorded.
   await rm(path.join(logRoot, "transcript.jsonl"));
   await writeFile(path.join(logRoot, "transcript.json"), `${JSON.stringify({ version: 1, metadata: {}, rewound: [], turns: [] })}\n`);
   const reports = [];
-  await f.run(false, (_level, message) => reports.push(message));
+  await f.run(false, (_level, message) => reports.push(message), ["20261124-chat-transcript-log", "20261129-chat-history-segments"]);
   assert.ok(reports.some((message) => /1 more in an earlier layout/u.test(message)), JSON.stringify(reports));
+  await assert.rejects(f.run(false), /still in an earlier layout/u);
   await assert.rejects(f.run(true), /still in an earlier layout/u);
   assert.equal(await readFile(good.file, "utf8"), good.contents);
 });

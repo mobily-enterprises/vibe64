@@ -23,7 +23,9 @@ async function fixture(t) {
   const systemRoot = path.join(root, "state");
   const createStore = () => createVibe64SessionStore({ projectContextRoot: root, projectRuntimeRoot: path.join(systemRoot, "projects/example") });
   const backupRoot = path.join(systemRoot, "upgrades/backups/20261130-chat-history-revisions");
-  const run = (apply, report = () => {}) => upgradeChatHistoryRevisions({ systemRoot, backupRoot, apply, report });
+  // The runner names the upgrades still to run in its apply: here only this one, unless a test says otherwise.
+  const run = (apply, report = () => {}, pendingUpgrades = ["20261130-chat-history-revisions"]) =>
+    upgradeChatHistoryRevisions({ systemRoot, backupRoot, apply, report, pendingUpgrades });
   return { root, systemRoot, store: createStore(), createStore, backupRoot, run };
 }
 
@@ -218,11 +220,13 @@ test("the upgrade refuses a damaged chat before changing anything, and a chat th
     await refused(/cannot be converted/u);
     assert.equal(await readFile(file, "utf8"), damaged);
   }
-  // A whole chat (version 2) 20261129 has not converted yet: a check counts it, an apply refuses it.
+  // A whole chat (version 2) 20261129 has not converted yet: a check counts it while that upgrade is still to run in
+  // the same apply, and refuses it, as an apply does, once that upgrade is recorded.
   await writeFile(file, wholeTranscriptLogContents(stampedChat(3)));
   await rm(historyRoot, { recursive: true });
   const reports = [];
-  await f.run(false, (_level, message) => reports.push(message));
+  await f.run(false, (_level, message) => reports.push(message), ["20261129-chat-history-segments", "20261130-chat-history-revisions"]);
   assert.ok(reports.some((message) => /1 more in an earlier layout/u.test(message)), JSON.stringify(reports));
+  await assert.rejects(f.run(false), /still in an earlier layout/u);
   await refused(/still in an earlier layout/u);
 });

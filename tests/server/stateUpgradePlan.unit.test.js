@@ -242,7 +242,9 @@ test("an apply prepares again what changed since its check, and never publishes 
   }
 });
 
-test("a chat still in the per-turn layout is refused by the apply even after a check that counted it", async t => {
+// 20261002-session-conversations, which converts the per-turn layout, is recorded here: only its own apply would
+// convert such a chat, so the check refuses it as the apply does, before anything is recorded begun.
+test("a chat still in the per-turn layout once its upgrade is recorded is refused by the check, before anything is recorded begun", async t => {
   await ownTemporaryFolder(t);
   const f = await workspace(t, { active: 1, archived: 0 });
   const [store] = f.stores;
@@ -251,8 +253,11 @@ test("a chat still in the per-turn layout is refused by the apply even after a c
   await mkdir(perTurn, { recursive: true });
   await writeFile(path.join(perTurn, "metadata.json"), "{}\n");
   const original = await readFile(path.join(store.paths("2026-10-01_10-00-00_0000").conversationLogRoot, "transcript.json"), "utf8");
+  const ledgerPath = path.join(f.systemRoot, "editor-private/upgrades/applied.json");
+  const ledger = await readFile(ledgerPath, "utf8");
+  await assert.rejects(f.run(false), /A chat is still in the per-turn layout/u);
   await assert.rejects(f.run(true), /A chat is still in the per-turn layout/u);
-  assert.ok(f.messages.some((message) => /1 more in the per-turn layout/u.test(message)), f.messages.join("\n"));
+  assert.equal(await readFile(ledgerPath, "utf8"), ledger, "nothing is recorded begun");
   assert.equal(await readFile(path.join(store.paths("2026-10-01_10-00-00_0000").conversationLogRoot, "transcript.json"), "utf8"), original,
     "nothing changed");
 });
