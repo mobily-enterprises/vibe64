@@ -49,8 +49,8 @@
     "./server/sessionWorkTasks": "./src/server/sessionWorkTasks.js",
     "./server/sessionRenewalHandover": "./src/server/sessionRenewalHandover.js",
     "./server/problemReportHost": "./src/server/problemReport/problemReportHost.js",
-    "./server/needHelpHost": "./src/server/needHelp/needHelpHost.js",
     "./shared/needHelp": "./src/shared/needHelp.js",
+    "./shared/problemConsents": "./src/shared/problemConsents.js",
     "./shared/secretQuestions": "./src/shared/secretQuestions.js",
     "./server/types": "./src/server/types.js"
   },
@@ -60,7 +60,7 @@
       "provides": [
         "vibe64.terminals",
         "vibe64.problem-reports",
-        "vibe64.need-help",
+        "vibe64.problem-consents",
         "vibe64.secret-questions"
       ],
       "requires": [
@@ -84,10 +84,6 @@
           {
             "entrypoint": "src/server/problemReport/ProblemReportFeature.js",
             "export": "ProblemReportFeature"
-          },
-          {
-            "entrypoint": "src/server/needHelp/NeedHelpFeature.js",
-            "export": "NeedHelpFeature"
           },
           {
             "entrypoint": "src/server/secretQuestions/SecretQuestionsFeature.js",
@@ -118,7 +114,7 @@
         "capabilities": [
           "vibe64.terminals",
           "vibe64.problem-reports",
-          "vibe64.need-help",
+          "vibe64.problem-consents",
           "vibe64.secret-questions"
         ]
       }

@@ -12,6 +12,7 @@ import {
   PROBLEM_REPORT_LIMITS,
   PROBLEM_REPORT_SCHEMA,
   maskProblemReport,
+  maskProblemText,
   withProblemReportNote
 } from "@local/vibe64-core/shared/problemReport";
 
@@ -19,6 +20,9 @@ import {
 // what the editor saw around the person's problem into one masked bundle, kept as a draft for that person alone while
 // they review it; `send` hands exactly that draft, with their note, to the host's delivery. Download and Copy need
 // nothing from here: the page has the reviewed bundle. A draft lives in this server's memory only, for DRAFT_MS.
+// `raise` is a session's AI raising a problem it can't fix itself (vibe64-helper raise-problem): its session's report,
+// never its chat's words, goes at once with the AI's words as the note, for the person it works for, with no consents.
+// The host's answer may ask the person a question about the problem: in a session, problemConsentsService.js shows it.
 
 const DRAFT_MS = 30 * 60 * 1000;
 const DRAFTS_PER_PERSON = 5;
@@ -29,6 +33,13 @@ const CLIENT_ERROR_FIELDS = Object.freeze(["at", "source", "code", "message"]);
 // long enough to be a key or a password.
 const SECRET_ENV_NAME = /(?:TOKEN|SECRET|PASSWORD|PASS|PASSPHRASE|KEY|CREDENTIAL|DSN|DATABASE_URL|PRIVATE|AUTH|COOKIE|SESSION|SALT|SIGNING|WEBHOOK)/iu;
 const LONG_ENV_VALUE = 20;
+// A problem's title: one line the host lists it by.
+const TITLE_CHARACTERS = 300;
+// The AI's words, within the note's PROBLEM_REPORT_LIMITS.noteCharacters with the line that says who raised it.
+const PROBLEM_DETAILS_CHARACTERS = 3600;
+const NOWHERE = "This computer has nowhere to send problems: tell the person what is wrong and what you need.";
+const WORDS_REQUIRED = "Give the problem a title and say what is wrong, what you tried and what you need.";
+const NO_PERSON = "No person is on this session's request to raise it for: tell the person what is wrong and what you need.";
 const MODULE_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
 
 function refusal(status, code, message) {
@@ -80,6 +91,20 @@ function appVersion() {
   }
   versions.set("app", version);
   return version;
+}
+
+/** `value` as one line: its whitespace runs are one space. @param {unknown} value */
+function oneLine(value) {
+  return String(value ?? "").replace(/\s+/gu, " ").trim();
+}
+
+/** The host's link when it is an absolute https address, else "". @param {unknown} value */
+function httpsLink(value) {
+  try {
+    return typeof value === "string" && new URL(value).protocol === "https:" ? value : "";
+  } catch {
+    return "";
+  }
 }
 
 /** @param {any} errors what the page sent */
@@ -139,9 +164,23 @@ function withinSize(bundle) {
  *   an action's input names (`vibe64User`), or whom the host's absence lets stand for this computer's person; null
  *   refuses
  * @param {string} [dependencies.systemRoot] the editor's system root, where its crash records are
+ * @param {{ ask: (sessionId: string, consent: { id: unknown, question: unknown, reference: string }) => Promise<unknown> }} dependencies.consents
+ *   the session's cards for the host's questions
+ * @param {(projectSlug: string, operation: () => Promise<unknown>) => Promise<unknown>} [dependencies.runInProject] runs
+ *   an operation in a project's request context, as a session's card is written
+ * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
  * @param {() => number} [dependencies.now]
  */
-function createProblemReportService({ sessions, host, reporter, systemRoot = "", now = Date.now }) {
+function createProblemReportService({
+  sessions,
+  host,
+  reporter,
+  systemRoot = "",
+  consents,
+  runInProject = (_projectSlug, operation) => operation(),
+  logger,
+  now = Date.now
+}) {
   /** @type {Map<string, { person: string, bundle: any, secrets: string[], place: any, expiresAt: number }>} */
   const drafts = new Map();
 
@@ -174,15 +213,14 @@ function createProblemReportService({ sessions, host, reporter, systemRoot = "",
   }
 
   /**
-   * Collects a report of what the editor saw around the person's problem, for them to review: of the workspace's
-   * editor, or with `project`, of that project and the session it names.
-   * @param {any} input `{ page, route, sessionId?, chat?, includeChat?, client?, vibe64User }`
-   * @param {{ projectSlug?: string, projectRuntimeRoot?: string }} [project]
+   * One masked report of what the editor saw around a problem, for `person`: of the workspace's editor, or with
+   * `project`, of that project and the session the input names.
+   * @param {any} input `{ page, route, sessionId?, chat?, includeChat?, client? }`
+   * @param {any} person
+   * @param {{ projectSlug?: string, projectRuntimeRoot?: string }} project
+   * @param {number} at
    */
-  async function collect(input, { projectSlug = "", projectRuntimeRoot = "" } = {}) {
-    const person = requirePerson(reporter(input.vibe64User));
-    const at = now();
-    forget(at);
+  async function gather(input, person, { projectSlug = "", projectRuntimeRoot = "" }, at) {
     const since = at - PROBLEM_REPORT_LIMITS.windowMs;
     const sessionId = projectSlug ? String(input.sessionId || "") : "";
     const chatKind = PROBLEM_REPORT_CHAT_KINDS.includes(input.chat?.kind) ? input.chat.kind : "";
@@ -240,7 +278,37 @@ function createProblemReportService({ sessions, host, reporter, systemRoot = "",
       chat: includeChat ? { kind: chatKind, id: place.chat.id, messages: chat?.messages ?? [] } : null
     });
     const secrets = [...envSecrets, ...(Array.isArray(contribution?.secrets) ? contribution.secrets : [])];
-    const masked = maskProblemReport(bundle, { secrets });
+    return { bundle: maskProblemReport(bundle, { secrets }), secrets, place };
+  }
+
+  /**
+   * Hands a report to the host's delivery, and shows the question its answer may ask on the report's session.
+   * @param {{ bundle: any, consents: Record<string, boolean>, person: any, raisedBy: "person" | "agent", title: string,
+   *   place: any }} report
+   */
+  async function deliver({ bundle, consents: given, person, raisedBy, title, place }) {
+    const answer = await host.deliver({ bundle, consents: given, actor: person, raisedBy, title });
+    const reference = String(answer?.reference || "");
+    if (answer?.consent && place.projectSlug && place.sessionId) {
+      const { id, question } = answer.consent;
+      // The problem is the host's already: a card that can't be shown never takes that back.
+      await runInProject(place.projectSlug, () => consents.ask(place.sessionId, { id, question, reference }))
+        .catch((error) => logger.warn({ err: error, sessionId: place.sessionId }, "A problem's question could not be shown on its session."));
+    }
+    return { reference, message: String(answer?.message || ""), link: httpsLink(answer?.link) };
+  }
+
+  /**
+   * Collects a report of what the editor saw around the person's problem, for them to review: of the workspace's
+   * editor, or with `project`, of that project and the session it names.
+   * @param {any} input `{ page, route, sessionId?, chat?, includeChat?, client?, vibe64User }`
+   * @param {{ projectSlug?: string, projectRuntimeRoot?: string }} [project]
+   */
+  async function collect(input, project = {}) {
+    const person = requirePerson(reporter(input.vibe64User));
+    const at = now();
+    forget(at);
+    const { bundle: masked, secrets, place } = await gather(input, person, project, at);
     const draftId = keep({ person: personKey(person), bundle: masked, secrets, place, expiresAt: at + DRAFT_MS });
     const delivery = await host.delivery({ actor: person }).catch(() => null);
     return { ok: true, draftId, bundle: masked, delivery };
@@ -273,16 +341,63 @@ function createProblemReportService({ sessions, host, reporter, systemRoot = "",
     const declared = new Set((Array.isArray(delivery.consents) ? delivery.consents : []).map((consent) => consent.id));
     const consents = Object.fromEntries([...declared].map((id) => [id, input.consents?.[id] === true]));
     const bundle = withProblemReportNote(draft.bundle, input.note || "", { secrets: draft.secrets });
-    const result = await host.deliver({ bundle, consents, actor: person, place: draft.place });
+    // The person's first line names it, or the page they reported from.
+    const firstLine = String(input.note || "").split("\n").map(oneLine).find(Boolean) || `Problem on ${draft.place.page || "Vibe64"}`;
+    const title = maskProblemText(firstLine, { secrets: draft.secrets, max: TITLE_CHARACTERS });
+    const answer = await deliver({ bundle, consents, person, raisedBy: "person", title, place: draft.place });
     drafts.delete(String(input.draftId));
-    return { ok: true, reference: String(result?.reference || ""), message: String(result?.message || "") };
+    return { ok: true, ...answer };
+  }
+
+  /**
+   * A session's AI raises a problem it can't fix itself, for the person it works for: its session's report (never its
+   * chat's words) goes at once through the host's delivery with its words as the note, and no consents, which are the
+   * person's alone. Every raise is new. Run in the session's project. Without a delivery nothing is sent.
+   * @param {{ sessionId: string, title: unknown, details: unknown, actor: unknown }} input
+   */
+  async function raise({ sessionId, title: rawTitle, details: rawDetails, actor }) {
+    const title = oneLine(rawTitle);
+    const details = String(rawDetails ?? "").trim();
+    if (!title || !details) {
+      throw refusal(400, "vibe64_problem_raise_words_required", WORDS_REQUIRED);
+    }
+    if (title.length > TITLE_CHARACTERS) {
+      throw refusal(400, "vibe64_problem_raise_title_too_long", `Keep the title to ${TITLE_CHARACTERS} characters: it has ${title.length}.`);
+    }
+    if (details.length > PROBLEM_DETAILS_CHARACTERS) {
+      const message = `Keep the details to ${PROBLEM_DETAILS_CHARACTERS} characters: they have ${details.length}.`;
+      throw refusal(400, "vibe64_problem_raise_details_too_long", message);
+    }
+    const person = reporter(/** @type {any} */ (actor));
+    if (!person || typeof person.username !== "string" || !person.username) {
+      throw refusal(409, "vibe64_problem_raise_person_required", NO_PERSON);
+    }
+    const delivery = await host.delivery({ actor: person });
+    if (!delivery) return { ok: true, sent: false, text: NOWHERE };
+    const project = currentProjectRequestContext();
+    const projectSlug = String(project?.slug || "");
+    const at = now();
+    const input = { page: "Session", route: "", sessionId, includeChat: false };
+    const projectRuntimeRoot = String(project?.projectRuntimeRoot || "");
+    const { bundle, secrets, place } = await gather(input, person, { projectSlug, projectRuntimeRoot }, at);
+    const note = `Raised by the session's AI in session ${sessionId} of project ${projectSlug} for ${person.username}.\n\n${details}`;
+    const answer = await deliver({
+      bundle: withProblemReportNote(bundle, note, { secrets }),
+      consents: {},
+      person,
+      raisedBy: "agent",
+      title: maskProblemText(title, { secrets, max: TITLE_CHARACTERS }),
+      place
+    });
+    return { ok: true, sent: true, label: String(delivery.label || ""), ...answer };
   }
 
   return Object.freeze({
     collect,
     collectInProject,
+    raise,
     send
   });
 }
 
-export { DRAFT_MS, createProblemReportService };
+export { DRAFT_MS, NOWHERE, PROBLEM_DETAILS_CHARACTERS, TITLE_CHARACTERS, createProblemReportService };

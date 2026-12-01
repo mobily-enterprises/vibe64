@@ -4,8 +4,9 @@
 // itself; the AI never gets a database login. It runs through the session control's group route
 // (helperCommandGroups.js), which checks the session's identity and binding first, so every call names the session's
 // own project, never one the caller chose. A database server every project on the workspace shares is restarted or
-// stopped only while the session's Need help is raised: this checks the flag, gives it to the host (which refuses
-// without it too), and adds what was done to the session's Need help, where the person sees it.
+// stopped only with a --reason, which this raises as a problem first (Report a problem's raise, as vibe64-helper
+// raise-problem does), giving the host the problem's reference (it refuses without one too). With nowhere to send
+// problems, the server is left as it is and the AI asks the person.
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 
 const SERVICES_GROUP_NAME = "services";
@@ -20,23 +21,24 @@ const DB_COMMANDS = Object.freeze(["sessions", "locks", "end", "restart"]);
 const COMMAND_OPTIONS = Object.freeze({
   list: ["--staging", "--json"],
   logs: ["--staging", "--lines"],
-  restart: ["--staging"],
-  stop: ["--staging"],
+  restart: ["--staging", "--reason"],
+  stop: ["--staging", "--reason"],
   start: ["--staging"],
   "db sessions": ["--staging", "--json", "--service"],
   "db locks": ["--staging", "--json", "--service"],
   "db end": ["--staging", "--service"],
-  "db restart": ["--staging", "--service"]
+  "db restart": ["--staging", "--service", "--reason"]
 });
+const VALUED_OPTIONS = Object.freeze(["--lines", "--service", "--reason"]);
 const SERVICE_ID = /^[a-z][a-z0-9_-]{0,63}$/u;
 const CONNECTION_ID = /^[1-9][0-9]{0,15}$/u;
 
 const SERVICES_GROUP_HELP = `Usage: vibe64-helper services list [--staging] [--json]
        vibe64-helper services logs <service> [--staging] [--lines N]
-       vibe64-helper services restart|stop|start <service> [--staging]
+       vibe64-helper services restart|stop|start <service> [--staging] [--reason "<why>"]
        vibe64-helper services db sessions|locks [--service <service>] [--staging] [--json]
        vibe64-helper services db end <connection id> [--service <service>] [--staging]
-       vibe64-helper services db restart [--service <service>] [--staging]
+       vibe64-helper services db restart [--service <service>] [--staging] [--reason "<why>"]
 
 The servers the host runs for this session's project: its database server (MariaDB or PostgreSQL), a cache such as
 Redis, and the like, for its development, or with --staging for its Staging app, while the person lets AI sessions use
@@ -56,15 +58,17 @@ db end <id>  ends one of those connections; the host ends only one on this sessi
 db restart   restarts the project's database server; --service names it when the project uses more than one.
 --json prints list, db sessions and db locks as JSON.
 
-A database server is shared by every project on the workspace. Its restart and stop (and db restart) run only while
-this session's Need help is raised (vibe64-helper need-help raise "<what you will restart and why>"), never while real
-people use a Staging app on it; what was done is added to the session's Need help, for the person.
+A database server is shared by every project on the workspace. Its restart and stop (and db restart)
+run only with --reason "<why>", saying what is wrong and why this helps: the command raises it as a problem first,
+as vibe64-helper raise-problem does, and tells you its reference, which you tell the person in your reply. They never
+run while real people use a Staging app on it, or where this computer has nowhere to send problems: then ask the
+person.
 
 When a lock never clears (a statement waits on a metadata or table lock, or rows stay held for minutes):
   1. vibe64-helper services db locks: what holds it. db sessions shows every connection's state.
   2. vibe64-helper services db end <id>: end the holder, then look again after a few seconds.
   3. Only when that cannot clear it (a MariaDB connection stays "Killed", keeping its lock until the server restarts):
-     raise Need help saying what you will restart and why, then vibe64-helper services db restart.
+     vibe64-helper services db restart --reason "<what holds the lock and why only a restart clears it>".
 The app's own data and schema change through the app's database user and the Stack's Workspace setup.
 `;
 
@@ -86,7 +90,7 @@ function readOptions(command, rest, parsed) {
   const words = [];
   for (let index = 0; index < rest.length;) {
     const word = rest[index];
-    const valued = ["--lines", "--service"].map((name) => [name, optionValue(rest, index, name)]).find(([, found]) => found);
+    const valued = VALUED_OPTIONS.map((name) => [name, optionValue(rest, index, name)]).find(([, found]) => found);
     const name = valued ? valued[0] : word;
     if (!name.startsWith("-")) {
       words.push(word);
@@ -105,6 +109,9 @@ function readOptions(command, rest, parsed) {
       if (!/^[0-9]+$/u.test(value) || parsed.lines < 1 || parsed.lines > LOG_LINES_MAX) {
         return usage(`--lines is a whole number from 1 to ${LOG_LINES_MAX}.`);
       }
+    } else if (name === "--reason") {
+      parsed.reason = value.trim();
+      if (!parsed.reason) return usage("--reason says why, in words: what is wrong and why this helps.");
     } else {
       if (!SERVICE_ID.test(value)) return usage("--service names a service by its id, as services list shows it.");
       parsed.serviceId = value;
@@ -134,7 +141,7 @@ function parseServicesArgs(args) {
   } else if (!Object.hasOwn(COMMAND_OPTIONS, first)) {
     return usage(`vibe64-helper services has no ${first} command.`);
   }
-  const parsed = { command, staging: false, json: false, lines: LOG_LINES_DEFAULT, serviceId: "", connectionId: 0 };
+  const parsed = { command, staging: false, json: false, lines: LOG_LINES_DEFAULT, serviceId: "", connectionId: 0, reason: "" };
   const read = readOptions(command, rest, parsed);
   if (read.usage) return read;
   const { words } = read;
@@ -211,18 +218,38 @@ function locksText(read) {
 /**
  * @param {object} dependencies
  * @param {import("./types.js").ServiceControl} dependencies.serviceControl the host's, or NO_SERVICE_CONTROL
- * @param {() => import("./types.js").NeedHelpService | null} dependencies.readNeedHelp the session's Need help, or null
- *   while Vibe64 starts or stops
+ * @param {() => import("./types.js").ProblemReportsRaise | null} dependencies.readProblemReports Report a problem's
+ *   raise, or null while Vibe64 starts or stops
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
  * @returns {import("./types.js").HelperCommandGroup}
  */
-function createServicesCommandGroup({ serviceControl, readNeedHelp, logger }) {
-  /** The session's Need help as the host is given it, or why a shared server can't be restarted or stopped now. */
-  async function raisedNeedHelp(sessionId) {
-    const needHelp = readNeedHelp();
-    if (!needHelp) return { raised: false, why: "Need help is unavailable while Vibe64 starts or stops. Try again in a minute." };
-    const flag = (await needHelp.read(sessionId)).needHelp;
-    return flag ? { raised: true, id: String(flag.id || "") } : { raised: false, why: "" };
+function createServicesCommandGroup({ serviceControl, readProblemReports, logger }) {
+  /**
+   * A shared server's restart or stop raised as a problem, for the person the session works for, or why it can't be
+   * done now.
+   */
+  async function raised(request, call, parsed, listed, action) {
+    const verb = action === "stop" ? "stopped" : "restarted";
+    if (!parsed.reason) {
+      throw refusal(`${named(listed)} was not ${verb}: every project on this workspace shares it, so its ${action} is `
+        + `raised as a problem first. Run this again with --reason "<what is wrong and why a ${action} helps>".`, "vibe64_service_reason_required");
+    }
+    const problems = readProblemReports();
+    if (!problems) {
+      throw refusal("Raising a problem is unavailable while Vibe64 starts or stops. Try again in a minute.", "vibe64_problem_raise_unavailable");
+    }
+    const where = call.target === "staging" ? ", for Staging" : "";
+    const problem = await problems.raise({
+      sessionId: request.sessionId,
+      title: `${action === "stop" ? "Stop" : "Restart"} ${named(listed)}, a server every project shares${where}`,
+      details: parsed.reason,
+      actor: request.actor
+    });
+    if (!problem.sent) {
+      throw refusal(`${named(listed)} was not ${verb}: every project on this workspace shares it, and this computer has `
+        + `nowhere to record its ${action}. Ask the person to ${action} it, and say why.`, "vibe64_service_problem_nowhere");
+    }
+    return problem;
   }
 
   /** The database server a db command names: --service, or the project's only one. */
@@ -249,31 +276,23 @@ function createServicesCommandGroup({ serviceControl, readNeedHelp, logger }) {
   }
 
   /**
-   * A restart or stop: a shared database server's only with the session's Need help raised, which the host is given,
-   * and what was done is added to it.
+   * A restart, stop or start: a shared database server's restart or stop only once raised as a problem, whose
+   * reference the host is given.
    */
   async function act(request, call, parsed, action) {
     const listed = await actedOn(call, parsed, action);
-    const shared = listed?.shared === true;
-    const needHelp = shared ? await raisedNeedHelp(request.sessionId) : { raised: false };
-    if (shared && !needHelp.raised) {
-      const verb = action === "stop" ? "stopped" : "restarted";
-      throw refusal(needHelp.why || `${named(listed)} was not ${verb}: every project on this workspace shares it, so it is `
-        + `${verb} only while this session's Need help is raised. Raise it saying what you will do and why `
-        + '(vibe64-helper need-help raise "<message>"), then run this again.', "vibe64_service_need_help_required");
-    }
-    const done = await serviceControl.controlService({ ...call, serviceId: listed?.id || parsed.serviceId, action, needHelp });
+    const problem = listed?.shared === true ? await raised(request, call, parsed, listed, action) : null;
+    const done = await serviceControl.controlService({
+      ...call,
+      serviceId: listed?.id || parsed.serviceId,
+      action,
+      ...(problem ? { problem: { reference: String(problem.reference || "") } } : {})
+    });
     const message = String(done.message || `${parsed.serviceId}: ${done.outcome || "done"}.`);
-    if (shared && done.ok !== false) {
-      const where = call.target === "staging" ? " for its Staging" : "";
-      const text = `This session's AI ran services ${action} of ${named(listed)}${where}: ${message}`;
-      try {
-        await readNeedHelp()?.raise(request.sessionId, { text, from: "agent", actor: request.actor });
-      } catch (error) {
-        logger.warn({ error: String(error?.message || error) }, "Vibe64 could not add a service's restart to the session's Need help.");
-      }
-    }
-    return { exit: done.ok === false ? 1 : 0, text: message };
+    const told = problem
+      ? `\nRaised as problem ${problem.reference || "(no reference given)"}${problem.link ? ` (${problem.link})` : ""}: tell the person in your reply.`
+      : "";
+    return { exit: done.ok === false ? 1 : 0, text: `${message}${told}` };
   }
 
   /** @param {import("./types.js").HelperCommandRequest} request @param {ReturnType<typeof parseServicesArgs>} parsed */

@@ -66,7 +66,7 @@ function createServiceState({ readClaudeAccountStatus }) {
     shutdownSignal,
     slots: Object.seal({
       databaseToolsProvider: null,
-      needHelp: null,
+      problemReports: null,
       secretQuestions: null,
       pagesProvider: null,
       planCompleted: null,

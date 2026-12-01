@@ -4,7 +4,7 @@
 // databases their connections, who waits on whom and an end for one. The host acts only on the services and databases
 // of the session's own project, runs every privileged step itself (the AI never gets a database login, an
 // administrator's password or a root command: it gets the results), restarts or stops a database server every project
-// shares only with the session's Need help raised (the call's needHelp), and records each action, with the session,
+// shares only as a raised problem (the call's problem, its reference), and records each action, with the session,
 // the service and the time, where its people see it. Without a host, Vibe64 runs no such services: a project's
 // database server is the person's own.
 

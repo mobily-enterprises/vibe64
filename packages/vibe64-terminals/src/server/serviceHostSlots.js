@@ -2,7 +2,7 @@
 
 /**
  * What other owners fill after construction: the source editor, plan
- * completion, session Save and Update, database tools and Need help providers, and the assistant runtime's functions.
+ * completion, session Save and Update, database tools and Report a problem providers, and the assistant runtime's functions.
  * @param {object} dependencies
  * @param {ServiceState} dependencies.state
  */
@@ -92,14 +92,15 @@ function createServiceHostSlots({ state }) {
   }
 
   /**
-   * Fills or, at its owner's shutdown, clears Need help, which `vibe64-helper need-help` raises, reads and clears.
+   * Fills or, at its owner's shutdown, clears Report a problem, through which `vibe64-helper raise-problem` and a
+   * shared database server's restart or stop raise a problem.
    * @param {object | null} service
    */
-  function setNeedHelp(service) {
+  function setProblemReports(service) {
     if (service !== null && typeof service !== "object") {
-      throw new TypeError("The Need help service must be an object or null.");
+      throw new TypeError("The problem reports service must be an object or null.");
     }
-    state.slots.needHelp = service;
+    state.slots.problemReports = service;
   }
 
   /**
@@ -130,8 +131,8 @@ function createServiceHostSlots({ state }) {
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
     // readable-check: allow setter-seam - cycle: vibe64.database-tools requires vibe64.terminals
     setDatabaseToolsProvider,
-    // readable-check: allow setter-seam - cycle: vibe64.need-help requires vibe64.terminals
-    setNeedHelp,
+    // readable-check: allow setter-seam - cycle: vibe64.problem-reports requires vibe64.terminals
+    setProblemReports,
     // readable-check: allow setter-seam - cycle: vibe64.secret-questions requires vibe64.terminals
     setSecretQuestions,
     // readable-check: allow setter-seam - cycle: vibe64.pages requires vibe64.terminals

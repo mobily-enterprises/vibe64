@@ -101,7 +101,7 @@ async function sessionHelper(t, f) {
       runInProjectContext: async (slug, operation) => runWithProjectRequestContext({ slug, projectRuntimeRoot: f.runtimeRoot }, operation)
     },
     publishSessionChanged: async () => null,
-    readNeedHelp: () => null,
+    readProblemReports: () => null,
     readSecretQuestions: () => f.secretQuestions
   });
   t.after(() => commands.closeAllForSession(SESSION));

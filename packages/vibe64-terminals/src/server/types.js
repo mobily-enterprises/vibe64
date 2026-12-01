@@ -92,10 +92,10 @@
  *   Promise<{ service: ServiceControlService, state: string, source?: string, lines: string[] }>} readServiceLogs
  *   the service's last `lines` log lines, newest first, and where they come from
  * @property {(request: ServiceControlRequest & { serviceId: string, action: "restart" | "stop" | "start",
- *   needHelp?: { raised: boolean, id?: string } }) =>
+ *   problem?: { reference: string } }) =>
  *   Promise<{ service: ServiceControlService, outcome: string, message: string, ok?: boolean }>} controlService
  *   `ok: false` when the service was left as it was, with why in `message`; a shared server's restart or stop is
- *   refused unless `needHelp.raised`
+ *   refused without the problem it was raised as
  * @property {(request: ServiceControlRequest & { serviceId?: string }) => Promise<{ service: ServiceControlService,
  *   running: boolean, connections: ServiceControlConnection[] }>} listDatabaseSessions the connections on the session's
  *   databases on its database server (`serviceId`, or its only one); none, `running: false`, when it is not running
@@ -134,7 +134,13 @@
  * @typedef {{ exit: number }} HelperCommandAnswer
  */
 /** @typedef {ReturnType<typeof import("./agentSessionCommand.js").createAgentSessionCommandService>} AgentSessionCommandService */
-/** @typedef {ReturnType<typeof import("./needHelp/needHelpService.js").createNeedHelpService>} NeedHelpService */
+/**
+ * Report a problem's raise, as a session's AI reaches it (vibe64-helper raise-problem, and a shared database server's
+ * restart or stop): sent, with where it went, its reference, link and the host's words, or not, with what to tell the
+ * person.
+ * @typedef {{ raise: (input: { sessionId: string, title: unknown, details: unknown, actor: unknown }) => Promise<{ ok: true,
+ *   sent: boolean, label?: string, reference?: string, link?: string, message?: string, text?: string }> }} ProblemReportsRaise
+ */
 /** @typedef {ReturnType<typeof import("./secretQuestions/secretQuestionsService.js").createSecretQuestionsService>} SecretQuestionsService */
 /** @typedef {ReturnType<typeof import("./agentPreviewCommand.js").createAgentPreviewCommandService>} AgentPreviewCommandService */
 /** @typedef {ReturnType<typeof import("@jskit-ai/assistant-core/server/codex-turn").createCodexAppServerRunOwner>} CodexAppServerRunOwner */

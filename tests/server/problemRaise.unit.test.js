@@ -21,7 +21,7 @@ import { PROBLEM_DETAILS_CHARACTERS, createProblemReportService } from "../../pa
 // session (never its chat's messages) goes to the host's delivery with its words as the note and its title, with no
 // consents, for the person whose request it works on, and it is told the reference, where it went and the link, then
 // to tell the person and carry on. Every raise is new. Without a delivery nothing is sent and it is told so.
-// 2026-12-01: Need help is scrapped; the AI raises problems the host turns into tickets.
+// 2026-12-01: the AI raises problems a host may turn into tickets.
 
 const SESSION = "2026-12-01_09-00-00";
 const SLUG = "shop";

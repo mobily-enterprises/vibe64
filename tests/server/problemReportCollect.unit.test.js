@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import Fastify from "fastify";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
+import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { createVibe64ActionPolicy, registerVibe64ActionContext } from "@local/vibe64-core/server/actionContext";
 import { crashRecordId, writeCrashRecordSync } from "@local/vibe64-core/server/crashRecords";
 import { saveEnvUserValues } from "@local/vibe64-core/server/envUserValues";
@@ -190,7 +191,7 @@ async function harness(t, { host = testHost(), hosted = true } = {}) {
       })
     }
   });
-  const problemReports = createProblemReportService({ sessions, host, reporter: createReporter(hosted), systemRoot, consents });
+  const problemReports = createProblemReportService({ sessions, host, reporter: createReporter(hosted), systemRoot, consents, logger: silentLogger });
   const projectContext = {
     projectsRoot: path.join(root, "projects"),
     currentPracticeProjectScope: () => null,

@@ -183,8 +183,8 @@ function createServiceCommandServices({
           error: "Save is unavailable while Vibe64 starts or stops."
         },
     previewStartedBefore,
-    // The Need help feature fills it; while it is absent, as Vibe64 starts or stops, need-help is unavailable.
-    readNeedHelp: () => state.slots.needHelp,
+    // Report a problem fills it; while it is absent, as Vibe64 starts or stops, raise-problem is unavailable.
+    readProblemReports: () => state.slots.problemReports,
     // The secret questions feature fills it; while it is absent, as Vibe64 starts or stops, secret is unavailable.
     readSecretQuestions: () => state.slots.secretQuestions,
     listProjectSessions: input => listProjectSessions(input, {
@@ -224,12 +224,12 @@ function createServiceCommandServices({
     },
     handPlanToSenior: (sessionId, input, options) => routingHandoffs().handPlanToSenior(sessionId, input, options),
     handActionOn: (sessionId, input, options) => routingHandoffs().handActionOn(sessionId, input, options),
-    // vibe64-helper's services group, on the host's control of the servers it runs and the session's Need help, which a
-    // shared database server's restart or stop needs; then the host's own groups.
+    // vibe64-helper's services group, on the host's control of the servers it runs and Report a problem, through which a
+    // shared database server's restart or stop is raised as a problem; then the host's own groups.
     helperCommandGroups: [
       createServicesCommandGroup({
         serviceControl: serviceControl ?? NO_SERVICE_CONTROL,
-        readNeedHelp: () => state.slots.needHelp,
+        readProblemReports: () => state.slots.problemReports,
         logger
       }),
       ...(helperCommandGroups ?? NO_HELPER_COMMAND_GROUPS)

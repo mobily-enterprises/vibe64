@@ -6,8 +6,10 @@ import {
   vibe64RouteHttp
 } from "@local/vibe64-core/server/featureRoutes";
 import {
+  ACTION_ALLOW_PROBLEM_CONSENT,
   ACTION_COLLECT_PROJECT_PROBLEM_REPORT,
   ACTION_COLLECT_WORKSPACE_PROBLEM_REPORT,
+  ACTION_DISMISS_PROBLEM_CONSENT,
   ACTION_SEND_PROBLEM_REPORT,
   collectProjectInputValidator,
   collectWorkspaceInputValidator,
@@ -43,6 +45,18 @@ function registerProblemReportRoutes(http, { localhostCheckBypassed, projectCont
     bodyLimit: COLLECT_BODY_LIMIT,
     buildInput: bodyWithoutUser,
     summary: "Collect a masked report of what the editor saw in this project, for the person to review."
+  });
+  // The answering person comes from the action context; the card and its session from the path.
+  const consent = (request) => ({ sessionId: request.params.sessionId, consentId: request.params.consentId });
+  project.actionRoute("POST", "/sessions/:sessionId/problem-consents/:consentId/allow", {
+    actionId: ACTION_ALLOW_PROBLEM_CONSENT,
+    buildInput: consent,
+    summary: "Allow what the host asked about a problem on the session's card; the host's words come back."
+  });
+  project.actionRoute("POST", "/sessions/:sessionId/problem-consents/:consentId/dismiss", {
+    actionId: ACTION_DISMISS_PROBLEM_CONSENT,
+    buildInput: consent,
+    summary: "Put away the host's question about a problem on the session's card; the host is told nothing."
   });
 
   const workspace = createActionRouteScope(vibe64RouteHttp(http, { tags }), {

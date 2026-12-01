@@ -136,7 +136,10 @@ test("the host's question is the session's card until the signed-in person answe
   f.signIn(null);
   for (const how of ["allow", "dismiss"]) {
     const nobody = await f.answer("access-14d", how);
-    assert.deepEqual([nobody.statusCode, nobody.json().code], [401, "vibe64_problem_report_person_required"], how);
+    assert.deepEqual([nobody.statusCode, nobody.json().code], [401, "vibe64_auth_required"], how);
+    // The service refuses too, whatever its route checked first.
+    await assert.rejects(f.consents[how](SESSION, { consentId: "access-14d", actor: null }),
+      { status: 401, code: "vibe64_problem_report_person_required" }, how);
   }
   assert.equal((await f.cards()).length, 1);
   assert.equal(f.host.answers.length, 1);
