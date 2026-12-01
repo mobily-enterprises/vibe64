@@ -10,12 +10,18 @@ import { fileURLToPath } from "node:url";
 test("managed process owns adapter lifetime and drains it with native shutdown", { timeout: 10000 }, async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-adapter-lifetime-"));
   const fixture = path.join(root, "native.mjs");
-  await writeFile(fixture, `#!${process.execPath}\nimport {writeFileSync} from "node:fs";
+  // A busy host, as a whole run's other files make it: the native's start outlasts the test's first seconds. It writes
+  // its pid only once the test lets it begin (the file its second argument names). It leaves once its parent has gone,
+  // as when a failed test kills that parent before the native ever wrote its pid.
+  await writeFile(fixture, `#!${process.execPath}\nimport {existsSync, writeFileSync} from "node:fs";
     if (process.argv[2] === "debug") { console.log(JSON.stringify({models:[{slug:"fixture-native"}]})); process.exit(0); }
-    writeFileSync(process.argv[2],String(process.pid)); setInterval(()=>{},1000);`);
+    const begin = setInterval(() => { if (!existsSync(process.argv[3])) return; clearInterval(begin);
+      writeFileSync(process.argv[2],String(process.pid)); }, 10);
+    const parent = process.ppid; setInterval(() => { if (process.ppid !== parent) process.exit(0); }, 100);`);
   await chmod(fixture, 0o700);
   const processPath = fileURLToPath(import.meta.resolve("@local/vibe64-runtime/server/codexAppServerProcess"));
-  const child = spawn(process.execPath, [processPath, root, fixture, path.join(root, "native.pid")], {
+  const beginPath = path.join(root, "native.begin");
+  const child = spawn(process.execPath, [processPath, root, fixture, path.join(root, "native.pid"), beginPath], {
     env: { ...process.env, VIBE64_CODEX_APP_SERVER_RUNTIME_TOKEN: randomUUID() }, stdio: "ignore"
   });
   t.after(async () => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); await rm(root, { recursive: true, force: true }); });
