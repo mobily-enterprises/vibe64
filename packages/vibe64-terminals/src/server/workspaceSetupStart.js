@@ -55,9 +55,10 @@ function createWorkspaceSetupStart({
    * `vibe64User` is the person who started this preparation, if one did. A
    * connected repository this session does not have yet is copied with the
    * session owner's GitHub access, and with this person's only when the
-   * session has no owner yet; a preparation no person started then waits as
-   * `required` for one. `signal` stops the run this start begins (an AI
-   * task's Cancel).
+   * session has no owner yet; a preparation no person started then copies as
+   * the person who created the session, and waits as `required` for a person
+   * only when it records no creator whose account is still on this machine.
+   * `signal` stops the run this start begins (an AI task's Cancel).
    */
   async function start({
     renewal = false, rerunFailed = false, retry = false, runtime, session, signal = null, vibe64User = null
