@@ -69,6 +69,16 @@ most one filled button, and that button is **Continue** wherever work waits to
 go on. It is the only **Continue** in the chat: the Passes list and the
 **Goal** menu send you to it.
 
+The card's first line, its headline, always stays on one line, so a long item
+never takes over the chat's height: where it runs out of room it ends in "…",
+as in **Plan: implementing item 3 of 6, On a computer: a panel beside the …**.
+The rest of the card keeps its place, **Stop** beside the headline. To read the
+whole line (the item's full title and any **· 17 files changed since the
+plan's last update**), point at it; with the keyboard, Tab reaches a cut line
+and shows it too. On a phone or tablet, press and hold the line: the whole of it
+shows until a moment after you lift your finger. A tap does nothing. Screen
+readers read the whole line.
+
 | The card says | Its actions | When |
 |---|---|---|
 | **Plan: implementing item 2 of 6, Replies join their thread** | none | Item 2 is the first one not built yet |

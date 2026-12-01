@@ -9,7 +9,19 @@
   >
     <v-icon class="vibe64-next-step__icon" :icon="step.icon" size="20" aria-hidden="true" />
     <div class="vibe64-next-step__text">
-      <p class="text-title-small vibe64-next-step__headline">{{ step.headline }}</p>
+      <!-- The status is one line, cut with an ellipsis; its tooltip shows the whole of it (useTruncatedTooltip). -->
+      <v-tooltip :model-value="headlineOpen" :text="step.headline" location="top" max-width="480" @update:model-value="requestHeadline">
+        <template #activator="{ props: tooltip }">
+          <p
+            v-bind="headlineProps(tooltip)"
+            class="text-title-small text-truncate vibe64-next-step__headline"
+            :tabindex="headlineCut ? 0 : undefined"
+            v-on="headlineEvents"
+          >
+            {{ step.headline }}
+          </p>
+        </template>
+      </v-tooltip>
       <p v-if="step.supporting" class="text-body-small">{{ step.supporting }}</p>
       <p v-if="step.next" class="text-body-small vibe64-next-step__muted">{{ step.next }}</p>
       <!-- A held action says why it can't be pressed now, and when it can. -->
@@ -61,11 +73,13 @@ import { computed, useId, watch } from "vue";
 import { useShellWebErrorRuntime } from "@jskit-ai/shell-web/client/error";
 import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
 import { useProblemReport } from "@/composables/useProblemReport.js";
+import { useTruncatedTooltip } from "@/composables/useTruncatedTooltip.js";
 
 // The one next step above Main chat's message box (assistantNextStep): what waits or runs, and the one action that
 // continues it, with the action that stops it starting by itself beside it. A tonal card: its icon, a title-small
-// headline and body-small lines, then its actions, the next step the one filled button; on a phone they take their
-// own row.
+// headline on one line, then body-small lines and its actions, the next step the one filled button; on a phone they
+// take their own row. A long headline (a plan's item, say) is cut with an ellipsis and never takes over the chat's
+// height; its tooltip shows the whole of it.
 const props = defineProps({
   // assistantNextStep's step, null when nothing waits or runs.
   step: { type: Object, default: null },
@@ -90,6 +104,9 @@ const waits = computed(() => props.step?.primary?.waits ? `${props.step.primary.
 // A step with nothing to press and nothing more to say is one line.
 const line = computed(() => !props.step?.primary && !props.step?.secondary && !props.step?.supporting && !props.step?.next);
 const reportable = computed(() => Boolean(props.step?.report && problemReport.available));
+const {
+  activatorProps: headlineProps, truncated: headlineCut, open: headlineOpen, request: requestHeadline, on: headlineEvents
+} = useTruncatedTooltip(() => props.step?.headline);
 watch(() => [props.request?.messageId, props.request?.status], ([id, status], [previousId, previousStatus]) => {
   if (!props.active || !id || id !== previousId || status !== "waiting" || previousStatus === "waiting" || !props.request.stopped) return;
   feedback.report({ source: "vibe64.chat.review", message: "Paused at your request.", intent: "action-feedback",
@@ -162,10 +179,16 @@ summary {
   text-decoration: underline;
 }
 
-/* A touch screen's targets are 48dp: the buttons' are JSKIT's own (a small button keeps it), and Details is given its. */
+/* A touch screen's targets are 48dp: the buttons' are JSKIT's own (a small button keeps it), and Details is given its.
+   A long press on the status shows its tooltip, not the browser's text selection. */
 @media (pointer: coarse) {
   summary {
     min-height: 48px;
+  }
+
+  .vibe64-next-step__headline {
+    -webkit-touch-callout: none;
+    user-select: none;
   }
 }
 </style>

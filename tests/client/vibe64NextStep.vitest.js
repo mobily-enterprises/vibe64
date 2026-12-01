@@ -109,7 +109,7 @@ it("offers Implement plan and View plan only for a saved active plan at the wait
   // A held action says why beside it, and the button points at that reason.
   expect(busy).toContain("Implement plan is available when this answer ends.");
   expect(busy).toMatch(/aria-describedby="([^"]+)"[\s\S]*?Implement plan[\s\S]*$/u);
-  const described = busy.match(/aria-describedby="([^"]+)"/u)[1];
+  const described = busy.match(/<button[^>]*aria-describedby="([^"]+)"/u)[1];
   expect(busy).toContain(`id="${described}"`);
 });
 
@@ -279,7 +279,14 @@ it("opens the status's tooltip as Material 3 does: on hover and keyboard focus w
     const tip = scope.run(() => useTruncatedTooltip(() => "status"));
     let focusVisible = false;
     const element = { scrollWidth: 120, clientWidth: 300, matches: (selector) => selector === ":focus-visible" && focusVisible };
-    tip.element.value = element;
+    // The label takes Vuetify's activator props, whose own ref (which places the tooltip) still gets it, and is measured.
+    const vuetifyRef = vi.fn();
+    const props = tip.activatorProps({ ref: vuetifyRef, "aria-describedby": "v-tooltip-1" });
+    expect(props["aria-describedby"]).toBe("v-tooltip-1");
+    props.ref(element);
+    expect(vuetifyRef).toHaveBeenCalledWith(element);
+    expect(tip.element.value).toBe(element);
+    expect(tip.activatorProps({ ref: vuetifyRef }).ref).toBe(props.ref);
     await nextTick();
     const pointer = (name, pointerType) => tip.on[name]({ pointerType, preventDefault: vi.fn() });
     // Whole on screen: nothing to show, and no stop of its own for the keyboard.
