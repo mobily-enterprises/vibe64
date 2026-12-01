@@ -19,8 +19,11 @@ import { prebuiltTar } from "./prebuilt.js";
 // token source that refreshes a grant's access token. Every request
 // is JSON both ways but an upload (a release's tarball, sent as its bytes with its SHA-256; a prebuilt release's plain
 // tar, streamed as mn sends it, with `MobilyNet-Release: prebuilt` and its output's SHA-256), carries the
-// `Idempotency-Key` the caller gives, follows no redirect and is tried once: the engine's next step tries again with the
-// same key. A refusal is a MobilynetError with mobilynet's `{ code, message, details, requestId }`.
+// `Idempotency-Key` the caller gives, follows no redirect and is tried once, unless mobilynet answers `429 rate_limited`
+// with a short wait (RATE_WAIT_MAX_MS), which is waited out and the request sent again, a few times at most
+// (RATE_RETRIES): otherwise the engine's next step tries again with the same key. Every client of one key in this
+// process shares its pace (KEY_PACE), which keeps the key under mobilynet's per-key rate. A refusal is a MobilynetError
+// with mobilynet's `{ code, message, details, requestId }`.
 // App Services and hosted services carry tags, as every thing a mobilynet customer pays for does (its
 // docs/stages/tags.md): `tags` set at create, replaced whole by a PATCH, answered in reads and lists, a list filtered
 // by `tag=name:value`, each one held; tags' previous name, labels, is refused `422`. Two parts follow mobilynet's design
@@ -64,6 +67,149 @@ const UPLOAD_TIMEOUT_MS = 10 * 60_000;
 const PREBUILT_TIMEOUT_MS = 60 * 60_000;
 // A long poll's answer comes when it ends: its own seconds, and these beside them.
 const LONG_POLL_SPARE_SECONDS = 10;
+// mobilynet's allowance for each API key is 20 requests a second and 600 a minute, each counted in a fixed window of its
+// own clock (its keyAuthentication.js takeRate), past which it answers `429 rate_limited`. This process takes at most
+// half of each second's and two thirds of each minute's, counted over the last second and minute so that no window of
+// mobilynet's can hold more, with at most a few requests in flight, for every client of the key together: a page's
+// reads at once queue here rather than meet mobilynet's 429, and the key keeps room for its other users (the attached
+// computers' polls, another process). A stand-in's fetch (tests) limits nothing, so a client given one is paced only
+// when its `pace` is given.
+const KEY_PACE = Object.freeze({ perSecond: 10, perMinute: 400, inFlight: 6 });
+// A `429 rate_limited` is waited out, its Retry-After (or the "try again in N s" its message names), and the request
+// sent again, at most RATE_RETRIES times, and only while the wait is short: a longer one (the minute's allowance spent,
+// a project's value reads for the hour) is thrown, for the engine's next step. mobilynet answers it before anything is
+// done (the key's rate is taken before any route runs; a project's uploads arriving and its value reads are counted
+// before the upload or the read starts), so a write refused so never happened and is sent again too. A read proved by
+// an authenticator code is never sent again: the code is good for one read.
+const RATE_RETRIES = 3;
+const RATE_WAIT_MAX_MS = 10_000;
+const RATE_WAIT_MIN_MS = 100;
+// A key's pace is forgotten once it is idle this long.
+const PACE_IDLE_MS = 10 * 60_000;
+
+/**
+ * One key's pace in this process (KEY_PACE): `take()` waits for its turn and answers the release of its slot in flight,
+ * called once its answer is read; `hold(ms)` makes every request of the key wait that long (a 429's Retry-After).
+ * @param {{ perSecond: number, perMinute: number, inFlight: number }} limits
+ */
+function createPace({ perSecond, perMinute, inFlight }) {
+  const started = [];
+  const waiting = [];
+  let running = 0;
+  let heldUntil = 0;
+  let timer = null;
+  let usedAt = Date.now();
+
+  /** Starts each waiting request whose turn has come, and sets a timer for the next one's. */
+  function pump() {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    while (waiting.length > 0 && running < inFlight) {
+      const now = Date.now();
+      while (started.length > 0 && started[0] <= now - 60_000) started.shift();
+      const firstInSecond = started.findIndex((at) => at > now - 1000);
+      const inSecond = firstInSecond < 0 ? 0 : started.length - firstInSecond;
+      const secondWait = inSecond >= perSecond ? started[started.length - perSecond] + 1000 - now : 0;
+      const minuteWait = started.length >= perMinute ? started[started.length - perMinute] + 60_000 - now : 0;
+      const wait = Math.max(heldUntil - now, secondWait, minuteWait);
+      if (wait > 0) {
+        timer = setTimeout(pump, wait);
+        return;
+      }
+      const next = waiting.shift();
+      running += 1;
+      started.push(now);
+      usedAt = now;
+      next.start();
+    }
+  }
+
+  return {
+    get idle() {
+      return running === 0 && waiting.length === 0 && Date.now() - usedAt > PACE_IDLE_MS;
+    },
+    /** @param {AbortSignal} [signal] a request ended early leaves the queue at once, its own fetch failing as no answer */
+    take(signal) {
+      return new Promise((resolve) => {
+        let released = false;
+        const release = () => {
+          if (released) return;
+          released = true;
+          running -= 1;
+          usedAt = Date.now();
+          pump();
+        };
+        const entry = {
+          start: () => {
+            signal?.removeEventListener("abort", leave);
+            resolve(release);
+          }
+        };
+        function leave() {
+          const at = waiting.indexOf(entry);
+          if (at >= 0) waiting.splice(at, 1);
+          resolve(() => {});
+        }
+        if (signal?.aborted) return leave();
+        signal?.addEventListener("abort", leave, { once: true });
+        waiting.push(entry);
+        pump();
+      });
+    },
+    /** @param {number} ms */
+    hold(ms) {
+      heldUntil = Math.max(heldUntil, Date.now() + ms);
+      pump();
+    }
+  };
+}
+
+/** @type {Map<string, ReturnType<typeof createPace>>} each key's pace in this process, by mobilynet's address and the key's hash */
+const paces = new Map();
+
+/**
+ * The pace of a key at mobilynet's address, shared by every client of it in this process.
+ * @param {URL} root @param {string} token @param {{ perSecond: number, perMinute: number, inFlight: number }} limits
+ */
+function paceOf(root, token, limits) {
+  const id = `${root.origin} ${createHash("sha256").update(token).digest("hex")}`;
+  let pace = paces.get(id);
+  if (!pace) {
+    for (const [other, kept] of paces) if (kept.idle) paces.delete(other);
+    pace = createPace(limits);
+    paces.set(id, pace);
+  }
+  return pace;
+}
+
+/**
+ * How long a `429 rate_limited` says to wait, in ms: its Retry-After (seconds, or an HTTP date), else the seconds its
+ * details or its message name ("try again in N s"); null when it names none.
+ * @param {string | null} retryAfter @param {any} errorBody
+ */
+function rateWaitOf(retryAfter, errorBody) {
+  const header = String(retryAfter ?? "").trim();
+  if (/^\d+(?:\.\d+)?$/u.test(header)) return Number(header) * 1000;
+  if (header && Number.isFinite(Date.parse(header))) return Math.max(0, Date.parse(header) - Date.now());
+  const named = errorBody?.details?.retryAfter ?? errorBody?.details?.retryAfterSeconds;
+  if (Number.isFinite(Number(named)) && named !== null && named !== "") return Number(named) * 1000;
+  const said = /try again in (\d+(?:\.\d+)?) ?s\b/u.exec(String(errorBody?.message ?? ""));
+  return said ? Number(said[1]) * 1000 : null;
+}
+
+/** Waits `ms`, or less when `signal` ends it (the next exchange then fails as no answer). @param {number} ms @param {AbortSignal} [signal] */
+function waitFor(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
 
 /**
  * Whether this machine has a route to an address: a UDP socket connected to it, which sends nothing, is refused at once
@@ -188,8 +334,10 @@ async function tokenOf(credential) {
  * @param {(entry: { method: string, path: string, idempotencyKey: string | null, status: number | null, errorCode: string | null, requestId: string | null, ms: number }) => void} [options.onRequest]
  *   told of each request, never its body: a body can hold secrets
  * @param {number} [options.timeoutMs]
+ * @param {{ perSecond: number, perMinute: number, inFlight: number } | null} [options.pace] the key's pace in this
+ *   process, shared by every client of the key (KEY_PACE when the client connects itself; none over a given fetch)
  */
-function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = routableLookup(), onRequest = () => {}, timeoutMs = REQUEST_TIMEOUT_MS }) {
+function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = routableLookup(), onRequest = () => {}, timeoutMs = REQUEST_TIMEOUT_MS, pace = given ? null : KEY_PACE }) {
   const root = apiRoot(baseUrl);
   const dispatcher = given ? null : new Agent({ connect: { lookup } });
   const fetchImpl = given ?? undiciFetch;
@@ -228,7 +376,7 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
     } catch {
       parsed = { error: { code: `http_${response.status}`, message: "mobilynet's answer was not JSON." } };
     }
-    return { status: response.status, body: parsed, requestId: response.headers.get("request-id") };
+    return { status: response.status, body: parsed, requestId: response.headers.get("request-id"), retryAfter: response.headers.get("retry-after") };
   }
 
   /**
@@ -240,12 +388,16 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
    *   `body` as a Buffer is an upload, sent as it is with its SHA-256 (`contentSha256`); `tar` makes a plain tar's
    *   body, streamed, each time it is sent, as a `release` (`prebuilt`) with its output's SHA-256; `authenticatorCode`
    *   goes as `MobilyNet-Authenticator-Code` (a secret's read); `signal` ends it early (as no answer); `timeoutMs` gives
-   *   a long poll longer than the client's own time
+   *   a long poll longer than the client's own time. Sent at the key's pace (`pace`), and a `429 rate_limited` with a
+   *   short wait waited out and sent again (RATE_RETRIES), a write too: mobilynet refused it before doing anything.
    */
   async function call(method, path, request = {}) {
     let refreshed = false;
+    let rateWaits = 0;
     for (;;) {
       const token = await tokenOf(credential);
+      const keyPace = pace ? paceOf(root, token, pace) : null;
+      const release = keyPace ? await keyPace.take(request.signal) : () => {};
       const started = performance.now();
       let answer = null;
       let failure = null;
@@ -253,6 +405,8 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
         answer = await exchange(method, path, request, token);
       } catch (error) {
         failure = error;
+      } finally {
+        release();
       }
       const status = answer ? answer.status : null;
       const ok = status !== null && status >= 200 && status < 300;
@@ -272,6 +426,17 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
       if (status === 401 && TOKEN_REFUSALS.has(code) && !refreshed && typeof credential.refresh === "function") {
         refreshed = true;
         await credential.refresh();
+        continue;
+      }
+      // mobilynet's rate: waited out and sent again while the wait is short, every request of the key waiting with it.
+      // A write is sent again too: mobilynet answers `429 rate_limited` before anything is done (its takeRate runs
+      // before any route), so the write never happened.
+      const rateWait = status === 429 && code === "rate_limited" && !request.authenticatorCode ? rateWaitOf(answer.retryAfter, errorBody) : null;
+      if (rateWait !== null && rateWait <= RATE_WAIT_MAX_MS && rateWaits < RATE_RETRIES) {
+        rateWaits += 1;
+        const ms = Math.max(rateWait, RATE_WAIT_MIN_MS);
+        keyPace?.hold(ms);
+        await waitFor(ms, request.signal);
         continue;
       }
       throw new MobilynetError({
@@ -744,4 +909,4 @@ function createMobilynetClient({ baseUrl, credential, fetch: given, lookup = rou
   });
 }
 
-export { MobilynetError, createMobilynetClient, routableLookup, tagQuery };
+export { KEY_PACE, MobilynetError, createMobilynetClient, routableLookup, tagQuery };
