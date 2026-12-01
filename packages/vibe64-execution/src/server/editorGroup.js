@@ -1,10 +1,12 @@
 // The editor runs as the workspace daemon, which is every session's account too (agents, AI terminals, Previews, a
-// project's own packages). What keeps a session out of the editor's own /proc (its environment and the secrets in it,
-// its memory, its open files) is the editor's group: the kernel lets one process read another's /proc/<pid>/environ,
-// or attach to it, only when its user and group match the other's real, effective and saved ones, and sessions run with
-// the sessions' shared group while the editor runs with the daemon's own, the shared group only a supplementary one.
-// An editor started with the shared group would be open to every session, so a managed editor refuses to start that
-// way, before it does anything else (server.js). A person's own computer checks nothing. Nor does a managed host without
+// project's own packages). A session's own process space (accountUnitLines' PrivatePIDs=) lists none of the host's
+// processes; what keeps the rest that runs as the daemon with the sessions' shared group, as a managed service does
+// (serviceAccountUnitLines), out of the editor's own /proc (its environment and the secrets in it, its memory, its open
+// files) is the editor's group: the kernel lets one process read another's /proc/<pid>/environ, or attach to it, only
+// when its user and group match the other's real, effective and saved ones, and those run with the shared group while
+// the editor runs with the daemon's own, the shared group only a supplementary one. An editor started with the shared
+// group would be open to every managed service, so a managed editor refuses to start that way, before it does anything
+// else (server.js). A person's own computer checks nothing. Nor does a managed host without
 // the sessions' group (getent's "not found"): the helper runs every session with that group and refuses to run one
 // without it (hostAccounts.js's ensureGroup), so no session runs there to read the editor (a test machine, a CI runner,
 // a person's computer running the editor with a helper). Any other failure to read the group refuses, saying why.

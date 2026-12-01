@@ -227,10 +227,13 @@ test("a session's control refuses a token another session copied", { skip }, asy
 });
 
 // The editor runs as the daemon too, so its own /proc (its environment and the secrets in it, its memory, its open
-// files) is kept from sessions only by its group: the kernel lets a process read another's /proc/<pid>/environ only
-// when its user and group are that process's, and sessions run with the shared group, the editor with the daemon's
-// own. Here the proof (which runs as the editor does) is refused, and the same account with the shared group is read.
-test("a session reads a daemon process's environment when, and only when, it runs with the sessions' group", { skip }, async (t) => {
+// files) is kept from a session by the session's own process space, whose /proc lists none of the host's processes,
+// and from what runs as the daemon in the host's process space with the shared group, as a managed service does
+// (serviceAccountUnitLines), by its group: the kernel lets a process read another's /proc/<pid>/environ only when its
+// user and group are that process's, and those run with the shared group, the editor with the daemon's own. Here a
+// session reads neither the proof (which runs as the editor does) nor a process with the shared group, and the same
+// account with the shared group, in the host's process space, reads the second and is refused the first.
+test("a daemon process's environment is read only by the sessions' group in the host's process space, never from a session", { skip }, async (t) => {
   // A host's start with the shared group as the process's own, which sudo stands in for (run.sh's rule).
   const sharedGroup = spawn("sudo", ["-n", "-g", "vibe64", process.execPath, "-e",
     "console.log(process.pid); setInterval(() => {}, 60_000);"], { stdio: ["ignore", "pipe", "inherit"] });
@@ -242,9 +245,19 @@ test("a session reads a daemon process's environment when, and only when, it run
   t.after(() => {
     try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
   });
-  const read = (target) => asSession(`if cat /proc/${target}/environ > /dev/null 2>&1; then echo read; else echo refused; fi`)
+  const fromSession = (target) => asSession(`if cat /proc/${target}/environ > /dev/null 2>&1; then echo read; else echo refused; fi`)
     .stdout.trim();
-  assert.deepEqual({ editor: read(process.pid), sharedGroup: read(pid) }, { editor: "refused", sharedGroup: "read" });
+  // A managed service's standing: the same account with the shared group as its own, outside any session.
+  const withSharedGroup = (target) => spawnSync("sudo", ["-n", "-g", "vibe64", process.execPath, "-e",
+    `try { require("node:fs").readFileSync("/proc/${target}/environ"); console.log("read"); } catch { console.log("refused"); }`],
+  { encoding: "utf8", timeout: 30_000 }).stdout.trim();
+  assert.deepEqual({
+    session: { editor: fromSession(process.pid), sharedGroup: fromSession(pid) },
+    sharedGroupOnHost: { editor: withSharedGroup(process.pid), sharedGroup: withSharedGroup(pid) }
+  }, {
+    session: { editor: "refused", sharedGroup: "refused" },
+    sharedGroupOnHost: { editor: "refused", sharedGroup: "read" }
+  });
 });
 
 

@@ -50,8 +50,10 @@ Inside the VM, `run.sh` makes by hand what a managed host's setup would make:
   runs: the tests listen on it themselves, in the daemon's runtime folder,
   which the helper makes at an execution's start.
 - **Node as that account with the shared group as its own** (`sudo -g vibe64`),
-  standing in for a host that started the editor that way, which the tests
-  show every session can read, and which a managed editor refuses.
+  standing in for a host that started the editor that way, which a managed
+  editor refuses, and for a managed service, which runs that way: the tests
+  show it reads the first and not the editor, and that a session, in its own
+  process space, reads neither.
 
 The proof covers public's helper and the units it starts on a real systemd and
 kernel. It does not prove how a host makes the account, its folders or its sudo

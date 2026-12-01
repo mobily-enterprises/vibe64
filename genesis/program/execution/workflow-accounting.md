@@ -66,10 +66,13 @@ command (`node --version`) through it and refuses to start when it cannot, so
 an editor whose spawner runs nothing never answers while every command fails;
 a managed editor then refuses to start with the sessions' group (`vibe64`) as its
 real, effective, saved or filesystem group (`editorGroup.js`), since that group
-alone keeps every session, which runs as the same account, out of the editor's
-`/proc` (its environment and memory), and a supplementary one is how it shares
-project files (`editorGroup.unit.test.js`; the host proof reads a daemon process
-started with the shared group from a session, and is refused the editor's);
+keeps what runs as the same account with the shared group in the host's process
+space, as a managed service does, out of the editor's `/proc` (its environment
+and memory), as each session's own process space keeps that session out, and a
+supplementary one is how it shares project files (`editorGroup.unit.test.js`;
+the host proof reads a daemon process started with the shared group with that
+group from the host's process space, and is refused the editor's, and from a
+session reads neither);
 a managed host without that group (getent's "not found") starts the editor
 unchecked, since the helper runs no session without it, and any other failure
 to read the group refuses, saying what getent did;
