@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, readdir, realpath, rm, stat } from "node:fs/promises";
+import { mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -11,6 +11,14 @@ import {
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { resolveVibe64OutputParameters } from "@local/vibe64-genesis/server";
 import { sessionClosingReason } from "@local/vibe64-runtime/server/sessionLifecycle";
+import {
+  isBeneathRefusal,
+  lstatBeneath,
+  mkdirBeneath,
+  readdirBeneath,
+  rmBeneath,
+  withFolderBeneath
+} from "@local/vibe64-execution/server/filesBeneath";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 
 import { registerActiveUsageRecording, activeUsageRecording } from "./activeRecordings.js";
@@ -21,6 +29,7 @@ import { createRecordingResults } from "./recordingResults.js";
 import { createRecordingTargets } from "./recordingTargets.js";
 import { readSourceIdentity } from "./sourceIdentity.js";
 import {
+  RECORDING_FILES,
   appendJsonLines,
   createTraceReader,
   readJsonFile,
@@ -86,12 +95,40 @@ function storedRecording(value) {
   return value?.schema === USAGE_RECORDING_SCHEMA && USAGE_RECORDING_ID_PATTERN.test(String(value.id || "")) ? value : null;
 }
 
-async function directorySize(directory) {
+// The session's usage recordings folder (recordingFiles.js) is the root of every
+// recording's files, read, listed and removed by traceStore's rule: no link is
+// followed there, and the folder itself must be no link.
+
+/** The bytes of a recording's regular files; a link counts nothing. */
+async function directorySize(directory, id) {
   let total = 0;
-  for (const name of await readdir(directory).catch(() => [])) {
-    total += await stat(path.join(directory, name)).then((info) => (info.isFile() ? info.size : 0), () => 0);
+  for (const entry of await readdirBeneath(directory, id, { ...RECORDING_FILES, withFileTypes: true }).catch(() => [])) {
+    if (!entry.isFile()) continue;
+    total += await lstatBeneath(directory, `${id}/${entry.name}`, RECORDING_FILES).then((info) => (info.isFile() ? info.size : 0), () => 0);
   }
   return total;
+}
+
+/** The recordings in the session's usage recordings folder, by id; none when it is not there. */
+async function recordingIds(directory) {
+  const names = await readdirBeneath(directory, "", RECORDING_FILES).catch((error) => {
+    if (isBeneathRefusal(error)) throw error;
+    return [];
+  });
+  return names.filter((name) => USAGE_RECORDING_ID_PATTERN.test(name));
+}
+
+/** Removes a recording's folder and all it holds, following no link. */
+function removeRecording(recordingDirectory) {
+  return rmBeneath(path.dirname(recordingDirectory), path.basename(recordingDirectory), {
+    ...RECORDING_FILES, force: true, recursive: true
+  });
+}
+
+/** Makes `name` a folder of `root` (when missing) that the session's group can write, through no link. */
+async function sharedFolder(root, name, options) {
+  await mkdirBeneath(root, name, { ...RECORDING_FILES, ...options, mode: 0o2770 });
+  await withFolderBeneath(root, name, ({ handle }) => handle.chmod(0o2770), RECORDING_FILES);
 }
 
 /**
@@ -412,15 +449,15 @@ function createService({
    */
   async function applyRetention(directory) {
     const recordings = [];
-    for (const id of (await readdir(directory).catch(() => [])).filter((name) => USAGE_RECORDING_ID_PATTERN.test(name))) {
+    for (const id of await recordingIds(directory)) {
       const recordingDirectory = path.join(directory, id);
       // A recording live as it is read may finish before its record is used,
       // so only the record of one that is not live is kept for reuse.
       const reusable = !live.has(id);
       const stored = storedRecording(await readJsonFile(path.join(recordingDirectory, "recording.json")));
       const startedAt = Date.parse(stored?.startedAt || "") ||
-        await stat(recordingDirectory).then((info) => info.mtimeMs, () => 0);
-      const bytes = await directorySize(recordingDirectory);
+        await lstatBeneath(directory, id, RECORDING_FILES).then((info) => info.mtimeMs, () => 0);
+      const bytes = await directorySize(directory, id);
       recordings.push({ id, recordingDirectory, stored: reusable ? stored : null, startedAt, bytes });
     }
     recordings.sort((left, right) => right.startedAt - left.startedAt);
@@ -434,7 +471,7 @@ function createService({
         kept.set(recording.id, recording.stored);
         bytes += recording.bytes;
       } else {
-        await rm(recording.recordingDirectory, { force: true, recursive: true });
+        await removeRecording(recording.recordingDirectory);
         finishedReaders.delete(recording.recordingDirectory);
       }
     }
@@ -460,8 +497,7 @@ function createService({
    */
   async function storedRecordings(context, saved = null) {
     const recordings = [];
-    const ids = saved ? new Set([...saved.keys(), ...live.keys()])
-      : (await readdir(context.directory).catch(() => [])).filter((name) => USAGE_RECORDING_ID_PATTERN.test(name));
+    const ids = saved ? new Set([...saved.keys(), ...live.keys()]) : await recordingIds(context.directory);
     for (const id of ids) {
       const record = live.get(id)?.record || saved?.get(id) ||
         storedRecording(await readJsonFile(path.join(context.directory, id, "recording.json")));
@@ -504,7 +540,7 @@ function createService({
       await stopEntry(entry, "person");
       await entry.finished;
     }
-    await rm(directory, { force: true, recursive: true });
+    await removeRecording(directory);
     finishedReaders.delete(directory);
     return { ok: true };
   }
@@ -547,10 +583,11 @@ function createService({
 
       const id = newRecordingId();
       const directory = path.join(context.directory, id);
-      await mkdir(context.directory, { recursive: true, mode: 0o2770 });
-      await chmod(context.directory, 0o2770);
-      await mkdir(directory, { mode: 0o2770 });
-      await chmod(directory, 0o2770);
+      // The session's own folder is the editor's; the recordings folder in it and
+      // the recording's own are made and opened to the group through no link.
+      await mkdir(path.dirname(context.directory), { recursive: true });
+      await sharedFolder(path.dirname(context.directory), path.basename(context.directory), { recursive: true });
+      await sharedFolder(context.directory, id);
       const tracers = [];
       const tracerRecords = [];
       for (const tracer of usageTracersForRuntimes(target.runtimes)) {
@@ -602,7 +639,7 @@ function createService({
         await records.writeRecord(entry);
       } catch (error) {
         live.delete(id);
-        await rm(directory, { force: true, recursive: true });
+        await removeRecording(directory);
         throw error;
       }
       entry.unregister = registerActiveUsageRecording(context.projectScope, context.sessionId, entry.active);

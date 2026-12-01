@@ -659,7 +659,9 @@ test("reading the current recording reads each saved recording once, and stoppin
   const opened = [];
   const realOpen = fs.open;
   fs.open = async (target, ...options) => {
-    if (String(target).endsWith("recording.json")) opened.push(path.basename(path.dirname(String(target))));
+    // A record is opened through its recording's folder held open (/proc/self/fd/<n>/recording.json on Linux), so
+    // the recording is the folder that path leads to.
+    if (String(target).endsWith("recording.json")) opened.push(path.basename(await realpath(path.dirname(String(target)))));
     return realOpen(target, ...options);
   };
   syncBuiltinESMExports();
