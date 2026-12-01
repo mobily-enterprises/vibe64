@@ -3,12 +3,13 @@
 // the app's plugins there, let Capacitor create its Android project, patch it,
 // draw the icons, and run Gradle once (`--no-daemon`, so no build process
 // outlives the build). The result is one unsigned APK; signing is Stage 2.
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isBeneathRefusal } from "@local/vibe64-execution/server/filesBeneath";
+
 import { publishError } from "../../errors.js";
-import { pathWithin } from "../../paths.js";
+import { pathWithin, readProjectFile } from "../../paths.js";
 import { readSourceVersion } from "../../release/prepareChange.js";
 import { describeAndroidSdk } from "../../toolchains/androidSdk.js";
 import { describeJdk } from "../../toolchains/jdk.js";
@@ -65,7 +66,10 @@ async function capacitorRecipe({
   if (!pathWithin(sourceRoot, icon, { allowRoot: false })) {
     throw publishError("VIBE64_PUBLISH_APP_ICON_OUTSIDE_PROJECT", "The app icon must be inside the project.");
   }
-  const iconBytes = await readFile(icon).catch(() => null);
+  const iconBytes = await readProjectFile(sourceRoot, icon).catch((error) => {
+    if (isBeneathRefusal(error)) throw error;
+    return null;
+  });
   if (!iconBytes) {
     throw publishError("VIBE64_PUBLISH_APP_ICON_NOT_SAVED", `The app icon ${entry.application.icon} is not in the saved commit.`);
   }
@@ -75,7 +79,8 @@ async function capacitorRecipe({
   const shellRoot = path.join(path.dirname(sourceRoot), "shell");
   const appVersion = version || await readSourceVersion({ projectRoot: sourceRoot, entry });
   const { files } = await generateShell({ sourceRoot, entry, content, version: appVersion, versionCode });
-  await writeShell({ shellRoot, files, webRoot: webRoot(contentArtifacts).directory, iconFile: icon });
+  // The icon goes into the shell as the bytes just checked, never read by its path again.
+  await writeShell({ shellRoot, files, webRoot: webRoot(contentArtifacts).directory, iconBytes });
   const android = path.join(shellRoot, "android");
   const node = process.execPath;
   const environment = [

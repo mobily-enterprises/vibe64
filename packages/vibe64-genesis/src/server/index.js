@@ -6,7 +6,6 @@ import {
 } from "./architectureInspection.js";
 import { vibe64ArchitectureLayout, VIBE64_ARCHITECTURE_LAYOUT_SECTION } from "./architectureLayout.js";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -19,6 +18,7 @@ import {
 } from "./projectContractAttention.js";
 import * as genesisCompiler from "genesis-compiler";
 import { spawnCommand } from "@local/vibe64-execution/server/commandSpawner";
+import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { createVibe64HostContextRegistry } from "./hostContextRegistry.js";
 import { normalizeText } from "./text.js";
 
@@ -431,8 +431,9 @@ async function inspectGenesisStackComponents(options = {}) {
     });
   }
   // The compiler treats an absent Stack as empty during bootstrap. An explicit
-  // inspection must distinguish that from a saved, valid empty selection.
-  await readFile(path.join(options.projectRoot, GENESIS_STACK_PATH), "utf8");
+  // inspection must distinguish that from a saved, valid empty selection. It is
+  // a regular file inside the project, never one a link out of it leads to.
+  await readFileBeneath(options.projectRoot, GENESIS_STACK_PATH, { area: "the project" });
   const stack = await inspectGenesisStackSection(VIBE64_WORKSPACE_SETUP_SECTION, options);
   return { components: stack.components, stackHash: stack.stackHash };
 }

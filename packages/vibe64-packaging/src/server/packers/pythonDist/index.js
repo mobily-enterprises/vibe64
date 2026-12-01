@@ -1,10 +1,10 @@
 // The python-dist packer: the package's declared Prepare and Build argv (such as
 // `python -m build` or `uv build`), collecting the declared Output folder, which
 // must then hold exactly one sdist and at least one wheel of the planned version.
-import { stat } from "node:fs/promises";
 import path from "node:path";
 
 import { publishError } from "../../errors.js";
+import { projectEntryExists } from "../../paths.js";
 import { readSourceVersion } from "../../release/prepareChange.js";
 import { pep440FromSemver } from "../../release/version.js";
 import { recipeSteps, sourceDateEnvironment } from "../registryRecipe.js";
@@ -78,7 +78,7 @@ async function buildRecipe({ sourceRoot, entry, version = null, commitTime = nul
     }
   }
   const output = path.join(sourceRoot, entry.output);
-  if (await stat(output).catch(() => null)) {
+  if (await projectEntryExists(sourceRoot, output)) {
     throw publishError(
       "VIBE64_PUBLISH_PYTHON_OUTPUT_COMMITTED",
       `${entry.output} is committed in the source; remove it so the build makes it fresh.`
