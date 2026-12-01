@@ -5,7 +5,7 @@ import {
   assistantWholeChecksQuestionNotice
 } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { workPlanPassItems } from "../shared/assistantWorkPlan.js";
-import { failure, read } from "./assistantRoutingRequests.js";
+import { failure, noticeKey, read } from "./assistantRoutingRequests.js";
 import { RUN_SCOPES } from "./planPasses.js";
 
 /**
@@ -52,7 +52,7 @@ function askWholeChecks(state, plan) {
 
 /** The question's chat note, once the finished work's automatic save has noted its result. */
 const writeWholeChecksQuestion = (records, context, state) =>
-  records.writeNotice(context, state, assistantWholeChecksQuestionNotice(state.turnId));
+  records.writeNotice(context, state, assistantWholeChecksQuestionNotice(noticeKey(state)));
 
 /**
  * The person's No, sent with the messageId of the request that finished the plan: nothing runs, the question ends,
@@ -64,7 +64,7 @@ async function declineWholeChecks(records, context, sessionId, input) {
   if (state?.messageId !== input.messageId || !assistantAsksWholeChecks(state)) throw wholeChecksNotAsked();
   state.wholeChecks = { ...state.wholeChecks, status: "declined" };
   await records.save(context, state);
-  await records.writeNotice(context, state, assistantWholeChecksDeclinedNotice(state.turnId, { passes: state.wholeChecks.passes }));
+  await records.writeNotice(context, state, assistantWholeChecksDeclinedNotice(noticeKey(state), { passes: state.wholeChecks.passes }));
   return { ok: true, delivered: false, messageId: input.messageId, wholeChecks: "declined" };
 }
 

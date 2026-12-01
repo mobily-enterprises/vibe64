@@ -162,7 +162,9 @@ such as **Pass 2 of 9, then 7 more passes.** See [The next step above the
 message box](plan-steps.md#the-next-step-above-the-message-box).
 
 These, and the card's **Continue** when no pass waits, send a short message as
-yours, such as **Continue the plan's passes.** Before Senior's review, **Run
+yours, such as **Continue the plan's passes.** When every pass is already
+ticked, that **Continue** finishes the plan as its last pass would, without an AI
+turn. Before Senior's review, **Run
 again** and **Restart** are refused with **This plan's passes start once
 Senior has reviewed the plan.**, and so is **Continue** while an item is still
 being implemented; once every item is built, the card's **Continue** starts
@@ -217,12 +219,14 @@ the recommended answer and records the choice instead of waiting.
 it again from the plan.
 
 When you ask a pass something while it runs, its answer may end the turn
-without saying the pass is finished, and the chat says so, such as **Deslop
-waits for you**.
-**Continue** then goes on as the pass's own end would have: once the pass has
-ticked its item it starts the plan's next pass, or, after the last, finishes
-the plan as below, without running the pass again. Archive the plan instead and
-the waiting pass ends with it: **Continue** is no longer offered for it.
+without saying the pass is finished. Once the pass has ticked its item, Vibe64
+goes on by itself, as the pass's own end would: the plan's next pass starts, or,
+after the last, the plan finishes as below. A pass that hasn't ticked its item
+waits for you, such as **Deslop waits for you**, and **Continue** runs it again.
+**Continue** at a pass you stopped after it ticked its item likewise starts the
+plan's next pass or finishes the plan, without running the pass again. Archive
+the plan instead and the waiting pass ends with it: **Continue** is no longer
+offered for it.
 
 The last pass (or Senior's review, for a plan without passes or whose only
 pass is the Review it runs) is the plan's

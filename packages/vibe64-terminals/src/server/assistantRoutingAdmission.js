@@ -1,6 +1,6 @@
 import { readWorkPlan } from "./assistantWorkPlan.js";
 import { workPlanAtPasses, workPlanStep } from "../shared/assistantWorkPlan.js";
-import { applyPlanPasses, listSessionPasses, nextPlanPass, passesListedNote, planReviewPass, readPassRequest } from "./planPasses.js";
+import { applyPlanPasses, listSessionPasses, passesListedNote, planReviewPass, readPassRequest } from "./planPasses.js";
 import { sameVibe64AssistantSelection, vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import {
   assistantRoutingRequestCanBeReplaced,
@@ -459,6 +459,8 @@ function createAssistantRoutingAdmission({
         // leave Senior to say so.
         let planPass = null;
         let planPassNote = "";
+        // The plan this message's request finishes: the plan's Continue at a plan with every pass ticked.
+        let finishing = null;
         // The plan's Continue while its next step is Senior's review (every item outside Passes built, not yet
         // reviewed) starts that review on Senior, as Vibe64 starts it by itself after Auto's Junior or in a Senior chat.
         // Not in a Custom chat: its one model only reads a plan, so its review could record nothing.
@@ -479,7 +481,7 @@ function createAssistantRoutingAdmission({
             }
             await publish(sessionId, { reason: "work-plan-changed", payload: { planNotice: applied.plan?.notice || "" } });
           }
-          const next = workPlanAtPasses(current) ? await nextPlanPass(context, current, listPasses) : null;
+          const { next, finish } = await planPasses.nextFromPlan(context, current);
           // A message that only answers goes back to the pass that asked, while that pass is still the plan's next;
           // otherwise it is an ordinary request.
           if (next && !next.problem && (passRequest || next.item === waitingPass.item)) {
@@ -487,9 +489,12 @@ function createAssistantRoutingAdmission({
             if (waitingPass && applied.added.length) planPassNote = `Vibe64 added ${applied.added.join(", ")} to the plan's Passes for this message: each runs after this pass, in its own turn, so don't run it here.`;
           } else if (passRequest && next) {
             planPassNote = `${next.title} can't run: ${next.problem}`;
+          } else if (passRequest && finish) {
+            finishing = current;
           } else if (passRequest && !reviewStart) {
             const listed = passesListedNote(applied);
-            planPassNote = current?.status === "active" && listed ? `${listed}: they run once Senior has reviewed the plan.` : "The plan has no pass left to run.";
+            planPassNote = current?.status === "active" && listed ? `${listed}: they run once Senior has reviewed the plan.`
+              : "There is no current plan, so none of its passes can run.";
           }
         }
         const answering = Boolean(planPass && waitingPass && planPass.item === waitingPass.item &&
@@ -517,7 +522,7 @@ function createAssistantRoutingAdmission({
         // A Senior, Junior or Custom chat's request is its agent's work from the
         // start; Auto's becomes a workflow when Router classifies it, and the Yes to
         // the whole-project checks is Senior's implementation request at once.
-        const direct = (finishes && mode !== "auto" && !planPassNote) || wholeChecks.runs;
+        const directWork = (finishes && mode !== "auto" && !planPassNote) || wholeChecks.runs;
         state = {
           messageId: input.messageId,
           input: {
@@ -561,8 +566,8 @@ function createAssistantRoutingAdmission({
           delivery: resolvedMode ? "sending" : "routing",
           createdAt: new Date().toISOString(),
           review,
-          workflow: direct || Boolean(planPass) || reviewing,
-          stage: planPass ? "pass" : reviewing ? "review" : direct ? "implementation" : null,
+          workflow: directWork || Boolean(planPass) || reviewing,
+          stage: planPass ? "pass" : reviewing ? "review" : directWork ? "implementation" : null,
           steps: 0,
           stalledTurns: 0,
           steering: [],
@@ -589,6 +594,11 @@ function createAssistantRoutingAdmission({
         state.assignments = Object.fromEntries(
           Object.entries(decisions.destinations(state.decision)).map(([role, destination]) => [role, destination.effectiveSelection])
         );
+        if (finishing) {
+          // The plan's Continue at a plan with every pass ticked: this message's request finishes it, sending nothing.
+          ({ response: direct, finished } = await planPasses.finishByMessage(context, state, finishing));
+          return;
+        }
         await records.save(context, state);
         records.mark(input.messageId, "route-saved");
       }

@@ -3,7 +3,7 @@ import { readWorkPlan, manageWorkPlan } from "./assistantWorkPlan.js";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
 import { nextPlanPass } from "./planPasses.js";
 import { assistantAutoSaveNotice, planPassNotice } from "@local/vibe64-runtime/shared/assistantFinishing";
-import { endWithPlan, planBound, read, savesAutomatically } from "./assistantRoutingRequests.js";
+import { endWithPlan, failure, noticeKey, planBound, read, savesAutomatically } from "./assistantRoutingRequests.js";
 import { askWholeChecks, writeWholeChecksQuestion } from "./assistantWholeChecks.js";
 
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -13,10 +13,14 @@ import { askWholeChecks, writeWholeChecksQuestion } from "./assistantWholeChecks
 // unreadable one is none, so a request that never used the plan finishes as it did.
 const readablePlan = context => readWorkPlan(context).catch(() => null);
 
+/** The answer to the person's Continue when it sends nothing: the request finished its plan, or ended with it. */
+const settled = (state) => ({ ok: true, delivered: false, messageId: state.messageId, status: state.status });
+
 /**
- * What goes on from a plan, decided in one place. The end of a turn (assistantRoutingOutcomes.js) and the person's
- * Continue of a request waiting at one of the plan's steps (assistantRoutingContinue.js) both go on from the plan
- * through continuePlanPasses, so they never disagree: its next pass, its finish, a pass that can't run, or a plan that
+ * What goes on from a plan, decided in one place. The end of a turn (assistantRoutingOutcomes.js), the person's
+ * Continue of a request waiting at one of the plan's steps (assistantRoutingContinue.js) and a new message's plan
+ * Continue (assistantRoutingAdmission.js) all go on from the plan through continuePlanPasses, and a message that runs
+ * a pass reads its pass from nextFromPlan, so they never disagree: its next pass, its finish, a pass that can't run, or a plan that
  * changed under the request. A request whose step belongs to the plan ends with it, however the plan ends: finished
  * here, ended by its own turn (endedWithPlan), or archived by the person (planEnded).
  * @param {object} dependencies
@@ -49,7 +53,7 @@ function createAssistantRoutingPlanPasses({ records, publish, onPlanCompleted, l
       return false;
     }
     await records.writeNotice(context, state, {
-      messageId: `assistant-plan-archived:${state.turnId}`,
+      messageId: `assistant-plan-archived:${noticeKey(state)}`,
       text: `Completed plan archived: ${workPlanTitleInText(plan.title)}.\n\n[View plan history](#vibe64-plan-history)`
     });
     await publish(context.session.sessionId, {
@@ -57,6 +61,20 @@ function createAssistantRoutingPlanPasses({ records, publish, onPlanCompleted, l
       payload: { planNotice: archived.notice, assistantRoutingRequest: state }
     });
     return true;
+  }
+
+  /**
+   * What comes next from the plan, decided only here: its next pass (`next`, the first Passes item not yet ticked once
+   * the plan is at its Passes step, with the reason it can't run when it can't), or its finish (`finish`: at its
+   * Passes step with every pass ticked, or completed). Neither is a plan not yet at its passes, or none.
+   * @param {object} context
+   * @param {{ status: string, text: string } | null} plan the current plan
+   * @returns {Promise<{ next: object | null, finish: boolean }>}
+   */
+  async function nextFromPlan(context, plan) {
+    const atPasses = workPlanAtPasses(plan);
+    const next = atPasses ? await nextPlanPass(context, plan, listPasses) : null;
+    return { next, finish: !next && (atPasses || plan?.status === "completed") };
   }
 
   /**
@@ -75,9 +93,8 @@ function createAssistantRoutingPlanPasses({ records, publish, onPlanCompleted, l
    *   is free, what sending the next pass answered, and whether that pass can't run
    */
   async function continuePlanPasses(context, state, plan, send) {
-    const atPasses = workPlanAtPasses(plan);
-    const next = atPasses ? await nextPlanPass(context, plan, listPasses) : null;
-    if (!next && (atPasses || plan?.status === "completed")) return { finished: await finishPlan(context, state, plan) };
+    const { next, finish } = await nextFromPlan(context, plan);
+    if (finish) return { finished: await finishPlan(context, state, plan) };
     if (!next) {
       endWithPlan(state);
       await records.save(context, state);
@@ -101,6 +118,31 @@ function createAssistantRoutingPlanPasses({ records, publish, onPlanCompleted, l
     // Its start is announced once in the request, however many times Continue starts it again.
     await records.writeNotice(context, state, planPassNotice(state.pass, `${state.messageId}:${next.item}`));
     return { finished: null, sent: await send(state) };
+  }
+
+  /**
+   * The plan's Continue in a new message, at a plan with every pass ticked: the message's request is the plan's, and
+   * finishes it as its last pass's end would (continuePlanPasses), completed at once with no AI turn; its save and the
+   * question about the whole-project checks follow once the lock is free (saveFinished). A finish that fails refuses
+   * the message with the reason, which its request keeps.
+   * @param {object} context
+   * @param {object} state the message's new request, not yet saved
+   * @param {{ status: string, revision: string, text: string }} plan the plan it finishes
+   * @returns {Promise<{ response: object, finished: object | null }>}
+   */
+  async function finishByMessage(context, state, plan) {
+    Object.assign(state, {
+      reason: "review",
+      review: false,
+      workflow: true,
+      stage: "pass",
+      planInvolved: true,
+      workPlan: plan,
+      delivery: "pending"
+    });
+    const { finished } = await continuePlanPasses(context, state, plan, async () => null);
+    if (state.status !== "complete") throw failure(state.error, "vibe64_assistant_routing_plan_not_finished");
+    return { response: settled(state), finished };
   }
 
   /**
@@ -144,14 +186,14 @@ function createAssistantRoutingPlanPasses({ records, publish, onPlanCompleted, l
     if (!finished) return;
     const { context, state } = finished;
     if (finished.save) {
-      await records.writeNotice(context, state, assistantAutoSaveNotice(state.turnId));
+      await records.writeNotice(context, state, assistantAutoSaveNotice(noticeKey(state)));
       let note;
       try {
         note = await onPlanCompleted(sessionId, { submittedBy: state.submittedBy });
       } catch (error) {
         note = `Automatic save didn't run: ${error.message}`;
       }
-      if (note) await records.writeNotice(context, state, { messageId: `assistant-plan-saved:${state.turnId}`, text: note });
+      if (note) await records.writeNotice(context, state, { messageId: `assistant-plan-saved:${noticeKey(state)}`, text: note });
     }
     if (finished.ask) await writeWholeChecksQuestion(records, context, state);
   }
@@ -183,11 +225,13 @@ function createAssistantRoutingPlanPasses({ records, publish, onPlanCompleted, l
 
   return Object.freeze({
     archiveCompletedPlan,
+    nextFromPlan,
     continuePlanPasses,
+    finishByMessage,
     saveFinished,
     endedWithPlan,
     planEnded
   });
 }
 
-export { createAssistantRoutingPlanPasses, readablePlan };
+export { createAssistantRoutingPlanPasses, readablePlan, settled };

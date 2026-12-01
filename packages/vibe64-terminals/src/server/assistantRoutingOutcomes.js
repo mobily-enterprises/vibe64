@@ -57,7 +57,24 @@ function planFinishedDuringRequest(request, plan) {
  */
 function reviewPassTicked(request, plan) {
   const reviewPass = assistantPlanReviewPass(request);
-  return !reviewPass || workPlanPassItems(plan?.text || "").some((item) => item.text === reviewPass.item && item.checked);
+  return !reviewPass || passItemTicked(plan, reviewPass.item);
+}
+
+/** Whether the plan's Passes item `item` (its text) is ticked. */
+const passItemTicked = (plan, item) => workPlanPassItems(plan?.text || "").some((entry) => entry.text === item && entry.checked);
+
+/**
+ * Whether the plan shows the request's step done, so that a turn that ended without a confirmed outcome moves the plan
+ * on as a reported completion would: one rule for each step it applies to, read from the plan as the turn left it. A
+ * plan's pass is done once its own Passes item is ticked, all its complete needs; a direct chat's implementation, or
+ * Senior's review of the plan in one, once Senior brought the plan to its passes or completed it during the request
+ * (planFinishedDuringRequest).
+ * @param {object} request the saved routing request
+ * @param {{ status: string, revision: string, text: string } | null} plan the current plan
+ */
+function planStepDone(request, plan) {
+  return request.stage === "pass" ? Boolean(request.pass?.item) && passItemTicked(plan, request.pass.item)
+    : planFinishedDuringRequest(request, plan);
 }
 
 /**
@@ -362,19 +379,21 @@ function createAssistantRoutingOutcomes({
       }
       const outcome = state.outcome;
       const schedule = { recovered, live, ended };
-      // A direct chat's implementation turn that ends without reporting is an
-      // ordinary reply: nothing is saved, unless Senior reviewed or completed a
-      // plan in it, which moves the plan on like a reported completion.
-      if (state.mode !== "auto" && (state.stage === "implementation" || state.stage === "review" && state.planReview) &&
-          !state.stopped && run.state === "completed" && outcome?.turnId !== state.turnId) {
-        const current = state.afterPlan ? await readablePlan(context) : null;
-        if (planFinishedDuringRequest(state, current)) {
+      // A turn that ends without a confirmed outcome (a steer made the one it reported stale, say), completed and not
+      // stopped, moves the plan on when the plan shows its step done (planStepDone), as a reported completion would: a
+      // plan's pass, or a direct chat's implementation or review of the plan. A direct chat's implementation turn that
+      // ends without reporting is otherwise an ordinary reply: nothing is saved.
+      const directPlanStep = state.mode !== "auto" && (state.stage === "implementation" || state.stage === "review" && state.planReview);
+      if ((directPlanStep || state.stage === "pass") && !state.stopped && run.state === "completed" && outcome?.turnId !== state.turnId) {
+        if (planStepDone(state, state.afterPlan || state.stage === "pass" ? await readablePlan(context) : null)) {
           completed = await goOnFromPlan(context, state, schedule);
           return;
         }
-        state.status = "complete";
-        await records.save(context, state);
-        return;
+        if (directPlanStep) {
+          state.status = "complete";
+          await records.save(context, state);
+          return;
+        }
       }
       const plan = usesWorkPlan(state) ? await readWorkPlan(context) : null;
       if (state.stopped || run.state !== "completed" || !outcome || outcome.turnId !== state.turnId ||

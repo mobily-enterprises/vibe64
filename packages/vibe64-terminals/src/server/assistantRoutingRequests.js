@@ -111,6 +111,12 @@ const STEP_FIELDS = Object.freeze(["followup", "outcome", "error", "awaitingAnsw
  * no Continue for a step of a plan that is gone. Changes the request in place; its caller saves it.
  * @param {object} request the saved routing request
  */
+/**
+ * The key a request's chat notices share: its latest turn's id, or its own messageId for a request that sent nothing
+ * (the plan's Continue that finished a plan with every pass ticked, say), so each request's notices are its own.
+ * @param {{ turnId?: string, messageId: string }} request the saved routing request
+ */
+const noticeKey = (request) => request.turnId || request.messageId;
 function endWithPlan(request) {
   request.status = "complete";
   for (const field of STEP_FIELDS) delete request[field];
@@ -338,6 +344,7 @@ export {
   assistantRoutingRequestForMessage,
   endWithPlan,
   failure,
+  noticeKey,
   followupConversation,
   followupFitsPlan,
   joinSteering,

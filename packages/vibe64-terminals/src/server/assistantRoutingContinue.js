@@ -1,5 +1,6 @@
 import { readWorkPlan } from "./assistantWorkPlan.js";
 import { endWithPlan, failure, followupFitsPlan, planBound, usesWorkPlan } from "./assistantRoutingRequests.js";
+import { settled } from "./assistantRoutingPlanPasses.js";
 
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
 /** @typedef {import("./types.js").AssistantRoutingDecisions} AssistantRoutingDecisions */
@@ -18,9 +19,6 @@ const retainedPlanChanged = () => failure(
  */
 const continuable = (state) => state?.status === "waiting" && (Boolean(state.followup) || state.delivery === "uncertain" ||
   state.delivery === "accepted" && (Boolean(state.workflow) || state.stage === "planning"));
-
-/** Continue's answer when it sends nothing: the request finished its plan, or ended with a plan that ended. */
-const settled = (state) => ({ ok: true, delivered: false, messageId: state.messageId, status: state.status });
 
 /**
  * The person's Continue of a waiting request, which its own Continue (`reviewAction: "retry"`) and the plan's Continue
