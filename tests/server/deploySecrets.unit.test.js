@@ -240,12 +240,13 @@ test("a Deploy whose scope gives a secret to a service the Deployment doesn't ha
 test("a host's scope of what the Stack makes itself is no say: one naming a service there isn't refuses nothing, and under the lease the setup code reaches the public service alone", async () => {
   const provider = fakeProvider();
   const secrets = productionSecretsOf(provider.raw);
+  await secrets.set("SMTP_PASSWORD", SENTINEL);
   const adapter = adapterOf(secrets);
   const asked = { scope: { SETUP_CODE: ["web", "jobs", "site"], SESSION_SECRET: ["site"] }, makers: { SETUP_CODE: () => `setup-${SENTINEL}` } };
   const provided = await secretsBeforeDeploy({ ...BEFORE, adapter, asked });
   const given = await secretsUnderLease(provided, { asked, needs: NEEDS, title: adapter.title, keyOf: (name) => name, mask: () => {}, tell: () => {} });
   const names = (id) => given.secretRefsByService[id].map((ref) => ref.name);
-  assert.deepEqual([names("web"), names("jobs")], [["SESSION_SECRET", "SETUP_CODE"], ["SESSION_SECRET"]]);
+  assert.deepEqual([names("web"), names("jobs")], [["SESSION_SECRET", "SETUP_CODE", "SMTP_PASSWORD"], ["SESSION_SECRET"]]);
 });
 
 test("a Deploy stops naming each setting with the services that lack it; under its lease it gives each service references to its own secrets alone, and hashes the whole list", async () => {

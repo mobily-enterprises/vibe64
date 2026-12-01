@@ -8,13 +8,14 @@
 // provider told which revisions run, so it lets go of what none runs.
 import { deployError, firstRead } from "./failures.js";
 import { unknownServicesProblem } from "./package.js";
-import { ensureGenerated, generatedSecretValue, missingSecrets, secretServices, secretsHash } from "./secrets.js";
+import { ensureGenerated, generatedSecretValue, madeNames, missingSecrets, secretServices, secretsHash } from "./secrets.js";
 
 /**
  * Before a Deploy changes anything: the host's scope checked, then the provider's secrets of the deployment's app,
  * listed once. Refused `production_secrets_scope_invalid` where `asked.scope` gives a secret to a service the Deployment
- * doesn't have, before the provider is asked anything; `production_plan_changed` where `asked.hash` is not their
- * secretsHash; and `production_secrets_missing` naming each setting a service requires or a supplied resource needs that
+ * doesn't have, but one the Stack makes itself, which goes where the Stack declares it whatever the scope says
+ * (secrets.js secretServices), before the provider is asked anything; `production_plan_changed` where `asked.hash` is
+ * not their secretsHash; and `production_secrets_missing` naming each setting a service requires or a supplied resource needs that
  * neither a plain Production Env entry (one no service declares secret) nor the provider gives the services that need
  * it, with those services (missingSecrets); and `production_secrets_too_many` where a service would read more than the
  * provider's `readsMost` while the Deploy runs: those it runs now (`observed`, the inventory's `secretRevisions`) and
@@ -33,7 +34,10 @@ async function secretsBeforeDeploy({ adapter, asked, record, needs, release, obs
   if (secrets?.applies !== "deploy") {
     throw deployError("production_secrets_unsupported", `${adapter.title} holds no Production secrets a Deploy gives its services.`, 409);
   }
-  const scoped = Object.entries(asked.scope ?? {}).map(([name, services]) => unknownServicesProblem(name, services, needs)).find(Boolean);
+  // A scope of what the Stack makes itself is no say (secretServices), so it refuses nothing.
+  const made = madeNames(needs);
+  const scoped = Object.entries(asked.scope ?? {}).filter(([name]) => !made.has(name))
+    .map(([name, services]) => unknownServicesProblem(name, services, needs)).find(Boolean);
   if (scoped) throw deployError("production_secrets_scope_invalid", `${scoped} Choose the services it goes to again, then deploy to production.`, 422);
   const listed = await firstRead(adapter, () => secrets.list(), reading);
   if (typeof asked.hash === "string" && secretsHash(listed) !== asked.hash) {

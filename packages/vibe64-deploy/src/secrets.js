@@ -20,7 +20,7 @@
 // refreshes a service whose revisions of its own differ from the list (steps.js). A secret goes to each service the
 // Stack declares it secret on (its generated secrets every service, its setup code the public one) and each the host's
 // scope names for it, and a name with neither to the public service alone (`secretServices`); a release's settings,
-// which carry a host's Env entries too, never decide it.
+// which carry a host's Env entries too, never decide it, and no scope moves what the Stack makes itself (`madeNames`).
 //
 // The rules every provider shares are checked here before any of its calls (`productionSecretsOf`): a name a provider's
 // environment takes (`secretNameProblem`) and a value of 1 to 4096 characters with no NUL (`secretValueProblem`, the
@@ -201,18 +201,28 @@ function productionSecretsOf(raw) {
 }
 
 /**
+ * The names the Stack makes itself, which a Deploy makes where the provider lacks them (ensureGenerated): its generated
+ * secrets and its setup code.
+ * @param {{ generatedSecrets?: string[], setupCode?: string }} needs
+ * @returns {Set<string>}
+ */
+const madeNames = (needs) => new Set([...(needs.generatedSecrets ?? []), needs.setupCode].filter(Boolean));
+
+/**
  * The services one of Production's secrets goes to, in the needs' order: each the Stack declares the name secret on
  * (package.js stackSettingsPerService: its generated secrets every service, its setup code the public one) and each the
  * host's `scope` names for it (`{ [name]: serviceIds }`, where its record says each secret goes); a name with neither goes
  * to the public service alone, as a Production Env entry naming no service does (package.js settingsPerService). The
- * scope is a host's one say: a release's settings, which carry its Env entries too, are never read.
+ * scope is a host's one say of the secrets the person keeps, and none of what the Stack makes itself (madeNames), which
+ * goes where the Stack declares it alone: no scope gives the first account's setup code to an internal service. A
+ * release's settings, which carry its Env entries too, are never read.
  * @param {string} name
  * @param {{ needs: any, scope?: Record<string, string[]> | null }} context
  * @returns {string[]}
  */
 function secretServices(name, { needs, scope = null }) {
   const declared = stackSettingsPerService(needs);
-  const named = scope && Object.hasOwn(scope, name) ? scope[name] : [];
+  const named = scope && Object.hasOwn(scope, name) && !madeNames(needs).has(name) ? scope[name] : [];
   const services = needs.services.filter((service) => declared[service.id]?.[name]?.secret === true || named.includes(service.id));
   return (services.length > 0 ? services : needs.services.filter((service) => service.exposure === "public")).map((service) => service.id);
 }
@@ -233,7 +243,7 @@ function secretServices(name, { needs, scope = null }) {
  * @returns {Array<{ name: string, services: string[] }>}
  */
 function missingSecrets({ needs, envRecords = [], listed = [], scope = null }) {
-  const made = new Set([...(needs.generatedSecrets ?? []), needs.setupCode].filter(Boolean));
+  const made = madeNames(needs);
   const plain = new Set(envRecords.filter((record) => record.secret !== true && record.valuePresent !== false).map((record) => record.key));
   const held = new Set(listed.map((one) => one.name));
   const declared = stackSettingsPerService(needs);
@@ -363,6 +373,7 @@ export {
   SECRET_VALUE_MAX,
   ensureGenerated,
   generatedSecretValue,
+  madeNames,
   maskingReport,
   missingSecrets,
   moveSealed,
