@@ -215,11 +215,14 @@ function nextStep({ plan, needs, record, observed, release }) {
   const keeps = (service, item, thing) => Boolean(thing) && item?.release?.digest === release.digests[service.id]
     && thing.version === item.release.version && !thing.lastError;
 
-  // A setting a service requires that the Production Env has no value for (a generated secret it doesn't hold) would
-  // fail the release or the App Service requiring it, so the Deploy says so before it changes anything.
-  const held = { ...release.env, ...Object.fromEntries((release.secretRefs ?? []).map((ref) => [ref.name, ""])) };
+  // A setting a service requires that neither the Production Env nor its own of the provider's secrets give (a generated
+  // secret it doesn't hold) would fail the release or the App Service requiring it, so the Deploy says so before it
+  // changes anything.
+  const heldBy = (service) => ({
+    ...release.env, ...Object.fromEntries((release.secretRefsByService?.[service.id] ?? release.secretRefs ?? []).map((ref) => [ref.name, ""]))
+  });
   for (const service of needs.services) {
-    const missing = requiredWithoutValue(release.settings[service.id], held, service.reaches.map((reach) => reach.setting));
+    const missing = requiredWithoutValue(release.settings[service.id], heldBy(service), service.reaches.map((reach) => reach.setting));
     if (missing.length > 0) {
       return { kind: "failed", message: `${service.id} requires ${missing.join(", ")}, which the Production Env has no value for: `
         + `give ${missing.length === 1 ? "it a value" : "each a value"} in the Production Env, then deploy to production.` };
