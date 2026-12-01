@@ -9,7 +9,8 @@ chat, the session's history, its logs or Git.
 ## Where it shows
 
 While the shown session waits for a value, its header shows a **Private value
-asked** chip beside Save (**2 private values asked** for two, and so on).
+asked** chip beside Save (**2 private values asked** for two, and so on), or
+lists it in **Session actions** when the header is too narrow.
 Select the chip to open **Private values asked**.
 
 ## Give or decline a value

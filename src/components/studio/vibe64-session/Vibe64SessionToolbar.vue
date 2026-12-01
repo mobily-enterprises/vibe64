@@ -453,7 +453,7 @@ const visibleSessions = computed(() => {
 .studio-ai-sessions__tab :deep(.v-chip__content) {
   align-items: stretch;
   display: inline-flex;
-  min-width: 0;
+  min-width: min-content;
 }
 
 /* Unselected chips rest on a neutral (untinted) tone with an outline-variant
@@ -466,9 +466,15 @@ const visibleSessions = computed(() => {
   border-radius: 999px;
   box-sizing: border-box;
   color: var(--studio-control-text, rgb(var(--v-theme-on-surface)));
-  display: inline-flex;
+  display: inline-grid;
   flex: 1 1 auto;
-  min-width: 0;
+  grid-auto-columns: max-content;
+  grid-auto-flow: column;
+  /* The name's track adds the name's whole width to the tab's natural width and nothing to its minimum: the name is
+     the one part of a tab that gives way, to an ellipsis, and a tab never shrinks below its dot and its icons, whose
+     tracks hold their whole width, which would otherwise spill over the next tab. */
+  grid-template-columns: max-content minmax(0, max-content);
+  min-width: min-content;
   padding-inline: 0.85rem;
 }
 
@@ -673,7 +679,13 @@ const visibleSessions = computed(() => {
 }
 
 /* Compact chips size to their names; the session header gives names its
-   room before any action, so ellipsis is only the last resort. */
+   room before any action, so ellipsis is only the last resort. A chip, the
+   strip and the toolbar never shrink below the tabs' dots and icons. */
+.studio-ai-sessions__toolbar--compact,
+.studio-ai-sessions__toolbar--compact .studio-ai-sessions__tabs {
+  min-width: min-content;
+}
+
 .studio-ai-sessions__toolbar--compact .studio-ai-sessions__tab {
   flex: 0 1 auto;
   font-size: 0.86rem;
@@ -681,7 +693,7 @@ const visibleSessions = computed(() => {
   letter-spacing: 0;
   max-width: 15rem;
   min-height: 1.75rem;
-  min-width: 3.5rem;
+  min-width: min-content;
 }
 
 .studio-ai-sessions__toolbar--compact .studio-ai-sessions__tab :deep(.v-chip__content) {

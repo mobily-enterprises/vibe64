@@ -13,7 +13,8 @@ on the session, through restarts, until someone clears it.
   without selecting the tab. The tab's details (hover it, or its work icon)
   add a **Need help** line with the newest request.
 - **The session header**: a **Need help** chip beside Save while the shown
-  session has one. Click it to open **Need help**.
+  session has one (in **Session actions** when the header is too narrow). Click
+  it to open **Need help**.
 
 The chip and the icon change as it goes:
 

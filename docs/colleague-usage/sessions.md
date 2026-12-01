@@ -153,14 +153,21 @@ starts for the unknown session. Switching projects always starts the next
 project from its own sessions, never the previous project's.
 
 The session header gives its room to session names first, then **Save**, which
-never leaves the header. The other actions follow in priority order: **Temporary
+never leaves the header. The session's status chips come next: **N waiting**
+(messages waiting for your approval), **Need help** and **Private values
+asked**. The other actions follow in priority order: **Temporary
 AI**, **Renew session**, **Pin session**, **Pull request** and **Prepare
 workspace**. When the pane is too narrow, the lowest-priority action moves into
 **Session actions** (three dots) first, so Prepare workspace goes first and
-Temporary AI last; widening the pane brings them back. All header actions use
-small, light outline icons. Update uses a vertical line through a circle,
-distinct from the branching pull-request icon. Hover or focus a control to read
-its action label.
+Temporary AI last; widening the pane brings them back. Session names then
+shorten, each ending in an ellipsis (hover or focus one to read it whole). A
+status chip that no longer fits whole beside names of a few letters waits in
+Session actions too, last one first, and a dot on Session actions says something
+is waiting there. Nothing in the header is ever drawn over something else or cut
+off at its edge, however long its names and labels. All header
+actions use small, light outline icons. Update uses a vertical line through a
+circle, distinct from the branching pull-request icon. Hover or focus a control
+to read its action label.
 
 During a session **Save** or **Update**, you can still open existing temporary
 chats or an open AI task, read their saved history and keep a plain text draft.
