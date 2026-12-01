@@ -36,6 +36,7 @@ question about a problem on a card in the session's chat.
 - `tests/server/agentHelperCommand.unit.test.js`
 - `tests/client/problemReport.vitest.js`
 - `tests/client/problemConsents.vitest.js`
+- `tests/e2e/problem-consents.spec.ts`
 - `docs/colleague-usage/report-a-problem.md`
 - `docs/colleague-usage/raised-problems.md`
 
