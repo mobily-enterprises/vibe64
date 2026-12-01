@@ -67,8 +67,8 @@ async function productions(count) {
 }
 
 /**
- * One load of a project's Deploy page, as the editor's Production card reads it (Online's productionEngine read and
- * snapshot, productionDomain readDomainAt, productionResources, productionService settingsOf), all at once.
+ * One load of a project's Deploy page, as a host's Production card reads it (its engine's read and snapshot, the
+ * domain, the resources and the service settings), all at once.
  * @param {{ adapter: any, calls: any }} editor @param {{ app: string, resources: string[] }} shown
  */
 function pageLoad({ adapter, calls }, { app, resources }) {
