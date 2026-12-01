@@ -29,6 +29,7 @@ import {
   managedExecutionControllerLeaseName
 } from "../../packages/vibe64-execution/src/host/managedExecution.js";
 import { drainProcessGroup } from "../../packages/vibe64-execution/src/server/engines/detached.js";
+import { configureVibe64Host } from "../../packages/vibe64-execution/src/server/hostProfile.js";
 import {
   describeProcessGroupMembers,
   liveProcessGroupMembers,
@@ -168,6 +169,42 @@ test("staging account commands run as that account and never fall back to local 
   assert.equal(called, true);
   assert.equal(fallback.ok, false);
   assert.equal(fallback.code, "vibe64_staging_account_unavailable");
+});
+
+test("an installed provider's command names the runtime guard's record, and its failure names the tool recorded there; an application's command gets none", async (t) => {
+  const packRoot = await mkdtemp(path.join(os.tmpdir(), "v64-managed-guard-record-"));
+  configureVibe64Host({ runtimePackRoot: packRoot });
+  t.after(async () => {
+    configureVibe64Host(null);
+    await rm(packRoot, { force: true, recursive: true });
+  });
+  const records = [];
+  const release = installVibe64ManagedExecutionProvider({
+    async stopExecution() { throw new Error("Unexpected stop"); },
+    async runCommand(normalized, context) {
+      const record = context.env.VIBE64_BLOCKED_TOOLS_FILE || "";
+      records.push(record);
+      if (normalized.stagingAccount) return { exitCode: 1, ok: false, output: "refused", stderr: "refused" };
+      // As the host's guard does, inside the command's unit, when node-gyp asks python3 for its path.
+      await writeFile(record, "python3\tpython\n", { flag: "a" });
+      const hidden = "gyp ERR! find Python - executable path is ''";
+      return { execution: normalized.execution, exitCode: 1, ok: false, output: hidden, stderr: hidden };
+    }
+  });
+  t.after(release);
+
+  const result = await runVibe64Command({ command: "npm", args: ["ci"], actor: "app", runtimes: ["node26", "cpp"] });
+  assert.deepEqual(result.blockedTools, [{ tool: "python3", runtime: "python" }]);
+  assert.equal(result.output.split("\n").at(-1), "Blocked by Vibe64: python3 needs the Stack runtime `python`.");
+  assert.ok(path.isAbsolute(records[0]), "the provider's command names its record");
+  await assert.rejects(readFile(records[0]), { code: "ENOENT" }, "the record lives only while its command runs");
+
+  // An application's own command runs in its sandbox, where the editor's record is not even visible.
+  const application = await runVibe64Command({
+    command: process.execPath, actor: "app", stagingAccount: os.userInfo().username, envPolicy: "staging", runtimes: []
+  });
+  assert.equal(application.ok, false);
+  assert.equal(records[1], "");
 });
 
 // The editor cannot enter an application's area; the host helper resolves and
