@@ -1,6 +1,7 @@
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import path from "node:path";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
+import { isBeneathRefusal, readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { declaredStepCheck, lessonHasSteps } from "./contentSchemas.js";
 import { conflictFailure } from "./errors.js";
 import { pinnedLessonKey } from "./installedContent.js";
@@ -15,6 +16,11 @@ const MAX_FILE_BYTES = 1024 * 1024;
 // one slot stays free so a save that cannot extend the previous entry fits.
 const MAX_SEPARATE_ENTRIES = 255;
 
+// The practice project is the learner's session's to change: a declared file is read as itself, never through a link
+// or a folder swapped for one after a check (filesBeneath, links: "none").
+const DECLARED_FILES = Object.freeze({ links: "none", area: "your practice project", maxBytes: MAX_FILE_BYTES });
+const NOT_ORDINARY = new Set(["EFBIG", "EISDIR", "vibe64_path_changed"]);
+
 /**
  * Reads the bytes of declared exercise-relative files from the live session
  * source. Paths come from the pinned lesson, never from a request.
@@ -25,20 +31,18 @@ async function readDeclaredFiles(source, files) {
   }
   const result = [];
   for (const file of files) {
-    const filename = path.join(source, ...file.split("/"));
-    let stat;
+    let bytes;
     try {
-      stat = await lstat(filename);
+      bytes = await readFileBeneath(source, file, DECLARED_FILES);
     } catch (error) {
       if (error.code === "ENOENT") {
         throw conflictFailure(`The lesson file ${file} is missing from your practice project.`, "VIBE64_TRAINING_CODE_FILE_MISSING");
       }
+      if (isBeneathRefusal(error) || NOT_ORDINARY.has(error.code)) {
+        throw conflictFailure(`The lesson file ${file} is not an ordinary file of at most 1 MiB.`, "VIBE64_TRAINING_CODE_FILE_UNSAFE");
+      }
       throw error;
     }
-    if (!stat.isFile() || stat.isSymbolicLink() || await realpath(filename) !== filename || stat.size > MAX_FILE_BYTES) {
-      throw conflictFailure(`The lesson file ${file} is not an ordinary file of at most 1 MiB.`, "VIBE64_TRAINING_CODE_FILE_UNSAFE");
-    }
-    const bytes = await readFile(filename);
     result.push({ path: file, sha256: sha256Hex(bytes), bytes });
   }
   return result;
