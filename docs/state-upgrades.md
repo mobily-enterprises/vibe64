@@ -1292,6 +1292,12 @@ upgrade ledger or the published continuity script. Failed continuity still block
 activation; complete the candidate workflow or restore compatible state before
 starting a service.
 
+Both explicit repairs read Colleague's transcripts below the state root, where
+they were before `20261201-private-secret-stores` moved them into the editor's
+private state. On state whose ledger records that upgrade, applied or begun,
+each repair is refused before it reads anything: that place then holds only what
+a session wrote there, and the repairs only ever met state older than the move.
+
 
 ## Original interactive Codex input protocol
 
