@@ -129,6 +129,8 @@ async function afterStoppedTurn(agent, sessionId, context, state, native) {
  * @param {(sessionId: string, context: object) => Promise<object>} dependencies.interrupt
  * @param {import("./types.js").WritesWhileAssistantWorks} dependencies.writesWhileAssistantWorks
  * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} dependencies.listPasses
+ * @param {import("./types.js").AssistantRoutingPlanPasses} dependencies.planPasses What goes on from a plan, which the
+ *   person's Continue decides as a turn's end does.
  * @param {import("@local/vibe64-core/server/types").PublishSessionChanged} dependencies.publish
  * @param {(timing: object) => void} dependencies.onTiming
  */
@@ -145,12 +147,13 @@ function createAssistantRoutingAdmission({
   interrupt,
   writesWhileAssistantWorks,
   listPasses,
+  planPasses,
   publish,
   onTiming,
   logger
 }) {
   let closing = false;
-  const { continueRequest } = createAssistantRoutingContinue({ records, decisions, delivery, listPasses });
+  const { continueRequest } = createAssistantRoutingContinue({ records, decisions, delivery, planPasses });
 
   /**
    * A steer joins the running turn, so while a Save or Update holds the agent-write lock it goes straight to that turn
@@ -231,6 +234,8 @@ function createAssistantRoutingAdmission({
     let context;
     let state;
     let direct;
+    // The plan the person's Continue finished, saved once the lock is free.
+    let finished = null;
     // Auto was implementing a plan, waiting (for an answer, say) rather than stopped: a plan change this
     // message asks for lets that implementation go on once Senior has saved it.
     let implementing = false;
@@ -301,7 +306,7 @@ function createAssistantRoutingAdmission({
           throw failure("There is no pending workflow to resume.", "vibe64_assistant_routing_nothing_to_resume");
         }
         if (state.awaitingAnswer) throw failure("Answer the question in chat. Your reply starts the next step.", "vibe64_assistant_routing_answer_required");
-        direct = await continueRequest(sessionId, context, state);
+        ({ response: direct, finished } = await continueRequest(sessionId, context, state));
         return;
       }
       if (!preferences) {
@@ -382,7 +387,7 @@ function createAssistantRoutingAdmission({
       // leave its step behind: its account wait, Senior's plan review, or the step itself when the new one is refused.
       if (passRequest?.action === "continue" && continuable(state) && !state.awaitingAnswer && !state.helper &&
           (state.stage === "review" ? Boolean(state.reviewPass) : state.stage === "pass" && workPlanAtPasses(await readWorkPlan(context)))) {
-        direct = await continueRequest(sessionId, context, state);
+        ({ response: direct, finished } = await continueRequest(sessionId, context, state));
         return;
       }
       implementing = state?.messageId !== input.messageId && state?.mode === "auto" && state.stage === "implementation" &&
@@ -631,7 +636,11 @@ function createAssistantRoutingAdmission({
         return result;
       });
     }
-    if (direct) return direct;
+    if (direct) {
+      // A plan the person's Continue finished is saved, and asks about the whole-project checks, once the lock is free.
+      await planPasses.saveFinished(sessionId, finished);
+      return direct;
+    }
     try {
       if (!state.resolvedMode) {
         // The explicit Implement plan action already supplies its intent and

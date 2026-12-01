@@ -6,6 +6,7 @@ import { createAssistantRoutingDelivery } from "./assistantRoutingDelivery.js";
 import { withRoutingTimeline } from "./assistantRoutingTimeline.js";
 import { createAssistantRoutingCancellation } from "./assistantRoutingCancellation.js";
 import { createAssistantRoutingAdmission } from "./assistantRoutingAdmission.js";
+import { createAssistantRoutingPlanPasses } from "./assistantRoutingPlanPasses.js";
 import { createAssistantRoutingOutcomes } from "./assistantRoutingOutcomes.js";
 import { createAssistantRoutingGoals } from "./assistantRoutingGoals.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
@@ -127,6 +128,8 @@ function createAssistantRouting({
     writesWhileAssistantWorks,
     logger
   });
+  // What goes on from a plan, one owner for a turn's end and the person's Continue alike.
+  const planPasses = createAssistantRoutingPlanPasses({ records, publish, onPlanCompleted, listPasses });
   const admission = createAssistantRoutingAdmission({
     routingState,
     records,
@@ -140,6 +143,7 @@ function createAssistantRouting({
     interrupt,
     writesWhileAssistantWorks,
     listPasses,
+    planPasses,
     publish,
     onTiming,
     logger
@@ -153,9 +157,7 @@ function createAssistantRouting({
     agent,
     exclusive,
     exclusiveAfterWrites,
-    publish,
-    onPlanCompleted,
-    listPasses,
+    planPasses,
     serverRun,
     logger
   });
@@ -184,6 +186,7 @@ function createAssistantRouting({
     stopUnrecovered: outcomes.stopUnrecovered,
     resumeAfterPlannedRestart: outcomes.resumeAfterPlannedRestart,
     continueAfterAccountSet: outcomes.continueAfterAccountSet,
+    planEnded: planPasses.planEnded,
     close: admission.close
   });
 }

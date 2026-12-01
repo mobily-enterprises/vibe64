@@ -154,7 +154,9 @@ message box.** The next step there shows the plan's passes, such as **Plan: 1
 of 9 passes done** and **Next: Security pass (the plan's changes), then 7 more
 passes.**, and its **Continue** runs the plan's next pass: its first one not
 ticked. When a pass of the plan waits (you stopped it, or it was interrupted),
-**Continue** carries on that pass instead of starting another. While a pass
+**Continue** carries on from that pass instead of starting another: the pass
+again while its item is not ticked, otherwise the plan's next pass, or, after
+the last, the plan's finish. While a pass
 runs, the card says **Running …** and where it is among the plan's passes,
 such as **Pass 2 of 9, then 7 more passes.** See [The next step above the
 message box](plan-steps.md#the-next-step-above-the-message-box).
@@ -213,6 +215,14 @@ the recommended answer and records the choice instead of waiting.
 
 **Stop** pauses the plan at that pass. **Continue** above the message box runs
 it again from the plan.
+
+When you ask a pass something while it runs, its answer may end the turn
+without saying the pass is finished, and the chat says so, such as **Deslop
+waits for you**.
+**Continue** then goes on as the pass's own end would have: once the pass has
+ticked its item it starts the plan's next pass, or, after the last, finishes
+the plan as below, without running the pass again. Archive the plan instead and
+the waiting pass ends with it: **Continue** is no longer offered for it.
 
 The last pass (or Senior's review, for a plan without passes or whose only
 pass is the Review it runs) is the plan's

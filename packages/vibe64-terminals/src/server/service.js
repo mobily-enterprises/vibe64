@@ -462,7 +462,8 @@ function createService({
     publishAgentSessionChanged,
     sessionAgent,
     sessionAttachments,
-    workspaceSetup
+    workspaceSetup,
+    planEnded: assistantRouting.planEnded
   });
   const sessionWork = createServiceSessionWork({
     state,

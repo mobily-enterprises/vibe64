@@ -136,6 +136,13 @@ resume the replaced turn's end prepared, so its agent can report the step's
 outcome and the step is decided when that turn ends. The replaced turn's end
 then matches no request. A request the person stopped, one that finished, and
 one whose next step is being sent or was sent stay as they are.
+A steer the request's turn received makes the outcome that turn reported before
+it stale, whatever the step (`joinSteering` removes it), as the turn's answer to
+the steer may change the work. A turn that ends without reporting again waits
+for the person's Continue (**The turn ended without a confirmed workflow
+outcome. Resume the retained stage to finish it.**), which goes on from the
+step: a plan's pass from the plan as it now says (`continuePlanPasses`, below),
+so a pass that ticked its item before the steer is never refused or run again.
 Claude reads a steer only when its running tool call returns, and the steer's
 label asks it to answer there and carry on. JSKIT's native Claude turn owes
 such a message a reply: when its replay arrives while an earlier input of the
@@ -1717,6 +1724,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/assistantRoutingRequests.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingAdmission.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingContinue.js`
+- `packages/vibe64-terminals/src/server/assistantRoutingPlanPasses.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingDecisions.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingDelivery.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingCancellation.js`
@@ -2885,7 +2893,8 @@ turn ends with the plan at its Passes step or completed during the request
 (`planFinishedDuringRequest`, Senior's role only, so Junior's ticks leave it for
 the review), through a reported complete or handoff, a direct chat's plain
 reply or an Auto answer in which Senior reviewed it, routing starts the plan's
-next pass (`continuePlanPasses`): `nextPlanPass` reads the plan's first
+next pass (`continuePlanPasses` in `assistantRoutingPlanPasses.js`, the one owner
+of what goes on from a plan, which the person's Continue takes too): `nextPlanPass` reads the plan's first
 unticked Passes item, lists the session source's passes through Genesis
 (`listPasses`) and resolves its scope to Genesis's request (`resolvePlanPass`):
 whole app, since last completed (whole app for a pass that never completed),
@@ -2945,7 +2954,17 @@ the message comes before the pass's request). Stop pauses the plan at its pass,
 also while it waits for that answer: the stopped request no longer waits for it
 (`markStopped` clears `awaitingAnswer` and its error), so nothing is left to
 interrupt and Continue is not refused as an answer still owed. Continue (retry,
-or the plan's `passAction: "continue"`) reads the next pass from the plan again. After the last pass,
+or the plan's `passAction: "continue"`) at a pass decides through the same
+`continuePlanPasses` as a pass's turn end, from the plan as it now says: the
+paused pass again while its item is unticked, the plan's next pass once it is
+ticked, each start announced once per item in the request (`planPassNotice`
+keyed by the request's messageId and the item), the plan finished once every
+pass is ticked (nothing is sent; Continue answers `{ ok: true, delivered: false,
+status: "complete" }` and the finish's save and whole-checks question follow
+after the lock, `saveFinished`), or the reason a pass can't run, which it
+refuses (`vibe64_assistant_routing_plan_pass_blocked`), as it does a finish that
+failed (`vibe64_assistant_routing_plan_not_finished`), each saved on the
+request for the next Continue. After the last pass,
 routing completes the plan (`finishPlan`), archives it, records the base and,
 while `autoSave` is on, writes the save notice and calls the Sessions-owned
 completion handler after its lock, which runs the ordinary Save once, connected
@@ -2955,6 +2974,25 @@ session or a connected copy), the handler (`saveAfterCompletedPlan`) runs the
 ordinary `updateSessionWork`, task and publications included, then Save again;
 it stops only when that Update fails, its note naming the conflict's repository
 and files (or the Update's own message) and the Update notice's Fix it with AI.
+
+A request whose step belongs to a plan (`planBound`: `planInvolved` at a pass,
+Senior's review of the plan, or an implementation from it) can't outlive that
+plan, however it ends: `endWithPlan` completes it and clears its follow-up,
+outcome, error, answer wait and timed resume, so the next step, read from the
+request alone, offers no Continue for a step of a plan that is gone. `finishPlan`
+ends it so, as does a plan completed during a goal and archived at once. The
+person's **Archive** (`changeSessionWorkPlan`, under the session's agent-write
+lock, which routing's own writes take) calls routing's `planEnded`, which ends
+the saved request when it waits at one of the plan's steps, stopped or not; one
+whose turn runs is refused the archive, and any other request stays as it is. A
+turn that archived its own plan (as the person asked it) ends its request at its
+end (`endedWithPlan`), whatever it reported; a plan that can't be read is not
+taken for ended. Continue of a request whose plan is gone (one an older release
+left waiting) ends it the same way and sends nothing (`{ ok: true, delivered:
+false, status: "complete" }`). A new plan Senior's own turn makes current in
+its place (`new` with `archiveCurrent`) leaves a current plan, from which the
+request goes on as its step's rules say: plans carry no identity across
+revisions that would tell a replacement from a rewrite.
 
 A finished plan then asks the person about the whole-project checks, which the
 person reads as the full test suite. The shared
