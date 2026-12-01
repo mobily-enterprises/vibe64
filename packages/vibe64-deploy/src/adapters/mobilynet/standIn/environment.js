@@ -159,4 +159,23 @@ function environmentOf(held, declaration, facts) {
   return Object.fromEntries([...[...composedSettings(held, declaration, facts)].map(([name, { value }]) => [name, text(value)]), ...given]);
 }
 
-export { INSTANCE_SETTING, composedCount, composedSettings, environmentOf, isLinkKey, linkKeys, linkValues, ownOnReleaseNames, releaseNameProblem, releaseNames };
+/**
+ * Each of an app's secrets a service would take under a name its release gives a link or fixes, refused under
+ * `appSecrets.<name>` as mobilynet's services.js refuseTakingClashes refuses a PATCH naming that app (`secretsApp`);
+ * null when none. A value of the service's own by one of them is refused at its next release or settings refresh
+ * instead, until a release removes it. @param {any} declaration the release it runs, or null @param {Iterable<string>} names
+ */
+function appSecretsOnReleaseNames(declaration, names) {
+  const { linked, fixed } = releaseNames(declaration);
+  const errors = {};
+  for (const name of names) {
+    const writer = linked.has(name) ? `The release's need ${linked.get(name)} gives it from its link` : fixed.has(name) ? "The release fixes it" : "";
+    if (writer) errors[`appSecrets.${name}`] = `${writer}, and it is one of the app's secrets: remove the app secret.`;
+  }
+  return Object.keys(errors).length > 0 ? errors : null;
+}
+
+export {
+  INSTANCE_SETTING, appSecretsOnReleaseNames, composedCount, composedSettings, environmentOf, isLinkKey, linkKeys, linkValues, ownOnReleaseNames,
+  releaseNameProblem
+};
