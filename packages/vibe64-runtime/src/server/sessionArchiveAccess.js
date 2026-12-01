@@ -66,7 +66,8 @@ function createSessionArchiveAccess({
           path.dirname(record.archivePath)
         ],
         cwd: state.normalizedProjectContextRoot,
-        execution: ARCHIVE_EXECUTIONS.read
+        execution: ARCHIVE_EXECUTIONS.read,
+        sizedBy: record.archivePath
       });
       if (!extractResult.ok) {
         throw archiveCommandError(

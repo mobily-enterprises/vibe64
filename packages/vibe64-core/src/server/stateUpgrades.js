@@ -2,7 +2,7 @@ import { lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { acquireUpgradeLock, readUpgradeLock } from "./stateUpgradeLock.js";
 import { convertFormerLedger, ledgerExists, ledgerFolder, makeLedgerFolder, readLedgerSource, refuseUnconvertedLedger, writeLedger } from "./stateUpgradeLedger.js";
-import { createStateUpgradePlan } from "./stateUpgradeFiles.js";
+import { createStateUpgradePlan, refuseShortSpace } from "./stateUpgradeFiles.js";
 import { privateStatePath } from "./privateStores.js";
 import codexLoginId from "./stateUpgrades/20260923-codex-login-id.js";
 import routingV2 from "./stateUpgrades/20260923-routing-v2.js";
@@ -360,6 +360,8 @@ async function runStateUpgrades({
     // An apply's check and apply of one upgrade share its plan: an upgrade that names its inputs publishes what its
     // check prepared when nothing it read has changed since (stateUpgradeFiles.js), instead of reading it all again.
     const plans = new Map(apply ? pending.map(upgrade => [upgrade.id, createStateUpgradePlan()]) : []);
+    // What each pending upgrade's check says its apply writes into its backups and stages (refuseShortSpace).
+    const upgradeWrites = [];
     // An upgrade before the stores' move keeps its backups where its time kept them until the move has run.
     const movedAt = upgrades.indexOf(privateSecretStores);
     const backupsFor = upgrade => upgrades.indexOf(upgrade) < movedAt &&
@@ -376,6 +378,7 @@ async function runStateUpgrades({
       // This upgrade's begun time once the ledger records it begun (a rerun's check and apply, or this apply), else null:
       // where its backups resume (stateUpgradeRunBackupRoots).
       begunAt: ledger.begun?.id === upgrade.id ? ledger.begun.begunAt : null,
+      upgradeWrites,
       backupRoot: path.join(backupsFor(upgrade), upgrade.id, backupSuffix),
       ...(plans.has(upgrade.id) && !backupSuffix ? { plan: plans.get(upgrade.id) } : {}),
       report: (level, message) => report(level, `${upgrade.id}: ${message}`)
@@ -399,6 +402,7 @@ async function runStateUpgrades({
       // Check all pending work before the first mutation. Apply re-reads each input, unless its upgrade's check kept
       // what it prepared and nothing it read has changed since.
       for (const upgrade of pending) await run(upgrade, false);
+      await refuseShortSpace(upgradeWrites);
       if (!apply) return { pending: pendingUpgrades, applied: [] };
       const applied = [];
       for (const upgrade of pending) {

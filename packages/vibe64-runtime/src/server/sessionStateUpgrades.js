@@ -385,7 +385,9 @@ function createSessionStateUpgrades({
           const result = await runCommand("tar", ["-czf", replacementPath, "-C", path.dirname(sessionPaths.sessionRoot), "."], {
             allowedRoots: [temporaryRoot],
             cwd: state.normalizedProjectContextRoot,
-            execution: ARCHIVE_EXECUTIONS.write
+            execution: ARCHIVE_EXECUTIONS.write,
+            // The archive it rebuilds, as big as the new one within what the upgrade changes.
+            sizedBy: filePath
           });
           if (!result.ok) throw new Error(`Cannot stage upgraded archive for ${sessionId}.`);
           await archiveRecords.validateSessionArchive(replacementPath);

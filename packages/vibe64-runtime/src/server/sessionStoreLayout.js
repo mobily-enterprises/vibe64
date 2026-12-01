@@ -1,4 +1,4 @@
-import { open, readdir, readFile, rm } from "node:fs/promises";
+import { lstat, open, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import {
@@ -22,6 +22,7 @@ import {
   COMMAND_BUFFER_BYTES,
   CONVERSATION_TURN_ID_PATTERN,
   SESSION_ARCHIVE_TIMEOUT_MS,
+  sessionArchiveTimeoutMs,
   SESSION_LABEL_MAX_LENGTH
 } from "./sessionRecordRules.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -75,14 +76,20 @@ function createParsedFileCache(limit) {
   });
 }
 
+/**
+ * A tar run on session archives. sizedBy names the archive it reads or rebuilds, whose size sets its time limit
+ * (sessionArchiveTimeoutMs); without it, or an explicit timeout, it gets SESSION_ARCHIVE_TIMEOUT_MS.
+ */
 async function runCommand(command, args = [], options = {}) {
   const {
     allowedRoots = [],
     cwd = "",
     execution,
     maxBuffer = COMMAND_BUFFER_BYTES,
-    timeout = SESSION_ARCHIVE_TIMEOUT_MS
+    sizedBy = ""
   } = options;
+  const timeout = options.timeout ??
+    (sizedBy ? sessionArchiveTimeoutMs(Number((await lstat(sizedBy)).size)) : SESSION_ARCHIVE_TIMEOUT_MS);
   return runSourceCommand(command, args, {
     allowedRoots,
     cwd: cwd || process.cwd(),

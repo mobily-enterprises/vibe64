@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, statfs, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { EDITOR_PRIVATE_STATE_FOLDER } from "@local/vibe64-execution/server/editorPrivateState";
@@ -78,6 +78,40 @@ async function atomicCopy(source, destination) {
 /** Syncs each parent holding a folder mkdir just made (made: the first it made, or undefined). */
 async function syncMadeFolders(folder, made) {
   if (made) for (let child = folder; child.startsWith(made); child = path.dirname(child)) await syncDirectory(path.dirname(child));
+}
+
+/**
+ * Refuses, in the check before an apply's first change, an apply whose writes do not fit: what each pending upgrade's
+ * check says its apply copies into its backups (upgradeWrites, each changed file before and after), and the most any
+ * one of them stages again in the temporary folder, against the free space statfs reports on each filesystem.
+ * Otherwise a full disk would stop the apply after it has begun, every rerun the same.
+ * @param {{ backupRoot: string, backupBytes: number, stagedBytes: number }[]} upgradeWrites
+ */
+export async function refuseShortSpace(upgradeWrites) {
+  const needs = new Map();
+  const add = async (folder, bytes) => {
+    if (!bytes) return;
+    let existing = folder;
+    while (!await lstat(existing).then(() => true, (error) => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    })) existing = path.dirname(existing);
+    const { dev } = await stat(existing);
+    const need = needs.get(dev) ?? { folder: existing, bytes: 0 };
+    need.bytes += bytes;
+    needs.set(dev, need);
+  };
+  for (const { backupRoot, backupBytes } of upgradeWrites) await add(backupRoot, backupBytes);
+  await add(os.tmpdir(), Math.max(0, ...upgradeWrites.map((write) => write.stagedBytes)));
+  const mib = (bytes) => Math.ceil(bytes / (1024 * 1024));
+  for (const { folder, bytes } of needs.values()) {
+    const { bavail, bsize } = await statfs(folder);
+    const free = Number(bavail) * Number(bsize);
+    if (free < bytes) {
+      throw new Error(`Not enough free space for this apply: its backups and staged files need ${mib(bytes)} MiB on the ` +
+        `filesystem of ${folder}, which has ${mib(free)} MiB free. Free space there before upgrading.`);
+    }
+  }
 }
 
 // The file holding the begun time of the apply whose backups a folder holds (stateUpgradeRunBackupRoots).
@@ -216,7 +250,8 @@ export function createStateUpgradePlan() {
  * preparation said `reusable: false` (it accepted, for the check, a state an apply refuses). Either way the apply
  * re-verifies each file it changes against what the check read, and backs it up, before the first change.
  */
-export async function publishStateUpgradeFiles({ systemRoot, apply, backupRoot, report, prepareUpdates, inputs = null, plan = null }) {
+export async function publishStateUpgradeFiles({ systemRoot, apply, backupRoot, report, prepareUpdates, inputs = null, plan = null,
+  upgradeWrites = null }) {
   const manifestPath = path.join(backupRoot, "manifest.json");
   await verifyUpgradeParents(systemRoot, manifestPath);
   let manifest = parse(await readUpgradeFile(manifestPath), "State upgrade backup manifest");
@@ -240,6 +275,20 @@ export async function publishStateUpgradeFiles({ systemRoot, apply, backupRoot, 
         throw new Error("A state upgrade left a file unstaged for a preparation that is published.");
       }
       report("info", `${changed.length} state file(s) to change.`);
+      // What the apply copies into backupRoot (each file before and after) and stages again if it prepares again: an
+      // unstaged replacement (an archive a check does not repack) counts as big as the file it replaces.
+      let backupBytes = 0;
+      let stagedBytes = 0;
+      for (const update of changed) {
+        const before = Number((await lstat(update.filePath).catch((error) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        }))?.size ?? 0);
+        const after = update.replacementPath ? Number((await lstat(update.replacementPath)).size)
+          : update.unstaged ? before : update.contents === null ? 0 : Buffer.byteLength(update.contents);
+        backupBytes += before + after;
+        stagedBytes += after;
+      }
       for (const update of changed) {
         update.relative = relativeFile(update.filePath);
         await verifyUpgradeParents(systemRoot, update.filePath);
@@ -257,7 +306,7 @@ export async function publishStateUpgradeFiles({ systemRoot, apply, backupRoot, 
           throw new Error(`State backup differs from the original: ${update.relative}. Inspect it before retrying.`);
         }
       }
-      return { changed, fingerprint: read, reusable: reusable !== false, temporaryRoot };
+      return { changed, fingerprint: read, reusable: reusable !== false, temporaryRoot, backupBytes, stagedBytes };
     } catch (error) {
       await rm(temporaryRoot, { recursive: true, force: true });
       throw error;
@@ -279,6 +328,7 @@ export async function publishStateUpgradeFiles({ systemRoot, apply, backupRoot, 
     }
     preparation ||= await prepare(handsOver && !apply);
     const { changed, temporaryRoot } = preparation;
+    if (!apply) upgradeWrites?.push({ backupRoot, backupBytes: preparation.backupBytes, stagedBytes: preparation.stagedBytes });
     try {
       if (!apply && handsOver && preparation.reusable) {
         // Each file's digest stands for what the check read of it from here on.

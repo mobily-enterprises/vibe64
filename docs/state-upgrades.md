@@ -62,7 +62,15 @@ refuse. State in a format an earlier upgrade converts is left to that upgrade
 only while it is still to run in the same apply: the runner gives each upgrade
 the ids still pending (`pendingUpgrades`, this one's included), and a check that
 finds such state with its converting upgrade already recorded refuses it,
-naming it, as the apply does. A host that puts a release back after a failed
+naming it, as the apply does. Before the first change the check also refuses
+an apply whose writes do not fit (`refuseShortSpace`): what each pending
+upgrade's apply copies into its backups (every file it changes, before and
+after; an archive a standalone check does not repack counts as big as the one
+it replaces), and the most any one of them stages again in the temporary folder
+when it prepares again in its apply, against the free space each filesystem
+has. Each tar run on a session archive gets a minute and a second more for each
+MiB of the archive (`sessionArchiveTimeoutMs`), so an upgrade that extracts,
+checks and repacks every archive is not stopped part way by a big one. A host that puts a release back after a failed
 start also reads its own forward-only mark, which the host's start writes before
 the apply. Each upgrade's apply must
 therefore resume from wherever an apply stopped: write each step so a rerun
