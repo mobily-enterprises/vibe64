@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -35,8 +37,11 @@ const SPEC_URI = "s3://v64-x-releases/specs/workers/spec.json";
 /** The place a spec is kept, as the adapter names it. */
 const placeOf = (body) => `${SPEC_URI} ${createHash("sha256").update(body).digest("hex")}`;
 
-/** Runs a machine's user data with stand-in commands (S3 holding `kept`, the spec unless given); what each was asked. */
-async function runMachine(t, spec, kept = JSON.stringify(spec)) {
+/**
+ * Runs a machine's user data with stand-in commands (S3 holding `kept`, the spec unless given, and `stubs`' commands
+ * by name, each a script's body); what each was asked.
+ */
+async function runMachine(t, spec, kept = JSON.stringify(spec), stubs = {}) {
   const root = await mkdtemp(path.join(tmpdir(), "aws-machine-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const bin = path.join(root, "bin");
@@ -77,6 +82,7 @@ async function runMachine(t, spec, kept = JSON.stringify(spec)) {
   // docker login reads its password from its input, as Docker does.
   await stub("docker", `${record}\ncase " $* " in *" --password-stdin "*) cat >/dev/null;; esac`);
   for (const name of ["dnf", "systemctl", "chown"]) await stub(name, record);
+  for (const [name, body] of Object.entries(stubs)) await stub(name, body);
   const script = userData.replaceAll("/srv/work", path.join(root, "work"));
   const ran = await run("bash", ["-c", script], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }).then(() => null, (error) => error);
   const calls = [];
@@ -127,8 +133,8 @@ test("the machine runs the image with every setting, each secret read at its ver
   assert.equal(names.args[12], NAMES_IMAGE);
   const job = names.args[14];
   assert.match(job, /^until \(exec 3<>\/dev\/tcp\/127\.0\.0\.1\/3000\)/u);
-  assert.match(job, /\naws servicediscovery register-instance --region us-east-1 --service-id srv-0123456789abcdef --instance-id i-0abc --attributes AWS_INSTANCE_IPV4=10\.64\.0\.7,AWS_INSTANCE_PORT=3000\n/u);
-  assert.match(job, /\ntrap 'aws servicediscovery deregister-instance --region us-east-1 --service-id srv-0123456789abcdef --instance-id i-0abc; exit 0' TERM\n/u);
+  assert.match(job, /\naws servicediscovery register-instance --region us-east-1 --service-id srv-0123456789abcdef --instance-id i-0abc --attributes AWS_INSTANCE_IPV4=10\.64\.0\.7,AWS_INSTANCE_PORT=3000 \|\| exit\n/u);
+  assert.match(job, /\ntrap 'aws servicediscovery deregister-instance --region us-east-1 --service-id srv-0123456789abcdef --instance-id i-0abc; exit \$\?' TERM\n/u);
   // Ready only after the health path answered, and last.
   const order = calls.map((one) => `${one.command} ${one.args[0]}`);
   assert.ok(order.indexOf("curl -fsS") < order.lastIndexOf("aws autoscaling"));
@@ -160,4 +166,48 @@ test("a Production secret, its key empty, is read whole at its version, beside t
   const app = calls.find((one) => one.command === "docker" && one.args[0] === "run");
   assert.deepEqual([app.env.STRIPE_KEY, app.env.TOKEN, app.env.V64_DATABASE_PASSWORD], ['wh0le = {"not": "a key"}', "t0k=en value", "s3cr=t pass"]);
   assert.equal(calls.some((one) => one.args.some((arg) => arg.includes("wh0le"))), false);
+});
+
+test("a machine whose work folder can't be made, or whose spec's settings can't be listed, starts no container, and fails", async (t) => {
+  // The work folder's mkdir left of an &&, and the settings' list read as a loop's < <( ), lost their failure: the
+  // container started without its work folder, or without its settings.
+  const isRun = (one) => one.command === "docker" && one.args[0] === "run";
+  const folder = await runMachine(t, specFor(false), undefined, { mkdir: "echo 'mkdir: cannot create directory: Read-only file system' >&2; exit 1" });
+  assert.notEqual(folder.failed, null);
+  assert.equal(folder.calls.some(isRun), false);
+  const settings = await runMachine(t, { ...specFor(false), env: null });
+  assert.match(settings.failed?.stderr ?? "", /null \(null\) has no keys/u);
+  assert.equal(settings.calls.some(isRun), false);
+});
+
+test("the names job ends when its registration fails, so Docker starts it again, and a stop whose deregistration fails ends with that failure", async (t) => {
+  const { root, calls } = await runMachine(t, specFor(false));
+  const job = calls.filter((one) => one.command === "docker" && one.args[0] === "run")[1].args[14];
+  // The service's port answers; the job's aws records a registration and fails each call its variable names; its sleep
+  // is short, so a job that runs on is ended by the time limit, leaving nothing behind.
+  const server = net.createServer((socket) => socket.destroy());
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const opened = job.replace("/dev/tcp/127.0.0.1/3000", `/dev/tcp/127.0.0.1/${server.address().port}`);
+  const bin = path.join(root, "names-bin");
+  await mkdir(bin);
+  const registered = path.join(root, "registered");
+  await writeFile(path.join(bin, "aws"), `#!/bin/bash\ncase "$2" in\n  register-instance) : > ${JSON.stringify(registered)}; exit "\${REGISTER:-0}";;\n  deregister-instance) exit "\${DEREGISTER:-0}";;\nesac\n`);
+  await writeFile(path.join(bin, "sleep"), "#!/bin/bash\nPATH=/usr/bin:/bin exec sleep 0.2\n");
+  await Promise.all(["aws", "sleep"].map((name) => chmod(path.join(bin, name), 0o755)));
+  const env = (extra) => ({ PATH: `${bin}:${process.env.PATH}`, ...extra });
+
+  // Before, a refused registration went on to wait for Docker's stop as if registered, and ended 0.
+  const refused = await run("bash", ["-c", opened], { env: env({ REGISTER: "254" }), timeout: 10_000 }).then(() => null, (error) => error);
+  assert.equal(refused?.code, 254, `${refused?.signal}`);
+
+  // Registered, then stopped as Docker stops it (SIGTERM): before, its trap ended 0 whatever the deregistration did.
+  await rm(registered, { force: true });
+  const stopped = spawn("bash", ["-c", opened], { env: env({ DEREGISTER: "254" }), stdio: "ignore" });
+  t.after(() => { if (stopped.exitCode === null && stopped.signalCode === null) stopped.kill("SIGKILL"); });
+  const exited = once(stopped, "exit");
+  while (!(await stat(registered).catch(() => null))) await new Promise((resolve) => setTimeout(resolve, 20));
+  stopped.kill("SIGTERM");
+  const [code] = await exited;
+  assert.equal(code, 254);
 });
