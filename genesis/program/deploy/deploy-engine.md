@@ -1049,7 +1049,9 @@ named with why.
   `<deployment id>-<NAME>`, labelled; a removal labels it and keeps its
   versions. Cloud Run names the version, a machine's metadata names it, and
   each service's own account reads it, shared with it as it is given the
-  secret and taken from it once a live Deploy finds it no longer runs it.
+  secret and taken from it once a live Deploy finds it no longer runs it; a
+  deleted service's binding (Google names it `deleted:serviceAccount:…`) goes
+  at the same time.
 
 ## An App Service's count
 
