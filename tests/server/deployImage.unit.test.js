@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -160,4 +160,32 @@ test("a Stack an image can't hold is refused, naming the service or the runtime"
     (error) => error.code === "vibe64_image_runtime_unsupported" && error.status === 422);
   assert.equal(imagePackagesProblem({ status: "blocked", diagnostics: [{ message: "No Serve line." }] }).code, "vibe64_image_deployment_unready");
   assert.equal(imagePackagesProblem(workersStack().deployment), null);
+});
+
+test("a database URL the serve script can't make stops it before Serve", async (t) => {
+  // Made inside export's $( ), a jq that failed was export's success: the app served with an empty URL.
+  const stack = workersStack((lines) => lines.map((line) => line
+    .replace("- Serve `Start`: `node` `server.js`", "- Serve `Start`: `echo` `served`")
+    .replace("- Migrate `Migrate database`: `npm` `run` `db:migrate`", "- Migrate `Migrate database`: `echo` `migrated`")));
+  const needs = { ...stack.needs, resources: stack.needs.resources.map((one) => (one.id === "database" ? { ...one, bindings: { url: "DATABASE_URL" } } : one)) };
+  const { scripts } = imagePackages({ app: "shop", deployment: stack.deployment, needs, settings: settingsPerService(needs) });
+  const folder = await mkdtemp(path.join(tmpdir(), "deploy-image-url-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(path.join(folder, "serve-web.sh"), scripts["vibe64-app/serve-web.sh"]);
+  const bin = path.join(folder, "bin");
+  await mkdir(bin);
+  const given = {
+    HOME: folder, HOSTNAME: "web-abc12",
+    V64_DATABASE_HOST: "10.20.0.3", V64_DATABASE_PORT: "5432", V64_DATABASE_DATABASE: "shop", V64_DATABASE_USER: "shop-web", V64_DATABASE_PASSWORD: "p w",
+    V64_FILES_BUCKET: "shop-files", V64_FILES_ENDPOINT: "https://storage.googleapis.com", V64_FILES_ACCESS_KEY_ID: "GOOG1", V64_FILES_SECRET_ACCESS_KEY: "sk",
+    V64_FILES_REGION: "auto"
+  };
+  const run = () => spawnSync("bash", [path.join(folder, "serve-web.sh")], { cwd: folder, env: { ...given, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" });
+  const made = run();
+  assert.equal(made.status, 0, made.stderr);
+  assert.match(made.stdout, /^served$/mu);
+  await writeFile(path.join(bin, "jq"), "#!/bin/sh\necho 'jq: error: cannot run' >&2\nexit 5\n", { mode: 0o755 });
+  const failed = run();
+  assert.equal(failed.status, 5, failed.stdout);
+  assert.doesNotMatch(failed.stdout, /^(migrated|served)$/mu);
 });

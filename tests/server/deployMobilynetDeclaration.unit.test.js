@@ -236,6 +236,11 @@ test("a python app's build points the release's native modules at the libraries 
     `.venv/lib/python3.13/site-packages/scipy.libs/libgfortran-040039e1.so.5.0.0 ${folders}`,
     `.venv/lib/python3.13/site-packages/scipy/_lib/_ccallback_c.cpython-313-x86_64-linux-gnu.so ${folders}`
   ]);
+  // A find that fails (an unreadable folder) fails the build: read as the loop's < <( ), the objects it missed went
+  // unpatched and the build passed.
+  await writeFile(path.join(root, "bin/find"), "#!/usr/bin/env bash\nPATH=/usr/bin:/bin find \"$@\"\necho 'find: a folder: Permission denied' >&2\nexit 1\n", { mode: 0o755 });
+  await assert.rejects(exec("bash", ["vibe64-app/build.sh"], { cwd: release, env: { PATH: `${path.join(root, "bin")}:${process.env.PATH}` } }),
+    (error) => error.code === 1 && error.stderr.includes("Permission denied"));
 
   // A node app's declaration and build are what they were: no build packages, no step.
   const node = appPackage(SHOP);
