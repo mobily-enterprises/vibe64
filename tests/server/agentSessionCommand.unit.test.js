@@ -184,6 +184,9 @@ test("agent shell commands run as session-owned managed executions and drain on 
     const tempRoot = sessionTempPath(sourceRoot);
     assert.equal(path.dirname(tempRoot), editorTemp);
     assert.deepEqual(request.allowedRoots, [sourceRoot, tempRoot]);
+    // It names no view: a workspace is one trust domain, so the command sees what every session sees, other sessions'
+    // folders and its own session's control sockets in the editor's TMPDIR among them.
+    assert.equal(Object.hasOwn(request, "view"), false);
     assert.equal(request.tempDirectory, tempRoot);
     assert.equal((await stat(tempRoot)).mode & 0o777, 0o770 & ~process.umask());
     assert.equal(resolveCommandEnv({ baseEnv: { ...request.baseEnv, TMPDIR: "/tmp" }, request }).TMPDIR, tempRoot);
