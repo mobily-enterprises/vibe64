@@ -19,11 +19,17 @@ I() { "${incus[@]}" "$@" < /dev/null; }
 vm=vibe64-escapes-proof-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')
 
 cleanup() {
-  local status=$?
+  local status=$? said="" attempt
   trap - EXIT INT TERM
-  "${incus[@]}" delete --force "$vm" > /dev/null 2>&1 < /dev/null || true
+  # A left VM holds its memory and disk until someone deletes it, so a refused deletion is tried twice more, and its
+  # last answer is printed (one, right after the system container step, once left the VM running without a word).
+  for attempt in 1 2 3; do
+    said=$("${incus[@]}" delete --force "$vm" 2>&1 < /dev/null) && break
+    I list "^${vm}\$" --columns n --format csv | grep -q . || break
+    [ "$attempt" = 3 ] || sleep 5
+  done
   if I list "^${vm}\$" --columns n --format csv | grep -q .; then
-    echo "proof: $vm was not deleted" >&2
+    echo "proof: $vm was not deleted: $said" >&2
     exit 1
   fi
   echo "proof: deleted $vm"
@@ -134,6 +140,14 @@ echo "proof: booting the VM's own image as a system container with a user namesp
 I exec "$vm" -- bash -euo pipefail -c "
   DEBIAN_FRONTEND=noninteractive apt-get -qq update > /dev/null
   DEBIAN_FRONTEND=noninteractive apt-get -qq install -y systemd-container > /dev/null
+  # A read-only image carries the folders the container mounts on, /run/host among them, which the VM's own root
+  # filesystem has not below the VM's /run: made there through a second view of it.
+  install -d /mnt/v64-guest-root
+  mount --bind / /mnt/v64-guest-root
+  install -d /mnt/v64-guest-root/run/host
+  umount /mnt/v64-guest-root
+  # Its network of its own is never online: nothing waits for it, as such a host's container runner sees to.
+  systemctl mask --quiet systemd-networkd-wait-online.service
   # systemd-run --quiet says nothing of a start that failed: the container's own log does.
   systemd-run --quiet --unit=v64-guest --service-type=notify --property=Delegate=yes --property=TimeoutStartSec=240 \\
     systemd-nspawn --quiet --directory=/ --volatile=state --read-only --private-users=524288:65536 \\
