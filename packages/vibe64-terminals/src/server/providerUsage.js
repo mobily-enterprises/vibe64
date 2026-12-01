@@ -142,7 +142,7 @@ function createProviderUsage({ resolveConnection, logger, fetchImpl = fetch, rea
   function later(key, reader) {
     if (reader.timer || reader.pending) return;
     reader.timer = setTimeout(() => readNow(key, reader), Math.max(0, reader.startedAt + readEveryMs - Date.now()));
-    reader.timer.unref?.();
+    reader.timer.unref();
   }
 
   /**

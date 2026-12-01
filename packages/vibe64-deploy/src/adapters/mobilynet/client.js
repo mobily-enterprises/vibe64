@@ -429,11 +429,9 @@ function overviewMissing(error) {
 }
 
 /**
- * Whether mobilynet answered that it has no such route, as one before it answers (its server.js not-found handler):
- * `404 not_found` naming no resource ("No such endpoint: GET /v1/…", `details: {}`). A route it has answers a thing it
- * has none of `404 not_found` naming it (`details.resource`, "No such project." for a project the key doesn't reach),
- * which is no missing route.
- * @param {unknown} error
+ * Whether mobilynet answered that it has no such route (its not-found handler: `404 not_found` naming no resource, "No such
+ * endpoint: GET /v1/…", `details: {}`), not a route answering it has none of a thing (`404 not_found` naming it in
+ * `details.resource`, "No such project." for a project the key doesn't reach). @param {unknown} error
  */
 function routeMissing(error) {
   return error instanceof MobilynetError && error.status === 404 && error.code === "not_found" && !(/** @type {any} */ (error.details)?.resource);
