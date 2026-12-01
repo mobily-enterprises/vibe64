@@ -17,6 +17,7 @@ question about a problem on a card in the session's chat.
 - `packages/vibe64-terminals/src/server/problemReport/registerProblemReportRoutes.js`
 - `packages/vibe64-terminals/src/server/problemReport/ProblemReportFeature.js`
 - `packages/vibe64-terminals/src/server/problemReport/agentRaiseProblemCommand.js`
+- `packages/vibe64-terminals/src/server/agentHelperCommand.js`
 - `packages/vibe64-terminals/src/server/problemReport/problemConsentsService.js`
 - `packages/vibe64-terminals/src/shared/problemConsents.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingTimeline.js`
@@ -32,6 +33,7 @@ question about a problem on a card in the session's chat.
 - `tests/server/assistantRoutingTimeline.unit.test.js`
 - `tests/server/problemRaise.unit.test.js`
 - `tests/server/problemConsents.unit.test.js`
+- `tests/server/agentHelperCommand.unit.test.js`
 - `tests/client/problemReport.vitest.js`
 - `tests/client/problemConsents.vitest.js`
 - `docs/colleague-usage/report-a-problem.md`
@@ -100,7 +102,13 @@ Public names no host.
 
 Sessions written before Need help was retired may still hold its `need_help`
 metadata key. Nothing reads or writes it; a later release's numbered state
-upgrade removes it.
+upgrade removes it. Their wrapper folders may also hold the old
+`vibe64-need-help`, which posts to a session command route that is gone, and
+their AI may still run `vibe64-helper need-help`: each preparation of the
+session's commands writes a stub over that wrapper (`agentHelperCommand.js`'s
+`RETIRED_NEED_HELP`), which `vibe64-helper need-help` reaches although no help
+lists it, saying "Need help was replaced: run `vibe64-helper raise-problem
+"<title>" "<details>"`" and exiting 1. The same later release removes the stub.
 
 A session's timeline records each routed request delivery that failed and each
 automatic next step refused (`routing` events with the error's code), observed
