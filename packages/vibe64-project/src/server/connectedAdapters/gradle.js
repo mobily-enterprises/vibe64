@@ -6,12 +6,13 @@
 // every command of the session as GRADLE_USER_HOME (vibe64-execution's connectedGradleEnv), so the
 // session's ordinary Gradle commands use it with no flag and nothing tracked changes. That home
 // links the default home's gradle.properties and init scripts, so the person's own settings still
-// apply, and reads dependencies first from the shared read-only cache, a copy of the default
-// home's that apply refreshes at most once a day. Since the build reads the source in place, the
+// apply, and reads dependencies first from the shared read-only cache, a copy of the machine's own
+// Gradle home's that apply refreshes at most once a day. Since the build reads the source in place, the
 // adapter has no watch. On Save, a version the checkout declares that the project's repositories
 // publish moves into the tracked build scripts (and gradle.lockfile), so Staging and Production use it.
 import { constants, createWriteStream } from "node:fs";
 import { mkdir, open, readdir, readlink, realpath, rename, rm, stat, symlink } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { vibe64Error } from "@local/vibe64-core/server/core";
@@ -224,14 +225,31 @@ async function copyDependencyCache(defaultHome, relative, target) {
 }
 
 /**
- * Publishes a new generation of the shared read-only cache from the default home's dependency cache
- * when none is published or the published one is a day old. As Gradle requires, a generation is a
+ * The machine's own Gradle user home, as the editor's login has it: the only home the shared read-only cache is filled
+ * from. A session names its default home itself (GRADLE_USER_HOME in its Development Env), so a home it names that is
+ * another one (another session's, holding what that session downloaded) never reaches the cache every session reads.
+ */
+function machineGradleHome() {
+  const named = String(process.env.GRADLE_USER_HOME || "");
+  return path.isAbsolute(named) ? named : path.join(os.homedir(), ".gradle");
+}
+
+/**
+ * Publishes a new generation of the shared read-only cache from the default home's dependency cache,
+ * when that home is the machine's own (machineGradleHome) and when none is published or the
+ * published one is a day old. As Gradle requires, a generation is a
  * copy without the cache's locks and cleanup state, complete before `current` names it, and never
  * written again; old ones go after GENERATION_KEPT_MS.
  */
 async function refreshReadOnlyCache(defaultHome) {
   const realHome = await realpath(defaultHome).catch(() => "");
   if (!realHome) return [];
+  if (realHome !== await realpath(machineGradleHome()).catch(() => "")) {
+    return [
+      `[Connected] Gradle: the shared read-only dependency cache is filled only from the machine's own Gradle user home, ` +
+        `and the session's default home ${defaultHome} is another, so the session downloads what it lacks.`
+    ];
+  }
   const source = path.join("caches", "modules-2");
   // A cache reached through a link out of the default home is not copied; the refresh says so below.
   const refused = await statBeneath(realHome, source, DEFAULT_HOME_FILES).then(found => (found.isDirectory() ? null : false), error => {
