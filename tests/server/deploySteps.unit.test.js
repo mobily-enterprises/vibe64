@@ -766,6 +766,27 @@ test("a setting a service requires that the Production Env has no value for fail
   assert.deepEqual(writesAfter(fresh.standIn, before), [], "nothing made");
 });
 
+test("a setting a service requires is held for it by a provider secret only where that secret goes to it: one the provider gives another service alone fails the Deploy, naming it", async () => {
+  const { adapter, run, record } = setup();
+  const stack = stackOf();
+  const first = await run({ stack, record, commit: "c1" });
+  assert.equal(first.outcome, "live", first.message);
+  const observed = await adapter.inventory();
+  // The Production Env holds the plain entries; the provider holds every secret, AUTH_LOCAL_SESSION_SECRET going to
+  // computers alone.
+  const made = releaseOf("c1", stack, { env: { MEMOBOT_OWNERS: "owner@example.com", MEMOBOT_MAX_COMPUTERS: "4" } });
+  assert.equal(made.settings.web.AUTH_LOCAL_SESSION_SECRET?.required, true, "web requires it");
+  const secretRefs = Object.keys(ENV).filter((name) => !["MEMOBOT_OWNERS", "MEMOBOT_MAX_COMPUTERS"].includes(name)).map((name) => ({ name, revision: "1" }));
+  const next = (byService) => nextStep({
+    plan: first.plan, needs: stack.needs, record: first.record, observed, release: { ...made, port: adapter.servicePort, secretRefs, secretRefsByService: byService }
+  });
+  const narrowed = next({ web: secretRefs.filter((ref) => ref.name !== "AUTH_LOCAL_SESSION_SECRET"), computers: secretRefs });
+  assert.deepEqual(narrowed, { kind: "failed", message: "web requires AUTH_LOCAL_SESSION_SECRET, which the Production Env has no value for: give it a "
+    + "value in the Production Env, then deploy to production." });
+  // Given to web too, it is held.
+  assert.notEqual(next({ web: secretRefs, computers: secretRefs }).kind, "failed");
+});
+
 test("a fixed value and a name new to its service go together with the release that needs the value", async () => {
   const { standIn, run, record } = setup();
   const first = await run({ record, commit: "c1" });
