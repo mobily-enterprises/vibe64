@@ -89,17 +89,23 @@ function releaseNameProblem(name, declarations) {
 }
 
 /**
+ * Who of a release writes a name (releaseNames' `linked` and `fixed`), as a refusal says it: its need's link, the
+ * release fixing it, or "" for neither. @param {{ linked: Map<string, string>, fixed: Set<string> }} names @param {string} name
+ */
+const writerOf = ({ linked, fixed }, name) => (linked.has(name) ? `The release's need ${linked.get(name)} gives it from its link` : fixed.has(name) ? "The release fixes it" : "");
+
+/**
  * Each value a service holds as its own on a name a release gives a link or fixes, refused (serviceFields.js
  * refuseOwnOnReleaseNames) under `settings.<name>` or `secrets.<name>`; null when none.
  * @param {any} declaration @param {{ settings: Record<string, unknown>, secrets: Record<string, unknown> }} values
  */
 function ownOnReleaseNames(declaration, values) {
-  const { linked, fixed } = releaseNames(declaration);
+  const writers = releaseNames(declaration);
   const giveWay = "and the service would hold a value of its own: leave it out, or remove it with this release (`remove`).";
   const clashes = {};
   for (const field of ["settings", "secrets"]) {
     for (const name of Object.keys(values[field] ?? {})) {
-      const writer = linked.has(name) ? `The release's need ${linked.get(name)} gives it from its link` : fixed.has(name) ? "The release fixes it" : "";
+      const writer = writerOf(writers, name);
       if (writer) clashes[`${field}.${name}`] = `${writer}, ${giveWay}`;
     }
   }
@@ -166,10 +172,10 @@ function environmentOf(held, declaration, facts) {
  * instead, until a release removes it. @param {any} declaration the release it runs, or null @param {Iterable<string>} names
  */
 function appSecretsOnReleaseNames(declaration, names) {
-  const { linked, fixed } = releaseNames(declaration);
+  const writers = releaseNames(declaration);
   const errors = {};
   for (const name of names) {
-    const writer = linked.has(name) ? `The release's need ${linked.get(name)} gives it from its link` : fixed.has(name) ? "The release fixes it" : "";
+    const writer = writerOf(writers, name);
     if (writer) errors[`appSecrets.${name}`] = `${writer}, and it is one of the app's secrets: remove the app secret.`;
   }
   return Object.keys(errors).length > 0 ? errors : null;
