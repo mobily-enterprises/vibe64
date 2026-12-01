@@ -205,6 +205,9 @@
     },
     "vitepress": {
       "vite": "6.4.3"
+    },
+    "@fastify/static": {
+      "glob": "^14.0.6"
     }
   }
 }
