@@ -165,7 +165,10 @@ async function upgradeAssistantRoles(context) {
         } else {
           validateV2(parsed, { legacy: true });
           if (parsed.schemaVersion === 1) {
-            if (context.apply) throw new Error("Run the preceding routing V2 upgrade before renaming roles.");
+            // Left to routing V2 only while it is still to run in this apply (pendingUpgrades, the runner's).
+            if (context.apply || !context.pendingUpgrades?.includes("20260923-routing-v2")) {
+              throw new Error("Run the preceding routing V2 upgrade before renaming roles.");
+            }
             report("info", "The preceding routing V2 upgrade will prepare the older configuration first.");
           } else {
             const next = validateAssistantRoutingConfiguration(configuration(parsed));

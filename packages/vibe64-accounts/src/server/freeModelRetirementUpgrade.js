@@ -12,7 +12,7 @@ const retiredModel = selection => selection?.engineId === "opencode" &&
  * from the person's connected AI (as on first use) or asks them to set one up.
  * An explicitly disabled role (null) stays disabled. Offline, backed-up publish.
  */
-export async function retireFreeModelRouting({ systemRoot, apply, backupRoot, report }) {
+export async function retireFreeModelRouting({ systemRoot, apply, backupRoot, report, pendingUpgrades }) {
   const filePath = path.join(systemRoot, "ai-connections", "routing.json");
   await verifyUpgradeParents(systemRoot, filePath);
   await publishStateUpgradeFiles({
@@ -29,7 +29,9 @@ export async function retireFreeModelRouting({ systemRoot, apply, backupRoot, re
       } catch {
         throw new Error("Saved model routing is unreadable. Inspect it before upgrading.");
       }
-      if (!apply && saved?.schemaVersion !== 4) {
+      // Routing before schema 4 is 20260927-assistant-helper's: left to it only while it is still to run in this apply
+      // (pendingUpgrades, the runner's), and otherwise checked, and refused, as the apply checks it.
+      if (!apply && saved?.schemaVersion !== 4 && pendingUpgrades?.includes("20260927-assistant-helper")) {
         report("info", "Earlier upgrades will prepare the saved model routing first; apply checks it again.");
         return [];
       }

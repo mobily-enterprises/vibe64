@@ -286,11 +286,13 @@ which the move then renames into the private state with the rest.
    Use the established date-based ID with an ordering suffix when needed.
    Published IDs, ordering and behavior are immutable. Add a new corrective
    script if a released upgrade needs fixing.
-2. Export `{ id, run }`. `run({ systemRoot, apply, backupRoot, report })` must
-   inspect exact owned paths. With `apply: false`, inspect only; describe changes,
-   skips and suspicious state. Check all relevant inputs before the first write.
-   Preflight runs against the original installation, so accept documented input
-   states that an earlier pending upgrade will transform.
+2. Export `{ id, run }`. `run({ systemRoot, apply, backupRoot, report, pendingUpgrades })`
+   must inspect exact owned paths. With `apply: false`, inspect only; describe
+   changes, skips and suspicious state. Check all relevant inputs before the
+   first write. Preflight runs against the original installation, so accept
+   documented input states that an earlier upgrade will transform while that
+   upgrade is in `pendingUpgrades`, still to run in the same apply; once it is
+   recorded, refuse them as the apply does.
 3. Distinguish a supported old shape from corrupt or unsupported data. Throw on
    uncertainty that would risk data loss. Emit actionable warnings for supported
    unusual cases. Never include tokens, credentials, or full metadata in logs.
@@ -729,7 +731,9 @@ historical chat and starts no work. Only a later explicit Start fresh operation
 creates a new chat identity and retains its predecessor; old native files remain
 untouched. Older candidate readers must not run against the new format.
 
-Check is read-only and accounts for the earlier pending schema/native upgrades.
+Check is read-only and accounts for the earlier schema/native upgrades still to
+run in the same apply; once one is recorded, the check refuses what it converts,
+as the apply does.
 Apply requires all services and writers stopped. The owning Colleague operation
 validates every record before publication and backs up each complete original
 `conversation.json` under
@@ -1163,8 +1167,9 @@ continuation through the existing shared native server. Other unsupported native
 formats stay retired with their written history unchanged. No model/auth request, native-history move or old
 request replay occurs. Original receipts and all canonical messages remain.
 
-Check accepts earlier pending outer schemas read-only; apply requires those
-earlier upgrades to have completed schema3. The original backup publisher creates
+Check accepts read-only an earlier outer schema, or runtime metadata, whose
+upgrade is still to run in the same apply, and refuses it once that upgrade is
+recorded; apply requires those earlier upgrades to have completed schema3. The original backup publisher creates
 private verified before/after copies under
 `upgrades/backups/20261009-colleague-native-continuity/` before replacing product
 records. Native history and scoped receipts remain read-only and are not backed
@@ -1607,7 +1612,8 @@ own backup root under `upgrades/backups/20261022-free-model-retirement/`:
   asks the person to set one up. Watches, assignments and history are kept.
 
 Both use the backed-up publisher; check is read-only and reports, as INFO, state
-that earlier pending upgrades will prepare first. Session-level overrides that
+that earlier upgrades still to run in the same apply will prepare first, and
+refuses it, as the apply does, once they are recorded. Session-level overrides that
 name the model are not rewritten: such a session reports that its connection is
 no longer recognised until another model is chosen. The historical routing V2
 upgrade still interprets older state with the included row it was written for.
@@ -1647,7 +1653,9 @@ with its own backup root under `upgrades/backups/20261023-owner-team-ai-setups/`
   Other blocks are reported as left in the backup. `revision` increments.
 
 Both use the backed-up publisher with no provider call. Check is read-only and
-reports, as INFO, routing that earlier pending upgrades will prepare first.
+reports, as INFO, routing that earlier upgrades still to run in the same apply
+will prepare first, and refuses it, as the apply does, once
+`20260927-assistant-helper` is recorded.
 Schema 5 or an absent file is a no-op, so a retry after success changes
 nothing. The live store and resolver refuse schema 4 and any `workflowEngineId`
 preference with `vibe64_assistant_routing_upgrade_required` until this upgrade

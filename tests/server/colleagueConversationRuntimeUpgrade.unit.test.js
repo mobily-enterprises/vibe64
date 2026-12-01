@@ -80,24 +80,22 @@ test("later Colleague checks refuse runtime metadata or a format an earlier upgr
   const file = await f.write("owner", original);
   const before = await readFile(file, "utf8");
   const history = pendingUpgrades => upgradeColleagueConversationHistory({ systemRoot: f.systemRoot,
-    backupRoot: path.join(f.root, "history-backup"), apply: false, report() {}, pendingUpgrades });
+    backupRoot: path.join(f.systemRoot, "upgrades/backups/history"), apply: false, report() {}, pendingUpgrades });
   await history(["20261003-conversation-native-journal", "20261006-colleague-conversation-history"]);
   await assert.rejects(history(["20261006-colleague-conversation-history"]), /earlier native delivery upgrade/);
   const env = { HOME: path.join(f.root, "home") };
   const continuity = pendingUpgrades => upgradeColleagueNativeContinuity({ systemRoot: f.systemRoot,
-    backupRoot: path.join(f.root, "continuity-backup"), env, apply: false, report() {}, pendingUpgrades });
+    backupRoot: path.join(f.systemRoot, "upgrades/backups/continuity"), env, apply: false, report() {}, pendingUpgrades });
   await continuity(["20261003-conversation-native-journal", "20261009-colleague-native-continuity"]);
   await assert.rejects(continuity(["20261009-colleague-native-continuity"]), /earlier native delivery upgrade/);
   await f.write("owner", { ...original, assistantSelection: { engineId: "opencode", modelProviderId: "opencode", modelId: "big-pickle" } });
   const freeModel = pendingUpgrades => retireColleagueFreeModel({ systemRoot: f.systemRoot,
-    backupRoot: path.join(f.root, "free-model-backup"), apply: false, report() {}, pendingUpgrades });
+    backupRoot: path.join(f.systemRoot, "upgrades/backups/free-model"), apply: false, report() {}, pendingUpgrades });
   await freeModel(["20261006-colleague-conversation-history", "20261022-free-model-retirement"]);
   await assert.rejects(freeModel(["20261022-free-model-retirement"]), /to the current format first/);
   await f.write("owner", JSON.parse(before));
   assert.equal(await readFile(file, "utf8"), before);
-  for (const backup of ["history-backup", "continuity-backup", "free-model-backup"]) {
-    await assert.rejects(stat(path.join(f.root, backup)), { code: "ENOENT" });
-  }
+  await assert.rejects(stat(path.join(f.systemRoot, "upgrades")), { code: "ENOENT" }, "no check writes a backup");
 });
 
 test("runtime upgrade preserves product identity and native history with exact backups and safe retry", async t => {

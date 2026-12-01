@@ -29,7 +29,7 @@ function offlinePersonal(selection, openCodeConnections) {
  * left empty so team members wait until the owner sets up team AI. Other
  * workflow blocks stay only in the backup. Offline, backed-up publish.
  */
-export async function upgradeTeamSetupRouting({ systemRoot, apply, backupRoot, report }) {
+export async function upgradeTeamSetupRouting({ systemRoot, apply, backupRoot, report, pendingUpgrades }) {
   const filePath = path.join(systemRoot, "ai-connections", "routing.json");
   await verifyUpgradeParents(systemRoot, filePath);
   await publishStateUpgradeFiles({
@@ -47,7 +47,9 @@ export async function upgradeTeamSetupRouting({ systemRoot, apply, backupRoot, r
         throw new Error("Saved model routing is unreadable. Inspect it before upgrading.");
       }
       if (saved?.schemaVersion === 5) return [];
-      if (!apply && saved?.schemaVersion !== 4) {
+      // Routing before schema 4 is 20260927-assistant-helper's: left to it only while it is still to run in this apply
+      // (pendingUpgrades, the runner's), and otherwise checked, and refused, as the apply checks it.
+      if (!apply && saved?.schemaVersion !== 4 && pendingUpgrades?.includes("20260927-assistant-helper")) {
         report("info", "Earlier upgrades will prepare the saved model routing first; apply checks it again.");
         return [];
       }
