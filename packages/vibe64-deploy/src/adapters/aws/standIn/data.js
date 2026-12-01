@@ -4,13 +4,16 @@
 // it makes, once), listed by name prefix, ACM's certificates, CloudWatch Logs' log groups (JSON 1.1), and S3's buckets
 // and objects (REST, XML). An RDS instance made with ManageMasterUserPassword gets its credentials as a Secrets Manager
 // secret RDS keeps (rds!db-…), as AWS does; a certificate stays PENDING_VALIDATION until the test says its DNS records
-// are in place. ListSecrets answers what it held minutes ago while the test says it lags, as AWS's may.
+// are in place. ListSecrets answers what it held minutes ago while the test says it lags, as AWS's may. A role or an
+// instance profile (and a role added to one) is seen by ECS and EC2 only IAM_SETTLE_MS after it is made (`seenAt`),
+// as AWS's take seconds to; a role is deleted only once no policy or instance profile holds it, as IAM refuses.
 import { createHash } from "node:crypto";
 
 import { xmlOf } from "../xml.js";
 import { fault, listOf, matchesPattern, required, tagsOfList } from "./wire.js";
 
 const ENGINE_PORTS = Object.freeze({ postgres: 5432, mariadb: 3306, mysql: 3306 });
+const IAM_SETTLE_MS = 10_000;
 const RETENTION_DAYS = new Set([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653]);
 const S3_NAMESPACE = "http://s3.amazonaws.com/doc/2006-03-01/";
 const members = (items) => ({ member: items });
@@ -112,29 +115,53 @@ function createStandInData(world) {
   const iamArn = (kind, path, name) => `arn:aws:iam::${world.account}:${kind}${path ?? "/"}${name}`;
   const noSuch = (what, name) => fault(404, "NoSuchEntity", `The ${what} with name ${name} cannot be found.`);
   const exists = (what, name) => fault(409, "EntityAlreadyExists", `${what} with name ${name} already exists.`);
-  const roleView = (role) => ({ Path: role.path, RoleName: role.name, RoleId: role.id, Arn: role.arn, AssumeRolePolicyDocument: encodeURIComponent(role.trust), Tags: members(keyValues(role.tags)) });
+  const roleView = (role) => ({
+    Path: role.path, RoleName: role.name, RoleId: role.id, Arn: role.arn, CreateDate: new Date(role.created).toISOString(), AssumeRolePolicyDocument: encodeURIComponent(role.trust),
+    Tags: members(keyValues(role.tags))
+  });
+  const roleOf = (name) => roles.get(name) ?? (() => { throw noSuch("role", name); })();
+  const profileOf = (name) => profiles.get(name) ?? (() => { throw noSuch("instance profile", name); })();
 
   const iam = {
-    GetRole: (params) => ({ Role: roleView(roles.get(params.RoleName) ?? (() => { throw noSuch("role", params.RoleName); })()) }),
+    GetRole: (params) => ({ Role: roleView(roleOf(params.RoleName)) }),
+    // ListRoles answers no tags, as IAM's doesn't.
+    ListRoles: (params) => ({
+      Roles: members([...roles.values()].filter((role) => role.path.startsWith(params.PathPrefix ?? "/")).map((role) => ({ ...roleView(role), Tags: undefined }))),
+      IsTruncated: false
+    }),
     CreateRole: (params) => {
       const name = required(params, "RoleName");
       if (roles.has(name)) throw exists("Role", name);
-      const role = { name, path: params.Path ?? "/", id: world.id("AROA").toUpperCase(), arn: iamArn("role", params.Path, name), trust: required(params, "AssumeRolePolicyDocument"), policies: new Map(), tags: tagsOfList(listOf(params.Tags, "member")) };
+      const role = {
+        name, path: params.Path ?? "/", id: world.id("AROA").toUpperCase(), arn: iamArn("role", params.Path, name), created: world.now().getTime(),
+        trust: required(params, "AssumeRolePolicyDocument"), policies: new Map(), tags: tagsOfList(listOf(params.Tags, "member"))
+      };
       JSON.parse(role.trust);
       roles.set(name, role);
       return { Role: roleView(role) };
     },
     PutRolePolicy: (params) => {
-      const role = roles.get(params.RoleName) ?? (() => { throw noSuch("role", params.RoleName); })();
+      const role = roleOf(params.RoleName);
       const document = required(params, "PolicyDocument");
       const parsed = JSON.parse(document);
       if (!Array.isArray(parsed.Statement)) throw fault(400, "MalformedPolicyDocument", "Syntax errors in policy.");
+      // A role's inline policies together hold at most 10,240 characters, white space not counted.
+      const others = [...role.policies].filter(([name]) => name !== params.PolicyName).map(([, one]) => one);
+      if ([...others, document].join("").replace(/\s/gu, "").length > 10_240) throw fault(409, "LimitExceeded", `Maximum policy size of 10240 bytes exceeded for role ${role.name}`);
       role.policies.set(required(params, "PolicyName"), document);
       return {};
     },
     DeleteRolePolicy: (params) => {
-      const role = roles.get(params.RoleName) ?? (() => { throw noSuch("role", params.RoleName); })();
+      const role = roleOf(params.RoleName);
       if (!role.policies.delete(params.PolicyName)) throw noSuch("role policy", params.PolicyName);
+      return {};
+    },
+    ListRolePolicies: (params) => ({ PolicyNames: members([...roleOf(params.RoleName).policies.keys()]), IsTruncated: false }),
+    DeleteRole: (params) => {
+      const role = roleOf(params.RoleName);
+      if (role.policies.size > 0) throw fault(409, "DeleteConflict", "Cannot delete entity, must delete policies first.");
+      if ([...profiles.values()].some((profile) => profile.roles.includes(role.name))) throw fault(409, "DeleteConflict", "Cannot delete entity, must remove roles from instance profile first.");
+      roles.delete(role.name);
       return {};
     },
     GetRolePolicy: (params) => {
@@ -143,22 +170,35 @@ function createStandInData(world) {
       if (!document) throw noSuch("role policy", params.PolicyName);
       return { RoleName: role.name, PolicyName: params.PolicyName, PolicyDocument: encodeURIComponent(document) };
     },
-    GetInstanceProfile: (params) => {
-      const profile = profiles.get(params.InstanceProfileName) ?? (() => { throw noSuch("instance profile", params.InstanceProfileName); })();
-      return { InstanceProfile: profileView(profile) };
-    },
+    GetInstanceProfile: (params) => ({ InstanceProfile: profileView(profileOf(params.InstanceProfileName)) }),
     CreateInstanceProfile: (params) => {
       const name = required(params, "InstanceProfileName");
       if (profiles.has(name)) throw exists("Instance Profile", name);
-      const profile = { name, path: params.Path ?? "/", arn: iamArn("instance-profile", params.Path, name), roles: [], tags: tagsOfList(listOf(params.Tags, "member")) };
+      const profile = {
+        name, path: params.Path ?? "/", arn: iamArn("instance-profile", params.Path, name), created: world.now().getTime(), roleAdded: null, roles: [],
+        tags: tagsOfList(listOf(params.Tags, "member"))
+      };
       profiles.set(name, profile);
       return { InstanceProfile: profileView(profile) };
     },
     AddRoleToInstanceProfile: (params) => {
-      const profile = profiles.get(params.InstanceProfileName) ?? (() => { throw noSuch("instance profile", params.InstanceProfileName); })();
+      const profile = profileOf(params.InstanceProfileName);
       if (!roles.has(params.RoleName)) throw noSuch("role", params.RoleName);
       if (profile.roles.length > 0) throw fault(409, "LimitExceeded", "Cannot exceed quota for InstanceSessionsPerInstanceProfile: 1");
       profile.roles.push(params.RoleName);
+      profile.roleAdded = world.now().getTime();
+      return {};
+    },
+    RemoveRoleFromInstanceProfile: (params) => {
+      const profile = profileOf(params.InstanceProfileName);
+      if (!profile.roles.includes(params.RoleName)) throw noSuch("role", params.RoleName);
+      profile.roles = profile.roles.filter((name) => name !== params.RoleName);
+      return {};
+    },
+    DeleteInstanceProfile: (params) => {
+      const profile = profileOf(params.InstanceProfileName);
+      if (profile.roles.length > 0) throw fault(409, "DeleteConflict", "Cannot delete entity, must remove roles from instance profile first.");
+      profiles.delete(profile.name);
       return {};
     },
     GetUser: (params) => {
@@ -208,8 +248,21 @@ function createStandInData(world) {
     }
   };
   const profileView = (profile) => ({
-    InstanceProfileName: profile.name, Path: profile.path, Arn: profile.arn, Roles: members(profile.roles.map((name) => roleView(roles.get(name)))), Tags: members(keyValues(profile.tags))
+    InstanceProfileName: profile.name, Path: profile.path, Arn: profile.arn, CreateDate: new Date(profile.created).toISOString(),
+    Roles: members(profile.roles.map((name) => roleView(roles.get(name)))), Tags: members(keyValues(profile.tags))
   });
+
+  /**
+   * Whether ECS or EC2 sees a role, or an instance profile and the role in it, by its ARN at `at` (ms): made, and added,
+   * IAM_SETTLE_MS before. @param {string} arn @param {number} at
+   */
+  function seenAt(arn, at) {
+    const settled = (made) => made !== null && made <= at - IAM_SETTLE_MS;
+    const role = [...roles.values()].find((one) => one.arn === arn);
+    if (role) return settled(role.created);
+    const profile = [...profiles.values()].find((one) => one.arn === arn);
+    return Boolean(profile) && settled(profile.created) && settled(profile.roleAdded) && profile.roles.every((name) => settled(roles.get(name)?.created ?? null));
+  }
 
   /** The spec a machine's user data names, as the machine reads it (checked against its SHA-256), or why it can't. */
   function specAt(place) {
@@ -226,7 +279,7 @@ function createStandInData(world) {
     if (!role) return false;
     return [...role.policies.values()].some((document) => JSON.parse(document).Statement.some((statement) => statement.Effect === "Allow"
       && [statement.Action].flat().some((pattern) => matchesPattern(pattern, action))
-      && [statement.Resource].flat().some((pattern) => matchesPattern(pattern.replace(/:\*:/gu, `:${world.account}:`), resource))));
+      && [statement.Resource].flat().some((pattern) => matchesPattern(pattern, resource))));
   }
 
   // --- Secrets Manager ----------------------------------------------------------------------------------------------
@@ -522,9 +575,8 @@ function createStandInData(world) {
     throw s3Error(405, "MethodNotAllowed", "The specified method is not allowed against this resource.");
   }
 
-  /** Moves RDS on one step: creating, backing-up, then available; a change applied; a deletion done. A certificate of a domain whose records are in place is issued; new roles are seen. */
+  /** Moves RDS on one step: creating, backing-up, then available; a change applied; a deletion done. A certificate of a domain whose records are in place is issued. */
   function advance() {
-    for (const role of roles.values()) role.seen = true;
     for (const one of certificates.values()) if (one.status === "PENDING_VALIDATION" && validated.has(one.domain)) one.status = "ISSUED";
     for (const db of [...databases.values()]) {
       if (db.status === "creating") db.status = "backing-up";
@@ -552,8 +604,9 @@ function createStandInData(world) {
       listedBefore = on ? [...secrets.values()].map(listEntry) : null;
     },
     roleExists: (arn) => [...roles.values()].some((one) => one.arn === arn),
-    /** Whether a role is seen by AWS's other services: from the advance after IAM made it (IAM is eventually consistent). */
-    roleSeen: (arn) => [...roles.values()].some((one) => one.arn === arn && one.seen),
+    seenAt,
+    /** Whether a role is seen by AWS's other services now (seenAt): IAM is eventually consistent. */
+    roleSeen: (arn) => seenAt(arn, world.now().getTime()),
     objectExists: (bucket, key) => Boolean(buckets.get(bucket)?.objects.has(key)),
     specAt,
     certificateStatus: (arn) => certificates.get(arn)?.status ?? null,

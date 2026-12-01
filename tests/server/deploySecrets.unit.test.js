@@ -252,6 +252,31 @@ test("a Deploy stops naming each setting with the services that lack it; under i
   assert.deepEqual(given.secretRefsByService, Object.fromEntries(Object.entries(own).map(([id, names]) => [id, listed.filter((ref) => names.includes(ref.name))])));
 });
 
+test("a Deploy is refused before any change where a service would read more of Production's secrets than the provider lets one: those it runs now and those it is given, made ones too", async () => {
+  const provider = fakeProvider();
+  const secrets = productionSecretsOf({ ...provider.raw, readsMost: 3 });
+  assert.equal(secrets.readsMost, 3);
+  for (const name of ["SMTP_PASSWORD", "STRIPE_KEY"]) await secrets.set(name, SENTINEL);
+  const adapter = adapterOf(secrets);
+  const calls = provider.calls.length;
+  const tooMany = (options) => secretsBeforeDeploy({ ...BEFORE, adapter, ...options }).then(() => assert.fail("taken"), (thrown) => thrown);
+  // web: the generated secret, the setup code it makes, the mail password and Stripe's key, which no scope names.
+  const made = await tooMany({ asked: { makers: { SETUP_CODE: () => "setup" } } });
+  assert.deepEqual([made.code, made.status, made.details], ["production_secrets_too_many", 422, { service: "web", reads: 4, most: 3 }]);
+  assert.equal(made.message, "the stand-in reads at most 3 Production secrets per service: web would read 4 while this Deploy runs, those it runs now and those it "
+    + "is given. Give it fewer, then deploy to production.");
+  // Stripe's key to jobs instead: two each.
+  const asked = { scope: { STRIPE_KEY: ["jobs"] } };
+  assert.ok(await secretsBeforeDeploy({ ...BEFORE, adapter, asked }));
+  // jobs runs two of the secrets before: until this Deploy is live it reads those too.
+  const record = { ...BEFORE.record, items: { "service.jobs": { kind: "service", name: "jobs", id: "svc-jobs" } } };
+  const observed = [{ id: "svc-jobs", kind: "service", secretRevisions: { OLD_KEY: "1", OTHER_KEY: "2" } }];
+  const running = await tooMany({ asked, record, observed });
+  assert.deepEqual([running.code, running.details], ["production_secrets_too_many", { service: "jobs", reads: 4, most: 3 }]);
+  assert.deepEqual(provider.calls.slice(calls).map(([call]) => call), ["list", "list", "list"], "the provider is asked nothing but its list");
+  assert.throws(() => productionSecretsOf({ ...provider.raw, readsMost: 0 }), /whole number above 0/u);
+});
+
 test("a service is given references to its own secrets alone, and its values again where a revision of its own differs or the names it is given change", () => {
   const whole = [{ name: "JOBS_TOKEN", revision: "r1" }, { name: "SESSION_SECRET", revision: "r2" }, { name: "STRIPE_KEY", revision: "r3" }];
   const release = {
