@@ -302,6 +302,47 @@ test("on a phone, a link followed from Colleague's conversation shows what it op
   assert.equal(view.state.shown.value, true);
 });
 
+test("a link followed in Previous conversations hides them, keeping that conversation, and on a phone the conversation gives way too", async t => {
+  const view = mount(t, async url => {
+    if (url.includes("/history/page")) return { ok: true, id: "earlier", readOnly: true, pagination: { hasMoreBefore: false, nextBeforeTurnId: "" },
+      unconfirmedMessages: [], conversationLog: [{ turnId: "t1", assistant: { role: "assistant", text: "See [the report](/srv/state/drop-zone/q3.csv)." } }] };
+    if (url.includes("/history?")) return { ok: true, conversations: [{ conversationId: "earlier", archivedAt: "2026-11-30T09:00:00Z", unconfirmedCount: 0 }], nextOffset: null, hasMore: false };
+    return { ok: true, conversationId: "current", messages: [], status: "ready" };
+  });
+  await flush();
+  const follow = (href, init = {}) => view.state.followHistoryLink({ event: { button: 0, ...init }, href, text: "the report" });
+  view.state.open.value = true;
+  await view.state.loadHistory();
+  await view.state.readHistoryPage("earlier");
+  // Beside the page: a new-tab click keeps them; a followed link hides them, and the drawer stays.
+  follow("/srv/state/drop-zone/q3.csv", { ctrlKey: true });
+  assert.equal(view.state.historyOpen.value, true);
+  follow("/srv/state/drop-zone/q3.csv");
+  await flush();
+  assert.equal(view.state.historyOpen.value, false);
+  assert.equal(view.state.shown.value, true);
+  // The history button returns to the same earlier conversation, reading nothing again.
+  const reads = view.requests.length;
+  await view.state.reopenHistory();
+  assert.equal(view.state.historyOpen.value, true);
+  assert.equal(view.state.historyId.value, "earlier");
+  assert.equal(view.state.historyTurns.value.length, 1);
+  assert.equal(view.requests.length, reads);
+  // On a phone, the full-screen conversation under them gives way as well.
+  view.state.xs.value = true;
+  await flush();
+  follow("/srv/state/drop-zone/q3.csv");
+  await flush();
+  assert.equal(view.state.historyOpen.value, false);
+  assert.equal(view.state.shown.value, false);
+  // Closing them is the person's own: the history button then starts at the list.
+  await view.state.reopenHistory();
+  view.state.closeHistory();
+  await view.state.reopenHistory();
+  assert.equal(view.state.historyId.value, "");
+  assert.ok(view.requests.length > reads);
+});
+
 test("operation receipts open their exact target and prepare recovery without replaying an effect", async t => {
   const receipt = { id: "operation-one", actionId: "vibe64.sessions.rename", label: "Sessions rename", status: "unknown",
     error: "The outcome could not be verified. Inspect the target before requesting another execution.", canPrepareRetry: false,

@@ -38,6 +38,19 @@ function useColleagueHistory({ actorKey, requestColleague, isMounted }) {
     historyUnconfirmedDelivery.value = null;
     historyError.value = "";
   }
+  // Gives way to what a link in an earlier conversation opens, keeping that
+  // conversation for reopenHistory.
+  function hideHistory() {
+    historyOpen.value = false;
+  }
+  // Previous conversations: the earlier conversation that gave way to a link, else the list.
+  function reopenHistory() {
+    if (historyId.value && historyPages.value.length) {
+      historyOpen.value = true;
+      return Promise.resolve();
+    }
+    return loadHistory();
+  }
   async function loadHistory({ more = false } = {}) {
     if (historyLoading.value) return;
     const expectedActor = actorKey.value;
@@ -95,7 +108,8 @@ function useColleagueHistory({ actorKey, requestColleague, isMounted }) {
     }
   }
   return { historyOpen, historyLoading, historyError, historyConversations, historyHasMore, historyId, historyPages,
-    historyUnconfirmed, historyUnconfirmedDelivery, historyTurns, historyPagination, closeHistory, loadHistory, readHistoryPage };
+    historyUnconfirmed, historyUnconfirmedDelivery, historyTurns, historyPagination, closeHistory, hideHistory, loadHistory,
+    readHistoryPage, reopenHistory };
 }
 
 export { useColleagueHistory };
