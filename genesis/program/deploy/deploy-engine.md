@@ -1501,7 +1501,7 @@ refreshed once.
   profile, which what stops still uses (Fargate's tasks send their logs with
   it, a machine leaves the private names with it), go once a Deploy is live
   and no service of the deployment has them, of either kind. The two roles
-  every service shared before release 23, each reading all of the
+  every service shared before each had its own, each reading all of the
   deployment's secrets, stay while a service's running or starting revision
   (its PRIMARY or ACTIVE deployment's) or a group's current template uses
   them, and go, with the machines' instance profile, at the first live Deploy
