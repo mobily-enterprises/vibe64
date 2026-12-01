@@ -108,8 +108,6 @@ async function goalHarness(t, { root: sharedRoot = "", plannedRestart = false } 
   // While this file exists, the next goal command meets the AI account's limit it names: Claude's own
   // API-error message ends the turn at the usage limit (with its reset time) or out of credit.
   const limitPath = path.join(root, "next-goal-limit.json");
-  // While this file exists, a goal turn that meets the AI account's limit ends (Claude's result) only once it is gone.
-  const limitEndHoldPath = path.join(root, "hold-limit-end");
   // While this file exists, Claude's account status is the one it holds (another account, or signed out).
   const accountPath = path.join(root, "claude-account.json");
   // Written once the harness has read a goal active: a goal Claude compacts later in its turn compacts then, once.
@@ -236,16 +234,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
         message: { id: frame.uuid + '-limit', role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: limitText }] } };
       record(answer);
       emit(answer);
-      const end = () => emit({ type: 'result', subtype: 'success', is_error: true, result: limitText });
-      if (!existsSync(${JSON.stringify(limitEndHoldPath)})) {
-        end();
-        return;
-      }
-      const ending = setInterval(() => {
-        if (existsSync(${JSON.stringify(limitEndHoldPath)})) return;
-        clearInterval(ending);
-        end();
-      }, 10);
+      emit({ type: 'result', subtype: 'success', is_error: true, result: limitText });
       return;
     }
     // Later in a long turn Claude compacts its context, as its history saves it:
@@ -386,9 +375,6 @@ createInterface({ input: process.stdin }).on('line', async line => {
     removeSender() { senderRemoved = true; },
     options, store, warnings, actor, goalCommands, intent, turnActive, waitFor, trace,
     failNextStart: () => writeFile(failStartPath, ""),
-    /** The next goal turn that meets the AI account's limit ends only once `endLimitedTurn` lets it. */
-    holdLimitedTurnEnd: () => writeFile(limitEndHoldPath, ""),
-    endLimitedTurn: () => rm(limitEndHoldPath, { force: true }),
     /**
      * Claude's account from now on, as `claude auth status` reports it: another account, or signed out, which ends a
      * goal's turn at work with Claude Code's own refusal.
