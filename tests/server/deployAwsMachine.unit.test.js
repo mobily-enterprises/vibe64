@@ -211,3 +211,15 @@ test("the names job ends when its registration fails, so Docker starts it again,
   const [code] = await exited;
   assert.equal(code, 254);
 });
+
+test("a machine whose spec field can't be read starts no container, and fails", async (t) => {
+  // Read as an argument (the log group, the health path, the names job's image), jq's failure was an empty value and the
+  // machine went on: its container ran with an empty log group.
+  const isRun = (one) => one.command === "docker" && one.args[0] === "run";
+  const failed = await runMachine(t, specFor(false), undefined, {
+    jq: 'case " $* " in *" logGroup "*) echo "jq: error: cannot allocate memory" >&2; exit 5;; esac\nPATH="${PATH#*:}" exec jq "$@"'
+  });
+  assert.notEqual(failed.failed, null);
+  assert.match(failed.failed?.stderr ?? "", /cannot allocate memory/u);
+  assert.equal(failed.calls.some(isRun), false);
+});
