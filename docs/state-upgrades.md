@@ -2804,7 +2804,12 @@ naming each path, what would stop one of those renames: an entry in both
 halves, a link, a second name, an entry on another filesystem than
 `editor-private`, or a bundle's place in the building area already taken. The
 next apply finishes one stopped part way, gathering each bundle from where it
-stopped, its built half's folder gone or not.
+stopped, its built half's folder gone or not. This release's archiver finishes
+bundles in the building area too; one its editor left there part way (run
+before this upgrade applied) is gathered the same way, its private part, still
+waiting beside it, going inside it first, as the archiver's own finishing does,
+so no bundle takes its place without it. One that holds a private part already,
+with another beside it, is refused.
 
 Then it deletes the record, or this release's mark of its move. On state this
 release's move reached, there is no old copy, and only the mark goes. Nothing is

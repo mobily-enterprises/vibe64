@@ -698,16 +698,23 @@ async function archiveStragglers(systemRoot, ctx, recorded, privateInfo) {
     }
   }
   // A gathering an earlier run of this upgrade began, finished from where it stopped: its built half is gone once every
-  // entry has left it.
+  // entry has left it. This release's archiver, stopped while finishing a bundle there (privateArchiveBundles.js), leaves
+  // one with no built half either, and its private part may wait beside it: that part goes inside it first, as the
+  // archiver's own finishing does, so no bundle takes its place without it.
   for (const bundle of await bundlesIn(building)) {
     const built = await entryAt(path.join(systemRoot, ARCHIVES_FOLDER, bundle));
-    if (!built || built.isDirectory()) items.push({ kind: "partWay", bundle, start: false });
+    const part = Boolean(await entryAt(`${path.join(building, bundle)}.${PRIVATE_STATE_PART}`));
+    if (!built || built.isDirectory()) items.push({ kind: "partWay", bundle, start: false, part });
   }
   for (const item of items.filter(entry => entry.kind === "partWay")) {
     const built = path.join(systemRoot, ARCHIVES_FOLDER, item.bundle);
     const gathered = item.start ? path.join(kept, item.bundle) : path.join(building, item.bundle);
     const taken = new Set(await readdir(gathered));
-    for (const name of await namesIn(built)) {
+    const builtNames = await namesIn(built);
+    if (item.part && (taken.has(PRIVATE_STATE_PART) || builtNames.includes(PRIVATE_STATE_PART))) {
+      ctx.refused.push(`${path.join(EDITOR_PRIVATE_STATE_FOLDER, ARCHIVES_BUILDING_FOLDER, item.bundle)}: holds a private part, and another waits beside it`);
+    }
+    for (const name of builtNames) {
       const info = await lstat(path.join(built, name));
       if (taken.has(name)) ctx.refused.push(`${path.join(ARCHIVES_FOLDER, item.bundle, name)}: also in its private bundle`);
       else if (!info.isDirectory() && fileProblem(info)) ctx.refused.push(`${path.join(ARCHIVES_FOLDER, item.bundle, name)}: ${fileProblem(info)}`);
@@ -744,6 +751,10 @@ async function gatherStragglers(systemRoot, items, step) {
     for (const name of names) {
       await renameInto(systemRoot, path.join(built, name), path.join(assembling, name));
       await step(`removal: ${path.join(ARCHIVES_FOLDER, item.bundle, name)}`);
+    }
+    if (item.part) {
+      await renameInto(systemRoot, `${assembling}.${PRIVATE_STATE_PART}`, path.join(assembling, PRIVATE_STATE_PART));
+      await step(`removal: ${path.join(ARCHIVES_FOLDER, item.bundle)} private part inside`);
     }
     await syncDirectory(assembling);
     // Gone already where an earlier run stopped after removing it.
