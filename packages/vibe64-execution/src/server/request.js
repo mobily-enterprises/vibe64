@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 
 import {
   envRecord,
@@ -23,6 +24,7 @@ const VIBE64_COMMAND_ACTORS = Object.freeze([
 // A host may run an application under its own registered OS account instead of
 // the editor's account; only that host's privileged helper can switch to it.
 const STAGING_ACCOUNT_PATTERN = /^[a-z_][a-z0-9_-]{0,31}$/u;
+const VIEW_FIELDS = Object.freeze(["hide", "read", "write"]);
 const VIBE64_COMMAND_PURPOSES = Object.freeze([
   "account",
   "assistant",
@@ -458,10 +460,28 @@ function normalizeVibe64CommandRequest(input = {}) {
       "vibe64_command_service_folder_invalid"
     );
   }
+  // The folders of the daemon's state the command's unit sees, on a host whose helper starts each command in a unit of
+  // its own: the daemon's home, the workspace's folders and each `hide` folder are empty there but for the `write` and
+  // `read` folders bound back (its session's source and temporary folder, its own helpers and attachments), checked by
+  // the helper (executionView.js). Only the editor's own account's commands name one, the daemon's or a session's
+  // (`app`), never a person's or a Staging account's; the helper refuses a kind it does not cover.
+  const view = request.view ?? null;
+  if (view !== null && (typeof view !== "object" || Array.isArray(view) ||
+      Object.keys(view).some((field) => !VIEW_FIELDS.includes(field)) ||
+      VIEW_FIELDS.some((field) => view[field] !== undefined && (!Array.isArray(view[field]) ||
+        view[field].some((folder) => typeof folder !== "string" || !folder.startsWith("/") || /[\r\n\0]/u.test(folder)))) ||
+      !["app", "daemon"].includes(request.actor ?? "daemon") || stagingAccount)) {
+    throw commandRequestError(
+      "A command's view belongs only to the workspace daemon's own commands: lists of absolute hide, read and write folders.",
+      "vibe64_command_view_invalid"
+    );
+  }
   return {
     actor: normalizeEnum(request.actor, VIBE64_COMMAND_ACTORS, "daemon", "actor"),
     stagingAccount,
     serviceFolder,
+    view: view && Object.fromEntries(VIEW_FIELDS.map((field) => [field,
+      [...new Set((view[field] ?? []).map((folder) => path.resolve(folder)))]])),
     allowedRoots: normalizeAbsolutePaths(request.allowedRoots),
     args: normalizeCommandArgs(request.args, {
       mode

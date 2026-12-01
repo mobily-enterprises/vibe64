@@ -10,6 +10,7 @@ async function loadProjectExecutionEnvRecords({
   prepare = false,
   reusePrepared = false,
   includeResourceConfiguration = false,
+  includeResourceFolders = false,
   project = {},
   session = {},
   target = ""
@@ -20,19 +21,23 @@ async function loadProjectExecutionEnvRecords({
   if (typeof resolveEnvironment !== "function") {
     return {
       runtimeConfigEnv: {},
-      ...(includeResourceConfiguration ? { resourceConfigurationFingerprint: null } : {})
+      ...(includeResourceConfiguration ? { resourceConfigurationFingerprint: null } : {}),
+      ...(includeResourceFolders ? { resourceFolders: { read: [], write: [] } } : {})
     };
   }
   const sessionId = String(session.sessionId || "").trim();
   const env = await resolveEnvironment.call(project, {
     ...(includeResourceConfiguration ? { includeResourceConfiguration: true } : {}),
+    ...(includeResourceFolders ? { includeResourceFolders: true } : {}),
     ...(reusePrepared ? { reusePrepared: true } : {}),
     ...(sessionId ? { sessionId } : {}),
     ...(sessionId ? { session } : {}),
     target: String(target || "").trim()
   });
   return {
-    runtimeConfigEnv: executionEnvRecord(includeResourceConfiguration ? env.environment : env),
+    runtimeConfigEnv: executionEnvRecord(includeResourceConfiguration || includeResourceFolders ? env.environment : env),
+    // The folders of the host's managed resource files, which a session's viewed executions get back.
+    ...(includeResourceFolders ? { resourceFolders: env.resourceFolders || { read: [], write: [] } } : {}),
     ...(includeResourceConfiguration && Object.hasOwn(env, "resourcePreparation")
       ? { resourcePreparation: env.resourcePreparation } : {}),
     ...(includeResourceConfiguration ? { resourceConfigurationFingerprint: env.resourceConfigurationFingerprint ?? null } : {})
