@@ -2,6 +2,7 @@ import { HOST_REGIONS, SERVICE_SETTINGS, previousTagNames } from "./standIn/cata
 import { createStandInHosted } from "./standIn/hosted.js";
 import { createStandInMachines } from "./standIn/machines.js";
 import { createStandInNetwork } from "./standIn/network.js";
+import { createStandInOverview } from "./standIn/overview.js";
 import { prices } from "./standIn/prices.js";
 import { createStandInReleases } from "./standIn/releases.js";
 import { createStandInSecrets } from "./standIn/secrets.js";
@@ -19,7 +20,8 @@ import { createStandInSignRequests } from "./standIn/signRequests.js";
 // read with their use as mobilynet's readQuotas answers them, and a monthly spending cap that refuses new creates and
 // scale-ups (M13); and tags on App Services and hosted services, as mobilynet has them since its tags change (its
 // docs/stages/tags.md): `tags` in a create's or a change's body and in every answer, a list filtered by `tag=name:value`,
-// and tags' previous name, `labels` in a body or `label=` in a query, refused `422` under that name. A signed
+// and tags' previous name, `labels` in a body or `label=` in a query, refused `422` under that name. A project's
+// overview answers what its lists answer in one read, made from those lists' answers (standIn/overview.js). A signed
 // release's part too: a project's machines and their apps, its release keys, and a prebuilt release of a machine's app,
 // checked at once and moved to as mobilynet does (standIn/machines.js, releases.js prebuilt), and the sign request that
 // asks the release key's holder to sign its manifest on their own device (standIn/signRequests.js), whose signers and
@@ -62,6 +64,9 @@ import { createStandInSignRequests } from "./standIn/signRequests.js";
 //   switchBack         a machine's app moving to a prebuilt release fails its check, and its host switches it back to
 //                      the version it ran: `true`, `check_failed`; `{ code, message }`, that failure in its lastFailure
 //   hostNotUpdated     a machine's server runs an older host agent: a prebuilt release answers `409 host_not_updated`
+//   noOverview         mobilynet before its project overview: `GET /v1/projects/{p}/overview` answers `404`, as a route
+//                      it has none of
+//   overviewTooLarge   a project's overview answers `409 overview_too_large`, as one past 1,000 App Services does
 //
 // Every request is kept in order (`requests()`: its method, path, query, Idempotency-Key, JSON body or upload's
 // SHA-256, and the status and error code it got), so a test can see what was asked and of what.
@@ -84,7 +89,7 @@ const QUOTAS = Object.freeze(Object.keys(DEFAULT_LIMITS));
 const QUOTA_UNITS = Object.freeze({ machines: "machines", vcpus: "vCPU", memoryGib: "GiB of RAM", diskGib: "GiB of data disk" });
 const FAULTS = Object.freeze([
   "down", "noCapacity", "instancesUnhealthy", "neverBoots", "releaseBuildFails", "buildsWait", "instantBuilds", "releaseTaskFails", "olderHost",
-  "switchBack", "hostNotUpdated"
+  "switchBack", "hostNotUpdated", "noOverview", "overviewTooLarge"
 ]);
 // The bodies the stand-in reads as an upload's bytes: a release's tarball, gzip or (a prebuilt release) plain.
 const UPLOAD_TYPES = Object.freeze(["application/gzip", "application/x-tar"]);
@@ -269,6 +274,7 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
   const secrets = createStandInSecrets(world, { declarationsTaking: services.declarationsTaking, machineApp: machines.appOf });
   services.useHooks({ appSecretsOf: secrets.takenOf });
   const signing = createStandInSignRequests(world, { releaseKeysOf: machines.releaseKeysOf, projectName: (id) => projects.get(id)?.name ?? id });
+  const overview = createStandInOverview(world, { route: (request) => routed(request), appsOf: secrets.appsOf, projectName: (id) => projects.get(id).name });
 
   /**
    * Moves everything one step on: releases build, services refresh, hosted services boot, links turn active, machines'
@@ -447,9 +453,18 @@ function createMobilynetStandIn({ now = () => new Date(), autoAdvance = false, s
     const previous = previousTagNames(body, params);
     if (previous) return invalid(previous);
     if (autoAdvance) advance();
-    const request = { method, path, params, body, idempotencyKey, contentSha256, release, caller, authenticatorCode };
+    return routed({ method, path, params, body, idempotencyKey, contentSha256, release, caller, authenticatorCode });
+  }
+
+  /**
+   * A request whose key was checked, answered `{ status, body }` by what it is about (a project's overview asks its
+   * lists here too).
+   * @param {{ method: string, path: string, params: URLSearchParams, body?: any, idempotencyKey?: string, contentSha256?: string, release?: string, caller: any, authenticatorCode?: string }} request
+   */
+  function routed(request) {
+    const { method, path, params, body, caller } = request;
     const answered = secrets.request(request) ?? network.request(request) ?? services.request(request) ?? hosted.request(request)
-      ?? machines.request(request) ?? signing.request(request);
+      ?? machines.request(request) ?? signing.request(request) ?? overview.request(request);
     if (answered) return answered;
     if (/^\/v1\/leases(\/[^/]+)?$/u.test(path)) return leaseRequest(method, path, body, caller) ?? world.notFound("route");
     const buildLog = method === "GET" ? BUILD_LOG_PATH.exec(path) : null;

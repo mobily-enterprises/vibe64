@@ -278,6 +278,15 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
     return Object.fromEntries([...(appSecrets.get(appKey(projectId, app)) ?? new Map())].map(([name, one]) => [name, { value: one.value, revision: one.id }]));
   }
 
+  /**
+   * The apps of a project holding secrets, by name, whose lists a project's overview reads (overview.js).
+   * @param {string} projectId @returns {string[]}
+   */
+  function appsOf(projectId) {
+    const prefix = appKey(projectId, "");
+    return [...appSecrets].filter(([key, held]) => key.startsWith(prefix) && held.size > 0).map(([key]) => key.slice(prefix.length)).sort();
+  }
+
   const controls = Object.freeze({
     /** A project's app secrets with their values, for tests. @param {string} projectId @param {string} app */
     app: (projectId, app) => Object.fromEntries([...(appSecrets.get(appKey(projectId, app)) ?? new Map())].map(([name, one]) => [name, { ...one }])),
@@ -287,7 +296,7 @@ function createStandInSecrets(world, { declarationsTaking, machineApp }) {
     restore: (vpsId, app, name, value, { setAt = null } = {}) => heldOf(machineSecrets, appKey(vpsId, app)).set(name, { value, setAt })
   });
 
-  return Object.freeze({ request, takenOf, controls });
+  return Object.freeze({ request, takenOf, appsOf, controls });
 }
 
 export { createStandInSecrets };
