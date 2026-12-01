@@ -21,10 +21,10 @@ import { world } from "./vibe64DeployStandInHelpers.js";
 
 // A Deploy whose Production secrets the provider holds (steps.js deploy's `secrets`), through the engine against
 // mobilynet's stand-in: the provider's list read once and its hash checked, a missing name stopping the Deploy before
-// any change, the generated secrets and the setup code made once at the provider, services given the app's secrets as
-// their refreshes start (never a value of their own), a Set reaching Production at the next Deploy, and release A's
-// first Deploy taking the services' own copies off once. No value is in a report, the record, the request log or
-// onRequest's entries.
+// any change, the generated secrets and the setup code made once at the provider, each service given its own secrets as
+// its refresh starts (never a value of its own), a Set reaching Production at the next Deploy, and release A's first
+// Deploy taking the services' own copies off once. No value is in a report, the record, the request log or onRequest's
+// entries. AWS and Google, which wire exactly the references a service is given, show each service given its own alone.
 
 const network = refuseNetwork();
 const DOMAIN = "memobot.example.com";
@@ -99,16 +99,17 @@ test("a Deploy stops before any change, naming each setting a supplied resource 
   const stack = stackOf([...MEMOBOT_RESOURCES, MAIL]);
   const before = parts.standIn.requests().length;
   const error = await refusedWith(parts.run({ record: parts.record, commit: "c1", stack, secrets: {} }));
-  assert.deepEqual([error.code, error.details?.missing], ["production_secrets_missing", ["SMTP_HOST", "SMTP_PASSWORD"]], error.stack);
-  assert.match(error.message, /SMTP_HOST, SMTP_PASSWORD/u);
+  assert.deepEqual([error.code, error.details?.missing], ["production_secrets_missing", [{ name: "SMTP_HOST", services: ["web"] }, { name: "SMTP_PASSWORD", services: ["web"] }]], error.stack);
+  assert.match(error.message, /SMTP_HOST \(for web\), SMTP_PASSWORD \(for web\)/u);
   assert.deepEqual(writesAfter(parts, before), [], "nothing was made, set or changed");
   assert.deepEqual(parts.standIn.secrets.app(parts.projectId, "memobot"), {}, "no generated secret was made either");
 
-  // The host in the Env, the password at the provider: the Deploy goes live, every service given the password. A plain
-  // entry under the same name is the provider's to give alone (one writer per name): no service holds a copy of it.
+  // The host in the Env, the password at the provider and its scope naming both services: the Deploy goes live, each
+  // given the password. A plain entry under the same name is the provider's to give alone (one writer per name): no
+  // service holds a copy of it.
   await parts.secrets.set("SMTP_PASSWORD", "smtp-password-1", { idempotencyKey: "smtp" });
   const live = await parts.run({
-    record: parts.record, commit: "c1", stack, secrets: {}, env: { ...PLAIN_ENV, SMTP_HOST: "smtp.example.com", SMTP_PASSWORD: "plain-copy" },
+    record: parts.record, commit: "c1", stack, secrets: { scope: { SMTP_PASSWORD: ["web", "computers"] } }, env: { ...PLAIN_ENV, SMTP_HOST: "smtp.example.com", SMTP_PASSWORD: "plain-copy" },
     records: [...PLAIN_RECORDS, { key: "SMTP_HOST", secret: false }, { key: "SMTP_PASSWORD", secret: false }]
   });
   assert.equal(live.outcome, "live", live.message);
@@ -127,10 +128,12 @@ test("a Deploy makes each generated secret and the setup code it lacks once at t
   for (const name of GENERATED) assert.match(held[name].value, /^[A-Za-z0-9_-]{43}$/u, name);
   assert.deepEqual(parts.reports.filter((event) => event.kind === "secrets").map((event) => event.made), [[...GENERATED, "AUTH_LOCAL_SETUP_CODE"].sort()]);
 
-  // Every service runs every secret, as the app's: none holds a value of its own, and the record names none.
+  // Each service runs its own: web every secret, computers the generated ones (the setup code and Stripe's key, which
+  // no scope names, are the public service's alone). None holds a value of its own, and the record names none.
+  const own = { web: Object.keys(held), computers: GENERATED };
   for (const service of ["web", "computers"]) {
     for (const instance of liveOf(parts, first.record, service)) {
-      for (const [name, one] of Object.entries(held)) assert.equal(instance.environment[name], one.value, `${service} ${name}`);
+      for (const name of own[service]) assert.equal(instance.environment[name], held[name].value, `${service} ${name}`);
     }
     assert.deepEqual(ownSecrets(parts, first.record, service), []);
     assert.deepEqual(first.record.items[`service.${service}`].settingNames.filter((name) => Object.hasOwn(held, name)), []);
@@ -146,25 +149,26 @@ test("a Deploy makes each generated secret and the setup code it lacks once at t
   assert.deepEqual(parts.standIn.secrets.app(parts.projectId, "memobot"), held);
 });
 
-test("a Set between Deploys reaches no running instance; the next Deploy rolls every service onto it, and the one after changes nothing", async () => {
+test("a Set between Deploys reaches no running instance; the next Deploy rolls the services it goes to onto it, and the one after changes nothing", async () => {
   const parts = setup();
   await parts.secrets.set("STRIPE_SECRET_KEY", "sk_first", { idempotencyKey: "stripe-1" });
   const first = await parts.run({ record: parts.record, commit: "c1", secrets: {} });
   assert.equal(first.outcome, "live", first.message);
-  const stripeOf = (record) => ["web", "computers"].flatMap((service) => liveOf(parts, record, service).map((one) => one.environment.STRIPE_SECRET_KEY));
+  // Stripe's key, which no scope names, is the public service's alone.
+  const stripeOf = (record) => liveOf(parts, record, "web").map((one) => one.environment.STRIPE_SECRET_KEY);
 
   const second = await parts.secrets.set("STRIPE_SECRET_KEY", "sk_second", { idempotencyKey: "stripe-2" });
   for (let step = 0; step < 10; step += 1) parts.standIn.advance();
-  assert.deepEqual(stripeOf(first.record), Array(4).fill("sk_first"), "a Set waits for the next Deploy");
+  assert.deepEqual(stripeOf(first.record), Array(2).fill("sk_first"), "a Set waits for the next Deploy");
 
   const before = parts.standIn.requests().length;
   const rolled = await parts.run({ record: first.record, commit: "c1", secrets: {} });
   assert.equal(rolled.outcome, "live", rolled.message);
-  assert.deepEqual(stripeOf(rolled.record), Array(4).fill("sk_second"));
-  assert.deepEqual(writesAfter(parts, before).map(([method, path]) => `${method} ${path.replace(/svc_s\d+/u, "<id>")}`),
-    ["PUT /v1/services/<id>/settings", "PUT /v1/services/<id>/settings"], "a settings refresh of each service, the release kept");
-  const revisions = (await parts.adapter.inventory()).filter((one) => one.kind === "service").map((one) => one.secretRevisions.STRIPE_SECRET_KEY);
-  assert.deepEqual(revisions, [second.revision, second.revision]);
+  assert.deepEqual(stripeOf(rolled.record), Array(2).fill("sk_second"));
+  const web = rolled.record.items["service.web"].id;
+  assert.deepEqual(writesAfter(parts, before), [["PUT", `/v1/services/${web}/settings`]], "a settings refresh of web alone, the release kept");
+  const revisions = (await parts.adapter.inventory()).filter((one) => one.id === web).map((one) => one.secretRevisions.STRIPE_SECRET_KEY);
+  assert.deepEqual(revisions, [second.revision]);
 
   const after = parts.standIn.requests().length;
   const same = await parts.run({ record: rolled.record, commit: "c1", secrets: {} });
@@ -187,9 +191,7 @@ test("a Set while a Deploy runs reaches the services through the refreshes it st
   const second = await parts.run({ record: first.record, commit: "c2", secrets: {}, pause });
   assert.equal(second.outcome, "live", second.message);
   assert.ok(second.steps.filter((step) => step.startsWith("putSettings")).length <= 2, second.steps.join("\n"));
-  for (const service of ["web", "computers"]) {
-    assert.deepEqual(liveOf(parts, second.record, service).map((one) => one.environment.STRIPE_SECRET_KEY), ["sk_during", "sk_during"]);
-  }
+  assert.deepEqual(liveOf(parts, second.record, "web").map((one) => one.environment.STRIPE_SECRET_KEY), ["sk_during", "sk_during"]);
   const third = await parts.run({ record: second.record, commit: "c2", secrets: {} });
   assert.equal(third.outcome, "live", third.message);
   assert.deepEqual(third.steps.filter((step) => /^(putSettings|releaseService|createService)\b/u.test(step)), []);
@@ -251,7 +253,7 @@ const WORKERS_SETUP = "workerssetupsentinel5e1a9c";
 /** The steps of a Deploy that give a service its values or a release: none where the provider runs what was listed. */
 const givingSteps = (done) => done.steps.filter((step) => /^(putSettings|releaseService|createService|uploadRelease)\b/u.test(step));
 
-test("AWS through the engine: each secret made once and given at its listed version, a Set rolled at the next Deploy, VIBE64DEPLOYED on what runs", async () => {
+test("AWS through the engine: each secret made once and given at its listed version to its own services alone, a Set rolled where it goes, a scope's change reaching the service it adds or takes away, VIBE64DEPLOYED on what runs", async () => {
   const { standIn, client, adapter, run, record } = awsWorld();
   const secrets = adapter.secretsOf({ deploymentId: record.deploymentId, app: record.app });
   await secrets.set("MAIL_PASSWORD", "mail-first", { idempotencyKey: "mail-1" });
@@ -263,7 +265,8 @@ test("AWS through the engine: each secret made once and given at its listed vers
   const describe = (name) => client.json("secretsmanager", "DescribeSecret", { SecretId: `vibe64/${record.deploymentId}/secrets/${name}` });
   const listed = await secrets.list();
   assert.deepEqual(listed.map((one) => one.name), WORKERS_SECRETS);
-  assert.deepEqual([running("MAIL_PASSWORD"), running("SETUP_CODE")], [["mail-first", "mail-first"], [WORKERS_SETUP, WORKERS_SETUP]]);
+  // The generated secret is every service's; the setup code and the mail password, which no scope names, web's alone.
+  assert.deepEqual([running("MAIL_PASSWORD"), running("SETUP_CODE")], [["mail-first", undefined], [WORKERS_SETUP, undefined]]);
   const [session] = running("SESSION_SECRET");
   assert.match(session, /^[A-Za-z0-9_-]{43}$/u);
   assert.deepEqual(running("SESSION_SECRET"), [session, session]);
@@ -274,18 +277,27 @@ test("AWS through the engine: each secret made once and given at its listed vers
 
   const second = await secrets.set("MAIL_PASSWORD", "mail-second", { idempotencyKey: "mail-2" });
   for (let step = 0; step < 10; step += 1) standIn.advance();
-  assert.deepEqual(running("MAIL_PASSWORD"), ["mail-first", "mail-first"], "a Set waits for the next Deploy");
+  assert.deepEqual(running("MAIL_PASSWORD"), ["mail-first", undefined], "a Set waits for the next Deploy");
   const rolled = await run({ record: first.record, commit: "c1", ...WORKERS_PLAIN, secrets: {} });
   assert.equal(rolled.outcome, "live", rolled.message);
-  assert.deepEqual(running("MAIL_PASSWORD"), ["mail-second", "mail-second"]);
+  assert.deepEqual(givingSteps(rolled), ["putSettings web"], "workers, which isn't given the mail password, runs on");
+  assert.deepEqual(running("MAIL_PASSWORD"), ["mail-second", undefined]);
   assert.deepEqual(running("SESSION_SECRET"), [session, session], "a generated secret is made once");
   assert.deepEqual((await describe("MAIL_PASSWORD")).VersionIdsToStages[second.revision], ["AWSCURRENT", "VIBE64DEPLOYED"]);
-  const same = await run({ record: rolled.record, commit: "c1", ...WORKERS_PLAIN, secrets: {} });
+
+  // The host's scope gives the mail password to workers too, then takes it away: each reaches workers alone.
+  const widened = await run({ record: rolled.record, commit: "c1", ...WORKERS_PLAIN, secrets: { scope: { MAIL_PASSWORD: ["web", "workers"] } } });
+  assert.equal(widened.outcome, "live", widened.message);
+  assert.deepEqual([givingSteps(widened), running("MAIL_PASSWORD")], [["putSettings workers"], ["mail-second", "mail-second"]]);
+  const narrowed = await run({ record: widened.record, commit: "c1", ...WORKERS_PLAIN, secrets: {} });
+  assert.equal(narrowed.outcome, "live", narrowed.message);
+  assert.deepEqual([givingSteps(narrowed), running("MAIL_PASSWORD")], [["putSettings workers"], ["mail-second", undefined]]);
+  const same = await run({ record: narrowed.record, commit: "c1", ...WORKERS_PLAIN, secrets: {} });
   assert.equal(same.outcome, "live", same.message);
   assert.deepEqual(givingSteps(same), []);
 });
 
-test("Google through the engine: each secret made once and given at its listed version, a Set rolled at the next Deploy, older versions destroyed once live", async () => {
+test("Google through the engine: each secret made once and given at its listed version to its own services alone, a Set rolled where it goes, a scope's change reaching the service it adds or takes away, older versions destroyed once live", async () => {
   const { standIn, adapter, run, record } = googleWorld();
   const secrets = adapter.secretsOf({ deploymentId: record.deploymentId, app: record.app });
   await secrets.set("MAIL_PASSWORD", "mail-first", { idempotencyKey: "mail-1" });
@@ -294,19 +306,30 @@ test("Google through the engine: each secret made once and given at its listed v
   const running = (name) => ["shop-web", "shop-workers"].map((service) => standIn.environmentOf(service)[name]);
   const versions = (name) => standIn.platform.secretVersions(`${record.deploymentId}-${name}`).map((one) => [one.version, one.state]);
   assert.deepEqual((await secrets.list()).map((one) => one.name), WORKERS_SECRETS);
-  assert.deepEqual([running("MAIL_PASSWORD"), running("SETUP_CODE")], [["mail-first", "mail-first"], [WORKERS_SETUP, WORKERS_SETUP]]);
+  // The generated secret is every service's; the setup code and the mail password (its Env entry declares it web's), web's alone.
+  assert.deepEqual([running("MAIL_PASSWORD"), running("SETUP_CODE")], [["mail-first", undefined], [WORKERS_SETUP, undefined]]);
   const [session] = running("SESSION_SECRET");
   assert.match(session, /^[A-Za-z0-9_-]{43}$/u);
+  assert.deepEqual(running("SESSION_SECRET"), [session, session]);
   // No service holds a secret of its own (`<service>-<NAME>`): each runs the deployment's.
   assert.deepEqual(standIn.platform.secrets().map((one) => one.name.split("/").pop()).filter((id) => id.endsWith("SESSION_SECRET")), [`${record.deploymentId}-SESSION_SECRET`]);
 
   await secrets.set("MAIL_PASSWORD", "mail-second", { idempotencyKey: "mail-2" });
-  assert.deepEqual(running("MAIL_PASSWORD"), ["mail-first", "mail-first"], "a Set waits for the next Deploy");
+  assert.deepEqual(running("MAIL_PASSWORD"), ["mail-first", undefined], "a Set waits for the next Deploy");
   const rolled = await run({ record: first.record, commit: "c1", env: WORKERS_PLAIN.env, secrets: {} });
   assert.equal(rolled.outcome, "live", rolled.message);
-  assert.deepEqual([running("MAIL_PASSWORD"), running("SESSION_SECRET")], [["mail-second", "mail-second"], [session, session]]);
+  assert.deepEqual(givingSteps(rolled), ["putSettings web"], "workers, which isn't given the mail password, runs on");
+  assert.deepEqual([running("MAIL_PASSWORD"), running("SESSION_SECRET")], [["mail-second", undefined], [session, session]]);
   assert.deepEqual(versions("MAIL_PASSWORD"), [["1", "DESTROYED"], ["2", "ENABLED"]]);
-  const same = await run({ record: rolled.record, commit: "c1", env: WORKERS_PLAIN.env, secrets: {} });
+
+  // The host's scope gives the mail password to workers too, then takes it away: each reaches workers alone.
+  const widened = await run({ record: rolled.record, commit: "c1", env: WORKERS_PLAIN.env, secrets: { scope: { MAIL_PASSWORD: ["workers"] } } });
+  assert.equal(widened.outcome, "live", widened.message);
+  assert.deepEqual([givingSteps(widened), running("MAIL_PASSWORD")], [["putSettings workers"], ["mail-second", "mail-second"]]);
+  const narrowed = await run({ record: widened.record, commit: "c1", env: WORKERS_PLAIN.env, secrets: {} });
+  assert.equal(narrowed.outcome, "live", narrowed.message);
+  assert.deepEqual([givingSteps(narrowed), running("MAIL_PASSWORD")], [["putSettings workers"], ["mail-second", undefined]]);
+  const same = await run({ record: narrowed.record, commit: "c1", env: WORKERS_PLAIN.env, secrets: {} });
   assert.equal(same.outcome, "live", same.message);
   assert.deepEqual(givingSteps(same), []);
 });
