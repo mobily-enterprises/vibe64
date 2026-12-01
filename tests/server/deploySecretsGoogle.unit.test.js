@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { createGoogleClient } from "../../packages/vibe64-deploy/src/adapters/google/client.js";
 import { createGoogleAdapter } from "../../packages/vibe64-deploy/src/adapters/google/index.js";
+import { accountIdOf } from "../../packages/vibe64-deploy/src/adapters/google/names.js";
 import { createGoogleStandIn } from "../../packages/vibe64-deploy/src/adapters/google/standIn.js";
 import { labelsFor } from "../../packages/vibe64-deploy/src/record.js";
 import { workersStack } from "../fixtures/deployWorkersApp.js";
@@ -263,6 +264,24 @@ test("Google: once live, every version but the pinned and the latest is destroye
   const failed = await settle(standIn, adapter, ids[0]);
   assert.equal(failed.state, "failed");
   assert.match(failed.error.message, /versions\/1\] is in DESTROYED state/u);
+});
+
+test("Google: once live, a deleted service's binding, which Google names deleted:, is taken off the deployment's secrets; the others' stay", async () => {
+  const { standIn, adapter, run, record } = googleWorld();
+  const secrets = adapter.secretsOf({ deploymentId: record.deploymentId, app: record.app });
+  await secrets.set("MAIL_PASSWORD", "mail-1", { idempotencyKey: "mail-1" });
+  const first = await run({ record, commit: "c1", env: { MAX_JOBS: "8" }, secrets: { makers: { SETUP_CODE: () => "setupsentinel4d2e" } } });
+  assert.equal(first.outcome, "live", first.message);
+  const readers = (name) => (standIn.policy(`secrets/${record.deploymentId}-${name}`).bindings ?? [])
+    .filter((binding) => binding.role === "roles/secretmanager.secretAccessor").flatMap((binding) => binding.members).sort();
+  const accountOf = (service) => `serviceAccount:${accountIdOf(service)}@${standIn.project}.iam.gserviceaccount.com`;
+  assert.deepEqual(readers("SESSION_SECRET"), [accountOf("shop-web"), accountOf("shop-workers")].sort());
+  const workers = (await adapter.inventory()).find((one) => one.name === "shop-workers");
+  await adapter.deleteService(workers.id);
+  assert.match(readers("SESSION_SECRET").find((member) => member !== accountOf("shop-web")) ?? "", /^deleted:serviceAccount:/u);
+  await secrets.deployed(await secrets.list());
+  assert.deepEqual(readers("SESSION_SECRET"), [accountOf("shop-web")]);
+  assert.deepEqual(readers("MAIL_PASSWORD"), [accountOf("shop-web")]);
 });
 
 test("Google: Production's secrets reached no network", () => {
