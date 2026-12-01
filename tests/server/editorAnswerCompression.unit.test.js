@@ -4,7 +4,7 @@
 // that accepts it. Streams, already encoded answers, partial content, binary types and HTML pages, which JSKIT's
 // kernel rewrites after the editor's own hooks, go out as they are.
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -25,10 +25,13 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><title>
 }</head><body><div id="app"></div></body></html>`;
 // The tag JSKIT's kernel writes into every HTML page the server sends (registerAppEnvironmentPage), naming APP_ENV.
 const APP_ENVIRONMENT_META = /<meta name="jskit-app-environment" content="[a-z]+">/u;
+// Each editor's folder, which its test's end removes whole.
+const editorRoots = [];
 
 /** The editor's server on an app root of its own, with routes standing for each kind of answer. */
 async function startEditor(t) {
   const root = await mkdtemp(path.join(tmpdir(), "vibe64-answer-compression-"));
+  editorRoots.push(root);
   t.after(() => rm(root, { force: true, recursive: true }));
   const appRoot = path.join(root, "app");
   await mkdir(appRoot);
@@ -98,4 +101,11 @@ test("a page the editor sends a browser that accepts gzip decodes whole, with th
   assert.match(html, APP_ENVIRONMENT_META, "the page names the app's environment");
   assert.equal(html.replace(APP_ENVIRONMENT_META, ""), PAGE, "the page is the build's, with only that tag added");
   assert.equal(Number(page.headers["content-length"]), page.rawPayload.length);
+});
+
+// The editor writes its run's record below its folder as it starts and again as it stops, so a test that removed the
+// folder before the editor stopped raced those writes (ENOTEMPTY on a busy host) and left the folder behind.
+test("each editor's folder is gone once its test has ended", async () => {
+  assert.ok(editorRoots.length > 0);
+  for (const root of editorRoots) await assert.rejects(stat(root), { code: "ENOENT" }, root);
 });

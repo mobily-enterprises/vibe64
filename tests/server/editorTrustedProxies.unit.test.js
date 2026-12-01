@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -17,6 +17,8 @@ const VISITOR = "198.51.100.7";
 // An address that is neither loopback nor the edge: a request that reached the machine some other way.
 const ELSEWHERE = "192.0.2.9";
 const PROXY_SETTINGS = Object.freeze(["TRUSTED_PROXIES", "MOBILYNET_EDGE_ADDRESSES"]);
+// Each editor's folder, which its test's end removes whole.
+const editorRoots = [];
 const COMPOSED = Object.freeze({
   authRequired: false,
   local: false,
@@ -33,6 +35,7 @@ const COMPOSED = Object.freeze({
  */
 async function editorWith(t, settings) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-editor-proxies-"));
+  editorRoots.push(root);
   const before = Object.fromEntries(PROXY_SETTINGS.map((name) => [name, process.env[name]]));
   t.after(async () => {
     for (const [name, value] of Object.entries(before)) {
@@ -93,4 +96,11 @@ test("TRUSTED_PROXIES, the app owner's choice, wins over the edge mobilynet name
 
 test("an edge address that is not one plain address stops the editor's start, naming MOBILYNET_EDGE_ADDRESSES", async (t) => {
   await assert.rejects(editorWith(t, { MOBILYNET_EDGE_ADDRESSES: "10.64.0.0/16" }), /MOBILYNET_EDGE_ADDRESSES/u);
+});
+
+// The editor writes its run's record below its folder as it starts and again as it stops, so a test that removed the
+// folder before the editor stopped raced those writes (ENOTEMPTY on a busy host) and left the folder behind.
+test("each editor's folder is gone once its test has ended", async () => {
+  assert.ok(editorRoots.length > 0);
+  for (const root of editorRoots) await assert.rejects(stat(root), { code: "ENOENT" }, root);
 });
