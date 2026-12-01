@@ -2624,7 +2624,15 @@ alone.
 Check is read-only and reports, per project, how many chats it would convert,
 counting the chats the upgrades before it still have to convert in the same
 apply, which an apply refuses; once `20261129-chat-history-segments` is
-recorded, the check refuses them too. A rerun after it finished changes nothing:
+recorded, the check refuses them too. Before it counts a chat in a
+`transcript.json` or a whole-chat `transcript.jsonl`, it converts it in memory
+as `20261124-chat-transcript-log` and `20261129-chat-history-segments` will
+(each file read back and compared, as their applies do) and then as this upgrade
+will, staging nothing, so a chat this apply would refuse once they have run is
+refused by the check, before anything changes, not by this apply after theirs.
+That conversion holds one chat's files at a time. A chat still in per-turn
+folders, which `20261002-session-conversations` converts through the session
+store, is only counted. A rerun after it finished changes nothing:
 a version 4 current file is
 converted already.
 

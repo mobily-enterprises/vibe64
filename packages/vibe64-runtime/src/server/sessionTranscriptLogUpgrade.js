@@ -138,4 +138,4 @@ function createSessionTranscriptLogUpgrade({ recordFiles, prepareSessionStateUpg
   return Object.freeze({ prepareChatTranscriptLogUpgrade });
 }
 
-export { createSessionTranscriptLogUpgrade };
+export { createSessionTranscriptLogUpgrade, transcriptLogFromLegacy };
