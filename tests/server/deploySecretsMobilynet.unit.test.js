@@ -285,8 +285,8 @@ test("mobilynet: every App Service the adapter makes takes the deployment's app'
 
   // The web service was made before (no secretsApp): it took its own app's.
   await shop.client.changeService(shop.serviceId, { tags: labelsFor(record, { kind: "service", name: "web" }) }, { idempotencyKey: "tag-web" });
-  await adapter.secretsOf({ app: "shopapp" }).set("STRIPE_KEY", SENTINEL, { idempotencyKey: "set" });
-  const values = { settings: { mode: "web" }, secrets: { sessionKey: "session-1" }, secretRefs: [], hash: "h" };
+  const stripe = await adapter.secretsOf({ app: "shopapp" }).set("STRIPE_KEY", SENTINEL, { idempotencyKey: "set" });
+  const values = { settings: { mode: "web" }, secrets: { sessionKey: "session-1" }, secretRefs: [{ name: "STRIPE_KEY", revision: stripe.revision }], hash: "h" };
   const named = () => shop.standIn.requests().filter((one) => one.method === "PATCH" && one.body?.secretsApp !== undefined);
   await adapter.putSettings(shop.serviceId, values, { idempotencyKey: "settings-1" });
   settle(shop.standIn);
@@ -306,9 +306,9 @@ test("mobilynet: one made before that holds its own copy of a name the deploymen
   const adapter = createMobilynetAdapter({ client: shop.client, project: shop.projectId });
   const record = { deploymentId: "dep_abc", app: "shopapp", environment: "production" };
   await shop.client.changeService(shop.serviceId, { tags: labelsFor(record, { kind: "service", name: "web" }) }, { idempotencyKey: "tag-web" });
-  await adapter.secretsOf({ app: "shopapp" }).set("sessionKey", SENTINEL, { idempotencyKey: "moved-in" });
+  const moved = await adapter.secretsOf({ app: "shopapp" }).set("sessionKey", SENTINEL, { idempotencyKey: "moved-in" });
   const { release } = await shop.production.createRelease("shop", upload(declaration, "2"));
-  const values = { settings: { mode: "web" }, secrets: {}, secretRefs: [], hash: "h" };
+  const values = { settings: { mode: "web" }, secrets: {}, secretRefs: [{ name: "sessionKey", revision: moved.revision }], hash: "h" };
   const handOver = (remove, idempotencyKey) => adapter.releaseService(shop.serviceId, null, { app: "shop", version: release.version, values, remove, idempotencyKey });
 
   const kept = await refusedWith(handOver([], "kept"), "validation_failed");
@@ -333,6 +333,71 @@ test("mobilynet: a PATCH naming an app one of whose secrets the service's releas
   const refused = await refusedWith(shop.client.changeService(shop.serviceId, { secretsApp: "shopapp" }, { idempotencyKey: "name" }), "validation_failed");
   assert.deepEqual(Object.keys(refused.details.fieldErrors).sort(), ["appSecrets.DB_HOST", "appSecrets.PLAN"]);
   assert.equal((await shop.client.readService(shop.serviceId)).secretsApp, "shop", "nothing changed");
+});
+
+test("mobilynet: an App Service the adapter makes takes only the app's secrets its secretRefs name (appSecretNames); one made before is given them with the app, in one PATCH before its release or settings refresh, only when either differs", async () => {
+  const shop = await runningShop(world(), SHOP);
+  const adapter = createMobilynetAdapter({ client: shop.client, project: shop.projectId });
+  const record = { deploymentId: "dep_abc", app: "shopapp", environment: "production" };
+  const secrets = adapter.secretsOf({ app: "shopapp" });
+  const stripe = { name: "STRIPE_KEY", revision: (await secrets.set("STRIPE_KEY", SENTINEL, { idempotencyKey: "stripe" })).revision };
+  const mail = { name: "MAIL_LOGIN", revision: (await secrets.set("MAIL_LOGIN", "mail-1", { idempotencyKey: "mail" })).revision };
+  const held = (id) => shop.standIn.services.instances(id).filter((one) => one.rotation !== "gone")
+    .map((one) => [one.secrets.STRIPE_KEY ?? null, one.secrets.MAIL_LOGIN ?? null]);
+  const taking = () => shop.standIn.requests().filter((one) => one.method === "PATCH" && (one.body?.secretsApp ?? one.body?.appSecretNames) !== undefined)
+    .map((one) => one.body);
+
+  // Made by the adapter: named at its create, and it takes those alone.
+  const made = await adapter.createService({
+    name: "jobs", exposure: "internal", size: "a-2", instances: 1, app: "shop", version: shop.release.version, settings: { mode: "jobs" }, secrets: {},
+    secretRefs: [stripe], domain: null, connections: [], labels: labelsFor(record, { kind: "service", name: "jobs" })
+  }, { idempotencyKey: "create-jobs" });
+  settle(shop.standIn);
+  assert.deepEqual((await shop.client.readService(made.id)).appSecretNames, ["STRIPE_KEY"]);
+  assert.deepEqual(held(made.id), [[SENTINEL, null]]);
+
+  // Made before: named with the app, sorted, before its settings refresh, and not again while neither differs.
+  await shop.client.changeService(shop.serviceId, { tags: labelsFor(record, { kind: "service", name: "web" }) }, { idempotencyKey: "tag-web" });
+  const both = { settings: { mode: "web" }, secrets: { sessionKey: "session-1" }, secretRefs: [stripe, mail], hash: "h1" };
+  await adapter.putSettings(shop.serviceId, both, { idempotencyKey: "settings-1" });
+  settle(shop.standIn);
+  await adapter.putSettings(shop.serviceId, { ...both, hash: "h2" }, { idempotencyKey: "settings-2" });
+  settle(shop.standIn);
+  assert.deepEqual(held(shop.serviceId), [[SENTINEL, "mail-1"], [SENTINEL, "mail-1"]]);
+
+  // A release naming fewer: the names alone, before it; one bringing no values says nothing of them.
+  const { release } = await shop.production.createRelease("shop", upload(SHOP, "2"));
+  const fewer = { ...both, secretRefs: [stripe], hash: "h3" };
+  await adapter.releaseService(shop.serviceId, null, { app: "shop", version: release.version, values: fewer, remove: [], idempotencyKey: "release-2" });
+  settle(shop.standIn);
+  assert.deepEqual(held(shop.serviceId), [[SENTINEL, null], [SENTINEL, null]]);
+  const { release: third } = await shop.production.createRelease("shop", upload(SHOP, "3"));
+  await adapter.releaseService(shop.serviceId, null, { app: "shop", version: third.version, values: null, remove: [], idempotencyKey: "release-3" });
+  settle(shop.standIn);
+  assert.deepEqual(taking(), [{ secretsApp: "shopapp", appSecretNames: ["MAIL_LOGIN", "STRIPE_KEY"] }, { appSecretNames: ["STRIPE_KEY"] }]);
+  assert.deepEqual((await shop.client.readService(shop.serviceId)).appSecretNames, ["STRIPE_KEY"]);
+});
+
+test("mobilynet: a name a service doesn't take is no clash, neither its own value nor one its release fixes; naming every one again (null) is refused under appSecrets.<name>, and a list that isn't one of names under appSecretNames, nothing changed", async () => {
+  const declaration = { ...SHOP, settings: { ...SHOP.settings, PLAN: { type: "string", value: "basic" } } };
+  const shop = await runningShop(world(), declaration);
+  const adapter = createMobilynetAdapter({ client: shop.client, project: shop.projectId });
+  const secrets = adapter.secretsOf({ app: "shopapp" });
+  await shop.client.changeService(shop.serviceId, { secretsApp: "shopapp", appSecretNames: ["STRIPE_KEY"] }, { idempotencyKey: "names" });
+  await secrets.set("PLAN", "premium", { idempotencyKey: "plan" });
+  await secrets.set("sessionKey", "from-the-app", { idempotencyKey: "session" });
+  await adapter.putSettings(shop.serviceId, { settings: { mode: "web" }, secrets: { sessionKey: "own" }, hash: "h" }, { idempotencyKey: "own" });
+  settle(shop.standIn);
+  const live = shop.standIn.services.instances(shop.serviceId).filter((one) => one.rotation !== "gone");
+  assert.deepEqual(live.map((one) => [one.secrets.sessionKey, one.secrets.PLAN ?? null]), [["own", null], ["own", null]]);
+
+  const all = await refusedWith(shop.client.changeService(shop.serviceId, { appSecretNames: null }, { idempotencyKey: "all" }), "validation_failed");
+  assert.deepEqual(Object.keys(all.details.fieldErrors), ["appSecrets.PLAN"]);
+  for (const [index, appSecretNames] of [[7], ["two words"], Array.from({ length: 101 }, (_, at) => `NAME_${at}`)].entries()) {
+    const refused = await refusedWith(shop.client.changeService(shop.serviceId, { appSecretNames }, { idempotencyKey: `bad-${index}` }), "validation_failed");
+    assert.deepEqual(Object.keys(refused.details.fieldErrors), ["appSecretNames"], JSON.stringify(appSecretNames).slice(0, 40));
+  }
+  assert.deepEqual((await shop.client.readService(shop.serviceId)).appSecretNames, ["STRIPE_KEY"], "nothing changed");
 });
 
 test("mobilynet: a machine's app's secrets apply now, marked by the settings its release declares; a restore-only one is listed, never read, set or removed, and a name the release fixes is refused", async () => {
