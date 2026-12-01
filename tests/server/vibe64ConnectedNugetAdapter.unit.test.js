@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -396,4 +396,52 @@ test("nuget: locked reads what the tracked lock installs; bump moves project and
     "[Connected] Library: the connected copy's Example.Library 0.9.0 is older than the 1.1.0 src/App/App.csproj uses; nothing changed."
   ]);
   assert.equal(state.calls.filter(call => call.args[0] === "add").length, 3);
+});
+
+// Vibe64's import is a file in the session's source, so the session can write it: the restore output
+// folder it names is the session's word, and the proof reads restore's output only below the source.
+test("nuget: an import naming a restore output folder outside the session's source (a forged import) is not read", async (t) => {
+  const { app, csproj, project, status, targets } = await fixture(t);
+  const outside = path.join(path.dirname(path.dirname(app)), "outside", "obj");
+  await mkdir(outside, { recursive: true });
+  await writeFile(path.join(outside, "project.assets.json"), JSON.stringify({
+    version: 3, libraries: { "Example.Library/1.0.0-SECRET": { type: "package", path: "example.library/secret" } }
+  }));
+  await writeFile(targets, expectedTargets(project, csproj).replace(path.join(path.dirname(project), "obj"), outside));
+  const proof = await status();
+  assert.equal(proof.inEffect, false);
+  assert.doesNotMatch(JSON.stringify(proof), /SECRET/u);
+});
+
+test("nuget: a bump the feeds refuse puts the tracked files back where they are, never through a link swapped in meanwhile", async (t) => {
+  const { app, csproj, library, repositories, state, step } = await fixture(t);
+  const lockPath = path.join(app, "src", "App", "packages.lock.json");
+  const lockEntry = { type: "Direct", requested: "[1.0.0, )", resolved: "1.0.0" };
+  await writeFile(lockPath, `${JSON.stringify({ version: 1, dependencies: { "net10.0": { "Example.Library": lockEntry } } }, null, 2)}\n`);
+  await git(app, "add", "--all");
+  await git(app, "commit", "-qm", "lock");
+  await writeFile(csproj, "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <PackageId>Example.Library</PackageId>\n"
+    + "    <Version>1.1.0</Version>\n  </PropertyGroup>\n</Project>\n");
+  assert.equal((await step("apply")).ok, true);
+  const outside = path.join(path.dirname(path.dirname(app)), "outside.lock.json");
+  await writeFile(outside, "OUTSIDE");
+  state.add = "unpublished";
+  const runner = toolchain(state);
+  // The session swaps its lock file for a link while dotnet runs.
+  const swapping = async (request) => {
+    if (request.command === "dotnet" && request.args[0] === "add") {
+      await rm(lockPath);
+      await symlink(outside, lockPath);
+    }
+    return runner(request);
+  };
+  await nugetAdapter.bump({
+    connection: repositories[0],
+    connections: repositories,
+    sessionSourceRoot: app,
+    trees: [app, library],
+    runCommand: swapping,
+    writeGitExcludes: (tree, paths) => writeManagedGitExcludes(tree, paths, { section: "connected nuget packages" })
+  }).catch(() => null);
+  assert.equal(await readFile(outside, "utf8"), "OUTSIDE");
 });

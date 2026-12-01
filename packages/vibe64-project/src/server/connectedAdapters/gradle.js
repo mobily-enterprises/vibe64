@@ -6,13 +6,17 @@
 // every command of the session as GRADLE_USER_HOME (vibe64-execution's connectedGradleEnv), so the
 // session's ordinary Gradle commands use it with no flag and nothing tracked changes. That home
 // links the default home's gradle.properties and init scripts, so the person's own settings still
-// apply, and reads dependencies first from the shared read-only cache, a copy of the default
-// home's that apply refreshes at most once a day. Since the build reads the source in place, the
+// apply, and reads dependencies first from the shared read-only cache, a copy of the machine's own
+// Gradle home's that apply refreshes at most once a day. Since the build reads the source in place, the
 // adapter has no watch. On Save, a version the checkout declares that the project's repositories
 // publish moves into the tracked build scripts (and gradle.lockfile), so Staging and Production use it.
-import { cp, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { constants, createWriteStream } from "node:fs";
+import { mkdir, open, readdir, readlink, realpath, rename, rm, stat, symlink } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { vibe64Error } from "@local/vibe64-core/server/core";
+import { readdirBeneath, statBeneath, withFolderBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import {
   CONNECTED_GRADLE_HOME,
   CONNECTED_GRADLE_INIT,
@@ -21,7 +25,16 @@ import {
   connectedGradleReadOnlyCacheRoot
 } from "@local/vibe64-execution/server/connectedGradleEnv";
 import { notInEffect, notUsed } from "./adapterResults.js";
-import { readDerivedFile, refuseTracked, removeDerivedFiles, writeDerivedFiles } from "./derivedFiles.js";
+import {
+  readDerivedFile,
+  refuseTracked,
+  removeDerivedFiles,
+  removeTreeEntry,
+  TREE_FILES,
+  treeEntry,
+  writeDerivedFiles,
+  writeTreeFile
+} from "./derivedFiles.js";
 
 const INIT = path.posix.join(CONNECTED_GRADLE_HOME, CONNECTED_GRADLE_INIT);
 // Where an earlier Vibe64 wrote the script, for commands that passed it with -I.
@@ -38,6 +51,12 @@ const BUILD_FILES = Object.freeze(["settings.gradle.kts", "settings.gradle", "bu
 const GRADLE_TIMEOUT_MS = 20 * 60_000;
 const ARTIFACT_LINE = "CONNECTED-ARTIFACT\t";
 const SCRIPT_DEPTH = 3;
+// The default Gradle user home is what a session command says it is, and the session can change what is in it: its
+// files are read only below the folder it really is (a home that is itself a link is read where it leads, which the
+// session could have named itself), through links that stay inside it (filesBeneath).
+const DEFAULT_HOME_FILES = Object.freeze({ area: "the default Gradle user home" });
+// Opens a cache file of the default home through its folder held open, never through a link, never waiting on a FIFO.
+const CACHE_FILE_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const SKIPPED_DIRS = new Set([".git", ".gradle", ".kotlin", ".development", "build", "node_modules"]);
 const BUILD_FILE_NAMES = new Set(["build.gradle.kts", "build.gradle", "gradle.lockfile", "libs.versions.toml"]);
 
@@ -145,38 +164,99 @@ async function defaultGradleHome({ sessionSourceRoot, runCommand }) {
   return path.isAbsolute(home) && !home.startsWith(`${path.resolve(sessionSourceRoot)}${path.sep}`) ? home : "";
 }
 
-/** The session home links the default home's gradle.properties and init scripts, so the person's own settings still apply. */
+/**
+ * The session home links the default home's gradle.properties and init scripts, so the person's own settings still apply.
+ * The session's commands read them through those links as themselves; the editor makes and removes the links only inside
+ * the session source (filesBeneath), and looks at the default home only below it.
+ */
 async function linkDefaultHome({ sessionSourceRoot, defaultHome }) {
-  const home = path.join(sessionSourceRoot, CONNECTED_GRADLE_HOME);
   const linked = [];
+  const realHome = await realpath(defaultHome).catch(() => "");
   const links = [["gradle.properties", path.join(defaultHome, "gradle.properties")]];
-  for (const entry of await readdir(path.join(defaultHome, "init.d"), { withFileTypes: true }).catch(() => [])) {
+  const scripts = realHome ? await readdirBeneath(realHome, "init.d", { ...DEFAULT_HOME_FILES, withFileTypes: true }).catch(() => []) : [];
+  for (const entry of scripts) {
     if (entry.isFile() && entry.name !== path.basename(CONNECTED_GRADLE_INIT)) {
       links.push([path.posix.join("init.d", entry.name), path.join(defaultHome, "init.d", entry.name)]);
     }
   }
+  const inHome = name => path.posix.join(CONNECTED_GRADLE_HOME, name);
   // Links of an earlier apply go first: one the default home no longer has must not stay.
-  for (const name of ["gradle.properties", ...(await readdir(path.join(home, "init.d")).catch(() => [])).map(file => path.posix.join("init.d", file))]) {
-    if ((await lstat(path.join(home, name)).catch(() => null))?.isSymbolicLink()) await rm(path.join(home, name));
+  const earlier = await readdirBeneath(sessionSourceRoot, inHome("init.d"), TREE_FILES).catch(() => []);
+  for (const name of ["gradle.properties", ...earlier.map(file => path.posix.join("init.d", file))]) {
+    if ((await treeEntry(sessionSourceRoot, inHome(name)))?.isSymbolicLink()) await removeTreeEntry(sessionSourceRoot, inHome(name));
   }
   for (const [name, target] of links) {
     // A file the session home has of its own stays, in place of the default home's.
-    if (!(await stat(target).catch(() => null))?.isFile() || await lstat(path.join(home, name)).catch(() => null)) continue;
-    await symlink(target, path.join(home, name));
+    const found = realHome && await statBeneath(realHome, path.relative(defaultHome, target), DEFAULT_HOME_FILES).catch(() => null);
+    const ownFile = found?.isFile();
+    if (!ownFile || await treeEntry(sessionSourceRoot, inHome(name))) continue;
+    const linkAt = ({ at }) => symlink(target, at(path.posix.basename(name)));
+    await withFolderBeneath(sessionSourceRoot, path.posix.dirname(inHome(name)), linkAt, TREE_FILES);
     linked.push(name);
   }
   return linked;
 }
 
 /**
- * Publishes a new generation of the shared read-only cache from the default home's dependency cache
- * when none is published or the published one is a day old. As Gradle requires, a generation is a
+ * Copies the folder `relative` of the default home into `target`, a new folder of the editor's own, leaving out the
+ * cache's locks and cleanup state. Each folder is held open while its entries are copied (withFolderBeneath) and a file
+ * is opened through it without following a link, so nothing a link in the default home leads to is copied, even one
+ * swapped in during the copy; a link itself is left out.
+ */
+async function copyDependencyCache(defaultHome, relative, target) {
+  await mkdir(target);
+  await withFolderBeneath(defaultHome, relative, async ({ at }) => {
+    for (const entry of await readdir(at(), { withFileTypes: true })) {
+      if (entry.name.endsWith(".lock") || entry.name === "gc.properties") continue;
+      if (entry.isDirectory()) {
+        await copyDependencyCache(defaultHome, path.join(relative, entry.name), path.join(target, entry.name));
+      } else if (entry.isFile()) {
+        const handle = await open(at(entry.name), CACHE_FILE_FLAGS);
+        try {
+          if (!(await handle.stat()).isFile()) continue;
+          const copy = createWriteStream(path.join(target, entry.name), { flags: "wx" });
+          await pipeline(handle.createReadStream({ autoClose: false, start: 0 }), copy);
+        } finally {
+          await handle.close();
+        }
+      }
+    }
+  }, DEFAULT_HOME_FILES);
+}
+
+/**
+ * The machine's own Gradle user home, as the editor's login has it: the only home the shared read-only cache is filled
+ * from. A session names its default home itself (GRADLE_USER_HOME in its Development Env), so a home it names that is
+ * another one (another session's, holding what that session downloaded) never reaches the cache every session reads.
+ */
+function machineGradleHome() {
+  const named = String(process.env.GRADLE_USER_HOME || "");
+  return path.isAbsolute(named) ? named : path.join(os.homedir(), ".gradle");
+}
+
+/**
+ * Publishes a new generation of the shared read-only cache from the default home's dependency cache,
+ * when that home is the machine's own (machineGradleHome) and when none is published or the
+ * published one is a day old. As Gradle requires, a generation is a
  * copy without the cache's locks and cleanup state, complete before `current` names it, and never
  * written again; old ones go after GENERATION_KEPT_MS.
  */
 async function refreshReadOnlyCache(defaultHome) {
-  const source = path.join(defaultHome, "caches", "modules-2");
-  if (!(await stat(source).catch(() => null))?.isDirectory()) return [];
+  const realHome = await realpath(defaultHome).catch(() => "");
+  if (!realHome) return [];
+  if (realHome !== await realpath(machineGradleHome()).catch(() => "")) {
+    return [
+      `[Connected] Gradle: the shared read-only dependency cache is filled only from the machine's own Gradle user home, ` +
+        `and the session's default home ${defaultHome} is another, so the session downloads what it lacks.`
+    ];
+  }
+  const source = path.join("caches", "modules-2");
+  // A cache reached through a link out of the default home is not copied; the refresh says so below.
+  const refused = await statBeneath(realHome, source, DEFAULT_HOME_FILES).then(found => (found.isDirectory() ? null : false), error => {
+    if (["ENOENT", "ENOTDIR"].includes(error?.code)) return false;
+    return error;
+  });
+  if (refused === false) return [];
   const root = connectedGradleReadOnlyCacheRoot();
   const current = path.join(root, CONNECTED_GRADLE_RO_CURRENT);
   const published = Number(GENERATION.exec(path.basename(await readlink(current).catch(() => "")))?.[1] || 0);
@@ -185,11 +265,9 @@ async function refreshReadOnlyCache(defaultHome) {
   const generation = path.join(root, `generation-${now}`);
   const partial = `${generation}.partial`;
   try {
+    if (refused) throw refused;
     await mkdir(partial, { recursive: true });
-    await cp(source, path.join(partial, "modules-2"), {
-      recursive: true,
-      filter: file => !file.endsWith(".lock") && path.basename(file) !== "gc.properties"
-    });
+    await copyDependencyCache(realHome, source, path.join(partial, "modules-2"));
     await rename(partial, generation);
     const link = `${current}.${process.pid}.${now}`;
     await symlink(path.basename(generation), link);
@@ -235,7 +313,7 @@ async function applyGradle({ connection, connections, sessionSourceRoot, runComm
     writeGitExcludes,
     excludes: [CONNECTED_GRADLE_HOME]
   });
-  if (ours(await readDerivedFile(sessionSourceRoot, EARLIER_INIT))) await rm(path.join(sessionSourceRoot, EARLIER_INIT));
+  if (ours(await readDerivedFile(sessionSourceRoot, EARLIER_INIT))) await removeTreeEntry(sessionSourceRoot, EARLIER_INIT);
   const lines = [
     `[Connected] ${connection.name}: Gradle builds it from ${connection.sourceRoot} in place of the published module ` +
       `with its group:name, in every Gradle command of the session (its Gradle user home is ${CONNECTED_GRADLE_HOME}).`
@@ -335,14 +413,15 @@ async function restoreGradle({ connections, sessionSourceRoot, writeGitExcludes 
   return [`[Connected] Gradle: removed ${removed.join(", ")}; Gradle resolves the published modules again.`];
 }
 
-async function optionalText(file) {
-  return readFile(file, "utf8").catch(() => null);
+/** A build file of a session tree as text, or null; read only inside the tree (filesBeneath). */
+async function optionalText(dir, name) {
+  return readDerivedFile(dir, name).catch(() => null);
 }
 
 /** The first of these files that exists, as text. */
 async function firstText(dir, names) {
   for (const name of names) {
-    const text = await optionalText(path.join(dir, name));
+    const text = await optionalText(dir, name);
     if (text !== null) return text;
   }
   return null;
@@ -351,7 +430,7 @@ async function firstText(dir, names) {
 /** `name = "value"` (Kotlin), `name = 'value'` or `name 'value'` (Groovy), then gradle.properties. */
 async function buildValue(dir, script, name) {
   const pattern = new RegExp(`^\\s*${name}\\s*(?:=\\s*)?["']([^"'$]+)["']\\s*$`, "mu");
-  const properties = await optionalText(path.join(dir, "gradle.properties")) || "";
+  const properties = await optionalText(dir, "gradle.properties") || "";
   return pattern.exec(script)?.[1] || new RegExp(`^\\s*${name}\\s*=\\s*(\\S+)\\s*$`, "mu").exec(properties)?.[1] || null;
 }
 
@@ -371,7 +450,7 @@ async function connectedModule(root) {
 /** The session build's tracked build scripts and lockfiles, down to a few project levels. */
 async function buildFiles(root, relative = "", depth = 0) {
   const files = [];
-  for (const entry of await readdir(path.join(root, relative), { withFileTypes: true }).catch(() => [])) {
+  for (const entry of await readdirBeneath(root, relative, { ...TREE_FILES, withFileTypes: true }).catch(() => [])) {
     const child = path.join(relative, entry.name);
     if (entry.isDirectory() && depth < SCRIPT_DEPTH && !SKIPPED_DIRS.has(entry.name)) {
       files.push(...await buildFiles(root, child, depth + 1));
@@ -406,7 +485,7 @@ async function namedVersions(sessionSourceRoot, packageName) {
     catalogued: false
   };
   for (const file of await buildFiles(sessionSourceRoot)) {
-    const text = await readFile(path.join(sessionSourceRoot, file), "utf8");
+    const text = await readDerivedFile(sessionSourceRoot, file) ?? "";
     if (file.endsWith("gradle.lockfile")) {
       const versions = text.split(/\r?\n/u)
         .filter(line => line.startsWith(prefix))
@@ -482,12 +561,13 @@ async function moveVersion({ sessionSourceRoot, runCommand, named, entry, defaul
   const before = {};
   const from = `${entry.package}:${entry.locked}`;
   const to = `${entry.package}:${entry.connected}`;
+  // The scripts are written only where they are inside the session source, never through a link out of it, even one
+  // swapped in since they were read.
   for (const file of Object.keys(named.scripts)) {
-    const target = path.join(sessionSourceRoot, file);
-    before[target] = await readFile(target, "utf8");
-    let moved = before[target];
+    before[file] = await readDerivedFile(sessionSourceRoot, file) ?? "";
+    let moved = before[file];
     for (const quote of ['"', "'"]) moved = moved.replaceAll(`${quote}${from}${quote}`, () => `${quote}${to}${quote}`);
-    await writeFile(target, moved);
+    await writeTreeFile(sessionSourceRoot, file, moved);
   }
   if (!Object.keys(named.lockfiles).length) return "";
   const result = await runCommand({
@@ -498,7 +578,7 @@ async function moveVersion({ sessionSourceRoot, runCommand, named, entry, defaul
     timeout: GRADLE_TIMEOUT_MS
   });
   if (result?.ok === true) return "";
-  for (const [target, text] of Object.entries(before)) await writeFile(target, text);
+  for (const [file, text] of Object.entries(before)) await writeTreeFile(sessionSourceRoot, file, text);
   return gradleFailure(result);
 }
 

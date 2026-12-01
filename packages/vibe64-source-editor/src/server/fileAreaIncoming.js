@@ -4,10 +4,12 @@ import { link, lstat, mkdir, open, readdir, realpath, rename, rm } from "node:fs
 import path from "node:path";
 import { isMissingPathError } from "@local/vibe64-core/server/core";
 import { runVibe64Command } from "@local/vibe64-execution/server";
+import { rmBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { openedFileWithin } from "@local/vibe64-terminals/server/openedFileWithin";
 import { absoluteSourceEditorPath, sourceEditorError, sourceEditorPathStats } from "./sourceFiles.js";
-import { changedError, existsError, pathExists, sameEntry } from "./fileAreaItems.js";
+import { changedError, existsError, joinRelative, pathExists, sameEntry } from "./fileAreaItems.js";
+import { SOURCE_EDITOR_FILES } from "./sourceEditorPaths.js";
 
 // Files areas' folders and incoming: a folder is held open while an item is
 // named through it, and every incoming item is staged, then published.
@@ -147,7 +149,7 @@ async function removeStaleIncoming(context) {
   await withAreaFolder(context, context.incoming, async (incoming) => {
     for (const name of await readdir(incoming.at())) {
       const item = incoming.at(name);
-      if ((await lstat(item).catch(() => null))?.ctimeMs < cutoff) await rm(item, { recursive: true, force: true });
+      if ((await lstat(item).catch(() => null))?.ctimeMs < cutoff) await removeIncomingItem(context, name);
     }
   });
 }
@@ -195,7 +197,15 @@ async function placeIncoming(context, incoming, staged, target, options = {}) {
     });
     throw error;
   }
-  await rm(aside, { recursive: true, force: true });
+  await removeIncomingItem(context, path.basename(aside));
+}
+
+/**
+ * Removes an item of the area's incoming folder, a folder with all it holds: the area's people can change what is in
+ * it, so it is emptied through folders held open, never following a link (filesBeneath).
+ */
+async function removeIncomingItem(context, name) {
+  await rmBeneath(context.sourceRoot, joinRelative(context.incoming, name), { ...SOURCE_EDITOR_FILES, recursive: true, force: true });
 }
 
 export {

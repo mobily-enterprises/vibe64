@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { runVibe64Command } from "@local/vibe64-execution/server";
 import { __testables, createTrainingStepEvidence } from "../../packages/vibe64-training/src/server/stepEvidence.js";
+import { swapFolderBeforeOpening } from "./swapBeforeOpening.js";
 
 const { EVIDENCE_LIMITS } = __testables;
 
@@ -77,6 +78,22 @@ test("changes against the start commit include committed, uncommitted and new wo
   assert.equal((await stat(path.join(f.source, ".git/index"))).mtimeMs, index, "reading never rewrites the index");
   assert.equal(f.git("status", "--porcelain"), status, "nothing in the clone changed");
   assert.ok(f.commands.every(command => command.command === "git" && command.actor === "daemon" && command.mode === "capture"));
+});
+
+test("a folder of new work swapped for a link before its file is read does not bring a file from outside the project into the review", async t => {
+  const f = await fixture(t);
+  const outside = path.join(f.root, "editor-private");
+  await mkdir(outside);
+  await writeFile(path.join(outside, "n.md"), "SECRET editor key\n");
+  await mkdir(path.join(f.source, "notes"));
+  await writeFile(path.join(f.source, "notes", "n.md"), "my own notes\n");
+  const swapped = swapFolderBeforeOpening(t, {
+    name: "n.md", folder: path.join(f.source, "notes"), target: outside, aside: path.join(f.root, "notes-aside")
+  });
+  const read = await f.evidence.read({ attempt: f.attempt });
+  assert.equal(swapped(), true);
+  assert.doesNotMatch(read.evidence.changes.diff, /SECRET/u);
+  assert.match(read.evidence.changes.diff, /\+my own notes/u);
 });
 
 test("no changes reads as empty", async t => {

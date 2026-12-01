@@ -4,14 +4,16 @@
 // files or stdin, always removed) to a destination. Stage 3 reads the published
 // version back; a target succeeds only then.
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import {
-  chmod, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile
+  chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 
 import { spawnCommand } from "@local/vibe64-execution/server/commandSpawner";
+import { lstatBeneath, openFileBeneath, readdirBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
 import { canonicalJson, sha256 } from "./canonical.js";
 import { publishError } from "./errors.js";
@@ -205,6 +207,40 @@ async function storedArtifacts({ resultStore, planHash, packageId }) {
   return { ...await verifyArtifacts(await readArtifacts(directory)), reused: true };
 }
 
+// The build's folders are the project's own code's to change while it builds, so
+// its outputs are read from inside its root only (filesBeneath): a link on the
+// way that leads out of the root is refused, and an output that is or holds a
+// link is no regular file, as ever.
+const BUILD_FILES = Object.freeze({ area: "the build's folder" });
+
+function notRegular(artifactPath) {
+  return publishError("VIBE64_PUBLISH_ARTIFACT_INVALID", `Artifact ${artifactPath} is not a regular file.`);
+}
+
+/**
+ * Copies the output at `relativePath` below `root` (a file, or a folder of
+ * files and folders) to `target`, which must not exist yet.
+ */
+async function snapshotOutput(root, relativePath, target, artifactPath, entry = null) {
+  const found = entry || await lstatBeneath(root, relativePath, BUILD_FILES);
+  if (found.isDirectory()) {
+    await mkdir(target);
+    for (const child of await readdirBeneath(root, relativePath, { ...BUILD_FILES, withFileTypes: true })) {
+      await snapshotOutput(root, path.posix.join(relativePath, child.name), path.join(target, child.name), `${artifactPath}/${child.name}`, child);
+    }
+    return;
+  }
+  if (!found.isFile()) throw notRegular(artifactPath);
+  const { handle } = await openFileBeneath(root, relativePath, BUILD_FILES);
+  try {
+    // A name swapped since it was listed is looked at again, as opened.
+    if (!(await handle.stat()).isFile()) throw notRegular(artifactPath);
+    await pipeline(handle.createReadStream({ autoClose: false, start: 0 }), createWriteStream(target, { flags: "wx" }));
+  } finally {
+    await handle.close();
+  }
+}
+
 /**
  * Stage 1: the build steps in a credential-free environment, then the declared
  * outputs snapshotted with checksums into the result store.
@@ -263,9 +299,15 @@ async function runBuildStage({
     const filesRoot = path.join(partial, "files");
     await mkdir(filesRoot, { recursive: true });
     for (const output of outputPaths) {
-      const details = await stat(output).catch(() => null);
+      const root = roots.find((candidate) => pathWithin(candidate, output, { allowRoot: true }));
+      const relativePath = path.relative(root, output).split(path.sep).join("/");
+      const details = await lstatBeneath(root, relativePath, BUILD_FILES).catch((error) => {
+        if (error?.code === "ENOENT" || error?.code === "ENOTDIR") return null;
+        throw error;
+      });
       if (!details) throw publishError("VIBE64_PUBLISH_BUILD_OUTPUT_ABSENT", `The build did not produce ${path.basename(output)}.`);
-      await cp(output, path.join(filesRoot, path.basename(output)), { recursive: true, errorOnExist: true, force: false });
+      const name = path.basename(output);
+      await snapshotOutput(root, relativePath, path.join(filesRoot, name), name, details);
     }
     const files = [];
     for (const file of await listFiles(filesRoot)) {

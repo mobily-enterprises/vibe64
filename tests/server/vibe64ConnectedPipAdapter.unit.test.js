@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -15,6 +15,7 @@ import {
 } from "../../packages/vibe64-project/src/server/connectedAdapters/index.js";
 import { pipAdapter } from "../../packages/vibe64-project/src/server/connectedAdapters/pip.js";
 import { writeManagedGitExcludes } from "../../packages/vibe64-project/src/server/projectEnvironmentFiles.js";
+import { swapFileForLinkOnCall } from "./linkSwap.js";
 
 // Vibe64's pip treatment with a stand-in for Python and pip (real Git): what it asks the toolchain,
 // what it leaves in the session, and why its proof refuses. The real toolchain runs in
@@ -236,6 +237,20 @@ test("pip: the proof says exactly why the checkout is not in effect", async t =>
   await notInEffect(`acme-library is not installed in .venv; prepare the workspace to install it from ${f.copy}.`);
 });
 
+test("pip: the proof reads .venv's distributions only inside the session's source, never through a link out of it", async t => {
+  const f = await fixture(t);
+  assert.equal((await step(f, "apply", toolchain())).ok, true);
+  const info = path.join(f.source, SITE, "acme_library-1.0.0.dist-info");
+  const outside = path.join(path.dirname(f.source), "outside-METADATA");
+  await writeFile(outside, "Metadata-Version: 2.1\nName: acme-library\nVersion: 9.9.9-SECRET\n");
+  await rm(path.join(info, "METADATA"));
+  await symlink(outside, path.join(info, "METADATA"));
+  await rm(path.join(info, "direct_url.json"));
+  const proved = await step(f, "proof", toolchain());
+  assert.equal(proved.ok, false);
+  assert.doesNotMatch(proved.error, /SECRET/u, "nothing the link leads to is read");
+});
+
 test("pip: once a connection is gone, preparation removes the derived requirements and names its editable install", async t => {
   const f = await fixture(t);
   assert.deepEqual(await restoreDisconnected({ repositories: [], sessionSourceRoot: f.source }), []);
@@ -315,4 +330,34 @@ test("pip: Save moves the tracked pin to the checkout's version only once pip fi
   calls.length = 0;
   assert.deepEqual(await pipAdapter.bump(saveContext(f, toolchain({ calls, published: ["1.0.0", "1.1.0"] }))), { bumped: [], lines: [] });
   assert.deepEqual(calls, []);
+});
+
+test("pip: Save writes the moved pin only where requirements.txt is, never through a link swapped in after it was read", async t => {
+  const f = await fixture(t, { requirements: "acme-library==1.0.0\n", version: "1.1.0" });
+  assert.equal((await step(f, "apply", toolchain())).ok, true);
+  const outside = path.join(path.dirname(path.dirname(f.source)), "outside.txt");
+  await writeFile(outside, "OUTSIDE");
+  // After the published check, the session swaps requirements.txt for a link between its read and its write.
+  const swap = swapFileForLinkOnCall(t, { name: "requirements.txt", nth: 2, target: outside });
+  const runner = toolchain({ published: ["1.0.0", "1.1.0"] });
+  const arming = async (request) => {
+    const result = await runner(request);
+    if (request.args?.[2] === "download") swap.arm();
+    return result;
+  };
+  await pipAdapter.bump(saveContext(f, arming)).catch(() => null);
+  assert.equal(swap.swapped(), true);
+  assert.equal(await readFile(outside, "utf8"), "OUTSIDE");
+});
+
+test("pip: the published check removes nothing through a .venv that is a link out of the session's source", async t => {
+  const f = await fixture(t, { requirements: "acme-library==1.0.0\n", version: "1.1.0" });
+  assert.equal((await step(f, "apply", toolchain())).ok, true);
+  const outside = path.join(path.dirname(path.dirname(f.source)), "outside-venv");
+  await rename(path.join(f.source, ".venv"), outside);
+  await symlink(outside, path.join(f.source, ".venv"));
+  await mkdir(path.join(outside, "vibe64-published-check"), { recursive: true });
+  await writeFile(path.join(outside, "vibe64-published-check", "editor.key"), "SECRET");
+  await pipAdapter.bump(saveContext(f, toolchain({ published: ["1.0.0", "1.1.0"] }))).catch(() => null);
+  assert.equal(await readFile(path.join(outside, "vibe64-published-check", "editor.key"), "utf8").catch(error => error.code), "SECRET");
 });

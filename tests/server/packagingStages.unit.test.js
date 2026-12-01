@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { npmPacker } from "../../packages/vibe64-packaging/src/server/packers/npm/index.js";
 import {
   __testables,
   publishTarget,
@@ -242,4 +243,49 @@ test("publishing is proven by read-back, idempotent for identical bytes, and ref
     publishTarget({ baseEnvironment: process.env, destination: fakeDestination().destination, target, version: "1.0.0", artifacts, obtainCredential }),
     (error) => error.code === "VIBE64_PUBLISH_ARTIFACT_CHANGED"
   );
+});
+
+test("Stage 1 snapshots its outputs only from inside its roots, never through a link out of them", async (t) => {
+  const paths = await workspace(t);
+  const outside = path.join(paths.root, "private");
+  await mkdir(outside);
+  await writeFile(path.join(outside, "app.bin"), "SECRET");
+  const linkStep = (target, name) => ({
+    label: "Link",
+    argv: [process.execPath, "-e", `require('fs').symlinkSync(${JSON.stringify(target)}, ${JSON.stringify(name)})`],
+    cwd: paths.source
+  });
+  const built = await runBuildStage(buildInput(paths, {
+    steps: [linkStep(outside, "dist")],
+    outputs: [path.join(paths.source, "dist", "app.bin")]
+  }), { runCommand: runPackagingTool }).catch((error) => error);
+  const stored = built.directory ? await readFile(path.join(built.directory, "files", "app.bin"), "utf8") : "";
+  assert.notEqual(stored, "SECRET", "Stage 1 took a file from outside its roots into the artifacts");
+  assert.equal(built.code, "vibe64_path_outside_root");
+  // An output that is itself a link, or a folder holding one, is still no regular file, even to a file inside.
+  for (const [planHash, steps, output] of [
+    [`sha256:${"d".repeat(64)}`, [linkStep("source-file.txt", "linked.bin")], "linked.bin"],
+    [`sha256:${"e".repeat(64)}`, [{
+      label: "Folder",
+      argv: [process.execPath, "-e", "const fs = require('fs'); fs.mkdirSync('out'); fs.symlinkSync('../source-file.txt', 'out/inner.txt')"],
+      cwd: paths.source
+    }], "out"]
+  ]) {
+    await writeFile(path.join(paths.source, "source-file.txt"), "inside");
+    await assert.rejects(runBuildStage(buildInput(paths, { planHash, steps, outputs: [path.join(paths.source, output)] }),
+      { runCommand: runPackagingTool }), { code: "VIBE64_PUBLISH_ARTIFACT_INVALID" });
+  }
+});
+
+test("the npm packer reads package.json only from inside the saved source", async (t) => {
+  const paths = await workspace(t);
+  const outside = path.join(paths.root, "private");
+  await mkdir(outside);
+  await writeFile(path.join(outside, "package.json"), JSON.stringify({ name: "secret-name", version: "9.9.9" }));
+  await symlink(path.join(outside, "package.json"), path.join(paths.source, "package.json"));
+  const recipe = await npmPacker.buildRecipe({
+    sourceRoot: paths.source, entry: { id: "sdk", packer: "npm", prepare: [], build: [], environment: [] }
+  }).catch((error) => error);
+  assert.notEqual(recipe.packageName, "secret-name", "the packer read a package.json outside the source");
+  assert.equal(recipe.code, "vibe64_path_outside_root");
 });

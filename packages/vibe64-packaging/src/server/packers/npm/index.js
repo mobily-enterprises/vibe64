@@ -1,11 +1,14 @@
 // The npm packer: the package's declared Prepare and Build argv, then `npm pack`.
 // The result is one tarball; `npm pack` writes fixed file times and a fixed
 // order, so the same saved commit always gives the same bytes.
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
+
+import { isBeneathRefusal } from "@local/vibe64-execution/server/filesBeneath";
 
 import { listNpmTarball, npmTarballManifest } from "../../destinations/npm/tarball.js";
 import { publishError } from "../../errors.js";
+import { projectEntryExists, readProjectFile } from "../../paths.js";
 import { recipeSteps, sourceDateEnvironment } from "../registryRecipe.js";
 
 /**
@@ -15,11 +18,12 @@ function npmTarballName(name, version) {
   return `${name.replace(/^@/u, "").replace(/\//gu, "-")}-${version}.tgz`;
 }
 
-async function readManifest(packageRoot) {
+async function readManifest(sourceRoot, packageRoot) {
   let manifest;
   try {
-    manifest = JSON.parse(await readFile(path.join(packageRoot, "package.json"), "utf8"));
-  } catch {
+    manifest = JSON.parse(await readProjectFile(sourceRoot, path.join(packageRoot, "package.json"), { encoding: "utf8" }));
+  } catch (error) {
+    if (isBeneathRefusal(error)) throw error;
     throw publishError("VIBE64_PUBLISH_NPM_MANIFEST_UNREADABLE", "The npm package has no readable package.json.");
   }
   if (typeof manifest.name !== "string" || typeof manifest.version !== "string") {
@@ -44,7 +48,7 @@ async function buildRecipe({ sourceRoot, entry, version = null, commitTime = nul
     throw publishError("VIBE64_PUBLISH_NPM_SOURCE_REQUIRED", "The npm packer needs the exported source folder.");
   }
   const packageRoot = path.join(sourceRoot, entry.workdir || ".");
-  const manifest = await readManifest(packageRoot);
+  const manifest = await readManifest(sourceRoot, packageRoot);
   if (version && manifest.version !== version) {
     throw publishError(
       "VIBE64_PUBLISH_NPM_SOURCE_VERSION_MISMATCH",
@@ -52,7 +56,7 @@ async function buildRecipe({ sourceRoot, entry, version = null, commitTime = nul
     );
   }
   const tarball = path.join(packageRoot, npmTarballName(manifest.name, manifest.version));
-  if (await stat(tarball).catch(() => null)) {
+  if (await projectEntryExists(sourceRoot, tarball)) {
     throw publishError(
       "VIBE64_PUBLISH_NPM_OUTPUT_COMMITTED",
       `${path.basename(tarball)} is committed in the source; remove it so the build makes it fresh.`

@@ -1,8 +1,10 @@
 // Preflight for Android app packages. gatherAndroidFacts reads what the checks
 // need from the saved source and the toolchains; the checks stay pure.
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 
+import { isBeneathRefusal } from "@local/vibe64-execution/server/filesBeneath";
+
+import { readProjectFile } from "../paths.js";
 import { iconProblems } from "../packers/capacitor/icons.js";
 import { nativePlugins, readContentDependencies } from "../packers/capacitor/generateShell.js";
 import { ANDROID_PERMISSIONS } from "../packers/capacitor/permissions.js";
@@ -31,7 +33,11 @@ async function gatherAndroidFacts({ sourceRoot, packaging, packageIds, toolchain
   if (!apps.length) return null;
   const packages = [];
   for (const entry of apps) {
-    const iconBytes = await readFile(path.join(sourceRoot, entry.application.icon)).catch(() => null);
+    let iconRefusal = "";
+    const iconBytes = await readProjectFile(sourceRoot, path.join(sourceRoot, entry.application.icon)).catch((error) => {
+      if (isBeneathRefusal(error)) iconRefusal = error.message;
+      return null;
+    });
     const content = packaging.packages.find((candidate) => candidate.id === entry.content);
     const found = content ? nativePlugins(await readContentDependencies({
       sourceRoot,
@@ -49,7 +55,7 @@ async function gatherAndroidFacts({ sourceRoot, packaging, packageIds, toolchain
     packages.push({
       id: entry.id,
       targetSdk: CAPACITOR_SHELL_TEMPLATE.targetSdk,
-      icon: iconBytes ? iconProblems(iconBytes) : [`The icon ${entry.application.icon} is not in the project.`],
+      icon: iconBytes ? iconProblems(iconBytes) : [iconRefusal || `The icon ${entry.application.icon} is not in the project.`],
       permissions: (entry.permissions || []).flatMap(({ id, reason }) => [
         ...(ANDROID_PERMISSIONS[id] ? [] : [`Permission ${id} is not one Vibe64 knows (${Object.keys(ANDROID_PERMISSIONS).join(", ")}).`]),
         ...(String(reason || "").trim().length >= 10 ? [] : [`Permission ${id} needs a reason a person would understand.`])

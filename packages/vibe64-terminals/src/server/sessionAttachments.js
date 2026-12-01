@@ -1,7 +1,4 @@
-import { createWriteStream } from "node:fs";
-import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { pipeline } from "node:stream/promises";
 import { randomUUID } from "node:crypto";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { prepareConversationAttachmentMessage } from "@jskit-ai/assistant-core/shared/conversation";
@@ -19,7 +16,15 @@ import {
   storeCodexAttachment,
   withUploadedAgentAttachment
 } from "./codexAttachments.js";
-import { openFileBeneath, readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import {
+  mkdirBeneath,
+  openFileBeneath,
+  readdirBeneath,
+  readFileBeneath,
+  renameBeneath,
+  rmBeneath,
+  writeFileBeneath
+} from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 
@@ -104,28 +109,33 @@ function createSessionAttachments({ project, env }) {
         return saved;
       }
       return withUploadedAgentAttachment(executionRoot, sessionId, id, async (upload) => {
-        const directory = attachmentDirectory(paths, id);
-        const staging = `${directory}.preparing-${randomUUID()}`;
-        await mkdir(staging, { recursive: true, mode: vibe64SharedModes().directory });
+        attachmentDirectory(paths, id);
+        // The copy is made and published in the session's artifacts through folders held open, never through a
+        // link the session put in a folder's place (SAVED_ATTACHMENT_FILES).
+        const staging = `attachments/${id}.preparing-${randomUUID()}`;
+        const keeping = { ...SAVED_ATTACHMENT_FILES, createDirectory: false, createMode: vibe64SharedModes().file, durable: false };
+        await mkdirBeneath(paths.artifactsRoot, staging, {
+          ...SAVED_ATTACHMENT_FILES, recursive: true, mode: vibe64SharedModes().directory
+        });
         try {
           // The upload is copied from the file itself, never through a link the session put in its place.
           const source = await upload.open();
           try {
-            await pipeline(source.createReadStream({ autoClose: false }), createWriteStream(path.join(staging, "file"), {
-              flags: "wx",
-              mode: vibe64SharedModes().file
-            }));
+            await writeFileBeneath(paths.artifactsRoot, `${staging}/file`, source.createReadStream({ autoClose: false }), {
+              ...keeping,
+              exclusive: true
+            });
           } finally {
             await source.close();
           }
           const [record] = normalizeVibe64ConversationAttachments([plainUpload(upload)]);
-          await writeFile(path.join(staging, "attachment.json"), JSON.stringify({
+          await writeFileBeneath(paths.artifactsRoot, `${staging}/attachment.json`, JSON.stringify({
             ...record,
             conversationId
-          }), { mode: vibe64SharedModes().file });
-          await rename(staging, directory);
+          }), keeping);
+          await renameBeneath(paths.artifactsRoot, staging, `attachments/${id}`, SAVED_ATTACHMENT_FILES);
         } finally {
-          await rm(staging, { force: true, recursive: true });
+          await rmBeneath(paths.artifactsRoot, staging, { ...SAVED_ATTACHMENT_FILES, force: true, recursive: true });
         }
         return readSavedAttachment(paths, id);
       }, { env });
@@ -202,7 +212,7 @@ function createSessionAttachments({ project, env }) {
     await runtime.store.mutateSession(sessionId, async (paths) => {
       let entries;
       try {
-        entries = await readdir(path.join(paths.artifactsRoot, "attachments"), { withFileTypes: true });
+        entries = await readdirBeneath(paths.artifactsRoot, "attachments", { ...SAVED_ATTACHMENT_FILES, withFileTypes: true });
       } catch (error) {
         if (error.code === "ENOENT") return;
         throw error;
@@ -213,7 +223,8 @@ function createSessionAttachments({ project, env }) {
         if (saved?.conversationId !== conversationId) continue;
         // Retain the ownership record until uploaded-file cleanup also succeeds.
         await cleanupCodexAttachments(executionRoot, sessionId, entry.name, { env });
-        await rm(attachmentDirectory(paths, entry.name), { recursive: true, force: true });
+        attachmentDirectory(paths, entry.name);
+        await rmBeneath(paths.artifactsRoot, `attachments/${entry.name}`, { ...SAVED_ATTACHMENT_FILES, recursive: true, force: true });
       }
     });
   }

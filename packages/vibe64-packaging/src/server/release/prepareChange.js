@@ -2,10 +2,10 @@
 // CHANGELOG.md entry, which the person reviews and Saves like any other change.
 // Releasing later only tags that saved commit. `Version from: external` packages
 // (Changesets, release-please and the like) are only ever read, never written.
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { publishError } from "../errors.js";
+import { readProjectFile } from "../paths.js";
 import { compareSemver, isSemver, pep440FromSemver } from "./version.js";
 
 const CHANGELOG = "CHANGELOG.md";
@@ -22,9 +22,11 @@ function relativeTo(projectRoot, file) {
   return path.relative(projectRoot, file).split(path.sep).join("/");
 }
 
-async function readOptional(file) {
+// A session's source and a saved commit hold what the person put there, links
+// among them: each file is read from inside the project only (readProjectFile).
+async function readOptional(projectRoot, file) {
   try {
-    return await readFile(file, "utf8");
+    return await readProjectFile(projectRoot, file, { encoding: "utf8" });
   } catch (error) {
     if (error?.code === "ENOENT") return null;
     throw error;
@@ -122,7 +124,7 @@ function versionSource(entry) {
 async function readSourceVersion({ projectRoot, entry }) {
   const root = packageRoot(projectRoot, entry);
   const source = versionSource(entry) || SOURCES[entry.packer === "python-dist" ? "pyproject.toml" : "package.json"];
-  const text = await readOptional(path.join(root, source.file));
+  const text = await readOptional(projectRoot, path.join(root, source.file));
   if (text === null) {
     throw publishError(
       "VIBE64_PUBLISH_PREPARE_VERSION_FILE_ABSENT",
@@ -192,7 +194,7 @@ async function prepareReleaseChange({ projectRoot, entry, version, notes, date =
   }
   const root = packageRoot(projectRoot, entry);
   const manifestPath = path.join(root, source.file);
-  const manifest = await readOptional(manifestPath);
+  const manifest = await readOptional(projectRoot, manifestPath);
   if (manifest === null) {
     throw publishError(
       "VIBE64_PUBLISH_PREPARE_VERSION_FILE_ABSENT",
@@ -211,11 +213,11 @@ async function prepareReleaseChange({ projectRoot, entry, version, notes, date =
   const files = [{ path: relativeTo(projectRoot, manifestPath), before: manifest, after: source.write(manifest, current, spelled) }];
   if (entry.versionFrom === "package.json") {
     const lockPath = path.join(root, "package-lock.json");
-    const lock = await readOptional(lockPath);
+    const lock = await readOptional(projectRoot, lockPath);
     if (lock !== null) files.push({ path: relativeTo(projectRoot, lockPath), before: lock, after: lockfileWithVersion(lock, spelled) });
   }
   const changelogPath = path.join(root, CHANGELOG);
-  const changelog = await readOptional(changelogPath);
+  const changelog = await readOptional(projectRoot, changelogPath);
   files.push({
     path: relativeTo(projectRoot, changelogPath),
     before: changelog,

@@ -1,8 +1,8 @@
-import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { commandFailureMessage } from "@local/vibe64-core/server/commandFailureDetail";
 import { runVibe64Command } from "@local/vibe64-execution/server";
+import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64AgentRunStateIsActive } from "@local/vibe64-runtime/server/sessionStore";
 import { PRACTICE_AGENT_GUIDANCE_EXCLUDES } from "@local/vibe64-terminals/server/practiceAgentGuidance";
 import { conflictFailure } from "./errors.js";
@@ -98,15 +98,21 @@ function createTrainingStepEvidence({
   }
 
   /**
-   * Untracked work is new text the learner added; read it directly, bounded.
+   * Untracked work is new text the learner added; read it directly, bounded. The practice project is the learner's
+   * session's to change, so the file is read as itself, never through a link or a folder swapped for one
+   * (filesBeneath, links: "none"): anything else is not a file of the project.
    */
   async function untrackedSection(source, relative) {
     const filename = path.join(source, ...relative.split("/"));
     if (!pathInside(source, filename)) return { omitted: "unsafe" };
-    const stat = await lstat(filename).catch(() => null);
-    if (!stat?.isFile()) return { omitted: "not-a-file" };
-    if (stat.size > EVIDENCE_LIMITS.untrackedFileBytes) return { omitted: "large" };
-    const bytes = await readFile(filename);
+    let bytes;
+    try {
+      bytes = await readFileBeneath(source, relative, {
+        links: "none", area: "your practice project", maxBytes: EVIDENCE_LIMITS.untrackedFileBytes
+      });
+    } catch (error) {
+      return { omitted: error?.code === "EFBIG" ? "large" : "not-a-file" };
+    }
     if (bytes.includes(0)) return { omitted: "binary" };
     const text = bytes.toString("utf8");
     const lines = text ? text.replace(/\n$/u, "").split("\n") : [];

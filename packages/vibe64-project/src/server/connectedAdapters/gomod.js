@@ -11,12 +11,12 @@
 // Staging and Production build without the workspace, from the tracked go.mod and go.sum: `locked`
 // reads the version they record, and on Save `bump` moves them to the connected copy's latest
 // version tag once Go can fetch that version (it is published), never onto an untagged commit.
-import { readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import path from "node:path";
 import semver from "semver";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { notUsed } from "./adapterResults.js";
-import { readDerivedFile, refuseTracked, removeDerivedFiles, writeDerivedFiles } from "./derivedFiles.js";
+import { readDerivedFile, refuseTracked, removeDerivedFiles, removeTreeEntry, writeDerivedFiles, writeTreeFile } from "./derivedFiles.js";
 import { copyDiffersFromRevision } from "./publishedSource.js";
 
 const WORK_FILE = "go.work";
@@ -31,10 +31,7 @@ const LIST_FORMAT = "{{if .Module}}{{.Module.Path}}\t{{.Module.Dir}}\t{{.ImportP
 
 /** A go.mod's module path and go version, or null when the folder is not a Go module. */
 async function readGoMod(dir) {
-  const text = await readFile(path.join(dir, "go.mod"), "utf8").catch(error => {
-    if (error?.code === "ENOENT") return null;
-    throw error;
-  });
+  const text = await readDerivedFile(dir, "go.mod");
   if (text === null) return null;
   let modulePath = "";
   let goVersion = "";
@@ -124,7 +121,7 @@ async function go(runCommand, root, args) {
 
 /** Why the session uses the connected module nowhere, from its go.mod alone; "" when it requires it. */
 async function notRequired(root, modulePath) {
-  const goMod = await readFile(path.join(root, "go.mod"), "utf8").catch(() => "");
+  const goMod = (await readDerivedFile(root, "go.mod").catch(() => null)) ?? "";
   return requiredVersions(goMod).has(modulePath) ? "" : `The session's go.mod does not require ${modulePath}.`;
 }
 
@@ -251,7 +248,7 @@ async function gomodUnreleased({ sourceDir, locked, runCommand }) {
 async function lockedGomod({ connection, sessionSourceRoot, runCommand = null }) {
   const sourceDir = await realpath(connection.sourceRoot);
   const info = await readGoMod(sourceDir);
-  const goMod = await readFile(path.join(await realpath(sessionSourceRoot), "go.mod"), "utf8").catch(() => null);
+  const goMod = await readDerivedFile(await realpath(sessionSourceRoot), "go.mod").catch(() => null);
   if (!info || goMod === null) return [];
   const locked = requiredVersions(goMod).get(info.modulePath);
   if (locked === undefined) return [];
@@ -260,14 +257,18 @@ async function lockedGomod({ connection, sessionSourceRoot, runCommand = null })
   return [unreleased === null ? entry : { ...entry, unreleased }];
 }
 
-async function snapshot(files) {
-  return Promise.all(files.map(async file => [file, await readFile(file, "utf8").catch(() => null)]));
+/**
+ * The tracked files' text, to put back after a failed `go get`: read and put back only where they are inside the
+ * session source, never through a link out of it, even one go's run (the session's) swapped in meanwhile (filesBeneath).
+ */
+async function snapshot(root, files) {
+  return Promise.all(files.map(async file => [file, await readDerivedFile(root, file)]));
 }
 
-async function putBack(saved) {
+async function putBack(root, saved) {
   for (const [file, text] of saved) {
-    if (text === null) await rm(file, { force: true });
-    else if (await readFile(file, "utf8").catch(() => null) !== text) await writeFile(file, text);
+    if (text === null) await removeTreeEntry(root, file);
+    else if (await readDerivedFile(root, file).catch(() => null) !== text) await writeTreeFile(root, file, text);
   }
 }
 
@@ -297,7 +298,7 @@ async function bumpGomod(context) {
       + "nothing changed.");
   }
   const root = await realpath(sessionSourceRoot);
-  const saved = await snapshot([path.join(root, "go.mod"), path.join(root, "go.sum")]);
+  const saved = await snapshot(root, ["go.mod", "go.sum"]);
   const got = await runCommand({
     command: "go",
     args: ["get", `${entry.package}@${version}`],
@@ -306,7 +307,7 @@ async function bumpGomod(context) {
     env: { GOWORK: "off" }
   });
   if (got?.ok !== true) {
-    await putBack(saved);
+    await putBack(root, saved);
     const detail = (String(got?.stderr || got?.error || "").trim().split("\n").at(-1) || "go get failed").replace(/\.$/u, "");
     return UNPUBLISHED.test(detail)
       ? say(`${entry.package} ${version} is not published, so Staging and Production keep ${entry.locked}.`)

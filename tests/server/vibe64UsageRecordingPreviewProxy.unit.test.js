@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire, syncBuiltinESMExports } from "node:module";
@@ -166,8 +166,12 @@ test("the Preview proxy numbers recorded requests and no request content reaches
   let heldStop = null;
   let releaseStop;
   const stopReleased = new Promise((resolve) => { releaseStop = resolve; });
+  // The record is renamed into place through its folder held open (/proc/self/fd/<n>/recording.json on Linux), so
+  // the file renamed to is named by the folder that path leads to.
+  const realRecordFile = path.join(realpathSync(directory), "recording.json");
   fsPromises.rename = async (from, to) => {
-    if (to === recordFile && JSON.parse(readFileSync(from, "utf8")).state === "stopped") {
+    const renamedTo = path.join(realpathSync(path.dirname(String(to))), path.basename(String(to)));
+    if (renamedTo === realRecordFile && JSON.parse(readFileSync(from, "utf8")).state === "stopped") {
       heldStop = from;
       await stopReleased;
     }

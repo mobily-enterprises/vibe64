@@ -6,29 +6,49 @@
 // connected package does not accept, and put back when the connection goes. package.json and
 // lockfiles are never written; npm installs a dependency the tree lacks without saving it.
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, readdir, rename, rm, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import semver from "semver";
 import { vibe64Error } from "@local/vibe64-core/server/core";
-import { writeFileAtomic, writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
-import { openFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import {
+  lstatBeneath,
+  mkdirBeneath,
+  openFileBeneath,
+  readdirBeneath,
+  readFileBeneath,
+  renameBeneath,
+  rmBeneath,
+  statBeneath,
+  writeFileBeneath
+} from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { notUsed } from "./adapterResults.js";
-import { connectedNpmPackages, existingEntry, installedCopies, missingDependencies, readJsonFile, swapPlan } from "./npmPackages.js";
+import { connectedNpmPackages, installedCopies, missingDependencies, swapPlan } from "./npmPackages.js";
 
 const STATE_DIRECTORY = ".vibe64-connected";
 const STATE_FILE = "npm-swaps.json";
 const STATE_SCHEMA = "vibe64.connected-npm-swaps.v1";
 const NPM_TIMEOUT_MS = 10 * 60_000;
 
-function stateDirectory(tree) {
-  return path.join(tree, "node_modules", STATE_DIRECTORY);
+// A session can change its trees, links included, and npm-swaps.json, which names each swapped copy, the published copy
+// kept aside and the source copied from, is one of its files. So every file of a tree is read, written, moved and
+// removed through filesBeneath with the tree as its root, by its path relative to the tree: a record's path that climbs
+// out, or a link out of the tree, is refused, and nothing outside the tree is touched. A connected copy's files are read
+// the same way, with the package folder as the root, and only a package folder of the connection is a source.
+const TREE_FILES = Object.freeze({ area: "the session's tree" });
+const SOURCE_FILES = Object.freeze({ area: "the connected copy" });
+// The state folder, relative to its tree.
+const STATE_FOLDER = path.join("node_modules", STATE_DIRECTORY);
+
+/** The published copy a record keeps aside, relative to its tree. */
+function backupPath(record) {
+  return path.join(STATE_FOLDER, record.backup);
 }
 
 async function readState(tree) {
-  const value = await readJsonFile(path.join(stateDirectory(tree), STATE_FILE)).catch(() => null);
+  const value = await readFileBeneath(tree, path.join(STATE_FOLDER, STATE_FILE), { ...TREE_FILES, encoding: "utf8" })
+    .then(JSON.parse)
+    .catch(() => null);
   return value?.schema === STATE_SCHEMA && Array.isArray(value.copies)
     ? { ...value, installedDependencies: value.installedDependencies || {} }
     : { schema: STATE_SCHEMA, copies: [], installedDependencies: {} };
@@ -36,40 +56,70 @@ async function readState(tree) {
 
 async function writeState(tree, state) {
   const modes = vibe64SharedModes();
-  await writeJsonFileAtomic(path.join(stateDirectory(tree), STATE_FILE), state, {
-    directoryMode: modes.inheritingDirectory, fileMode: modes.file, durable: false
+  await writeFileBeneath(tree, path.join(STATE_FOLDER, STATE_FILE), `${JSON.stringify(state, null, 2)}\n`, {
+    ...TREE_FILES, directoryMode: modes.inheritingDirectory, fileMode: modes.file, durable: false
   });
 }
 
-async function fileDigest(filePath) {
-  const hash = createHash("sha256");
-  await pipeline(createReadStream(filePath), hash);
-  return hash.digest("hex");
+/** What the entry at `relative` below `root` is itself, or null when it is not there. */
+async function entryAt(root, relative) {
+  return lstatBeneath(root, relative, TREE_FILES).catch(error => {
+    if (["ENOENT", "ENOTDIR"].includes(error?.code)) return null;
+    throw error;
+  });
+}
+
+async function removeAt(tree, relative) {
+  await rmBeneath(tree, relative, { ...TREE_FILES, recursive: true, force: true });
+}
+
+async function fileDigest(root, relative, options = TREE_FILES) {
+  const { handle } = await openFileBeneath(root, relative, options);
+  try {
+    const hash = createHash("sha256");
+    await pipeline(handle.createReadStream({ autoClose: false, start: 0 }), hash);
+    return hash.digest("hex");
+  } finally {
+    await handle.close();
+  }
 }
 
 /** A file's record: what it holds and when it last changed, so a later check hashes only what changed. */
-async function fileRecord(filePath) {
-  const info = await stat(filePath);
-  return { size: info.size, mtimeMs: info.mtimeMs, sha256: await fileDigest(filePath) };
+async function fileRecord(root, relative, options = TREE_FILES) {
+  const info = await statBeneath(root, relative, options);
+  return { size: info.size, mtimeMs: info.mtimeMs, sha256: await fileDigest(root, relative, options) };
 }
 
-async function unchanged(filePath, record) {
-  const info = await stat(filePath).catch(() => null);
+async function unchanged(root, relative, record, options = TREE_FILES) {
+  const info = await statBeneath(root, relative, options).catch(() => null);
   if (!info?.isFile() || info.size !== record.size) return false;
   if (info.mtimeMs === record.mtimeMs) return true;
-  return await fileDigest(filePath) === record.sha256;
+  return await fileDigest(root, relative, options).catch(() => "") === record.sha256;
 }
 
-/** Every file below `dir`, relative to it, except node_modules and Git metadata. */
-async function listFiles(dir, prefix = "") {
+/** Every file below `prefix` of `root`, relative to `prefix`, except node_modules and Git metadata. */
+async function listFiles(root, prefix = "", below = "") {
   const files = [];
-  for (const entry of await readdir(path.join(dir, prefix), { withFileTypes: true }).catch(() => [])) {
-    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+  for (const entry of await readdirBeneath(root, path.join(prefix, below), { ...TREE_FILES, withFileTypes: true }).catch(() => [])) {
+    const relative = below ? `${below}/${entry.name}` : entry.name;
     if (entry.name === "node_modules" || entry.name === ".git") continue;
-    if (entry.isDirectory()) files.push(...await listFiles(dir, relative));
+    if (entry.isDirectory()) files.push(...await listFiles(root, prefix, relative));
     else files.push(relative);
   }
   return files;
+}
+
+/** A JSON file of a tree, or null when it is not there. */
+async function optionalJson(root, relative) {
+  return readFileBeneath(root, relative, { ...TREE_FILES, encoding: "utf8" }).then(JSON.parse, error => {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  });
+}
+
+/** The connection's package folders: the only sources a swap of it copies from. */
+async function packageFolders(connection) {
+  return new Set((await connectedNpmPackages(connection).catch(() => [])).map(entry => path.resolve(entry.dir)));
 }
 
 /** The packlist of each package: the files `npm pack` would publish, by npm's own rules. */
@@ -143,20 +193,19 @@ async function installDependencies({ connection, needs, runCommand }) {
 }
 
 /**
- * Writes `file` of the connected copy at `sourceDir` to `target` in one step, with the session's file mode. The copy is
- * the session's to change and the file's name comes from the session's own npm, so it is read only from inside the copy,
- * through links that stay there (filesBeneath): one out of it, or a name climbing out, is refused.
+ * Writes `file` of the connected copy at `sourceDir` to `target` of `tree` in one step, with the session's file mode.
+ * The copy is the session's to change and the file's name comes from the session's own npm, so it is read only from
+ * inside the copy, and written only inside the tree, through links that stay there (filesBeneath): one out of either,
+ * or a name climbing out, is refused.
  */
-async function publishFile(sourceDir, file, target) {
+async function publishFile(sourceDir, file, tree, target) {
   const modes = vibe64SharedModes();
-  const { handle } = await openFileBeneath(sourceDir, file, { area: "the connected copy" });
+  const { handle } = await openFileBeneath(sourceDir, file, SOURCE_FILES);
   try {
     const info = await handle.stat();
     if (!info.isFile()) throw vibe64Error(`The connected copy's ${file} is not a regular file.`, "vibe64_connected_npm_file_invalid");
-    await writeFileAtomic(target, (temporaryPath) => pipeline(
-      handle.createReadStream({ autoClose: false, start: 0 }),
-      createWriteStream(temporaryPath)
-    ), {
+    await writeFileBeneath(tree, target, handle.createReadStream({ autoClose: false, start: 0 }), {
+      ...TREE_FILES,
       directoryMode: modes.inheritingDirectory,
       durable: false,
       fileMode: info.mode & 0o111 ? modes.directory : modes.file
@@ -175,52 +224,55 @@ async function publishFile(sourceDir, file, target) {
  */
 async function swapCopy({ copy, files, sourceDir, record, tree, aside = [] }) {
   const modes = vibe64SharedModes();
+  const folders = { ...TREE_FILES, recursive: true, mode: modes.inheritingDirectory };
+  // The copy's place in its tree: a record's, or one found below the tree's node_modules.
+  const dir = path.relative(tree, copy.dir);
   const ours = Boolean(record) && !copy.link && Boolean(record.files?.["package.json"]) &&
-    await unchanged(path.join(copy.dir, "package.json"), record.files["package.json"]);
+    await unchanged(tree, path.join(dir, "package.json"), record.files["package.json"]);
   const copied = {};
   const sources = {};
   let changed = !ours;
   // The source's state is read before its copy: a save in between leaves the source newer than its
   // record, which the next proof and sync see.
   const copyFrom = async (file, target) => {
-    sources[file] = await fileRecord(path.join(sourceDir, file));
-    await publishFile(sourceDir, file, target);
-    const info = await stat(target);
+    sources[file] = await fileRecord(sourceDir, file, SOURCE_FILES);
+    await publishFile(sourceDir, file, tree, target);
+    const info = await statBeneath(tree, target, TREE_FILES);
     copied[file] = { size: info.size, mtimeMs: info.mtimeMs, sha256: sources[file].sha256 };
   };
   let backup = record?.backup || "";
   if (!ours) {
-    backup = `originals/${createHash("sha256").update(path.relative(tree, copy.dir)).digest("hex").slice(0, 24)}`;
-    const backupDir = path.join(stateDirectory(tree), backup);
-    const staging = `${copy.dir}.${randomUUID()}.vibe64-swap`;
-    await rm(backupDir, { recursive: true, force: true });
-    await mkdir(path.dirname(backupDir), { recursive: true, mode: modes.inheritingDirectory });
-    await mkdir(staging, { recursive: true, mode: modes.inheritingDirectory });
+    backup = `originals/${createHash("sha256").update(dir).digest("hex").slice(0, 24)}`;
+    const backupDir = path.join(STATE_FOLDER, backup);
+    const staging = `${dir}.${randomUUID()}.vibe64-swap`;
+    await removeAt(tree, backupDir);
+    await mkdirBeneath(tree, path.dirname(backupDir), folders);
+    await mkdirBeneath(tree, staging, folders);
     try {
       for (const file of files) await copyFrom(file, path.join(staging, file));
-      if (!copy.link && (await existingEntry(path.join(copy.dir, "node_modules")))) {
-        await rename(path.join(copy.dir, "node_modules"), path.join(staging, "node_modules"));
+      if (!copy.link && (await entryAt(tree, path.join(dir, "node_modules")))) {
+        await renameBeneath(tree, path.join(dir, "node_modules"), path.join(staging, "node_modules"), TREE_FILES);
       }
-      await rename(copy.dir, backupDir);
-      await rename(staging, copy.dir);
+      await renameBeneath(tree, dir, backupDir, TREE_FILES);
+      await renameBeneath(tree, staging, dir, TREE_FILES);
     } catch (error) {
-      await rm(staging, { recursive: true, force: true });
+      await removeAt(tree, staging);
       throw error;
     }
   } else {
     const wanted = new Set(files);
-    for (const file of await listFiles(copy.dir)) {
+    for (const file of await listFiles(tree, dir)) {
       if (!wanted.has(file)) {
-        await unlink(path.join(copy.dir, file));
+        await rmBeneath(tree, path.join(dir, file), TREE_FILES);
         changed = true;
       }
     }
     for (const file of files) {
-      const target = path.join(copy.dir, file);
+      const target = path.join(dir, file);
       const previousSource = record.sources?.[file];
       const previousCopy = record.files?.[file];
-      if (previousSource && previousCopy && await unchanged(path.join(sourceDir, file), previousSource) &&
-          await unchanged(target, previousCopy)) {
+      if (previousSource && previousCopy && await unchanged(sourceDir, file, previousSource, SOURCE_FILES) &&
+          await unchanged(tree, target, previousCopy)) {
         sources[file] = previousSource;
         copied[file] = previousCopy;
         continue;
@@ -230,22 +282,22 @@ async function swapCopy({ copy, files, sourceDir, record, tree, aside = [] }) {
     }
   }
   for (const name of backup ? aside : []) {
-    const nested = path.join(copy.dir, "node_modules", name);
-    if (!(await existingEntry(nested))) continue;
-    const kept = path.join(stateDirectory(tree), backup, "node_modules", name);
-    if (await existingEntry(kept)) {
+    const nested = path.join(dir, "node_modules", name);
+    if (!(await entryAt(tree, nested))) continue;
+    const kept = path.join(STATE_FOLDER, backup, "node_modules", name);
+    if (await entryAt(tree, kept)) {
       // The published copy already keeps its own.
-      await rm(nested, { recursive: true, force: true });
+      await removeAt(tree, nested);
     } else {
-      await mkdir(path.dirname(kept), { recursive: true, mode: modes.inheritingDirectory });
-      await rename(nested, kept);
+      await mkdirBeneath(tree, path.dirname(kept), folders);
+      await renameBeneath(tree, nested, kept, TREE_FILES);
     }
     changed = true;
   }
   return {
     changed,
     record: {
-      path: path.relative(tree, copy.dir),
+      path: dir,
       name: copy.name,
       backup,
       source: sourceDir,
@@ -262,9 +314,9 @@ async function swapCopy({ copy, files, sourceDir, record, tree, aside = [] }) {
  * them again (a running one keeps serving what it has).
  */
 async function forgetViteDependencies(tree) {
-  const cache = path.join(tree, "node_modules", ".vite");
-  for (const entry of await readdir(cache, { withFileTypes: true }).catch(() => [])) {
-    if (entry.isDirectory()) await rm(path.join(cache, entry.name, "_metadata.json"), { force: true });
+  const cache = path.join("node_modules", ".vite");
+  for (const entry of await readdirBeneath(tree, cache, { ...TREE_FILES, withFileTypes: true }).catch(() => [])) {
+    if (entry.isDirectory()) await rmBeneath(tree, path.join(cache, entry.name, "_metadata.json"), { ...TREE_FILES, force: true });
   }
 }
 
@@ -273,39 +325,39 @@ async function forgetViteDependencies(tree) {
  * installed it. Resolves to whether that place holds a published copy now.
  */
 async function restoreCopy(tree, record) {
-  const dir = path.join(tree, record.path);
-  const backupDir = path.join(stateDirectory(tree), record.backup);
-  const ours = Boolean(record.files?.["package.json"]) && await unchanged(path.join(dir, "package.json"), record.files["package.json"]);
+  const dir = record.path;
+  const backupDir = backupPath(record);
+  const ours = Boolean(record.files?.["package.json"]) && await unchanged(tree, path.join(dir, "package.json"), record.files["package.json"]);
   if (!ours) {
-    await rm(backupDir, { recursive: true, force: true });
-    return Boolean(await existingEntry(dir));
+    await removeAt(tree, backupDir);
+    return Boolean(await entryAt(tree, dir));
   }
-  if (!(await existingEntry(backupDir))) {
-    await rm(dir, { recursive: true, force: true });
+  if (!(await entryAt(tree, backupDir))) {
+    await removeAt(tree, dir);
     return false;
   }
   const nested = path.join(dir, "node_modules");
   const aside = path.join(backupDir, "node_modules");
   // What the swap moved aside goes back into the nested node_modules npm made, which goes back with it.
-  if ((await existingEntry(nested)) && (await existingEntry(aside))) {
-    await moveEntriesInto(aside, nested);
-    await rm(aside, { recursive: true, force: true });
+  if ((await entryAt(tree, nested)) && (await entryAt(tree, aside))) {
+    await moveEntriesInto(tree, aside, nested);
+    await removeAt(tree, aside);
   }
-  if ((await existingEntry(nested)) && !(await existingEntry(aside))) await rename(nested, aside);
-  await rm(dir, { recursive: true, force: true });
-  await rename(backupDir, dir);
+  if ((await entryAt(tree, nested)) && !(await entryAt(tree, aside))) await renameBeneath(tree, nested, aside, TREE_FILES);
+  await removeAt(tree, dir);
+  await renameBeneath(tree, backupDir, dir, TREE_FILES);
   return true;
 }
 
-/** Moves each entry of `from` into `to` (inside a scope too), in place of an entry of the same name. */
-async function moveEntriesInto(from, to) {
-  for (const entry of await readdir(from, { withFileTypes: true })) {
+/** Moves each entry of `from` into `to` (inside a scope too), in place of an entry of the same name; both below `tree`. */
+async function moveEntriesInto(tree, from, to) {
+  for (const entry of await readdirBeneath(tree, from, { ...TREE_FILES, withFileTypes: true })) {
     const target = path.join(to, entry.name);
-    if (entry.name.startsWith("@") && entry.isDirectory() && (await existingEntry(target))?.isDirectory()) {
-      await moveEntriesInto(path.join(from, entry.name), target);
+    if (entry.name.startsWith("@") && entry.isDirectory() && (await entryAt(tree, target))?.isDirectory()) {
+      await moveEntriesInto(tree, path.join(from, entry.name), target);
     } else {
-      await rm(target, { recursive: true, force: true });
-      await rename(path.join(from, entry.name), target);
+      await removeAt(tree, target);
+      await renameBeneath(tree, path.join(from, entry.name), target, TREE_FILES);
     }
   }
 }
@@ -405,7 +457,7 @@ async function applyNpm({ connection, npmConnections, trees, runCommand, writeGi
     // gets its published copy back.
     for (const record of state.copies.filter(candidate => candidate.repository === connection.repository &&
         !records.some(current => current.path === candidate.path))) {
-      if (await existingEntry(path.join(tree, record.path))) {
+      if (await entryAt(tree, record.path)) {
         await restoreCopy(tree, record);
         treeChanged = true;
       }
@@ -441,7 +493,7 @@ async function proveNpm({ connection, npmConnections, trees }) {
       .find(candidate => candidate.path === relative && candidate.repository === connection.repository);
     const where = path.join(copy.tree, relative);
     if (!record || copy.link) {
-      const installed = await readJsonFile(path.join(copy.dir, "package.json")).catch(() => ({}));
+      const installed = await optionalJson(copy.tree, path.join(relative, "package.json")).catch(() => null) ?? {};
       return { inEffect: false, reason: `${where} is ${copy.link ? "a link, not a copy of the connected source" : `the published ${copy.name} ${installed.version || ""}`.trim()}; prepare the workspace to swap it.` };
     }
     const entry = packages.find(candidate => candidate.name === copy.name);
@@ -449,16 +501,16 @@ async function proveNpm({ connection, npmConnections, trees }) {
       return { inEffect: false, reason: `${where} was swapped from another checkout; prepare the workspace again.` };
     }
     const files = Object.keys(record.files);
-    const present = new Set(await listFiles(copy.dir));
+    const present = new Set(await listFiles(copy.tree, relative));
     for (const file of files) {
-      if (!(await unchanged(path.join(copy.dir, file), record.files[file]))) {
+      if (!(await unchanged(copy.tree, path.join(relative, file), record.files[file]))) {
         return { inEffect: false, reason: `${where}/${file} no longer holds the connected source.` };
       }
       present.delete(file);
     }
     if (present.size) return { inEffect: false, reason: `${where} holds ${[...present][0]}, which the connected package does not publish.` };
     for (const file of files) {
-      if (!(await unchanged(path.join(entry.dir, file), record.sources[file]))) {
+      if (!(await unchanged(entry.dir, file, record.sources[file], SOURCE_FILES))) {
         return { inEffect: false, reason: `${entry.name}'s ${file} changed in the connected copy and is not synced yet.` };
       }
     }
@@ -504,7 +556,10 @@ async function restoreNpm({ keep, trees }) {
  * the dependencies a swap of it would resolve.
  * @param {{ tree: string, repository: string, sourceDir: string }} input
  */
-async function syncNpmCopies({ repository, sourceDir, trees }) {
+async function syncNpmCopies({ connection, repository, sourceDir, trees }) {
+  // A record names its source, and the record is the session's file: only a package folder of the
+  // connection is ever copied from.
+  if (!(await packageFolders(connection)).has(path.resolve(sourceDir))) return 0;
   let synced = 0;
   for (const tree of trees) {
     const state = await readState(tree);
@@ -514,8 +569,8 @@ async function syncNpmCopies({ repository, sourceDir, trees }) {
     const sourceFiles = (await listFiles(sourceDir)).sort();
     for (const record of records) {
       if (JSON.stringify(sourceFiles) !== JSON.stringify(record.sourceFiles)) return null;
-      if (record.files["package.json"] && !(await unchanged(path.join(sourceDir, "package.json"), record.sources["package.json"]))) return null;
-      if (!record.files["package.json"] || !(await unchanged(path.join(tree, record.path, "package.json"), record.files["package.json"]))) return null;
+      if (record.files["package.json"] && !(await unchanged(sourceDir, "package.json", record.sources["package.json"], SOURCE_FILES))) return null;
+      if (!record.files["package.json"] || !(await unchanged(tree, path.join(record.path, "package.json"), record.files["package.json"]))) return null;
     }
     const updated = [];
     let treeChanged = false;
@@ -536,21 +591,20 @@ async function syncNpmCopies({ repository, sourceDir, trees }) {
   return synced;
 }
 
-/** The swapped package directories of a session's trees, for its watcher. */
-async function swappedNpmSources(trees) {
+/**
+ * The swapped package directories of a session's trees that are package folders of `connection`, for its watcher: a
+ * record naming another folder is the session's word and is not watched.
+ */
+async function swappedNpmSources(trees, connection) {
+  const folders = await packageFolders(connection);
   const sources = new Map();
   for (const tree of trees) {
-    for (const record of (await readState(tree)).copies) sources.set(path.resolve(record.source), record.repository);
+    for (const record of (await readState(tree)).copies) {
+      const source = path.resolve(String(record.source || ""));
+      if (folders.has(source)) sources.set(source, record.repository);
+    }
   }
   return sources;
-}
-
-/** A file the project may not have: null when it does not. */
-async function optionalJson(filePath) {
-  return readJsonFile(filePath).catch(error => {
-    if (error?.code === "ENOENT") return null;
-    throw error;
-  });
 }
 
 /** The project's own declaration of a package (`dependencies` first), or "". */
@@ -574,24 +628,24 @@ function declaredSpec(manifest, name) {
 async function npmUnreleased(sessionSourceRoot, name, locked) {
   const record = (await readState(sessionSourceRoot)).copies.find(copy => copy.path === path.join("node_modules", name));
   if (!record?.backup || !record.files) return null;
-  const backupDir = path.join(stateDirectory(sessionSourceRoot), record.backup);
+  const backupDir = backupPath(record);
   // The copy kept aside must be the version the lockfile names.
-  if ((await optionalJson(path.join(backupDir, "package.json")))?.version !== locked) return null;
-  const published = (await listFiles(backupDir)).sort();
+  if ((await optionalJson(sessionSourceRoot, path.join(backupDir, "package.json")))?.version !== locked) return null;
+  const published = (await listFiles(sessionSourceRoot, backupDir)).sort();
   // A bundled dependency stays in the copy's node_modules, which neither side lists.
   const running = Object.keys(record.files).filter(file => !file.startsWith("node_modules/")).sort();
   if (!published.length) return null;
   if (published.join("\0") !== running.join("\0")) return true;
   for (const file of published) {
-    if (await fileDigest(path.join(backupDir, file)) !== record.files[file].sha256) return true;
+    if (await fileDigest(sessionSourceRoot, path.join(backupDir, file)) !== record.files[file].sha256) return true;
   }
   return false;
 }
 
 async function lockedNpm({ connection, sessionSourceRoot }) {
-  const manifest = await optionalJson(path.join(sessionSourceRoot, "package.json"));
+  const manifest = await optionalJson(sessionSourceRoot, "package.json");
   if (!manifest) return [];
-  const lock = await optionalJson(path.join(sessionSourceRoot, "package-lock.json"));
+  const lock = await optionalJson(sessionSourceRoot, "package-lock.json");
   const entries = [];
   for (const entry of await connectedNpmPackages(connection)) {
     if (!declaredSpec(manifest, entry.name)) continue;
@@ -617,7 +671,7 @@ async function bumpNpm(context) {
   const { connection, sessionSourceRoot, runCommand } = context;
   const lines = [];
   const bumped = [];
-  const manifest = await optionalJson(path.join(sessionSourceRoot, "package.json"));
+  const manifest = await optionalJson(sessionSourceRoot, "package.json");
   for (const entry of await lockedNpm(context)) {
     if (!entry.connected || entry.connected === entry.locked) continue;
     const wanted = `${entry.package}@${entry.connected}`;
@@ -677,27 +731,31 @@ async function keepPublishedCopy({ sessionSourceRoot, name, spec, runCommand }) 
   const state = await readState(sessionSourceRoot);
   const record = state.copies.find(copy => copy.path === path.join("node_modules", name));
   if (!record?.backup) return "";
-  const backupDir = path.join(stateDirectory(sessionSourceRoot), record.backup);
+  const backupDir = backupPath(record);
   const download = `${backupDir}.${randomUUID()}.download`;
+  const downloadPath = path.join(sessionSourceRoot, download);
   const failed = result => `could not keep the published ${spec} aside: ${String(result?.stderr || result?.error || "").trim().slice(-300)}`;
   try {
-    await mkdir(download, { recursive: true, mode: vibe64SharedModes().inheritingDirectory });
+    await mkdirBeneath(sessionSourceRoot, download, { ...TREE_FILES, recursive: true, mode: vibe64SharedModes().inheritingDirectory });
+    // npm and tar run as the session, which reaches nothing more than it can itself.
     const packed = await runCommand({
       command: "npm",
-      args: ["pack", spec, "--json", "--pack-destination", download],
+      args: ["pack", spec, "--json", "--pack-destination", downloadPath],
       cwd: sessionSourceRoot,
       timeout: NPM_TIMEOUT_MS
     });
     const filename = packed?.ok === true ? JSON.parse(String(packed.stdout || "[]"))[0]?.filename : "";
     if (!filename) return failed(packed);
-    const extracted = await runCommand({ command: "tar", args: ["-xzf", path.join(download, filename), "-C", download], cwd: download, timeout: NPM_TIMEOUT_MS });
+    const extracted = await runCommand({
+      command: "tar", args: ["-xzf", path.join(downloadPath, filename), "-C", downloadPath], cwd: downloadPath, timeout: NPM_TIMEOUT_MS
+    });
     if (extracted?.ok !== true) return failed(extracted);
-    await rm(backupDir, { recursive: true, force: true });
+    await removeAt(sessionSourceRoot, backupDir);
     // npm's tarballs hold the package below `package/`.
-    await rename(path.join(download, "package"), backupDir);
+    await renameBeneath(sessionSourceRoot, path.join(download, "package"), backupDir, TREE_FILES);
     return "";
   } finally {
-    await rm(download, { recursive: true, force: true });
+    await removeAt(sessionSourceRoot, download);
   }
 }
 
@@ -710,8 +768,8 @@ const npmAdapter = Object.freeze({
   bump: bumpNpm,
   // The installed copies are copies, so a save reaches them only through the watcher.
   watch: Object.freeze({
-    sources: ({ trees }) => swappedNpmSources(trees),
-    sync: ({ repository, sourceDir, trees }) => syncNpmCopies({ repository, sourceDir, trees })
+    sources: ({ connection, trees }) => swappedNpmSources(trees, connection),
+    sync: ({ connection, repository, sourceDir, trees }) => syncNpmCopies({ connection, repository, sourceDir, trees })
   }),
   restore: ({ connections, trees }) => restoreNpm({ keep: connections.map(entry => entry.repository), trees })
 });

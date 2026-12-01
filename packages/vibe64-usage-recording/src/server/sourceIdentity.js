@@ -1,7 +1,4 @@
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
-import path from "node:path";
-
+import { openFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { GENESIS_MACHINE_CITY_PATH } from "@local/vibe64-genesis/server";
 
 /**
@@ -19,10 +16,10 @@ async function readSourceIdentity(sourceRoot) {
   let afterColon = false;
   const structure = /["{}[\]:,]/gu;
   const stringEnd = /["\\]/gu;
-  // Opened as a regular file only, never through a link or from a FIFO.
+  // Opened as a regular file only, never through a link (its folder's either) or from a FIFO.
   let handle;
   try {
-    handle = await open(path.join(sourceRoot, GENESIS_MACHINE_CITY_PATH), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    ({ handle } = await openFileBeneath(sourceRoot, GENESIS_MACHINE_CITY_PATH, { links: "none", area: "the session source" }));
   } catch {
     return null;
   }

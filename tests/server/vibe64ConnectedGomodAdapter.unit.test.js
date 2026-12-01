@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -363,4 +363,34 @@ test("gomod: at the locked version's tag or pseudo-version commit, the gap shows
   assert.equal((await published())[0].unreleased, false);
   await writeFile(path.join(library, "lib.go"), "package library // changed\n");
   assert.equal((await published())[0].unreleased, true);
+});
+
+test("gomod: a bump Go refuses puts go.mod and go.sum back where they are, never through a link swapped in meanwhile", async (t) => {
+  const { app, library, other, repositories, state, step } = await fixture(t);
+  assert.equal((await step("apply")).ok, true);
+  await git(library, "init", "-q", "--initial-branch=main");
+  await git(library, "add", "--all");
+  await git(library, "commit", "-qm", "library");
+  await git(library, "tag", "v1.1.0");
+  const outside = path.join(path.dirname(path.dirname(app)), "outside.sum");
+  await writeFile(outside, "OUTSIDE");
+  state.goGet = "unpublished";
+  const runner = toolchain(state);
+  // The session swaps its go.sum for a link while go get runs.
+  const swapping = async (request) => {
+    if (request.command === "go" && request.args[0] === "get") {
+      await rm(path.join(app, "go.sum"));
+      await symlink(outside, path.join(app, "go.sum"));
+    }
+    return runner(request);
+  };
+  await gomodAdapter.bump({
+    connection: repositories[0],
+    connections: repositories,
+    sessionSourceRoot: app,
+    trees: [app, library, other],
+    runCommand: swapping,
+    writeGitExcludes: (tree, paths) => writeManagedGitExcludes(tree, paths, { section: "connected gomod packages" })
+  }).catch(() => null);
+  assert.equal(await readFile(outside, "utf8"), "OUTSIDE");
 });

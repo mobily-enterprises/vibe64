@@ -1,9 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { pathExists, vibe64Error } from "@local/vibe64-core/server/core";
 import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
 import { checkpointRefRoot } from "@local/vibe64-execution/server";
+import { mkdirBeneath, rmBeneath, writeFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
 import {
   inspectWorktreeDirty,
@@ -32,6 +34,13 @@ const SESSION_RECOVERY_ARTIFACTS = Object.freeze({
   untracked: RECOVERY_UNTRACKED_ARTIFACT,
   untrackedList: RECOVERY_UNTRACKED_LIST_ARTIFACT
 });
+
+/**
+ * How the editor writes recovery into a session's artifacts: they are the session's to change, so every folder from the
+ * artifacts folder down is made or opened as itself, a link left where a file goes is replaced, and a removal never
+ * follows a link (filesBeneath, links: "none"). The commands that write there run as the session.
+ */
+const RECOVERY_FILES = Object.freeze({ links: "none", area: "the session's artifacts" });
 
 /**
  * The same recovery artifacts for one connected copy, below recovery/connected/<name>/.
@@ -73,10 +82,7 @@ async function writeDirtyRecoveryArtifacts({
     };
   }
 
-  const recoveryRoot = path.join(artifactsRoot, artifacts.root);
-  await mkdir(recoveryRoot, {
-    recursive: true
-  });
+  await mkdirBeneath(artifactsRoot, artifacts.root, { ...RECOVERY_FILES, recursive: true });
 
   const patchResult = await runGit(worktreePath, ["diff", "--binary", "HEAD"], {
     timeout: SNAPSHOT_TIMEOUT_MS
@@ -121,10 +127,7 @@ async function writeDirtyRecoveryArtifacts({
 
   const listPath = path.join(artifactsRoot, artifacts.untrackedList);
   const tarPath = path.join(artifactsRoot, artifacts.untracked);
-  await mkdir(path.dirname(listPath), {
-    recursive: true
-  });
-  await writeFile(listPath, `${untrackedPaths.join("\0")}\0`, "utf8");
+  await writeFileBeneath(artifactsRoot, artifacts.untrackedList, `${untrackedPaths.join("\0")}\0`, { ...RECOVERY_FILES, durable: false });
   const tarResult = await runCommand("tar", [
     "--null",
     "-czf",
@@ -136,9 +139,7 @@ async function writeDirtyRecoveryArtifacts({
     cwd: worktreePath,
     timeout: SNAPSHOT_TIMEOUT_MS
   });
-  await rm(listPath, {
-    force: true
-  });
+  await rmBeneath(artifactsRoot, artifacts.untrackedList, { ...RECOVERY_FILES, force: true });
   if (!tarResult.ok) {
     throw vibe64Error(
       `Cannot snapshot untracked session files before archive: ${tarResult.output}`,
@@ -195,9 +196,7 @@ async function writeBranchBundle({ artifact, artifactsRoot, baseCommit, worktree
   }
 
   const bundlePath = path.join(artifactsRoot, artifact);
-  await mkdir(path.dirname(bundlePath), {
-    recursive: true
-  });
+  await mkdirBeneath(artifactsRoot, path.posix.dirname(artifact), { ...RECOVERY_FILES, recursive: true });
   const bundleResult = await runGit(worktreePath, ["bundle", "create", bundlePath, bundleRef], {
     timeout: SNAPSHOT_TIMEOUT_MS
   });
@@ -344,9 +343,12 @@ async function writeCheckpointBackup({ artifactsRoot, backupPath, baseCommit, se
  * checkpoints' own objects and the base commit's tree, never the history.
  */
 async function proveCheckpointRestore({ artifactsRoot, backupPath, base, refs, timeLeft, worktreePath }) {
-  const recoveryRoot = path.join(artifactsRoot, RECOVERY_ARTIFACT_ROOT);
-  await mkdir(recoveryRoot, { recursive: true });
-  const verificationRoot = await mkdtemp(path.join(recoveryRoot, ".checkpoint-restore-"));
+  // A new folder of the editor's own below the session's recovery, made inside the folder held open (filesBeneath).
+  const verificationFolder = `${RECOVERY_ARTIFACT_ROOT}/.checkpoint-restore-${randomUUID()}`;
+  await mkdirBeneath(artifactsRoot, RECOVERY_ARTIFACT_ROOT, { ...RECOVERY_FILES, recursive: true });
+  await mkdirBeneath(artifactsRoot, verificationFolder, { ...RECOVERY_FILES, mode: 0o700 });
+  const verificationRoot = path.join(artifactsRoot, verificationFolder);
+  const alternates = `${verificationFolder}/objects/info/alternates`;
   const allowedRoots = [artifactsRoot, path.dirname(backupPath)];
   const inVerification = (args) => runGit(worktreePath, ["--git-dir", verificationRoot, ...args], {
     allowedRoots,
@@ -360,7 +362,6 @@ async function proveCheckpointRestore({ artifactsRoot, backupPath, base, refs, t
     if (!initResult.ok) {
       throw new Error(`Cannot initialize checkpoint restore verification: ${initResult.output}`);
     }
-    const alternatesPath = path.join(verificationRoot, "objects", "info", "alternates");
     if (base) {
       const objectsResult = await runGit(worktreePath, ["rev-parse", "--path-format=absolute", "--git-path", "objects"], {
         timeout: Math.min(15_000, timeLeft())
@@ -369,8 +370,8 @@ async function proveCheckpointRestore({ artifactsRoot, backupPath, base, refs, t
       if (!objectsResult.ok || !path.isAbsolute(objectsRoot)) {
         throw new Error(`Cannot find the session's Git objects for checkpoint restore verification: ${objectsResult.output}`);
       }
-      await mkdir(path.dirname(alternatesPath), { recursive: true });
-      await writeFile(alternatesPath, `${objectsRoot}\n`, "utf8");
+      // objects/info is Git's, made as the session: the write never follows a link put in its place.
+      await writeFileBeneath(artifactsRoot, alternates, `${objectsRoot}\n`, { ...RECOVERY_FILES, durable: false });
       // A ref at the base keeps Git's connectivity checks to the checkpoints' own objects.
       const baseResult = await inVerification(["update-ref", "refs/vibe64-restore/base", base]);
       if (!baseResult.ok) {
@@ -395,7 +396,7 @@ async function proveCheckpointRestore({ artifactsRoot, backupPath, base, refs, t
     if (!needed.ok) {
       throw new Error(`Checkpoint restore verification could not list the checkpoints' objects: ${needed.output}`);
     }
-    await rm(alternatesPath, { force: true });
+    await rmBeneath(artifactsRoot, alternates, { ...RECOVERY_FILES, force: true });
     const held = await inVerification(["cat-file", "--batch-all-objects", "--batch-check=%(objectname)"]);
     if (!held.ok) {
       throw new Error(`Checkpoint restore verification could not list the bundle's objects: ${held.output}`);
@@ -408,10 +409,7 @@ async function proveCheckpointRestore({ artifactsRoot, backupPath, base, refs, t
       throw new Error(`The session's checkpoint bundle lacks ${missing.length} objects its checkpoints need.`);
     }
   } finally {
-    await rm(verificationRoot, {
-      force: true,
-      recursive: true
-    });
+    await rmBeneath(artifactsRoot, verificationFolder, { ...RECOVERY_FILES, force: true, recursive: true });
   }
 }
 
@@ -540,7 +538,7 @@ async function saveConnectedCopiesRecovery({ session = {}, store } = {}) {
       continue;
     }
     const artifacts = connectedCopyRecoveryArtifacts(copy.name);
-    await rm(path.join(session.artifactsRoot, artifacts.root), { force: true, recursive: true });
+    await rmBeneath(session.artifactsRoot, artifacts.root, { ...RECOVERY_FILES, force: true, recursive: true });
     const dirty = await writeDirtyRecoveryArtifacts({
       artifacts, artifactsRoot: session.artifactsRoot, session, store, worktreePath: copy.path
     });

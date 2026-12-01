@@ -1,18 +1,25 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import fs from "node:fs";
+import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import {
   isBeneathRefusal,
+  lstatBeneath,
+  mkdirBeneath,
   openFileBeneath,
   readdirBeneath,
   readFileBeneath,
   realPathBeneath,
+  renameBeneath,
+  rmBeneath,
   statBeneath,
-  withFolderBeneath
+  withFolderBeneath,
+  writeFileBeneath
 } from "@local/vibe64-execution/server/filesBeneath";
 
 // A root a session can change, with a secret beside it that the session must
@@ -147,5 +154,97 @@ test("linux: the root itself can be held open and listed", async () => {
     }, { platform: "linux" });
     assert.deepEqual(names[0], ["src"]);
     assert.match(names[1], /^\/proc\/self\/fd\/\d+\/src$/u);
+  });
+});
+
+// The editor's writes below a session's root: the folders on the way take the
+// rule, the last name is never followed, and nothing outside is changed.
+for (const platform of ["linux", "darwin"]) {
+  const options = { platform, area: "the session source" };
+
+  test(`${platform}: files are written, folders made, entries renamed and removed below the root`, async () => {
+    await withRoot(async ({ root }) => {
+      await writeFileBeneath(root, "made/below/new.txt", "fresh", { ...options, durable: false });
+      assert.equal(await readFile(path.join(root, "made", "below", "new.txt"), "utf8"), "fresh");
+      await mkdirBeneath(root, "made/other/deeper", { ...options, recursive: true });
+      await mkdirBeneath(root, "made/other/deeper", { ...options, recursive: true });
+      await assert.rejects(mkdirBeneath(root, "made/other/deeper", options), { code: "EEXIST" });
+      await renameBeneath(root, "made/below/new.txt", "made/other/deeper/moved.txt", options);
+      assert.equal(await readFile(path.join(root, "made", "other", "deeper", "moved.txt"), "utf8"), "fresh");
+      await symlink("../src", path.join(root, "made", "src-link"));
+      assert.equal((await lstatBeneath(root, "made/src-link", options)).isSymbolicLink(), true);
+      await assert.rejects(rmBeneath(root, "made/other", options), { code: "EISDIR" });
+      await rmBeneath(root, "made", { ...options, recursive: true });
+      await rmBeneath(root, "made", { ...options, recursive: true, force: true });
+      await rmBeneath(root, "missing/parent/file", { ...options, force: true });
+      await assert.rejects(rmBeneath(root, "made", options), { code: "ENOENT" });
+      assert.deepEqual((await readdir(root)).sort(), ["src"]);
+      assert.equal(await readFile(path.join(root, "src", "app.js"), "utf8"), "inside");
+    });
+  });
+
+  test(`${platform}: a write, folder, rename or removal through a link out of the root is refused`, async () => {
+    await withRoot(async ({ root, outside }) => {
+      await symlink(outside, path.join(root, "out"));
+      const refused = { code: "vibe64_path_outside_root", status: 403 };
+      await assert.rejects(writeFileBeneath(root, "out/editor.key", "FORGED", options), refused);
+      await assert.rejects(writeFileBeneath(root, "out/new/file", "FORGED", options), refused);
+      await assert.rejects(mkdirBeneath(root, "out/made", { ...options, recursive: true }), refused);
+      await assert.rejects(renameBeneath(root, "out/editor.key", "src/stolen.key", options), refused);
+      await assert.rejects(renameBeneath(root, "src/app.js", "out/app.js", options), refused);
+      await assert.rejects(rmBeneath(root, "out/editor.key", { ...options, force: true }), refused);
+      await assert.rejects(rmBeneath(root, "../private", { ...options, recursive: true, force: true }), refused);
+      await assert.rejects(writeFileBeneath(root, "src/../../private/editor.key", "FORGED", options), refused);
+      await assert.rejects(writeFileBeneath(root, "/etc/passwd", "FORGED", options), { code: "vibe64_invalid_path_beneath" });
+      await assert.rejects(rmBeneath(root, "", { ...options, recursive: true }), { code: "vibe64_invalid_path_beneath" });
+      await assert.rejects(writeFileBeneath(root, "src/x", () => {}, options), TypeError);
+      assert.deepEqual(await readdir(outside), ["editor.key"]);
+      assert.equal(await readFile(path.join(outside, "editor.key"), "utf8"), "SECRET");
+    });
+  });
+
+  test(`${platform}: the last name is never followed: a link there is replaced or removed itself`, async () => {
+    await withRoot(async ({ root, outside }) => {
+      await symlink(path.join(outside, "editor.key"), path.join(root, "src", "key-link"));
+      await symlink(outside, path.join(root, "src", "folder-link"));
+      await writeFileBeneath(root, "src/key-link", "replaced", { ...options, durable: false });
+      assert.equal((await lstat(path.join(root, "src", "key-link"))).isFile(), true);
+      await rmBeneath(root, "src/folder-link", { ...options, recursive: true });
+      await symlink(outside, path.join(root, "src", "deep", "folder-link"));
+      await rmBeneath(root, "src", { ...options, recursive: true });
+      await mkdir(path.join(root, "dest"));
+      await symlink(outside, path.join(root, "moving"));
+      await renameBeneath(root, "moving", "dest/moved", options);
+      assert.equal(await readlink(path.join(root, "dest", "moved")), outside);
+      assert.deepEqual(await readdir(outside), ["editor.key"]);
+      assert.equal(await readFile(path.join(outside, "editor.key"), "utf8"), "SECRET");
+    });
+  });
+}
+
+test("linux: a folder swapped for a link while it is removed loses the link, not what it leads to", async (t) => {
+  await withRoot(async ({ base, root, outside }) => {
+    const deep = path.join(root, "src", "deep");
+    const original = fs.promises.lstat;
+    let swapped = false;
+    fs.promises.lstat = async function lstatThenSwap(file, ...rest) {
+      const result = await Reflect.apply(original, this, [file, ...rest]);
+      if (!swapped && path.basename(String(file)) === "deep" && result.isDirectory()) {
+        swapped = true;
+        fs.renameSync(deep, path.join(base, "deep-aside"));
+        fs.symlinkSync(outside, deep);
+      }
+      return result;
+    };
+    syncBuiltinESMExports();
+    t.after(() => {
+      fs.promises.lstat = original;
+      syncBuiltinESMExports();
+    });
+    await rmBeneath(root, "src", { platform: "linux", recursive: true });
+    assert.equal(swapped, true);
+    assert.deepEqual((await readdir(root)).sort(), []);
+    assert.deepEqual(await readdir(outside), ["editor.key"]);
+    assert.equal(await readFile(path.join(outside, "editor.key"), "utf8"), "SECRET");
   });
 });

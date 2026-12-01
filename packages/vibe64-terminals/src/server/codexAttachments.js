@@ -4,8 +4,7 @@ import {
   lutimes,
   mkdir,
   readdir,
-  rename,
-  rm
+  rename
 } from "node:fs/promises";
 import path from "node:path";
 import { Transform } from "node:stream";
@@ -17,7 +16,7 @@ import {
   vibe64SessionDebugLog
 } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { VIBE64_UPLOAD_MAX_BYTES, VIBE64_UPLOAD_BODY_LIMIT_BYTES } from "@local/vibe64-core/shared";
-import { openFileBeneath, withFolderBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import { mkdirBeneath, openFileBeneath, rmBeneath, withFolderBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import {
   ATTACHMENT_FILES,
@@ -297,9 +296,13 @@ async function storeCodexAttachment({
 
   const attachmentId = crypto.randomUUID();
   const hostDirectory = attachmentHostDirectory(executionRoot, sessionId, attachmentId, { env });
-  const sessionDirectory = attachmentHostDirectory(executionRoot, sessionId, "", { env });
   const hostPath = path.join(hostDirectory, fileName);
-  const partialPath = path.join(hostDirectory, `.uploading-${crypto.randomUUID()}`);
+  // The session can change its upload folder: the new folder is made, written and removed through folders held open,
+  // never through a link (filesBeneath, ATTACHMENT_FILES).
+  const filesRoot = attachmentFilesRoot({ env });
+  const sessionFolder = attachmentRelativeDirectory(executionRoot, sessionId, "");
+  const hostFolder = attachmentRelativeDirectory(executionRoot, sessionId, attachmentId);
+  const removeHostFolder = () => rmBeneath(filesRoot, hostFolder, { ...ATTACHMENT_FILES, force: true, recursive: true });
   const counter = attachmentByteCounter(maxBytes);
   const storageLockWaitMs = attachmentLockWaitMs({ lockWaitMs }, ATTACHMENT_RENEW_LOCK_WAIT_MS);
   const sessionLock = await acquireAttachmentSessionLock(executionRoot, sessionId, { env }, {
@@ -317,16 +320,15 @@ async function storeCodexAttachment({
   try {
     await beforeCreate();
     clearAttachmentSessionCleanupTimer(executionRoot, sessionId, { env });
-    await mkdir(sessionDirectory, { mode: vibe64SharedModes().directory, recursive: true });
-    await mkdir(hostDirectory, {
-      mode: vibe64SharedModes().directory,
-      recursive: false
-    });
+    // The files root is the editor's own; below it, the session's.
+    await mkdir(filesRoot, { mode: vibe64SharedModes().directory, recursive: true });
+    await mkdirBeneath(filesRoot, sessionFolder, { ...ATTACHMENT_FILES, mode: vibe64SharedModes().directory, recursive: true });
+    await mkdirBeneath(filesRoot, hostFolder, { ...ATTACHMENT_FILES, mode: vibe64SharedModes().directory });
     attachmentLock = await acquireAttachmentDirectoryLock(hostDirectory, {
       waitMs: storageLockWaitMs
     });
     if (!attachmentLock.release) {
-      await rm(hostDirectory, { force: true, recursive: true });
+      await removeHostFolder();
     }
   } finally {
     await sessionLock.release();
@@ -340,33 +342,33 @@ async function storeCodexAttachment({
     };
   }
   try {
-    await pipeline(
-      input.stream,
-      counter,
-      createWriteStream(partialPath, {
-        flags: "wx",
-        mode: vibe64SharedModes().file
-      })
-    );
-    if (input.stream.truncated === true) {
-      throw attachmentUploadValidationError(
-        "vibe64_agent_attachment_too_large",
-        `Attachment file is too large. Maximum allowed size is ${attachmentLimitLabel(maxBytes)}.`,
-        413
+    await withFolderBeneath(filesRoot, hostFolder, async ({ at }) => {
+      const partialPath = at(`.uploading-${crypto.randomUUID()}`);
+      await pipeline(
+        input.stream,
+        counter,
+        createWriteStream(partialPath, {
+          flags: "wx",
+          mode: vibe64SharedModes().file
+        })
       );
-    }
-    if (counter.size < 1) {
-      throw attachmentUploadValidationError(
-        "vibe64_agent_attachment_empty",
-        "Attachment file is empty."
-      );
-    }
-    await rename(partialPath, hostPath);
+      if (input.stream.truncated === true) {
+        throw attachmentUploadValidationError(
+          "vibe64_agent_attachment_too_large",
+          `Attachment file is too large. Maximum allowed size is ${attachmentLimitLabel(maxBytes)}.`,
+          413
+        );
+      }
+      if (counter.size < 1) {
+        throw attachmentUploadValidationError(
+          "vibe64_agent_attachment_empty",
+          "Attachment file is empty."
+        );
+      }
+      await rename(partialPath, at(fileName));
+    }, ATTACHMENT_FILES);
   } catch (error) {
-    await rm(hostDirectory, {
-      force: true,
-      recursive: true
-    });
+    await removeHostFolder();
     if (
       error?.code === "FST_REQ_FILE_TOO_LARGE" ||
       error?.code === "FST_FILES_LIMIT"

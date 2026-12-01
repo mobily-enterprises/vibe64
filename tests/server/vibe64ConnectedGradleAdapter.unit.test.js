@@ -102,6 +102,10 @@ async function fixture(t) {
   const roRoot = path.join(root, "xdg-cache", "vibe64", "gradle-ro-dep-cache");
   // The person's own Gradle user home: settings, an init script and a dependency cache with its locks.
   const defaultHome = path.join(root, "person-gradle");
+  // The machine's own Gradle user home, as the editor's login has it: the one the shared cache is filled from.
+  const machineHome = process.env.GRADLE_USER_HOME;
+  process.env.GRADLE_USER_HOME = defaultHome;
+  t.after(() => { if (machineHome === undefined) delete process.env.GRADLE_USER_HOME; else process.env.GRADLE_USER_HOME = machineHome; });
   await mkdir(path.join(defaultHome, "init.d"), { recursive: true });
   await writeFile(path.join(defaultHome, "gradle.properties"), "systemProp.http.proxyHost=proxy.example\n");
   await writeFile(path.join(defaultHome, "init.d", "mirror.init.gradle.kts"), "// the person's mirror\n");
@@ -392,4 +396,78 @@ test("gradle: bump moves the tracked build script (and gradle.lockfile) to a pub
   assert.deepEqual(envs.at(-1), { GRADLE_USER_HOME: defaultHome }, "in the default home");
   assert.deepEqual(await gradleAdapter.bump(context(runner({ published: ["com.example:library:1.1.0"] }))), { bumped: [], lines: [] },
     "the same version needs nothing");
+});
+
+// The default Gradle user home is what a session command says it is, and the session can change
+// what is in it: its dependency cache is copied into the cache every session reads only through
+// folders below that home, never through a link out of it (another session's home, the editor's).
+test("gradle: the shared read-only cache copies nothing a link in the default home leads to", async t => {
+  const { defaultHome, roRoot, step } = await fixture(t);
+  const elsewhere = path.join(path.dirname(defaultHome), "elsewhere");
+  await mkdir(path.join(elsewhere, "modules-2", "files-2.1"), { recursive: true });
+  await writeFile(path.join(elsewhere, "modules-2", "files-2.1", "secret-1.0.jar"), "SECRET");
+  await rm(path.join(defaultHome, "caches"), { recursive: true });
+  await symlink(elsewhere, path.join(defaultHome, "caches"));
+  const applied = await step("apply");
+  assert.equal(applied.ok, true, applied.error);
+  assert.equal(await exists(path.join(roRoot, "current", "modules-2", "files-2.1", "secret-1.0.jar")), false);
+  assert.match(applied.output, /could not refresh the shared read-only dependency cache/u);
+});
+
+// A session names its default home itself (GRADLE_USER_HOME in its Development Env), so the cache every
+// session reads is filled only from the machine's own home, never from a home the session named: another
+// session's home, with what that session downloaded, would otherwise reach every session.
+test("gradle: the shared read-only cache is filled only from the machine's own Gradle home, never one a session names", async t => {
+  const { app, copy, calls, defaultHome, roRoot, step } = await fixture(t);
+  const another = path.join(path.dirname(defaultHome), "another-session", HOME);
+  await mkdir(path.join(another, "caches", "modules-2", "files-2.1", "org.private"), { recursive: true });
+  await writeFile(path.join(another, "caches", "modules-2", "files-2.1", "org.private", "secret-1.0.jar"), "SECRET");
+  const applied = await step("apply", fakeGradle({ app, copy, calls, defaultHome: another }));
+  assert.equal(applied.ok, true, applied.error);
+  assert.equal(await exists(path.join(roRoot, "current", "modules-2", "files-2.1", "org.private", "secret-1.0.jar")), false);
+  assert.match(applied.output, /filled only from the machine's own Gradle user home/u);
+});
+
+test("gradle: a link inside the default home's dependency cache is not copied into the shared cache", async t => {
+  const { defaultHome, roRoot, step } = await fixture(t);
+  const elsewhere = path.join(path.dirname(defaultHome), "elsewhere");
+  await mkdir(elsewhere, { recursive: true });
+  await writeFile(path.join(elsewhere, "secret-1.0.jar"), "SECRET");
+  await symlink(elsewhere, path.join(defaultHome, "caches", "modules-2", "files-2.1", "org.secret"));
+  const applied = await step("apply");
+  assert.equal(applied.ok, true, applied.error);
+  assert.equal(await readFile(path.join(roRoot, "current", "modules-2", "files-2.1", "org.example", "other", "other-1.0.jar"), "utf8"), "jar");
+  assert.equal(await exists(path.join(roRoot, "current", "modules-2", "files-2.1", "org.secret", "secret-1.0.jar")), false);
+});
+
+test("gradle: a default home that is itself a link is read where it leads, settings and cache alike", async t => {
+  const { app, copy, calls, defaultHome, roRoot, step } = await fixture(t);
+  const linked = path.join(path.dirname(defaultHome), "linked-gradle");
+  await symlink(defaultHome, linked);
+  const applied = await step("apply", fakeGradle({ app, copy, calls, defaultHome: linked }));
+  assert.equal(applied.ok, true, applied.error);
+  assert.match(applied.output, /the shared read-only dependency cache now holds/u);
+  assert.equal(await readFile(path.join(roRoot, "current", "modules-2", "files-2.1", "org.example", "other", "other-1.0.jar"), "utf8"), "jar");
+  assert.equal(await readlink(path.join(app, HOME, "gradle.properties")), path.join(linked, "gradle.properties"));
+  assert.equal(await readlink(path.join(app, HOME, "init.d", "mirror.init.gradle.kts")), path.join(linked, "init.d", "mirror.init.gradle.kts"));
+});
+
+test("gradle: bump writes no build script that is a link out of the session's source, even one swapped in after it was read", async t => {
+  const { app, copy, calls, envs, defaultHome, context } = await fixture(t);
+  const outside = path.join(path.dirname(defaultHome), "outside.gradle.kts");
+  await writeFile(outside, APP_BUILD);
+  const runner = fakeGradle({ app, copy, calls, envs, defaultHome, published: ["com.example:library:1.1.0"] });
+  let swapped = false;
+  // The session swaps its build script for a link while a command of the bump runs.
+  const swapping = async (request) => {
+    if (request.command === "sh" && !swapped) {
+      swapped = true;
+      await rm(path.join(app, "build.gradle.kts"));
+      await symlink(outside, path.join(app, "build.gradle.kts"));
+    }
+    return runner(request);
+  };
+  await gradleAdapter.bump(context(swapping)).catch(() => null);
+  assert.equal(swapped, true);
+  assert.equal(await readFile(outside, "utf8"), APP_BUILD);
 });

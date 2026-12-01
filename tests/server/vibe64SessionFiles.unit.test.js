@@ -18,6 +18,7 @@ import { createService } from "../../packages/vibe64-source-editor/src/server/se
 import { registerRoutes } from "../../packages/vibe64-source-editor/src/server/registerRoutes.js";
 import { createSourceEditorActions } from "../../packages/vibe64-source-editor/src/server/sourceEditorActions.js";
 import { testRouteApp } from "./vibe64RouteTestHelpers.js";
+import { swapFolderAfterLookup } from "./swapBeforeOpening.js";
 
 const AREA_METHODS = Object.freeze({
   areas: "readFileAreas",
@@ -112,6 +113,33 @@ test("Drop Zone navigation, uploads, edits and deletes cannot escape their root"
   await symlink(path.dirname(zone), zone);
   assert.equal((await call("file", { path: "private.txt" }, "member")).statusCode, 403);
 });
+
+// Files checks a path's folders for links, then deletes, renames or makes it: a folder swapped for a link right
+// after the last check must not carry the change to a place outside the area (the editor's own state).
+for (const { operation, input, lookup, outcome } of [
+  { operation: "delete", input: { path: "sub/victim.txt" }, lookup: "sub/victim.txt",
+    outcome: async (outside) => assert.equal(await readFile(path.join(outside, "victim.txt"), "utf8"), "SECRET") },
+  { operation: "rename", input: { path: "sub/victim.txt", destination: "sub/moved.txt" }, lookup: "sub/moved.txt",
+    outcome: async (outside) => assert.deepEqual((await readdir(outside)).sort(), ["victim.txt"]) },
+  { operation: "mkdir", input: { path: "sub/made" }, lookup: "sub/made",
+    outcome: async (outside) => assert.deepEqual((await readdir(outside)).sort(), ["victim.txt"]) }
+]) {
+  test(`a Drop Zone folder swapped for a link after Files checks it does not carry a ${operation} outside the area`, async (t) => {
+    const { root, stores, call } = await fixture(t);
+    const zone = stores.get("one").paths("shared-id").dropZoneRoot;
+    const outside = path.join(root, "editor-private");
+    await mkdir(outside);
+    await writeFile(path.join(outside, "victim.txt"), "SECRET");
+    await mkdir(path.join(zone, "sub"));
+    await writeFile(path.join(zone, "sub", "victim.txt"), "the zone's own");
+    const swapped = swapFolderAfterLookup(t, {
+      lookup: path.join(zone, lookup), folder: path.join(zone, "sub"), target: outside, aside: path.join(root, "sub-aside")
+    });
+    await call(operation, input, "member");
+    assert.equal(swapped(), true);
+    await outcome(outside);
+  });
+}
 
 test("archival preserves Drop Zone on failure, removes it on success, and keeps the archive clean", async (t) => {
   const { stores, call } = await fixture(t);

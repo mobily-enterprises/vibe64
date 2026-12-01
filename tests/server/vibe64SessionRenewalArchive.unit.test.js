@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -21,6 +21,7 @@ import {
   sourcePath as sessionSourcePath,
   withTemporaryRoot
 } from "./vibe64TestHelpers.js";
+import { swapFolderBeforeOpening } from "./swapBeforeOpening.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -210,6 +211,42 @@ async function commitPreparedRenewal(fixture, {
     selectionPlan
   };
 }
+
+/** Every file of every archive below the project's runtime folder, as one text. */
+async function archivedText(targetRoot) {
+  const found = await execFileAsync("find", [projectRuntimeRoot(targetRoot), "-name", "*.tar.gz", "-type", "f"]);
+  const archives = found.stdout.split("\n").filter(Boolean);
+  assert.ok(archives.length > 0, "the renewal prepared an archive");
+  const texts = await Promise.all(archives.map(async (archive) => (await execFileAsync("tar", ["-xzOf", archive], {
+    maxBuffer: 16 * 1024 * 1024
+  })).stdout));
+  return texts.join("\n");
+}
+
+// First in this file: Node binds fs.cp's own file functions when a process first copies, so the swap below
+// (swapBeforeOpening.js) can reach a copy made by fs.cp only before any other test here has prepared an archive.
+test("a session folder swapped for a link while the renewal archive copies it puts nothing from outside the session in the archive", async (t) => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const fixture = await createRenewalFixture(targetRoot);
+    await fixture.runtime.prepareSessionSourceForRenewal(fixture.sourceSessionId, { renewalId: fixture.renewalId });
+    await handoffAndFinalize(fixture);
+    const { artifactsRoot } = fixture.runtime.store.paths(fixture.sourceSessionId);
+    const outside = path.join(path.dirname(targetRoot), "editor-private");
+    await mkdir(outside, { recursive: true });
+    await writeFile(path.join(outside, "editor.key"), "SECRET editor key\n");
+    await mkdir(path.join(artifactsRoot, "notes"), { recursive: true });
+    await writeFile(path.join(artifactsRoot, "notes", "kept.txt"), "the session's own note\n");
+    await symlink("notes/kept.txt", path.join(artifactsRoot, "kept-link.txt"));
+    const swapped = swapFolderBeforeOpening(t, {
+      name: "notes", folder: path.join(artifactsRoot, "notes"), target: outside, aside: path.join(artifactsRoot, "notes-aside")
+    });
+    const failure = await fixture.runtime.store.prepareRenewalSessionArchive(fixture).then(() => null, (error) => error);
+    assert.doesNotMatch(String(failure?.message), /SECRET/u);
+    assert.equal(swapped(), true, String(failure?.stack || "prepared"));
+    assert.doesNotMatch(await archivedText(targetRoot), /SECRET/u);
+    assert.equal(await readFile(path.join(outside, "editor.key"), "utf8"), "SECRET editor key\n");
+  });
+});
 
 test("renewal stages a clean source reversibly before committing removal", async () => {
   await withTemporaryRoot(async (targetRoot) => {

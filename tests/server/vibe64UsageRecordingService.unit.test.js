@@ -421,6 +421,17 @@ test("a recording keeps the scan it ran against: the Machine City's architecture
   await call("stop", { recordingId: recording.id });
 });
 
+test("a recording takes no scan from a Machine City reached through a link out of the source", async (t) => {
+  const { call, root, sourceRoot } = await recorder(t);
+  const outside = path.join(root, "private-genesis");
+  await mkdir(outside);
+  await writeFile(path.join(outside, "machine-city.json"), JSON.stringify({ architecture: { sourceHash: `sha256:${"d".repeat(64)}` } }));
+  await symlink(outside, path.join(sourceRoot, ".genesis"));
+  const { recording } = await call("start", { targetId: "preview" });
+  assert.equal(recording.sourceIdentity, null, "the recording read a Machine City outside the source");
+  await call("stop", { recordingId: recording.id });
+});
+
 test("stop during starting succeeds, and a session that ends stops its recording", async (t) => {
   const { call, current } = await recorder(t);
   const { recording } = await call("start", { targetId: "preview" });
@@ -648,7 +659,9 @@ test("reading the current recording reads each saved recording once, and stoppin
   const opened = [];
   const realOpen = fs.open;
   fs.open = async (target, ...options) => {
-    if (String(target).endsWith("recording.json")) opened.push(path.basename(path.dirname(String(target))));
+    // A record is opened through its recording's folder held open (/proc/self/fd/<n>/recording.json on Linux), so
+    // the recording is the folder that path leads to.
+    if (String(target).endsWith("recording.json")) opened.push(path.basename(await realpath(path.dirname(String(target)))));
     return realOpen(target, ...options);
   };
   syncBuiltinESMExports();
@@ -660,4 +673,25 @@ test("reading the current recording reads each saved recording once, and stoppin
     assert.equal((await call("stop", { recordingId: ids[1] })).recording.state, "stopped");
     assert.deepEqual(opened, [ids[1]], "stopping a saved recording reads no other recording");
   } finally { fs.open = realOpen; syncBuiltinESMExports(); }
+});
+
+test("a usage recordings folder swapped for a link is refused, and nothing it leads to is changed", async (t) => {
+  const { call, root, sessionRoot } = await recorder(t);
+  const outside = path.join(root, "private");
+  const expired = path.join(outside, "rec_aaaaaaaaaaaaaaaaaaaa");
+  await mkdir(expired, { recursive: true, mode: 0o700 });
+  await chmod(outside, 0o700);
+  await writeFile(path.join(expired, "recording.json"), JSON.stringify({
+    schema: "vibe64.usage-recording.v1", id: "rec_aaaaaaaaaaaaaaaaaaaa", sessionId: SESSION_ID, state: "stopped",
+    target: { id: "preview", kind: "web", label: "Preview" }, runtimes: ["nodejs"], tracers: [],
+    startedAt: "2020-01-01T00:00:00.000Z", stoppedAt: "2020-01-01T00:00:01.000Z", stopReason: "person",
+    counts: { requests: 0, functions: 0 }, truncated: false, dismissedAt: null, sourceIdentity: null
+  }));
+  await symlink(outside, path.join(sessionRoot, "usage-recordings"));
+  const readCurrent = await call("readCurrent").catch((error) => error);
+  const start = await call("start", { targetId: "preview" }).catch((error) => error);
+  assert.deepEqual(await readdir(outside), ["rec_aaaaaaaaaaaaaaaaaaaa"], "a recording was made or removed outside the session");
+  assert.equal((await stat(outside)).mode & 0o7777, 0o700, "the folder the link leads to was made group-writable");
+  assert.equal(readCurrent.code, "vibe64_path_root_link");
+  assert.equal(start.code, "vibe64_path_link");
 });

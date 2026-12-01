@@ -37,11 +37,17 @@ async function traceDurableWrites(t) {
   replace(fs.promises, "open", (open) => async function tracedOpen(file, ...rest) {
     const handle = await Reflect.apply(open, this, [file, ...rest]);
     handlePaths.set(handle, resolved(file));
+    // A folder held open names what is opened, renamed and synced through it (filesBeneath).
+    descriptorPaths.set(handle.fd, handlePaths.get(handle));
     return handle;
   });
   const probe = await fs.promises.open(import.meta.filename, "r");
   const handlePrototype = Object.getPrototypeOf(probe);
   await probe.close();
+  replace(handlePrototype, "close", (close) => async function tracedClose(...args) {
+    if (descriptorPaths.get(this.fd) === handlePaths.get(this)) descriptorPaths.delete(this.fd);
+    return Reflect.apply(close, this, args);
+  });
   for (const name of ["sync", "datasync"]) {
     replace(handlePrototype, name, (sync) => async function tracedSync(...args) {
       const result = await Reflect.apply(sync, this, args);

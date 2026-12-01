@@ -1,8 +1,9 @@
 import { constants } from "node:fs";
-import { lstat, open, readdir, readlink, realpath, stat } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readlink, realpath, rename, rmdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
+import { writeFileAtomic } from "@local/vibe64-atomic-file";
 import { AppError } from "@jskit-ai/kernel/server/runtime/errors";
 
 // Files below a folder a session can change: its source, its connected copies,
@@ -20,6 +21,15 @@ import { AppError } from "@jskit-ai/kernel/server/runtime/errors";
 //   the root is opened, even for a moment. Readers that have always refused
 //   every link (the source editor, Files, attachments) pass links: "none" and
 //   get vibe64_path_link instead.
+//
+// The editor's writes there (a file written, a folder made, an entry removed
+// or renamed) take the same rule for every folder they pass, and never follow
+// the last name: a file is written beside a link and renamed over it, a link
+// is removed or renamed itself, and a folder removed with its contents is
+// emptied through folders held open, so a folder swapped for a link meanwhile
+// loses the link, never what it leads to. A path a session's own record names
+// (a backup, a copy's place, a build folder) goes through these too, so one
+// that climbs out of the root or leads out through a link is refused.
 //
 // On Linux each name is opened through the folder already held open
 // (/proc/self/fd/<n>/<name>, without following a link), so a folder swapped for
@@ -441,6 +451,156 @@ async function realPathBeneath(root, relativePath, options = {}) {
 }
 
 /**
+ * The folder holding the last name of `relativePath`, below the root, and that
+ * name. A path naming the root itself, or ending in "..", names no entry that
+ * can be written, made, removed or renamed.
+ */
+function parentAndName(relativePath) {
+  if (path.isAbsolute(String(relativePath || ""))) {
+    throw vibe64Error("A path below a folder must be relative to it.", "vibe64_invalid_path_beneath");
+  }
+  const names = relativeNames(relativePath);
+  const name = names.at(-1);
+  if (!name || name === "..") {
+    throw vibe64Error(`“${shownPath(relativePath)}” names no entry below the folder.`, "vibe64_invalid_path_beneath");
+  }
+  return [names.slice(0, -1).join("/"), name];
+}
+
+/**
+ * What the entry at `relativePath` below `root` is itself: a link stays a link,
+ * never followed. The folders on the way take the rule above.
+ * @param {string} root
+ * @param {string} relativePath
+ * @param {BeneathOptions & { bigint?: boolean }} [options]
+ */
+async function lstatBeneath(root, relativePath, options = {}) {
+  if (!relativeNames(relativePath).length) return statBeneath(root, "", options);
+  const [parent, name] = parentAndName(relativePath);
+  return withFolderBeneath(root, parent, ({ at }) => lstat(at(name), { bigint: options.bigint === true }), options);
+}
+
+/**
+ * Makes the folder at `relativePath` below `root` (with recursive, each missing
+ * folder on the way, and none when it is there), by the rule above: a folder
+ * is made only inside a folder already found below the root, and a path that
+ * ends up anywhere but a folder below the root is refused.
+ * @param {string} root
+ * @param {string} relativePath
+ * @param {BeneathOptions & { recursive?: boolean, mode?: number }} [options]
+ */
+async function mkdirBeneath(root, relativePath, options = {}) {
+  const names = relativeNames(relativePath);
+  const recursive = options.recursive === true;
+  if (!recursive) parentAndName(relativePath);
+  for (let index = recursive ? 0 : names.length - 1; index < names.length; index += 1) {
+    if (names[index] === "..") continue;
+    await withFolderBeneath(root, names.slice(0, index).join("/"), async ({ at }) => {
+      await mkdir(at(names[index]), options.mode === undefined ? {} : { mode: options.mode }).catch((error) => {
+        if (!recursive || error?.code !== "EEXIST") throw error;
+      });
+    }, options);
+  }
+  // What is there now must be a folder below the root (a link to one inside is).
+  await withFolderBeneath(root, relativePath, async () => {}, options);
+}
+
+/**
+ * Writes `content` to the file at `relativePath` below `root` whole, by the
+ * rule above: writeFileAtomic's temporary file is made in the folder held
+ * open and renamed over the last name, so a link there is replaced, never
+ * written through. With createDirectory (the default) the missing folders on
+ * the way are made first (mkdirBeneath, with directoryMode). Its other options
+ * are writeFileAtomic's; content is anything a FileHandle's writeFile takes,
+ * never a function, so the temporary file is written only through the handle
+ * that made it.
+ * @param {string} root
+ * @param {string} relativePath
+ * @param {string | Uint8Array | Iterable<any> | AsyncIterable<any>} content
+ * @param {BeneathOptions & { createDirectory?: boolean, directoryMode?: number, durable?: boolean,
+ *   exclusive?: boolean, fileMode?: number, createMode?: number, removeStale?: boolean,
+ *   beforePublish?: (temporaryPath: string) => Promise<boolean | void> | boolean | void }} [options]
+ */
+async function writeFileBeneath(root, relativePath, content, options = {}) {
+  if (typeof content === "function") throw new TypeError("writeFileBeneath writes content, not a function given a path.");
+  const { area, createDirectory = true, directoryMode, links, platform, ...atomic } = options;
+  const rule = { area, links, platform };
+  const [parent, name] = parentAndName(relativePath);
+  if (createDirectory && parent) await mkdirBeneath(root, parent, { ...rule, recursive: true, mode: directoryMode });
+  return withFolderBeneath(root, parent, ({ at }) => writeFileAtomic(at(name), content, { ...atomic, createDirectory: false }), rule);
+}
+
+/**
+ * Removes a folder's contents and then the folder, through folders held open
+ * (on Linux): an entry swapped for a link after it was looked at is removed
+ * itself, and nothing it leads to is touched.
+ */
+async function removeEntryAt(folder, name, linux) {
+  const at = path.join(folder, name);
+  if (!(await lstat(at)).isDirectory()) return unlink(at);
+  const handle = await open(at, FOLDER_FLAGS).catch((error) => {
+    if (swappedForLink(error)) return null;
+    throw error;
+  });
+  if (!handle) return unlink(at);
+  try {
+    const inside = linux ? fdPath(handle) : at;
+    for (const entry of await readdir(inside)) await removeEntryAt(inside, entry, linux);
+  } finally {
+    await handle.close();
+  }
+  return rmdir(at);
+}
+
+/**
+ * Removes the entry at `relativePath` below `root`, by the rule above for the
+ * folders on the way; the entry itself is never followed: a link is removed,
+ * not what it leads to, and a folder (only with recursive) is emptied as
+ * removeEntryAt does. With force, an entry or folder that is not there is no
+ * error.
+ * @param {string} root
+ * @param {string} relativePath
+ * @param {BeneathOptions & { recursive?: boolean, force?: boolean }} [options]
+ */
+async function rmBeneath(root, relativePath, options = {}) {
+  const [parent, name] = parentAndName(relativePath);
+  try {
+    await withFolderBeneath(root, parent, async ({ at }) => {
+      const entry = await lstat(at(name)).catch((error) => {
+        throw error?.code ? systemError(error.code, SYSTEM_MESSAGES[error.code] || "cannot look it up", relativePath) : error;
+      });
+      if (entry.isDirectory() && options.recursive !== true) {
+        throw systemError("EISDIR", "is a directory, and removing it needs recursive", relativePath);
+      }
+      await removeEntryAt(at(), name, linuxOpening(options));
+    }, options);
+  } catch (error) {
+    if (options.force === true && error?.code === "ENOENT") return;
+    throw error;
+  }
+}
+
+/**
+ * Renames the entry at `fromPath` below `root` to `toPath` below `options.toRoot`
+ * (`root` when not given), by the rule above for the folders on both ways; the
+ * entry is never followed, and neither is a link at `toPath`, which it replaces.
+ * @param {string} root
+ * @param {string} fromPath
+ * @param {string} toPath
+ * @param {BeneathOptions & { toRoot?: string }} [options]
+ */
+async function renameBeneath(root, fromPath, toPath, options = {}) {
+  const [fromParent, fromName] = parentAndName(fromPath);
+  const [toParent, toName] = parentAndName(toPath);
+  await withFolderBeneath(root, fromParent, (from) => withFolderBeneath(
+    options.toRoot ?? root,
+    toParent,
+    (to) => rename(from.at(fromName), to.at(toName)),
+    options
+  ), options);
+}
+
+/**
  * Whether an error is this module's refusal of a link (out of the root, any
  * link where none are followed, or a root that is a link).
  */
@@ -451,10 +611,15 @@ function isBeneathRefusal(error) {
 export {
   appendFileBeneath,
   isBeneathRefusal,
+  lstatBeneath,
+  mkdirBeneath,
   openFileBeneath,
   readdirBeneath,
   readFileBeneath,
   realPathBeneath,
+  renameBeneath,
+  rmBeneath,
   statBeneath,
-  withFolderBeneath
+  withFolderBeneath,
+  writeFileBeneath
 };

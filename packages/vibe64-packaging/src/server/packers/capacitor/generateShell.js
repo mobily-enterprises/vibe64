@@ -3,12 +3,14 @@
 // the Content package, at the versions in that package's lockfile, plus the
 // pinned Capacitor runtime. Everything here is a pure function of its inputs, so
 // the same saved commit always gives the same shell files.
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+
+import { isBeneathRefusal } from "@local/vibe64-execution/server/filesBeneath";
 
 import { canonicalJson } from "../../canonical.js";
 import { publishError } from "../../errors.js";
-import { pathWithin } from "../../paths.js";
+import { pathWithin, readProjectFile } from "../../paths.js";
 import { androidPermissionNames } from "./permissions.js";
 import { CAPACITOR_SHELL_TEMPLATE, SHELL_RUNTIME_PACKAGES, SHELL_TOOL_PACKAGES } from "./shellTemplate/index.js";
 
@@ -18,10 +20,13 @@ const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const CAPACITOR_PLATFORM_PACKAGES = new Set(["@capacitor/android", "@capacitor/ios", "@capacitor/cli", "@capacitor/core"]);
 const MAX_VERSION_CODE = 2_100_000_000;
 
-async function readJson(file) {
+// A file the source does not have, or one that is no JSON, reads as null; a link
+// out of the project is refused (readProjectFile).
+async function readJson(sourceRoot, file) {
   try {
-    return JSON.parse(await readFile(file, "utf8"));
-  } catch {
+    return JSON.parse(await readProjectFile(sourceRoot, file, { encoding: "utf8" }));
+  } catch (error) {
+    if (isBeneathRefusal(error)) throw error;
     return null;
   }
 }
@@ -35,11 +40,11 @@ async function readContentDependencies({ sourceRoot, content }) {
   if (!pathWithin(sourceRoot, root, { allowRoot: true })) {
     throw publishError("VIBE64_PUBLISH_SHELL_WORKDIR_OUTSIDE", `Package ${content.id} Workdir leaves the project.`);
   }
-  const manifest = await readJson(path.join(root, "package.json"));
+  const manifest = await readJson(sourceRoot, path.join(root, "package.json"));
   let lockDirectory = root;
   let lockfile = null;
   while (pathWithin(sourceRoot, lockDirectory, { allowRoot: true })) {
-    lockfile = await readJson(path.join(lockDirectory, "package-lock.json"));
+    lockfile = await readJson(sourceRoot, path.join(lockDirectory, "package-lock.json"));
     if (lockfile) break;
     if (lockDirectory === path.resolve(sourceRoot)) break;
     lockDirectory = path.dirname(lockDirectory);
@@ -202,11 +207,11 @@ async function generateShell({ sourceRoot, entry, content, version, versionCode 
  * Writes the shell into an empty throwaway folder: its files, the built web
  * content as `www`, and the app icon.
  */
-async function writeShell({ shellRoot, files, webRoot, iconFile }) {
+async function writeShell({ shellRoot, files, webRoot, iconBytes }) {
   await mkdir(shellRoot, { recursive: false });
   for (const [name, text] of Object.entries(files)) await writeFile(path.join(shellRoot, name), text, { flag: "wx" });
   await cp(webRoot, path.join(shellRoot, "www"), { recursive: true, errorOnExist: true, force: false });
-  await cp(iconFile, path.join(shellRoot, "icon.png"), { errorOnExist: true, force: false });
+  await writeFile(path.join(shellRoot, "icon.png"), iconBytes, { flag: "wx" });
 }
 
 const __testables = Object.freeze({ shellFiles });

@@ -180,9 +180,11 @@ deployment, uses the published packages.
   ordinary Gradle commands use the copies with no flag. The home links your
   default Gradle home's `gradle.properties` and init scripts, and reads
   dependencies first from a read-only cache every session shares
-  (`GRADLE_RO_DEP_CACHE`, a copy of the default home's dependency cache, renewed
-  at most once a day), so a session does not download again what the machine
-  already has. A terminal opened before **Prepare workspace** keeps its old
+  (`GRADLE_RO_DEP_CACHE`, a copy of the machine's own Gradle home's dependency
+  cache, renewed at most once a day), so a session does not download again what
+  the machine already has. A default home set elsewhere (`GRADLE_USER_HOME` in
+  the project's environment) still lends its settings but never fills that
+  cache, since every session reads it: such a session downloads what it lacks. A terminal opened before **Prepare workspace** keeps its old
   environment: open a new one. On **Save** it changes the dependency's version
   in the build scripts once the build's repositories publish it, and rewrites
   `gradle.lockfile` when the build locks.

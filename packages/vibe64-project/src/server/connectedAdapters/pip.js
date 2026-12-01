@@ -7,12 +7,21 @@
 // out (a range stays, and pip reports a checkout outside it). Nothing tracked changes in a session;
 // on Save, `bump` moves a pin to the checkout's version once that version is published.
 // No watcher: an editable install reads the checkout in place.
-import { lstat, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { lastLine } from "./commandOutput.js";
-import { readDerivedFile, refuseTracked, removeDerivedFiles, writeDerivedFiles } from "./derivedFiles.js";
+import { readdirBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import {
+  readDerivedFile,
+  refuseTracked,
+  removeDerivedFiles,
+  removeTreeEntry,
+  TREE_FILES,
+  writeDerivedFiles,
+  writeTreeFile
+} from "./derivedFiles.js";
 
 const VENV = ".venv";
 const REQUIREMENTS = "requirements.txt";
@@ -89,7 +98,7 @@ async function connectedDistributions(connections) {
   const found = [];
   for (const connection of connections) {
     const root = await realpath(connection.sourceRoot).catch(() => "");
-    const { name, version } = projectFields(root ? await readFile(path.join(root, "pyproject.toml"), "utf8").catch(() => "") : "");
+    const { name, version } = projectFields(root ? (await readDerivedFile(root, "pyproject.toml").catch(() => null)) ?? "" : "");
     if (!name) {
       throw vibe64Error(
         `Connected ${connection.name}: ${connection.sourceRoot} has no pyproject.toml with a [project] name, so pip cannot install it.`,
@@ -131,17 +140,19 @@ function venvPython(sessionSourceRoot) {
 
 /** The installed distributions of `.venv`, by canonical name: their version and PEP 610 origin. */
 async function installedDistributions(sessionSourceRoot) {
-  const lib = path.join(sessionSourceRoot, VENV, "lib");
+  // Read only inside the session source, never through a .venv or a file that is a link out of it (filesBeneath).
+  const lib = path.join(VENV, "lib");
   const installed = new Map();
-  for (const version of await readdir(lib).catch(() => [])) {
+  const text = async relative => (await readDerivedFile(sessionSourceRoot, relative).catch(() => null)) ?? "";
+  for (const version of await readdirBeneath(sessionSourceRoot, lib, TREE_FILES).catch(() => [])) {
     const sitePackages = path.join(lib, version, "site-packages");
-    for (const entry of await readdir(sitePackages).catch(() => [])) {
+    for (const entry of await readdirBeneath(sessionSourceRoot, sitePackages, TREE_FILES).catch(() => [])) {
       if (!entry.endsWith(".dist-info")) continue;
       const info = path.join(sitePackages, entry);
-      const metadata = await readFile(path.join(info, "METADATA"), "utf8").catch(() => "");
+      const metadata = await text(path.join(info, "METADATA"));
       const name = field(metadata, "Name");
       if (!name) continue;
-      const direct = await readFile(path.join(info, "direct_url.json"), "utf8").then(JSON.parse).catch(() => null);
+      const direct = await text(path.join(info, "direct_url.json")).then(JSON.parse).catch(() => null);
       const url = typeof direct?.url === "string" ? direct.url : "";
       let origin = url;
       try {
@@ -271,7 +282,7 @@ async function provePip({ connection, connections, sessionSourceRoot, runCommand
  */
 async function lockedPip({ connection, sessionSourceRoot }) {
   const root = await realpath(connection.sourceRoot).catch(() => "");
-  const { name, version } = projectFields(root ? await readFile(path.join(root, "pyproject.toml"), "utf8").catch(() => "") : "");
+  const { name, version } = projectFields(root ? (await readDerivedFile(root, "pyproject.toml").catch(() => null)) ?? "" : "");
   const tracked = await readDerivedFile(sessionSourceRoot, REQUIREMENTS);
   if (!name || tracked === null) return [];
   const requirements = tracked.split("\n").map(requirementOf).filter(entry => entry && entry.name === canonicalName(name));
@@ -282,8 +293,10 @@ async function lockedPip({ connection, sessionSourceRoot }) {
 
 /** Whether pip finds the distribution's version where the project installs from. */
 async function published({ name, version, sessionSourceRoot, runCommand }) {
-  const dest = path.join(sessionSourceRoot, VENV, "vibe64-published-check");
-  await rm(dest, { recursive: true, force: true });
+  // Removed only inside the session source, never through a .venv that is a link out of it (filesBeneath).
+  const check = path.join(VENV, "vibe64-published-check");
+  const dest = path.join(sessionSourceRoot, check);
+  await removeTreeEntry(sessionSourceRoot, check, { recursive: true });
   try {
     const result = await runCommand({
       command: venvPython(sessionSourceRoot),
@@ -297,7 +310,7 @@ async function published({ name, version, sessionSourceRoot, runCommand }) {
     if (unreachable) return { published: false, reason: unreachable.trim().slice(0, 300) };
     return { published: false, reason: UNPUBLISHED.test(output) ? "" : lastLine(result?.stderr || result?.error) || "pip download failed" };
   } finally {
-    await rm(dest, { recursive: true, force: true });
+    await removeTreeEntry(sessionSourceRoot, check, { recursive: true });
   }
 }
 
@@ -327,7 +340,8 @@ async function bumpPip(context) {
         ? line.replace(/(===?\s*)[^\s;,#]+/u, `$1${entry.connected}`)
         : line;
     }).join("\n");
-    await writeFile(path.join(sessionSourceRoot, REQUIREMENTS), moved);
+    // Where requirements.txt is inside the session source, never through a link out of it swapped in since its read.
+    await writeTreeFile(sessionSourceRoot, REQUIREMENTS, moved);
     bumped.push({ package: entry.package, from: entry.locked, to: entry.connected });
     lines.push(`[Connected] ${connection.name}: Staging and Production now use the published ${entry.package} ${entry.connected}.`);
   }

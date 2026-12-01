@@ -7,7 +7,7 @@ import {
   conversationAgentRunEvent
 } from "@jskit-ai/assistant-core/server/conversation";
 import { isMissingPathError, pathExists, vibe64Error } from "@local/vibe64-core/server/core";
-import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
+import { readFileBeneath, writeFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { writeJsonFile, writeTextFile } from "./sessionFiles.js";
@@ -63,6 +63,25 @@ const writeEveryEvent = () => true;
  * itself, never through a link in its place or a folder's (filesBeneath, links: "none").
  */
 const ARTIFACT_FILES = Object.freeze({ links: "none", area: "the session's artifacts", encoding: "utf8" });
+
+/** A JSON artifact's text, as writeJsonFile writes it. */
+function jsonText(value) {
+  return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+/**
+ * Writes an artifact whole, the same way: every folder from the artifacts folder down is made or opened as itself, and
+ * a link left in the artifact's place is replaced, never written through. Returns where it is.
+ * @param {{ artifactsRoot: string }} sessionPaths
+ * @param {string} relativePath
+ * @param {string} text
+ */
+async function writeArtifactText(sessionPaths, relativePath, text) {
+  const artifactPath = artifactFilePath(sessionPaths, relativePath);
+  const below = path.relative(path.resolve(sessionPaths.artifactsRoot), artifactPath).split(path.sep).join("/");
+  await writeFileBeneath(sessionPaths.artifactsRoot, below, String(text), { links: ARTIFACT_FILES.links, area: ARTIFACT_FILES.area });
+  return artifactPath;
+}
 
 /**
  * An artifact's text, "" when there is none.
@@ -416,19 +435,11 @@ function createSessionRecords({
   }
 
   async function writeArtifact(sessionId, relativePath, text) {
-    return mutateSession(sessionId, async (sessionPaths) => {
-      const artifactPath = artifactFilePath(sessionPaths, relativePath);
-      await writeTextFile(artifactPath, text);
-      return artifactPath;
-    });
+    return mutateSession(sessionId, (sessionPaths) => writeArtifactText(sessionPaths, relativePath, text));
   }
 
   async function writeJsonArtifact(sessionId, relativePath, value) {
-    return mutateSession(sessionId, async (sessionPaths) => {
-      const artifactPath = artifactFilePath(sessionPaths, relativePath);
-      await writeJsonFile(artifactPath, value);
-      return artifactPath;
-    });
+    return mutateSession(sessionId, (sessionPaths) => writeArtifactText(sessionPaths, relativePath, jsonText(value)));
   }
 
   async function readArtifact(sessionId, relativePath) {
@@ -440,11 +451,7 @@ function createSessionRecords({
   }
 
   async function writeJsonArtifactForRenewal(sessionId, relativePath, value) {
-    return mutateSessionForRenewal(sessionId, async (sessionPaths) => {
-      const artifactPath = artifactFilePath(sessionPaths, relativePath);
-      await writeJsonFile(artifactPath, value);
-      return artifactPath;
-    });
+    return mutateSessionForRenewal(sessionId, (sessionPaths) => writeArtifactText(sessionPaths, relativePath, jsonText(value)));
   }
 
   async function readAgentRun(sessionId, runId) {

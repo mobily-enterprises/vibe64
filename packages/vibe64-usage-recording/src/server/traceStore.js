@@ -1,8 +1,14 @@
 import { constants } from "node:fs";
-import { open, readdir } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
+import {
+  isBeneathRefusal,
+  openFileBeneath,
+  readdirBeneath,
+  withFolderBeneath,
+  writeFileBeneath
+} from "@local/vibe64-execution/server/filesBeneath";
 
 import {
   USAGE_INTERACTION_ID_PATTERN,
@@ -20,7 +26,10 @@ import {
 // The recorded application can write in this directory, so no file of it is
 // opened through a link or waited on as a FIFO: reads take regular files
 // only, replacements go through a new temporary file, and appends refuse
-// anything but a regular file.
+// anything but a regular file. Neither is the recording's folder: each
+// recording is a folder of the session's usage recordings (recordingFiles.js),
+// and that folder is the root its files are opened below (filesBeneath), so a
+// recording folder swapped for a link is refused, read or written.
 
 const HITS_FILE_PATTERN = /^hits-(nodejs|python|php)-[0-9]+(?:-[0-9]+)?\.ndjson$/u;
 const MAX_HITS_FILES = 256;
@@ -30,22 +39,37 @@ const FILE_LIMIT = USAGE_RECORDING_LIMITS.hitsBytesPerProcess + LINE_LIMIT;
 // The request and interaction logs are capped by lines when written; a read
 // stops here whatever a file holds.
 const LOG_BYTES = 8 * 1024 * 1024;
-const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 const APPEND_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+const RECORDING_FILES = Object.freeze({ links: "none", area: "the usage recordings folder" });
+
+/** The usage recordings folder a recording's folder is in, and the recording's name there. */
+function recordingFolder(directory) {
+  return [path.dirname(directory), path.basename(directory)];
+}
+
+/** The usage recordings folder a recording's file is below, and the file's path from it: <id>/<name>. */
+function recordingFile(filePath) {
+  const [root, id] = recordingFolder(path.dirname(filePath));
+  return [root, `${id}/${path.basename(filePath)}`];
+}
 
 async function writeJsonFile(filePath, value) {
-  await writeJsonFileAtomic(filePath, value, { fileMode: 0o660 });
+  const [root, relativePath] = recordingFile(filePath);
+  await writeFileBeneath(root, relativePath, `${JSON.stringify(value, null, 2)}\n`, { ...RECORDING_FILES, fileMode: 0o660 });
 }
 
 /** Appends values to a log as JSON lines, in order, with one append. */
 async function appendJsonLines(filePath, values) {
-  const handle = await open(filePath, APPEND_FLAGS, 0o660);
-  try {
-    if (!(await handle.stat()).isFile()) throw new Error("A usage recording log is not a regular file.");
-    await handle.appendFile(values.map((value) => `${JSON.stringify(value)}\n`).join(""));
-  } finally {
-    await handle.close();
-  }
+  const [root, id] = recordingFolder(path.dirname(filePath));
+  await withFolderBeneath(root, id, async ({ at }) => {
+    const handle = await open(at(path.basename(filePath)), APPEND_FLAGS, 0o660);
+    try {
+      if (!(await handle.stat()).isFile()) throw new Error("A usage recording log is not a regular file.");
+      await handle.appendFile(values.map((value) => `${JSON.stringify(value)}\n`).join(""));
+    } finally {
+      await handle.close();
+    }
+  }, RECORDING_FILES);
 }
 
 /**
@@ -55,7 +79,7 @@ async function appendJsonLines(filePath, values) {
 async function readRegularFile(filePath, maxBytes) {
   let handle;
   try {
-    handle = await open(filePath, READ_FLAGS);
+    ({ handle } = await openFileBeneath(...recordingFile(filePath), RECORDING_FILES));
   } catch {
     return null;
   }
@@ -137,6 +161,7 @@ function unionFunctions(lists) {
  * added since the last poll, so a live recording is followed cheaply.
  */
 function createTraceReader(directory) {
+  const [root, id] = recordingFolder(directory);
   const files = new Map();
   const scopes = new Map();
   const functions = new Map();
@@ -239,10 +264,10 @@ function createTraceReader(directory) {
   async function readNewBytes(name, file) {
     let handle;
     try {
-      handle = await open(path.join(directory, name), READ_FLAGS);
+      ({ handle } = await openFileBeneath(root, `${id}/${name}`, RECORDING_FILES));
     } catch (error) {
       // A link is skipped, never read; other failures are the caller's.
-      if (error?.code === "ELOOP") return;
+      if (isBeneathRefusal(error) || error?.code === "ELOOP") return;
       throw error;
     }
     try {
@@ -266,7 +291,7 @@ function createTraceReader(directory) {
   async function poll() {
     let names = [];
     try {
-      names = (await readdir(directory)).filter((name) => HITS_FILE_PATTERN.test(name)).sort();
+      names = (await readdirBeneath(root, id, RECORDING_FILES)).filter((name) => HITS_FILE_PATTERN.test(name)).sort();
     } catch (error) {
       if (error?.code === "ENOENT") return;
       throw error;
@@ -462,6 +487,7 @@ function pageOf(items, options = {}) {
 }
 
 export {
+  RECORDING_FILES,
   appendJsonLines,
   createTraceReader,
   pageOf,

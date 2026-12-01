@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -470,4 +470,34 @@ test("cargo: a published version outside Cargo.toml's requirement moves the requ
   const before = await tracked(g);
   assert.deepEqual(await cargoAdapter.bump(saveContext(g, toolchain({ published: ["1.0.0"] }))), { bumped: [], lines: [] });
   assert.deepEqual(await tracked(g), before);
+});
+
+test("cargo: a Save that cannot move the lock puts it back where it is, never through a link swapped in meanwhile", async t => {
+  const f = await fixture(t, { version: "1.1.0" });
+  assert.equal((await step(f, "apply", toolchain())).ok, true);
+  const outside = path.join(path.dirname(path.dirname(f.source)), "outside.lock");
+  await writeFile(outside, "OUTSIDE");
+  const runner = toolchain({ published: ["1.0.0", "1.1.0"], reachable: false });
+  // The session swaps its Cargo.lock for a link while cargo runs.
+  const swapping = async (request) => {
+    if (request.command === "cargo" && request.args[0] === "update" && request.args.includes("--manifest-path")) {
+      await rm(path.join(f.source, "Cargo.lock"));
+      await symlink(outside, path.join(f.source, "Cargo.lock"));
+    }
+    return runner(request);
+  };
+  await cargoAdapter.bump(saveContext(f, swapping)).catch(() => null);
+  assert.equal(await readFile(outside, "utf8"), "OUTSIDE");
+});
+
+test("cargo: once no Cargo connection remains, nothing is removed through a link out of the session's source", async t => {
+  const f = await fixture(t);
+  assert.equal((await step(f, "apply", toolchain())).ok, true);
+  const outside = path.join(path.dirname(path.dirname(f.source)), "outside-development");
+  await mkdir(path.join(outside, "cargo"), { recursive: true });
+  await writeFile(path.join(outside, "cargo", "Cargo.lock"), "SECRET");
+  await rm(path.join(f.source, ".development"), { recursive: true });
+  await symlink(outside, path.join(f.source, ".development"));
+  await restoreDisconnected({ repositories: [], sessionSourceRoot: f.source }).catch(() => null);
+  assert.equal(await readFile(path.join(outside, "cargo", "Cargo.lock"), "utf8").catch(error => error.code), "SECRET");
 });

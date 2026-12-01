@@ -3,10 +3,10 @@
 // What a step's named inputs hold is read the same way, over those inputs only.
 
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { lstat, readlink } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
+import { isBeneathRefusal, openFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
 import { runSourceCommand } from "@local/vibe64-runtime/server/sourceCommand";
 
@@ -40,14 +40,36 @@ function changedEntries(stdout) {
   return entries;
 }
 
+/**
+ * Hashes the regular file at `file` below `root` into `hash`, read as itself through the folder holding it, never
+ * through a link swapped in after it was looked at (filesBeneath, links: "none"); false when it is no such file now.
+ */
+async function hashFileBeneath(root, file, hash) {
+  let opened;
+  try {
+    opened = await openFileBeneath(root, file, { links: "none", area: "the repository" });
+  } catch (error) {
+    if (isBeneathRefusal(error) || ["ENOENT", "ENOTDIR", "vibe64_path_changed"].includes(error?.code)) return false;
+    throw error;
+  }
+  try {
+    if (!(await opened.handle.stat()).isFile()) return false;
+    await pipeline(opened.handle.createReadStream({ autoClose: false, start: 0 }), hash);
+    return true;
+  } finally {
+    await opened.handle.close();
+  }
+}
+
 /** What a listed file holds now: its content, a link's target, or that it is gone. */
-async function fileDigest(filePath) {
+async function fileDigest(root, file) {
+  const filePath = path.join(root, file);
   const stat = await lstat(filePath).catch(() => null);
   if (!stat) return "missing";
   if (stat.isSymbolicLink()) return `link:${await readlink(filePath)}`;
   if (!stat.isFile()) return "directory";
   const hash = createHash("sha256");
-  await pipeline(createReadStream(filePath), hash);
+  if (!(await hashFileBeneath(root, file, hash))) return "changed";
   return `file:${stat.mode & 0o111 ? "x" : "-"}:${hash.digest("hex")}`;
 }
 
@@ -67,7 +89,7 @@ async function repositoryTree(root, runCommand) {
   if (!changed) return null;
   const changes = createHash("sha256");
   for (const { entry, file } of changed) {
-    changes.update(`${entry}\0${await fileDigest(path.join(root, file))}\0`);
+    changes.update(`${entry}\0${await fileDigest(root, file)}\0`);
   }
   return { commit, changes: `sha256:${changes.digest("hex")}` };
 }
@@ -103,7 +125,8 @@ async function readPreparedTree({ sourcePath, connectedRoots = [], recipeHash, r
  * @param {string} filePath
  * @param {"sha1" | "sha256"} algorithm the repository's object hash
  */
-async function blobEntry(filePath, algorithm) {
+async function blobEntry(root, file, algorithm) {
+  const filePath = path.join(root, file);
   const stat = await lstat(filePath).catch(() => null);
   if (!stat) return null;
   if (stat.isSymbolicLink()) {
@@ -112,7 +135,7 @@ async function blobEntry(filePath, algorithm) {
   }
   if (!stat.isFile()) throw new Error(`${filePath} is not a file.`);
   const hash = createHash(algorithm).update(`blob ${stat.size}\0`);
-  await pipeline(createReadStream(filePath), hash);
+  if (!(await hashFileBeneath(root, file, hash))) throw new Error(`${filePath} is not a file.`);
   return `${stat.mode & 0o100 ? "100755" : "100644"} ${hash.digest("hex")}`;
 }
 
@@ -144,7 +167,7 @@ async function readStepInputs({ sourcePath, inputs, runCommand = runSourceComman
     const commit = status.stdout.split("\0").find(entry => entry.startsWith("# branch.oid ")) || "";
     const algorithm = /^# branch\.oid [0-9a-f]{64}$/u.test(commit) ? "sha256" : "sha1";
     for (const { file } of changed) {
-      const entry = await blobEntry(path.join(sourcePath, file), algorithm);
+      const entry = await blobEntry(sourcePath, file, algorithm);
       if (entry) files.set(file, entry);
       else files.delete(file);
     }

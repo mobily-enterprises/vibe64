@@ -4,18 +4,19 @@ import crypto from "node:crypto";
 import {
   readdir,
   rename,
-  rm,
   rmdir,
   stat
 } from "node:fs/promises";
 import path from "node:path";
 import { VIBE64_CODEX_ATTACHMENTS_ROOT_ENV } from "@local/vibe64-runtime/server/codexAttachmentPaths";
 import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
+import { rmBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import {
   acquireAttachmentDirectoryLock,
   acquireAttachmentSessionKeyLock,
   acquireAttachmentSessionLock,
   assertAttachmentId,
+  ATTACHMENT_FILES,
   ATTACHMENT_FILES_DIRECTORY,
   ATTACHMENT_ID_PATTERN,
   ATTACHMENT_LEASE_LOCK_FILE,
@@ -172,7 +173,7 @@ async function cleanupCodexAttachments(executionRoot, sessionId, attachmentId, o
     clearAttachmentSessionCleanupTimer(executionRoot, sessionId, options);
     clearAttachmentSessionScanTimer(executionRoot, sessionId, options);
     try {
-      await rm(quarantine, { force: true, recursive: true });
+      await removeRetiredDirectory(quarantine);
     } catch (error) {
       vibe64SessionDebugLog("server.codexAttachments.sessionQuarantine.error", {
         directory: quarantine,
@@ -482,13 +483,14 @@ function scheduleAttachmentForcedCleanup(
   attachmentForcedCleanupTimers.set(timerKey, timer);
 }
 
+/**
+ * Removes a retired attachment folder with all it holds. What the session left in it is emptied through folders held
+ * open, never following a link (filesBeneath); the folder holding it is the editor's or the session's own folder.
+ */
 async function removeRetiredDirectory(directory) {
   const timerKey = path.resolve(directory);
   clearScheduledTimer(attachmentRetiredDirectoryTimers, timerKey);
-  await rm(timerKey, {
-    force: true,
-    recursive: true
-  });
+  await rmBeneath(path.dirname(timerKey), path.basename(timerKey), { ...ATTACHMENT_FILES, force: true, recursive: true });
 }
 
 function scheduleRetiredDirectoryRemoval(directory, delayMs = ATTACHMENT_EXPIRY_RETRY_MS) {
