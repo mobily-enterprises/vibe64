@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { isMissingPathError, isPlainObject, vibe64Error } from "@local/vibe64-core/server/core";
@@ -7,6 +6,7 @@ import {
 } from "@local/vibe64-core/server/previewAuth";
 import { inspectPreviewApplicationIdentities } from "@local/vibe64-core/shared/previewIdentity";
 import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
+import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 
@@ -91,10 +91,18 @@ function inspectStoredPreviewApplicationIdentities(state) {
   };
 }
 
-async function readStoredPreviewApplicationIdentities(filePath = "") {
+/**
+ * The stored identities of a source. The session can write its source, so the file is read only from inside it: a
+ * link to a place outside (the editor's own state, another project) is refused (filesBeneath).
+ * @param {string} sourceRoot
+ */
+async function readStoredPreviewApplicationIdentities(sourceRoot = "") {
   let text;
   try {
-    text = await readFile(filePath, "utf8");
+    text = await readFileBeneath(resolvePreviewIdentitySourceRoot(sourceRoot), PREVIEW_APPLICATION_IDENTITIES_RELATIVE_PATH, {
+      area: "the project's source",
+      encoding: "utf8"
+    });
   } catch (error) {
     if (isMissingPathError(error)) {
       return null;
@@ -122,7 +130,7 @@ async function readPreviewApplicationIdentities({
   sourceRoot = ""
 } = {}) {
   const filePath = previewApplicationIdentitiesPath(sourceRoot);
-  const state = await readStoredPreviewApplicationIdentities(filePath);
+  const state = await readStoredPreviewApplicationIdentities(sourceRoot);
   return {
     filePath,
     fileProblem: state?.fileProblem || "",

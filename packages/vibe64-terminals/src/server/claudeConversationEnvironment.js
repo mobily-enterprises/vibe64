@@ -1,4 +1,4 @@
-import { readFile, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import path from "node:path";
 import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { claudeModelConfiguration } from "@jskit-ai/assistant-core/server/claude-process";
@@ -10,6 +10,7 @@ import {
   withGenesisCommandShim
 } from "@local/vibe64-genesis/server";
 import { AI_PURPOSE_AGENT_TURN, AI_PURPOSE_HELPER_SHARED, aiHelperPurpose } from "@local/vibe64-execution/shared/aiPurpose";
+import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { claudeFlagSettings } from "./claudeCodeProcess.js";
 import { loadProjectExecutionEnv } from "./projectExecutionEnv.js";
 import { reportGenesisGuidanceUnavailable, reportHostGuidanceCut, sessionGuidanceInput } from "./sessionGuidanceInput.js";
@@ -56,7 +57,10 @@ function claudeAiPurpose(profile, context) {
  * whether to trust the folder until its settings record both. Headless chat
  * never records them, so a signed-in session would otherwise open the terminal
  * at those prompts instead of the conversation. Vibe64 already admitted the
- * session's folder, so the terminal records the same decisions.
+ * session's folder, so the terminal records the same decisions. Claude runs as
+ * the session and can write its home, so the file is read only from inside
+ * that folder: a link to a place outside it (the editor's own state, another
+ * project) is refused rather than read and written back into the home.
  */
 async function markClaudeTerminalReady(env, credentialHome, workdir) {
   const file = env?.CLAUDE_CONFIG_DIR
@@ -64,7 +68,10 @@ async function markClaudeTerminalReady(env, credentialHome, workdir) {
     : path.join(credentialHome.home, ".claude.json");
   let settings = {};
   try {
-    settings = JSON.parse(await readFile(file, "utf8"));
+    settings = JSON.parse(await readFileBeneath(path.dirname(file), path.basename(file), {
+      area: "Claude's settings folder",
+      encoding: "utf8"
+    }));
   } catch (cause) {
     if (cause.code !== "ENOENT") throw cause;
   }

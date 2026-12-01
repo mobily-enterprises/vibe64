@@ -1,9 +1,10 @@
 // The shell side of an agent session command: its environment contract, the wrapper, runner and
 // rename scripts it installs, and reading a run's bounded output and result.
 
-import { mkdir, open, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { pathInsideOrEqual } from "@local/vibe64-core/server/core";
+import { openFileBeneath, readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { prepareSessionTempFolder } from "@local/vibe64-runtime/server/sessionTempFolder";
 import { agentControlIdentitySource } from "@local/vibe64-execution/server";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -421,10 +422,23 @@ async function sessionCommandCwd(cwd = "", sourceRoot = "") {
   };
 }
 
+/**
+ * How the editor reads what a command left in its run folder: the command can write there, so each file is read as
+ * itself, never through a link the command put in its place (filesBeneath, links: "none").
+ */
+const COMMAND_RUN_FILES = Object.freeze({ links: "none", area: "the command's run folder" });
+
+/**
+ * The start of a file the command left in its run folder, at most `maxBytes`.
+ * @param {string} filePath
+ * @param {number} [maxBytes]
+ */
 async function readBoundedFile(filePath = "", maxBytes = AGENT_SESSION_COMMAND_OUTPUT_MAX_BYTES) {
-  const handle = await open(filePath, "r");
+  const { handle } = await openFileBeneath(path.dirname(filePath), path.basename(filePath), COMMAND_RUN_FILES);
   try {
-    const fileSize = Number((await handle.stat()).size || 0);
+    const stats = await handle.stat();
+    if (!stats.isFile()) return "";
+    const fileSize = Number(stats.size || 0);
     const readSize = Math.min(Math.max(0, fileSize), maxBytes);
     if (readSize === 0) {
       return "";
@@ -436,6 +450,9 @@ async function readBoundedFile(filePath = "", maxBytes = AGENT_SESSION_COMMAND_O
     await handle.close();
   }
 }
+
+// The runner writes one exit code there.
+const COMMAND_RESULT_MAX_BYTES = 64;
 
 async function waitForCommandResult(resultPath = "", options = {}) {
   const {
@@ -450,7 +467,11 @@ async function waitForCommandResult(resultPath = "", options = {}) {
       throw error;
     }
     try {
-      return toText(await readFile(resultPath, "utf8"));
+      return toText(await readFileBeneath(path.dirname(resultPath), path.basename(resultPath), {
+        ...COMMAND_RUN_FILES,
+        encoding: "utf8",
+        maxBytes: COMMAND_RESULT_MAX_BYTES
+      }));
     } catch (error) {
       if (error?.code !== "ENOENT") {
         throw error;
@@ -506,6 +527,7 @@ async function waitForSessionCommand(resultPath, { sessionId, command, signal, t
 
 export {
   AGENT_SESSION_COMMAND_CONTRACT_VERSION,
+  COMMAND_RUN_FILES,
   AGENT_SESSION_COMMAND_NAME,
   AGENT_SESSION_COMMAND_TIMEOUT_MS,
   commandRunnerSource,

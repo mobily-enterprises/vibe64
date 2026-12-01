@@ -1,6 +1,6 @@
-import { lstat, open, realpath, stat } from "node:fs/promises";
-import { constants } from "node:fs";
+import { lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
+import { isBeneathRefusal, openFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
 import {
   backtickedArguments,
@@ -111,11 +111,22 @@ function isPackageSegment(parts, index) {
 }
 
 /**
+ * Whether `candidate` is `root` or inside it.
+ */
+function pathWithin(root, candidate) {
+  const relative = path.relative(root, candidate);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
+/**
  * Reads a recipe's Preview locator for the Preview page: a regular .js file of
  * at most 64 KiB in the source root (node_modules included). The only symlink it
- * may pass is one linked package folder, as node resolution follows it; below
- * that package's real folder, and anywhere else, symlinks are refused, so the
- * file stays inside the project or the linked package.
+ * may pass is one linked package folder, as node resolution follows it, into
+ * the source itself or the session's connected copies beside it (`../connected`);
+ * a package linked anywhere else (the editor's own state, another project) is
+ * refused. Below that package's real folder, and anywhere else, symlinks are
+ * refused, and the file is opened through its folders as they are
+ * (filesBeneath), so it stays inside the project or the linked package.
  */
 async function readArchitecturePreviewLocator(sourceRoot, locatorPath) {
   previewLocatorPath(locatorPath, SECTION_PATH);
@@ -123,26 +134,30 @@ async function readArchitecturePreviewLocator(sourceRoot, locatorPath) {
   const parts = locatorPath.split("/");
   let handle;
   try {
-    let root = await realpath(sourceRoot);
-    let file = root;
-    let linked = false;
+    const source = await realpath(sourceRoot);
+    // Where the file is opened from, by its path below there: the source, or the folder that holds the one linked package.
+    let base = source;
+    let below = parts;
     for (const [index, part] of parts.entries()) {
-      file = path.join(file, part);
-      if (!(await lstat(file)).isSymbolicLink()) continue;
-      if (linked || index === parts.length - 1 || !isPackageSegment(parts, index)) refuse("must not be or pass through a symlink");
-      file = root = await realpath(file);
-      if (!(await stat(root)).isDirectory()) refuse("links a package that is not a folder");
-      linked = true;
+      const named = path.join(source, ...parts.slice(0, index), part);
+      if (!(await lstat(named)).isSymbolicLink()) continue;
+      if (index === parts.length - 1 || !isPackageSegment(parts, index)) refuse("must not be or pass through a symlink");
+      const linked = await realpath(named);
+      if (!(await stat(linked)).isDirectory()) refuse("links a package that is not a folder");
+      const connected = await realpath(path.join(path.dirname(path.resolve(sourceRoot)), "connected")).catch(() => "");
+      base = [source, connected].find((root) => root && pathWithin(root, linked));
+      if (!base) refuse("links a package outside this project and its connected copies");
+      below = [...path.relative(base, linked).split(path.sep).filter(Boolean), ...parts.slice(index + 1)];
+      break;
     }
-    if (await realpath(file) !== file || !file.startsWith(`${root}${path.sep}`)) refuse("must not be or pass through a symlink");
-    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    ({ handle } = await openFileBeneath(base, below.join("/"), { links: "none", area: "this project" }));
     const stats = await handle.stat();
     if (!stats.isFile()) refuse("must be a regular file");
     if (stats.size > ARCHITECTURE_PREVIEW_LOCATOR_MAX_BYTES) refuse(`must be at most ${ARCHITECTURE_PREVIEW_LOCATOR_MAX_BYTES} bytes`);
     return { path: locatorPath, source: await handle.readFile("utf8") };
   } catch (error) {
     if (error?.code === "ENOENT" || error?.code === "ENOTDIR") refuse("is not a file in this project");
-    if (error?.code === "ELOOP") refuse("must not be or pass through a symlink");
+    if (error?.code === "ELOOP" || isBeneathRefusal(error)) refuse("must not be or pass through a symlink");
     throw error;
   } finally {
     await handle?.close();

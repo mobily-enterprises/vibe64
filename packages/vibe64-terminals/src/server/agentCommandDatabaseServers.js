@@ -13,11 +13,12 @@
 // command's text, and never by its environment, which holds secrets. A process whose executable cannot be read, another
 // user's, is not one.
 
-import { appendFile, readdir, readFile, readlink } from "node:fs/promises";
+import { readdir, readFile, readlink } from "node:fs/promises";
 import path from "node:path";
+import { appendFileBeneath, readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { linuxProcessStat, processEnded } from "@local/vibe64-execution/server/processEnded";
-import { databaseServerInCommandNotice } from "./agentSessionCommandRun.js";
+import { COMMAND_RUN_FILES, databaseServerInCommandNotice } from "./agentSessionCommandRun.js";
 
 const DATABASE_SERVER_EXECUTABLES = Object.freeze(new Set(["mariadbd", "mysqld", "postgres"]));
 const DATABASE_SERVER_SCAN_MS = 5000;
@@ -125,7 +126,12 @@ function watchCommandDatabaseServers({ pidPath, onFound, intervalMs = DATABASE_S
   let stopped = false;
   let timer = null;
   async function scan() {
-    const runnerPid = Number.parseInt(await readFile(pidPath, "utf8").catch(() => ""), 10);
+    // The command can write its run folder: its pid file is read as itself, never through a link.
+    const runnerPid = Number.parseInt(await readFileBeneath(path.dirname(pidPath), path.basename(pidPath), {
+      ...COMMAND_RUN_FILES,
+      encoding: "utf8",
+      maxBytes: 32
+    }).catch(() => ""), 10);
     const found = runnerPid > 0 ? await commandDatabaseServer(runnerPid, roots).catch(() => null) : null;
     if (stopped) return;
     if (found) {
@@ -179,7 +185,8 @@ function commandDatabaseServerWatch(options) {
         pid: server.pid,
         sessionId
       }, "An agent command started a database server among its own processes.");
-      await appendFile(outputPath, `\n${notice}\n`).catch(() => null);
+      await appendFileBeneath(path.dirname(outputPath), path.basename(outputPath), `\n${notice}\n`, COMMAND_RUN_FILES)
+        .catch(() => null);
       const turn = await requestTurn(context.store, sessionId, context.binding).catch(() => null);
       await noteAgent(sessionId, notice, { actor: turn?.actor || null, projectSlug: context.binding.projectSlug, nextTurn: true });
     }

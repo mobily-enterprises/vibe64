@@ -1,5 +1,3 @@
-import { constants } from "node:fs";
-import { open, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -16,6 +14,7 @@ import {
   vibe64Error
 } from "@local/vibe64-core/server/core";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
+import { isBeneathRefusal, openFileBeneath, readFileBeneath, statBeneath } from "@local/vibe64-execution/server/filesBeneath";
 
 import { createSnapshotCache } from "./snapshotCache.js";
 
@@ -95,6 +94,12 @@ function validateGenesisCity(city, kind) {
   }
 }
 
+/**
+ * How the Cities and the call web are read: they live in the session's source, which the session can write, so a link
+ * there is followed only while it stays inside the source (filesBeneath).
+ */
+const SOURCE_FILES = Object.freeze({ area: "the session's source" });
+
 async function readGenesisCity(projectRoot, kind) {
   const definition = cityDefinition(kind);
   const filePath = path.resolve(projectRoot, definition.path);
@@ -102,7 +107,7 @@ async function readGenesisCity(projectRoot, kind) {
   let revision;
   let revisionStat;
   try {
-    revisionStat = await stat(filePath, { bigint: true });
+    revisionStat = await statBeneath(projectRoot, definition.path, { ...SOURCE_FILES, bigint: true });
     revision = identity(revisionStat);
   } catch (error) {
     cityReads.delete(filePath);
@@ -117,7 +122,7 @@ async function readGenesisCity(projectRoot, kind) {
     throw error;
   }
   return cityReads.read(filePath, revision, async () => {
-    const source = await readFile(filePath, "utf8");
+    const source = await readFileBeneath(projectRoot, definition.path, { ...SOURCE_FILES, encoding: "utf8" });
     let city;
     try {
       city = JSON.parse(source);
@@ -125,7 +130,7 @@ async function readGenesisCity(projectRoot, kind) {
       throw genesisCityError(kind, "contains invalid JSON.", "vibe64_invalid_genesis_city_json");
     }
     validateGenesisCity(city, kind);
-    if (identity(await stat(filePath, { bigint: true })) !== revision) {
+    if (identity(await statBeneath(projectRoot, definition.path, { ...SOURCE_FILES, bigint: true })) !== revision) {
       throw genesisCityError(kind, "changed while loading. Reload to read the new snapshot.", "vibe64_genesis_city_changed");
     }
     const builtAt = new Date(Number(revisionStat.mtimeMs)).toISOString();
@@ -160,8 +165,8 @@ function requireGenesisCity(record, kind) {
 // The call web is the separate Genesis artifact a Machine City summarises.
 // Only the summary's exact bytes are read: a file another scan replaced in the
 // meantime is refused, never joined to this snapshot. Genesis validates it.
-// It is read only as a regular file, never through a link or from a FIFO,
-// and only up to its size limit.
+// It is read only as a regular file, never through a link or from a FIFO
+// (nor through a link in a folder's place), and only up to its size limit.
 const CALL_WEB_PATH = GENESIS_CALL_WEB_PATH;
 const CALL_WEB_MAX_BYTES = 64 * 1024 * 1024;
 
@@ -194,10 +199,11 @@ async function readGenesisCallWeb(projectRoot, architecture, options = {}) {
   if (summary.path !== CALL_WEB_PATH) throw callWebError(`must be ${CALL_WEB_PATH}.`, "vibe64_invalid_genesis_call_web_path");
   let handle;
   try {
-    handle = await open(path.resolve(projectRoot, CALL_WEB_PATH), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    ({ handle } = await openFileBeneath(projectRoot, CALL_WEB_PATH, { ...SOURCE_FILES, links: "none" }));
   } catch (error) {
     if (isMissingPathError(error)) throw callWebError("is missing. Refresh analysis.", "vibe64_genesis_call_web_missing");
-    if (error?.code === "ELOOP") throw callWebError("must be a regular file.", "vibe64_invalid_genesis_call_web_file");
+    // A link in its place or a folder's: it is not the regular file the scan wrote.
+    if (isBeneathRefusal(error)) throw callWebError("must be a regular file.", "vibe64_invalid_genesis_call_web_file");
     throw error;
   }
   let source;

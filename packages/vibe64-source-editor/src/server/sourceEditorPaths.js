@@ -8,6 +8,14 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 // never through a symbolic link, with the editor's coded errors.
 
 /**
+ * How the editor opens what it reads in a session's source or a Files area:
+ * through folders held open and never through a link (filesBeneath's
+ * links: "none"), so a folder swapped for a link after the checks below
+ * cannot steer a read outside.
+ */
+const SOURCE_EDITOR_FILES = Object.freeze({ links: "none", area: "these files" });
+
+/**
  * The editor's coded refusal: an AppError at the given status that carries
  * its details, and the values or per-sentence code a client translates.
  * @param {string} message
@@ -66,6 +74,7 @@ async function sourceEditorPathStats(sourceRoot = "", relativePath = "") {
 export {
   absoluteSourceEditorPath,
   normalizeSourceEditorRelativePath,
+  SOURCE_EDITOR_FILES,
   sourceEditorError,
   sourceEditorPathStats
 };

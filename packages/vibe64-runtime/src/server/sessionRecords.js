@@ -1,11 +1,13 @@
 import { rm } from "node:fs/promises";
+import path from "node:path";
 import {
   createConversationOperationLease as createSessionOperationLease,
   beginConversationOperation as beginSessionOperation,
   finishConversationOperation as finishSessionOperation,
   conversationAgentRunEvent
 } from "@jskit-ai/assistant-core/server/conversation";
-import { pathExists, vibe64Error } from "@local/vibe64-core/server/core";
+import { isMissingPathError, pathExists, vibe64Error } from "@local/vibe64-core/server/core";
+import { readFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { writeJsonFile, writeTextFile } from "./sessionFiles.js";
@@ -55,6 +57,28 @@ const writeEveryEvent = () => true;
 /** @typedef {import("./types.js").SessionRecordFiles} SessionRecordFiles */
 /** @typedef {import("./types.js").SessionArchiveRecords} SessionArchiveRecords */
 /** @typedef {import("./types.js").SessionArchiveAccess} SessionArchiveAccess */
+
+/**
+ * How the editor reads a session's artifacts: they live in its state, which the session can write, so each is read as
+ * itself, never through a link in its place or a folder's (filesBeneath, links: "none").
+ */
+const ARTIFACT_FILES = Object.freeze({ links: "none", area: "the session's artifacts", encoding: "utf8" });
+
+/**
+ * An artifact's text, "" when there is none.
+ * @param {{ artifactsRoot: string }} sessionPaths
+ * @param {string} relativePath
+ */
+async function readArtifactText(sessionPaths, relativePath) {
+  const artifactPath = artifactFilePath(sessionPaths, relativePath);
+  const below = path.relative(path.resolve(sessionPaths.artifactsRoot), artifactPath).split(path.sep).join("/");
+  try {
+    return await readFileBeneath(sessionPaths.artifactsRoot, below, ARTIFACT_FILES);
+  } catch (error) {
+    if (isMissingPathError(error)) return "";
+    throw error;
+  }
+}
 
 /**
  * Reads and changes one session's record under its locks: status, metadata,
@@ -408,15 +432,11 @@ function createSessionRecords({
   }
 
   async function readArtifact(sessionId, relativePath) {
-    return archiveAccess.withReadableSessionPaths(sessionId, (sessionPaths) => {
-      return readTextIfExists(artifactFilePath(sessionPaths, relativePath));
-    });
+    return archiveAccess.withReadableSessionPaths(sessionId, (sessionPaths) => readArtifactText(sessionPaths, relativePath));
   }
 
   async function readArtifactForRenewal(sessionId, relativePath) {
-    return archiveAccess.withReadableSessionPathsForRenewal(sessionId, (sessionPaths) => {
-      return readTextIfExists(artifactFilePath(sessionPaths, relativePath));
-    });
+    return archiveAccess.withReadableSessionPathsForRenewal(sessionId, (sessionPaths) => readArtifactText(sessionPaths, relativePath));
   }
 
   async function writeJsonArtifactForRenewal(sessionId, relativePath, value) {

@@ -1,12 +1,11 @@
 import crypto from "node:crypto";
 import { createWriteStream } from "node:fs";
 import {
+  lutimes,
   mkdir,
   readdir,
   rename,
-  rm,
-  stat,
-  utimes
+  rm
 } from "node:fs/promises";
 import path from "node:path";
 import { Transform } from "node:stream";
@@ -18,10 +17,14 @@ import {
   vibe64SessionDebugLog
 } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { VIBE64_UPLOAD_MAX_BYTES, VIBE64_UPLOAD_BODY_LIMIT_BYTES } from "@local/vibe64-core/shared";
+import { openFileBeneath, withFolderBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import {
+  ATTACHMENT_FILES,
   acquireAttachmentDirectoryLock,
   acquireAttachmentSessionLock,
+  attachmentFolderBeneath,
+  attachmentRelativeDirectory,
   assertAttachmentId,
   ATTACHMENT_LEASE_LOCK_FILE,
   attachmentFilesRoot,
@@ -158,17 +161,28 @@ async function renewCodexAttachments(executionRoot, sessionId, attachmentIds, op
   for (const candidate of new Set(candidates)) {
     const attachmentId = assertAttachmentId(candidate);
     const attachmentDirectory = attachmentHostDirectory(executionRoot, sessionId, attachmentId, options);
-    const renewal = await withAttachmentDirectoryLock(attachmentDirectory, async () => {
-      const entries = (await readdir(attachmentDirectory, { withFileTypes: true }))
-        .filter((entry) => entry.name !== ATTACHMENT_LEASE_LOCK_FILE);
-      const storedFiles = entries.filter((entry) => entry.isFile() && !entry.name.startsWith(".uploading-"));
-      if (storedFiles.length !== 1 || entries.length !== 1) {
-        return false;
-      }
-      const renewalTime = new Date();
-      await utimes(path.join(attachmentDirectory, storedFiles[0].name), renewalTime, renewalTime);
-      return true;
-    }, {
+    // A link in the folder's place is refused before anything is locked or touched through it.
+    if (!await attachmentFolderBeneath(executionRoot, sessionId, attachmentId, options)) {
+      missing.push(attachmentId);
+      continue;
+    }
+    const relativeDirectory = attachmentRelativeDirectory(executionRoot, sessionId, attachmentId);
+    const renewal = await withAttachmentDirectoryLock(attachmentDirectory, () => withFolderBeneath(
+      attachmentFilesRoot(options),
+      relativeDirectory,
+      async ({ at }) => {
+        const entries = (await readdir(at(), { withFileTypes: true }))
+          .filter((entry) => entry.name !== ATTACHMENT_LEASE_LOCK_FILE);
+        const storedFiles = entries.filter((entry) => entry.isFile() && !entry.name.startsWith(".uploading-"));
+        if (storedFiles.length !== 1 || entries.length !== 1) {
+          return false;
+        }
+        const renewalTime = new Date();
+        await lutimes(at(storedFiles[0].name), renewalTime, renewalTime);
+        return true;
+      },
+      ATTACHMENT_FILES
+    ), {
       waitMs: attachmentLockWaitMs(options, ATTACHMENT_RENEW_LOCK_WAIT_MS)
     });
     if (renewal.busy) {
@@ -190,26 +204,64 @@ async function renewCodexAttachments(executionRoot, sessionId, attachmentIds, op
 }
 
 /**
+ * @typedef {object} UploadedAttachment
+ * @property {string} attachmentId
+ * @property {string} fileName
+ * @property {string} path where the file is, for the session's own engine, which reads no more than the session can
+ * @property {number} size
+ * @property {() => Promise<import("node:fs/promises").FileHandle>} open the file itself, never through a link, for the
+ *   editor to copy or serve; the caller closes it
+ * @property {(time: Date) => Promise<void>} touch marks the upload as just used, through its open folder
+ */
+/**
  * The shared conversation layer uses the same upload lease as expiry and deletion.
- * Keep it held until the caller has copied or opened the file.
+ * Keep it held until the caller has copied or opened the file. The session can write its upload folder, so the folder
+ * and the file are reached as themselves, never through a link (ATTACHMENT_FILES): a link in an attachment folder's
+ * place is refused before anything is locked, listed or opened through it.
  * @param {string} executionRoot
  * @param {string} sessionId
  * @param {string} attachmentId
- * @param {(upload: { attachmentId: string, fileName: string, path: string, size: number }) => Promise<unknown>} operation
+ * @param {(upload: UploadedAttachment) => Promise<unknown>} operation
  * @param {AttachmentOptions} options
  */
 async function withUploadedAgentAttachment(executionRoot, sessionId, attachmentId, operation, options) {
   const id = assertAttachmentId(attachmentId);
   const directory = attachmentHostDirectory(executionRoot, sessionId, id, options);
-  const result = await withAttachmentDirectoryLock(directory, async () => {
-    const entries = (await readdir(directory, { withFileTypes: true }))
-      .filter((entry) => entry.name !== ATTACHMENT_LEASE_LOCK_FILE && !isSuggestionPin(entry));
-    if (entries.length !== 1 || !entries[0].isFile() || entries[0].name.startsWith(".uploading-")) {
-      return null;
-    }
-    const filePath = path.join(directory, entries[0].name);
-    return operation({ attachmentId: id, fileName: entries[0].name, path: filePath, size: (await stat(filePath)).size });
-  }, { waitMs: attachmentLockWaitMs(options, ATTACHMENT_RENEW_LOCK_WAIT_MS) });
+  const filesRoot = attachmentFilesRoot(options);
+  const relativeDirectory = attachmentRelativeDirectory(executionRoot, sessionId, id);
+  const present = await attachmentFolderBeneath(executionRoot, sessionId, id, options);
+  const absent = { busy: false, exists: false, value: null };
+  const result = !present ? absent : await withAttachmentDirectoryLock(directory, () => withFolderBeneath(
+    filesRoot,
+    relativeDirectory,
+    async ({ at }) => {
+      const entries = (await readdir(at(), { withFileTypes: true }))
+        .filter((entry) => entry.name !== ATTACHMENT_LEASE_LOCK_FILE && !isSuggestionPin(entry));
+      if (entries.length !== 1 || !entries[0].isFile() || entries[0].name.startsWith(".uploading-")) {
+        return null;
+      }
+      const fileName = entries[0].name;
+      const relativePath = `${relativeDirectory}/${fileName}`;
+      const opened = await openFileBeneath(filesRoot, relativePath, ATTACHMENT_FILES);
+      let size;
+      try {
+        const stats = await opened.handle.stat();
+        if (!stats.isFile()) return null;
+        size = stats.size;
+      } finally {
+        await opened.handle.close();
+      }
+      return operation({
+        attachmentId: id,
+        fileName,
+        path: path.join(directory, fileName),
+        size,
+        open: async () => (await openFileBeneath(filesRoot, relativePath, ATTACHMENT_FILES)).handle,
+        touch: (time) => lutimes(at(fileName), time, time)
+      });
+    },
+    ATTACHMENT_FILES
+  ), { waitMs: attachmentLockWaitMs(options, ATTACHMENT_RENEW_LOCK_WAIT_MS) });
   if (result.busy || !result.exists || !result.value) {
     throw attachmentUploadValidationError(
       result.busy ? "vibe64_agent_attachment_busy" : "vibe64_agent_attachment_missing",

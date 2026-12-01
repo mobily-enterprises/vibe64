@@ -6,13 +6,14 @@
 // connected package does not accept, and put back when the connection goes. package.json and
 // lockfiles are never written; npm installs a dependency the tree lacks without saving it.
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { copyFile, mkdir, readdir, rename, rm, stat, unlink } from "node:fs/promises";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir, readdir, rename, rm, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import semver from "semver";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { writeFileAtomic, writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
+import { openFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { notUsed } from "./adapterResults.js";
 import { connectedNpmPackages, existingEntry, installedCopies, missingDependencies, readJsonFile, swapPlan } from "./npmPackages.js";
@@ -141,15 +142,28 @@ async function installDependencies({ connection, needs, runCommand }) {
   return lines;
 }
 
-/** Writes `source` to `target` in one step, with the session's file mode. */
-async function publishFile(source, target) {
+/**
+ * Writes `file` of the connected copy at `sourceDir` to `target` in one step, with the session's file mode. The copy is
+ * the session's to change and the file's name comes from the session's own npm, so it is read only from inside the copy,
+ * through links that stay there (filesBeneath): one out of it, or a name climbing out, is refused.
+ */
+async function publishFile(sourceDir, file, target) {
   const modes = vibe64SharedModes();
-  const executable = Boolean((await stat(source)).mode & 0o111);
-  await writeFileAtomic(target, (temporaryPath) => copyFile(source, temporaryPath), {
-    directoryMode: modes.inheritingDirectory,
-    durable: false,
-    fileMode: executable ? modes.directory : modes.file
-  });
+  const { handle } = await openFileBeneath(sourceDir, file, { area: "the connected copy" });
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw vibe64Error(`The connected copy's ${file} is not a regular file.`, "vibe64_connected_npm_file_invalid");
+    await writeFileAtomic(target, (temporaryPath) => pipeline(
+      handle.createReadStream({ autoClose: false, start: 0 }),
+      createWriteStream(temporaryPath)
+    ), {
+      directoryMode: modes.inheritingDirectory,
+      durable: false,
+      fileMode: info.mode & 0o111 ? modes.directory : modes.file
+    });
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
@@ -170,7 +184,7 @@ async function swapCopy({ copy, files, sourceDir, record, tree, aside = [] }) {
   // record, which the next proof and sync see.
   const copyFrom = async (file, target) => {
     sources[file] = await fileRecord(path.join(sourceDir, file));
-    await publishFile(path.join(sourceDir, file), target);
+    await publishFile(sourceDir, file, target);
     const info = await stat(target);
     copied[file] = { size: info.size, mtimeMs: info.mtimeMs, sha256: sources[file].sha256 };
   };

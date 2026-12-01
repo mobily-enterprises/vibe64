@@ -3,6 +3,7 @@ import { open, unlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { openFileBeneath } from "../filesBeneath.js";
 import { runtimePackRoot } from "./runtimePacks.js";
 
 /**
@@ -93,7 +94,12 @@ async function openBlockedToolsRecord({ stagingAccount = "", tempDirectory = "" 
       if (!result || result.ok === true) return result;
       let text = "";
       try {
-        const handle = await open(filePath, "r");
+        // The command can write its temporary folder: the record is read as itself, never through a link it left in
+        // the record's place (filesBeneath, links: "none"); a refused record leaves the result as it was.
+        const { handle } = await openFileBeneath(folder, path.basename(filePath), {
+          links: "none",
+          area: "the command's temporary folder"
+        });
         try {
           const buffer = Buffer.alloc(BLOCKED_TOOLS_RECORD_MAX_BYTES);
           const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);

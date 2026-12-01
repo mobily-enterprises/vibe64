@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
-import { copyFile, lstat, mkdir, mkdtemp, readdir, rm, stat, statfs, utimes } from "node:fs/promises";
+import { constants, createWriteStream } from "node:fs";
+import { lstat, mkdir, mkdtemp, open, readdir, rm, statfs, utimes } from "node:fs/promises";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
 import { vibe64Host } from "./hostProfile.js";
@@ -346,7 +348,11 @@ async function writeGitWorktreeTreeUnlocked({
  * changed since Git last recorded them instead of every tracked file: `read-tree -m` keeps an entry's stat data where
  * its content matches the tree it reads, so the tree written is the same. False when the copy cannot stand in for an
  * empty index (no index yet, an unresolved merge, or an entry Git is told not to check), and the caller reads the
- * tree into an empty one.
+ * tree into an empty one. The session can write its .git folder, so the index is copied only as the file itself, never
+ * through a link in its place (which could name a file of the editor's own, or another project's index, into the copy
+ * the session's Git reads): a link, or anything but a regular file, cannot stand in. The checkpoint child loads no
+ * package (gitTurnCheckpointCommand.js), so this one file is opened directly with O_NOFOLLOW rather than through
+ * filesBeneath; its folder is the one Git named.
  */
 async function seedTemporaryIndex({
   baseCommit,
@@ -357,15 +363,21 @@ async function seedTemporaryIndex({
   temporaryIndex,
   worktreePath
 }) {
-  const worktreeIndex = path.join(gitDirectory, "index");
+  let source;
   try {
-    const { atime, mtime } = await stat(worktreeIndex);
-    await copyFile(worktreeIndex, temporaryIndex);
-    // Git rechecks an entry changed at or after its index file's time, so the copy keeps the original's time.
-    await utimes(temporaryIndex, atime, mtime);
+    source = await open(path.join(gitDirectory, "index"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    if (error?.code === "ENOENT") return false;
+    if (error?.code === "ENOENT" || error?.code === "ELOOP") return false;
     throw error;
+  }
+  try {
+    const stats = await source.stat();
+    if (!stats.isFile()) return false;
+    await pipeline(source.createReadStream({ autoClose: false }), createWriteStream(temporaryIndex));
+    // Git rechecks an entry changed at or after its index file's time, so the copy keeps the original's time.
+    await utimes(temporaryIndex, stats.atime, stats.mtime);
+  } finally {
+    await source.close();
   }
   const merged = await gitCommand(runCommand, worktreePath, ["read-tree", "-m", baseCommit], { env: indexEnv, project });
   if (merged.ok !== true) return false;
