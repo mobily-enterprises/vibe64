@@ -80,13 +80,20 @@ async function syncMadeFolders(folder, made) {
   if (made) for (let child = folder; child.startsWith(made); child = path.dirname(child)) await syncDirectory(path.dirname(child));
 }
 
+// The file holding the begun time of the apply whose backups a folder holds (stateUpgradeRunBackupRoots).
+const BEGUN_MARK = "begun-at";
+
 /**
  * This run's backup folder and the earlier runs' ones, for an upgrade that prepares again from what the state holds
- * whenever it runs: backupRoot the first time, and after a run that stopped part way a new retry-N folder inside it,
- * rather than resuming the stopped run's prepared files, which the previous release (put back by a rollout's
- * rollback while nothing is recorded) may have made stale by writing since. Earlier backups are kept.
+ * whenever it runs: backupRoot the first time. An apply marks its folder with its begun time (begunAt, the ledger's
+ * begun entry the runner gives it) before its first copy; a rerun of that begun apply, its check and its apply, resumes
+ * in that folder, keeping the copies it made, since no earlier release starts on state an apply has begun. A folder
+ * without that mark (a run before the ledger recorded begun entries, which the previous release, put back by a
+ * rollout's rollback, may have made stale by writing since) or with another apply's mark is kept as it is, and the run
+ * takes a new retry-N folder inside backupRoot. A check marks nothing.
  * @param {string} backupRoot
- * @returns {Promise<{ current: string, earlier: string[] }>}
+ * @param {{ begunAt?: string | null, apply?: boolean }} [run]
+ * @returns {Promise<{ current: string, earlier: string[], resumed: boolean }>}
  */
 /**
  * An update that holds none of a file's text, for an upgrade whose files together are too big to hold: its contents
@@ -103,17 +110,24 @@ export async function stagedUpgradeFile({ temporaryRoot, stage, filePath, origin
   return { filePath, originalDigest, replacementPath };
 }
 
-export async function stateUpgradeRunBackupRoots(backupRoot) {
+export async function stateUpgradeRunBackupRoots(backupRoot, { begunAt = null, apply = false } = {}) {
   const earlier = [];
+  let resumed = null;
   for (let attempt = 1; ; attempt += 1) {
     const candidate = attempt === 1 ? backupRoot : path.join(backupRoot, `retry-${attempt}`);
     try {
       await lstat(candidate);
     } catch (error) {
-      if (error.code === "ENOENT") return { current: candidate, earlier };
-      throw error;
+      if (error.code !== "ENOENT") throw error;
+      if (resumed) return { current: resumed, earlier, resumed: true };
+      if (apply && begunAt) {
+        await mkdir(candidate, { recursive: true, mode: 0o700 });
+        await writeFileAtomic(path.join(candidate, BEGUN_MARK), begunAt, { directoryMode: 0o700, fileMode: 0o600 });
+      }
+      return { current: candidate, earlier, resumed: false };
     }
-    earlier.push(candidate);
+    if (begunAt && !resumed && await readUpgradeFile(path.join(candidate, BEGUN_MARK)) === begunAt) resumed = candidate;
+    else earlier.push(candidate);
   }
 }
 

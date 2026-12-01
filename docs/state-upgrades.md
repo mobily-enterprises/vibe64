@@ -2367,9 +2367,13 @@ Putting the previous release back (a rollout's rollback, a live switch undone):
   storage has an unsupported or damaged format"), so it never opens one as an
   empty chat or writes a second history beside it. The chats not converted yet
   are still its own: it reads and writes them, and starts new ones.
-- The next apply prepares again from what the chats hold, in a backup folder of
-  its own (`retry-2/`, `retry-3/`, ... inside the upgrade's), rather than
-  resuming the stopped run's prepared files, which those writes would make
+- A rerun of an apply the ledger records begun, which no earlier release
+  starts after, resumes in the backup folder that apply marked with its begun
+  time (`begun-at`, written before its first copy), keeping the copies it made.
+  After a run with no such mark (one from before the ledger recorded begun
+  entries), the next apply prepares again from what the chats hold, in a backup
+  folder of its own (`retry-2/`, `retry-3/`, ... inside the upgrade's), rather
+  than resuming the stopped run's prepared files, which those writes would make
   stale: it converts what the previous release wrote and the chats it started,
   and leaves converted chats alone. A chat whose new file was published just
   before the stop is converted again from its old file, the newer one: nothing
@@ -2449,10 +2453,12 @@ Putting the previous release back (a rollout's rollback, a live switch undone):
   writes as any other (it keeps `eventHistoryBytes` and never moves events); a
   run whose history was published without it still holds every event. No event
   is lost either way: the ones a split run no longer holds are in its history.
-- The next apply prepares again from what the runs hold, in a backup folder of
-  its own (`retry-2/`, `retry-3/`, ... inside the upgrade's), rather than
-  resuming the stopped run's prepared files, which those writes would make
-  stale. A run whose history was published just before the stop is split again
+- A rerun of an apply the ledger records begun resumes in the backup folder
+  that apply marked with its begun time (`begun-at`), keeping its copies. After
+  a run with no such mark, the next apply prepares again from what the runs
+  hold, in a backup folder of its own (`retry-2/`, `retry-3/`, ... inside the
+  upgrade's), rather than resuming the stopped run's prepared files, which
+  those writes would make stale. A run whose history was published just before the stop is split again
   from the run, its history cut back to what the run records, so no event is
   written to the history twice.
 
@@ -2536,8 +2542,11 @@ Putting the previous release back:
   an unsupported or damaged format"), so it never opens a converted chat as a
   short one. A chat not converted yet is still its own whole record, which it
   reads and writes.
-- The next apply prepares again from what the chats hold, in a backup folder of
-  its own (`retry-2/`, ...). History files beside a whole record are what a
+- A rerun of an apply the ledger records begun resumes in the backup folder
+  that apply marked with its begun time (`begun-at`), keeping its copies. After
+  a run with no such mark, the next apply prepares again from what the chats
+  hold, in a backup folder of its own (`retry-2/`, ...). History files beside a
+  whole record are what a
   stopped apply published before that chat's current file: each must be exactly
   what an earlier run published (its `after/` copy), and the conversion
   replaces them or removes the ones it no longer makes. Any other file there
@@ -2629,8 +2638,9 @@ Putting release 12 back:
 - After the upgrade is recorded, it does not start (the ledger is newer).
 - After an apply that stopped part way, it starts. A converted chat is version
   4, which it refuses; a chat not converted yet is version 3, which it reads and
-  writes. The next apply converts what the chats hold then, in a backup folder of
-  its own.
+  writes. A rerun of an apply the ledger records begun resumes in the backup
+  folder that apply marked (`begun-at`); after a run with no such mark, the next
+  apply converts what the chats hold then, in a backup folder of its own.
 
 Run it as the OS user that owns the session state, with Vibe64 and every
 session process stopped. On a 25.4 MB release 12 chat (12,437 turns, 41,664

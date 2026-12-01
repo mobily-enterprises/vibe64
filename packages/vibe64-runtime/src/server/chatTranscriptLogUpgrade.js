@@ -18,12 +18,16 @@ import { createVibe64SessionStore } from "./sessionStore.js";
  */
 async function upgradeEveryChat(context, converter, prepareProject) {
   const earlierPending = Boolean(context.pendingUpgrades?.includes(converter));
-  // A rollout's rollback can start the previous release on a workspace whose apply stopped part way: that release
-  // refuses the chats already converted but may write to the others and start new ones, which the stopped run's
-  // manifest would refuse ("differs from both upgrade copies") or leave unconverted after recording the upgrade. So
-  // each run prepares again from what the chats hold.
-  const { current: backupRoot, earlier } = await stateUpgradeRunBackupRoots(context.backupRoot);
-  if (earlier.length) {
+  // Before the ledger recorded begun entries, a rollout's rollback could start the previous release on a workspace
+  // whose apply stopped part way: that release refuses the chats already converted but may write to the others and
+  // start new ones, which the stopped run's manifest would refuse ("differs from both upgrade copies") or leave
+  // unconverted after recording the upgrade. So a run after such a stop prepares again from what the chats hold, in a
+  // folder of its own; a rerun of an apply recorded begun, which no earlier release starts after, resumes in its own.
+  const { current: backupRoot, earlier, resumed } = await stateUpgradeRunBackupRoots(context.backupRoot,
+    { begunAt: context.begunAt, apply: context.apply });
+  if (resumed) {
+    context.report("info", `This upgrade's apply stopped part way: resuming in ${path.basename(backupRoot)}, keeping the copies it made.`);
+  } else if (earlier.length) {
     context.report("info", `An earlier run stopped part way: converting what the chats hold now, backed up in ${path.basename(backupRoot)}; the earlier backup is kept.`);
   }
   // Whether a file holds exactly what an earlier run of this upgrade published there.

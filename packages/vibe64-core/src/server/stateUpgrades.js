@@ -373,6 +373,9 @@ async function runStateUpgrades({
       // Each upgrade's check leaves what an earlier upgrade converts to that upgrade only while it is among these, still
       // to run in this apply, and otherwise refuses it as its apply does, before the first change.
       pendingUpgrades,
+      // This upgrade's begun time once the ledger records it begun (a rerun's check and apply, or this apply), else null:
+      // where its backups resume (stateUpgradeRunBackupRoots).
+      begunAt: ledger.begun?.id === upgrade.id ? ledger.begun.begunAt : null,
       backupRoot: path.join(backupsFor(upgrade), upgrade.id, backupSuffix),
       ...(plans.has(upgrade.id) && !backupSuffix ? { plan: plans.get(upgrade.id) } : {}),
       report: (level, message) => report(level, `${upgrade.id}: ${message}`)
