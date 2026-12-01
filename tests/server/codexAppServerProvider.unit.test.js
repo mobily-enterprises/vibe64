@@ -440,15 +440,16 @@ async function startDetachedProcessGroupWithTransientUnmarkedMember(directory) {
   const readyPath = path.join(directory, "transient-member.ready");
   const script = [
     "const { spawn } = require('node:child_process');",
-    "const { writeFileSync } = require('node:fs');",
+    "const { renameSync, writeFileSync } = require('node:fs');",
     "const exact = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], { stdio: 'ignore' });",
     "const unmarkedEnv = { ...process.env };",
     "delete unmarkedEnv.VIBE64_CODEX_APP_SERVER_COMMAND_HASH;",
     "delete unmarkedEnv.VIBE64_CODEX_APP_SERVER_RUNTIME_TOKEN;",
-    // A plain sleep, not a second node: its 400 ms do not wait on a node start, which a busy host can stretch past the
-    // stop's 2.5 s settle window.
-    "const transient = spawn('sleep', ['0.4'], { env: unmarkedEnv, stdio: 'ignore' });",
-    "writeFileSync(process.argv[1], JSON.stringify({ exactPid: exact.pid, transientPid: transient.pid }));",
+    // An unmarked member that stays until the test ends it, once the stop has seen it: its life no longer races the
+    // stop's start, which a busy host delays. The test's cleanup stops the whole group if it never gets that far.
+    "const transient = spawn('sleep', ['3600'], { env: unmarkedEnv, stdio: 'ignore' });",
+    "writeFileSync(process.argv[1] + '.tmp', JSON.stringify({ exactPid: exact.pid, transientPid: transient.pid }));",
+    "renameSync(process.argv[1] + '.tmp', process.argv[1]);",
     "setInterval(() => {}, 1000);"
   ].join("\n");
   const runtimeToken = randomUUID();
@@ -463,17 +464,16 @@ async function startDetachedProcessGroupWithTransientUnmarkedMember(directory) {
     stdio: "ignore"
   });
   leader.unref();
+  // The leader writes its members' pids (whole, by a rename) once it has started them, however long its own node start
+  // takes; the wait ends at once if the leader ends first.
   let members = null;
-  const readyDeadline = Date.now() + 1000;
-  while (!members && Date.now() < readyDeadline) {
-    try {
-      members = JSON.parse(await readFile(readyPath, "utf8"));
-    } catch {
-      await delay(5);
+  while (!members) {
+    members = JSON.parse(await readFile(readyPath, "utf8").catch(() => "null"));
+    if (members) break;
+    if (leader.exitCode !== null || leader.signalCode !== null) {
+      throw new Error(`The fixture's leader ended (${leader.exitCode ?? leader.signalCode}) before it started its members.`);
     }
-  }
-  if (!Number.isSafeInteger(Number(members?.transientPid))) {
-    throw new Error("Timed out waiting for transient process-group member.");
+    await delay(5);
   }
   return {
     ...members,
@@ -1913,36 +1913,34 @@ test("renewal shutdown waits for a transient unmarked process-group member witho
         pid: fixture.processGroupId,
         processIdentity: fixture.processIdentity
       }));
-      // A busy host, as a whole run's other files make it: reading the fixture and writing its metadata outlast the
-      // transient member's own 400 ms, so the stop starts once it has left (exited, or a zombie its leader has not
-      // reaped, which the inspection leaves out).
-      for (;;) {
-        const stat = await readFile(`/proc/${fixture.transientPid}/stat`, "utf8").catch(() => "");
-        if (!stat || stat.slice(stat.lastIndexOf(")") + 1).trim().startsWith("Z")) break;
-        await delay(5);
-      }
-      const startedAt = Date.now();
-      // The host's own process identity inspection, as the stop reads the group with it, each status it answered kept.
+      // The host's own process identity inspection, as the stop reads the group with it, each status it answered kept
+      // with how long it took. Once the stop has seen the unmarked member keep the group ambiguous, the member leaves,
+      // as a transient one does. The stop waits for it within its own settle window (the process identity's default,
+      // as the server's stops have it), which starts before its first inspection: an inspection slower than the window,
+      // as a host starved of CPU makes one, leaves the stop unverified, as it does in the server.
       const host = createConversationProcessIdentity({ runtimeTokenEnvironmentName: "VIBE64_CODEX_APP_SERVER_RUNTIME_TOKEN",
         commandHashEnvironmentName: "VIBE64_CODEX_APP_SERVER_COMMAND_HASH" });
-      const seen = [];
+      const inspections = [];
+      const seen = () => inspections.map(({ status }) => status);
 
       const result = await stopCodexAppServerRuntime({
         preserveProcessExitProof: true,
-        processIdentitySettleTimeoutMs: 2500,
         async processIdentityInspector(metadata) {
+          const startedAt = Date.now();
           const inspection = await host.inspect(metadata);
-          seen.push(inspection.status);
+          if (inspection.status === "ambiguous" && !seen().includes("ambiguous")) process.kill(fixture.transientPid, "SIGTERM");
+          inspections.push({ status: inspection.status, ms: Date.now() - startedAt });
           return inspection;
         },
         runtimeDir
       });
 
-      assert.equal(result.stopped, true, JSON.stringify(result));
+      assert.equal(result.stopped, true, `${JSON.stringify(result)}; inspections ${JSON.stringify(inspections)}`);
       assert.equal(result.processExitVerified, true);
       assert.equal(result.runtimeDirPreserved, true);
-      assert.ok(Date.now() - startedAt >= 100);
-      assert.equal(seen[0], "ambiguous", `the stop saw the unmarked member keep the group ambiguous: ${JSON.stringify(seen)}`);
+      // It waited while the member kept the group ambiguous, and signalled the group only once it was exact again.
+      assert.equal(seen()[0], "ambiguous", `the stop saw the unmarked member keep the group ambiguous: ${JSON.stringify(inspections)}`);
+      assert.ok(seen().includes("exact"), JSON.stringify(inspections));
       await assertProcessGroupStopped(fixture.processGroupId);
     } finally {
       try {
