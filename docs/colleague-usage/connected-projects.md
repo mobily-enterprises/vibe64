@@ -46,11 +46,14 @@ no project command. `- Default package type: \`npm\`` alone is a complete
 For **custom**, provide **Preparation script (project-relative)**, for example
 `tooling/prepare-native-worker.mjs`. The script lives in the consuming project;
 use a relative path outside `.git`, without `..`, absolute paths or backslashes.
-Stack declares the script runtime and runner, for example:
+Stack declares the script runtime and runner, for example, for a script that
+builds a Node.js native module:
 
 ```markdown
-- Custom runner with `nodejs` `cpp`: `node`
+- Custom runner with `nodejs` `cpp` `python`: `node`
 ```
+
+node-gyp runs Python to configure a native build, so `cpp` alone is not enough.
 
 The existing preparer appends the absolute script path, then `--phase`
 (`prepare` or `verify`), `--source-root`, `--project-root`, `--sources-file` and

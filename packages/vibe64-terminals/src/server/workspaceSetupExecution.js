@@ -30,6 +30,10 @@ import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 /** @typedef {import("./types.js").WorkspaceSetupRunnerState} WorkspaceSetupRunnerState */
 
 const WORKSPACE_SETUP_CANCELLED = "Workspace preparation was cancelled. Prepare workspace runs every step again.";
+// Where a step's runtimes come from, which its failure names when the host's runtime guard refused it a tool; Vibe64's
+// own connected work outside a preparation runs with the recipe's, which every step's `with` runtimes make up.
+const STEP_RUNTIME_DECLARATION = "this step's `with` runtimes in genesis/stack.md";
+const RECIPE_RUNTIME_DECLARATION = "a `## Workspace setup` step's `with` runtimes in genesis/stack.md";
 const STEP_SKIPPED = "Skipped: what it reads and runs is unchanged since it last succeeded";
 
 /** The transcript without its last line when that line is `line`. */
@@ -127,6 +131,7 @@ function createWorkspaceSetupExecution({
       execution: { kind: "job", label, ownerId: session.sessionId, sessionId: session.sessionId, projectSlug },
       mode: "capture",
       purpose: "source",
+      runtimeDeclaration: RECIPE_RUNTIME_DECLARATION,
       runtimes,
       timeout: timeout || WORKSPACE_SETUP_COMMAND_TIMEOUT_MS
     });
@@ -341,6 +346,7 @@ function createWorkspaceSetupExecution({
             runtimeConfigEnv: projectEnv
           },
           purpose: "source",
+          runtimeDeclaration: STEP_RUNTIME_DECLARATION,
           runtimes: recipe.runtimes,
           ...(signal ? { signal } : {}),
           timeout: WORKSPACE_SETUP_COMMAND_TIMEOUT_MS,

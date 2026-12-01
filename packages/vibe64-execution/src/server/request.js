@@ -438,6 +438,15 @@ function normalizeVibe64CommandRequest(input = {}) {
       "vibe64_command_temp_directory_invalid"
     );
   }
+  // Where the command's runtimes are declared (a Workspace setup step's `with` runtimes in genesis/stack.md), which
+  // its failure names as the fix when the host's runtime guard refused it a tool; Vibe64's own commands name none.
+  const runtimeDeclaration = request.runtimeDeclaration ?? "";
+  if (typeof runtimeDeclaration !== "string" || runtimeDeclaration.length > 200 || /[\r\n\0]/u.test(runtimeDeclaration)) {
+    throw commandRequestError(
+      "A command's runtime declaration is one line of at most 200 characters naming where its runtimes are declared.",
+      "vibe64_command_runtime_declaration_invalid"
+    );
+  }
   // The one folder of the workspace's managed services (a database's) that an operation the editor runs for that
   // service sees: on a managed host every other unit sees none of them. Only the daemon's own commands name one, never
   // a person's or an application's.
@@ -498,6 +507,7 @@ function normalizeVibe64CommandRequest(input = {}) {
     ),
     project,
     purpose,
+    runtimeDeclaration: runtimeDeclaration.trim(),
     runtimes,
     session,
     signal: request.signal ?? null,

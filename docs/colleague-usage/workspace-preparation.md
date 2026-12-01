@@ -33,10 +33,12 @@ copies of them, one output line per repository, then **Checking connected
 repositories** checks them. It never fetches or replaces a copy it already has.
 It copies with the session's GitHub account, also when it starts on its own
 after Update, an AI turn or a Preview start. A session with no GitHub account
-yet, whose preparation nobody started, shows **Workspace preparation required**
-with `Select Prepare workspace to copy this session's connected repositories
-with your GitHub account.` instead of a failure; **Prepare workspace** then
-copies them with yours.
+yet, whose preparation nobody started, copies with the account of the person
+who created it, which becomes the session's. Only when the session records no
+creator, or the creator's account is no longer on this workspace, does it show
+**Workspace preparation required** with `Select Prepare workspace to copy this
+session's connected repositories with your GitHub account.` instead of a
+failure; **Prepare workspace** then copies them with yours.
 If one fails, the notice reads **Prepare connected repositories** with the
 reason, and the output keeps it; copies already made are kept and **Retry** does
 not copy them again. Each retry starts its own lines in the output, so an earlier
@@ -247,6 +249,18 @@ A failure of several lines (a stack trace) shows as three lines; **Expand**
 shows all of it. A one-paragraph refusal shows whole: its end says what to do.
 The database server panel below waits until no tool is missing, so there is one
 thing to fix at a time.
+
+On a host that provides pinned runtimes, a step gets only the runtimes the
+Stack declares for it, and a tool of any other runtime is blocked. The failed
+step's output then ends with one line per blocked tool, for example
+"Blocked by Vibe64: python3 needs the Stack runtime `python`; add it to this
+step's `with` runtimes in genesis/stack.md.", even when the program that ran it
+hid the refusal (an `npm ci` building a native module shows only node-gyp's
+"find Python - executable path is ''" above it). Add that runtime to the step's
+`with` runtimes in `genesis/stack.md` and **Retry**. A Node.js package that
+builds a native module (node-gyp) needs both `cpp` and `python`. Colleague can
+explain the line; changing the Stack is a source change the person or the
+coding assistant makes.
 
 ## A database server you run
 

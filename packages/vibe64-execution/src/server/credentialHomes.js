@@ -50,6 +50,39 @@ function credentialHomeRequiredError(label = "credential") {
   };
 }
 
+// GitHub work no signed-in person with an account here started (a host's own background work, for example) has no
+// GitHub sign-in to use. Hosts tell it by its code, which predates these words.
+const GITHUB_PERSON_REQUIRED_CODE = "vibe64_os_user_required";
+const GITHUB_PERSON_REQUIRED_MESSAGE = "No signed-in person with an account on this machine started this GitHub work, so " +
+  "there is no GitHub sign-in to use for it.";
+
+/**
+ * A GitHub refusal in the shape every credential context answers with.
+ * @param {string} code
+ * @param {string} message
+ * @param {string} accountMode
+ */
+function githubRefusal(code, message, accountMode) {
+  return {
+    accountMode,
+    code,
+    error: message,
+    errors: [{ code, message }],
+    ok: false
+  };
+}
+
+/**
+ * The person's account this machine could not read whole, named, with what to do: the host may not have their account
+ * back yet (a moment after a machine restart), or it is gone.
+ * @param {string} username
+ * @param {string} unread what could not be read, as "find ada's account"
+ */
+function accountUnreadableMessage(username, unread) {
+  return `Vibe64 could not ${unread} on this machine, so it cannot use ${username}'s GitHub sign-in. Try again in a ` +
+    `moment; if it keeps happening, the workspace owner can check ${username}'s account.`;
+}
+
 function actingUsernameFromUser(user) {
   return normalizeText(user?.username || user?.osUsername || user?.name);
 }
@@ -140,33 +173,22 @@ function githubCredentialContext(input, options = {}) {
   const home = actingHomeFromUser(user);
   const uid = actingUidFromUser(user);
   const gid = actingGidFromUser(user);
-  if (!username || !home) {
-    return {
-      accountMode: resolvedAccountMode,
-      code: "vibe64_os_user_required",
-      error: "A Vibe64 OS username and real home are required for GitHub operations.",
-      errors: [
-        {
-          code: "vibe64_os_user_required",
-          message: "A Vibe64 OS username and real home are required for GitHub operations."
-        }
-      ],
-      ok: false
-    };
+  if (!username) {
+    return githubRefusal(GITHUB_PERSON_REQUIRED_CODE, GITHUB_PERSON_REQUIRED_MESSAGE, resolvedAccountMode);
+  }
+  if (!home) {
+    return githubRefusal(
+      "vibe64_credential_home_required",
+      accountUnreadableMessage(username, `find ${username}'s account`),
+      resolvedAccountMode
+    );
   }
   if (uid === null || gid === null) {
-    return {
-      accountMode: resolvedAccountMode,
-      code: "vibe64_os_user_identity_required",
-      error: "A Vibe64 OS user uid and gid are required for GitHub operations.",
-      errors: [
-        {
-          code: "vibe64_os_user_identity_required",
-          message: "A Vibe64 OS user uid and gid are required for GitHub operations."
-        }
-      ],
-      ok: false
-    };
+    return githubRefusal(
+      "vibe64_os_user_identity_required",
+      accountUnreadableMessage(username, `read the user and group of ${username}'s account`),
+      resolvedAccountMode
+    );
   }
   return {
     accountMode: resolvedAccountMode,
@@ -221,17 +243,16 @@ async function resolveGithubHomeForStoredActor({
 
   const username = normalizeText(ownerUserKey);
   if (!username) {
-    return {
-      accountMode: resolvedAccountMode,
-      code: "vibe64_os_user_required",
-      error: "A Vibe64 OS username is required for GitHub operations.",
-      ok: false
-    };
+    return githubRefusal(GITHUB_PERSON_REQUIRED_CODE, GITHUB_PERSON_REQUIRED_MESSAGE, resolvedAccountMode);
   }
   const osUser = await osUserResolver(username);
   const home = normalizeHome(osUser?.home);
   if (!home) {
-    return credentialHomeRequiredError("GitHub");
+    return githubRefusal(
+      "vibe64_credential_home_required",
+      accountUnreadableMessage(username, `find ${username}'s account`),
+      resolvedAccountMode
+    );
   }
   return {
     accountMode: resolvedAccountMode,

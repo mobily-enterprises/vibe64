@@ -97,3 +97,29 @@ test("native OpenCode terminal input preserves the actor from the latest UI turn
     /recordGitActor\(\{\s*env,\s*overwrite: false,\s*reason: "opencode-terminal-input"/u
   );
 });
+
+test("recording a session's GitHub owner says no person started it when none did, and keeps the OS username refusal for a person without one", async () => {
+  const environment = { VIBE64_GITHUB_ACCOUNT_MODE: "user" };
+  const metadata = githubSession().metadata;
+  const unattended = await recordSessionGitCommandActor({
+    env: environment,
+    runtime: actorRuntime(metadata),
+    session: githubSession(),
+    sourceRoot: "/project",
+    vibe64User: null
+  });
+  assert.equal(unattended.ok, false);
+  assert.equal(unattended.code, "vibe64_session_person_required");
+  assert.equal(unattended.error, "No signed-in person started this, so the session has no GitHub owner to record yet.");
+
+  const nameless = await recordSessionGitCommandActor({
+    env: environment,
+    runtime: actorRuntime(metadata),
+    session: githubSession(),
+    sourceRoot: "/project",
+    vibe64User: { name: "Ada" }
+  });
+  assert.equal(nameless.ok, false);
+  assert.equal(nameless.code, "vibe64_os_user_required");
+  assert.equal(metadata.session_git_command_actor_user_key, undefined, "neither records an owner");
+});

@@ -550,6 +550,40 @@ The gateway appends system PATH fallback entries too:
 /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ```
 
+After the declared packs comes the host's `<runtime pack root>/guard-bin`, whose
+shims refuse a tool of a runtime the command did not declare: each prints why
+on stderr and exits 127. A tool can hide what its child printed (node-gyp keeps
+only `find Python - executable path is ''` of a refused `python3`), so the
+refusal also has a record. A finite (`capture`) command on a host with packs
+gets an empty file of its own in its temporary folder, named by
+`VIBE64_BLOCKED_TOOLS_FILE`, which only the editor's identity may write; a
+guard shim that finds that variable naming an existing regular file it may
+write appends one line to it:
+
+```txt
+<tool><TAB><Stack runtime>
+```
+
+with the Stack runtime id (`python`, `cpp`, `nodejs`) empty when no Stack
+runtime provides the tool. When the command fails, the gateway reads the record
+and returns each refused tool once as `blockedTools`
+(`[{ tool: "python3", runtime: "python" }]`) and ends the result's `stderr` and
+`output` with one line per tool:
+
+```txt
+Blocked by Vibe64: python3 needs the Stack runtime `python`; add it to this step's `with` runtimes in genesis/stack.md.
+```
+
+The part after `;` comes from the request's `runtimeDeclaration`, the place its
+runtimes are declared: Workspace setup's steps name ``this step's `with`
+runtimes in genesis/stack.md``. Vibe64's own commands name none, so their line
+ends after the runtime. A tool no Stack runtime provides reads `Blocked by
+Vibe64: gh is not available to this command.` The record is removed when the
+command ends. A command that succeeds is left as it was, and so is a command
+running as another identity, which cannot write the record: it keeps the
+guard's own message only. An application's own command (a staging account's)
+gets no record, since its sandbox cannot see the editor's temporary folder.
+
 ### `credentialHome`
 
 `credentialHome` describes where tool credentials live. It is intentionally

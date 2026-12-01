@@ -56,9 +56,10 @@ test("Vibe64 declares native installation tools and its complete example preview
   const projectRoot = path.resolve(import.meta.dirname, "../..");
   const setup = await inspectVibe64WorkspaceSetup({ projectRoot });
   assert.deepEqual(setup.diagnostics, []);
-  assert.deepEqual(setup.steps[0].runtimeRequirements, ["nodejs", "cpp"]);
+  // node-pty may build from source, and node-gyp runs Python to configure that build.
+  assert.deepEqual(setup.steps[0].runtimeRequirements, ["nodejs", "cpp", "python"]);
   assert.deepEqual(setup.steps[1].argv, ["npm", "rebuild", "node-pty"]);
-  assert.deepEqual(setup.steps[1].runtimeRequirements, ["nodejs", "cpp"]);
+  assert.deepEqual(setup.steps[1].runtimeRequirements, ["nodejs", "cpp", "python"]);
   const output = await inspectVibe64Outputs({ projectRoot });
   assert.equal(output.status, "ready");
   assert.deepEqual(output.diagnostics, []);

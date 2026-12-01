@@ -87,9 +87,9 @@ function readySetup() {
 /**
  * The session, its project, the Git command service and the workspace preparation the service runs,
  * wired as the terminals service wires them. `gatewayRequests` lists every command the Git command
- * service ran.
+ * service ran. `createdBy` is the username session creation records as `created_by`, if any.
  */
-async function hostedSession(targetRoot) {
+async function hostedSession(targetRoot, { createdBy = "" } = {}) {
   const githubConfig = path.join(targetRoot, "github.gitconfig");
   const plainConfig = path.join(targetRoot, "plain.gitconfig");
   await writeFile(githubConfig, `[url "${path.join(targetRoot, "github")}/"]\n\tinsteadOf = https://github.com/\n`);
@@ -122,6 +122,7 @@ async function hostedSession(targetRoot) {
   await runtime.store.createSession({
     metadata: {
       ...sourceMetadata(targetRoot, SESSION_ID),
+      ...(createdBy ? { created_by: createdBy } : {}),
       repository_mode: "github",
       source_remote_url: "https://github.com/example/project.git"
     },
@@ -205,7 +206,7 @@ async function storedSetup(hosted) {
 }
 
 async function assertCopiedAsOwner(hosted, message) {
-  assert.ok((await lstat(hosted.copyPath)).isDirectory(), `${message}: the copy is made`);
+  assert.equal((await lstat(hosted.copyPath).catch(() => null))?.isDirectory(), true, `${message}: the copy is made`);
   assert.deepEqual(sessionConnectedCopies(await hosted.session()).map(copy => copy.repository), ["example/library"],
     `${message}: the copy is recorded`);
   assert.deepEqual(githubAccess(hosted), { signInsRead: [OWNER], tokens: [`token-of-${OWNER}`] },
@@ -297,6 +298,27 @@ for (const [start, run] of UNATTENDED_STARTS) {
       await assertWaitsForPerson(hosted, start);
     });
   });
+
+  test(`a preparation started ${start} in a session with no owner yet copies as the person who created it, who becomes its owner`, async () => {
+    await withTemporaryRoot(async (targetRoot) => {
+      const hosted = await hostedSession(targetRoot, { createdBy: OWNER });
+      await run(hosted);
+      await assertCopiedAsOwner(hosted, start);
+      const owner = sessionGitCommandActorFromMetadata(await hosted.session());
+      assert.equal(owner.ok, true, `${start}: the session has an owner now`);
+      assert.equal(owner.actorUserKey, OWNER, `${start}: the person who created the session is its owner`);
+      assert.equal(owner.actorReason, "workspace-preparation");
+    });
+  });
+
+  test(`a preparation started ${start} in a session whose creator has no account here still waits for a person`, async () => {
+    await withTemporaryRoot(async (targetRoot) => {
+      const hosted = await hostedSession(targetRoot, { createdBy: VISITOR.username });
+      await run(hosted);
+      await assertWaitsForPerson(hosted, start);
+      assert.equal(sessionGitCommandActorFromMetadata(await hosted.session()).ok, false, `${start}: nobody becomes its owner`);
+    });
+  });
 }
 
 test("the preparation after Update copies with the session owner's GitHub access, never the access of the person who updated", async () => {
@@ -348,5 +370,13 @@ test("Prepare workspace selected in a session that waits for a person copies as 
     });
     await retried.completion;
     await assertCopiedAsOwner(hosted, "Prepare workspace");
+  });
+});
+
+test("a new session's first preparation, started before its creator acts, copies as the creator instead of waiting for Prepare workspace", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const hosted = await hostedSession(targetRoot, { createdBy: OWNER });
+    await (await hosted.workspacePreparation.prepareWorkspaceSetup(SESSION_ID, { publish: true })).completion;
+    await assertCopiedAsOwner(hosted, "the first preparation");
   });
 });
