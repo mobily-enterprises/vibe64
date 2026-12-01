@@ -1,9 +1,13 @@
 import { computed, createRenderer, h, nextTick, ref, ssrContextKey } from "vue";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ resource: null, branches: null, branchOptions: null, routingOptions: null, openSettings: vi.fn() }));
+const mocks = vi.hoisted(() => ({ resource: null, branches: null, exactBranch: null, branchOptions: null, endpointOptions: [],
+  routingOptions: null, openSettings: vi.fn() }));
 vi.mock("@jskit-ai/http-web/client/composables/useEndpointResource", () => ({
+  // The dialog's first resource is its branch list, the second the exact check of a new branch's name.
   useEndpointResource: (options) => {
+    mocks.endpointOptions.push(options);
+    if (mocks.endpointOptions.length > 1) return mocks.exactBranch;
     mocks.branchOptions = options;
     return mocks.branches;
   }
@@ -25,6 +29,7 @@ function mount(toolbar = {}, open = ref(true)) {
   const createSession = vi.fn(async () => ({ ok: true, sessionId: "new-chat" }));
   const created = vi.fn();
   const update = vi.fn();
+  mocks.endpointOptions = [];
   const renderer = createRenderer({ createComment: (text) => ({ text }), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
   const dialog = { ...AssistantSessionDialog, render: () => null };
   app = renderer.createApp({ render: () => h(dialog, {
@@ -39,12 +44,16 @@ beforeEach(() => {
   mocks.branchOptions = null;
   mocks.branches = {
     data: ref({ defaultBranch: "main", branches: [{ name: "main", commit: "a".repeat(40) }] }),
-    isLoading: ref(false), loadError: ref(""), reload: vi.fn()
+    isLoading: ref(false), isInitialLoading: ref(false), isFetching: ref(false), loadError: ref(""), reload: vi.fn()
   };
+  mocks.exactBranch = { data: ref(undefined), isFetching: ref(false), loadError: ref("") };
   mocks.resource = { data: ref({ ok: true, setups: { owner: { roles: { senior: { effective: senior, recommendation: null } } } } }),
     isInitialLoading: ref(false), reload: vi.fn() };
 });
-afterEach(() => app?.unmount());
+afterEach(() => {
+  app?.unmount();
+  vi.useRealTimers();
+});
 
 it("shows main chat's AI from the owner's setup and submits no tool or model choice", async () => {
   const f = mount();
@@ -85,6 +94,48 @@ it("creation publishes a reviewed branch selection", async () => {
   await f.state.submit();
   expect(f.createSession).toHaveBeenCalledWith({}, {
     repositoryBranch: { name: "feature/review", fromBranch: "main", expectedCommit: "a".repeat(40) }
+  });
+});
+
+it("the branch list reads 10 branches, searches on the server once typing pauses, and checks a new name exactly", async () => {
+  vi.useFakeTimers();
+  const f = mount({ projectContext: { slug: "app", repository: { mode: "github", defaultBranch: "main" } } });
+  const [list, exact] = mocks.endpointOptions;
+  f.state.branchMode = "existing";
+  expect(list.enabled.value).toBe(true);
+  expect(list.readQuery.value).toEqual({ limit: 10 });
+  f.state.branchSearch = "feat";
+  await nextTick();
+  expect(list.readQuery.value).toEqual({ limit: 10 });
+  vi.advanceTimersByTime(300);
+  expect(list.readQuery.value).toEqual({ limit: 10, search: "feat" });
+  expect(list.queryKey.value).toEqual(["vibe64.branches", list.path.value, "feat"]);
+  // A search's page need not list the chosen branch: it stays chosen and shown, with the commit read for it.
+  mocks.branches.data.value = { defaultBranch: "main", defaultCommit: "a".repeat(40), total: 1, branches: [{ name: "feature-1", commit: "b".repeat(40) }] };
+  await nextTick();
+  expect(f.state.selectedBranch).toEqual({ name: "main", commit: "a".repeat(40) });
+  expect(f.state.branchItems.map((item) => item.name)).toEqual(["main", "feature-1"]);
+  // The field showing the chosen name is no search.
+  f.state.branchSearch = "main";
+  await nextTick();
+  vi.advanceTimersByTime(300);
+  expect(list.readQuery.value).toEqual({ limit: 10 });
+
+  f.state.branchMode = "new";
+  f.state.newBranchName = "feature/taken";
+  await nextTick();
+  expect(exact.enabled.value).toBe(false);
+  vi.advanceTimersByTime(300);
+  expect(exact.enabled.value).toBe(true);
+  expect(exact.readQuery.value).toEqual({ name: "feature/taken" });
+  mocks.exactBranch.data.value = { branches: [{ name: "feature/taken", commit: "c".repeat(40) }] };
+  expect(f.state.branchAlreadyExists).toBe(true);
+  await f.state.submit();
+  expect(f.createSession).not.toHaveBeenCalled();
+  f.state.newBranchName = "feature/free";
+  await f.state.submit();
+  expect(f.createSession).toHaveBeenCalledWith({}, {
+    repositoryBranch: { name: "feature/free", fromBranch: "main", expectedCommit: "a".repeat(40) }
   });
 });
 
