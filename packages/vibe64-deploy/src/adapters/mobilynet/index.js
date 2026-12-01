@@ -153,13 +153,14 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
   /**
    * The links mobilynet holds of a hosted service Vibe64 made, `[{ id, service, need }]` (`service` the consuming App
    * Service's id); null for one Vibe64 didn't make, which no step links, or one gone since it was listed.
-   * @param {any} one the hosted service as mobilynet lists it @param {boolean} fresh whether mobilynet is asked again
+   * @param {{ listHostedLinks: (hostedServiceId: string) => Promise<any[]> }} picture the moment of the project's picture
+   *   it was listed in (client.js picture) @param {any} one the hosted service as mobilynet lists it
    */
-  async function linksHeld(one, fresh) {
+  async function linksHeld(picture, one) {
     if (!one.tags?.[LABEL.deployment]) return null;
     let listed;
     try {
-      listed = await client.listHostedLinks(one.id, { fresh });
+      listed = await picture.listHostedLinks(one.id);
     } catch (error) {
       if (error?.status === 404) return null;
       throw error;
@@ -175,13 +176,15 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
    * healthy count, internal name, connections, last error and the names its routes send it (`hosts`), a resource with
    * its kind, state and the links mobilynet holds of it (`links`, null for a hosted service Vibe64 didn't make). Read
    * once for every part of a page that asks at once (the client keeps it a moment); `fresh` asks mobilynet again, as a
-   * Deploy does between its steps.
+   * Deploy does between its steps. Its lists are one moment of the project's picture (client.js picture), which
+   * mobilynet's overview answers in one read.
    * @param {{ fresh?: boolean }} [asked]
    */
   async function inventory({ fresh = false } = {}) {
-    const [services, listed] = await Promise.all([calls.listServices({ fresh }), calls.listHostedServices({ fresh })]);
+    const picture = calls.picture({ fresh });
+    const [services, listed] = await Promise.all([picture.listServices(), picture.listHostedServices()]);
     const hosted = listed.filter((one) => one.state !== "deleted");
-    const links = await Promise.all(hosted.map((one) => linksHeld(one, fresh)));
+    const links = await Promise.all(hosted.map((one) => linksHeld(picture, one)));
     return [
       ...services.filter((one) => one.state !== "deleted").map((one) => ({
         id: one.id,
@@ -267,7 +270,7 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
         throw linkRefusal(error);
       }
     },
-    listLinks: (id) => client.listHostedLinks(id),
+    listLinks: (id) => calls.listHostedLinks(id),
     /**
      * A resource's backups as an owner reads them (`hosted:read`): its point-in-time window (`from`, and `to`, null
      * while it reaches the newest point, `latest`), the reason they fail while they do, and its machine's disk backups

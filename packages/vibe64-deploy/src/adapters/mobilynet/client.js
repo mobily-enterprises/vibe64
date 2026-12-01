@@ -14,9 +14,10 @@ import { prebuiltTar } from "./prebuilt.js";
 // services and their links, its releases of an app, its domains and routes, the prices and the hosted catalogue, and
 // (openApiVps.js, openApiApps.js, openApiReleaseKeys.js) its machines, their apps, a signed prebuilt release of one of
 // them and the project's release keys, and (openApiSignRequests.js, main 78b4c5079) the sign request that asks a release
-// key's holder to sign a release's manifest on their own device. It
-// takes `{ baseUrl, credential }`: mobilynet's address and either an API key of one mobilynet project (`mnk_…`) or a
-// token source that refreshes a grant's access token. Every request
+// key's holder to sign a release's manifest on their own device, and (openApiProjectOverview.js, 0cf8b7b9d) a project's
+// overview, its picture's lists in one read (createPictureLists). It takes `{ baseUrl, credential }`: mobilynet's
+// address and either an API key of one mobilynet project (`mnk_…`) or a token source that refreshes a grant's access
+// token. Every request
 // is JSON both ways but an upload (a release's tarball, sent as its bytes with its SHA-256; a prebuilt release's plain
 // tar, streamed as mn sends it, with `MobilyNet-Release: prebuilt` and its output's SHA-256), carries the
 // `Idempotency-Key` the caller gives, follows no redirect and is tried once, unless mobilynet answers `429 rate_limited`
@@ -94,9 +95,16 @@ const PACE_IDLE_MS = 10 * 60_000;
 // asks at once, for a moment (`pictureMs`), emptied by any change the client sends. A read asked `fresh` (a Deploy's,
 // between its steps) is always mobilynet's, and kept in its place. The client keeps them when it connects itself; a
 // stand-in's (tests) changes under the test's hand, so a client given one keeps them only when its `keep` is given.
+// While it keeps them, the picture's reads but the backups are answered by the project's overview where mobilynet gives
+// one (`GET /v1/projects/{p}/overview`, its docs/stages/project-overview.md at 0cf8b7b9d: every one of those lists, each
+// as the list shows it, in one read), so a page's reads and each step of a Deploy cost one read of it; a mobilynet
+// that has none is asked for each list, as before, and not asked for the overview again for `sharedMs`.
 const KEPT_READS = Object.freeze({ sharedMs: 5 * 60_000, pictureMs: 10_000 });
 // The reads a client keeps at most, the oldest let go past it.
 const KEPT_MAX = 500;
+// An app's name as mobilynet's lists take it (its apps' appName.js): its list of an app's secrets refuses any other
+// `422`, which the overview, holding none of it, can't say.
+const APP_NAME = /^[a-z][a-z0-9-]{0,40}$/u;
 
 /**
  * One key's pace in this process (KEY_PACE): `take()` waits for its turn and answers the release of its slot in flight,
@@ -344,14 +352,29 @@ async function tokenOf(credential) {
  * The reads a client keeps (`keep`, KEPT_READS), by what was asked: each its answer and when it came, or its request
  * while it goes on, with how many changes the client had sent when it was asked (counted as each starts and as it
  * ends), so that a picture read asked before a change, or while one goes on, is never answered after it. Without
- * `keep`, each read is mobilynet's.
+ * `keep`, each read is mobilynet's. It also remembers, for `sharedMs`, a read mobilynet said it doesn't answer (a
+ * project's overview), so that it isn't asked again with every read.
  * @param {{ sharedMs: number, pictureMs: number, now?: () => number } | null} keep
  */
 function createKeptReads(keep) {
   const kept = new Map();
+  const lacking = new Map();
   let changes = 0;
   const clock = keep?.now ?? Date.now;
   return {
+    /** Whether the picture's reads are kept: a project's overview answers them only then. */
+    keeps: Boolean(keep?.pictureMs),
+    /** Whether mobilynet said, within `sharedMs`, that it doesn't answer `id`. @param {string} id */
+    lacks(id) {
+      if (!lacking.has(id)) return false;
+      if (clock() < lacking.get(id)) return true;
+      lacking.delete(id);
+      return false;
+    },
+    /** Remembers for `sharedMs` that mobilynet doesn't answer `id`. @param {string} id */
+    lack(id) {
+      lacking.set(id, clock() + (keep?.sharedMs ?? 0));
+    },
     /** @template T @param {() => Promise<T>} send a change, counted as it starts and as it ends @returns {Promise<T>} */
     async change(send) {
       changes += 1;
@@ -363,16 +386,17 @@ function createKeptReads(keep) {
     },
     /**
      * A read kept and shared: one going on is joined and one answered within its time answered again, each caller its
-     * own copy, unless a change was sent since (a picture read's) or `fresh` asks for mobilynet's, then kept in its place.
-     * @template T @param {"shared" | "picture"} kind @param {string} id what was asked @param {boolean} fresh
-     * @param {() => Promise<T>} read @returns {Promise<T>}
+     * own copy of what it takes of it (`pick`, the whole answer by default), unless a change was sent since (a picture
+     * read's) or `fresh` asks for mobilynet's, then kept in its place.
+     * @template T @template [P=T] @param {"shared" | "picture"} kind @param {string} id what was asked @param {boolean} fresh
+     * @param {() => Promise<T>} read @param {(value: T) => P} [pick] @returns {Promise<P>}
      */
-    async read(kind, id, fresh, read) {
+    async read(kind, id, fresh, read, pick = (value) => value) {
       const ms = kind === "shared" ? keep?.sharedMs : keep?.pictureMs;
-      if (!ms) return read();
+      if (!ms) return pick(await read());
       const since = kind === "shared" ? 0 : changes;
       const held = kept.get(id);
-      if (!fresh && held?.since === since && (held.pending || clock() - held.at < ms)) return structuredClone(await (held.pending ?? held.value));
+      if (!fresh && held?.since === since && (held.pending || clock() - held.at < ms)) return structuredClone(pick(await (held.pending ?? held.value)));
       const asked = { since, pending: read() };
       kept.set(id, asked);
       try {
@@ -382,13 +406,179 @@ function createKeptReads(keep) {
           kept.set(id, { since, at: clock(), value });
           if (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value);
         }
-        return structuredClone(value);
+        return structuredClone(pick(value));
       } catch (error) {
         if (kept.get(id) === asked) kept.delete(id);
         throw error;
       }
     }
   };
+}
+
+/**
+ * Whether mobilynet answered that it has no overview of a project to give: `404` (a mobilynet before its overview, which
+ * has no such route; or a project the key doesn't reach, which its lists then refuse as they do), `409
+ * overview_too_large` (past 1,000 of a part, which its list pages), or `403 scope_missing` (a key holding none of the
+ * lists' read scopes, which its lists then refuse as they do).
+ * @param {unknown} error
+ */
+function overviewMissing(error) {
+  if (!(error instanceof MobilynetError)) return false;
+  return error.status === 404 || (error.status === 409 && error.code === "overview_too_large") || (error.status === 403 && error.code === "scope_missing");
+}
+
+/**
+ * A hosted service as its project's list shows it, from its overview, which adds its backups' counts (`bases`, `disk`).
+ * @param {any} one
+ */
+function listedHosted(one) {
+  if (!one.backups) return one;
+  const { bases: _bases, disk: _disk, ...backups } = one.backups;
+  return { ...one, backups };
+}
+
+/**
+ * The lists of a project's picture (the client's project calls): its App Services, hosted services and their links,
+ * domains, routes, quotas and app secrets' names, each kept as the picture's reads are (createKeptReads), and each its
+ * overview's where mobilynet answers one (overviewOr), so that a page's reads, or one moment of the picture
+ * (`picture`), cost one read of mobilynet.
+ * @param {object} parts
+ * @param {ReturnType<typeof createKeptReads>} parts.reads
+ * @param {(method: string, path: string, request?: { query?: Record<string, unknown> }) => Promise<any>} parts.call
+ * @param {(path: string, query: Record<string, unknown>, asked: { fresh: boolean }) => Promise<any[]>} parts.pictureList
+ *   a list's every page, kept
+ * @param {(path: string, asked: { fresh: boolean }) => Promise<any>} parts.pictureRead a read, kept
+ * @param {string} parts.projectAt the project's path
+ * @param {(hostedServiceId: string) => string} parts.hostedPath a hosted service's path
+ */
+function createPictureLists({ reads, call, pictureList, pictureRead, projectAt, hostedPath }) {
+  const overviewAt = `${projectAt}/overview`;
+
+  /**
+   * A list of the project's picture as its overview answers it (mobilynet's `GET …/overview`: the project's App
+   * Services, app secrets' names, hosted services, their links, domains, routes and quotas, each as its list shows it,
+   * in one read), kept as the picture's reads are, `overviewFresh` asking mobilynet's, `pick` taking the list from it;
+   * or the list's own read (`list`, which asks mobilynet as it was asked) where the overview doesn't answer it: while
+   * the reads aren't kept (one list would cost a whole overview), where `pick` answers null (a part whose scope the key
+   * lacks, which its list then refuses as it does), and where mobilynet has no overview to give (overviewMissing),
+   * which it is then not asked for again within `sharedMs`. Any other refusal is thrown as a list's.
+   * @template T
+   * @param {{ tags?: Record<string, string>, overviewFresh: boolean }} asked
+   * @param {(overview: any) => T | null} pick @param {() => Promise<T>} list
+   * @returns {Promise<T>}
+   */
+  async function overviewOr({ tags, overviewFresh }, pick, list) {
+    if (!reads.keeps || reads.lacks(overviewAt)) return list();
+    const tag = tagQuery(tags);
+    let part;
+    try {
+      part = await reads.read("picture", `${overviewAt} ${JSON.stringify({ tag })}`, overviewFresh, () => call("GET", overviewAt, { query: { tag } }), pick);
+    } catch (error) {
+      if (!overviewMissing(error)) throw error;
+      reads.lack(overviewAt);
+      return list();
+    }
+    return part ?? list();
+  }
+
+  // Each list of the picture, `fresh` how its own read asks, `overviewFresh` how the overview's does.
+  /** @param {{ tags?: Record<string, string>, fresh: boolean }} asked @param {boolean} overviewFresh */
+  const servicesListed = ({ tags, fresh }, overviewFresh) => overviewOr({ tags, overviewFresh }, (overview) => overview.services ?? null,
+    () => pictureList(`${projectAt}/services`, { tag: tagQuery(tags) }, { fresh }));
+  /** @param {{ tags?: Record<string, string>, fresh: boolean }} asked @param {boolean} overviewFresh */
+  const hostedListed = ({ tags, fresh }, overviewFresh) => overviewOr({ tags, overviewFresh }, (overview) => overview.hostedServices?.map(listedHosted) ?? null,
+    () => pictureList(`${projectAt}/hosted-services`, { tag: tagQuery(tags) }, { fresh }));
+  /**
+   * A hosted service's links from the overview where it lists the hosted service (its links are all its links but the
+   * revoked ones, as the hosted service's own list shows them); one it doesn't list (deleted, or another project's) is
+   * read from its own list.
+   * @param {string} hostedServiceId @param {{ fresh: boolean }} asked @param {boolean} overviewFresh
+   */
+  const linksListed = (hostedServiceId, { fresh }, overviewFresh) => overviewOr({ overviewFresh },
+    (overview) => (overview.links && (overview.hostedServices ?? []).some((one) => one.id === hostedServiceId)
+      ? overview.links.filter((link) => link.hostedServiceId === hostedServiceId)
+      : null),
+    () => pictureList(`${hostedPath(hostedServiceId)}/links`, {}, { fresh }));
+  // The domains and routes: mobilynet with no edge answers them empty in its overview where their lists refuse `503
+  // edge_unavailable`, so an empty part is read from its list.
+  /** @param {"domains" | "routes"} kind @param {{ fresh?: boolean }} [asked] */
+  const networkListed = (kind, { fresh = false } = {}) => overviewOr({ overviewFresh: fresh }, (overview) => (overview[kind]?.length ? overview[kind] : null),
+    () => pictureList(`${projectAt}/${kind}`, {}, { fresh }));
+
+  return Object.freeze({
+    /** The mobilynet project's domains, every page (kept a moment unless `fresh`). @param {{ fresh?: boolean }} [asked] */
+    listDomains: (asked) => networkListed("domains", asked),
+    /**
+     * The mobilynet project's routes, every page: each a name's, its `target` its own name (`rte-…`), the CNAME its owner
+     * adds once, whatever it sends to (`serviceId`, `vpsId`, `group`, or none while it sends to nothing). Kept a moment
+     * unless `fresh`. @param {{ fresh?: boolean }} [asked]
+     */
+    listRoutes: (asked) => networkListed("routes", asked),
+    /**
+     * Every App Service of the mobilynet project, newest first, deleted ones left out (`services:read`); with `tags`,
+     * those carrying every one. Kept a moment unless `fresh`.
+     * @param {{ tags?: Record<string, string>, fresh?: boolean }} [filter]
+     */
+    listServices: ({ tags, fresh = false } = {}) => servicesListed({ tags, fresh }, fresh),
+    /**
+     * Every hosted service of the mobilynet project, newest first, deleted ones left out (`hosted:read`); `app`, `state`
+     * and `tags` narrow it, those narrowed by `app` or `state`, which the overview doesn't take, read from the list.
+     * Kept a moment unless `fresh`.
+     * @param {{ tags?: Record<string, string>, app?: string, state?: string, fresh?: boolean }} [filter]
+     */
+    listHostedServices: ({ tags, app, state, fresh = false } = {}) => (app === undefined && state === undefined
+      ? hostedListed({ tags, fresh }, fresh)
+      : pictureList(`${projectAt}/hosted-services`, { tag: tagQuery(tags), app, state }, { fresh })),
+    /**
+     * A hosted service of the project's links not revoked (`hosted:read`), with no secret field, as its own list (the
+     * client's listHostedLinks) shows them. Kept a moment unless `fresh`.
+     * @param {string} hostedServiceId @param {{ fresh?: boolean }} [asked]
+     */
+    listHostedLinks: (hostedServiceId, { fresh = false } = {}) => linksListed(hostedServiceId, { fresh }, fresh),
+    /**
+     * One moment of the project's picture, for a reader that reads its lists in turn and needs them to agree (the
+     * adapter's inventory: the App Services and the hosted services, then each one's links): its first read of the
+     * overview is mobilynet's when `fresh`, and its later reads take that answer, kept in its place, unless a change was
+     * sent since; so on mobilynet's overview one read answers all of it. A list the overview doesn't answer is read as
+     * its own read is, each of them mobilynet's when `fresh`.
+     * @param {{ fresh?: boolean }} [asked]
+     */
+    picture: ({ fresh = false } = {}) => {
+      let first = fresh;
+      /** Whether this read of the overview is mobilynet's: the moment's first, when it is fresh. */
+      const overviewFresh = () => {
+        const asked = first;
+        first = false;
+        return asked;
+      };
+      return Object.freeze({
+        listServices: () => servicesListed({ fresh }, overviewFresh()),
+        listHostedServices: () => hostedListed({ fresh }, overviewFresh()),
+        /** @param {string} hostedServiceId */
+        listHostedLinks: (hostedServiceId) => linksListed(hostedServiceId, { fresh }, overviewFresh())
+      });
+    },
+    /**
+     * The mobilynet project's quotas with their limits and use (any key of the project; mobilynet's readQuotas): `[{
+     * quota, unit, limit, used }]`, `machines`, `vcpus`, `memoryGib` and `diskGib` among them. Kept a moment unless
+     * `fresh`. @param {{ fresh?: boolean }} [asked]
+     */
+    readQuotas: ({ fresh = false } = {}) => overviewOr({ overviewFresh: fresh }, (overview) => overview.quotas ?? null,
+      async () => (await pictureRead(`${projectAt}/quotas`, { fresh })).quotas),
+    /**
+     * The secrets of one app of the mobilynet project (`services:read`), at most 100 by name: each its name, `setAt`,
+     * `setBy` and `revision` (the `asr_…` id of the value it holds), never a value. Every App Service taking the app's
+     * secrets takes them as they are when its next release or settings refresh starts. The overview holds every app's;
+     * an app's name mobilynet's list refuses (APP_NAME) is read from the list. Kept a moment unless `fresh`; a set or a
+     * removal is a change, after which it is read again.
+     * @param {string} app @param {{ fresh?: boolean }} [asked]
+     */
+    listAppSecrets: (app, { fresh = false } = {}) => overviewOr({ overviewFresh: fresh },
+      (overview) => (overview.appSecrets && APP_NAME.test(app)
+        ? overview.appSecrets.filter((one) => one.app === app).map(({ app: _app, ...listed }) => listed)
+        : null),
+      async () => (await pictureRead(`${projectAt}/apps/${encodeURIComponent(app)}/secrets`, { fresh })).items)
+  });
 }
 
 /**
@@ -589,6 +779,8 @@ function createMobilynetClient({
     const at = (kind, id) => `${projectAt}/${kind}/${encodeURIComponent(id)}`;
     /** @param {string} app @param {string} name */
     const appSecretPath = (app, name) => `${projectAt}/apps/${encodeURIComponent(app)}/secrets/${encodeURIComponent(name)}`;
+    const lists = createPictureLists({ reads, call, pictureList, pictureRead, projectAt, hostedPath });
+
     return Object.freeze({
       projectId,
       /**
@@ -596,8 +788,15 @@ function createMobilynetClient({
        * @param {string} name @param {{ idempotencyKey: string }} context
        */
       createDomain: (name, { idempotencyKey }) => call("POST", `${projectAt}/domains`, { body: { name }, idempotencyKey }),
-      /** The mobilynet project's domains, every page (kept a moment unless `fresh`). @param {{ fresh?: boolean }} [asked] */
-      listDomains: (asked) => pictureList(`${projectAt}/domains`, {}, asked),
+      // The project's picture's lists, each its overview's where mobilynet answers one (createPictureLists).
+      listDomains: lists.listDomains,
+      listRoutes: lists.listRoutes,
+      listServices: lists.listServices,
+      listHostedServices: lists.listHostedServices,
+      listHostedLinks: lists.listHostedLinks,
+      picture: lists.picture,
+      readQuotas: lists.readQuotas,
+      listAppSecrets: lists.listAppSecrets,
       /** A domain, or null. @param {string} domainId */
       readDomain: (domainId) => orNull(() => call("GET", at("domains", domainId))),
       /** Checks a domain's DNS again now. @param {string} domainId */
@@ -608,12 +807,6 @@ function createMobilynetClient({
        * @param {string} domainId
        */
       deleteDomain: (domainId) => removedOn404(() => call("DELETE", at("domains", domainId))),
-      /**
-       * The mobilynet project's routes, every page: each a name's, its `target` its own name (`rte-…`), the CNAME its
-       * owner adds once, whatever it sends to (`serviceId`, `vpsId`, `group`, or none while it sends to nothing). Kept
-       * a moment unless `fresh`. @param {{ fresh?: boolean }} [asked]
-       */
-      listRoutes: (asked) => pictureList(`${projectAt}/routes`, {}, asked),
       /** A route: its target, whether it is live and what it waits for; null when there is none. @param {string} routeId */
       readRoute: (routeId) => orNull(() => call("GET", at("routes", routeId))),
       /**
@@ -661,12 +854,6 @@ function createMobilynetClient({
        */
       createService: (spec, { idempotencyKey }) => call("POST", `${projectAt}/services`, { body: spec, idempotencyKey }),
       /**
-       * Every App Service of the mobilynet project, newest first, deleted ones left out (`services:read`); with
-       * `tags`, those carrying every one. Kept a moment unless `fresh`.
-       * @param {{ tags?: Record<string, string>, fresh?: boolean }} [filter]
-       */
-      listServices: ({ tags, fresh } = {}) => pictureList(`${projectAt}/services`, { tag: tagQuery(tags) }, { fresh }),
-      /**
        * A hosted service of the catalogue (`hosted:manage`): `{ hostedService, links, operation }`, `creating`, each of
        * its `links` (`[{ consumer: { service }, need? }]`) with its secret fields shown this once, never again. Its
        * machine counts against the project's quotas (`429 quota_exceeded`), and a project at its spending cap makes none
@@ -676,31 +863,11 @@ function createMobilynetClient({
        */
       createHostedService: (spec, { idempotencyKey }) => call("POST", `${projectAt}/hosted-services`, { body: spec, idempotencyKey }),
       /**
-       * Every hosted service of the mobilynet project, newest first, deleted ones left out (`hosted:read`); `app`,
-       * `state` and `tags` narrow it. Kept a moment unless `fresh`.
-       * @param {{ tags?: Record<string, string>, app?: string, state?: string, fresh?: boolean }} [filter]
-       */
-      listHostedServices: ({ tags, app, state, fresh } = {}) => pictureList(`${projectAt}/hosted-services`, { tag: tagQuery(tags), app, state }, { fresh }),
-      /**
        * The mobilynet project's monthly spending cap and this month's spend (`usage:read`): `{ projectId, capNano,
        * month, spentNano, state, currency, meteredUntil, changedAt }`, amounts as whole nano-units in decimal text, `state`
        * `none`, `under`, `warning` (80%) or `reached`, when creates and scale-ups are refused.
        */
       readSpendingCap: async () => (await call("GET", `${projectAt}/spending-cap`)).spendingCap,
-      /**
-       * The mobilynet project's quotas with their limits and use (any key of the project; mobilynet's readQuotas):
-       * `[{ quota, unit, limit, used }]`, `machines`, `vcpus`, `memoryGib` and `diskGib` among them. Kept a moment
-       * unless `fresh`. @param {{ fresh?: boolean }} [asked]
-       */
-      readQuotas: async (asked) => (await pictureRead(`${projectAt}/quotas`, asked)).quotas,
-      /**
-       * The secrets of one app of the mobilynet project (`services:read`), at most 100 by name: each its name, `setAt`,
-       * `setBy` and `revision` (the `asr_…` id of the value it holds), never a value. Every App Service taking the
-       * app's secrets takes them as they are when its next release or settings refresh starts. Kept a moment unless
-       * `fresh`; a set or a removal is a change, after which it is read again.
-       * @param {string} app @param {{ fresh?: boolean }} [asked]
-       */
-      listAppSecrets: async (app, asked) => (await pictureRead(`${projectAt}/apps/${encodeURIComponent(app)}/secrets`, asked)).items,
       /**
        * One app secret's value (`secrets:read`): `{ name, value, setAt, revision }`. A key a person made sends that
        * person's fresh authenticator code (`authenticatorCode`, good for one read: `403 authenticator_code_required`,
