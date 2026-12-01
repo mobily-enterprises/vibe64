@@ -61,10 +61,17 @@ function sessionGitCommandActorMetadata({
     ? normalizeText(vibe64User?.username || vibe64User?.osUsername)
     : GITHUB_ACCOUNT_MODE_LOCAL;
   if (ownerScope === "user" && !ownerUserKey) {
-    return commandFailure(
-      "An enabled OS username is required for the Vibe64 user who authorized this session interaction.",
-      "vibe64_os_user_required"
-    );
+    // Work no person started (a preparation after an AI turn, say) has nobody to record: it says so, rather than that
+    // a person lacks an OS username.
+    return vibe64User
+      ? commandFailure(
+        "An enabled OS username is required for the Vibe64 user who authorized this session interaction.",
+        "vibe64_os_user_required"
+      )
+      : commandFailure(
+        "No signed-in person started this, so the session has no GitHub owner to record yet.",
+        "vibe64_session_person_required"
+      );
   }
   const normalizedSessionId = normalizeText(session.sessionId);
   const normalizedSourceRoot = normalizeText(sourceRoot);

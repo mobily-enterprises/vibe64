@@ -251,6 +251,16 @@ External writes use the connected person's GitHub identity; missing sign-in or
 repository access cannot be bypassed by using another workspace account.
 On mobile, reveal the project and choose the corresponding **Dashboard section**.
 
+On a host where each person has their own account, GitHub work that no
+signed-in person started (work the host runs on its own) is refused with
+`No signed-in person with an account on this machine started this GitHub work,
+so there is no GitHub sign-in to use for it.` When Vibe64 cannot find a
+person's account on the workspace, for example a moment after a machine
+restart, the refusal names them: `Vibe64 could not find ada's account on this
+machine, so it cannot use ada's GitHub sign-in. Try again in a moment; if it
+keeps happening, the workspace owner can check ada's account.` Retry once; if
+it repeats, the workspace owner checks that person's account.
+
 Creating a pull request saves the session's connected copies first, straight to
 their mains, exactly as Save does, then pushes this session's work to the pull
 request branch; see [Work in connected repositories](connected-repositories.md).
