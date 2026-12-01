@@ -26,13 +26,17 @@
 // deployment takes as its next release or settings refresh starts. Each build runs an app of its own (`<app>-<lead>`,
 // builds.js), so every App Service the adapter makes names the deployment's app (its `vibe64-app` label) as the app it
 // takes secrets from (`secretsApp`), and one made before names it once, before its next release or settings refresh.
-// The engine's `secretRefs` are not sent: mobilynet takes the app's secrets as they are then, and each service reports
-// the revisions it took (`appSecrets`, the inventory's `secretRevisions`).
+// Of them it takes only those the engine's `secretRefs` for it name (`appSecretNames`, sorted), named the same way, in
+// the one PATCH beside the app, whenever they differ. mobilynet takes their values as they are then, and each service
+// reports the revisions it took (`appSecrets`, the inventory's `secretRevisions`).
 import { LABEL } from "../../record.js";
 import { LINK_NEEDS_RELEASE } from "../../steps.js";
 import { MOBILYNET_INTERFACES, SERVICE_SETTINGS_FALLBACK, needAs, serviceUpload } from "./declaration.js";
 import { createPrebuiltCalls } from "./prebuilt.js";
 import { mobilynetSecretsOf } from "./secrets.js";
+
+/** The app secrets' names a service takes (`appSecretNames`): its `secretRefs`' names, sorted. @param {ReadonlyArray<{ name: string }>} refs */
+const appSecretNamesOf = (refs) => [...new Set(refs.map((ref) => ref.name))].sort();
 
 const RESOURCE_KIND_OF = Object.freeze(Object.fromEntries(Object.entries(MOBILYNET_INTERFACES).map(([kind, name]) => [name, kind])));
 // mobilynet's names for an App Service and a hosted service: 1 to 64 lowercase letters, digits and hyphens.
@@ -220,14 +224,22 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
   }
 
   /**
-   * Has an App Service take the secrets of the deployment's app (its `vibe64-app` label) from its next refresh on,
-   * where it takes another's: one made before the adapter named it.
+   * Has an App Service take the secrets of the deployment's app (its `vibe64-app` label) from its next refresh on, of
+   * them those its `secretRefs` name when given, in one PATCH where either differs: one made before the adapter named
+   * them, or one whose names changed. Without `secretRefs` its names stay as they are.
    * @param {string} id @param {string} idempotencyKey the refresh's
+   * @param {ReadonlyArray<{ name: string }> | null | undefined} secretRefs
    */
-  async function takeDeploymentSecrets(id, idempotencyKey) {
+  async function takeDeploymentSecrets(id, idempotencyKey, secretRefs) {
     const service = await client.readService(id);
     const app = service?.tags?.[LABEL.app];
-    if (app && service.secretsApp !== app) await client.changeService(id, { secretsApp: app }, { idempotencyKey: `${idempotencyKey}-secrets-app` });
+    if (!app) return;
+    const names = secretRefs ? appSecretNamesOf(secretRefs) : null;
+    const change = {
+      ...(service.secretsApp === app ? {} : { secretsApp: app }),
+      ...(names && JSON.stringify(service.appSecretNames ?? null) !== JSON.stringify(names) ? { appSecretNames: names } : {})
+    };
+    if (Object.keys(change).length > 0) await client.changeService(id, change, { idempotencyKey: `${idempotencyKey}-secrets-app` });
   }
 
   return Object.freeze({
@@ -350,7 +362,7 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
      * (`releases.existing`). `{ version, refreshId }`.
      */
     async releaseService(id, upload, { app, version: shared = null, task = null, values = null, remove = [], idempotencyKey }) {
-      await takeDeploymentSecrets(id, idempotencyKey);
+      await takeDeploymentSecrets(id, idempotencyKey, values?.secretRefs);
       const version = shared ?? (await calls.createRelease(app, { archive: upload.bytes, sha256: upload.sha256 })).release.version;
       const brought = values ? { settings: values.settings, secrets: values.secrets, remove } : {};
       const answer = await client.releaseServiceVersion(id, { version, ...brought, task }, { idempotencyKey });
@@ -359,9 +371,10 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
     /**
      * Makes an App Service, its labels its tags, with mobilynet's drain: internal ones with no routes, public ones
      * routed at the domain and its other names (`aliases`; none while `domain` is null: another public service has it,
-     * which takeDomain moves it from). It takes the secrets of the deployment's app (`secretsApp`).
+     * which takeDomain moves it from). It takes the secrets of the deployment's app (`secretsApp`), those its
+     * `secretRefs` name when given (`appSecretNames`).
      */
-    async createService({ name, exposure, size, instances, app, version, settings, secrets, domain, aliases = [], connections, labels, task = null }, { idempotencyKey }) {
+    async createService({ name, exposure, size, instances, app, version, settings, secrets, secretRefs, domain, aliases = [], connections, labels, task = null }, { idempotencyKey }) {
       const { service, refresh } = await calls.createService({
         name,
         region,
@@ -376,6 +389,7 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
         ...(connections.length > 0 ? { connections } : {}),
         tags: labels,
         ...(labels?.[LABEL.app] ? { secretsApp: labels[LABEL.app] } : {}),
+        ...(secretRefs ? { appSecretNames: appSecretNamesOf(secretRefs) } : {}),
         ...(task ? { task } : {})
       }, { idempotencyKey });
       return { id: service.id, refreshId: refresh?.id ?? null };
@@ -423,8 +437,8 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
      * Replaces an App Service's own settings and secrets, on the release it runs (one keeping its release; one handed a
      * release brings them with it): its refresh's id, null when mobilynet took them at once.
      */
-    putSettings: async (id, { settings, secrets }, { idempotencyKey }) => {
-      await takeDeploymentSecrets(id, idempotencyKey);
+    putSettings: async (id, { settings, secrets, secretRefs }, { idempotencyKey }) => {
+      await takeDeploymentSecrets(id, idempotencyKey, secretRefs);
       return (await client.putServiceSettings(id, { settings, secrets }, { idempotencyKey })).refresh?.id ?? null;
     },
     changeService: async (id, change, { idempotencyKey }) => (await client.changeService(id, change, { idempotencyKey })).refresh?.id ?? null,

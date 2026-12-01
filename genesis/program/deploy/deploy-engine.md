@@ -979,6 +979,11 @@ named with why.
   the app's secrets: mobilynet takes the name while it still holds them (its
   next release or settings refresh refuses one it keeps), and refuses an app
   one of whose secrets its release fixes or a link fills (`appSecrets.<name>`).
+  Of the app's secrets a service takes only those its `secretRefs` name
+  (`appSecretNames`, sorted): the adapter names them at its create, and before
+  a release or settings refresh in the same PATCH as the app whenever either
+  differs; a release bringing no values leaves them as they are. Only a name a
+  service takes counts in mobilynet's clash checks.
   A value is read only with `secrets:read` and the key
   creator's fresh code (the `MobilyNet-Authenticator-Code` header, sent with a
   read alone; a wrong or used code and locked codes are refused, never tried

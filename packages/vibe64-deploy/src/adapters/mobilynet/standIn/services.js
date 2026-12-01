@@ -1,8 +1,8 @@
 import { INSTANCE_SIZES, isRecord, pageOf, projectLabel, tagsMatch, tagsOf, thingName } from "./catalogue.js";
 import { appSecretsOnReleaseNames, environmentOf, isLinkKey, ownOnReleaseNames, releaseNameProblem } from "./environment.js";
 import {
-  APP_NAME, broughtOf, createStandInServiceEngine, fieldsOf, ownOnAppSecrets, secretsAppOf, settingsMissing, settingsMissingWords, specOf, tooManySettings,
-  valueErrors, valuesOf, withBrought
+  APP_NAME, broughtOf, createStandInServiceEngine, fieldsOf, ownOnAppSecrets, secretsAppOf, settingsMissing, settingsMissingWords, specOf, takenBy,
+  tooManySettings, valueErrors, valuesOf, withBrought
 } from "./serviceEngine.js";
 import { createStandInServiceLogs } from "./serviceLogs.js";
 import { TASK_NAME } from "./releases.js";
@@ -35,11 +35,12 @@ import { TASK_NAME } from "./releases.js";
 // format (valueErrors); and it leaves its instances at most as many names as its region says (world.settingsMax),
 // composed for the release.
 // A refresh's values are checked again against its release once it built (serviceEngine.js releaseRefusal).
-// A service takes the secrets of its `secretsApp` (its own app unless named) as each refresh starts (secrets.js). A
-// PATCH naming it refuses one of that app's secrets that shares a name with one its release fixes or a link of its
-// fills, nothing changed (mobilynet's services.js refuseTakingClashes, fix/secrets-app-patch-own-values 94204dcc5); one
-// sharing a name with a value of the service's own is refused at its next release or settings refresh instead, until a
-// release removes it (`remove`), as only a release can.
+// A service takes the secrets of its `secretsApp` (its own app unless named) as each refresh starts (secrets.js), of
+// them those it names (`appSecretNames`) when it names some: only a name it takes counts against its own values, its
+// release's and its links' names, at its refreshes and at an app secret's set. A PATCH naming either refuses one it
+// would take that shares a name with one its release fixes or a link of its fills, nothing changed (mobilynet's
+// services.js refuseTakingClashes); one sharing a name with a value of the service's own is refused at its next release
+// or settings refresh instead, until a release removes it (`remove`), as only a release can.
 // STAND-IN ONLY: ids are the stand-in's own (`svc_s000123`), a connection makes no allow rule (`ruleId` null), no
 // value is held to mobilynet's bytes for all of a service's settings, and unlinking a link made ahead queues a settings
 // refresh rather than changing its refresh ahead.
@@ -183,9 +184,9 @@ function createStandInServices(world, { releases, network }) {
   /** The declaration of the release a service runs, or null before its first. @param {any} service */
   const declarationOf = (service) => releaseOf(service, service.version)?.declaration ?? null;
   /** A service's own values under its app's secrets' names, as field errors, or null. @param {any} service @param {any} own */
-  const clashOf = (service, own) => ownOnAppSecrets(own, Object.keys(hooks.appSecretsOf(service.projectId, secretsAppOf(service))));
+  const clashOf = (service, own) => ownOnAppSecrets(own, Object.keys(takenBy(hooks.appSecretsOf, service)));
   /** The settings a declaration requires that neither a service's values nor its app's secrets now give. */
-  const lacking = (declaration, service, { settings, secrets }) => settingsMissing(declaration, { settings, secrets: { ...hooks.appSecretsOf(service.projectId, secretsAppOf(service)), ...secrets } });
+  const lacking = (declaration, service, { settings, secrets }) => settingsMissing(declaration, { settings, secrets: { ...takenBy(hooks.appSecretsOf, service), ...secrets } });
   /** A public service's own name, the thing's (not a DNS target); null for an internal one. @param {any} service */
   const targetOf = (service) => (service.exposure === "public" ? thingName(service) : null);
   /** The routes sending to a service. @param {any} service */
@@ -233,6 +234,7 @@ function createStandInServices(world, { releases, network }) {
       internalName: internalName(service),
       tags: { ...service.tags },
       secretsApp: secretsAppOf(service),
+      appSecretNames: service.appSecretNames ?? null,
       appSecrets: Object.entries(service.appSecretsTaken ?? {}).map(([name, one]) => ({ name, revision: one.revision })).sort((one, other) => (one.name < other.name ? -1 : 1)),
       lastError: service.lastError ? structuredClone(service.lastError) : null,
       createdAt: service.createdAt,
@@ -395,7 +397,7 @@ function createStandInServices(world, { releases, network }) {
     const refused = connectableRefusal(projectId, null, fields.connections) ?? routesRefusal(projectId, null, fields.routes)
       ?? world.admit(projectId, taking(fields.instances, fields.size));
     if (refused) return refused;
-    const clash = clashOf({ projectId, app, secretsApp: fields.secretsApp }, values.values);
+    const clash = clashOf({ projectId, app, secretsApp: fields.secretsApp, appSecretNames: fields.appSecretNames }, values.values);
     if (clash) return invalid(clash);
     const { routes: asked, ...kept } = fields;
     const service = {
@@ -425,7 +427,7 @@ function createStandInServices(world, { releases, network }) {
     return answer(202, { service: view(service), refresh: refreshView(refresh) });
   }
 
-  /** `PATCH /v1/services/{id}` (changeService): its count, size, health check, drain, routes, connections, tags or secretsApp. */
+  /** `PATCH /v1/services/{id}` (changeService): its count, size, health check, drain, routes, connections, tags, secretsApp or appSecretNames. */
   function change(service, body) {
     const input = isRecord(body) ? body : {};
     const checked = fieldsOf(invalid, input, service);
@@ -445,7 +447,8 @@ function createStandInServices(world, { releases, network }) {
       ?? (raising && faults.noCapacity ? failure(409, "no_capacity", "The region has no room for that many instances now; the count stays as it was.") : null)
       ?? (raising || growing ? world.admit(service.projectId, { vcpus: after.vcpus - before.vcpus, memoryGib: after.memoryGib - before.memoryGib }) : null);
     if (refused) return refused;
-    const onReleaseNames = fields.secretsApp === undefined ? null : appSecretsOnReleaseNames(declarationOf(service), Object.keys(hooks.appSecretsOf(service.projectId, fields.secretsApp)));
+    const takesOthers = fields.secretsApp !== undefined || fields.appSecretNames !== undefined;
+    const onReleaseNames = takesOthers ? appSecretsOnReleaseNames(declarationOf(service), Object.keys(takenBy(hooks.appSecretsOf, { ...service, ...fields }))) : null;
     if (onReleaseNames) return invalid(onReleaseNames);
     if (fields.instances !== undefined && fields.instances !== service.instances) {
       if (raising && service.version && !currentRefresh(service.id)) {
@@ -456,7 +459,7 @@ function createStandInServices(world, { releases, network }) {
     }
     const { size, routes: asked, ...rest } = fields;
     patch(service, { ...rest, ...(tagged ? { tags: tagged.tags } : {}) });
-    const named = [...(tagged ? ["tags"] : []), ...(rest.secretsApp !== undefined ? ["secretsApp"] : [])];
+    const named = [...(tagged ? ["tags"] : []), ...["secretsApp", "appSecretNames"].filter((field) => rest[field] !== undefined)];
     if (named.length > 0) event(service, "service.changed", { fields: named });
     if (asked) askRoutes(service, asked);
     let refresh = null;
@@ -727,9 +730,9 @@ function createStandInServices(world, { releases, network }) {
     },
     linkConsumer,
     linkSettings,
-    /** The releases the live App Services taking an app's secrets run or move to: their names are theirs (secrets.js). */
-    declarationsTaking: (projectId, app) => [...services.values()]
-      .filter((one) => one.projectId === projectId && secretsAppOf(one) === app && !["deleting", "deleted"].includes(one.state))
+    /** The releases the live App Services taking an app's secret of a name run or move to: their names are theirs (secrets.js). */
+    declarationsTaking: (projectId, app, name) => [...services.values()]
+      .filter((one) => one.projectId === projectId && secretsAppOf(one) === app && (one.appSecretNames ?? [name]).includes(name) && !["deleting", "deleted"].includes(one.state))
       .flatMap((one) => [declarationOf(one), refreshAhead(one)?.declaration]).filter(Boolean),
     linkSettingsAhead,
     dropLinkSettings,
