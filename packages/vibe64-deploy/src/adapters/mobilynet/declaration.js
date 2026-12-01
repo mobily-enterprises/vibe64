@@ -98,14 +98,20 @@ const RUNTIME_PACKAGES = Object.freeze({
 // /home/build/src still loads them from the app's folder, /nix/var/mobilynet/apps/<app>. A copy of the interpreter made
 // to load them could not do that: a venv links to its interpreter by the build's path. Nothing goes into the
 // environment, so no child process sees the libraries.
+// The shared objects are listed into a file first, so a find that fails stops the build: read as the loop's < <( ), the
+// objects it missed went unpatched and the build passed. Kept: a file named like a shared object that patchelf cannot
+// read (a linker script) needs nothing, and is skipped.
 const PYTHON_LIBRARY_LINES = Object.freeze([
   "printf '%s\\n' 'Python: point native modules at the C++ runtime and zlib'",
+  "vibe64_objects=\"$(mktemp)\"",
+  "find \"$vibe64_release\" -type f \\( -name '*.so' -o -name '*.so.*' \\) -print0 > \"$vibe64_objects\"",
   "while IFS= read -r -d '' object; do",
   "  needed=\"$(patchelf --print-needed \"$object\" 2> /dev/null)\" || continue",
   "  if grep -qxE 'libstdc\\+\\+\\.so\\.6|libgcc_s\\.so\\.1|libz\\.so\\.1' <<< \"$needed\"; then",
   "    patchelf --add-rpath '/nix/var/mobilynet/packages/gcc-unwrapped^lib/lib:/nix/var/mobilynet/packages/zlib/lib' \"$object\"",
   "  fi",
-  "done < <(find \"$vibe64_release\" -type f \\( -name '*.so' -o -name '*.so.*' \\) -print0)"
+  "done < \"$vibe64_objects\"",
+  "rm -f -- \"$vibe64_objects\""
 ]);
 // What every package needs for its own steps: bash runs the scripts and the profile, coreutils' mkdir makes the sign-in
 // folder, curl is check.
