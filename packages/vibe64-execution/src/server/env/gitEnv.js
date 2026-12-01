@@ -9,7 +9,8 @@ import {
 
 const VIBE64_GIT_AUTH_TOKEN_ENV = "VIBE64_GIT_AUTH_TOKEN";
 // The purposes of the editor's own commands on a project's or session's repository, whose Git runs no hook and no
-// fsmonitor (editorGitProgramsOffEnv). An AI's own Git (purpose codex) runs the session's hooks inside its own view.
+// fsmonitor (editorGitProgramsOffEnv). An AI's own Git (purpose codex) runs the session's hooks, with only what the
+// session's own commands hold.
 const EDITOR_GIT_PURPOSES = new Set(["github", "source"]);
 
 function githubTokenTransportEnv(request = {}) {

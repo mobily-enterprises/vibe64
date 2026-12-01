@@ -134,7 +134,8 @@ const EDITOR_GIT_PROGRAMS_OFF_CONFIG = Object.freeze([
 /**
  * The editor's own Git on a project's or session's repository (Save, Update, a checkpoint, a session source's making,
  * history) runs none of the programs the repository's own files name: an AI in the session writes that repository's
- * .git, and the editor's command reaches more than the session's own view.
+ * .git, and the editor's command holds what the session's own commands do not, such as Save's push credential in its
+ * environment.
  */
 function editorGitProgramsOffEnv(env = {}) {
   return applyGitConfigEntriesToEnv(env, EDITOR_GIT_PROGRAMS_OFF_CONFIG);

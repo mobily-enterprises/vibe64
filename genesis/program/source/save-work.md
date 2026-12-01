@@ -404,9 +404,17 @@ which overrides every protocol setting, so no ssh, local, `ext::` or
 remote-helper program runs; the token transport's empty `credential.helper`
 before Vibe64's own clears every other helper (`gitConfigEnv.js`, for every
 `github-token` command). Save's commands without a credential, as in a local
-project, run as before. Sources: `tests/server/codexGitCommandToken.unit.test.js`,
-`tests/server/sessionWorkGitToken.unit.test.js` and
-`tests/server/codexGitCommand.unit.test.js`.
+project, run as before. Every other Git command of the editor's own on a
+project's or session's repository (purpose `source` or `github`: Update, a
+checkpoint and its one job, a session source's making, history, packaging's and
+training's Git) runs with the same command-scope `core.hooksPath=/dev/null` and
+`core.fsmonitor=false` (`editorGitProgramsOffEnv`, `gitEnv.js`), so a hook or an
+fsmonitor an AI planted in the repository's `.git` never runs with what the
+editor's command holds; an AI's own Git (purpose `codex`) still runs the
+session's hooks. Sources: `tests/server/codexGitCommandToken.unit.test.js`,
+`tests/server/sessionWorkGitToken.unit.test.js`,
+`tests/server/codexGitCommand.unit.test.js` and
+`tests/server/editorGitProgramsOff.unit.test.js`.
 
 Native Save confirms a lost push acknowledgement when the remote contains its
 exact proposed commit, then uses the original reconciliation path. An unreadable

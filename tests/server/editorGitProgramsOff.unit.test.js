@@ -1,7 +1,8 @@
 // The editor's own Git on a session's repository (Save's, Update's, a checkpoint's, a session source's, history's)
 // runs none of the programs that repository's own files name: an AI in the session writes the repository's .git, so a
-// hook or an fsmonitor it planted there would otherwise run as the editor's command, which reaches more than the
-// session's own view. An AI's own Git (purpose codex) still runs the session's hooks, inside its own view.
+// hook or an fsmonitor it planted there would otherwise run as the editor's command, which holds what the session's own
+// commands do not (Save's push credential in its environment). An AI's own Git (purpose codex) still runs the
+// session's hooks, with only what the session's own commands hold.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
