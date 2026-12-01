@@ -44,11 +44,14 @@ shown in the session header. A session without one yet takes the account of the
 person who prepares it, which becomes the session's. Preparation that starts on
 its own, after **Update this session (rebase)**, after an AI turn or when
 Preview starts, copies with that same account. When the session has no GitHub
-account yet and nobody started the preparation, it does not fail: it stops at
-**Prepare connected repositories** with **Workspace preparation required** and
-`Select Prepare workspace to copy this session's connected repositories with
-your GitHub account.`, and Preview waits with the same message. Select
-**Prepare workspace** and it continues with your account. When this
+account yet and nobody started the preparation, it copies with the account of
+the person who created the session, which becomes the session's. Only when the
+session records no creator, or the creator's account is no longer on this
+workspace, does it stop at **Prepare connected repositories** with **Workspace
+preparation required** and `Select Prepare workspace to copy this session's
+connected repositories with your GitHub account.`, without failing, and Preview
+waits with the same message. Select **Prepare workspace** and it continues with
+your account. When this
 installation already has a project for the same GitHub repository, its local
 copy speeds the clone up; the session's copy does not depend on it afterwards.
 The output has one line per repository:

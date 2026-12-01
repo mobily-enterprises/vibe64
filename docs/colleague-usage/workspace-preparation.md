@@ -33,10 +33,12 @@ copies of them, one output line per repository, then **Checking connected
 repositories** checks them. It never fetches or replaces a copy it already has.
 It copies with the session's GitHub account, also when it starts on its own
 after Update, an AI turn or a Preview start. A session with no GitHub account
-yet, whose preparation nobody started, shows **Workspace preparation required**
-with `Select Prepare workspace to copy this session's connected repositories
-with your GitHub account.` instead of a failure; **Prepare workspace** then
-copies them with yours.
+yet, whose preparation nobody started, copies with the account of the person
+who created it, which becomes the session's. Only when the session records no
+creator, or the creator's account is no longer on this workspace, does it show
+**Workspace preparation required** with `Select Prepare workspace to copy this
+session's connected repositories with your GitHub account.` instead of a
+failure; **Prepare workspace** then copies them with yours.
 If one fails, the notice reads **Prepare connected repositories** with the
 reason, and the output keeps it; copies already made are kept and **Retry** does
 not copy them again. Each retry starts its own lines in the output, so an earlier

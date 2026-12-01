@@ -8,8 +8,10 @@ import {
   GITHUB_ACCOUNT_MODE_LOCAL,
   VIBE64_GITHUB_ACCOUNT_MODE_ENV,
   normalizeGithubAccountMode,
+  resolveOsUser,
   runVibe64Command
 } from "@local/vibe64-execution/server";
+import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import {
   connectedCopyActorSession,
   prepareConnectedCopies,
@@ -28,25 +30,45 @@ import { CONNECTED_PREPARATION_PERSON_REQUIRED } from "./workspaceSetupRules.js"
 /** @typedef {import("./types.js").CodexGitCommandService} CodexGitCommandService */
 
 /**
+ * The person who created the session (`created_by`, which session creation records), while their
+ * account is on this machine: null when the session names nobody or their account is gone.
+ * @param {object} session
+ * @param {typeof resolveOsUser} osUserResolver
+ */
+async function sessionCreator(session, osUserResolver) {
+  const username = normalizeText(session.metadata?.created_by);
+  if (!username) return null;
+  const account = await osUserResolver(username).catch(() => null);
+  return account?.home ? { username } : null;
+}
+
+/**
  * The GitHub access a preparation copies missing repositories with. On this computer's own account
  * that is Vibe64's, as for the session's own source. Otherwise it is the session's owner's: the Git
  * actor that Save, Update and the update check of every copy run as, whoever started the
  * preparation, so nobody's access copies a repository into a session that is not theirs. A session
  * with no owner yet takes the person who started this preparation, who becomes it, as Save and
- * Update do. When no person started it, it waits for one (`CONNECTED_PREPARATION_PERSON_REQUIRED`).
+ * Update do; when no person started it (after an AI turn, the AI's own retry, a Preview start), the
+ * person who created the session, whose session it is, as creation's own preparation would have.
+ * Only when neither is there, or the creator's account is gone, does it wait for a person
+ * (`CONNECTED_PREPARATION_PERSON_REQUIRED`).
  * @param {object} input
  * @param {CodexGitCommandService} input.codexGitCommand
  * @param {RuntimeEnv} input.env
+ * @param {typeof resolveOsUser} [input.osUserResolver] finds the creator's account
  * @param {string} input.repository a missing copy's owner/name
  * @param {typeof runVibe64Command} input.runCommand
  * @param {object} input.runtime
  * @param {object} input.session
  * @param {object | null} input.vibe64User
  */
-async function connectedCopyCloneOptions({ codexGitCommand, env, repository, runCommand, runtime, session, vibe64User }) {
+async function connectedCopyCloneOptions({
+  codexGitCommand, env, osUserResolver = resolveOsUser, repository, runCommand, runtime, session, vibe64User
+}) {
   if (normalizeGithubAccountMode(env[VIBE64_GITHUB_ACCOUNT_MODE_ENV], GITHUB_ACCOUNT_MODE_LOCAL) === GITHUB_ACCOUNT_MODE_LOCAL) {
     return { ...await githubSourceCommandOptions(null, env), runCommand };
   }
+  const person = vibe64User || await sessionCreator(session, osUserResolver);
   try {
     const execution = await connectedCopyExecution({
       codexGitCommand,
@@ -55,11 +77,11 @@ async function connectedCopyCloneOptions({ codexGitCommand, env, repository, run
       reason: "workspace-preparation",
       runtime,
       session,
-      vibe64User
+      vibe64User: person
     });
     return { ...execution.commandOptions, runCommand: execution.runCommand };
   } catch (error) {
-    if (vibe64User || error?.code !== "vibe64_session_git_command_actor_missing") throw error;
+    if (person || error?.code !== "vibe64_session_git_command_actor_missing") throw error;
     throw saveError(
       "Select Prepare workspace to copy this session's connected repositories with your GitHub account.",
       CONNECTED_PREPARATION_PERSON_REQUIRED
