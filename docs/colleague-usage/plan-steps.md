@@ -77,15 +77,17 @@ go on. It is the only **Continue** in the chat: the Passes list and the
 | **Plan: ready for Senior review** and **Continue starts it.** | **Continue** | Every item is built and nothing runs or waits for the plan's review: after a Junior chat, or when the request that built the plan ended or a new message replaced it. **Continue** starts Senior's review on your **Senior** model, in a Junior chat too, and the plan's passes follow it (**Plan: ready for Senior review and Review pass** when the review runs the Review pass too). During a goal, and in a **Custom** chat, which only reads a plan, the card says **Plan: ready for Senior review, ask Senior to start it** and offers nothing |
 | **Next: Senior review, when this answer ends** and **It starts by itself.** | **Don't start it** | Another answer came before the plan's next step (here Senior's review; also an item or a pass): it starts by itself once that answer ends (see [Auto workflow](auto-workflow.md)). **Don't start it** keeps it from starting; the message box's **Stop** stops the running answer and this step with it |
 | **Running Review (deep)** and **Pass 1 of 9, then 8 more passes.** | **Stop** | A pass of the plan runs. **Stop** is the message box's own: it stops the pass and quits the passes, so none starts by itself. Any other running step (an item, Senior review) has **Stop** the same way |
-| **Passes stopped at Review (deep)** and **7 passes left. Continue restarts the passes from Review (deep).** | **Continue** | You stopped the plan's passes at that pass; **Continue** restarts them from it |
+| **Passes stopped at Review (deep)** and **7 passes left. Continue restarts the passes from Review (deep).** | **Continue** | You stopped the plan's passes at that pass; only **Continue** restarts them from it. A message you send meanwhile is answered as its own turn and the card stays, while its answer runs too (then with **Stop** for that answer, and **Continue** greyed out until it ends): no message, and nothing Vibe64 does by itself, starts the passes again |
 | **Plan: 0 of 9 passes done** and **Next: Review (deep), then 8 more passes.** | **Continue** | The plan is at its passes and nothing runs or waits: **Continue** runs the next pass |
 | **Item 2 of 6, Replies join their thread needs you** and **It asked 2 questions. Answer below; your reply goes back to it.** | **Stop**, while the work waits for your reply | The chat waits for your answers; your reply moves the plan on. **Stop** ends the waiting work instead of answering it, and **Continue** then carries it on |
 | **Item 2 of 6, Replies join their thread paused** and **You stopped it. Continue carries it on, or send a message to do something else.** | **Continue** | You stopped it (**Stop**). The card names what is paused: the item, **Senior review** or **Senior review and Review pass**, **changing the plan**, or a pass with its scope, such as **Review (deep)** |
+| **Senior review paused** and **You stopped it. Continue carries it on.** | **Continue** | You stopped Senior's review of the plan and then sent a message: the message is answered as its own turn, and the review stays paused until you press **Continue** |
 | **Item 2 of 6, Replies join their thread stopped at 13:32** and the reason, such as **The connection to the AI was lost.** | **Continue**, **Stop** | Nobody stopped it, but its next step didn't start. It doesn't go on by itself: press **Continue**. **Stop** keeps it from starting |
 | **… stopped** and **Vibe64 continues it at 13:35.** | **Continue**, **Stop** | Vibe64 continues it by itself at that time; **Continue** does it now |
 | **… waits for an AI account** and **It continues by itself once an AI account you can use is set in AI Accounts.** | **Stop** | The AI account stopped it; see [Coding agent recovery](coding-agent-recovery.md#when-a-turn-is-interrupted) |
 | **Did the AI get item 2 of 6, Replies join their thread?** | **Check delivery** | Vibe64 couldn't confirm the AI got the step; **Check delivery** asks again without sending it twice |
-| **Paused: Senior review. Send a message to go on** | none | Paused (or **Waiting**) with nothing to press; your next message moves it on |
+| **Paused: Senior review. Send a message to go on** (or **Waiting: …**) | none | Paused or waiting with nothing to press, outside the plan's passes and its Senior review (a review of other work, say); your next message moves it on |
+| **Paused: Security pass (whole app). Choose Continue to go on** | none here | The line in a problem report, or where the card is not shown, for passes or Senior's review that you stopped: only the plan's **Continue** goes on |
 | **Plan ready** and **Implement plan starts item 1 of 6, Replies join their thread.** | **Implement plan**, **View plan** | Senior made the plan; it waits for your go-ahead |
 | **Plan finished** and **9 of 9 passes done.** | none | The plan is completed and not yet archived |
 
@@ -108,6 +110,17 @@ service ends the turn just as your message reaches it (for example because the
 signed-in AI account changed) and your message starts a turn of its own, that
 turn carries on the plan's step: the plan stays where it was, and moves on by
 itself when that turn ends. Only **Stop** pauses it.
+
+After **Stop** at one of the plan's passes or at Senior's review of the plan,
+the plan stays paused until you press its own **Continue** above the message box
+(or **Run again**, **Restart from the first pass** or **Run** in **Passes**, or
+ask Colleague to continue that session's plan, which it does only when you ask).
+A message you send meanwhile, whatever it asks, is answered as its own turn:
+when its turn ends Vibe64 starts no pass, review or plan check by itself, and
+the card still says **Passes stopped at …** (or **Senior review paused**) with
+**Continue**. A server restart, a reload or reconnecting does not continue it
+either. Waits you did not cause (a pass that can't run, an AI account's usage
+limit or sign-out, an interrupted turn) keep going on as described above.
 
 The card updates as items are ticked. While files changed since the AI last
 brought the plan up to date, it adds that count, such as **Plan: implementing

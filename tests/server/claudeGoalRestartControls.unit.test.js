@@ -6,7 +6,7 @@ import { goalHarness } from "./claudeGoalTestHelpers.js";
 // is tried again, one whose AI account changed continues on the account
 // connected now, one no attempt could continue stops once, paused, saying why,
 // a paused one resumes at once when the person asks, and one the person
-// stopped is left alone until their next message.
+// stopped is paused, left alone until their Continue.
 
 const goalNotices = async h => (await h.store.readConversationLog("test"))
   .filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:goal:"));
@@ -121,33 +121,45 @@ test("Resume of a paused Claude goal after a restart answers within seconds", { 
   });
 });
 
-test("after Stop a restart leaves a Claude goal alone, and the person's next message makes restarts continue it again, once", { timeout: 60_000 }, async t => {
+// The owner, 1 Dec 2026: "if I STOP a pass, it should only be started if I PRESS a button." A goal the person stopped
+// is theirs to start again: Stop pauses it, as Pause goal does, so neither their next message (an ordinary one is
+// answered as its own turn), nor Claude's own goal checker, nor a restart continues it; only Continue does.
+test("Stop pauses a Claude goal: the person's next message is answered as its own turn, a restart leaves it alone, and only Continue resumes it", { timeout: 60_000 }, async t => {
   const h = await goalHarness(t);
   await h.inProject(async () => {
     await h.startRunningGoal("All checks pass");
     await h.service.interruptAgentTurn("test", {}, h.options);
     await h.waitFor(async () => !await h.turnActive(), "Stop ends the goal's turn");
     assert.equal((await h.intent()).active, false, "Stop ends the goal's continuation");
-    assert.equal((await h.service.readCanonicalAgentGoal("test", h.options)).goal.status, "active", "Claude's goal stays active");
+    assert.equal((await h.intent()).heldByPerson, true, "the goal is the person's, for their Continue alone");
     const commandsBefore = await h.goalCommands();
-    await h.restart();
-    const afterStop = await h.service.recoverActiveGoals({ retryDelaysMs: [] });
-    assert.equal(afterStop.results.at(-1).skipped, true, JSON.stringify(afterStop));
-    assert.equal(await h.goalCommands(), commandsBefore, "a restart after Stop sends nothing");
-    // The person's next message continues the goal and enrolls its continuation again.
+    // The person's next message, an ordinary one, is answered as its own turn and leaves the goal stopped.
     const sent = await h.waitFor(async () => {
-      const result = await h.service.sendAgentMessage("test", { message: "Keep going", messageId: "after-stop" }, h.options);
+      const result = await h.service.sendAgentMessage("test", { message: "Update to the latest jskit", messageId: "after-stop" }, h.options);
       return result?.code === "vibe64_agent_write_mode_busy" ? null : result;
-    }, "the message is admitted once the restart's own work ends");
+    }, "the message is admitted once Stop's own work ends");
     assert.equal(sent.delivered, true, JSON.stringify(sent));
-    assert.equal((await h.intent()).active, true, "the message enrolls the goal's continuation again");
-    assert.equal(await h.goalCommands(), commandsBefore, "the message itself sends no goal command");
     await h.waitFor(async () => !await h.turnActive(), "the message's turn ends");
+    assert.equal((await h.intent()).active, false, "the message does not continue the goal");
+    const stopped = await h.service.readCanonicalAgentGoal("test", h.options);
+    assert.equal(stopped.goal.status, "paused", "Stop paused the goal, so Claude's goal checker does not continue it either");
+    // Claude reads that only the person's Continue resumes it, and not how to resume it itself.
+    const asked = (await h.trace()).filter(row => row.frame?.type === "user").map(row => String(row.frame.message.content))
+      .find(text => text.includes("Update to the latest jskit"));
+    assert.match(asked, /goal is paused, not cleared[\s\S]*only their Continue above the message box resumes it/u, asked);
+    assert.doesNotMatch(asked, /main-goal\.resume/u);
+    assert.equal(await h.goalCommands(), commandsBefore, "nothing continues the goal");
     await h.restart();
     const recovery = await h.service.recoverActiveGoals({ retryDelaysMs: [] });
-    assert.equal(recovery.results.at(-1).resumed, true, JSON.stringify({ recovery, intent: await h.intent(), warnings: h.warnings }));
-    assert.equal(await h.goalCommands(), commandsBefore + 1, "the goal continues with exactly one native command");
-    await h.service.recoverActiveGoals({ retryDelaysMs: [] });
-    assert.equal(await h.goalCommands(), commandsBefore + 1, "it is never sent twice");
+    assert.equal(recovery.results.at(-1).skipped, true, JSON.stringify(recovery));
+    assert.equal(await h.goalCommands(), commandsBefore, "a restart after Stop sends nothing");
+    // Only the person's Continue resumes it.
+    const read = await h.service.readCanonicalAgentGoal("test", h.options);
+    const resumed = await h.service.updateCanonicalAgentGoal("test", { ...h.options, action: "resume",
+      expectedSegmentId: read.target.segmentId, expectedGoalId: read.goal.id, messageId: "continue-after-stop" });
+    assert.equal(resumed.status, "accepted", JSON.stringify(resumed));
+    assert.equal(await h.goalCommands(), commandsBefore + 1, "Continue resumes it with exactly one native command");
+    assert.equal((await h.service.readCanonicalAgentGoal("test", h.options)).goal.status, "active");
+    assert.equal((await h.intent()).heldByPerson, undefined, "Continue's goal is no longer held");
   });
 });

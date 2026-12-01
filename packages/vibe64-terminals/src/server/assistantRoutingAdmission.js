@@ -1,5 +1,5 @@
 import { readWorkPlan } from "./assistantWorkPlan.js";
-import { workPlanAtPasses, workPlanStep } from "../shared/assistantWorkPlan.js";
+import { workPlanAtPasses, workPlanPausedAt, workPlanPausedStep, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { applyPlanPasses, listSessionPasses, passesListedNote, planReviewPass, readPassRequest } from "./planPasses.js";
 import { sameVibe64AssistantSelection, vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import {
@@ -81,6 +81,23 @@ function waitingForReply(state, input) {
     // A question waits on the turn's delivery; a reported wait holds its next review turn, prepared and unsent.
     ["accepted", "pending"].includes(state.delivery) && (state.awaitingAnswer === true || state.outcome?.decision === "wait");
   return review ? { review: true } : {};
+}
+
+/**
+ * The plan step the person stopped (workPlanPausedStep) that a new message's request keeps paused, unless the message
+ * is their own action on the plan (its Continue, Run again, Restart, a pass they run, Implement plan or the finished
+ * plan's checks): only that starts it again. A paused plan's Review pass waits for it too, so a reply to a review runs
+ * that review alone. A plan no longer at that step (archived, completed, its items reopened) is paused no more. It is
+ * read from the request the message replaces before that request is marked stopped there: replacing a waiting step is
+ * not the person's Stop, and keeps whatever continuation the step has.
+ * @param {object} context the routing context
+ * @param {ReturnType<typeof workPlanPausedStep>} paused the step the replaced request held paused
+ * @param {boolean} ownAction whether the message is the person's own action on the plan
+ */
+async function keptPlanPause(context, paused, ownAction) {
+  if (!paused || ownAction) return null;
+  const plan = await readWorkPlan(context).catch(() => null);
+  return plan?.status === "active" && workPlanPausedAt(workPlanStep(plan), paused) ? paused : null;
 }
 
 /**
@@ -316,6 +333,8 @@ function createAssistantRoutingAdmission({
       const store = context.runtime.store;
       state = await read(store, sessionId);
       if (state?.messageId === input.messageId) refusedBeforeAdmission = false;
+      // The plan step the person stopped, read before a replaceable request is marked stopped below (keptPlanPause).
+      const pausedBefore = state?.messageId !== input.messageId ? workPlanPausedStep(state) : null;
       // A finished plan's question about the whole-project checks: the Yes runs them, any other message ends it.
       const wholeChecks = answerWholeChecks(state, input);
       const { pass: waitingPass = null, review: waitingReview = false } = waitingForReply(state, input);
@@ -499,6 +518,7 @@ function createAssistantRoutingAdmission({
         }
         const answering = Boolean(planPass && waitingPass && planPass.item === waitingPass.item &&
           (!passRequest || passRequest.action === "add"));
+        const planPaused = await keptPlanPause(context, pausedBefore, Boolean(passRequest || hasPlanRevision || wholeChecks.runs));
         // The plan as this request found it: only a plan reviewed or completed
         // during the request moves on to its passes, never one already there.
         // Auto works from its plan; a direct chat only notes it, and an
@@ -514,7 +534,7 @@ function createAssistantRoutingAdmission({
         const reviewReply = waitingReview && mode === "auto" && finishes && !planPass && !planPassNote && !wholeChecks.runs &&
           !hasPlanRevision && plan?.status === "active";
         const reviewing = reviewReply || reviewStart && plan?.status === "active";
-        const reviewPass = reviewing ? await planReviewPass(context, plan, listPasses) : null;
+        const reviewPass = reviewing && !planPaused ? await planReviewPass(context, plan, listPasses) : null;
         let resolvedMode = mode;
         if (explicitTask || planPass || planPassNote || wholeChecks.runs || reviewing) resolvedMode = ["custom", "fix"].includes(mode) ? mode : "senior";
         else if (mode === "auto") resolvedMode = "";
@@ -547,6 +567,7 @@ function createAssistantRoutingAdmission({
           ...(reviewing && !reviewReply ? { planReview: true } : {}),
           ...(reviewPass ? { reviewPass } : {}),
           ...(planPassNote ? { planPassNote } : {}),
+          ...(planPaused ? { planPaused } : {}),
           reason: explicitTask || planPass || reviewing ? "review" : planPassNote ? "conversation" : wholeChecks.runs ? "implementation" : "",
           afterPlan: finishes && !wholeChecks.runs
             ? { planAtAdmission: plan ? { status: plan.status, revision: plan.revision } : null }
