@@ -7,7 +7,8 @@ import test, { after } from "node:test";
 import {
   GITHUB_ACCOUNT_MODE_USER,
   codexCredentialContext,
-  githubCredentialContext
+  githubCredentialContext,
+  resolveGithubHomeForStoredActor
 } from "../../packages/vibe64-execution/src/server/credentialHomes.js";
 import {
   PLAYWRIGHT_BROWSERS_PATH_ENV,
@@ -227,4 +228,48 @@ test("GitHub credential context requires OS username and real home, not email ma
   assert.equal(osUser.toolHomeSource, "/home/ada");
   assert.equal(osUser.uid, 1001);
   assert.equal(osUser.userKey, "ada");
+});
+
+test("GitHub work with no signed-in person, or with a person whose account Vibe64 cannot read, says which", async () => {
+  const userMode = { accountMode: GITHUB_ACCOUNT_MODE_USER };
+  const nobody = githubCredentialContext({}, userMode);
+  assert.equal(nobody.ok, false);
+  assert.equal(nobody.code, "vibe64_os_user_required");
+  assert.equal(nobody.error, "No signed-in person with an account on this machine started this GitHub work, so there is " +
+    "no GitHub sign-in to use for it.");
+  assert.deepEqual(nobody.errors, [{ code: nobody.code, message: nobody.error }]);
+
+  const noHome = githubCredentialContext({ vibe64User: { username: "ada" } }, userMode);
+  assert.equal(noHome.ok, false);
+  assert.equal(noHome.code, "vibe64_credential_home_required");
+  assert.equal(noHome.error, "Vibe64 could not find ada's account on this machine, so it cannot use ada's GitHub sign-in. " +
+    "Try again in a moment; if it keeps happening, the workspace owner can check ada's account.");
+
+  // Ids that are not numbers; an absent id still reads as 0 (normalizeId).
+  const noIds = githubCredentialContext({
+    vibe64User: { gid: "unknown", home: "/home/ada", uid: "unknown", username: "ada" }
+  }, userMode);
+  assert.equal(noIds.ok, false);
+  assert.equal(noIds.code, "vibe64_os_user_identity_required");
+  assert.equal(noIds.error, "Vibe64 could not read the user and group of ada's account on this machine, so it cannot use " +
+    "ada's GitHub sign-in. Try again in a moment; if it keeps happening, the workspace owner can check ada's account.");
+
+  // A session's stored GitHub owner, when the work has none.
+  const unowned = await resolveGithubHomeForStoredActor({ accountMode: GITHUB_ACCOUNT_MODE_USER, env: {}, ownerUserKey: "" });
+  assert.equal(unowned.ok, false);
+  assert.equal(unowned.code, "vibe64_os_user_required");
+  assert.equal(unowned.error, nobody.error);
+  const homeless = await resolveGithubHomeForStoredActor({
+    accountMode: GITHUB_ACCOUNT_MODE_USER,
+    env: {},
+    osUserResolver: async (username) => ({ gid: 1001, home: "", uid: 1001, username }),
+    ownerUserKey: "ada"
+  });
+  assert.equal(homeless.ok, false);
+  assert.equal(homeless.code, "vibe64_credential_home_required");
+  assert.equal(homeless.error, noHome.error);
+
+  for (const refusal of [nobody, noHome, noIds, unowned, homeless]) {
+    assert.doesNotMatch(refusal.error, /OS username|real (?:OS )?home|uid and gid/u, "no refusal names a missing OS username or home");
+  }
 });
