@@ -21,12 +21,13 @@ function licenceError(message, code = "vibe64_publishing_licence_invalid") {
  * Android build tools on this computer: the person reads and accepts Google's
  * Android SDK licence in Vibe64 (never accepted on their behalf), the
  * acceptance is recorded in their own publishing folder, and only then are the
- * pinned JDK and SDK downloaded into the toolchains folder (a user cache folder,
- * never a system location).
+ * pinned JDK and SDK downloaded into the toolchains folder (in the editor's
+ * private state unless the person names another, never a system location).
  * @param {object} dependencies
  * @param {string} dependencies.personalRoot
  * @param {string} dependencies.toolchainsRoot
  * @param {import("@jskit-ai/kernel/server/types").RuntimeEnv} dependencies.baseEnvironment JAVA_HOME, ANDROID_HOME and the PATH the tools are found on
+ * @param {() => Promise<string>} dependencies.tempFolder the caller's private temporary folder, where sdkmanager's home is made
  * @param {() => string} [dependencies.now]
  * @param {typeof androidSdkLicence} [dependencies.fetchLicence]
  * @param {{ installJdk: typeof installJdk, installAndroidSdk: typeof installAndroidSdk }} [dependencies.installers]
@@ -36,6 +37,7 @@ function createToolchainManager({
   personalRoot,
   toolchainsRoot,
   baseEnvironment,
+  tempFolder,
   now = () => new Date().toISOString(),
   fetchLicence = androidSdkLicence,
   installers = { installJdk, installAndroidSdk },
@@ -108,7 +110,13 @@ function createToolchainManager({
       try {
         const jdk = await installers.installJdk({ directory: toolchainsRoot, baseEnvironment });
         install = { ...install, message: "Downloading the Android SDK…" };
-        await installers.installAndroidSdk({ directory: androidHome, acceptance: recorded, javaHome: jdk.javaHome, baseEnvironment });
+        await installers.installAndroidSdk({
+          directory: androidHome,
+          acceptance: recorded,
+          javaHome: jdk.javaHome,
+          baseEnvironment,
+          tempRoot: await tempFolder()
+        });
         install = { ...install, status: "done", finishedAt: now(), message: "Android build tools are ready." };
       } catch (error) {
         install = { ...install, status: "failed", finishedAt: now(), message: error?.message || "The download failed." };

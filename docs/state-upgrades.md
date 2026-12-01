@@ -2968,6 +2968,60 @@ Vibe64 and every session process stopped. Focused evidence:
 Putting the release before back after this upgrade: it does not start (the
 ledger is newer, or records this upgrade begun).
 
+## The publishing store in the private state (`20261203-publishing-private-store`)
+
+Until this release, Publishing kept the person's publishing store below the
+state root, in `publishing/`: `keys/keys.age` (their npm, PyPI and GitHub tokens
+and Android install keys, sealed with their passphrase), its
+`keys/keys-index.json` and `licences.json` (their Android SDK licence
+acceptance). Every session, agent and Preview reads the state root as the
+editor's own account, so any of them could copy the keys file and guess the
+passphrase offline. This release keeps the store in the editor's private state,
+`editor-private/publishing/` (`publishingRoots` in Publishing's `service.js`;
+`VIBE64_PUBLISHING_HOME` still names another folder), and this upgrade, after
+`20261203-session-secret-values`, moves an earlier release's store there whole,
+by one rename on the same filesystem, never by copy (`movePublishingStore`,
+`privateStores.js`).
+
+Every path in the store is checked by `lstat` first: a link, a special file, a
+plain file with a second name, an entry on another filesystem than the editor's
+private state (a mount point, which a rename would carry along unmoved), or
+`editor-private/publishing` already there refuses the move, in the check and the
+apply alike, naming each, and nothing changes. A link where `publishing` itself
+or `editor-private` should be is refused, never followed. The apply then gives
+each folder mode `0700` and each file `0600`, and renames the folder. An apply
+stopped at any point leaves the store whole in one place: before the rename the
+next apply gives the modes again and renames it; after it, the next finds
+nothing left to move. Nothing is read, so it keeps no backup. State without a
+publishing store has nothing to move, and nothing is made.
+
+Cost: one `lstat` and one `chmod` per entry in the store (two folders and three
+files as Publishing writes it) and one `rename`; it reads no file.
+Measured (`privateStoresBounds.unit.test.js`): with a sparse 1 GiB keys file
+beside 5,000 session files and GBs of archives that never move (2.9 GiB in
+all), the check read 5,842 bytes and the apply 18,267, against 5,841 and 18,266
+on a small workspace, writing nothing to disk, in 1 ms and 5 ms.
+
+Run it as the OS user that owns the state, with Vibe64 and every session process
+stopped. Focused evidence: `publishingPrivateStoreUpgrade.unit.test.js`,
+`privateStoresBounds.unit.test.js` and `stateUpgrades.unit.test.js`.
+
+Putting the release before back after this upgrade: it does not start (the
+ledger is newer, or records this upgrade begun).
+
+The same release keeps the publishing toolchains (Java, the Android SDK and the
+Python upload tools, which the editor runs itself with a token or an install key
+at hand) in `editor-private/publishing-toolchains/`, and the throwaway homes
+those tools get in `editor-private/publishing-tmp/`, rather than in
+`~/.cache/vibe64/publishing/toolchains` and the process's `TMPDIR`, which every
+session writes. Nothing moves them: the old
+`~/.cache/vibe64/publishing/toolchains` folder is left where it is, nothing reads
+it any more, and it can be deleted. The Packages page shows the Android build
+tools and the Python tools as not set up until the person sets them up again,
+which downloads them into the new place. `VIBE64_PUBLISHING_TOOLCHAINS` still
+names another folder, and the build cache stays in
+`~/.cache/vibe64/publishing/build-cache`.
+
 ## Auto plan handoff (no upgrade)
 
 The saved Auto request (`assistant_routing_request`, schema version 7) may hold

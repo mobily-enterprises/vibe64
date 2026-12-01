@@ -1271,7 +1271,10 @@ test("every unit pins the folders above the daemon's private state, so no sessio
   assert.ok(unit.includes("InaccessiblePaths=-/home/daemon/.local/state/vibe64/editor-private"), unit.join("\n"));
   const source = await helperSource();
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
-  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : editorPrivateStateLines\(owner\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+  // A unit whose request names a view hides the daemon's whole home instead, the private state with it, and binds back
+  // nothing in it (executionView.js, executionView.unit.test.js).
+  assert.match(args, /\.\.\.\(stagingAccount \|\| view \? \[\] : editorPrivateStateLines\(owner\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+  assert.match(args, /\.\.\.\(view \? executionViewLines\(owner, view, \{ cwd, gid: groupId, sessionTemp, settings \}\) : \[\]\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 
 // A unit hides and pins folders only while they are there, so root makes them, where they are missing, before it
@@ -1316,7 +1319,8 @@ test("every unit hides the editor's payload folder and pins the folder above it"
   ]) assert.ok(unit.includes(line), `${line}\n${unit.join("\n")}`);
   const source = await helperSource();
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
-  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedExecutionPayloadFolderLines\(owner\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+  // A viewed unit's workspace is an empty folder of its own, the payload folder hidden with it (executionView.js).
+  assert.match(args, /\.\.\.\(stagingAccount \|\| view \? \[\] : managedExecutionPayloadFolderLines\(owner\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 
 // Two more folders of the workspace hold what the editor alone may read, and both are the daemon's, as every session
@@ -1365,7 +1369,8 @@ test("no unit sees the workspace's Staging area, and of its services each sees o
   const source = await helperSource();
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : stagingWorkspaceAreaLines\(owner, settings\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
-  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedServicesLines\(owner, \{ serviceFolder, sessionFolders \}\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+  // A viewed unit gets back none of the folders sessions use whole, only what its view names.
+  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedServicesLines\(owner, \{ serviceFolder, sessionFolders: view \? \[\] : sessionFolders \}\)\)\s*\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 
 // Two more places hold what only one unit may read, and every session runs as the daemon that owns them: the values a

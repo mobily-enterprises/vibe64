@@ -39,6 +39,14 @@
 // checks before anything moves (a link, a special file, a second name, another filesystem, or a place already taken is
 // refused, naming each), file by file: each is in one place or the other, and an apply stopped part way moves the rest.
 //
+// The person's publishing store: the folder Publishing kept below the state root until 3 Dec 2026 (publishing/, with
+// keys/keys.age, the npm, PyPI and GitHub tokens and Android signing keys sealed with the person's passphrase, its
+// keys-index.json and licences.json), which a session could copy to guess the passphrase offline, and keeps since as
+// publishing/ in the editor's private state. 20261203-publishing-private-store renames it there whole: every path in
+// it is checked by lstat first (a link, a special file, a second name or an entry on another filesystem anywhere in it,
+// or its place there already taken, is refused, naming each), and each folder and file gets the editor's mode before
+// the one rename, so an apply stopped at any point leaves the store whole in one place, which the next apply finishes.
+//
 // No value is ever reported, only paths.
 
 import { constants as fsConstants } from "node:fs";
@@ -60,6 +68,7 @@ const ARCHIVES_FOLDER = "project-archives";
 const ARCHIVES_BUILDING_FOLDER = "project-archives-building";
 const PRIVATE_STATE_PART = "private-state";
 const PRACTICE_ARCHIVES_FOLDER = path.join("training", "practice-archives");
+const PUBLISHING_FOLDER = "publishing";
 
 /** An apply's step hook when none is given: a test's hook stops an apply after a step. */
 async function noStep() {}
@@ -290,10 +299,14 @@ function finishedLifecycle(lifecycle) {
 
 /**
  * Every folder and file below the folder at relative (below the state root), to move whole. A link, a special file or
- * a plain file with a second name anywhere in it is refused.
+ * a plain file with a second name anywhere in it is refused, and so is an entry on another filesystem than dev, when
+ * given (a mount point inside the folder, which a rename would carry along, never moving its contents).
+ * @param {{ systemRoot: string, refused: string[], seen: Array<[string, string]> }} ctx
+ * @param {string} relative
+ * @param {{ dev?: number | null }} [options]
  * @returns {Promise<{ folders: string[], files: string[] }>} each relative to that folder
  */
-async function treeEntries(ctx, relative) {
+async function treeEntries(ctx, relative, { dev = null } = {}) {
   const folders = [];
   const files = [];
   const walk = async inside => {
@@ -301,6 +314,10 @@ async function treeEntries(ctx, relative) {
     for (const name of (await readdir(folder)).sort()) {
       const child = path.join(inside, name);
       const info = await lstat(path.join(folder, name));
+      if (dev !== null && info.dev !== dev) {
+        ctx.refused.push(`${path.join(relative, child)}: on another filesystem than the editor's private state`);
+        continue;
+      }
       if (info.isDirectory()) {
         ctx.seen.push([path.join(folder, name), fingerprint(info)]);
         folders.push(child);
@@ -934,10 +951,63 @@ async function moveArchivedLearnTranscripts(systemRoot, { apply = true, report =
   return { moved: files.length };
 }
 
+/**
+ * Moves the person's publishing store, publishing/ below the state root, whole into the editor's private state (the
+ * check, with apply false, changes nothing), as this file's header says: every path in it is checked first, and a
+ * refusal names each and changes nothing. afterStep(label) runs after each step of an apply (the modes, the rename),
+ * where a test stops it.
+ * @param {string} systemRoot
+ * @param {{ apply?: boolean, report?: (level: string, message: string) => void,
+ *   afterStep?: (label: string) => Promise<void> | void }} [options]
+ * @returns {Promise<{ moved: number }>}
+ */
+async function movePublishingStore(systemRoot, { apply = true, report = () => {}, afterStep = noStep } = {}) {
+  systemRoot = requireSystemRoot(systemRoot);
+  const from = path.join(systemRoot, PUBLISHING_FOLDER);
+  const store = await entryAt(from);
+  if (!store) {
+    report("info", "No publishing store below the state root; nothing moves.");
+    return { moved: 0 };
+  }
+  const ctx = planningContext(systemRoot);
+  const to = privateStatePath(systemRoot, PUBLISHING_FOLDER);
+  let tree = { folders: [], files: [] };
+  if (!store.isDirectory()) {
+    ctx.refused.push(`${PUBLISHING_FOLDER}: ${kindProblem(store)}`);
+  } else {
+    const target = await privateFolder(systemRoot) ?? await lstat(systemRoot);
+    if (store.dev !== target.dev) ctx.refused.push(`${PUBLISHING_FOLDER}: on another filesystem than the editor's private state`);
+    else tree = await treeEntries(ctx, PUBLISHING_FOLDER, { dev: target.dev });
+    if (await entryAt(to)) {
+      ctx.refused.push(`${PUBLISHING_FOLDER}: its place in the editor's private state (${path.relative(systemRoot, to)}) is taken`);
+    }
+  }
+  if (ctx.refused.length) {
+    throw refusal(ctx.refused, "where the publishing store moves are not plain files and folders of one name on the editor's " +
+      "private state's filesystem, or its place there is taken");
+  }
+  report("info", `The publishing store (${tree.folders.length + 1} folder(s), ${tree.files.length} file(s)) to move into ` +
+    "the editor's private state by rename.");
+  if (!apply) return { moved: 0 };
+  await setMode(systemRoot, from, FOLDER_MODE, report);
+  for (const folder of tree.folders) await setMode(systemRoot, path.join(from, folder), FOLDER_MODE, report);
+  for (const file of tree.files) await setMode(systemRoot, path.join(from, file), FILE_MODE, report);
+  await afterStep("move: modes");
+  await makePrivateFolder(path.dirname(to));
+  await requireSame(systemRoot, from, store);
+  await renameInto(systemRoot, from, to);
+  await syncDirectory(systemRoot);
+  await syncDirectory(path.dirname(to));
+  report("info", "Moved the publishing store into the editor's private state by rename; nothing was copied.");
+  await afterStep("move: renamed");
+  return { moved: 1 };
+}
+
 export {
   ARCHIVES_BUILDING_FOLDER,
   moveArchivedLearnTranscripts,
   moveFormerStores,
+  movePublishingStore,
   privateProjectRoot,
   privateStatePath,
   removeFormerCopies

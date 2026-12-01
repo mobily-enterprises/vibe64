@@ -10,12 +10,14 @@ import * as stateUpgrades from "../../packages/vibe64-core/src/server/stateUpgra
 // move (20261201) renames: on a workspace with GBs of archives and backups and thousands of files, its check and
 // apply read no file's contents, so the bytes they read, their memory and their time stay those of a small one. The
 // removal of release 20's old copies (20261202) deletes them unread, from its record. Release 20's copy read every byte
-// about seven times, and its removal three: 4 min 42 s and 13 GB of page cache on a hosted workspace.
+// about seven times, and its removal three: 4 min 42 s and 13 GB of page cache on a hosted workspace. The publishing
+// store's move (20261203-publishing-private-store) renames one folder, after an lstat of each entry in it.
 const MOVE_ID = "20261201-private-secret-stores";
 const REMOVAL_ID = "20261202-former-secret-stores-removed";
 const TRANSCRIPTS_ID = "20261203-archived-learn-transcripts";
 // The sessions' given values' move follows; sessionSecretsUpgrade.unit.test.js bounds its owner against real session records.
 const VALUES_ID = "20261203-session-secret-values";
+const PUBLISHING_ID = "20261203-publishing-private-store";
 const moveSessionSecretValues = async () => {};
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
@@ -123,7 +125,7 @@ test("the stores' move reads, holds and takes the same on a workspace with GBs o
     const w = await workspace(t, large);
     const check = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, report() {}, moveSessionSecretValues }));
     const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {}, moveSessionSecretValues }));
-    assert.deepEqual(apply.result.applied, [MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID]);
+    assert.deepEqual(apply.result.applied, [MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID]);
     runs[name] = { check, apply, files: w.files.length, bytes: w.bytes };
   }
   const summary = JSON.stringify(Object.fromEntries(Object.entries(runs).map(([name, { check, apply, files, bytes }]) =>
@@ -143,7 +145,7 @@ test("the removal of release 20's old copies reads only its record, however much
   for (const [name, large] of [["small", false], ["large", true]]) {
     const w = await copiedByRelease20(t, large);
     const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {}, moveSessionSecretValues }));
-    assert.deepEqual(apply.result.applied, [REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID]);
+    assert.deepEqual(apply.result.applied, [REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID]);
     runs[name] = apply;
   }
   const summary = JSON.stringify(Object.fromEntries(Object.entries(runs).map(([name, run]) =>
@@ -151,5 +153,55 @@ test("the removal of release 20's old copies reads only its record, however much
   for (const name of ["small", "large"]) assert.ok(runs[name].read < READ_BOUND, `${name}: ${summary}`);
   assert.ok(runs.large.read - runs.small.read < READ_GROWTH, `read grows: ${summary}`);
   assert.ok(runs.large.ms < LARGE_APPLY_MS, `large removal time: ${summary}`);
+  t.diagnostic(summary);
+});
+
+/**
+ * A workspace whose ledger waits only for the publishing store's move, small or large: the store as publishing writes it
+ * (its keys file, sparse GBs in the large one, its index and the licences), beside thousands of files and GBs of
+ * archives that never move.
+ */
+async function publishingWorkspace(t, large) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-publishing-store-bounds-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const systemRoot = path.join(root, "state");
+  await stateUpgrades.recordStateUpgradeBaseline({ systemRoot, report() {} });
+  const ledgerPath = path.join(systemRoot, "editor-private/upgrades/applied.json");
+  const ledger = JSON.parse(await readFile(ledgerPath, "utf8"));
+  ledger.applied = ledger.applied.slice(0, ledger.applied.findIndex(entry => entry.id === PUBLISHING_ID));
+  await writeFile(ledgerPath, JSON.stringify(ledger));
+  const scale = large ? { keys: GiB, beside: 5000, archives: 30 } : { keys: 4096, beside: 3, archives: 1 };
+  await sparse(systemRoot, "publishing/keys/keys.age", scale.keys);
+  await put(systemRoot, "publishing/keys/keys-index.json", JSON.stringify({ contract: "vibe64.publishing-keys-index.v1", entries: [] }));
+  await put(systemRoot, "publishing/licences.json", JSON.stringify({ contract: "vibe64.publishing-licences.v1", accepted: [] }));
+  for (let index = 0; index < scale.beside; index += 1) {
+    await put(systemRoot, `projects/k0/sessions/s${index}/record.json`, "{\"stays\":true}");
+  }
+  for (let index = 0; index < scale.archives; index += 1) {
+    await sparse(systemRoot, `editor-private/project-archives/p${index}/20261101T10000${index}000Z-p${index}/runtime-state.tgz`,
+      large ? 64 * MiB : MiB);
+  }
+  return { systemRoot, bytes: large ? GiB + 30 * 64 * MiB : 0 };
+}
+
+test("the publishing store's move reads, holds and takes the same with a GB keys file beside thousands of files as on a small workspace", async t => {
+  const runs = {};
+  for (const [name, large] of [["small", false], ["large", true]]) {
+    const w = await publishingWorkspace(t, large);
+    const check = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, report() {}, moveSessionSecretValues }));
+    const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {}, moveSessionSecretValues }));
+    assert.deepEqual(check.result.pending, [PUBLISHING_ID]);
+    assert.deepEqual(apply.result.applied, [PUBLISHING_ID]);
+    runs[name] = { check, apply, bytes: w.bytes };
+  }
+  const summary = JSON.stringify(Object.fromEntries(Object.entries(runs).map(([name, { check, apply, bytes }]) =>
+    [name, { gib: bytes / GiB, checkRead: check.read, applyRead: apply.read, applyDisk: apply.disk,
+      checkMs: Math.round(check.ms), applyMs: Math.round(apply.ms) }])));
+  for (const phase of ["check", "apply"]) {
+    for (const name of ["small", "large"]) assert.ok(runs[name][phase].read < READ_BOUND, `${name} ${phase}: ${summary}`);
+    assert.ok(runs.large[phase].read - runs.small[phase].read < READ_GROWTH, `${phase} read grows: ${summary}`);
+  }
+  assert.ok(runs.large.apply.maxRssBytes - runs.small.check.maxRssBytes < MEMORY_GROWTH, `memory grows: ${summary}`);
+  assert.ok(runs.large.apply.ms < LARGE_APPLY_MS, `large apply time: ${summary}`);
   t.diagnostic(summary);
 });

@@ -5,3 +5,4 @@ export {
   installAndroidSdk
 } from "./androidSdk.js";
 export { findJdk, installJdk } from "./jdk.js";
+export { installTwine } from "./twine.js";

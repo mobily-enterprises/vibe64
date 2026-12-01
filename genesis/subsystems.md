@@ -472,7 +472,7 @@ orchestration (prepare a version change for Save, plan, preflight, dry run,
 the person's own confirmation, build once, tag the saved commit, fan out and
 read back), publishing targets and release history kept as local project state, and
 the person's publishing keys, recovery kit and toolchain licence acceptance in
-their own Vibe64 folder. Assistants may read, prepare, plan, dry-run and ask;
+the editor's private state. Assistants may read, prepare, plan, dry-run and ask;
 only the person's page request confirms. It composes the host-neutral building
 blocks in `packages/vibe64-packaging` (including the passphrase key store and
 recovery kit) and
@@ -480,8 +480,15 @@ the Packaging contract owned by the Genesis boundary.
 
 It keeps files rather than tables: project runtime `publishing/` (targets,
 release history, confirmations, verification and build results) and the
-personal `publishing/` folder (the age-encrypted keys file and its index, and
-licence acceptances). Preflight's toolchain check, version suggestions and each
+personal store, `editor-private/publishing/` below the state root (the
+age-encrypted keys file and its index, and licence acceptances), which no
+session, agent or Preview can read; `20261203-publishing-private-store` moved it
+there from the state root's `publishing/`. Beside it in the private state are
+the toolchains (`publishing-toolchains/`: the JDK, the Android SDK and the
+Python upload tools, installed outside every unit) and `publishing-tmp/`, where
+each tool the editor runs with a token or an install key gets its throwaway
+home; the build cache, which only Stage 1 builds use inside units, stays in the
+cache folder (`~/.cache/vibe64/publishing/build-cache`). Preflight's toolchain check, version suggestions and each
 target's latest outcome look through the whole release history, not only its
 newest records, so dry runs never push the last successful release out of
 view; the history store reads each record file once per process. It reads the
@@ -1080,7 +1087,7 @@ Owns the project's saved versions record (`savedVersions.js`, `@local/vibe64-cor
 
 Owns the session timeline (`sessionTimeline.js`) and its reader, `vibe64 timeline` (`sessionTimelineCli.js`): one bounded, private JSON-lines file per session under `<projectRuntimeRoot>/timeline/`, holding event metadata only; it makes only that folder, never a removed project's runtime folder. Each package records its own events through it (Sessions the browser connections, Terminals the turns, conversations, engine processes and server stop, AI tasks their windows, and the route wrapper here the failed session requests); none reads it back.
 
-Owns where the stores that may hold secrets live (`privateStores.js`, `@local/vibe64-core/server/privateStores`): AI connection keys, Development Env values, Colleague's transcripts, archived Learn transcripts, the state upgrades' backups and finished project archives are in the editor's private state (`<systemRoot>/editor-private`), each store a folder of its own holding the paths it had below the state root, through `privateStatePath` and `privateProjectRoot`; it moves what earlier editors kept below the state root by rename on the same filesystem, never a copy (`moveFormerStores`: the backups' folder and each finished bundle whole, the other stores' files gathered once into a fixed-name folder renamed into place whole, a link, a special file, a second name or another filesystem refused by name), run by `20261201-private-secret-stores` and the editor's start; and deletes, unread, the old copies release 20's copy recorded, gathering by rename what its archiver left part way (`removeFormerCopies`), run by `20261202-former-secret-stores-removed`; and moves each archived Learn transcript Training kept in its practice archive bundle below the state root to the same path in the private state, by rename, refusing as the stores' move does (`moveArchivedLearnTranscripts`), run by `20261203-archived-learn-transcripts`. Each store's owner reads and writes only there; engine homes and runtime folders stay where the engines run.
+Owns where the stores that may hold secrets live (`privateStores.js`, `@local/vibe64-core/server/privateStores`): AI connection keys, Development Env values, Colleague's transcripts, archived Learn transcripts, the state upgrades' backups, finished project archives and the person's publishing store are in the editor's private state (`<systemRoot>/editor-private`), each store a folder of its own holding the paths it had below the state root, through `privateStatePath` and `privateProjectRoot`; it moves what earlier editors kept below the state root by rename on the same filesystem, never a copy (`moveFormerStores`: the backups' folder and each finished bundle whole, the other stores' files gathered once into a fixed-name folder renamed into place whole, a link, a special file, a second name or another filesystem refused by name), run by `20261201-private-secret-stores` and the editor's start; and deletes, unread, the old copies release 20's copy recorded, gathering by rename what its archiver left part way (`removeFormerCopies`), run by `20261202-former-secret-stores-removed`; and moves each archived Learn transcript Training kept in its practice archive bundle below the state root to the same path in the private state, by rename, refusing as the stores' move does (`moveArchivedLearnTranscripts`), run by `20261203-archived-learn-transcripts`; and moves the person's publishing store Publishing kept below the state root (`publishing/`) whole into the private state by one rename, every path in it checked first and refused as the stores' move refuses, each folder 0700 and file 0600 (`movePublishingStore`), run by `20261203-publishing-private-store`. Each store's owner reads and writes only there; engine homes and runtime folders stay where the engines run.
 
 Owns the planned restart reader (`plannedRestart.js`, `plannedRestartNotice.js`): the host's notice file and its validity rules, the one list of crucial operations and their refusal, and each notice's durable record under `<systemRoot>/planned-restarts/`. Each owner refuses its own crucial operation through it; Terminals steers the running AI turns and resumes them, Studio Health serves the banner's status, and a host gates its own operations through the `vibe64.planned-restart` token.
 

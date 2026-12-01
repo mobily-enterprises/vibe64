@@ -107,6 +107,9 @@ stored outside that source under the real OS user's state directory:
     training/practice-archives/  # archived lessons' teacher conversations
     upgrades/         # the state upgrade ledger, its lock and backups
     project-archives/ # finished project archives
+    publishing/       # the person's publishing keys file and licence acceptances
+    publishing-toolchains/ # Java, the Android SDK and twine, which the editor runs itself
+    publishing-tmp/   # the publishing tools' throwaway homes
 ```
 
 A host that serves several owners passes explicit roots (`systemRoot`,

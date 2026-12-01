@@ -26,8 +26,8 @@
 //   programs, its attachments).
 // Of the workspace's services folder such a unit gets back no folder whole, unlike every other unit (which gets the
 // folders the host's settings name for sessions: OpenCode's, every project's SQLite databases, every session's and every
-// Staging application's speech tokens), only what the editor names: a folder sessions use whole (a project's SQLite
-// databases) or below one the folder of its own session's resources (its speech token's), never a managed service's.
+// Staging application's speech tokens), only what the editor names below one: sqlite/<database>/, one database's own
+// folder, and the folder of its own session's resources (its speech token's), never a managed service's.
 // (Not what its environment names: a session's own command passes its environment on.)
 // Before it is bound each named folder is checked: below a hidden folder (one that is not is in view anyway and stays
 // as it is), reached through no link from there, the daemon's own, and neither in nor above the editor's private state,
@@ -48,7 +48,7 @@ import { MANAGED_EXECUTION_PAYLOAD_PARTS, managedExecutionWorkspaceRoot } from "
 import { ensureOwnedFolders } from "./hostFiles.js";
 import { helperRuntimePackRoot } from "./hostSettings.js";
 import { SESSION_SECRETS_FOLDER } from "./sessionSecrets.js";
-import { managedServiceFolders, sessionServiceFolders } from "./workspaceHiddenFolders.js";
+import { managedServiceFolders } from "./workspaceHiddenFolders.js";
 
 // The kinds of execution a view may name: the code of a project and its packages. An engine's unit keeps the daemon's
 // home.
@@ -137,16 +137,19 @@ function boundPath(candidate, { file = false, forbidden, roots, uid }) {
 
 /**
  * `candidate`, when it may be bound as a folder of the workspace's services: never the services folder or above it,
- * nothing of a managed service's folder (its data, its administrator's password), and a folder directly below it whole
- * only when the host's settings name it for sessions (a project's SQLite databases); below one, the folder of one
- * session's own resources (its speech token's), which the editor names.
+ * nothing of a managed service's folder (its data, its administrator's password), and no folder directly below it
+ * whole, which holds every project's or every session's: a viewed unit gets back only sqlite/<database>/ (one
+ * database's own folder) and the folder of its own session's resources (its speech token's), which the editor names.
+ * A database in the folder's old layout, directly in sqlite/, so starts nothing rather than show every database.
  */
-function serviceBind(candidate, { managed, root, session }) {
+function serviceBind(candidate, { managed, root }) {
   if (candidate === root || inside(candidate, root)) throw viewRefusal(`${candidate} is or holds the workspace's services folder.`);
   if (!inside(root, candidate)) return candidate;
   const [folder, ...below] = path.relative(root, candidate).split(path.sep);
   if (managed.includes(folder)) throw viewRefusal(`${candidate} is a managed service's.`);
-  if (!below.length && !session.includes(folder)) throw viewRefusal(`${candidate} is a whole service folder no session uses.`);
+  if (!below.length) {
+    throw viewRefusal(`${candidate} is a whole service folder, every project's or session's: a view names one database's or one session's folder below it.`);
+  }
   return candidate;
 }
 
@@ -202,7 +205,7 @@ function executionViewLines(owner, view, { cwd = "", gid, sessionTemp = "", sett
     path.join(workspace, ...MANAGED_EXECUTION_PAYLOAD_PARTS),
     path.join(workspaceTemp, SESSION_SECRETS_FOLDER)
   ];
-  const services = { managed: managedServiceFolders(settings), root: path.join(workspace, "services"), session: sessionServiceFolders(settings) };
+  const services = { managed: managedServiceFolders(settings), root: path.join(workspace, "services") };
   const check = (candidate, file = false) => boundPath(serviceBind(candidate, services), { file, forbidden, roots, uid: owner.uid });
   const writable = [
     ...[...HOME_WRITABLE, ...sessionHomeFolders(settings)].map((name) => check(path.join(home, name))),

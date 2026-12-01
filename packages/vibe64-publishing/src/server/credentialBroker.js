@@ -45,6 +45,8 @@ function plainProof(proof) {
  * @param {AgeStore} dependencies.keys
  * @param {PublishingPackaging} dependencies.packaging
  * @param {import("@jskit-ai/kernel/server/types").RuntimeEnv} dependencies.baseEnvironment PATH, home and locale for the GitHub CLI and a destination's dry-run and upload tools
+ * @param {() => Promise<string>} dependencies.tempFolder the caller's private temporary folder, where each credential
+ *   file and each tool's throwaway home (a registry token in its configuration) is made, never the process's TMPDIR
  * @param {() => string} [dependencies.now]
  * @param {string} [dependencies.ghCommand]
  */
@@ -52,6 +54,7 @@ function createCredentialBroker({
   keys,
   packaging,
   baseEnvironment,
+  tempFolder,
   now = () => new Date().toISOString(),
   ghCommand = "gh"
 }) {
@@ -128,20 +131,24 @@ function createCredentialBroker({
 
   async function facts({ targets = [], toolchains = {} } = {}) {
     const result = {};
+    const tempRoot = await tempFolder();
     for (const target of targets) {
-      Object.assign(result, await packaging.gatherCredentialFacts({ targets: [target], obtainCredential: obtainFor(target), toolchains }));
+      const obtainCredential = obtainFor(target);
+      Object.assign(result, await packaging.gatherCredentialFacts({ targets: [target], obtainCredential, toolchains, tempRoot }));
     }
     return result;
   }
 
   async function dryRun({ target, version, artifacts, toolchains = {} }) {
     const destination = packaging.vibe64Destination(target.destination);
+    const tempRoot = await tempFolder();
     return packaging.withStageCredentials(
       {
         credentials: destination.credentials,
-        obtainCredential: obtainFor(target)
+        obtainCredential: obtainFor(target),
+        tempRoot
       },
-      (credentials) => destination.dryRun({ target, version, artifacts, credentials, baseEnvironment, toolchains })
+      (credentials) => destination.dryRun({ target, version, artifacts, credentials, baseEnvironment, toolchains, tempRoot })
     );
   }
 
@@ -155,6 +162,7 @@ function createCredentialBroker({
       obtainCredential: obtainFor(target),
       baseEnvironment,
       toolchains,
+      tempRoot: await tempFolder(),
       now
     });
   }
@@ -172,6 +180,7 @@ function createCredentialBroker({
     return packaging.generateSideloadKey({
       javaHome,
       commonName: appName || target.package,
+      tempRoot: await tempFolder(),
       sink: async ({ keystore, password, certificateSha256 }) => {
         const value = Buffer.from(JSON.stringify({ keystore: keystore.toString("base64"), password: password.toString("utf8") }), "utf8");
         try {
