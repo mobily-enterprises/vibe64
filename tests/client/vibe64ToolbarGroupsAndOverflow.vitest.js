@@ -90,39 +90,39 @@ describe("session header status chips", () => {
     names: 600,
     namesMinimum: 200,
     room,
-    statuses: ["approvals", "need-help", "secret-questions"].map((id) => ({ id, width: 100 }))
+    statuses: ["approvals", "secret-questions"].map((id) => ({ id, width: 100 }))
   });
 
   it("keeps every status chip and action in the header while all fit at full width", () => {
-    expect(layout(600 + 300 + 5 * ACTION)).toEqual({
+    expect(layout(600 + 200 + 5 * ACTION)).toEqual({
       actions: { inline: SESSION_HEADER_ACTION_PRIORITY, overflow: [] },
-      statuses: { inline: ["approvals", "need-help", "secret-questions"], overflow: [] }
+      statuses: { inline: ["approvals", "secret-questions"], overflow: [] }
     });
   });
 
   it("keeps the status chips whole while each fits beside the names at their smallest and Session actions", () => {
-    // 200 + 42 + 3 × 100 = 542: all three stay whole, the names give way, and every action waits in Session actions.
-    expect(layout(542)).toEqual({
+    // 200 + 42 + 2 × 100 = 442: both stay whole, the names give way, and every action waits in Session actions.
+    expect(layout(442)).toEqual({
       actions: { inline: [], overflow: SESSION_HEADER_ACTION_PRIORITY },
-      statuses: { inline: ["approvals", "need-help", "secret-questions"], overflow: [] }
+      statuses: { inline: ["approvals", "secret-questions"], overflow: [] }
     });
     // One pixel less and private values asked, the last, waits in Session actions too.
-    expect(layout(541).statuses).toEqual({ inline: ["approvals", "need-help"], overflow: ["secret-questions"] });
-    expect(layout(200 + ACTION + 99).statuses).toEqual({ inline: [], overflow: ["approvals", "need-help", "secret-questions"] });
+    expect(layout(441).statuses).toEqual({ inline: ["approvals"], overflow: ["secret-questions"] });
+    expect(layout(200 + ACTION + 99).statuses).toEqual({ inline: [], overflow: ["approvals", "secret-questions"] });
   });
 
   it("keeps actions in priority order beside the full names and the kept chips", () => {
-    // 600 + 300 = 900 for names and chips, then Session actions and two actions.
-    expect(layout(900 + 3 * ACTION)).toEqual({
+    // 600 + 200 = 800 for names and chips, then Session actions and two actions.
+    expect(layout(800 + 3 * ACTION)).toEqual({
       actions: { inline: ["temporary-ai", "renew"], overflow: ["pin", "pull-request", "prepare-workspace"] },
-      statuses: { inline: ["approvals", "need-help", "secret-questions"], overflow: [] }
+      statuses: { inline: ["approvals", "secret-questions"], overflow: [] }
     });
   });
 
   it("keeps every status chip when no action is available and all fit", () => {
-    expect(layout(900, [])).toEqual({
+    expect(layout(800, [])).toEqual({
       actions: { inline: [], overflow: [] },
-      statuses: { inline: ["approvals", "need-help", "secret-questions"], overflow: [] }
+      statuses: { inline: ["approvals", "secret-questions"], overflow: [] }
     });
   });
 

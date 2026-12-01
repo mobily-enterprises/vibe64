@@ -71,30 +71,6 @@
     >
       <span class="studio-autopilot__status-label">{{ mainChatApprovals.waitingCount }} waiting</span>
     </v-chip>
-    <!-- The session's Need help, until it's cleared: it says when nobody has answered for a while. -->
-    <v-chip
-      v-if="needHelp"
-      class="studio-autopilot__need-help-chip studio-autopilot__header-fixed"
-      :class="{ 'studio-autopilot__header-fixed--away': headerStatus.overflow.includes('need-help') }"
-      :color="needHelp.color"
-      variant="tonal"
-      size="small"
-      prepend-icon="$support"
-      :aria-label="`${needHelp.label}. ${needHelp.title}`"
-      :title="needHelp.title"
-      data-vibe64-need-help
-      data-vibe64-header-status="need-help"
-      @click="needHelpOpen = true"
-    >
-      <span class="studio-autopilot__status-label">{{ needHelp.label }}</span>
-    </v-chip>
-    <Vibe64NeedHelpDialog
-      v-if="needHelpOpen && props.session?.sessionId && readRefOrGetterValue(props.sessionsApiPath)"
-      :session="props.session"
-      :sessions-api-path="readRefOrGetterValue(props.sessionsApiPath)"
-      @close="needHelpOpen = false"
-      @changed="props.refreshSessionData()"
-    />
     <!-- The private values the session's AI asks for, until each is given or declined. -->
     <v-chip
       v-if="secretQuestions"
@@ -227,16 +203,6 @@
             @click="revealApprovals"
           />
           <v-list-item
-            v-if="headerStatus.overflow.includes('need-help')"
-            :base-color="needHelp.color"
-            class="studio-autopilot__session-action-item"
-            data-vibe64-header-status-item="need-help"
-            prepend-icon="$support"
-            :subtitle="needHelp.title"
-            :title="needHelp.label"
-            @click="needHelpOpen = true"
-          />
-          <v-list-item
             v-if="headerStatus.overflow.includes('secret-questions')"
             base-color="warning"
             class="studio-autopilot__session-action-item"
@@ -303,8 +269,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import Vibe64NeedHelpDialog from "./Vibe64NeedHelpDialog.vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Vibe64SecretQuestionDialog from "./Vibe64SecretQuestionDialog.vue";
 import Vibe64SessionPin from "./Vibe64SessionPin.vue";
 import Vibe64SessionToolbar from "@/components/studio/vibe64-session/Vibe64SessionToolbar.vue";
@@ -316,7 +281,6 @@ import {
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { vibe64SessionSaveTarget } from "@/lib/vibe64SessionSaveTarget.js";
 import { saveWorkButtonPress } from "@/lib/vibe64SaveWorkButton.js";
-import { vibe64NeedHelpPresentation, vibe64SessionNeedHelp } from "@/lib/vibe64NeedHelp.js";
 import { vibe64SecretQuestionsPresentation, vibe64SessionSecretQuestions } from "@/lib/vibe64SecretQuestions.js";
 
 // The session header: the session names, Save, this session's actions and
@@ -353,19 +317,6 @@ const sessionActionsTrigger = ref(null);
 const approvalsLabel = computed(() => (
   `${mainChatApprovals.waitingCount} ${mainChatApprovals.waitingCount === 1 ? "message" : "messages"} waiting for your approval`
 ));
-// The session's Need help, with a clock that moves while it is shown, so its chip says when nobody has answered.
-const needHelpFlag = computed(() => vibe64SessionNeedHelp(props.session));
-const needHelpNow = ref(Date.now());
-onMounted(() => {
-  watch(() => Boolean(needHelpFlag.value), (shown, _previous, onCleanup) => {
-    needHelpNow.value = Date.now();
-    if (!shown) return;
-    const timer = setInterval(() => { needHelpNow.value = Date.now(); }, 30_000);
-    onCleanup(() => clearInterval(timer));
-  }, { immediate: true });
-});
-const needHelp = computed(() => vibe64NeedHelpPresentation(needHelpFlag.value, needHelpNow.value));
-const needHelpOpen = ref(false);
 // The private values the session's AI asks for: a chip while any waits, which opens their card.
 const secretQuestions = computed(() => vibe64SecretQuestionsPresentation(vibe64SessionSecretQuestions(props.session)));
 const secretQuestionsOpen = ref(false);
@@ -417,7 +368,7 @@ const headerActions = computed(() => headerSplit.value?.actions || { inline: hea
 const headerStatus = computed(() => headerSplit.value?.statuses || { inline: [], overflow: [] });
 // The status chips that wait in Session actions, each in the words its chip says.
 const awayStatusLabels = computed(() => headerStatus.value.overflow.map((id) => (
-  id === "approvals" ? approvalsLabel.value : id === "need-help" ? needHelp.value?.label : secretQuestions.value?.label
+  id === "approvals" ? approvalsLabel.value : secretQuestions.value?.label
 )).filter(Boolean));
 const sessionActionsMenuVisible = computed(() => headerActions.value.overflow.length + headerStatus.value.overflow.length > 0);
 const sessionActionsAttention = computed(() => awayStatusLabels.value.length > 0 ||
@@ -460,7 +411,7 @@ const saveWorkHeaderHint = computed(() => {
   const checkStatus = saveWorkChecking.value ? "Checking for updates…"
     : saveWorkCheckAvailable.value ? `${saveWorkTitle.value}. Click to check for updates.`
       : saveWorkTitle.value;
-  // The failure that makes the repository need help, as its notice titles it.
+  // The failure the repository needs attention for, as its notice titles it.
   const status = saveWorkError.value && !saveWorkSending.value && !saveWorkOperationActive.value
     ? `${saveWorkActivityLabel.value} needs attention: ${saveWorkError.value}\n${checkStatus}`
     : checkStatus;
@@ -513,7 +464,6 @@ async function requestSessionSaveWork() {
 watch(() => [
   (props.sessionToolbar?.sessions || []).map((session) => session?.sessionName || session?.sessionId).join("\n"),
   headerActionsAvailable.value.join(),
-  needHelp.value?.label || "",
   secretQuestions.value?.label || "",
   saveWorkHeaderVisible.value,
   mainChatApprovals.waitingCount
@@ -597,7 +547,6 @@ watch(() => [
 
 /* A status chip the header keeps is whole: splitVibe64SessionHeader keeps it only where it fits whole. */
 .studio-autopilot__approvals-chip,
-.studio-autopilot__need-help-chip,
 .studio-autopilot__secret-questions-chip {
   align-self: center;
   flex-shrink: 0;

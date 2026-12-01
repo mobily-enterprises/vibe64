@@ -20,7 +20,7 @@ import ProblemConsents from "../../src/components/studio/vibe64-session/Vibe64Pr
 
 // A host's question about a problem raised in a session is a card in its chat, above the message box, until the
 // signed-in person answers it: Allow sends the answer and shows the host's words, or its refusal beside the card;
-// Not now puts it away. Need help is gone from the session's header and toolbar.
+// Not now puts it away. The session's header and toolbar keep no help-request flag any more: the AI raises problems.
 
 const AT = "2026-12-01T10:00:00.000Z";
 const QUESTION = "Let the workspace's team read this project for 14 days to diagnose it?";
@@ -94,7 +94,7 @@ it("keeps the card when the host refuses, saying why beside it, and shows nothin
   }
 });
 
-it("is a card in the chat above the message box, with Allow as its one filled button, and Need help is gone from the session", () => {
+it("is a card in the chat above the message box, with Allow as its one filled button, and no help-request flag is left", () => {
   const card = read("Vibe64ProblemConsents.vue");
   expect(card).toMatch(/data-testid="vibe64-problem-consent"/u);
   expect(card).toMatch(/>\s*Not now\s*</u);

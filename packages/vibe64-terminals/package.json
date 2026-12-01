@@ -49,7 +49,6 @@
     "./server/sessionWorkTasks": "./src/server/sessionWorkTasks.js",
     "./server/sessionRenewalHandover": "./src/server/sessionRenewalHandover.js",
     "./server/problemReportHost": "./src/server/problemReport/problemReportHost.js",
-    "./shared/needHelp": "./src/shared/needHelp.js",
     "./shared/problemConsents": "./src/shared/problemConsents.js",
     "./shared/secretQuestions": "./src/shared/secretQuestions.js",
     "./server/types": "./src/server/types.js"

@@ -29,19 +29,13 @@ const SESSION_NAMES = [
 ];
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
-// Need help in its longest state: asked 40 minutes ago and still unanswered ("Need help · no answer yet").
-const raisedAt = minutesAgo(40);
-const NEED_HELP = { schema: "vibe64.need-help.v1", id: "help-1", raisedAt, raisedBy: "agent",
-  messages: [{ at: raisedAt, from: "agent", author: "", kind: "request",
-    text: "The project's database refuses every connection since the machine restarted, and I can't restart it myself." }],
-  forwarded: { state: "sent", at: raisedAt, to: "the workspace's team", reference: "HELP-1042", message: "" } };
 // Two private values asked ("2 private values asked").
 const SECRET_QUESTIONS = { schema: "vibe64.secret-questions.v1", questions: [
   { name: "PAYMENTS_API_KEY", label: "The payment provider's sandbox key", state: "asked", askedAt: minutesAgo(5), askedBy: "agent" },
   { name: "MAPS_API_KEY", label: "The maps service's key", state: "asked", askedAt: minutesAgo(4), askedBy: "agent" }
 ] };
 
-// Every session holds everything, so the session the page selects is the fullest, and every tab shows its Need help.
+// Every session holds everything, so the session the page selects is the fullest.
 function session(index: number) {
   const sessionId = index === 0 ? directChatSessionId : `2026-05-12_01-0${index + 2}-00`;
   const root = `/workspace/vibe64-local-editor/state/projects/example-target-app-test/sessions/active/${sessionId}`;
@@ -52,7 +46,6 @@ function session(index: number) {
     metadata: {
       source_remote_url: `https://github.com/example/${LONG_PROJECT}.git`,
       session_git_command_actor_user_key: LONG_LOGIN,
-      need_help: JSON.stringify(NEED_HELP),
       secret_questions: JSON.stringify(SECRET_QUESTIONS)
     },
     // Every session action: Renew is offered, the session can be pinned, and its workspace has setup steps.
@@ -67,8 +60,8 @@ function session(index: number) {
 }
 
 // The fullest editor: a long project name on a local checkout with a GitHub repository (its branch control, Create
-// pull request), and three sessions with long names, each with its GitHub actor, its Need help, two private values
-// asked, three messages waiting for the owner's approval and every session action.
+// pull request), and three sessions with long names, each with its GitHub actor, two private values asked, three
+// messages waiting for the owner's approval and every session action.
 async function mockFullestEditor(page: Page) {
   await mockProjectGateReady(page);
   // The project's slug is its name in the app bar.
@@ -189,11 +182,10 @@ for (const width of WIDTHS) {
       await expect(chat.or(showChat).first()).toBeVisible();
       if (await showChat.isVisible()) await showChat.click();
       await expect(chat).toBeVisible();
-      // The fullest contents are all shown: three sessions, the GitHub actor, Need help, the private values asked and
-      // the messages waiting for approval.
+      // The fullest contents are all shown: three sessions, the GitHub actor, the private values asked and the messages
+      // waiting for approval.
       await expect(header.locator(".studio-ai-sessions__tab")).toHaveCount(3);
       await expect(page.locator("#studio-home-shell-github-actor .studio-home-shell-session-github-actor")).toBeVisible();
-      await expect(header.locator("[data-vibe64-need-help]")).toHaveAttribute("aria-label", /^Need help · no answer yet\./u);
       await expect(header.locator("[data-vibe64-secret-questions]")).toHaveAttribute("aria-label", /^2 private values asked\./u);
       await expect(header.locator(".studio-autopilot__approvals-chip")).toHaveAttribute("aria-label", "3 messages waiting for your approval");
       await page.screenshot({ path: info.outputPath(`header-${width}-${scheme}.png`), animations: "disabled" });
@@ -216,12 +208,12 @@ for (const width of WIDTHS) {
       }
       // A status chip the header has no room for waits in Session actions, whose name says so and whose menu opens it.
       const away: string[] = [];
-      for (const status of ["approvals", "need-help", "secret-questions"]) {
+      for (const status of ["approvals", "secret-questions"]) {
         if (!await header.locator(`[data-vibe64-header-status=${status}]`).isVisible()) away.push(status);
       }
       if (away.length) {
         const sessionActions = header.getByRole("button", { name: /^Session actions/u });
-        await expect(sessionActions).toHaveAccessibleName(/^Session actions: .*(waiting for your approval|Need help|private values)/u);
+        await expect(sessionActions).toHaveAccessibleName(/^Session actions: .*(waiting for your approval|private values)/u);
         await sessionActions.click();
         for (const status of away) {
           await expect(page.locator(`.v-overlay--active [data-vibe64-header-status-item=${status}]`)).toBeVisible();

@@ -353,6 +353,7 @@ describe("the dialog", () => {
     await state().send();
     expect([state().reference, state().sentLink]).toEqual(["PR-LINK0001", "https://help.example.test/requests/PR-LINK0001"]);
     state().close();
+    await settle();
     report.open();
     await settle();
     await state().send();
