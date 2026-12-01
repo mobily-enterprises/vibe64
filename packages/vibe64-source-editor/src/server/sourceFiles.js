@@ -491,7 +491,7 @@ async function createSourceEditorFile(context = {}, input = {}) {
     ? ""
     : path.posix.dirname(relativePath));
   try {
-    await writeSourceFileAtomic(context.sourceRoot, absolutePath, content, { exclusive: true });
+    await writeSourceFileAtomic(context.sourceRoot, absolutePath, content, { ...SOURCE_EDITOR_FILES, exclusive: true });
   } catch (error) {
     if (error?.code === "EEXIST") {
       throw sourceEditorError("A source file already exists at that path.", "vibe64_source_editor_file_exists", {
@@ -606,7 +606,10 @@ async function saveSourceEditorFile(context = {}, input = {}) {
     });
   }
   assertTextBuffer(nextBuffer, file.relativePath);
-  await writeSourceFileAtomic(context.sourceRoot, file.absolutePath, nextBuffer, { fileMode: file.stats.mode & 0o777 });
+  await writeSourceFileAtomic(context.sourceRoot, file.absolutePath, nextBuffer, {
+    ...SOURCE_EDITOR_FILES,
+    fileMode: file.stats.mode & 0o777
+  });
   const { buffer: savedBuffer, stats: savedStats } = await readSourceEditorBytes(context, file.relativePath);
   return sourceEditorFilePayload(file.relativePath, savedBuffer, savedStats, {
     text: undefined

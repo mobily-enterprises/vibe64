@@ -1,6 +1,7 @@
-import { lstat, readFile, rename, rm } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import path from "node:path";
-import { ATOMIC_WRITE_TEMPORARY_PATTERN, writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
+import { ATOMIC_WRITE_TEMPORARY_PATTERN } from "@local/vibe64-core/server/atomicFile";
+import { readFileBeneath, renameBeneath, rmBeneath, writeFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 
 function sharedFileModes() {
@@ -32,9 +33,22 @@ function generatedDotenvIsOwned(source = "") {
   return String(source || "").startsWith(`${GENERATED_ENV_HEADER}\n`);
 }
 
-async function optionalFile(filePath = "") {
+// A person's source is the session's to change, so what the editor reads, writes, moves aside and removes there goes
+// through filesBeneath. Environment files and Git's exclude refuse every link on the way (as their path checks do),
+// so a folder swapped for a link after those checks refuses the change instead of carrying it out of the source.
+const PROJECTION_FILES = Object.freeze({ links: "none", area: "the project source" });
+
+/**
+ * The path of `filePath` below `sourceRoot`, as filesBeneath takes it; one outside the source climbs out with "..",
+ * which filesBeneath refuses.
+ */
+function belowSource(sourceRoot = "", filePath = "") {
+  return path.relative(path.resolve(sourceRoot), path.resolve(filePath)).split(path.sep).join("/");
+}
+
+async function optionalFile(sourceRoot = "", filePath = "") {
   try {
-    return await readFile(filePath, "utf8");
+    return await readFileBeneath(sourceRoot, belowSource(sourceRoot, filePath), { ...PROJECTION_FILES, encoding: "utf8" });
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes(error?.code)) {
       return null;
@@ -135,7 +149,7 @@ async function managedGitExcludeProjection(sourceRoot = "", relativePaths = [], 
     }
   }
 
-  const existing = await optionalFile(excludePath) || "";
+  const existing = await optionalFile(sourceRoot, excludePath) || "";
   const lines = existing.replace(/\r\n?/gu, "\n").split("\n");
   const begin = lines.indexOf(beginMarker);
   const end = lines.indexOf(endMarker);
@@ -176,21 +190,23 @@ async function writeManagedGitExcludes(sourceRoot = "", relativePaths = [], opti
     return;
   }
 
-  await writeFileAtomic(excludePath, expected, sharedFileModes());
+  await writeFileBeneath(sourceRoot, belowSource(sourceRoot, excludePath), expected, { ...sharedFileModes(), ...PROJECTION_FILES });
 }
 
 /**
- * Writes a file inside a person's Git source (sourceRoot) through writeFileAtomic. Save commits what Git does not
- * ignore, so the source's managed exclude block first keeps the writer's temporary files out of Git in every folder,
- * and the write removes the stale ones a killed write left in its folder. A source without its own Git folder has
- * nothing to commit them to.
+ * Writes a file inside a person's Git source (sourceRoot) through writeFileAtomic, below the source by filesBeneath's
+ * rule: the folders on the way are made or opened as themselves, a link among them followed only while it stays in
+ * the source (or, with options.links "none", never), and a link in the file's place replaced, never written through;
+ * a file outside the source is refused. Save commits what Git does not ignore, so the source's managed exclude block
+ * first keeps the writer's temporary files out of Git in every folder, and the write removes the stale ones a killed
+ * write left in its folder. A source without its own Git folder has nothing to commit them to.
  */
 async function writeSourceFileAtomic(sourceRoot = "", filePath = "", text = "", options = {}) {
   const gitFolder = path.isAbsolute(sourceRoot) ? await lstat(path.join(sourceRoot, ".git")).catch(() => null) : null;
   if (gitFolder?.isDirectory()) {
     await writeManagedGitExcludes(sourceRoot, [], { section: "atomic write temporary", patterns: [ATOMIC_WRITE_TEMPORARY_PATTERN] });
   }
-  return writeFileAtomic(filePath, text, { ...options, removeStale: true });
+  return writeFileBeneath(sourceRoot, belowSource(sourceRoot, filePath), text, { area: "the project source", ...options, removeStale: true });
 }
 
 async function writeGeneratedDotenv({
@@ -201,11 +217,11 @@ async function writeGeneratedDotenv({
 } = {}) {
   const filePath = await assertProjectionPath(sourceRoot, relativePath);
   const expected = generatedDotenv(environment);
-  const existing = await optionalFile(filePath);
+  const existing = await optionalFile(sourceRoot, filePath);
   let preservedPath = "";
   if (existing !== null && !generatedDotenvIsOwned(existing)) {
     preservedPath = await backupPath(filePath, now);
-    await rename(filePath, preservedPath);
+    await renameBeneath(sourceRoot, belowSource(sourceRoot, filePath), belowSource(sourceRoot, preservedPath), PROJECTION_FILES);
   }
   if (existing === expected && !preservedPath) {
     return {
@@ -216,14 +232,13 @@ async function writeGeneratedDotenv({
     };
   }
   try {
-    await writeSourceFileAtomic(sourceRoot, filePath, expected, sharedFileModes());
+    await writeSourceFileAtomic(sourceRoot, filePath, expected, { ...sharedFileModes(), ...PROJECTION_FILES });
   } catch (error) {
     if (preservedPath) {
       // Best-effort restore of the preserved file; the write's own error is the one thrown.
-      await rm(filePath, {
-        force: true
-      }).catch(() => null);
-      await rename(preservedPath, filePath).catch(() => null);
+      await rmBeneath(sourceRoot, belowSource(sourceRoot, filePath), { ...PROJECTION_FILES, force: true }).catch(() => null);
+      await renameBeneath(sourceRoot, belowSource(sourceRoot, preservedPath), belowSource(sourceRoot, filePath), PROJECTION_FILES)
+        .catch(() => null);
     }
     throw error;
   }
@@ -262,7 +277,7 @@ async function projectEnvironmentFilesAreCurrent({
   }
   const dotenv = generatedDotenv(environment);
   for (const filePath of paths) {
-    if (await optionalFile(filePath) !== dotenv) {
+    if (await optionalFile(sourceRoot, filePath) !== dotenv) {
       return false;
     }
   }
