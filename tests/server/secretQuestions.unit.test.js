@@ -481,6 +481,69 @@ test("under the managed creation rules the secrets folder stays 0700 and each fi
   await assert.rejects(lstat(sessionTempPath(source)), { code: "ENOENT" });
 });
 
+// On a managed host every session runs as the workspace's daemon, so a file of the daemon's is every session's to read:
+// a value kept in a session's temporary folder was read by every other session of every project. So each session's
+// values are kept in the sessions' secrets folder beside the sessions' temporary folders, in a folder named as the
+// session's temporary folder is, which the exec helper binds into that session's own units alone; they still go when the
+// session's temporary folder goes. tests/server/sessionEscapesHost.unit.test.js reads them from units on a
+// real systemd.
+test("a given value is kept in the sessions' secrets folder, never in the session's temporary folder, and goes with that folder", async (t) => {
+  const f = await fixture(t);
+  const workspace = path.join(f.root, "workspace");
+  const editorTemp = path.join(workspace, "tmp");
+  await mkdir(editorTemp, { recursive: true });
+  await chmod(editorTemp, 0o2770);
+  const previousTemp = process.env.TMPDIR;
+  process.env.TMPDIR = editorTemp;
+  t.after(async () => {
+    for (const id of [SESSION, OTHER]) await removeSessionTempFolder(f.sourceOf(id));
+    if (previousTemp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previousTemp;
+  });
+  const source = f.sourceOf(SESSION);
+  const temp = sessionTempPath(source);
+  assert.equal(path.dirname(temp), editorTemp);
+  await ask(f, "DEPLOY_KEY");
+  await f.inProject(() => f.secretQuestions.give(SESSION, { name: "DEPLOY_KEY", value: SENTINEL, actor: ADA }));
+  const kept = path.join(editorTemp, "v64-session-secrets", path.basename(temp));
+  const file = path.join(kept, "DEPLOY_KEY");
+  assert.equal(await readFile(file, "utf8"), SENTINEL);
+  const modes = async () => Promise.all([path.dirname(kept), kept, file].map(async (entry) => (await lstat(entry)).mode & 0o7777));
+  assert.deepEqual(await modes(), [0o700, 0o700, 0o600]);
+  await assert.rejects(lstat(path.join(temp, "secrets")), { code: "ENOENT" });
+  // The AI is told that file, list names it, and the session's commands preparing its temporary folder again change
+  // nothing there.
+  assert.ok(JSON.stringify(f.notes).includes(file), "the AI is told the file");
+  assert.equal((await f.inProject(() => f.secretQuestions.list(SESSION))).text, `DEPLOY_KEY: given, in ${file}`);
+  assert.equal(await prepareSessionTempFolder(source), temp);
+  assert.deepEqual(await modes(), [0o700, 0o700, 0o600]);
+  // Forget removes the file; another session's folder is its own.
+  await f.inProject(() => f.secretQuestions.forget(SESSION, { name: "DEPLOY_KEY", actor: ADA }));
+  await assert.rejects(lstat(file), { code: "ENOENT" });
+  await ask(f, "OTHER_KEY", "A key", OTHER);
+  await f.inProject(() => f.secretQuestions.give(OTHER, { name: "OTHER_KEY", value: SENTINEL, actor: ADA }));
+  const otherKept = path.join(editorTemp, "v64-session-secrets", path.basename(sessionTempPath(f.sourceOf(OTHER))));
+  assert.notEqual(otherKept, kept);
+  assert.deepEqual(await readdir(otherKept), ["OTHER_KEY"]);
+  // A session secrets folder that is a link, or that others may enter, is refused before anything is written.
+  const elsewhere = path.join(f.root, "elsewhere");
+  await mkdir(elsewhere);
+  await rm(kept, { recursive: true, force: true });
+  await symlink(elsewhere, kept);
+  await ask(f, "LINKED");
+  await assert.rejects(f.inProject(() => f.secretQuestions.give(SESSION, { name: "LINKED", value: SENTINEL, actor: ADA })),
+    { code: "vibe64_secret_question_file_invalid" });
+  assert.deepEqual(await readdir(elsewhere), []);
+  await rm(kept);
+  // The session's values go with its temporary folder, when it is archived, renewed or closed.
+  await ask(f, "DEPLOY_KEY");
+  await f.inProject(() => f.secretQuestions.give(SESSION, { name: "DEPLOY_KEY", value: SENTINEL, actor: ADA }));
+  assert.equal(await removeSessionTempFolder(source), true);
+  await assert.rejects(lstat(kept), { code: "ENOENT" });
+  await assert.rejects(lstat(temp), { code: "ENOENT" });
+  assert.deepEqual(await readdir(otherKept), ["OTHER_KEY"]);
+});
+
 test("a session keeps at most 20 private values, and Colleague may ask for one but never gives or declines one", async (t) => {
   const f = await fixture(t);
   for (let index = 0; index < SECRET_QUESTION_LIMITS.questions; index += 1) await ask(f, `KEY_${index}`);

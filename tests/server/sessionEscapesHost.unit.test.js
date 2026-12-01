@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { managedExecutionRuntimeBase } from "../../packages/vibe64-execution/src/host/commandEnvironment.js";
 import { MANAGED_ROOT } from "../../packages/vibe64-execution/src/host/hostAccounts.js";
 import { installVibe64ManagedExecutionProvider } from "../../packages/vibe64-execution/src/server/managedExecution.js";
 import { runVibe64Command } from "../../packages/vibe64-execution/src/server/runVibe64Command.js";
@@ -365,4 +366,98 @@ test("a session still opens its project's SQLite database, and no execution name
   }, { read: true, wrote: true, listed: ["opencode", "sqlite"], openCode: true, unlistedRan: false },
   `${session.stderr}\n${unlisted.stderr}`);
   assert.match(unlisted.stderr, /name it for no managed service/u);
+});
+
+/** Waits until `file` exists, for at most `ms`. */
+async function untilExists(file, ms = 30_000) {
+  for (let waited = 0; waited < ms && !existsSync(file); waited += 100) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return existsSync(file);
+}
+
+// A private value a person gives one session's secret questions is a file of the daemon's, which every session runs
+// as. Kept in that session's own temporary folder (in the workspace's temporary folder), every other session of every
+// project read it, a unit that had started before the value was given among them. The session's own units read it, as
+// its AI is told to, by the path it is given.
+test("a session reads no other session's given private value, and its own still", { skip }, async (t) => {
+  const workspace = owner.slice(owner.indexOf("_") + 1);
+  const temp = path.join(MANAGED_ROOT, workspace, "tmp");
+  const sessions = path.join(temp, `proof-sessions-${randomUUID()}`);
+  const sourceOf = (name) => path.join(sessions, name, "source");
+  for (const name of ["a", "b"]) mkdirSync(path.dirname(sourceOf(name)), { recursive: true, mode: 0o700 });
+  const module = (file) => JSON.stringify(new URL(`../../packages/${file}`, import.meta.url).href);
+  // The editor's own account, outside every unit, as a managed host runs the editor: its TMPDIR the workspace's.
+  const editor = (body) => {
+    const ran = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import { configureVibe64Host } from ${module("vibe64-execution/src/server/hostProfile.js")};
+      import { prepareSessionTempFolder, removeSessionTempFolder } from ${module("vibe64-runtime/src/server/sessionTempFolder.js")};
+      import { writeSecretFile } from ${module("vibe64-terminals/src/server/secretQuestions/secretFiles.js")};
+      configureVibe64Host({ execHelperPath: "/usr/local/libexec/vibe64-exec" });
+      ${body}`], { encoding: "utf8", env: { ...process.env, TMPDIR: temp }, timeout: 60_000 });
+    assert.equal(ran.status, 0, ran.stderr);
+    return ran.stdout.trim();
+  };
+  const sources = JSON.stringify([sourceOf("a"), sourceOf("b")]);
+  const [tempA, tempB] = JSON.parse(editor(`const made = [];
+    for (const source of ${sources}) made.push(await prepareSessionTempFolder(source));
+    console.log(JSON.stringify(made));`));
+  t.after(() => {
+    editor(`for (const source of ${sources}) await removeSessionTempFolder(source);`);
+    rmSync(sessions, { force: true, recursive: true });
+  });
+  const value = "session-a-secret-value";
+  const where = path.join(tempB, "where");
+  const started = path.join(tempB, "started");
+  // Session B's unit starts before the value is given, and reads it once told where it is.
+  const earlier = helperInBackground({ input: `${JSON.stringify(sessionRequest(`: > ${quoted(started)}; ` +
+    `for i in $(seq 1 300); do [ -s ${quoted(where)} ] && break; sleep 0.1; done; cat "$(cat ${quoted(where)})"`,
+  { TMPDIR: tempB }))}\n` });
+  assert.ok(await untilExists(started), "session B's first unit started");
+  const file = editor(`console.log(await writeSecretFile(${JSON.stringify(sourceOf("a"))}, "STRIPE_TEST_KEY", ${JSON.stringify(value)}));`);
+  writeFileSync(where, file);
+  const before = await earlier;
+  const read = (env) => helper({ input: `${JSON.stringify(sessionRequest(`cat ${quoted(file)}`, env))}\n` });
+  const later = read({ TMPDIR: tempB });
+  const noSession = read({});
+  const own = read({ TMPDIR: tempA });
+  assert.deepEqual({
+    earlierUnitOfAnotherSession: before.stdout.includes(value),
+    laterUnitOfAnotherSession: later.stdout.includes(value),
+    unitOfNoSession: noSession.stdout.includes(value),
+    ownSession: own.stdout.trim()
+  }, {
+    earlierUnitOfAnotherSession: false,
+    laterUnitOfAnotherSession: false,
+    unitOfNoSession: false,
+    ownSession: value
+  }, `${file}\n${own.stderr}`);
+});
+
+// Root hands each execution its command, with its whole environment, in a receipt in the daemon's runtime folder; the
+// runner reads it and removes it as it starts, and a service keeps its private folder in its receipt while it runs.
+// The receipts' folder is root's, but the shared group's to list, and each receipt the daemon's: every session listed
+// every other execution's receipt, and read its command while its runner had yet to take it.
+test("a session sees no other execution's receipt, so neither its command nor its environment", { skip }, async () => {
+  const executions = path.join(managedExecutionRuntimeBase({ username: owner }), "executions");
+  const value = "receipt-secret-value";
+  const watcher = sessionRequest("");
+  watcher.args = ["-c", `end=$(( $(date +%s) + 10 )); while [ "$(date +%s)" -lt "$end" ]; do ` +
+    `for receipt in ${quoted(executions)}/*; do [ "$(basename "$receipt")" = ${quoted(watcher.executionId)} ] && continue; ` +
+    `[ -d "$receipt" ] && echo "saw $(basename "$receipt")"; cat "$receipt/command.json" 2>/dev/null; echo; done; done | sort -u`];
+  const watching = helperInBackground({ input: `${JSON.stringify(watcher)}\n` });
+  assert.ok(await untilExists(path.join(executions, watcher.executionId)), "the watching session's receipt was made");
+  // One execution runs while the session watches, and ten more start and end.
+  const running = helperInBackground({ input: `${JSON.stringify(sessionRequest("sleep 4; echo slept", { RECEIPT_SECRET: value }))}\n` });
+  const ran = [];
+  for (let index = 0; index < 10; index += 1) {
+    ran.push(helper({ input: `${JSON.stringify(sessionRequest('printf %s "$RECEIPT_SECRET"', { RECEIPT_SECRET: value }))}\n` }).stdout);
+  }
+  const [watched, slept] = await Promise.all([watching, running]);
+  assert.equal(watched.status, 0, watched.stderr);
+  assert.deepEqual({
+    sawAnotherReceipt: watched.stdout.includes("saw "),
+    readAnotherCommand: watched.stdout.includes(value),
+    eachRanItsOwnCommand: slept.stdout.trim() === "slept" && ran.every((output) => output === value)
+  }, { sawAnotherReceipt: false, readAnotherCommand: false, eachRanItsOwnCommand: true }, slept.stderr);
 });

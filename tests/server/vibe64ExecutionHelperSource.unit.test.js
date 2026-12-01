@@ -1325,6 +1325,25 @@ test("no unit sees the workspace's Staging area, and of its services each sees o
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedServicesLines\(owner, \{ serviceFolder, sessionFolders \}\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 
+// Two more places hold what only one unit may read, and every session runs as the daemon that owns them: the values a
+// person gives a session's secret questions (one folder per session in the sessions' secrets folder), and
+// each execution's receipt (its command and whole environment, until its runner takes it, and a service's private
+// folder). Every unit for the daemon or a person sees the sessions' secrets folder as an empty, read-only folder with
+// only its own session's folder bound back, and every execution sees the receipts' folder with only its own receipt.
+// tests/server/sessionEscapesHost.unit.test.js makes the reads on a real systemd.
+test("every unit sees only its own session's given values, and every execution only its own receipt", async () => {
+  const owner = { home: `/home/${daemonUser("acme")}`, username: daemonUser("acme") };
+  const services = path.join(MANAGED_ROOT, "acme", "services");
+  const unit = managedServiceUnit({ owner, serviceFolder: "postgresql", servicePath: "/usr/bin",
+    startScript: `${services}/postgresql/start`, unitName: "vibe64-managed-acme-postgresql.service",
+    workingDirectory: `${services}/postgresql` }).split("\n");
+  assert.ok(unit.includes(`TemporaryFileSystem=${MANAGED_ROOT}/acme/tmp/v64-session-secrets:ro`), unit.join("\n"));
+  const source = await helperSource();
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : sessionSecretsLines\(owner, sessionTemp\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : executionReceiptLines\(owner, receiptRoot\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+});
+
 // A managed service's unit gets back the one folder all its paths lie in, directly below the services folder: never
 // the services folder itself, nor a service whose paths name two folders.
 test("a managed service's own folder is the one folder all its paths lie in", async (t) => {
