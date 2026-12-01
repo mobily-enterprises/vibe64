@@ -42,3 +42,38 @@ project, from the editor's folder preparation on, waits for the installs of
 that project's folders (`Config.waitForDependencies`, before any plugin
 loads). The server's own folder is new with each start, so each start installed
 again.
+Each install also waited for npm's audit, a registry request whose report
+OpenCode never reads.
+
+On one test host (1 Dec 2026, OpenCode 1.18.31), each run with a new npm cache,
+the first model call came after (seconds from the turn's start; in brackets, how
+often the editor's 30 s folder preparation failed first):
+
+| Turn | Before | Read-only folder alone | Audit off alone | Both (now) |
+|---|---|---|---|---|
+| Start 1, no project settings | 370.0 (12) | 1.7 | 11.3 | 1.6 |
+| Start 1, project with `.opencode` | 12.2 | 247.9 (8) | 5.8 | 11.1 |
+| Start 1, a second new project session | 13.4 | 11.4 | 6.8 | 6.8 |
+| Start 2, no project settings | 9.7 | 1.8 | 5.3 | 1.6 |
+| Start 2, the project again | 2.4 | 2.4 | 2.3 | 2.4 |
+| Start 2, a new project session | 10.8 | 11.2 | 5.5 | 7.2 |
+
+Before, the first start's first turn waited six minutes, and the editor's
+preparation of its folder failed every 30 s meanwhile, so the turn failed; each
+later start's first turn waited about 10 s for the install into the new private
+folder. Now the server's own configuration folder is read-only (the startup
+script makes it before OpenCode starts), so OpenCode installs nothing there,
+and npm's audit is off, so the installs OpenCode still makes take seconds.
+
+## What it does not prove
+
+- What remains: the first turn of a new session of a project with a `.opencode`
+  folder still waits for OpenCode's install into that source's `.opencode` (5 to
+  11 s here). A project's plugins there may import `@opencode-ai/plugin`, so
+  that install stays.
+- A managed host's own units: the server here runs without the exec helper, on
+  the private root it is given. On a managed host the same startup script makes
+  the folder in the execution's private folder
+  (`tests/server/opencodeServerProcess.unit.test.js` runs the script both ways).
+- Another host's network: the minutes were npm's audit on this host's network;
+  elsewhere they may be fewer, or more.

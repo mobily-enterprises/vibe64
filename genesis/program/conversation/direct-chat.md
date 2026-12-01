@@ -660,6 +660,16 @@ result or a captured read error is returned. The catalogue server starts with
 package installs disabled: OpenCode would otherwise begin installing its plugin
 package into the fresh configuration directory, and a stop that arrives during
 that install only aborts it, keeping the process alive until systemd kills it.
+The shared server keeps package installs on, for a project's own `.opencode`
+folder (whose plugins may import that package), provider packages and language
+servers, with npm's audit off: each install otherwise waited for a registry
+audit whose report OpenCode never reads. Its own configuration folder, new with
+each start and needing nothing since its configuration is inline, is made
+read-only by the startup script before OpenCode starts, so OpenCode installs
+nothing there. Before, every start installed there again and each project's
+first request waited for it: seconds with a warm npm cache, minutes with a cold
+one, past the 30 s the editor gives a folder to get ready
+(`tooling/proof/opencode-first-turn`).
 
 Vibe64's native OpenCode plugin reads Genesis through a fixed Node composer
 inside OpenCode's managed process group, with bounded output and a timeout.

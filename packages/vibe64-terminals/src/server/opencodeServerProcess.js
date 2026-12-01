@@ -62,6 +62,11 @@ const OPENCODE_STARTUP_EXEC = "exec \"$@\" </dev/null >>\"$log_path\" 2>&1";
 // with the execution's receipt. The server keeps its home, configuration, data
 // and state there, so a stop without this server's handle (after a Vibe64
 // restart) still removes them. Without one it keeps the supplied private roots.
+// OpenCode installs its plugin package from npm into every configuration folder
+// it can write, and the first request for each project waits for that install
+// (minutes on some hosts, past the 30 s a folder has to get ready). Vibe64 gives
+// the server its whole configuration inline, so its own configuration folder,
+// new with each start, needs nothing: it is read-only, and OpenCode leaves it.
 const OPENCODE_MANAGED_STARTUP_SCRIPT = [
   ...OPENCODE_STARTUP_PREAMBLE,
   "private_dir=\"${VIBE64_EXECUTION_PRIVATE_DIR:-}\"",
@@ -70,6 +75,8 @@ const OPENCODE_MANAGED_STARTUP_SCRIPT = [
     "XDG_DATA_HOME=\"$private_dir/data\" XDG_STATE_HOME=\"$private_dir/state\"",
   "  mkdir -m 700 \"$HOME\" \"$XDG_CONFIG_HOME\" \"$XDG_DATA_HOME\" \"$XDG_STATE_HOME\"",
   "fi",
+  "mkdir -p \"$XDG_CONFIG_HOME/opencode\"",
+  "chmod 500 \"$XDG_CONFIG_HOME/opencode\"",
   OPENCODE_STARTUP_EXEC
 ].join("\n");
 // A server whose private roots were prepared before start keeps them.
@@ -291,6 +298,10 @@ function safeOpenCodeEnvironment(baseEnv = {}, options = {}) {
         packageInstalls,
         password
       }),
+      // OpenCode's npm installs (a project's .opencode folder, a provider's or a
+      // language server's package) wait for npm's audit, a registry request whose
+      // report OpenCode never reads: minutes on some hosts, seconds without it.
+      npm_config_audit: "false",
       ...(toText(sessionEnvironmentRegistry)
         ? {
             ...(toText(hostContextResolver)
