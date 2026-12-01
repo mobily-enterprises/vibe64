@@ -21,6 +21,7 @@ import { deleteResource, takeOffline } from "../../packages/vibe64-deploy/src/of
 import { applyStep, deploy, nextStep, releaseDigest } from "../../packages/vibe64-deploy/src/steps.js";
 import { deployStopOf } from "../../packages/vibe64-deploy/src/stop.js";
 import { MEMOBOT_DEPLOYMENT_LINES, MEMOBOT_RESOURCES } from "../fixtures/deploymentServices.js";
+import { heldKeyFetch } from "./vibe64DeployHeldKeyHelpers.js";
 import { HOST, runningShop, settle, world } from "./vibe64DeployStandInHelpers.js";
 
 // A two-service app deployed through the engine alone, against mobilynet's stand-in, with no database: the record is
@@ -1777,6 +1778,63 @@ test("reads of the provider that keep failing while a Deploy waits are tried aga
   assert.deepEqual(retries.map((event) => event.attempt), [1, 2, 3, 4, 5, 6]);
   const gaps = retries.slice(1).map((event, index) => event.pauses - retries[index].pauses);
   assert.deepEqual(gaps, [1, 2, 4, 6, 6]);
+});
+
+/**
+ * A Deploy with a key that needs approval for every request but a read (mobilynet's held keys, heldKeyFetch), each
+ * approval read answering `decide`'s states: the result, its events, what reached the gate and what reached mobilynet.
+ * @param {(request: { method: string, path: string }) => string[]} [decide]
+ */
+async function heldKeyDeploy(decide) {
+  const { standIn, record } = setup();
+  const held = heldKeyFetch(standIn.fetch, decide ? { decide } : {});
+  const client = createMobilynetClient({ baseUrl: standIn.baseUrl, credential: standIn.key, fetch: held.fetch });
+  const adapter = createMobilynetAdapter({ client, project: standIn.projectId, leases: false });
+  const stack = stackOf();
+  const plan = planOf({ needs: stack.needs, record, observed: await adapter.inventory(), offer: await adapter.offer() });
+  const events = [];
+  const result = await deploy({
+    adapter, needs: stack.needs, record, planHash: plan.hash, release: releaseOf("c1", stack), holder: HOLDER,
+    report: (event) => events.push(event), pause: () => standIn.advance(), maxSteps: 500
+  });
+  return { result, events, held, standIn };
+}
+
+test("a Deploy with a key that needs approval waits for each request's approval as its wait, sends each again as it was with its approval, once, and goes live", async () => {
+  const { result, events, held, standIn } = await heldKeyDeploy();
+  assert.equal(result.outcome, "live", result.message);
+  const approvals = [...held.approvals.values()];
+  assert.ok(approvals.length >= 6, "the hosted services, the domain, the upload, the App Services and their links each asked");
+  const waits = events.filter((event) => event.kind === "wait" && event.for === "approval");
+  assert.deepEqual(waits.map((event) => event.approval.id), approvals.map((one) => one.id), "each approval the Deploy's wait, once");
+  for (const [index, wait] of waits.entries()) {
+    assert.equal(wait.words, "Waiting for approval: run mn approve on your computer (or ask an owner or admin of the mobilynet organisation to run it on theirs), "
+      + `and approve this request: ${approvals[index].summary}.`);
+  }
+  // Each request sent as it was, then again with its approval: the same method, path, query, Idempotency-Key and bytes.
+  const writes = held.sent.filter((one) => one.method !== "GET");
+  assert.equal(writes.length, approvals.length * 2);
+  for (const approval of approvals) {
+    const [first, sent] = [held.sent[approval.sentAt], writes.find((one) => one.approval === approval.id)];
+    assert.deepEqual([sent.method, sent.path, sent.search, sent.idempotencyKey], [first.method, first.path, first.search, first.idempotencyKey]);
+    assert.equal(first.approval, null);
+    assert.ok(first.bytes === null ? sent.bytes === null : first.bytes.equals(sent.bytes), `${first.method} ${first.path}: the same body`);
+  }
+  assert.equal(standIn.requests().filter(isWrite).length, approvals.length, "mobilynet ran each write once, with its approval");
+  assert.deepEqual(events.filter((event) => event.kind === "retry"), [], "nothing tried again");
+});
+
+test("a Deploy whose request the approver refuses stops at that step, saying why and what to do: the request is never sent again", async () => {
+  const hostedCreate = ({ method, path: at }) => method === "POST" && at.endsWith("/hosted-services");
+  const { result, events, held, standIn } = await heldKeyDeploy((request) => (hostedCreate(request) ? ["refused"] : ["approved"]));
+  const words = "This key needs approval for each request, and the approver refused it: ask the approver why before trying again.";
+  assert.deepEqual([result.outcome, result.message], ["failed", `Making the hosted service for database: ${words}`]);
+  assert.equal(held.sent.filter(hostedCreate).length, 1, "the refused request, sent once");
+  assert.equal(held.sent.filter((one) => one.path.startsWith("/v1/approvals/")).length, 1, "its approval read once");
+  assert.equal(standIn.requests().filter(isWrite).length, 0, "nothing reached mobilynet");
+  assert.deepEqual(events.filter((event) => event.kind === "retry"), [], "never tried again");
+  const stopped = events.find((event) => event.kind === "step" && event.phase === "refused");
+  assert.deepEqual([stopped.step, stopped.message], ["createResource", words]);
 });
 
 test("a Deploy's first reads (the offer, the inventory) that get no answer are tried again as its later reads are, and when they keep failing it stops before changing anything, in words without the transport's error", async () => {
