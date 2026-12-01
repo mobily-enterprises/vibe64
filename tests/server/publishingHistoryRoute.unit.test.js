@@ -27,7 +27,7 @@ test("release history answers the default page without a limit, honours a valid 
     for (let index = 0; index < 35; index += 1) await history.create({ kind: "dry-run", status: "succeeded" });
     const newestFirst = (await history.list({ limit: 35 })).map(({ id }) => id);
 
-    const roots = Object.fromEntries(["personalRoot", "toolchainsRoot", "cacheRoot"]
+    const roots = Object.fromEntries(["personalRoot", "toolchainsRoot", "cacheRoot", "tempRoot"]
       .map((name) => [name, path.join(projectContext.projectsRoot, ".publishing", name)]));
     const publishing = createPublishingService({ env: {}, logger: silentLogger, project: { readCurrentProject: async () => ({}) }, roots, now,
       runCommand: async () => { throw new Error("Reading release history runs no command."); } });
