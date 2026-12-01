@@ -55,7 +55,7 @@
           },
           {
             "subpath": "./server/filesBeneath",
-            "summary": "Files below a folder a session can change, opened, read, listed and resolved without following a link out of it (or, where asked, any link at all), with one refusal that names the path."
+            "summary": "Files below a folder a session can change, opened, read, listed, resolved, written, made, renamed and removed without following a link out of it (or, where asked, any link at all), never following the last name of a write, with one refusal that names the path."
           },
           {
             "subpath": "./server/hostProfile",
