@@ -1,6 +1,9 @@
-import { copyFile, cp, mkdir, rename, rm } from "node:fs/promises";
+import { constants, createWriteStream } from "node:fs";
+import { chmod, copyFile, mkdir, open, readdir, readlink, rename, rm, symlink } from "node:fs/promises";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { pathExists, vibe64Error } from "@local/vibe64-core/server/core";
+import { rmBeneath, withFolderBeneath, writeFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { assertRenewalId } from "./sessionRenewalIds.js";
 import { writeJsonFile, writeTextFile } from "./sessionFiles.js";
 import { readVibe64CurrentSessionAlias } from "./currentSessionAlias.js";
@@ -26,6 +29,70 @@ import {
   sessionArchiveRecordExists
 } from "./sessionStoreLayout.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+
+// A session's state is the session's to change while its renewal archive copies it: every folder is opened as itself
+// through the folder holding it, never through a link or a folder swapped for one (filesBeneath, links: "none"), and
+// a link is copied as a link, as fs.cp copies it, never followed. The archive's own changes to the copy go through
+// filesBeneath too, so a link the copy holds is never written through.
+const SESSION_STATE = Object.freeze({ links: "none", area: "the session's state" });
+// Never through a link, and never waiting on a FIFO.
+const STATE_FILE_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+/** A link of the session's state as a link at `into`: a relative target becomes the absolute path it named, as fs.cp does. */
+async function copyStateLink(linkPath, sourceFolder, into) {
+  const target = await readlink(linkPath);
+  await symlink(path.isAbsolute(target) ? target : path.resolve(sourceFolder, target), into);
+}
+
+/** One file of the session's state, opened through its open folder, copied to `into` with its mode. */
+async function copyStateFile(at, name, sourceFolder, into) {
+  const handle = await open(at(name), STATE_FILE_FLAGS).catch((error) => {
+    // Swapped for a link since it was listed: copied as the link it is now.
+    if (error?.code === "ELOOP") return null;
+    throw error;
+  });
+  if (!handle) return copyStateLink(at(name), sourceFolder, into);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      throw vibe64Error(`The renewal archive cannot copy ${name}, which is neither a file, a folder nor a link.`,
+        "vibe64_session_renewal_archive_entry_unsupported", { params: { name } });
+    }
+    await pipeline(handle.createReadStream({ autoClose: false, start: 0 }), createWriteStream(into, { flags: "wx" }));
+    await chmod(into, info.mode & 0o7777);
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Copies the folder at `relative` below the session root `root` to `into`, as fs.cp's recursive copy would, except
+ * the entries `skip` names (their path below the root): folders and files opened through the folder holding them,
+ * links copied as links.
+ */
+async function copySessionState(root, relative, into, skip) {
+  await withFolderBeneath(root, relative, async ({ at, handle }) => {
+    const sourceFolder = path.join(root, relative);
+    await mkdir(into);
+    for (const entry of await readdir(at(), { withFileTypes: true })) {
+      const below = relative ? `${relative}/${entry.name}` : entry.name;
+      if (skip(below)) continue;
+      const target = path.join(into, entry.name);
+      if (entry.isSymbolicLink()) {
+        await copyStateLink(at(entry.name), sourceFolder, target);
+      } else if (entry.isDirectory()) {
+        await copySessionState(root, below, target, skip).catch(async (error) => {
+          // Swapped for a link since it was listed: copied as the link it is now.
+          if (error?.code !== "vibe64_path_link") throw error;
+          await copyStateLink(at(entry.name), sourceFolder, target);
+        });
+      } else {
+        await copyStateFile(at, entry.name, sourceFolder, target);
+      }
+    }
+    await chmod(into, (await handle.stat()).mode & 0o7777);
+  }, SESSION_STATE);
+}
 
 /** @typedef {import("./types.js").SessionStoreState} SessionStoreState */
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
@@ -220,13 +287,12 @@ function createSessionRenewalArchives({
     const archivedAt = state.now().toISOString();
     try {
       await mkdir(buildRoot, { recursive: true });
-      await cp(sourcePaths.sessionRoot, snapshotRoot, {
-        recursive: true,
-        filter: (source) => source !== sourcePaths.dropZoneRoot
-      });
+      const dropZone = path.relative(sourcePaths.sessionRoot, sourcePaths.dropZoneRoot).split(path.sep).join("/");
+      await copySessionState(sourcePaths.sessionRoot, "", snapshotRoot, (below) => below === dropZone);
       const snapshotPaths = storePaths.pathsForSessionRoot(normalizedSourceSessionId, snapshotRoot);
+      const inSnapshot = (filePath) => path.relative(snapshotRoot, filePath).split(path.sep).join("/");
       await Promise.all(RENEWAL_ARCHIVE_RESET_METADATA_NAMES.map((name) => (
-        rm(metadataFilePath(snapshotPaths, name), { force: true })
+        rmBeneath(snapshotRoot, inSnapshot(metadataFilePath(snapshotPaths, name)), { ...SESSION_STATE, force: true })
       )));
       await Promise.all([
         ...Object.entries(renewalArchiveMetadata(successorMetadata, {
@@ -235,12 +301,9 @@ function createSessionRenewalArchives({
           selectedBeforeArchive,
           successorSessionId: normalizedSuccessorSessionId
         })).map(([name, value]) => (
-          writeTextFile(metadataFilePath(snapshotPaths, name), `${value}\n`)
+          writeFileBeneath(snapshotRoot, inSnapshot(metadataFilePath(snapshotPaths, name)), `${value}\n`, SESSION_STATE)
         )),
-        writeTextFile(
-          snapshotPaths.statusPath,
-          `${VIBE64_SESSION_STATUS.ARCHIVED}\n`
-        )
+        writeFileBeneath(snapshotRoot, inSnapshot(snapshotPaths.statusPath), `${VIBE64_SESSION_STATUS.ARCHIVED}\n`, SESSION_STATE)
       ]);
       const summary = await recordFiles.readSessionSummaryFromPaths(snapshotPaths);
       const metadataRecord = archiveRecords.sessionArchiveMetadataRecord({
