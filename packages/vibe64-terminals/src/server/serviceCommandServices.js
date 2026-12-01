@@ -162,6 +162,7 @@ function createServiceCommandServices({
   }
 
   const agentSessionCommand = createAgentSessionCommandService({
+    env,
     retryWorkspaceSetup: sessionId => workspacePreparation.prepareWorkspaceSetup(sessionId, {
       publish: true,
       retry: true

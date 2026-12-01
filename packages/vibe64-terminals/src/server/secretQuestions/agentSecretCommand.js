@@ -25,7 +25,7 @@ const SECRET_USAGE = [
   "ask shows the person a card asking for a private value you need for your own work (a password, token or key that",
   "nobody should paste into the chat). NAME follows Env's name rule: letters, digits and _, not starting with a digit",
   "or VIBE64_. The person types it into a masked field and gives it, or declines; either way you are told in the chat,",
-  "with the file that holds a given value: $TMPDIR/secrets/<NAME>, only this account can read it. Keep working meanwhile.",
+  "with the file that holds a given value, which only this session's own commands can read. Keep working meanwhile.",
   "Use it by path: $(cat <file>) inside a command, or a tool's file option. Never print, echo, log or commit it, and",
   "never copy it into the source. forget deletes the file and the request; ask again for a new value. list shows each",
   "name asked, given or declined, never a value. The files go when the session is archived or renewed.",

@@ -15,6 +15,9 @@ const REVISIONS_ID = "20261130-chat-history-revisions";
 const MOVE_ID = "20261201-private-secret-stores";
 const REMOVAL_ID = "20261202-former-secret-stores-removed";
 const TRANSCRIPTS_ID = "20261203-archived-learn-transcripts";
+const VALUES_ID = "20261203-session-secret-values";
+// The sessions' given values' move has its owner run against real session records in sessionSecretsUpgrade.unit.test.js.
+const runUpgrades = options => stateUpgrades.runStateUpgrades({ moveSessionSecretValues: async () => {}, ...options });
 
 /**
  * Whether release 19 or 20 starts on a ledger: their readLedger's check, word for word (stateUpgrades.js at
@@ -35,16 +38,16 @@ async function stateBeforeRevisions(t) {
   const ledgerPath = path.join(systemRoot, "editor-private/upgrades/applied.json");
   const baseline = JSON.parse(await readFile(ledgerPath, "utf8"));
   const ids = baseline.applied.map(entry => entry.id);
-  assert.deepEqual(ids.slice(-4), [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID]);
-  const ledger = { version: 1, applied: baseline.applied.slice(0, -4) };
+  assert.deepEqual(ids.slice(-5), [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID]);
+  const ledger = { version: 1, applied: baseline.applied.slice(0, -5) };
   await writeFile(ledgerPath, JSON.stringify(ledger));
   return {
     systemRoot,
     ledgerPath,
     readLedger: async () => JSON.parse(await readFile(ledgerPath, "utf8")),
     // Release 20 knows every upgrade up to the stores' move; release 19 every one before it.
-    release20Ids: ids.slice(0, -2),
-    release19Ids: ids.slice(0, -3)
+    release20Ids: ids.slice(0, -3),
+    release19Ids: ids.slice(0, -4)
   };
 }
 
@@ -62,11 +65,11 @@ test("an apply records an upgrade as begun before its first change, which releas
     if (fail) throw new Error("stopped part way");
   };
   // The check records nothing.
-  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, report() {},
-    upgradeChatHistoryRevisions: revisions(false) })).pending, [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID]);
+  assert.deepEqual((await runUpgrades({ systemRoot: f.systemRoot, report() {},
+    upgradeChatHistoryRevisions: revisions(false) })).pending, [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID]);
   assert.ok(earlierReleaseAccepts(await f.readLedger(), f.release19Ids));
 
-  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
+  await assert.rejects(runUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
     upgradeChatHistoryRevisions: revisions(true) }), /stopped part way/u);
   // The begun entry was on disk when the upgrade's apply started, and stays after it stopped.
   assert.equal(seen[0].id, REVISIONS_ID);
@@ -79,23 +82,23 @@ test("an apply records an upgrade as begun before its first change, which releas
 
   // A check of the begun state names it pending; the next apply runs it again, then the rest, and records each.
   const messages = [];
-  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, report: (level, message) => messages.push(message),
-    upgradeChatHistoryRevisions: revisions(false) })).pending, [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID]);
+  assert.deepEqual((await runUpgrades({ systemRoot: f.systemRoot, report: (level, message) => messages.push(message),
+    upgradeChatHistoryRevisions: revisions(false) })).pending, [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID]);
   assert.ok(messages.some(message => message.includes(`${REVISIONS_ID} began in an earlier apply that stopped`)), messages.join("\n"));
   runs.length = 0;
   seen.length = 0;
-  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
-    upgradeChatHistoryRevisions: revisions(false) })).applied, [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID]);
+  assert.deepEqual((await runUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
+    upgradeChatHistoryRevisions: revisions(false) })).applied, [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID]);
   assert.deepEqual(runs, [false, true]);
   assert.equal(seen[0].begunAt, stopped.applied.at(-1).begunAt, "the resumed upgrade keeps its first begun time");
   const first = stopped.applied.at(-1).begunAt;
   assert.deepEqual(begunTimes, [null, null, first, first, first, first]);
   const done = await f.readLedger();
-  assert.deepEqual(done.applied.slice(-4).map(entry => entry.id), [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID]);
+  assert.deepEqual(done.applied.slice(-5).map(entry => entry.id), [REVISIONS_ID, MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID]);
   for (const entry of done.applied) {
     assert.deepEqual(Object.keys(entry).sort(), ["completedAt", "id"]);
   }
-  assert.deepEqual((await stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {} })).applied, []);
+  assert.deepEqual((await runUpgrades({ systemRoot: f.systemRoot, apply: true, report() {} })).applied, []);
 });
 
 // An apply copies every file it changes into its backups, before and after, once it has begun: a disk that cannot hold
@@ -132,7 +135,7 @@ test("an apply whose backups and staged files do not fit is refused by its check
 test("a refused check records nothing, so the release before still starts", async t => {
   const f = await stateBeforeRevisions(t);
   const before = await readFile(f.ledgerPath, "utf8");
-  await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
+  await assert.rejects(runUpgrades({ systemRoot: f.systemRoot, apply: true, report() {},
     upgradeChatHistoryRevisions: async () => { throw new Error("refused by its check"); } }), /refused by its check/u);
   assert.equal(await readFile(f.ledgerPath, "utf8"), before);
   assert.ok(earlierReleaseAccepts(await f.readLedger(), f.release19Ids));
@@ -154,7 +157,7 @@ test("a begun entry is only ever the ledger's last, for the next upgrade in orde
     [...ledger.applied, { id: REVISIONS_ID, begunAt, completedAt: begunAt }]
   ]) {
     await writeFile(f.ledgerPath, JSON.stringify({ version: 1, applied }));
-    await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, report() {} }), /ledger/u, JSON.stringify(applied.at(-1)));
-    await assert.rejects(stateUpgrades.runStateUpgrades({ systemRoot: f.systemRoot, apply: true, report() {} }), /ledger/u);
+    await assert.rejects(runUpgrades({ systemRoot: f.systemRoot, report() {} }), /ledger/u, JSON.stringify(applied.at(-1)));
+    await assert.rejects(runUpgrades({ systemRoot: f.systemRoot, apply: true, report() {} }), /ledger/u);
   }
 });

@@ -37,6 +37,7 @@ import {
 } from "./hostFiles.js";
 import { ensureEditorPrivateState } from "./editorPrivateState.js";
 import { ensureManagedExecutionPayloadFolder } from "./helperPayload.js";
+import { ensureSessionSecretsFolders } from "./sessionSecrets.js";
 import {
   assertManagedServiceFolder,
   ensureManagedServicesFolder,
@@ -205,11 +206,13 @@ function handleManagedServiceOperation(payload = {}) {
     pidFile,
     unitName
   });
-  // Its unit hides the daemon's private state, the editor's payload folder, the workspace's Staging area and its
-  // services folder, and pins the folders above the first two, which must all be there to be hidden.
+  // Its unit hides the daemon's private state, the editor's payload folder, the workspace's Staging area, its services
+  // folder and the sessions' given values, and pins the folders above the first two, which must all be there to be
+  // hidden.
   ensureEditorPrivateState(owner, groupId);
   ensureManagedExecutionPayloadFolder(owner, groupId);
   ensureManagedServicesFolder(owner, groupId, sessionServiceFolders(settings));
+  ensureSessionSecretsFolders(owner, groupId);
   if (hostHasStagingArea(settings)) ensureStagingWorkspaceArea(owner, { areaRoot: stagingAreaRoot(settings) });
   // Started on demand only: a staging service that Requires= it starts it at
   // boot, and every other use starts it through this action again.

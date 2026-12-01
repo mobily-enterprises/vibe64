@@ -46,16 +46,16 @@ NAME` deletes a value it no longer needs; it asks again for a new one.
 
 ## How long a value is kept
 
-A given value stays in the session's temporary folder until the AI forgets it,
+A given value stays in the session's own private file until the AI forgets it,
 the session is archived (**Archive session** closes its tab) or renewed, or its
-project is deleted: then the file goes with the folder. A renewed session asks
-again if it still needs one.
+project is deleted: then the file goes with the session's temporary folder. A
+renewed session asks again if it still needs one.
 
 ## What to know
 
-- The file is readable only by the account Vibe64 runs as. Every session of the
-  workspace runs as that account, so the file keeps the value out of the chat,
-  history, logs and Git, not out of another session's reach.
+- Only this session's own commands can read the file. Other sessions of the
+  workspace, their Previews and their agents never see it, and the value stays
+  out of the chat, history, logs and Git.
 - If the AI ever prints the file, the value is in that AI's own transcript.
   Ask it not to, and change the value if it happened.
 

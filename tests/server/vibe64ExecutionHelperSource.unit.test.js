@@ -10,9 +10,11 @@ import {
   helperChildEnv,
   helperCommandPath,
   helperSettings,
+  managedExecutionRuntimeBase,
   parseEnvironmentFile
 } from "../../packages/vibe64-execution/src/host/commandEnvironment.js";
-import { openManagedExecutionReceipts } from "../../packages/vibe64-execution/src/host/executionReceipts.js";
+import { executionReceiptLines, openManagedExecutionReceipts } from "../../packages/vibe64-execution/src/host/executionReceipts.js";
+import { sessionSecretsFolder, sessionSecretsLines } from "../../packages/vibe64-execution/src/host/sessionSecrets.js";
 import { ensureOwnedFolders } from "../../packages/vibe64-execution/src/host/hostFiles.js";
 import {
   managedExecutionOomBoundary,
@@ -1364,6 +1366,42 @@ test("no unit sees the workspace's Staging area, and of its services each sees o
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : stagingWorkspaceAreaLines\(owner, settings\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedServicesLines\(owner, \{ serviceFolder, sessionFolders \}\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+});
+
+// Two more places hold what only one unit may read, and every session runs as the daemon that owns them: the values a
+// person gives a session's secret questions (one folder per session in the sessions' secrets folder), and
+// each execution's receipt (its command and whole environment, until its runner takes it, and a service's private
+// folder). Every unit for the daemon or a person sees the sessions' secrets folder as an empty, read-only folder with
+// only its own session's folder bound back, and every execution sees the receipts' folder with only its own receipt.
+// tests/server/sessionEscapesHost.unit.test.js makes the reads on a real systemd.
+test("every unit sees only its own session's given values, and every execution only its own receipt", async () => {
+  const owner = { home: `/home/${daemonUser("acme")}`, username: daemonUser("acme") };
+  const services = path.join(MANAGED_ROOT, "acme", "services");
+  const unit = managedServiceUnit({ owner, serviceFolder: "postgresql", servicePath: "/usr/bin",
+    startScript: `${services}/postgresql/start`, unitName: "vibe64-managed-acme-postgresql.service",
+    workingDirectory: `${services}/postgresql` }).split("\n");
+  assert.ok(unit.includes(`TemporaryFileSystem=${MANAGED_ROOT}/acme/tmp/v64-session-secrets:ro`), unit.join("\n"));
+  const values = path.join(MANAGED_ROOT, "acme", "tmp", "v64-session-secrets");
+  const session = path.join(MANAGED_ROOT, "acme", "tmp", "v64s-0123456789ab");
+  assert.equal(sessionSecretsFolder(session), path.join(values, "v64s-0123456789ab"));
+  assert.deepEqual(sessionSecretsLines(owner), [`TemporaryFileSystem=${values}:ro`]);
+  assert.deepEqual(sessionSecretsLines(owner, session),
+    [`TemporaryFileSystem=${values}:ro`, `BindReadOnlyPaths=${values}/v64s-0123456789ab`]);
+  for (const notASession of ["relative/v64s-0123456789ab", `${MANAGED_ROOT}/acme/tmp`, `${MANAGED_ROOT}/acme/tmp/v64s-x`]) {
+    assert.throws(() => sessionSecretsLines(owner, notASession), /session's own temporary folder/u, notASession);
+  }
+  const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const executions = path.join(managedExecutionRuntimeBase(owner), "executions");
+  const othersExecutions = path.join(managedExecutionRuntimeBase({ username: daemonUser("other") }), "executions");
+  assert.deepEqual(executionReceiptLines(owner, `${executions}/${id}`),
+    [`TemporaryFileSystem=${executions}:ro`, `BindPaths=${executions}/${id}`]);
+  for (const notItsOwn of [`${othersExecutions}/${id}`, `${executions}/x`, executions]) {
+    assert.throws(() => executionReceiptLines(owner, notItsOwn), /receipt|execution id/u, notItsOwn);
+  }
+  const source = await helperSource();
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : sessionSecretsLines\(owner, sessionTemp\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : executionReceiptLines\(owner, receiptRoot\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 
 // A managed service's unit gets back the one folder all its paths lie in, directly below the services folder: never

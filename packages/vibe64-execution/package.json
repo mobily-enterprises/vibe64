@@ -23,6 +23,7 @@
     "./server/inheritedDescriptors": "./src/server/runtime/inheritedDescriptors.js",
     "./server/processEnded": "./src/server/runtime/processEnded.js",
     "./server/serverStop": "./src/server/serverStop.js",
+    "./server/sessionSecrets": "./src/host/sessionSecrets.js",
     "./server/terminalSessions": "./src/server/engines/terminalSessions.js",
     "./server/types": "./src/server/types.js",
     "./shared/embeddedFunctions": "./src/shared/embeddedFunctions.js",

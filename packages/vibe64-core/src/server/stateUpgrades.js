@@ -83,6 +83,7 @@ import chatHistoryRevisions from "./stateUpgrades/20261130-chat-history-revision
 import privateSecretStores from "./stateUpgrades/20261201-private-secret-stores.js";
 import formerSecretStoresRemoved from "./stateUpgrades/20261202-former-secret-stores-removed.js";
 import archivedLearnTranscripts from "./stateUpgrades/20261203-archived-learn-transcripts.js";
+import sessionSecretValues from "./stateUpgrades/20261203-session-secret-values.js";
 
 const upgrades = [
   codexLoginId,
@@ -150,7 +151,8 @@ const upgrades = [
   chatHistoryRevisions,
   privateSecretStores,
   formerSecretStoresRemoved,
-  archivedLearnTranscripts
+  archivedLearnTranscripts,
+  sessionSecretValues
 ];
 
 /** A valid ISO time, as the ledger records one. */

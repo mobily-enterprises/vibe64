@@ -97,6 +97,7 @@ function ensureEditorPrivateState(owner, gid) {
 
 export {
   DAEMON_STATE_PARTS,
+  daemonHome,
   EDITOR_PRIVATE_STATE_FOLDER,
   ensureEditorPrivateState,
   editorPrivateStateLine,

@@ -14,6 +14,9 @@ import * as stateUpgrades from "../../packages/vibe64-core/src/server/stateUpgra
 const MOVE_ID = "20261201-private-secret-stores";
 const REMOVAL_ID = "20261202-former-secret-stores-removed";
 const TRANSCRIPTS_ID = "20261203-archived-learn-transcripts";
+// The sessions' given values' move follows; sessionSecretsUpgrade.unit.test.js bounds its owner against real session records.
+const VALUES_ID = "20261203-session-secret-values";
+const moveSessionSecretValues = async () => {};
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
 // What a run may read at all (its ledger, a bundle's lifecycle journal, release 20's record), and what a large
@@ -118,9 +121,9 @@ test("the stores' move reads, holds and takes the same on a workspace with GBs o
   const runs = {};
   for (const [name, large] of [["small", false], ["large", true]]) {
     const w = await workspace(t, large);
-    const check = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, report() {} }));
-    const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {} }));
-    assert.deepEqual(apply.result.applied, [MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID]);
+    const check = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, report() {}, moveSessionSecretValues }));
+    const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {}, moveSessionSecretValues }));
+    assert.deepEqual(apply.result.applied, [MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID]);
     runs[name] = { check, apply, files: w.files.length, bytes: w.bytes };
   }
   const summary = JSON.stringify(Object.fromEntries(Object.entries(runs).map(([name, { check, apply, files, bytes }]) =>
@@ -139,8 +142,8 @@ test("the removal of release 20's old copies reads only its record, however much
   const runs = {};
   for (const [name, large] of [["small", false], ["large", true]]) {
     const w = await copiedByRelease20(t, large);
-    const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {} }));
-    assert.deepEqual(apply.result.applied, [REMOVAL_ID, TRANSCRIPTS_ID]);
+    const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {}, moveSessionSecretValues }));
+    assert.deepEqual(apply.result.applied, [REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID]);
     runs[name] = apply;
   }
   const summary = JSON.stringify(Object.fromEntries(Object.entries(runs).map(([name, run]) =>
