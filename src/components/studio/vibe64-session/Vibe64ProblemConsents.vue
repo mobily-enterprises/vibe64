@@ -50,7 +50,7 @@
     >
       <v-icon class="vibe64-problem-consent__icon" icon="$checkCircleFilled" size="20" aria-hidden="true" />
       <div class="vibe64-problem-consent__text">
-        <p class="text-title-small">Allowed: {{ answer.question }}</p>
+        <p class="text-title-small">Allowed</p>
         <p v-if="answer.message" class="text-body-small">{{ answer.message }}</p>
       </div>
       <div class="vibe64-problem-consent__actions">
@@ -113,7 +113,7 @@ async function run(kind, id) {
   try {
     const answer = await commands[kind].run();
     answered.add(id);
-    if (kind === "allow") answers.value = [...answers.value, { id, question: consent.question, message: String(answer?.message || "") }];
+    if (kind === "allow") answers.value = [...answers.value, { id, message: String(answer?.message || "") }];
     emit("changed");
   } catch (error) {
     errors[id] = String(error?.message || "The host could not take your answer.");
