@@ -1269,17 +1269,15 @@ test("a Deploy stopped once its migrations ran is resumed with new settings: web
   assert.equal(first.outcome, "live", first.message);
   settle(standIn);
   const web = first.record.items["service.web"].id;
-  // The Deploy of c2 stops in its wait once computers' release, and its migrations, ran.
+  // The Deploy of c2 stops once it kept how computers' release, and its migrations, ran, before it hands web its
+  // release (the step after follows at once: no pause between them).
   let kept = null;
   const stopped = await run({
     record: first.record, commit: "c2",
     save: (one) => {
       kept = structuredClone(one);
+      if (kept.run.services.computers?.version && !kept.run.services.computers.refreshId) throw new TypeError("the editor stopped");
       return one;
-    },
-    pause: () => {
-      if (kept?.run.services.computers?.version && !kept.run.services.computers.refreshId) throw new TypeError("the editor stopped");
-      standIn.advance();
     }
   }).catch((error) => error);
   assert.equal(stopped.message, "the editor stopped");
@@ -1880,10 +1878,13 @@ test("a provider read that fails while a Deploy waits (no answer, a 5xx, its rat
 test("reads of the provider that keep failing while a Deploy waits are tried again further apart, one pause, then two, four and at most six", async () => {
   const { standIn, record } = setup();
   const originalFetch = standIn.fetch;
+  // mobilynet answers no read of the project's App Services while `down` counts: each inventory reads them once.
   let down = 0;
+  const servicesAt = `/v1/projects/${standIn.projectId}/services`;
   const client = createMobilynetClient({
     baseUrl: standIn.baseUrl, credential: standIn.key,
-    fetch: (url, init) => (down > 0 && (down -= 1, true) ? Promise.reject(new TypeError("fetch failed")) : originalFetch(url, init))
+    fetch: (url, init) => (down > 0 && new URL(url).pathname === servicesAt && (down -= 1, true)
+      ? Promise.reject(new TypeError("fetch failed")) : originalFetch(url, init))
   });
   const adapter = createMobilynetAdapter({ client, project: standIn.projectId, leases: false });
   const stack = stackOf();
@@ -1895,8 +1896,8 @@ test("reads of the provider that keep failing while a Deploy waits are tried aga
     report: (event) => said.push({ ...event, pauses }),
     pause: () => {
       pauses += 1;
-      // Once the computers' build runs, mobilynet answers no read for its next six inventories (two calls each).
-      if (pauses === 4) down = 12;
+      // Once the computers' build runs, mobilynet answers none of its next six inventories.
+      if (pauses === 4) down = 6;
       standIn.advance();
     }
   });
@@ -2033,20 +2034,17 @@ test("a step the provider refuses fails the Deploy in that step's own words, as 
 test("a Deploy that stopped while its build ran, the build then failing, is resumed by the next: it reads how that refresh ended, names its reason, lets go of the links made against it and makes them again", async () => {
   const { standIn, run, record } = setup();
   const tooLarge = "The output is 4440 MiB; it may be at most 4096 MiB.";
-  // computers' build will fail, naming why. The editor's run stops at the first pause after computers is linked to the
-  // database while its build runs (a read it could not try again, or the editor stopping): its record says deploying,
-  // computers made, its link made ahead.
+  // computers' build will fail, naming why. The editor's run stops once it kept computers' link to the database while
+  // its build runs (a read it could not try again, or the editor stopping): its record says deploying, computers made,
+  // its link made ahead.
   standIn.faults.releaseBuildFails = { code: "output_too_large", message: tooLarge };
   let kept = null;
   const stopped = await run({
     record, commit: "c1",
     save: (one) => {
       kept = structuredClone(one);
+      if (kept.items["resource.database"]?.links?.computers) throw new Error("the editor stopped");
       return one;
-    },
-    pause: () => {
-      if (kept?.items["resource.database"]?.links?.computers) throw new Error("the editor stopped");
-      standIn.advance();
     }
   }).catch((error) => error);
   assert.equal(stopped.message, "the editor stopped");
@@ -2211,8 +2209,9 @@ test("a Deploy cut short while a refresh it held waits for its links leaves noth
   const { standIn, adapter, run, record } = setup();
   const stack = stackOf();
   const plan = planOf({ needs: stack.needs, record, observed: await adapter.inventory(), offer: await adapter.offer() });
-  // The first Deploy makes computers held and links it to both resources, then stops before mobilynet moves on, as
-  // one that met a read it could not try again does: its record still deploying, the files' link still issuing.
+  // The first Deploy makes computers held and links it to both resources, one step after the other, then stops before
+  // mobilynet moves on, as one that met a read it could not try again does: its record still deploying, both links
+  // still issuing.
   let kept = null;
   const stopped = await run({
     record, commit: "c1",
@@ -2229,13 +2228,13 @@ test("a Deploy cut short while a refresh it held waits for its links leaves noth
   const state = kept.run.services.computers;
   assert.deepEqual([kept.run.state, state.held, state.linkedAhead], ["deploying", true, ["database", "files"]]);
   const computersId = kept.items["service.computers"].id;
-  // Its refresh starts only once each of computers' links is in place: while the files' is issuing, the next step waits.
+  // Its refresh starts only once each of computers' links is in place: while one is issuing, the next step waits.
   const made = releaseOf("c1", stack);
   const digests = Object.fromEntries(stack.needs.services.map((service) => [service.id,
     releaseDigest(adapter.serviceUpload(made.archive, made.declarations[service.id]), made.declarations[service.id])]));
   const release = { ...made, digests, port: adapter.servicePort, holds: true };
   const next = async () => nextStep({ plan, needs: stack.needs, record: kept, observed: await adapter.inventory({ fresh: true }), release });
-  assert.deepEqual(await next(), { kind: "wait", words: "Waiting for the link of computers to files" });
+  assert.deepEqual(await next(), { kind: "wait", words: "Waiting for the link of computers to database" });
   settle(standIn);
   assert.deepEqual(await next(), { kind: "startRefresh", service: "computers", id: computersId, refreshId: state.refreshId });
   // Never started, it waits at mobilynet with its build passed and no instance, holding computers' next refreshes.

@@ -464,7 +464,23 @@ Deploy's run, so a call tried again gets its first answer while a later Deploy
 asking the same again is not answered with an old one; a Deploy cut short
 between a create and keeping its record is made whole by the next, which adopts
 the thing labelled as that item (and a link already standing) rather than
-making it twice. In order:
+making it twice.
+
+A Deploy pauses (the caller's `pause`, 5 seconds at a host) only while it polls
+something the provider has not done yet: after a wait step, after a call tried
+again, and before a step it did already in this run, which it then decides
+again from a read after that pause (the provider doesn't show yet what that
+step did, or takes it only once something else ended, as a link asked before
+the refresh that takes it is open: never asked again at once). It never pauses
+after a step that finished, so steps the provider answers at once follow each
+other at once. Until 1 Dec it paused after every step: a Production Deploy that
+day paused 5 seconds after each of six steps answered at once, about 30
+seconds of its 7 minutes. Measured on the two-service Stack
+(tests/server/deploySteps.unit.test.js, at a host's 5 seconds): a redeploy of
+unchanged code paused 3 times (15 s), each after a step that finished, and now
+not at all; a Deploy of a new commit adding the domain's www name paused 20
+times (100 s), 7 of them after a step that finished, and now 15 (75 s), each
+while mobilynet built or rolled. In order:
 
 1. a service whose exposure changed is deleted, to be made again;
 2. each resource's hosted service is made, labelled, or resized, and waited for;
@@ -658,7 +674,10 @@ making it twice. In order:
    `replaced`, above) is made again beside it: its release is its build's, an
    upload or another service's version, and the new App Service takes the
    name it always had, or `<name>-2` while the old one holds it (the one after
-   takes the name again). Each service that reaches it is given a connection to
+   takes the name again, once an App Service of that name an earlier Deploy
+   deleted is gone: mobilynet drains it first, and the Deploy waits for it,
+   "Waiting for the old computers to go", as it does for a service made again
+   under its own name). Each service that reaches it is given a connection to
    the new one ahead of the release or settings that reach it, never losing the
    old one's until 6. The new one is linked to every resource as a new service
    is, once its refresh is open, and the old one serves until 8. A Deploy cut
