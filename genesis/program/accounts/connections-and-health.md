@@ -595,7 +595,7 @@ in the editor's private state (`<systemRoot>/editor-private`, Core's `privateSto
 which no session, agent or Preview reads; so is each curated provider's key,
 `ai-connections/<engine>/<provider>/connection.json` there
 (`codexProviderPaths(...).connectionPath`). Editors before 1 Dec 2026 kept both
-below the state root itself, and `20261201-private-secret-stores` copies them in
+below the state root itself, and `20261201-private-secret-stores` moves them in by rename
 (`formerConnectionPath` is read only by the historical upgrades). Native Codex
 and Claude login keep using the existing host account context; curated provider
 homes, with what each engine reads (Codex's `config.toml`) and their sign-in

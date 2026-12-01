@@ -30,14 +30,19 @@ import {
   STAGING_ACCOUNT_USERNAME_PREFIX,
   assertEnabledForVibe64,
   DAEMON_USERNAME_PREFIX,
-  MANAGED_ROOT
+  MANAGED_ROOT,
+  MEMBERSHIP_DIRECTORY
 } from "../../packages/vibe64-execution/src/host/hostAccounts.js";
 import {
   ensureManagedServiceProcessOwnership,
   restartManagedServiceUnit,
   stopManagedServiceUnit
 } from "../../packages/vibe64-execution/src/host/serviceOperations.js";
-import { editorPrivateStateLine, editorPrivateStateLines } from "../../packages/vibe64-execution/src/host/editorPrivateState.js";
+import {
+  editorPrivateStateLine,
+  editorPrivateStateLines,
+  editorPrivateStateRoot
+} from "../../packages/vibe64-execution/src/host/editorPrivateState.js";
 import { stagingUnitFile, managedServiceFolder, managedServiceUnit } from "../../packages/vibe64-execution/src/host/systemdUnits.js";
 import {
   assertManagedServiceFolder,
@@ -1001,13 +1006,27 @@ test("the helper reads no payload file outside its workspace payload directory",
   assert.equal(await readFile(path.join(victim, "secret"), "utf8"), SECRET);
 });
 
+// Where the daemon keeps its people's memberships, as written on every workspace since release 20 (1 Dec 2026): the
+// editor's private state, which no session, agent or Preview can reach (a hosting layer's membership store writes there). The
+// folder below the state root that every session writes (`users`, before release 20) holds no membership: release 22
+// read it there and refused every person on every workspace once the move left it empty.
+const MEMBERSHIP_PLACE = [".local", "state", "vibe64", "editor-private", "users"];
+
 test("a user's Vibe64 membership is read only as the daemon's regular file", async (t) => {
   const { root, victim } = await plantedRoot(t);
   const home = path.join(root, "home");
-  const users = path.join(home, ".local", "state", "vibe64", "users");
+  const users = path.join(home, ...MEMBERSHIP_PLACE);
   await mkdir(users, { recursive: true });
   const owner = { home, uid: process.getuid(), username: daemonUser("test") };
   const active = (username) => JSON.stringify({ status: "active", username });
+  // The helper reads it there, inside the private state every unit hides (editorPrivateState.js owns both).
+  assert.deepEqual(MEMBERSHIP_DIRECTORY, MEMBERSHIP_PLACE);
+  assert.ok(path.join(home, ...MEMBERSHIP_DIRECTORY).startsWith(`${editorPrivateStateRoot(owner)}${path.sep}`));
+  // A membership in the old place, which any session could write as the daemon, enables no one.
+  const retired = path.join(home, ".local", "state", "vibe64", "users");
+  await mkdir(retired);
+  await writeFile(path.join(retired, "hank.json"), active("hank"));
+  assert.throws(() => assertEnabledForVibe64(owner, "hank"), /not enabled/u);
   await writeFile(path.join(users, "alice.json"), active("alice"));
   await writeFile(path.join(users, "bob.json"), JSON.stringify({ status: "disabled", username: "bob" }));
   await writeFile(path.join(users, "erin.json"), SECRET);

@@ -44,7 +44,8 @@ async function workspaceHost(t) {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-person-registry-"));
   t.after(() => rm(root, { force: true, recursive: true }));
   const daemonHome = path.join(root, "home", DAEMON);
-  const users = path.join(daemonHome, ".local", "state", "vibe64", "users");
+  // Where the daemon's membership records are on every workspace since release 20: its private state.
+  const users = path.join(daemonHome, ".local", "state", "vibe64", "editor-private", "users");
   await mkdir(users, { recursive: true });
   const owner = { home: daemonHome, uid: UID, username: DAEMON };
   const accounts = { ...ACCOUNTS, [DAEMON]: { ...ACCOUNTS[DAEMON], home: daemonHome, uid: UID } };

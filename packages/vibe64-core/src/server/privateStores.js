@@ -32,6 +32,13 @@
 // anything else, naming it; then it writes { version: 2, moving: true } to the same file, so an apply stopped after that
 // knows the private state holds moved stores, not copies.
 //
+// Archived Learn transcripts: each archived lesson's teacher conversation, which Training's learning space kept in its
+// practice archive bundle below the state root until 3 Dec 2026 (training/practice-archives/<learnerKey>/<attemptId>/
+// conversation.json), and keeps since at the same path in the editor's private state; the bundle's record and project
+// stay below the state root. 20261203-archived-learn-transcripts moves each one left there by rename, with the same
+// checks before anything moves (a link, a special file, a second name, another filesystem, or a place already taken is
+// refused, naming each), file by file: each is in one place or the other, and an apply stopped part way moves the rest.
+//
 // No value is ever reported, only paths.
 
 import { constants as fsConstants } from "node:fs";
@@ -52,6 +59,7 @@ const ARCHIVES_FOLDER = "project-archives";
 // joins the finished ones (vibe64-project's privateArchiveBundles.js).
 const ARCHIVES_BUILDING_FOLDER = "project-archives-building";
 const PRIVATE_STATE_PART = "private-state";
+const PRACTICE_ARCHIVES_FOLDER = path.join("training", "practice-archives");
 
 /** An apply's step hook when none is given: a test's hook stops an apply after a step. */
 async function noStep() {}
@@ -785,8 +793,63 @@ async function removeFormerCopies(systemRoot, { apply = true, report = () => {},
   return { removed: present.length };
 }
 
+/**
+ * The archived Learn transcripts below the state root, training/practice-archives/<learnerKey>/<attemptId>/
+ * conversation.json, each a plain file of one name or refused; a link where a folder should be is skipped and named.
+ */
+async function archivedLearnTranscripts(ctx) {
+  const files = [];
+  if (!await plainFolder(ctx, "training")) return files;
+  for (const learner of await subfolders(ctx, PRACTICE_ARCHIVES_FOLDER)) {
+    for (const attempt of await subfolders(ctx, learner)) files.push(...await storeFile(ctx, path.join(attempt, "conversation.json")));
+  }
+  return files;
+}
+
+/**
+ * Moves each archived Learn transcript into the editor's private state, at its path there, by rename (the check, with
+ * apply false, moves nothing). Every path is checked before anything moves; a refusal names each and moves nothing.
+ * @param {string} systemRoot
+ * @param {{ apply?: boolean, report?: (level: string, message: string) => void }} [options]
+ * @returns {Promise<{ moved: number }>}
+ */
+async function moveArchivedLearnTranscripts(systemRoot, { apply = true, report = () => {} } = {}) {
+  systemRoot = requireSystemRoot(systemRoot);
+  const ctx = planningContext(systemRoot);
+  const files = await archivedLearnTranscripts(ctx);
+  for (const relative of ctx.skipped) {
+    report("warning", `${relative} is a link or another kind of file where an archived Learn transcript or its folder ` +
+      "should be; it is left where it is, never followed. Inspect it: no session should change it.");
+  }
+  const target = files.length ? await privateFolder(systemRoot) ?? await lstat(systemRoot) : null;
+  for (const file of files) {
+    if (file.dev !== target.dev) {
+      ctx.refused.push(`${file.relative}: on another filesystem than the editor's private state`);
+    } else if (await entryAt(privateStatePath(systemRoot, file.relative))) {
+      ctx.refused.push(`${file.relative}: its place in the editor's private state is taken`);
+    }
+  }
+  if (ctx.refused.length) throw refusal(ctx.refused, "where an archived Learn transcript moves are not plain files of one name, or cannot take its place");
+  report("info", `${files.length} archived Learn transcript(s) to move into the editor's private state by rename.`);
+  if (!apply) return { moved: 0 };
+  for (const file of files) {
+    const from = path.join(systemRoot, file.relative);
+    const to = privateStatePath(systemRoot, file.relative);
+    await requireSame(systemRoot, from, file);
+    await makePrivateFolder(path.dirname(to));
+    await setMode(systemRoot, path.dirname(to), FOLDER_MODE, report);
+    await renameInto(systemRoot, from, to);
+    await setMode(systemRoot, to, FILE_MODE, report);
+    await syncDirectory(path.dirname(to));
+    await syncDirectory(path.dirname(from));
+  }
+  report("info", `${files.length} archived Learn transcript(s) moved into the editor's private state by rename; nothing was copied.`);
+  return { moved: files.length };
+}
+
 export {
   ARCHIVES_BUILDING_FOLDER,
+  moveArchivedLearnTranscripts,
   moveFormerStores,
   privateProjectRoot,
   privateStatePath,

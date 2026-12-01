@@ -82,13 +82,14 @@ existing state without a ledger is refused for inspection. The ledger and its
 lock are in the editor's private state (`editor-private/upgrades/`,
 `stateUpgradeLedger.js`), which every
 session has hidden, so no session removes or forges the ledger to make an
-upgrade run again or be skipped; this release reads a ledger an earlier one
-kept in `upgrades/` only while the private state has none, and its apply moves
-it in, refusing a link or another kind of file on the way. Each upgrade's
+upgrade run again or be skipped; a ledger an earlier one kept in `upgrades/`
+is never read there: the editor's start and the upgrade command's apply move it
+in first (`convertFormerLedger`), refusing a link or another kind of file on the
+way, and state that still holds one is refused until then. Each upgrade's
 backups are there too (`editor-private/upgrades/backups/`), with the other stores
 that may hold secrets (Core's `privateStores.js`: AI connection keys, Development
 Env values, Colleague's transcripts, finished project archives), which
-`20261201-private-secret-stores` copies in and the editor's start converts for a
+`20261201-private-secret-stores` moves in by rename and the editor's start converts for a
 local installation whose ledger waits for that upgrade alone;
 `20261202-former-secret-stores-removed` then removes each old copy whose private
 copy is verified, and refuses, naming each file, where one is not. An apply checks every
