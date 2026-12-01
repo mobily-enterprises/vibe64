@@ -168,6 +168,22 @@ test("Claude command upgrade requires its owner and records completion only afte
 const legacyMarker = { connected: true, updatedAt: "2026-09-23T03:15:44.821Z", version: 1 };
 
 /**
+ * After an apply stopped in its first pending upgrade: the ledger is the one before it, plus that upgrade recorded as
+ * begun ({ id, begunAt }, never a completedAt), the fence no earlier release starts on, which the next apply runs again.
+ * before is the ledger's text before the apply (or completedIds the ids it held).
+ */
+async function assertStoppedInFirstPending(ledgerPath, before, { completedIds = null } = {}) {
+  const now = JSON.parse(await readFile(ledgerPath, "utf8"));
+  const previous = JSON.parse(String(before)).applied;
+  if (completedIds) assert.deepEqual(now.applied.slice(0, -1).map(entry => entry.id), completedIds);
+  else assert.deepEqual(now.applied.slice(0, -1), previous);
+  const begun = now.applied.at(-1);
+  assert.deepEqual(Object.keys(begun).sort(), ["begunAt", "id"]);
+  assert.equal(begun.id, upgradeIds[previous.length]);
+  assert.ok(Number.isFinite(Date.parse(begun.begunAt)));
+}
+
+/**
  * The end of the runner's registry as it is laid out, one member per line, from its comma-list form registryTail(", a, b];").
  * @param {string} commaList
  */
@@ -243,7 +259,7 @@ test("personal voice policy gate leaves old profiles untouched through check, in
   await assert.rejects(runStateUpgrades({ upgradeLearningPracticeHistory, upgradePlanProgress, upgradeAssistantWorkflow, systemRoot: f.systemRoot, apply: true, report: (_level, message) => {
     if (message.startsWith(`${personalVoicePolicyId}:`) && ++reports === 2) throw new Error("interrupted before voice policy ledger");
   } }), /interrupted before voice policy ledger/u);
-  assert.deepEqual(await readFile(f.ledgerPath), before);
+  await assertStoppedInFirstPending(f.ledgerPath, before);
   await assert.rejects(stat(f.lockPath), { code: "ENOENT" });
   assert.deepEqual(await f.run(true), { pending: [], applied: [personalVoicePolicyId, learningPracticeSessionsId, practiceHistoryId, planProgressId, codexCompletedPolicyId, nativeContinuityId, nativeInstructionsId, workflowId, independentCredentialsId, retiredOperationId, interactiveContinuityId, continuityScopeId, conversationDraftIdentityId, connectedProjectBindingsId, claudeRejectedInputId, workspaceResourceIdentityId, goalContinuationIntentId, claudeCommandMessagesId, claudePausedGoalId, claudeBlockedGoalId, learningSpaceResetId, freeModelRetirementId, teamSetupsId, retiredTourPreferenceId, retiredProjectBootstrapId, workspaceAssistantNameOnlyId, codexUnusedCachesId, clonedDefaultBranchId, temporaryRepairChatsRemovedId, connectedRepositoryCopiesId, chatFinishingStepsId, archivedClosingChatsId, workspacePreparedTreeId, workspacePreparedStepsId, afterPlanPassesId, stagingEnvScopeId, stagingFoldersId, passesInPlansId, sessionTempFoldersId, chatTranscriptLogId, agentRunHistoryId, chatHistorySegmentsId, chatHistoryRevisionsId, privateSecretStoresId, formerSecretStoresRemovedId] });
   const applied = await readFile(f.ledgerPath);
@@ -694,7 +710,7 @@ test("a crash after routing publication but before its ledger entry resumes the 
       if (message.startsWith("Published state:")) throw new Error("lost before ledger commit");
     } })
   }), /lost before ledger commit/u);
-  assert.deepEqual(JSON.parse(await readFile(f.ledgerPath, "utf8")).applied.map((entry) => entry.id), [id]);
+  await assertStoppedInFirstPending(f.ledgerPath, JSON.stringify({ version: 1, applied: [{ id, completedAt: "" }] }), { completedIds: [id] });
   const published = await readFile(routingPath, "utf8");
   assert.deepEqual((await f.run(true)).applied, upgradeIds.slice(1));
   assert.equal(JSON.parse(await readFile(routingPath, "utf8")).schemaVersion, 4);
@@ -746,7 +762,7 @@ test("training compatibility boundary checks and records only the ledger while p
         throw new Error("Fixture interruption before boundary ledger publication");
       }
     } }), /interruption before boundary ledger publication/u);
-    assert.deepEqual(await readFile(f.ledgerPath), ledgerBeforeCheck);
+    await assertStoppedInFirstPending(f.ledgerPath, ledgerBeforeCheck);
     await assert.rejects(stat(f.lockPath), { code: "ENOENT" });
     assert.deepEqual(await f.run(true), { pending: [], applied: [trainingId, personalPreferencesId, routingCompatibilityId, "20261006-colleague-conversation-history", assessmentsId, attemptHistoryId, questionAdmissionId, personalVoicePolicyId, learningPracticeSessionsId, practiceHistoryId, planProgressId, codexCompletedPolicyId, nativeContinuityId, nativeInstructionsId, workflowId, independentCredentialsId, retiredOperationId, interactiveContinuityId, continuityScopeId, conversationDraftIdentityId, connectedProjectBindingsId, claudeRejectedInputId, workspaceResourceIdentityId, goalContinuationIntentId, claudeCommandMessagesId, claudePausedGoalId, claudeBlockedGoalId, learningSpaceResetId, freeModelRetirementId, teamSetupsId, retiredTourPreferenceId, retiredProjectBootstrapId, workspaceAssistantNameOnlyId, codexUnusedCachesId, clonedDefaultBranchId, temporaryRepairChatsRemovedId, connectedRepositoryCopiesId, chatFinishingStepsId, archivedClosingChatsId, workspacePreparedTreeId, workspacePreparedStepsId, afterPlanPassesId, stagingEnvScopeId, stagingFoldersId, passesInPlansId, sessionTempFoldersId, chatTranscriptLogId, agentRunHistoryId, chatHistorySegmentsId, chatHistoryRevisionsId, privateSecretStoresId, formerSecretStoresRemovedId] });
     const appliedLedger = await readFile(f.ledgerPath);
@@ -827,7 +843,7 @@ test("personal assistant boundary preserves all legacy and private bytes while c
   await assert.rejects(runStateUpgrades({ upgradeLearningPracticeHistory, upgradePlanProgress, upgradeAssistantWorkflow, systemRoot: f.systemRoot, apply: true, upgradeAssistantRouting, upgradeAssistantRoles, upgradeAssistantHelpers, upgradeColleagueConversationHistory, report: (_level, message) => {
     if (message.startsWith(`${personalPreferencesId}:`) && ++reports === 2) throw new Error("interrupted before personal boundary ledger");
   } }), /interrupted before personal boundary ledger/u);
-  assert.deepEqual(await readFile(f.ledgerPath), ledgerBefore);
+  await assertStoppedInFirstPending(f.ledgerPath, ledgerBefore);
   await assert.rejects(stat(f.lockPath), { code: "ENOENT" });
   assert.deepEqual(await f.run(true), { pending: [], applied: [personalPreferencesId, routingCompatibilityId, "20261006-colleague-conversation-history", assessmentsId, attemptHistoryId, questionAdmissionId, personalVoicePolicyId, learningPracticeSessionsId, practiceHistoryId, planProgressId, codexCompletedPolicyId, nativeContinuityId, nativeInstructionsId, workflowId, independentCredentialsId, retiredOperationId, interactiveContinuityId, continuityScopeId, conversationDraftIdentityId, connectedProjectBindingsId, claudeRejectedInputId, workspaceResourceIdentityId, goalContinuationIntentId, claudeCommandMessagesId, claudePausedGoalId, claudeBlockedGoalId, learningSpaceResetId, freeModelRetirementId, teamSetupsId, retiredTourPreferenceId, retiredProjectBootstrapId, workspaceAssistantNameOnlyId, codexUnusedCachesId, clonedDefaultBranchId, temporaryRepairChatsRemovedId, connectedRepositoryCopiesId, chatFinishingStepsId, archivedClosingChatsId, workspacePreparedTreeId, workspacePreparedStepsId, afterPlanPassesId, stagingEnvScopeId, stagingFoldersId, passesInPlansId, sessionTempFoldersId, chatTranscriptLogId, agentRunHistoryId, chatHistorySegmentsId, chatHistoryRevisionsId, privateSecretStoresId, formerSecretStoresRemovedId] });
   const applied = await readFile(f.ledgerPath);
@@ -922,7 +938,7 @@ test("routing compatibility boundary validates current native evidence without r
       report: (_level, message) => {
         if (message.startsWith(`${routingCompatibilityId}:`) && ++validations === 8) throw new Error("interrupted validation before ledger");
       } }), /interrupted validation before ledger/u);
-    assert.deepEqual(await readFile(f.ledgerPath), ledgerBefore);
+    await assertStoppedInFirstPending(f.ledgerPath, ledgerBefore);
     assert.deepEqual(await f.run(true), { pending: [], applied: [routingCompatibilityId, "20261006-colleague-conversation-history", assessmentsId, attemptHistoryId, questionAdmissionId, personalVoicePolicyId, learningPracticeSessionsId, practiceHistoryId, planProgressId, codexCompletedPolicyId, nativeContinuityId, nativeInstructionsId, workflowId, independentCredentialsId, retiredOperationId, interactiveContinuityId, continuityScopeId, conversationDraftIdentityId, connectedProjectBindingsId, claudeRejectedInputId, workspaceResourceIdentityId, goalContinuationIntentId, claudeCommandMessagesId, claudePausedGoalId, claudeBlockedGoalId, learningSpaceResetId, freeModelRetirementId, teamSetupsId, retiredTourPreferenceId, retiredProjectBootstrapId, workspaceAssistantNameOnlyId, codexUnusedCachesId, clonedDefaultBranchId, temporaryRepairChatsRemovedId, connectedRepositoryCopiesId, chatFinishingStepsId, archivedClosingChatsId, workspacePreparedTreeId, workspacePreparedStepsId, afterPlanPassesId, stagingEnvScopeId, stagingFoldersId, passesInPlansId, sessionTempFoldersId, chatTranscriptLogId, agentRunHistoryId, chatHistorySegmentsId, chatHistoryRevisionsId, privateSecretStoresId, formerSecretStoresRemovedId] });
     for (const original of before) {
       assert.deepEqual(await readFile(original.filename), original.bytes);
@@ -1093,7 +1109,7 @@ test("prospective question-admission boundary preserves learner and native histo
   await assert.rejects(runStateUpgrades({ upgradeColleagueHistoricalInteractiveContinuity: interactiveContinuity, repairColleagueRetiredOperation: retiredOperation, upgradeColleagueCodexCompletedPolicy: codexPolicy, upgradeColleagueNativeContinuity: nativeContinuity, upgradeColleagueNativeInstructions: nativeInstructions, upgradeLearningPracticeHistory, upgradePlanProgress, upgradeAssistantWorkflow, systemRoot: f.systemRoot, apply: true, report: (_level, message) => {
     if (message.startsWith(`${questionAdmissionId}:`) && ++reports === 2) throw new Error("interrupted before question boundary ledger");
   } }), /interrupted before question boundary ledger/u);
-  assert.deepEqual(await readFile(f.ledgerPath), before);
+  await assertStoppedInFirstPending(f.ledgerPath, before);
   await assert.rejects(stat(f.lockPath), { code: "ENOENT" });
   assert.deepEqual(await f.run(true), { pending: [], applied: [questionAdmissionId, personalVoicePolicyId, learningPracticeSessionsId, practiceHistoryId, planProgressId, codexCompletedPolicyId, nativeContinuityId, nativeInstructionsId, workflowId, independentCredentialsId, retiredOperationId, interactiveContinuityId, continuityScopeId, conversationDraftIdentityId, connectedProjectBindingsId, claudeRejectedInputId, workspaceResourceIdentityId, goalContinuationIntentId, claudeCommandMessagesId, claudePausedGoalId, claudeBlockedGoalId, learningSpaceResetId, freeModelRetirementId, teamSetupsId, retiredTourPreferenceId, retiredProjectBootstrapId, workspaceAssistantNameOnlyId, codexUnusedCachesId, clonedDefaultBranchId, temporaryRepairChatsRemovedId, connectedRepositoryCopiesId, chatFinishingStepsId, archivedClosingChatsId, workspacePreparedTreeId, workspacePreparedStepsId, afterPlanPassesId, stagingEnvScopeId, stagingFoldersId, passesInPlansId, sessionTempFoldersId, chatTranscriptLogId, agentRunHistoryId, chatHistorySegmentsId, chatHistoryRevisionsId, privateSecretStoresId, formerSecretStoresRemovedId] });
   const applied = await readFile(f.ledgerPath);
@@ -1162,7 +1178,7 @@ test("Learning practice session boundary preserves existing records through chec
   await assert.rejects(runStateUpgrades({ upgradeLearningPracticeHistory, upgradePlanProgress, upgradeAssistantWorkflow, systemRoot: f.systemRoot, apply: true, report: (_level, message) => {
     if (message.startsWith(`${learningPracticeSessionsId}:`) && ++reports === 2) throw new Error("interrupted before practice binding ledger");
   } }), /interrupted before practice binding ledger/u);
-  assert.deepEqual(await readFile(f.ledgerPath), priorLedger);
+  await assertStoppedInFirstPending(f.ledgerPath, priorLedger);
   await assert.rejects(stat(f.lockPath), { code: "ENOENT" });
   assert.deepEqual(await f.run(true), { pending: [], applied: [learningPracticeSessionsId, practiceHistoryId, planProgressId, codexCompletedPolicyId, nativeContinuityId, nativeInstructionsId, workflowId, independentCredentialsId, retiredOperationId, interactiveContinuityId, continuityScopeId, conversationDraftIdentityId, connectedProjectBindingsId, claudeRejectedInputId, workspaceResourceIdentityId, goalContinuationIntentId, claudeCommandMessagesId, claudePausedGoalId, claudeBlockedGoalId, learningSpaceResetId, freeModelRetirementId, teamSetupsId, retiredTourPreferenceId, retiredProjectBootstrapId, workspaceAssistantNameOnlyId, codexUnusedCachesId, clonedDefaultBranchId, temporaryRepairChatsRemovedId, connectedRepositoryCopiesId, chatFinishingStepsId, archivedClosingChatsId, workspacePreparedTreeId, workspacePreparedStepsId, afterPlanPassesId, stagingEnvScopeId, stagingFoldersId, passesInPlansId, sessionTempFoldersId, chatTranscriptLogId, agentRunHistoryId, chatHistorySegmentsId, chatHistoryRevisionsId, privateSecretStoresId, formerSecretStoresRemovedId] });
   const appliedLedger = await readFile(f.ledgerPath);
@@ -1263,7 +1279,7 @@ test("paired Plan/Progress registry requires its typed owner, preserves the ledg
   calls.length = 0;
   await assert.rejects(runStateUpgrades({ ...options, apply: true }), /interrupted paired owner publication/u);
   assert.deepEqual(calls, [false, true]);
-  assert.deepEqual(await readFile(f.ledgerPath), before);
+  await assertStoppedInFirstPending(f.ledgerPath, before);
   await assert.rejects(stat(f.lockPath), { code: "ENOENT" });
   interrupt = false;
   calls.length = 0;
@@ -1333,7 +1349,7 @@ test("native continuity registry requires its original owner, checks before publ
   const options = { systemRoot: f.systemRoot, upgradeClaudeCommandMessages, upgradeClaudeRejectedInput, upgradeColleagueHistoricalInteractiveContinuity, repairColleagueRetiredOperation, upgradeAssistantWorkflow, upgradeIndependentProviderCredentials, upgradeColleagueNativeContinuity: owner, upgradeColleagueCodexCompletedPolicy, upgradeColleagueNativeInstructions, report() {} };
   assert.deepEqual(await runUpgrades(options), { pending: [nativeContinuityId, nativeInstructionsId, workflowId, independentCredentialsId, retiredOperationId, interactiveContinuityId, continuityScopeId, conversationDraftIdentityId, connectedProjectBindingsId, claudeRejectedInputId, workspaceResourceIdentityId, goalContinuationIntentId, claudeCommandMessagesId, claudePausedGoalId, claudeBlockedGoalId, learningSpaceResetId, freeModelRetirementId, teamSetupsId, retiredTourPreferenceId, retiredProjectBootstrapId, workspaceAssistantNameOnlyId, codexUnusedCachesId, clonedDefaultBranchId, temporaryRepairChatsRemovedId, connectedRepositoryCopiesId, chatFinishingStepsId, archivedClosingChatsId, workspacePreparedTreeId, workspacePreparedStepsId, afterPlanPassesId, stagingEnvScopeId, stagingFoldersId, passesInPlansId, sessionTempFoldersId, chatTranscriptLogId, agentRunHistoryId, chatHistorySegmentsId, chatHistoryRevisionsId, privateSecretStoresId, formerSecretStoresRemovedId], applied: [] });
   await assert.rejects(runUpgrades({ ...options, apply: true }), /native evidence changed/);
-  assert.deepEqual(await readFile(f.ledgerPath), previous);
+  await assertStoppedInFirstPending(f.ledgerPath, previous);
   assert.deepEqual(calls, [false, false, true]);
   fail = false;
   assert.deepEqual(await runUpgrades({ ...options, apply: true }), { pending: [], applied: [nativeContinuityId, nativeInstructionsId, workflowId, independentCredentialsId, retiredOperationId, interactiveContinuityId, continuityScopeId, conversationDraftIdentityId, connectedProjectBindingsId, claudeRejectedInputId, workspaceResourceIdentityId, goalContinuationIntentId, claudeCommandMessagesId, claudePausedGoalId, claudeBlockedGoalId, learningSpaceResetId, freeModelRetirementId, teamSetupsId, retiredTourPreferenceId, retiredProjectBootstrapId, workspaceAssistantNameOnlyId, codexUnusedCachesId, clonedDefaultBranchId, temporaryRepairChatsRemovedId, connectedRepositoryCopiesId, chatFinishingStepsId, archivedClosingChatsId, workspacePreparedTreeId, workspacePreparedStepsId, afterPlanPassesId, stagingEnvScopeId, stagingFoldersId, passesInPlansId, sessionTempFoldersId, chatTranscriptLogId, agentRunHistoryId, chatHistorySegmentsId, chatHistoryRevisionsId, privateSecretStoresId, formerSecretStoresRemovedId] });
@@ -1372,7 +1388,7 @@ test("independent credential registry requires the real owner, checks before cle
   assert.deepEqual(await runStateUpgrades(options), { pending: [independentCredentialsId, retiredOperationId, interactiveContinuityId, continuityScopeId, conversationDraftIdentityId, connectedProjectBindingsId, claudeRejectedInputId, workspaceResourceIdentityId, goalContinuationIntentId, claudeCommandMessagesId, claudePausedGoalId, claudeBlockedGoalId, learningSpaceResetId, freeModelRetirementId, teamSetupsId, retiredTourPreferenceId, retiredProjectBootstrapId, workspaceAssistantNameOnlyId, codexUnusedCachesId, clonedDefaultBranchId, temporaryRepairChatsRemovedId, connectedRepositoryCopiesId, chatFinishingStepsId, archivedClosingChatsId, workspacePreparedTreeId, workspacePreparedStepsId, afterPlanPassesId, stagingEnvScopeId, stagingFoldersId, passesInPlansId, sessionTempFoldersId, chatTranscriptLogId, agentRunHistoryId, chatHistorySegmentsId, chatHistoryRevisionsId, privateSecretStoresId, formerSecretStoresRemovedId], applied: [] });
   assert.equal(await readFile(connectionPath, "utf8"), saved);
   await assert.rejects(runStateUpgrades({ ...options, apply: true }), /credential publication interrupted/);
-  assert.deepEqual(await readFile(f.ledgerPath), previousLedger);
+  await assertStoppedInFirstPending(f.ledgerPath, previousLedger);
   interrupt = false;
   assert.deepEqual(await runStateUpgrades({ ...options, apply: true }), { pending: [], applied: [independentCredentialsId, retiredOperationId, interactiveContinuityId, continuityScopeId, conversationDraftIdentityId, connectedProjectBindingsId, claudeRejectedInputId, workspaceResourceIdentityId, goalContinuationIntentId, claudeCommandMessagesId, claudePausedGoalId, claudeBlockedGoalId, learningSpaceResetId, freeModelRetirementId, teamSetupsId, retiredTourPreferenceId, retiredProjectBootstrapId, workspaceAssistantNameOnlyId, codexUnusedCachesId, clonedDefaultBranchId, temporaryRepairChatsRemovedId, connectedRepositoryCopiesId, chatFinishingStepsId, archivedClosingChatsId, workspacePreparedTreeId, workspacePreparedStepsId, afterPlanPassesId, stagingEnvScopeId, stagingFoldersId, passesInPlansId, sessionTempFoldersId, chatTranscriptLogId, agentRunHistoryId, chatHistorySegmentsId, chatHistoryRevisionsId, privateSecretStoresId, formerSecretStoresRemovedId] });
   await assert.rejects(stat(connectionPath), { code: "ENOENT" });

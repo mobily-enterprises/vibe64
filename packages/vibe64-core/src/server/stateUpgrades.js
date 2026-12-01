@@ -151,16 +151,33 @@ const upgrades = [
   formerSecretStoresRemoved
 ];
 
+/** A valid ISO time, as the ledger records one. */
+function ledgerTime(value) {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+/**
+ * The ledger's record of an upgrade an apply has begun and not finished: { id, begunAt }, never with a completedAt.
+ * Every release before 1 Dec 2026's fence refuses it (their check wants a completedAt on every entry), so none starts
+ * on state an apply has begun changing; this release runs that upgrade again.
+ */
+function begunEntry(entry) {
+  return entry !== null && typeof entry === "object" && !Object.hasOwn(entry, "completedAt") &&
+    typeof entry.id === "string" && ledgerTime(entry.begunAt);
+}
+
 /**
  * The ledger (stateUpgradeLedger.js), checked against this registry; empty for state without one, unless one an editor
- * before 1 Dec 2026 left in upgrades/ is waiting to be converted, which is refused.
+ * before 1 Dec 2026 left in upgrades/ is waiting to be converted, which is refused. applied holds the completed
+ * upgrades, in order; begun the one an apply recorded as begun and did not finish (the next in order), or null.
  * @param {string} systemRoot
+ * @returns {Promise<{ version: 1, applied: Array<{ id: string, completedAt: string }>, begun: { id: string, begunAt: string } | null }>}
  */
 async function readLedger(systemRoot) {
   const read = await readLedgerSource(systemRoot);
   if (!read) {
     await refuseUnconvertedLedger(systemRoot);
-    return { version: 1, applied: [] };
+    return { version: 1, applied: [], begun: null };
   }
   let ledger;
   try {
@@ -168,12 +185,21 @@ async function readLedger(systemRoot) {
   } catch {
     throw new Error("State upgrade ledger is not valid JSON; inspect it before retrying.");
   }
-  if (ledger?.version !== 1 || !Array.isArray(ledger.applied) || ledger.applied.length > upgrades.length ||
-      ledger.applied.some((entry, index) => entry?.id !== upgrades[index]?.id ||
-        typeof entry?.completedAt !== "string" || !Number.isFinite(Date.parse(entry.completedAt)))) {
+  const entries = Array.isArray(ledger?.applied) ? ledger.applied : null;
+  const begun = entries && begunEntry(entries.at(-1)) ? entries.at(-1) : null;
+  const applied = begun ? entries.slice(0, -1) : entries;
+  if (ledger?.version !== 1 || !applied || applied.length + (begun ? 1 : 0) > upgrades.length ||
+      applied.some((entry, index) => entry?.id !== upgrades[index]?.id || !ledgerTime(entry?.completedAt) ||
+        Object.hasOwn(entry, "begunAt")) ||
+      (begun && begun.id !== upgrades[applied.length].id)) {
     throw new Error("State upgrade ledger has unsupported, unordered, or newer history; refusing to upgrade or downgrade.");
   }
-  return ledger;
+  return { version: 1, applied: [...applied], begun: begun ? { id: begun.id, begunAt: begun.begunAt } : null };
+}
+
+/** Writes the ledger readLedger read, with its begun entry, if any, last. */
+function writeLedgerOf(systemRoot, { applied, begun }) {
+  return writeLedger(systemRoot, { version: 1, applied: begun ? [...applied, begun] : applied });
 }
 
 /**
@@ -301,6 +327,10 @@ async function runStateUpgrades({
     const ledger = await readLedger(systemRoot);
     const pending = upgrades.slice(ledger.applied.length);
     report("info", `${pending.length} pending state upgrade(s).`);
+    if (ledger.begun) {
+      report("info", `${ledger.begun.id} began in an earlier apply that stopped part way; this release runs it again, and no ` +
+        "earlier release starts on this state.");
+    }
     // An apply's check and apply of one upgrade share its plan: an upgrade that names its inputs publishes what its
     // check prepared when nothing it read has changed since (stateUpgradeFiles.js), instead of reading it all again.
     const plans = new Map(apply ? pending.map(upgrade => [upgrade.id, createStateUpgradePlan()]) : []);
@@ -336,10 +366,17 @@ async function runStateUpgrades({
       if (!apply) return { pending: pending.map(upgrade => upgrade.id), applied: [] };
       const applied = [];
       for (const upgrade of pending) {
+        // Recorded as begun before its first change: from here on no earlier release starts on this state, and a
+        // stopped apply leaves it for the next apply of this release, which runs it again.
+        if (ledger.begun?.id !== upgrade.id) {
+          ledger.begun = { id: upgrade.id, begunAt: new Date().toISOString() };
+          await writeLedgerOf(systemRoot, ledger);
+        }
         await run(upgrade, true);
         await plans.get(upgrade.id).discard();
         ledger.applied.push({ id: upgrade.id, completedAt: new Date().toISOString() });
-        await writeLedger(systemRoot, ledger);
+        ledger.begun = null;
+        await writeLedgerOf(systemRoot, ledger);
         applied.push(upgrade.id);
         report("info", `${upgrade.id}: completed and recorded.`);
       }
