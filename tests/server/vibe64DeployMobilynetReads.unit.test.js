@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
 
 import { vibe64DeploymentInspection } from "../../packages/vibe64-genesis/src/server/applicationDeployment.js";
@@ -9,6 +10,7 @@ import { servicePackages } from "../../packages/vibe64-deploy/src/adapters/mobil
 import { createMobilynetAdapter } from "../../packages/vibe64-deploy/src/adapters/mobilynet/index.js";
 import { createMobilynetStandIn } from "../../packages/vibe64-deploy/src/adapters/mobilynet/standIn.js";
 import { needsOfStack } from "../../packages/vibe64-deploy/src/needsOfStack.js";
+import { takeOffline } from "../../packages/vibe64-deploy/src/offline.js";
 import { settingsPerService, withRootFile } from "../../packages/vibe64-deploy/src/package.js";
 import { planOf } from "../../packages/vibe64-deploy/src/plan.js";
 import { LABEL, newRecord } from "../../packages/vibe64-deploy/src/record.js";
@@ -328,6 +330,19 @@ async function deployPress(keep, { overview = true } = {}) {
       return plain.inventory(asked);
     }
   });
+  const before = standIn.requests().length;
+  const { result } = memobotDeploy(adapter, standIn, { pause: () => standIn.advance() });
+  const { outcome, message } = await result;
+  assert.equal(outcome, "live", message);
+  return { asked: standIn.requests().slice(before), inventories };
+}
+
+/**
+ * The owner's Deploy of the two-service Stack on a mobilynet with nothing of it yet: its plan read as the card's is, then
+ * the Deploy with `options` (its pause, report, stop and signal). Answers the Deploy's result.
+ * @param {any} adapter @param {any} standIn @param {object} options
+ */
+function memobotDeploy(adapter, standIn, options) {
   const deployment = vibe64DeploymentInspection({
     environment: { stackHash: "sha256:stack", resources: MEMOBOT_RESOURCES },
     section: { status: "ready", stackHash: "sha256:stack", lines: [...MEMOBOT_DEPLOYMENT_LINES], components: [], source: "project" }
@@ -337,12 +352,11 @@ async function deployPress(keep, { overview = true } = {}) {
   const { declarations } = servicePackages({ app: "memobot", deployment, needs, settings });
   const release = { id: "c1", archive: withRootFile(gzipSync(Buffer.alloc(1024)), "commit.txt", "c1").bytes, declarations, settings, env: ENV, domain: DOMAIN };
   const record = newRecord({ app: "memobot", environment: "production", provider: { id: "mobilynet", project: standIn.projectId } });
-  const before = standIn.requests().length;
-  const [offer, observed] = await Promise.all([adapter.offer(), adapter.inventory()]);
-  const plan = planOf({ needs, record, observed, offer });
-  const result = await deploy({ adapter, needs, record, planHash: plan.hash, release, holder: "Vibe64 on laptop", pause: () => standIn.advance() });
-  assert.equal(result.outcome, "live", result.message);
-  return { asked: standIn.requests().slice(before), inventories };
+  const result = Promise.all([adapter.offer(), adapter.inventory()]).then(([offer, observed]) => {
+    const plan = planOf({ needs, record, observed, offer });
+    return deploy({ adapter, needs, record, planHash: plan.hash, release, holder: "Vibe64 on laptop", ...options });
+  });
+  return { result };
 }
 
 test("a Deploy press reads the rarely changing reads once and goes on from the card's picture; each step's own read is mobilynet's, one read of its overview", async (t) => {
@@ -371,3 +385,150 @@ test("a Deploy press reads the rarely changing reads once and goes on from the c
   t.diagnostic(`${inventories} reads of the picture, ${counted[OVERVIEW]} reads of the overview`);
   assert.ok(counted[OVERVIEW] <= inventories, `${counted[OVERVIEW]} reads of the overview for ${inventories} reads of the picture`);
 });
+
+// A Deploy waiting for mobilynet (a build queued, a resource booting) reads its overview again only once it changed:
+// the read after a wait asks `since` the version it read last and to `wait` (mobilynet's docs/stages/project-overview.md,
+// "Waiting for a change"), and mobilynet holds it until something changes, 20 seconds at most. A Stop cuts such a read
+// short. Before, it read the overview again after every pause (the host's 5 seconds), changed or not.
+
+/**
+ * The two-service Stack's Deploy at a mobilynet where nothing changes (nothing advances and its builds wait), whose
+ * seconds take `secondMs` (a held read's), its pauses `pauseMs`: reads of the overview as sent (`reads`, each when and
+ * whether it waits), the first wait (`waiting`), `stop()` (the owner's Stop: its signal aborted, then asked at the
+ * next step) and the Deploy's `result`. `dropWait` asks every read as before, never to wait.
+ * @param {{ secondMs: number, pauseMs: number, dropWait?: boolean }} options
+ */
+function waitingDeploy({ secondMs, pauseMs, dropWait = false }) {
+  const standIn = createMobilynetStandIn({ now: () => AT, secondMs });
+  standIn.faults.buildsWait = true;
+  standIn.setQuota(standIn.projectId, { vcpus: 96, memoryGib: 192 });
+  const reads = [];
+  const fetch = (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/overview")) reads.push({ at: Date.now(), waits: url.searchParams.has("wait") });
+    return standIn.fetch(input, init);
+  };
+  const client = createMobilynetClient({ baseUrl: standIn.baseUrl, credential: standIn.key, fetch, keep: KEPT });
+  const plain = createMobilynetAdapter({ client, project: standIn.projectId });
+  const adapter = dropWait ? Object.freeze({ ...plain, inventory: (asked = {}) => plain.inventory({ ...asked, wait: false }) }) : plain;
+  const controller = new AbortController();
+  let asked = false;
+  let stopping = false;
+  let waited;
+  const waiting = new Promise((resolve) => { waited = resolve; });
+  const { result } = memobotDeploy(adapter, standIn, {
+    signal: controller.signal,
+    report: (event) => { if (event.kind === "wait") waited(); },
+    stopAsked: () => {
+      if (!asked) return false;
+      asked = false;
+      return true;
+    },
+    // A pause after the Stop takes no time: the Deploy's end is timed from the Stop.
+    pause: async () => {
+      if (!stopping) await sleep(pauseMs);
+    }
+  });
+  const stop = () => {
+    stopping = true;
+    asked = true;
+    controller.abort();
+  };
+  return { standIn, reads, waiting, stop, result };
+}
+
+test("mobilynet's stand-in holds an overview read asked since its version until it changes, answers it at its deadline whatever it is, ends it when its asker does, and refuses a wait past 25 seconds", async () => {
+  const standIn = createMobilynetStandIn({ now: () => AT, secondMs: 20 });
+  const read = (query, init) => standIn.fetch(`${standIn.baseUrl}/v1/projects/${standIn.projectId}/overview?${new URLSearchParams(query)}`, {
+    headers: { authorization: `Bearer ${standIn.key}` }, ...init
+  });
+  const { version } = await (await read({})).json();
+  assert.equal((await (await read({ since: "another", wait: "20" })).json()).version, version, "a version that differs is answered at once");
+
+  const started = Date.now();
+  assert.equal((await (await read({ since: version, wait: "2" })).json()).version, version, "nothing changed: answered at its deadline");
+  assert.ok(Date.now() - started >= 2 * 20, "held for its two seconds");
+
+  const held = read({ since: version, wait: "20" });
+  await until(() => standIn.holding() === 1);
+  await createMobilynetClient({ baseUrl: standIn.baseUrl, credential: standIn.key, fetch: standIn.fetch }).project(standIn.projectId)
+    .createDomain("held.example.com", { idempotencyKey: "change" });
+  const changed = await (await held).json();
+  assert.notEqual(changed.version, version, "a change ends the wait");
+  assert.equal(standIn.holding(), 0);
+
+  const asker = new AbortController();
+  const cut = read({ since: changed.version, wait: "20" }, { signal: asker.signal });
+  await until(() => standIn.holding() === 1);
+  asker.abort();
+  assert.equal((await cut.then(() => null, (error) => error))?.name, "AbortError");
+  assert.equal(standIn.holding(), 0);
+
+  for (const wait of ["26", "soon"]) {
+    const refused = await read({ since: version, wait });
+    assert.deepEqual([refused.status, (await refused.json()).error.code], [400, "invalid_request"], wait);
+  }
+});
+
+test("a Stop while the Deploy's read waits at mobilynet for a change ends the Deploy within a second, the read cut short", async () => {
+  // Each second of the stand-in a real one: a read held now waits 20 of them unless something ends it.
+  const run = waitingDeploy({ secondMs: 1000, pauseMs: 50 });
+  try {
+    await until(() => run.standIn.holding() === 1, 5000);
+  } catch (error) {
+    run.stop();
+    await run.result.catch(() => {});
+    throw new Error(`no read of the Deploy waited at mobilynet: ${run.reads.length} reads, none held (${error.message})`);
+  }
+  const asked = Date.now();
+  run.stop();
+  const result = await run.result;
+  const took = Date.now() - asked;
+  assert.equal(result.outcome, "stopped", result.message);
+  assert.ok(took < 1000, `ended ${took} ms after the Stop`);
+  assert.equal(run.standIn.holding(), 0, "no read is held");
+});
+
+test("while nothing changes, a Deploy that waits reads mobilynet's overview a few times a minute where it read it after every 5-second pause", async (t) => {
+  // A stand-in second takes 40 ms: the host's 5-second pause 200 ms, mobilynet's 20-second wait 800 ms, a minute 2.4 s.
+  const secondMs = 40;
+  const minute = async (dropWait) => {
+    const run = waitingDeploy({ secondMs, pauseMs: 5 * secondMs, dropWait });
+    await run.waiting;
+    const from = run.reads.length;
+    await sleep(60 * secondMs);
+    const sent = run.reads.slice(from);
+    run.stop();
+    assert.equal((await run.result).outcome, "stopped");
+    return sent;
+  };
+  const before = await minute(true);
+  const after = await minute(false);
+  t.diagnostic(`reads of the overview in a minute while nothing changes: ${before.length} reading after every pause, ${after.length} waiting for a change`);
+  assert.ok(before.length >= 8, `${before.length} reads after every pause`);
+  assert.ok(after.length <= 4, `${after.length} reads waiting for a change`);
+  assert.ok(after.every((read) => read.waits), "each read in the wait waited for a change");
+});
+
+test("Take offline reads mobilynet's overview again only once it changed: each read after its first waits for a change", async () => {
+  const standIn = createMobilynetStandIn({ now: () => AT, secondMs: 5 });
+  standIn.setQuota(standIn.projectId, { vcpus: 96, memoryGib: 192 });
+  const { adapter } = editorOf(standIn);
+  const { result } = memobotDeploy(adapter, standIn, { pause: () => standIn.advance() });
+  const { outcome, record, message } = await result;
+  assert.equal(outcome, "live", message);
+  const before = standIn.requests().length;
+  await takeOffline(adapter, record, { pause: () => standIn.advance() });
+  const reads = standIn.requests().slice(before).filter((request) => request.method === "GET" && request.path.endsWith("/overview"));
+  assert.ok(reads.length >= 2, `${reads.length} reads of the overview`);
+  assert.deepEqual(reads.map((request) => Boolean(request.query.wait)), [false, ...reads.slice(1).map(() => true)]);
+});
+
+/** Waits until `holds` answers true, a few ms at a time, at most `ms`. @param {() => boolean} holds @param {number} [ms] */
+async function until(holds, ms = 2000) {
+  const end = Date.now() + ms;
+  while (!holds()) {
+    if (Date.now() > end) throw new Error(`not so after ${ms} ms`);
+    await sleep(5);
+  }
+}
