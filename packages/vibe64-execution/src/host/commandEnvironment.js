@@ -400,7 +400,16 @@ function sessionTempFolderCwd(cwd = "", targetUser = {}, ownerUsername = "", { m
   }
 }
 
-function helperChildEnv(input = {}, targetUser = {}, ownerUsername = "", operation = "", settings = undefined) {
+/**
+ * The environment a command runs with: what its caller gave, but what root owns (HOME, the XDG folders, the login's
+ * names, TMPDIR and the JVM's temporary folders).
+ * @param {Record<string, string>} input @param {object} targetUser @param {string} ownerUsername @param {string} operation
+ * @param {Record<string, string>} [settings]
+ * @param {{ temporaryFolder?: string }} [options] a build's own temporary folder, its TMPDIR (privateBuilds.js)
+ */
+function helperChildEnv(input = {}, targetUser = {}, ownerUsername = "", operation = "", settings = undefined, {
+  temporaryFolder = ""
+} = {}) {
   const env = {
     TERM: process.env.TERM || "xterm-256color"
   };
@@ -445,10 +454,11 @@ function helperChildEnv(input = {}, targetUser = {}, ownerUsername = "", operati
   env.LOGNAME = targetUser.username;
   env.USER = targetUser.username;
   // An application has its own temporary folder in its area, beside its home (its unit's TMPDIR too), and no
-  // access to the workspace's. A session's AI commands have the session's own.
+  // access to the workspace's. A session's AI commands have the session's own, and a build its build folder's, where no
+  // session reaches.
   env.TMPDIR = targetUser.stagingAccount
     ? path.join(path.dirname(targetUser.home), "tmp")
-    : sessionTempDirectory(input.TMPDIR, targetUser, ownerUsername) || workspaceTempRoot(ownerUsername);
+    : temporaryFolder || sessionTempDirectory(input.TMPDIR, targetUser, ownerUsername) || workspaceTempRoot(ownerUsername);
   env.JAVA_TOOL_OPTIONS = javaTemporaryOptions(env);
   return env;
 }

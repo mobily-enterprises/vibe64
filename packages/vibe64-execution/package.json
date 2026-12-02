@@ -21,6 +21,7 @@
     "./server/editorPrivateState": "./src/host/editorPrivateState.js",
     "./server/hostSettings": "./src/host/hostSettings.js",
     "./server/inheritedDescriptors": "./src/server/runtime/inheritedDescriptors.js",
+    "./server/privateBuilds": "./src/host/privateBuilds.js",
     "./server/processEnded": "./src/server/runtime/processEnded.js",
     "./server/serverStop": "./src/server/serverStop.js",
     "./server/sessionSecrets": "./src/host/sessionSecrets.js",

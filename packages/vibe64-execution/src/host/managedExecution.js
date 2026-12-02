@@ -63,6 +63,12 @@ import {
   managedWorkflowState
 } from "./managedWorkflows.js";
 import { editorPrivateStateUnitLines, ensureEditorPrivateState } from "./editorPrivateState.js";
+import {
+  checkedPrivateBuildFolder,
+  PRIVATE_BUILD_TEMPORARY_FOLDER,
+  privateBuildCwd,
+  privateBuildsUnitLines
+} from "./privateBuilds.js";
 import { ensureManagedExecutionPayloadFolder, managedExecutionPayloadFolderLines } from "./helperPayload.js";
 import { ensureSessionSecretsFolders } from "./sessionSecrets.js";
 import {
@@ -145,12 +151,20 @@ function handleManagedExecutionOperation(payload = {}) {
     throw new Error("A staging account runs only finite commands.");
   }
   const commandOperation = String(payload.commandOperation || "").trim();
+  const settings = helperSettings();
+  // A build of what the owner approves names its own folder of the workspace's private builds, which its unit alone
+  // sees, writable, and runs in it (privateBuilds.js): only the daemon's own jobs name one.
+  const buildFolder = payload.buildFolder === undefined || payload.buildFolder === ""
+    ? ""
+    : checkedPrivateBuildFolder(owner, payload.buildFolder, { kind, settings, stagingAccount, targetUser });
   const cwd = stagingAccount
     ? resolveStagingAccountCwd(payload.cwd || "", stagingAccount)
-    : resolveAllowedCwd(payload.cwd || "", owner.username, {
-      operation: commandOperation,
-      targetUser
-    });
+    : buildFolder
+      ? privateBuildCwd(payload.cwd, buildFolder)
+      : resolveAllowedCwd(payload.cwd || "", owner.username, {
+        operation: commandOperation,
+        targetUser
+      });
   const command = String(payload.command || "").trim();
   if (!command || /[\r\n]/u.test(command)) {
     throw new Error("Vibe64 exec helper rejected an invalid managed execution command.");
@@ -159,7 +173,9 @@ function handleManagedExecutionOperation(payload = {}) {
     throw new Error("Vibe64 exec helper rejected an unsupported real-user managed command.");
   }
   const args = Array.isArray(payload.args) ? payload.args.map((arg) => String(arg)) : [];
-  const env = helperChildEnv(payload.env || {}, targetUser, owner.username, commandOperation);
+  const env = helperChildEnv(payload.env || {}, targetUser, owner.username, commandOperation, undefined, {
+    temporaryFolder: buildFolder ? path.join(buildFolder, PRIVATE_BUILD_TEMPORARY_FOLDER) : ""
+  });
   if (payload.usageRecordingPreload) {
     if (stagingAccount) {
       throw new Error("A staging account does not run the usage recorder.");
@@ -186,7 +202,6 @@ function handleManagedExecutionOperation(payload = {}) {
   // Of the workspace's services folder, every execution for the daemon or a person sees the folders sessions use, as
   // the host's helper settings name them, and an operation the editor runs for one managed service (its administration
   // over its socket) also that service's folder, which it names: only the daemon's own executions ever name one.
-  const settings = helperSettings();
   const sessionFolders = stagingAccount ? [] : sessionServiceFolders(settings);
   const serviceFolder = payload.serviceFolder === undefined || payload.serviceFolder === "" ? "" : payload.serviceFolder;
   if (serviceFolder && (stagingAccount || targetUser.username !== owner.username)) {
@@ -265,6 +280,7 @@ function handleManagedExecutionOperation(payload = {}) {
     if (hostHasStagingArea(settings)) ensureStagingWorkspaceArea(owner, { areaRoot: stagingAreaRoot(settings) });
   }
 
+  const privateBuilds = stagingAccount ? { bound: [], lines: [] } : privateBuildsUnitLines(owner, { buildFolder, settings });
   const helperPath = helperCommand();
   const systemdArgs = [
     "--quiet",
@@ -276,8 +292,12 @@ function handleManagedExecutionOperation(payload = {}) {
     ...accountUnitLines(targetUser, { receiptRoot, sandboxAllowances }).map((line) => `--property=${line}`),
     // The daemon's and a person's executions never see the daemon's private state, nor move a folder above it out of
     // their next unit's view; a job (a Stage 1 build) sees its publishing toolchains, read-only, and nothing else of it
-    // (editorPrivateStateUnitLines); a staging account's sandbox has no home at all.
-    ...(stagingAccount ? [] : editorPrivateStateUnitLines(owner, { job: kind === "job" })).map((line) => `--property=${line}`),
+    // (editorPrivateStateUnitLines); a staging account's sandbox has no home at all. Nor the private builds, but for a
+    // build job's own folder, writable (privateBuildsUnitLines).
+    ...(stagingAccount ? [] : [
+      ...editorPrivateStateUnitLines(owner, { job: kind === "job", bound: privateBuilds.bound }),
+      ...privateBuilds.lines
+    ]).map((line) => `--property=${line}`),
     // Nor the editor's payload folder, where root reads the editor's requests (managedExecutionPayloadFolderLines).
     ...(stagingAccount ? [] : managedExecutionPayloadFolderLines(owner)).map((line) => `--property=${line}`),
     // Nor the workspace's own folder of the Staging area, where the editor hands each application its environment and

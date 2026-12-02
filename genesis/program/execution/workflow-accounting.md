@@ -711,6 +711,38 @@ unit (a Stage 1 build, which Packaging's `buildApk.js` hands `JAVA_HOME` and
 the toolchains bound back read-only (`editorPrivateStateUnitLines`); root
 refuses a link there, and no other unit sees them.
 
+A workspace is one trust domain, but no session may change what its owner
+approves. A build of what the owner approves (a Production's signed release)
+runs in a folder of its own in the workspace's private builds
+(`privateBuilds.js`), where the editor checks the commit out, the build's job
+runs, with its `TMPDIR` there, and leaves what it built, and the editor hashes
+it, so nothing a session's command can write is read between the checkout and
+the hash. A build job is a finite job of the daemon's own whose request names
+that folder (`buildFolder`, which the request takes only from the daemon's or
+an application's capture job, never a Staging account's, a person's, a
+terminal's or a service's: `vibe64_command_build_folder_invalid`). Root checks it
+at each start: one folder directly in the private builds, named
+`[A-Za-z0-9][A-Za-z0-9._-]*`, a plain folder of the daemon's holding a plain
+`tmp` folder of the daemon's, never through a link, and the job's working
+folder in it. The private builds are in the private state (`builds`), unless
+the host's helper settings name a root of their own,
+`VIBE64_PRIVATE_BUILDS_ROOT`, as `<root>/<workspace>`: a host whose homes
+start no programs keeps them where programs start. Such a root and every folder
+above it must be root's alone (no link, no group or other write; one not made
+yet is no refusal, as only root can make it there), so no session moves the
+workspace's folder out of its next unit's view. A build job's unit gets its own
+folder back, writable, in an empty read-only private state (or an empty
+read-only `<root>/<workspace>`), and no other build's; every other unit hides
+the private builds with the private state, or with `InaccessiblePaths=` on
+`<root>/<workspace>`. The editor reads the same settings to make its build
+folders (`privateBuildsFolder`, `@local/vibe64-execution/server/privateBuilds`).
+`tests/server/privateBuilds.unit.test.js` and
+`tests/server/commandBuildFolder.unit.test.js` cover the lines and the
+refusals, and `tests/server/sessionEscapesHost.unit.test.js` shows on a real
+systemd, with the builds in a root of their own and again in the private state,
+that a build job writes and runs its own folder alone and that a session's job
+and terminal neither read, change nor move any of it.
+
 Host setup runs the root-only
 `upgrade-person-registry <workspace>` once per workspace: it registers each
 membership whose account is already in the shared group, except system and

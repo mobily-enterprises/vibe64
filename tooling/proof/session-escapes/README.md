@@ -38,8 +38,13 @@ Inside the VM, `run.sh` makes by hand what a managed host's setup would make:
   SQLite database in `services/sqlite`.
 - **The helper's settings** (`exec-helper.env` in its `HOST_SETTINGS_ROOT`):
   the Staging area (`VIBE64_STAGING_AREA_ROOT`), the services folders sessions
-  use (`VIBE64_SESSION_SERVICE_FOLDERS=sqlite`) and those managed services own
-  (`VIBE64_MANAGED_SERVICE_FOLDERS=mariadb postgresql`).
+  use (`VIBE64_SESSION_SERVICE_FOLDERS=sqlite`), those managed services own
+  (`VIBE64_MANAGED_SERVICE_FOLDERS=mariadb postgresql`) and the private builds'
+  root (`VIBE64_PRIVATE_BUILDS_ROOT=/var/lib/vibe64/runtime/builds`, root's
+  `0711` folders, the workspace's folder there the account's `0700`), as a host
+  whose homes start no programs names it. After the whole file has run, `run.sh`
+  drops that setting and runs the private build tests again, with the builds in
+  the editor's private state.
 - **A Staging application's area** below it: root's folders down to the
   project's, and the daemon's handover folder there, holding the application's
   environment and start script.

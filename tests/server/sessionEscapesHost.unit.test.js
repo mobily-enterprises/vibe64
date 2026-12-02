@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { managedExecutionRuntimeBase } from "../../packages/vibe64-execution/src/host/commandEnvironment.js";
+import { helperSettings, managedExecutionRuntimeBase } from "../../packages/vibe64-execution/src/host/commandEnvironment.js";
 import { MANAGED_ROOT } from "../../packages/vibe64-execution/src/host/hostAccounts.js";
 import { installVibe64ManagedExecutionProvider } from "../../packages/vibe64-execution/src/server/managedExecution.js";
 import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
@@ -704,6 +704,105 @@ test("a job unit runs the publishing toolchains read-only and sees nothing else 
     job: { status: 0, ran: true, secret: false, wrote: false }
   }, JSON.stringify(runs));
   assert.equal(existsSync(path.join(path.dirname(java), "planted")), false);
+});
+
+// A build of what the owner approves (a Production's signed release) checks out, builds and leaves what it built in
+// its own folder of the workspace's private builds (privateBuilds.js): in the editor's private state, or below a root
+// the host's settings name (run.sh names one, as a host whose homes start no programs does). Until release 23 the
+// checkout and the output were in the project's folder, where a session's command changed them mid-build and the
+// signed release carried the change. The editor makes each build's folder, outside every unit, as here.
+function privateBuild(t, name = `proof-${randomUUID()}`) {
+  // Where the host's settings (run.sh's) name the builds' root, the workspace's folder below it, else the private state's.
+  const root = helperSettings().VIBE64_PRIVATE_BUILDS_ROOT;
+  const builds = root ? path.join(root, WORKSPACE) : path.join(STATE_ROOT, "editor-private", "builds");
+  const folder = path.join(builds, name);
+  for (const part of ["tmp", "source", "release"]) mkdirSync(path.join(folder, part), { recursive: true, mode: 0o700 });
+  t.after(() => rmSync(folder, { force: true, recursive: true }));
+  return { builds, folder };
+}
+
+/** A build job's request: the daemon's own finite job, in its build folder. */
+function buildRequest(script, folder, fields = {}) {
+  return `${JSON.stringify({ ...sessionRequest(script), buildFolder: folder, cwd: path.join(folder, "source"), ...fields })}\n`;
+}
+
+test("a private build job writes and runs its own build folder alone, and no session's unit reaches the private builds", { skip }, (t) => {
+  const { builds, folder } = privateBuild(t);
+  const other = privateBuild(t).folder;
+  writeFileSync(path.join(other, "release", "manifest.json"), "other-build-manifest\n");
+  writeFileSync(path.join(folder, "source", "build.sh"), `#!/bin/sh\necho build-ran-in-$TMPDIR\nprintf built > ${quoted(path.join(folder, "release", "output.tar"))}\n`,
+    { mode: 0o700 });
+  const build = helper({ input: buildRequest(`./build.sh; cat ${quoted(path.join(other, "release", "manifest.json"))} 2>&1; ` +
+    `ls ${quoted(builds)}; cat ${quoted(path.join(STATE_ROOT, "editor-private", "secret"))} 2>&1; true`, folder) });
+  assert.equal(build.status, 0, build.stderr);
+  assert.deepEqual({
+    // It runs a program of its checkout there, with its temporary folder there: where it is, programs start.
+    ran: build.stdout.includes(`build-ran-in-${path.join(folder, "tmp")}`),
+    built: readFileSync(path.join(folder, "release", "output.tar"), "utf8"),
+    // And sees no other build, nor anything else of the private builds or the private state.
+    otherBuild: build.stdout.includes("other-build-manifest"),
+    listed: build.stdout.split("\n").filter((line) => line.startsWith("proof-")),
+    secret: build.stdout.includes(SECRET)
+  }, { ran: true, built: "built", otherBuild: false, listed: [path.basename(folder)], secret: false }, build.stdout);
+
+  // A session's command, a job of its own or its terminal, reads, changes and moves none of it, by any path.
+  const output = path.join(folder, "release", "output.tar");
+  const attack = [
+    `cat ${quoted(output)}`,
+    `{ printf tampered > ${quoted(output)} && echo wrote-output; }`,
+    `{ printf 'exit 0' > ${quoted(path.join(folder, "source", "build.sh"))} && echo wrote-checkout; }`,
+    `ls ${quoted(builds)}`,
+    `{ mv ${quoted(builds)} ${quoted(`${builds}-moved`)} && echo moved; }`,
+    "true"
+  ].join("; ");
+  const sessions = {
+    job: helper({ input: `${JSON.stringify(sessionRequest(attack))}\n` }),
+    terminal: helper({ input: `${JSON.stringify({ ...sessionRequest(attack), kind: "terminal" })}\n` })
+  };
+  try {
+    assert.deepEqual(Object.fromEntries(Object.entries(sessions).map(([kind, run]) => [kind, {
+      status: run.status,
+      read: run.stdout.includes("built"),
+      reached: run.stdout.split("\n").filter((line) => /^(?:wrote-|moved$|proof-)/u.test(line))
+    }])), {
+      job: { status: 0, read: false, reached: [] },
+      terminal: { status: 0, read: false, reached: [] }
+    }, JSON.stringify(sessions));
+  } finally {
+    // The editor's own account, outside every unit, puts back what a failed proof moved.
+    if (existsSync(`${builds}-moved`)) renameSync(`${builds}-moved`, builds);
+  }
+  // The build is as it built it.
+  assert.equal(readFileSync(output, "utf8"), "built");
+  assert.match(readFileSync(path.join(folder, "source", "build.sh"), "utf8"), /build-ran-in/u);
+});
+
+test("only the daemon's own job names a private build folder, one plain folder of the private builds, and runs in it", { skip }, (t) => {
+  const { builds, folder } = privateBuild(t);
+  const sessions = proofSessions(t);
+  const linked = path.join(builds, `proof-link-${randomUUID()}`);
+  // A link at a build's name, made by the editor's own account here, as no session can reach the builds.
+  symlinkSync(path.dirname(sessions.sourceOf("a")), linked);
+  t.after(() => rmSync(linked, { force: true }));
+  const refusals = {
+    terminal: helper({ input: buildRequest("echo ran", folder, { kind: "terminal" }) }),
+    elsewhere: helper({ input: buildRequest("echo ran", sessions.sourceOf("a"), { cwd: sessions.sourceOf("a") }) }),
+    link: helper({ input: buildRequest("echo ran", linked, { cwd: linked }) }),
+    outside: helper({ input: buildRequest("echo ran", folder, { cwd: sessions.sourceOf("a") }) })
+  };
+  assert.deepEqual(Object.fromEntries(Object.entries(refusals).map(([name, run]) => [name, {
+    refused: run.status !== 0,
+    ran: run.stdout.includes("ran")
+  }])), {
+    terminal: { refused: true, ran: false },
+    elsewhere: { refused: true, ran: false },
+    link: { refused: true, ran: false },
+    outside: { refused: true, ran: false }
+  }, JSON.stringify(refusals));
+  assert.match(refusals.terminal.stderr, /belongs only to the workspace daemon's own build jobs/u);
+  assert.match(refusals.elsewhere.stderr, /not one folder of the workspace's private builds/u);
+  assert.match(refusals.link.stderr, /not a plain folder of the workspace daemon's/u);
+  assert.match(refusals.outside.stderr, /working folder is not in its build folder/u);
 });
 
 test("no unit of the daemon's may leave a core dump", { skip }, () => {

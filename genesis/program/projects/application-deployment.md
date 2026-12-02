@@ -131,7 +131,10 @@ provider's control plane. The name follows the Production line's name rule; the
 command is a command as a step's is (`processArguments`), with no `{host}` or
 `{port}` and setting neither a host-owned name (`APP_ENV` and the rest) nor
 `V64_COMMIT`, `V64_RELEASE_DIR`, `V64_RELEASE_KEY` or `V64_RELEASE_SETTINGS`,
-which a host gives it.
+which a host gives it. The command runs in a checkout of its own of the commit,
+leaving the release in `V64_RELEASE_DIR`, both where no session's command
+reaches (a managed host's private builds), with `TMPDIR` there too: it must
+leave `output.tar` and `manifest.json` there as plain files, not links.
 The result is `signedRelease: { name, argv }`, only when the Stack says it and
 outside the recipe, so Staging and the recipe's hash are the same with or
 without it. A Deployment of the line alone runs nothing on a host, as

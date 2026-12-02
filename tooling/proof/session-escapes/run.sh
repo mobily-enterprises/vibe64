@@ -94,10 +94,15 @@ I exec "$vm" -- bash -euo pipefail -c "
   install -o '$owner' -g vibe64 -m 0600 /dev/null '/var/lib/vibe64/$workspace/services/mariadb/admin-password'
   echo other-service-secret > '/var/lib/vibe64/$workspace/services/mariadb/admin-password'
   install -d -o root -g root -m 0755 /etc/vibe64
-  # The helper's settings, which root alone writes: the Staging area, and which folders of a workspace's services its
-  # sessions use and which its managed services own.
+  # The helper's settings, which root alone writes: the Staging area, which folders of a workspace's services its
+  # sessions use and which its managed services own, and the private builds' root.
   printf '%s\\n' VIBE64_STAGING_AREA_ROOT=/srv/vibe64-staging VIBE64_SESSION_SERVICE_FOLDERS=sqlite \\
-    'VIBE64_MANAGED_SERVICE_FOLDERS=mariadb postgresql' > /etc/vibe64/exec-helper.env
+    'VIBE64_MANAGED_SERVICE_FOLDERS=mariadb postgresql' VIBE64_PRIVATE_BUILDS_ROOT=/var/lib/vibe64/runtime/builds \\
+    > /etc/vibe64/exec-helper.env
+  # The private builds' root the settings name, as a host whose homes start no programs keeps it: root's folders, and
+  # the workspace's folder there the daemon's alone.
+  install -d -o root -g root -m 0711 /var/lib/vibe64/runtime /var/lib/vibe64/runtime/builds
+  install -d -o '$owner' -g vibe64 -m 0700 '/var/lib/vibe64/runtime/builds/$workspace'
   # A Staging application's area, as the helper makes it: root's folders down to the project's, and the daemon's
   # handover folder there, holding the application's environment and start script.
   for folder in /srv/vibe64-staging /srv/vibe64-staging/$workspace /srv/vibe64-staging/$workspace/shop; do
@@ -134,6 +139,23 @@ skipped=$(sed -n 's/^ℹ skipped \([0-9]*\)$/\1/p' "$log")
 rm -f "$log"
 [ "$status" = 0 ] || { echo "proof: failed (exit $status)" >&2; exit 1; }
 [ "${passed:-0}" -ge 1 ] && [ "${skipped:-1}" = 0 ] || { echo "proof: did not run (pass ${passed:-?}, skipped ${skipped:-?})" >&2; exit 1; }
+
+# The private builds where a host names no root of their own: in the editor's private state. The same tests, again.
+echo "proof: running the private build tests again with the builds in the editor's private state"
+I exec "$vm" -- sed -i '/^VIBE64_PRIVATE_BUILDS_ROOT=/d' /etc/vibe64/exec-helper.env
+log=$(mktemp)
+set +e
+I exec "$vm" --cwd "$tree" -- runuser -u "$owner" -- env -i HOME="/home/$owner" PATH=/usr/local/bin:/usr/bin:/bin \
+  VIBE64_SESSION_ESCAPES_TEST_OWNER="$owner" \
+  node --test --test-timeout=240000 --test-reporter=spec --test-name-pattern='private build' \
+  tests/server/sessionEscapesHost.unit.test.js > "$log" 2>&1
+status=$?
+set -e
+cat "$log"
+builds_passed=$(sed -n 's/^ℹ pass \([0-9]*\)$/\1/p' "$log")
+rm -f "$log"
+[ "$status" = 0 ] || { echo "proof: the private build tests failed in the private state (exit $status)" >&2; exit 1; }
+[ "${builds_passed:-0}" -ge 2 ] || { echo "proof: the private build tests did not run in the private state (pass ${builds_passed:-?})" >&2; exit 1; }
 
 # A host that is itself a system container, with a user namespace of its own and its image read-only: the process space
 # the helper gives each execution (accountUnitLines' PrivatePIDs=) needs the container's systemd to mount a fresh /proc

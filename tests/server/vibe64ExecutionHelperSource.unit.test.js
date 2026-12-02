@@ -747,13 +747,14 @@ test("execution helper creates collaborative files instead of repairing them lat
   assert.doesNotMatch(source, /handleManagedProjectPermissionRepair/u);
 });
 
-test("execution helper centrally assigns the shared workspace TMPDIR, a session's commands the session's own, and an application its own", async () => {
+test("execution helper centrally assigns the shared workspace TMPDIR, a session's commands the session's own, a private build its own, and an application its own", async () => {
   const source = await helperSource();
 
   assert.match(source, /const MANAGED_ROOT = "\/var\/lib\/vibe64"/u);
   assert.match(source, /helperChildEnv\(payload\.env \|\| \{\}, targetUser, owner\.username, operation\)/u);
-  assert.match(source, /helperChildEnv\(payload\.env \|\| \{\}, targetUser, owner\.username, commandOperation\)/u);
-  assert.match(source, /env\.TMPDIR = targetUser\.stagingAccount\s+\? path\.join\(path\.dirname\(targetUser\.home\), "tmp"\)\s+: sessionTempDirectory\(input\.TMPDIR, targetUser, ownerUsername\) \|\| workspaceTempRoot\(ownerUsername\)/u);
+  // A private build's job (privateBuilds.js) has its build folder's temporary folder, which no session reaches.
+  assert.match(source, /helperChildEnv\(payload\.env \|\| \{\}, targetUser, owner\.username, commandOperation, undefined, \{\s*temporaryFolder: buildFolder \? path\.join\(buildFolder, PRIVATE_BUILD_TEMPORARY_FOLDER\) : ""\s*\}\)/u);
+  assert.match(source, /env\.TMPDIR = targetUser\.stagingAccount\s+\? path\.join\(path\.dirname\(targetUser\.home\), "tmp"\)\s+: temporaryFolder \|\| sessionTempDirectory\(input\.TMPDIR, targetUser, ownerUsername\) \|\| workspaceTempRoot\(ownerUsername\)/u);
   assert.equal(
     source.match(/Environment=TMPDIR=\$\{systemdUnitSafeValue\(workspaceTempRoot\(owner\.username\)\)\}/gu)?.length,
     1,
@@ -1272,8 +1273,9 @@ test("every unit pins the folders above the daemon's private state, so no sessio
   const source = await helperSource();
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
   // A job unit sees its publishing toolchains alone of it, read-only (editorPrivateStateUnitLines,
-  // editorPrivateToolchains.unit.test.js).
-  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : editorPrivateStateUnitLines\(owner, \{ job: kind === "job" \}\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+  // editorPrivateToolchains.unit.test.js), and a build job its own build folder, writable, and no other unit any of the
+  // private builds (privateBuildsUnitLines, privateBuilds.unit.test.js).
+  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : \[\s*\.\.\.editorPrivateStateUnitLines\(owner, \{ job: kind === "job", bound: privateBuilds\.bound \}\),\s*\.\.\.privateBuilds\.lines\s*\]\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 
 // A unit hides and pins folders only while they are there, so root makes them, where they are missing, before it

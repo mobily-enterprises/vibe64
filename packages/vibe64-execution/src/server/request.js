@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 
 import {
   envRecord,
@@ -458,10 +459,30 @@ function normalizeVibe64CommandRequest(input = {}) {
       "vibe64_command_service_folder_invalid"
     );
   }
+  const execution = normalizeExecutionDescriptor(request.execution, {
+    mode,
+    project,
+    purpose,
+    session
+  });
+  // A build of what the owner approves (a Production's signed release) runs in its own folder of the workspace's
+  // private builds, which on a managed host its unit alone sees, writable, with its TMPDIR there, and no session's unit
+  // sees at all (the helper's privateBuilds.js checks it). Only the editor's own finite jobs, the daemon's or an
+  // application's, name one, as an absolute folder.
+  const buildFolder = request.buildFolder ?? "";
+  if (typeof buildFolder !== "string" || (buildFolder && (!path.isAbsolute(buildFolder) || path.resolve(buildFolder) !== buildFolder ||
+      /[\r\n\0]/u.test(buildFolder) || !["app", "daemon"].includes(request.actor ?? "daemon") || stagingAccount ||
+      mode !== "capture" || execution.kind !== "job"))) {
+    throw commandRequestError(
+      "A private build folder belongs only to the workspace daemon's own finite build jobs, named as an absolute folder.",
+      "vibe64_command_build_folder_invalid"
+    );
+  }
   return {
     actor: normalizeEnum(request.actor, VIBE64_COMMAND_ACTORS, "daemon", "actor"),
     stagingAccount,
     serviceFolder,
+    buildFolder,
     allowedRoots: normalizeAbsolutePaths(request.allowedRoots),
     args: normalizeCommandArgs(request.args, {
       mode
@@ -475,12 +496,7 @@ function normalizeVibe64CommandRequest(input = {}) {
     stagingEnvironmentFile,
     sandboxAllowances: [...sandboxAllowances],
     tempDirectory: normalizeAbsolutePath(tempDirectory),
-    execution: normalizeExecutionDescriptor(request.execution, {
-      mode,
-      project,
-      purpose,
-      session
-    }),
+    execution,
     credentialHome: normalizeCredentialHome(request.credentialHome),
     gitAuthToken: normalizeText(request.gitAuthToken),
     gitIdentity: normalizeEnum(request.gitIdentity, VIBE64_COMMAND_GIT_IDENTITIES, "session", "git_identity"),
