@@ -392,7 +392,10 @@ since every test file owns its state.
 - Tests run with `APP_ENV=test` whatever the shell says; a shell whose
   `APP_ENV` is `staging` or `production` runs no tests.
 - A test removes every temporary folder it creates by the time it ends, so a
-  passing run leaves nothing in the temp directory. It keeps an evidence folder
+  passing run leaves nothing in the temp directory. It removes a folder only
+  once nothing writes in it: an editor it started has closed, and the session
+  timeline has appended the lines it queued there (`flushSessionTimeline`), or
+  a late write fails the removal (ENOTEMPTY). It keeps an evidence folder
   (screenshots, traces, logs) only when it fails, and prints where it is.
 - `npm run test:full` and `npm run verify` are broad verification commands.
   Run them only after the human has confirmed that the feature works and has

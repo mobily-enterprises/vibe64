@@ -14,6 +14,7 @@ import { VIBE64_AGENT_HELPER_WORKLOAD_LIMITS, defineVibe64AgentExecutionProfileR
 import { recommendedRoutingAssignments } from "@local/vibe64-runtime/shared/assistantRoutingAssignments";
 import { sessionAgentManagerDefaults } from "./sessionAgentManagerDefaults.js";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
+import { flushSessionTimeline } from "@local/vibe64-core/server/sessionTimeline";
 import { ASSISTANT_FINISHING_DEFAULTS } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { GENESIS_MASTER_PASS, GENESIS_PASSES } from "./genesisPasses.js";
 import { createAgentSessionCommandService } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
@@ -97,7 +98,13 @@ async function fixture(t, preferences = { mode: "auto" }, {
   serverRun
 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-routing-lifecycle-"));
-  t.after(() => rm(root, { force: true, recursive: true }));
+  // A routed delivery that fails or is refused records a line on the session's timeline, which appends it inside this
+  // folder after the test's work has ended (sessionTimeline.js). Every line is written before the folder goes: a late
+  // append would make the timeline's folder again while rm empties it, and rm would fail (ENOTEMPTY).
+  t.after(async () => {
+    await flushSessionTimeline();
+    await rm(root, { force: true, recursive: true });
+  });
   const catalog = { engineId: "codex", revision: `sha256:${"a".repeat(64)}`, transportId: "codex_app_server", label: "Codex",
     defaults: { agentId: "codex", modelProviderId: "openai", modelId: "gpt-6-astra", variantId: "high" },
     agents: [{ id: "codex", mode: "primary" }], modelProviders: [
