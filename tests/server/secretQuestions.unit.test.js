@@ -14,7 +14,12 @@ import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectR
 import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
 import { flushSessionTimeline } from "@local/vibe64-core/server/sessionTimeline";
 import { readSessionTimeline } from "@local/vibe64-core/server/sessionTimelineCli";
-import { prepareSessionTempFolder, removeSessionTempFolder, sessionSecretsPath } from "@local/vibe64-runtime/server/sessionTempFolder";
+import {
+  prepareSessionTempFolder,
+  removeSessionTempFolder,
+  sessionSecretsPath,
+  sessionValuesPath
+} from "@local/vibe64-runtime/server/sessionTempFolder";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import {
   SECRET_QUESTIONS_METADATA,
@@ -33,7 +38,7 @@ import { testRouteApp } from "./vibe64RouteTestHelpers.js";
 
 // Secret questions end to end on real session records: the session's AI asks for a private value through the real
 // vibe64-helper, the person gives it (or declines) on the session's routes as the signed-in person, the value goes to
-// a 0600 file in the session's 0700 folder of the sessions' secrets folder and nowhere else, and the AI is told only its
+// a 0600 file in the session's 0700 folder of the sessions' values folder and nowhere else, and the AI is told only its
 // name and file. The owner asked for it back on 30 Nov 2026: the private workflow input it replaces was deleted by accident.
 
 const execFileAsync = promisify(execFile);
@@ -52,8 +57,8 @@ async function fixture(t, { noteMainChat } = {}) {
   t.after(async () => {
     for (const id of [SESSION, OTHER]) await removeSessionTempFolder(sourceOf(id));
     await rm(root, { recursive: true, force: true });
-    // The sessions' secrets folder beside the sessions' temporary folders, once this file's sessions' folders are gone.
-    await rmdir(path.dirname(sessionSecretsPath(sourceOf(SESSION)))).catch((error) => {
+    // The sessions' values folder beside the sessions' temporary folders, once this file's sessions' folders are gone.
+    await rmdir(path.dirname(sessionValuesPath(sourceOf(SESSION)))).catch((error) => {
       if (!["ENOENT", "ENOTEMPTY"].includes(error.code)) throw error;
     });
   });
@@ -76,7 +81,7 @@ async function fixture(t, { noteMainChat } = {}) {
   return {
     root, runtimeRoot, store, sourceOf, events, notes, secretQuestions, inProject,
     questions: async (id = SESSION) => readSecretQuestions(await store.readMetadataValue(id, SECRET_QUESTIONS_METADATA)),
-    fileOf: (name, id = SESSION) => path.join(sessionSecretsPath(sourceOf(id)), name)
+    fileOf: (name, id = SESSION) => path.join(sessionValuesPath(sourceOf(id)), name)
   };
 }
 
@@ -405,7 +410,7 @@ test("a given value reaches only its file: never the metadata, the chat, the tim
   const files = [...await filesBelow(f.root), ...await filesBelow(sessionTempPath(source))];
   assert.ok(files.length > 10, `searched ${files.length} files`);
   for (const file of files) assert.equal((await readFile(file)).includes(SENTINEL), false, `the value reached ${file}`);
-  assert.deepEqual((await readdir(sessionSecretsPath(source))).sort(), ["API_TOKEN", "DATABASE_PASSWORD"]);
+  assert.deepEqual((await readdir(sessionValuesPath(source))).sort(), ["API_TOKEN", "DATABASE_PASSWORD"]);
 });
 
 test("under the managed creation rules the secrets folder stays 0700 and each file 0600, which preparing the folder again leaves alone, and a link or folder in their place is refused", async (t) => {
@@ -464,7 +469,7 @@ test("under the managed creation rules the secrets folder stays 0700 and each fi
     { code: "vibe64_secret_question_file_invalid" });
 
   // A session's folder of values that is a link, or that others may enter, is refused before anything is written.
-  const otherValues = sessionSecretsPath(f.sourceOf(OTHER));
+  const otherValues = sessionValuesPath(f.sourceOf(OTHER));
   const elsewhere = path.join(f.root, "elsewhere");
   await mkdir(elsewhere);
   await symlink(elsewhere, otherValues);
@@ -479,19 +484,29 @@ test("under the managed creation rules the secrets folder stays 0700 and each fi
     { code: "vibe64_secret_question_file_invalid" });
   assert.deepEqual(await readdir(otherValues), []);
 
-  // The session's temporary folder goes, with its values, when the session is archived, renewed or closed.
+  // The session's temporary folder goes, with its values and with what a host's hosting layer kept in its secrets folder
+  // (a copy of its project's Staging key), when the session is archived, renewed or closed; another session's stay.
+  const ownSecrets = sessionSecretsPath(source);
+  const otherSecrets = sessionSecretsPath(f.sourceOf(OTHER));
+  assert.equal(path.dirname(ownSecrets), path.join(path.dirname(sessionTempPath(source)), "v64-session-secrets"));
+  for (const folder of [ownSecrets, otherSecrets]) {
+    await mkdir(path.join(folder, "staging-ssh"), { recursive: true, mode: 0o700 });
+    await writeFile(path.join(folder, "staging-ssh", "id_ed25519"), "a key\n", { mode: 0o600 });
+  }
   assert.equal(await removeSessionTempFolder(source), true);
   await assert.rejects(lstat(sessionTempPath(source)), { code: "ENOENT" });
-  await assert.rejects(lstat(sessionSecretsPath(source)), { code: "ENOENT" });
+  await assert.rejects(lstat(sessionValuesPath(source)), { code: "ENOENT" });
+  await assert.rejects(lstat(ownSecrets), { code: "ENOENT" });
+  assert.deepEqual(await readdir(path.join(otherSecrets, "staging-ssh")), ["id_ed25519"]);
 });
 
 // On a managed host every session runs as the workspace's daemon, so a file of the daemon's is every session's to read:
-// a value kept in a session's temporary folder was read by every other session of every project. So each session's
-// values are kept in the sessions' secrets folder beside the sessions' temporary folders, in a folder named as the
-// session's temporary folder is, which the exec helper binds into that session's own units alone; they still go when the
-// session's temporary folder goes. tests/server/sessionEscapesHost.unit.test.js reads them from units on a
-// real systemd.
-test("a given value is kept in the sessions' secrets folder, never in the session's temporary folder, and goes with that folder", async (t) => {
+// a workspace is one trust domain and its sessions one another's (the owner's principle, 1 Dec 2026). Each session's
+// values are kept in the sessions' values folder beside the sessions' temporary folders, in a folder named as the
+// session's temporary folder is, which every session's units read; they go when the session's temporary folder goes.
+// The sessions' secrets folder beside it, which only a session's own units see, is not where values go.
+// tests/server/sessionEscapesHost.unit.test.js reads them from units on a real systemd.
+test("a given value is kept in the sessions' values folder, never in the session's temporary folder or its secrets folder, and goes with that folder", async (t) => {
   const f = await fixture(t);
   const workspace = path.join(f.root, "workspace");
   const editorTemp = path.join(workspace, "tmp");
@@ -509,12 +524,13 @@ test("a given value is kept in the sessions' secrets folder, never in the sessio
   assert.equal(path.dirname(temp), editorTemp);
   await ask(f, "DEPLOY_KEY");
   await f.inProject(() => f.secretQuestions.give(SESSION, { name: "DEPLOY_KEY", value: SENTINEL, actor: ADA }));
-  const kept = path.join(editorTemp, "v64-session-secrets", path.basename(temp));
+  const kept = path.join(editorTemp, "v64-session-values", path.basename(temp));
   const file = path.join(kept, "DEPLOY_KEY");
   assert.equal(await readFile(file, "utf8"), SENTINEL);
   const modes = async () => Promise.all([path.dirname(kept), kept, file].map(async (entry) => (await lstat(entry)).mode & 0o7777));
   assert.deepEqual(await modes(), [0o700, 0o700, 0o600]);
   await assert.rejects(lstat(path.join(temp, "secrets")), { code: "ENOENT" });
+  await assert.rejects(lstat(path.join(editorTemp, "v64-session-secrets")), { code: "ENOENT" });
   // The AI is told that file, list names it, and the session's commands preparing its temporary folder again change
   // nothing there.
   assert.ok(JSON.stringify(f.notes).includes(file), "the AI is told the file");
@@ -526,10 +542,10 @@ test("a given value is kept in the sessions' secrets folder, never in the sessio
   await assert.rejects(lstat(file), { code: "ENOENT" });
   await ask(f, "OTHER_KEY", "A key", OTHER);
   await f.inProject(() => f.secretQuestions.give(OTHER, { name: "OTHER_KEY", value: SENTINEL, actor: ADA }));
-  const otherKept = path.join(editorTemp, "v64-session-secrets", path.basename(sessionTempPath(f.sourceOf(OTHER))));
+  const otherKept = path.join(editorTemp, "v64-session-values", path.basename(sessionTempPath(f.sourceOf(OTHER))));
   assert.notEqual(otherKept, kept);
   assert.deepEqual(await readdir(otherKept), ["OTHER_KEY"]);
-  // A session secrets folder that is a link, or that others may enter, is refused before anything is written.
+  // A session's values folder that is a link, or that others may enter, is refused before anything is written.
   const elsewhere = path.join(f.root, "elsewhere");
   await mkdir(elsewhere);
   await rm(kept, { recursive: true, force: true });

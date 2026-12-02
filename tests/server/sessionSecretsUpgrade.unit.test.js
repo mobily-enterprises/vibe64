@@ -7,7 +7,7 @@ import test from "node:test";
 
 import upgrade from "../../packages/vibe64-core/src/server/stateUpgrades/20261203-session-secret-values.js";
 import { managedSessionSourcePath, SESSION_SOURCE_PATH_AUTHORITY_MANAGED, sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
-import { sessionSecretsPath } from "../../packages/vibe64-runtime/src/server/sessionTempFolder.js";
+import { sessionValuesPath } from "../../packages/vibe64-runtime/src/server/sessionTempFolder.js";
 import { moveSessionSecretValues } from "../../packages/vibe64-runtime/src/server/sessionSecretsUpgrade.js";
 import { createVibe64SessionStore } from "../../packages/vibe64-runtime/src/server/sessionStore.js";
 
@@ -17,7 +17,7 @@ const exists = (target) => stat(target).then(() => true, () => false);
 const modeOf = async (target) => (await lstat(target)).mode & 0o7777;
 
 // Release 22 kept a session's given values in `secrets` in its temporary folder (`v64s-<key>` in the editor's own
-// temporary folder); this release keeps them in `v64-session-secrets/v64s-<key>` beside it. The fixture's temporary
+// temporary folder); this release keeps them in `v64-session-values/v64s-<key>` beside it. The fixture's temporary
 // folder is its own, so the sessions' temporary folders and their values stay in it.
 async function fixture(t, prefix = "vibe64-session-secrets-upgrade-") {
   const root = await mkdtemp(path.join(os.tmpdir(), prefix));
@@ -50,7 +50,7 @@ async function fixture(t, prefix = "vibe64-session-secrets-upgrade-") {
     }
     const temp = sessionTempPath(sourcePath);
     await mkdir(temp, { recursive: true });
-    return { old: path.join(temp, "secrets"), next: sessionSecretsPath(sourcePath), sourcePath, temp };
+    return { old: path.join(temp, "secrets"), next: sessionValuesPath(sourcePath), sourcePath, temp };
   }
   /** A folder of values as release 22's secretFiles.js left it: 0700, each value 0600. */
   async function given(folder, values) {
@@ -128,7 +128,7 @@ test("the given values' upgrade checks, then renames each session's folder of va
   assert.ok(f.messages.some(([, message]) => message === "No sessions' given values to move."));
 });
 
-test("the given values' upgrade stops, moving nothing, at values in both places or a sessions' secrets folder it did not make", async (t) => {
+test("the given values' upgrade stops, moving nothing, at values in both places or a sessions' values folder it did not make", async (t) => {
   const f = await fixture(t);
   const both = await f.session("both");
   await f.given(both.old, { OLD_KEY: "old-value" });
@@ -142,7 +142,7 @@ test("the given values' upgrade stops, moving nothing, at values in both places 
   assert.deepEqual(await readdir(both.old), ["OLD_KEY"]);
   assert.deepEqual(await readdir(both.next), ["NEW_KEY"]);
 
-  // The sessions' secrets folder as a link, or one others may enter, stops the check and the apply.
+  // The sessions' values folder as a link, or one others may enter, stops the check and the apply.
   await rm(both.next, { recursive: true });
   const secretsRoot = path.dirname(both.next);
   await rm(secretsRoot, { recursive: true });

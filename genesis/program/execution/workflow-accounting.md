@@ -687,13 +687,25 @@ may name. Root refuses a folder the settings do not name for a managed service,
 or one that is not a plain folder of the daemon's directly below the services
 folder, reached without a link. The values a person gives a session's secret
 questions are the daemon's files too, in the session's folder of the sessions'
-secrets folder (`v64-session-secrets/<the session's temporary folder's name>`
-in the workspace's temporary folder, Execution's `sessionSecrets.js`). A
-workspace is one trust domain and its sessions one another's (the owner's
-principle, 1 Dec 2026), so every execution of the daemon or a person sees every
-session's values; a managed service, which needs none, sees that folder as an
-empty, read-only folder (`sessionSecretsLines`). Root makes the folder, and the
-session's whose temporary folder is an execution's `TMPDIR` (as
+values folder (`v64-session-values/<the session's temporary folder's name>` in
+the workspace's temporary folder, Execution's `sessionSecrets.js`). A workspace
+is one trust domain and its sessions one another's (the owner's principle, 1 Dec
+2026), so every execution of the daemon or a person sees every session's values;
+a managed service, which needs none, sees that folder as an empty, read-only
+folder (`sessionValuesLines`). **The one exception, the owner's, is a session's
+secrets** (`v64-session-secrets/<name>` beside it, `sessionSecretsPath`), where a
+host's hosting layer puts what only that session's own units may read, such as a
+copy of the key that logs in to its project's Staging while the workspace's
+owner allows it. Every unit for the daemon or a person sees the sessions'
+secrets folder as an empty, read-only folder with only its own session's folder
+bound back, read-only (`sessionSecretsLines`), so another session's units, an
+engine's or its shell's, whether they started before the secret was given or
+after, read none of it and change none, and the session's own read it and change
+none. Inside a unit the folder is a mount point, and the workspace's temporary
+folder above it is pinned, so no session renames either out from under the
+hide. Do not "fix" this exception to the principle: the owner's permission for
+one session would reach every session without it. Root makes the folders, and
+the session's whose temporary folder is an execution's `TMPDIR` (as
 `sessionTempDirectory` checks it), where missing before it starts the unit. Every unit the helper starts, executions, managed services and
 staging services alike, also hides the host provider's runtime folder
 (`HOST_PROVIDER_RUNTIME_LINE` in `systemdUnits.js`), where the agent of the

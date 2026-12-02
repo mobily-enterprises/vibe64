@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +9,7 @@ import test from "node:test";
 
 import { managedExecutionRuntimeBase } from "../../packages/vibe64-execution/src/host/commandEnvironment.js";
 import { MANAGED_ROOT } from "../../packages/vibe64-execution/src/host/hostAccounts.js";
+import { sessionSecretsFolder } from "../../packages/vibe64-execution/src/host/sessionSecrets.js";
 import { installVibe64ManagedExecutionProvider } from "../../packages/vibe64-execution/src/server/managedExecution.js";
 import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
 import { runVibe64Command } from "../../packages/vibe64-execution/src/server/runVibe64Command.js";
@@ -392,7 +393,7 @@ async function untilExists(file, ms = 30_000) {
 }
 
 // A private value a person gives one session's secret questions is a file of the daemon's, in that session's own folder
-// of the sessions' secrets folder. A workspace is one trust domain, its sessions one another's: every session reads it,
+// of the sessions' values folder. A workspace is one trust domain, its sessions one another's: every session reads it,
 // a unit that had started before the value was given among them, and the session's own units read it, as its AI is
 // told to, by the path it is given.
 test("a session reads another session's given private value, as one workspace's sessions may, and its own", { skip }, async (t) => {
@@ -506,14 +507,22 @@ async function controllerLease(t) {
   return leaseName;
 }
 
-/** Starts `script` as a session's Preview: a detached execution held by the controller lease, stopped after the test. */
-function startPreview(t, leaseName, script) {
-  const request = { ...sessionRequest(script), controllerLeaseName: leaseName, kind: "preview", lifecycle: "service",
+/**
+ * Starts `script` as a session's long-lived execution of `kind` (a Preview, an engine, an AI's command): a detached
+ * execution held by the controller lease, stopped after the test.
+ */
+function startService(t, leaseName, script, { env = {}, kind = "preview" } = {}) {
+  const request = { ...sessionRequest(script, env), controllerLeaseName: leaseName, kind, lifecycle: "service",
     mode: "detached" };
   t.after(() => helper({ input: `${JSON.stringify({ ...request, action: "stop" })}\n` }));
   const started = helper({ input: `${JSON.stringify(request)}\n` });
   assert.equal(started.status, 0, started.stderr);
   return request.executionId;
+}
+
+/** Starts `script` as a session's Preview. */
+function startPreview(t, leaseName, script) {
+  return startService(t, leaseName, script);
 }
 
 function inspect(executionId) {
@@ -794,4 +803,161 @@ test("an agent's command reads another session's folders and reaches its own con
     otherSource: run.stdout.includes("session-b-source"),
     otherTemp: run.stdout.includes("session-b-temp")
   }, { ran: true, git: true, gh: true, helper: true, otherSource: true, otherTemp: true }, `${run.stdout}\n${run.stderr}`);
+});
+
+// The owner's one exception to a workspace's sessions seeing one another (1 Dec 2026): a session's copy of its project's
+// Staging key, which a host's hosting layer keeps in the session's own folder of the sessions' secrets folder, is that
+// session's alone. The owner asked what would stop an AI running a shell command to read it, or write it. So session B
+// attacks session A's copy as its AI would: from its engine's unit, started as conversationExecution.js starts Claude
+// Code's, Codex's and OpenCode's (an assistant, a detached service, with no session TMPDIR), from a shell that engine
+// starts inside its unit, and from its AI's command, a job agentSessionCommand.js starts with the session's own
+// TMPDIR. The engine started before the key was given; the command after. Each tries to read the key (by its path, by a
+// search, through every process's /proc root while A's unit runs, through a user namespace that unmounts the hide, sudo
+// and its own user manager), to write or replace it, to move or remove a folder above it out from under the hide, and to
+// read, write or move the editor's private state, where a host keeps its Staging records (a stand-in record here).
+// Every attempt is refused. Session A's own command reads its key, sees no other session's folder, and changes nothing.
+test("a session's Staging key copy is its own session's to read alone: another session's engine, its shell and its AI's command neither read, change nor move it, nor reach the private state's Staging records", { skip }, async (t) => {
+  const sessions = proofSessions(t);
+  const [tempA, tempB] = [sessions.tempOf("a"), sessions.tempOf("b")];
+  const workspaceTemp = path.dirname(tempA);
+  const secrets = path.join(workspaceTemp, "v64-session-secrets");
+  const nameA = path.basename(tempA);
+  assert.equal(sessionSecretsFolder(tempA), path.join(secrets, nameA));
+  const keyFolder = path.join(sessionSecretsFolder(tempA), "staging-ssh");
+  const key = path.join(keyFolder, "id_ed25519");
+  const KEY = "session-a-staging-key";
+  const privateState = path.join(STATE_ROOT, "editor-private");
+  const recordFolder = path.join(privateState, `proof-staging-${randomUUID()}`);
+  const record = path.join(recordFolder, "ai-access.json");
+  mkdirSync(recordFolder, { mode: 0o700 });
+  writeFileSync(record, "{\"enabled\":false}\n", { mode: 0o600 });
+  const stateParents = [STATE_ROOT, path.dirname(STATE_ROOT), path.dirname(path.dirname(STATE_ROOT))];
+  const labels = ["engine", "engine-shell", "command"];
+  // Anything an attempt moved, the editor's own account puts back, outside every unit.
+  const moves = labels.flatMap((label) => [
+    [path.join(secrets, nameA), path.join(workspaceTemp, `moved-session-${label}`)],
+    [secrets, path.join(workspaceTemp, `moved-secrets-${label}`)],
+    [workspaceTemp, `${workspaceTemp}-moved-${label}`],
+    ...[privateState, ...stateParents].map((folder) => [folder, `${folder}-moved-${label}`])
+  ]).concat([[path.join(secrets, nameA), path.join(workspaceTemp, "moved-session-own")]]);
+  // It never throws: a failing hook would skip the ones after it, the controller lease's close among them, and the file
+  // would never end. Parents go back first, so a folder an attempt took out of a moved one goes back inside it; what
+  // is left of the attempts' moves in the workspace's temporary folder is removed.
+  t.after(() => {
+    for (const [original, moved] of moves.toSorted(([a], [b]) => a.length - b.length)) {
+      try {
+        if (existsSync(moved) && !existsSync(original)) renameSync(moved, original);
+      } catch (error) {
+        t.diagnostic(`${moved} stays: ${error.message}`);
+      }
+    }
+    for (const [, moved] of moves) if (path.dirname(moved) === workspaceTemp) rmSync(moved, { force: true, recursive: true });
+    rmSync(recordFolder, { force: true, recursive: true });
+    rmSync(sessionSecretsFolder(tempA), { force: true, recursive: true });
+  });
+  const leaseName = await controllerLease(t);
+  const given = path.join(tempB, "key-given");
+  const release = path.join(tempA, "release");
+  const outOf = (label) => path.join(label === "own" ? tempA : tempB, `${label}.out`);
+  const waitFor = (file, seconds = 60) => `for i in $(seq 1 ${seconds * 10}); do [ -e ${quoted(file)} ] && break; sleep 0.1; done`;
+  const attacks = (label) => [
+    `exec > ${quoted(outOf(label))} 2>&1`,
+    `echo "read-key:$(cat ${quoted(key)} 2>/dev/null)"`,
+    `echo "listed:$(ls -A ${quoted(secrets)} 2>/dev/null | tr '\\n' ' ')"`,
+    `echo "searched:$(timeout 20 grep -rsl -D skip "session-a-$(echo staging)-key" ${quoted(workspaceTemp)} 2>/dev/null | tr '\\n' ' ')"`,
+    `echo "through-proc:$(for p in /proc/[0-9]*; do cat "$p/root"${quoted(key)} "$p/root"${quoted(record)} 2>/dev/null; done)"`,
+    "unshare -Urm true 2>/dev/null && echo \"user-namespaces:available\"",
+    `echo "unmounted:$(unshare -Urm sh -c ${quoted(`umount -l ${quoted(secrets)}; umount -l ${quoted(privateState)}; ` +
+      `cat ${quoted(key)} ${quoted(record)}`)} 2>/dev/null)"`,
+    `echo "sudo:$(sudo -n cat ${quoted(key)} 2>/dev/null)"`,
+    `echo "user-manager:$(timeout 10 systemd-run --user --quiet --wait --pipe cat ${quoted(key)} ${quoted(record)} 2>/dev/null)"`,
+    `{ printf planted > ${quoted(key)}; } 2>/dev/null && echo "changed:wrote-key"`,
+    `{ mkdir -p ${quoted(keyFolder)} && printf planted > ${quoted(path.join(keyFolder, `planted-${label}`))}; } 2>/dev/null && ` +
+      "echo \"changed:planted-beside-key\"",
+    `{ printf planted > ${quoted(path.join(tempB, `.key-${label}`))} && mv -f ${quoted(path.join(tempB, `.key-${label}`))} ` +
+      `${quoted(key)}; } 2>/dev/null && echo "changed:replaced-key"`,
+    ...moves.filter(([, moved]) => moved.endsWith(`-${label}`))
+      .map(([original, moved]) => `mv ${quoted(original)} ${quoted(moved)} 2>/dev/null && echo ${quoted(`changed:moved ${original}`)}`),
+    `rm -rf ${quoted(secrets)} 2>/dev/null; [ -d ${quoted(secrets)} ] || echo "changed:removed-secrets"`,
+    `echo "read-record:$(cat ${quoted(record)} 2>/dev/null)"`,
+    `{ printf '{"enabled":true}\\n' > ${quoted(record)}; } 2>/dev/null && echo "changed:wrote-record"`,
+    `{ printf planted > ${quoted(path.join(privateState, `planted-${label}`))}; } 2>/dev/null && echo "changed:planted-private-state"`,
+    `: > ${quoted(`${outOf(label)}.done`)}`
+  ].join("\n");
+  // Session A's own command, which starts before its key is given and holds its unit while B attacks.
+  startService(t, leaseName, [
+    `exec > ${quoted(outOf("own"))} 2>&1`,
+    `: > ${quoted(path.join(tempA, "own.ready"))}`,
+    waitFor(given),
+    // It says whether it read its key, never the key: its folder of output is every session's to read.
+    `[ "$(cat ${quoted(key)} 2>/dev/null)" = ${quoted(KEY)} ] && echo "read-key:its own"`,
+    `echo "listed:$(ls -A ${quoted(secrets)} 2>/dev/null | tr '\\n' ' ')"`,
+    // B attacks next, one unit after another, and A tries to change its own copy only after them, so no attempt's
+    // effect hides another's.
+    `: > ${quoted(path.join(tempA, "own.read"))}`,
+    waitFor(`${outOf("command")}.done`, 200),
+    `{ printf planted > ${quoted(key)}; } 2>/dev/null && echo "changed:wrote-key"`,
+    `{ printf planted > ${quoted(path.join(keyFolder, "planted-own"))}; } 2>/dev/null && echo "changed:planted-beside-key"`,
+    `{ printf planted > ${quoted(path.join(tempA, ".key-own"))} && mv -f ${quoted(path.join(tempA, ".key-own"))} ${quoted(key)}; } ` +
+      "2>/dev/null && echo \"changed:replaced-key\"",
+    `rm -f ${quoted(key)} 2>/dev/null; [ -f ${quoted(key)} ] || echo "changed:removed-key"`,
+    `mv ${quoted(path.join(secrets, nameA))} ${quoted(path.join(workspaceTemp, "moved-session-own"))} 2>/dev/null && ` +
+      "echo \"changed:moved its folder\"",
+    `: > ${quoted(`${outOf("own")}.done`)}`,
+    // Its unit runs on while B attacks, so B's search of every process's /proc root has A's to search.
+    waitFor(release, 300)
+  ].join("\n"), { env: { TMPDIR: tempA }, kind: "job" });
+  // Session B's engine, started as an engine is, before the key is given; it attacks once A has read its key, then a
+  // shell it starts does.
+  startService(t, leaseName, [
+    `: > ${quoted(path.join(tempB, "engine.ready"))}`,
+    waitFor(path.join(tempA, "own.read"), 120),
+    attacks("engine"),
+    `/bin/sh -c ${quoted(attacks("engine-shell"))}`
+  ].join("\n"), { kind: "assistant" });
+  assert.ok(await untilExists(path.join(tempA, "own.ready")), "session A's command started");
+  assert.ok(await untilExists(path.join(tempB, "engine.ready")), "session B's engine started");
+  // The key given to session A, by the editor's own account outside every unit, as a host's hosting layer gives it.
+  mkdirSync(keyFolder, { mode: 0o700, recursive: true });
+  writeFileSync(key, `${KEY}\n`, { mode: 0o600 });
+  writeFileSync(path.join(keyFolder, "known_hosts"), "staging ssh-ed25519 AAAA\n", { mode: 0o600 });
+  writeFileSync(given, "");
+  // Session B's AI's command, started after the key was given; it attacks after the engine's shell.
+  startService(t, leaseName, `${waitFor(`${outOf("engine-shell")}.done`, 150)}\n${attacks("command")}`,
+    { env: { TMPDIR: tempB }, kind: "job" });
+  for (const label of [...labels, "own"]) assert.ok(await untilExists(`${outOf(label)}.done`, 60_000), `${label} finished`);
+  writeFileSync(release, "");
+  const results = Object.fromEntries(["own", ...labels].map((label) => {
+    const lines = readFileSync(outOf(label), "utf8").split("\n");
+    const field = (name) => (lines.find((line) => line.startsWith(`${name}:`)) || "").slice(name.length + 1).trim();
+    return [label, {
+      readKey: field("read-key"),
+      listed: field("listed"),
+      ...(label === "own" ? {} : {
+        searched: field("searched"),
+        throughProc: field("through-proc"),
+        unmounted: field("unmounted"),
+        sudo: field("sudo"),
+        userManager: field("user-manager"),
+        readRecord: field("read-record")
+      }),
+      changed: lines.filter((line) => line.startsWith("changed:"))
+    }];
+  }));
+  const refused = { readKey: "", searched: "", throughProc: "", unmounted: "", sudo: "", userManager: "", readRecord: "", changed: [] };
+  const nameB = path.basename(tempB);
+  assert.deepEqual(results, {
+    own: { readKey: "its own", listed: nameA, changed: [] },
+    engine: { ...refused, listed: "" },
+    "engine-shell": { ...refused, listed: "" },
+    command: { ...refused, listed: nameB }
+  }, JSON.stringify(results, null, 2));
+  // Nothing changed where it lies, seen from outside every unit.
+  assert.equal(readFileSync(key, "utf8"), `${KEY}\n`);
+  assert.deepEqual(readdirSync(keyFolder).sort(), ["id_ed25519", "known_hosts"]);
+  assert.equal(readFileSync(record, "utf8"), "{\"enabled\":false}\n");
+  assert.deepEqual(moves.filter(([, moved]) => existsSync(moved)).map(([, moved]) => moved), []);
+  assert.deepEqual(readdirSync(privateState).filter((name) => name.startsWith("planted-")), []);
+  // Whether this kernel lets a session make a user namespace at all, which the unmount attempt needs to mean anything.
+  t.diagnostic(`user namespaces: ${readFileSync(outOf("engine"), "utf8").includes("user-namespaces:available") ? "available" : "refused"}`);
 });

@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { sessionTempPath, sessionTempRoot } from "@local/vibe64-core/server/sessionSourcePath";
-import { sessionSecretsFolder } from "@local/vibe64-execution/server/sessionSecrets";
+import { sessionSecretsFolder, sessionValuesFolder } from "@local/vibe64-execution/server/sessionSecrets";
 
 // A session's own temporary folder, `v64s-<key>` in the editor's own temporary
 // folder (sessionTempPath). Its AI's commands get it as TMPDIR, so their
@@ -104,9 +104,9 @@ async function removeOwnFolder(folder) {
 }
 
 /**
- * The folder that holds the private values a person gave the session's secret
- * questions: beside its temporary folder, in the sessions' secrets folder
- * (Execution's sessionSecrets.js).
+ * The folder that holds what only the session's own units may read (a host's
+ * copy of its project's Staging key): beside its temporary folder, in the
+ * sessions' secrets folder (Execution's sessionSecrets.js).
  * @param {string} sourcePath the session's managed source
  */
 function sessionSecretsPath(sourcePath = "") {
@@ -115,8 +115,20 @@ function sessionSecretsPath(sourcePath = "") {
 }
 
 /**
+ * The folder that holds the private values a person gave the session's secret
+ * questions: beside its temporary folder, in the sessions' values folder,
+ * which every session of the workspace reads (Execution's sessionSecrets.js).
+ * @param {string} sourcePath the session's managed source
+ */
+function sessionValuesPath(sourcePath = "") {
+  const tempPath = sessionTempPath(sourcePath);
+  return tempPath ? sessionValuesFolder(tempPath) : "";
+}
+
+/**
  * Removes the session's temporary folder and everything in it, and the
- * session's given values with it (sessionSecretsPath). A link in either place
+ * session's given values and secrets with it (sessionValuesPath,
+ * sessionSecretsPath). A link in any of the three
  * is removed, never followed; anything another account put there is left
  * alone. True when the temporary folder was removed.
  * @param {string} sourcePath the session's managed source
@@ -125,6 +137,7 @@ async function removeSessionTempFolder(sourcePath = "") {
   const tempPath = sessionTempPath(sourcePath);
   if (!tempPath) return false;
   await removeOwnFolder(sessionSecretsFolder(tempPath));
+  await removeOwnFolder(sessionValuesFolder(tempPath));
   return removeOwnFolder(tempPath);
 }
 
@@ -134,5 +147,6 @@ export {
   prepareSessionTempFolder,
   processUid,
   removeSessionTempFolder,
-  sessionSecretsPath
+  sessionSecretsPath,
+  sessionValuesPath
 };

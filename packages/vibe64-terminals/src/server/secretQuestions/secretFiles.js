@@ -2,10 +2,10 @@ import { chmod, lstat, mkdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { vibe64Error } from "@local/vibe64-core/server/core";
-import { prepareSessionTempFolder, sessionSecretsPath } from "@local/vibe64-runtime/server/sessionTempFolder";
+import { prepareSessionTempFolder, sessionValuesPath } from "@local/vibe64-runtime/server/sessionTempFolder";
 
 // The files that hold the values a person gives a session's secret questions: one per name in the session's folder of
-// the sessions' secrets folder, beside the sessions' temporary folders (sessionSecretsPath; Execution's
+// the sessions' values folder, beside the sessions' temporary folders (sessionValuesPath; Execution's
 // sessionSecrets.js), each folder only this account enters (0700), each file only this account reads (0600). On a
 // managed host every session runs as this account, and every session's units see every session's values, as a
 // workspace's sessions are one another's; a managed service's see none. There the temporary folder is
@@ -22,7 +22,7 @@ function processUid() {
 
 /** The file that holds `name`'s value for the session whose managed source is `sourceRoot`. */
 function secretFilePath(sourceRoot, name) {
-  return path.join(sessionSecretsPath(sourceRoot), name);
+  return path.join(sessionValuesPath(sourceRoot), name);
 }
 
 function refused(message) {
@@ -74,7 +74,7 @@ async function writeSecretFile(sourceRoot, name, value) {
   if (!await prepareSessionTempFolder(sourceRoot)) {
     throw vibe64Error("This session's folder is gone, so its value can't be kept.", "vibe64_secret_question_session_gone", { status: 409 });
   }
-  const folder = sessionSecretsPath(sourceRoot);
+  const folder = sessionValuesPath(sourceRoot);
   await ownFolder(path.dirname(folder));
   await ownFolder(folder);
   const filePath = path.join(folder, name);
@@ -94,7 +94,7 @@ async function writeSecretFile(sourceRoot, name, value) {
  * @param {string} sourceRoot @param {string} name
  */
 async function removeSecretFile(sourceRoot, name) {
-  const folder = sessionSecretsPath(sourceRoot);
+  const folder = sessionValuesPath(sourceRoot);
   if (!await checkedFolder(path.dirname(folder)) || !await checkedFolder(folder)) return false;
   const filePath = path.join(folder, name);
   const entry = await lstat(filePath).catch((error) => {
