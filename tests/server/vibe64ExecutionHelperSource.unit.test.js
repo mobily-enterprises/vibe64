@@ -1373,22 +1373,25 @@ test("no unit sees the workspace's Staging area, and of its services each sees o
 // Each execution's receipt (its command and whole environment, until its runner takes it, and a service's private
 // folder) is its own alone: every execution sees the receipts' folder with only its own receipt, since the editor's own
 // jobs carry its credentials there. The values a person gives a session's secret questions (one folder per session in
-// the sessions' secrets folder) are the workspace's, as its sessions are one another's: every execution sees them, and a
-// managed service, which needs none, sees the sessions' secrets folder as an empty, read-only folder.
-// tests/server/sessionEscapesHost.unit.test.js makes the reads on a real systemd.
-test("every execution sees only its own receipt and every session's given values, and a managed service none", async () => {
+// the sessions' values folder) are the workspace's, as its sessions are one another's: every execution sees them. The
+// sessions' secrets folder (what a host's hosting layer gives a session alone, its copy of its project's Staging key) is
+// the owner's one exception: an execution sees it as an empty, read-only folder with its own session's folder alone bound
+// back, read-only. A managed service, which needs neither, sees both as empty, read-only folders.
+// tests/server/sessionEscapesHost.unit.test.js makes the reads, writes and moves on a real systemd.
+test("every execution sees only its own receipt, every session's given values and its own session's secrets alone, and a managed service none", async () => {
   const owner = { home: `/home/${daemonUser("acme")}`, username: daemonUser("acme") };
   const services = path.join(MANAGED_ROOT, "acme", "services");
   const unit = managedServiceUnit({ owner, serviceFolder: "postgresql", servicePath: "/usr/bin",
     startScript: `${services}/postgresql/start`, unitName: "vibe64-managed-acme-postgresql.service",
     workingDirectory: `${services}/postgresql` }).split("\n");
   assert.ok(unit.includes(`TemporaryFileSystem=${MANAGED_ROOT}/acme/tmp/v64-session-secrets:ro`), unit.join("\n"));
-  const values = path.join(MANAGED_ROOT, "acme", "tmp", "v64-session-secrets");
+  assert.ok(unit.includes(`TemporaryFileSystem=${MANAGED_ROOT}/acme/tmp/v64-session-values:ro`), unit.join("\n"));
+  const secrets = path.join(MANAGED_ROOT, "acme", "tmp", "v64-session-secrets");
   const session = path.join(MANAGED_ROOT, "acme", "tmp", "v64s-0123456789ab");
-  assert.equal(sessionSecretsFolder(session), path.join(values, "v64s-0123456789ab"));
-  assert.deepEqual(sessionSecretsLines(owner), [`TemporaryFileSystem=${values}:ro`]);
+  assert.equal(sessionSecretsFolder(session), path.join(secrets, "v64s-0123456789ab"));
+  assert.deepEqual(sessionSecretsLines(owner), [`TemporaryFileSystem=${secrets}:ro`]);
   assert.deepEqual(sessionSecretsLines(owner, session),
-    [`TemporaryFileSystem=${values}:ro`, `BindReadOnlyPaths=${values}/v64s-0123456789ab`]);
+    [`TemporaryFileSystem=${secrets}:ro`, `BindReadOnlyPaths=${secrets}/v64s-0123456789ab`]);
   for (const notASession of ["relative/v64s-0123456789ab", `${MANAGED_ROOT}/acme/tmp`, `${MANAGED_ROOT}/acme/tmp/v64s-x`]) {
     assert.throws(() => sessionSecretsLines(owner, notASession), /session's own temporary folder/u, notASession);
   }
@@ -1402,7 +1405,8 @@ test("every execution sees only its own receipt and every session's given values
   }
   const source = await helperSource();
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
-  assert.doesNotMatch(args, /sessionSecretsLines/u);
+  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : sessionSecretsLines\(owner, sessionTemp\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+  assert.doesNotMatch(args, /sessionValuesLines/u);
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : executionReceiptLines\(owner, receiptRoot\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 

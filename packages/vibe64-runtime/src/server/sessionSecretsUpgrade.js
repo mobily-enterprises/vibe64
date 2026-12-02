@@ -2,7 +2,7 @@ import { chmod, lstat, mkdir, rename } from "node:fs/promises";
 import path from "node:path";
 import { listProjectRuntimeRoots } from "@local/vibe64-core/server/projectState";
 import { explicitPathIsManagedSessionSource, sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
-import { sessionSecretsFolder } from "@local/vibe64-execution/server/sessionSecrets";
+import { sessionValuesFolder } from "@local/vibe64-execution/server/sessionSecrets";
 import { createVibe64SessionStore, isValidVibe64SessionId, readActiveSessionMetadataValues } from "./sessionStore.js";
 import { processUid } from "./sessionTempFolder.js";
 import { missingAsNull } from "./sessionTempFolderUpgrade.js";
@@ -17,11 +17,11 @@ function ownPrivateFolder(entry) {
 }
 
 /**
- * The sessions' secrets folder beside the temporary folders, checked, and in an apply made (exactly 0700) when
+ * The sessions' values folder beside the temporary folders, checked, and in an apply made (exactly 0700) when
  * missing. A link, another account's folder or one others may enter there stops the check and the apply, naming it.
  * @param {string} folder @param {boolean} apply
  */
-async function preparedSecretsRoot(folder, apply) {
+async function preparedValuesRoot(folder, apply) {
   const entry = await lstat(folder).catch(missingAsNull);
   if (entry && !ownPrivateFolder(entry)) {
     throw new Error(`${folder} is not a folder only this account enters, so no session's values were moved. ` +
@@ -37,15 +37,14 @@ async function preparedSecretsRoot(folder, apply) {
 
 /**
  * 20261203: the values a person gives a session's secret questions moved from `secrets` in the session's temporary
- * folder to the session's folder of the sessions' secrets folder beside the temporary folders (sessionSecretsPath). A
- * workspace's sessions see one another, so every execution of the daemon or a person still reads every session's
- * values there, as before; a managed service sees that folder empty (Execution's sessionSecrets.js). Each session's
- * folder of values is renamed there whole, on the same filesystem, never copied or read:
- * one lstat per session recorded in `sessions/active`, and for one that has values, one rename. Anything else named
- * `secrets` there (a link, a file, another account's folder or one others may enter) is not what Vibe64 made and
- * stays, unread and never followed, with a warning. A folder of values already in both places, or one on another
- * filesystem, stops the check and the apply, naming both, so nothing is overwritten or copied; a rerun after a stop
- * finds each moved session done.
+ * folder to the session's folder of the sessions' values folder beside the temporary folders (sessionValuesPath), which
+ * every session of the workspace reads, as its sessions are one another's; the
+ * sessions' secrets folder beside it keeps what only a session's own units may read. Each session's folder of values is
+ * renamed there whole, on the same filesystem, never copied or read: one lstat per session recorded in
+ * `sessions/active`, and for one that has values, one rename. Anything else named `secrets` there (a link, a file,
+ * another account's folder or one others may enter) is not what Vibe64 made and stays, unread and never followed, with a
+ * warning. A folder of values already in both places, or one on another filesystem, stops the check and the apply,
+ * naming both, so nothing is overwritten or copied; a rerun after a stop finds each moved session done.
  */
 async function moveSessionSecretValues({ apply, report, systemRoot }) {
   let found = 0;
@@ -69,7 +68,7 @@ async function moveSessionSecretValues({ apply, report, systemRoot }) {
         report("warning", `${label}: ${old} is not a folder of values Vibe64 made, so it stays, unread; remove it if nothing needs it.`);
         continue;
       }
-      const next = sessionSecretsFolder(temp);
+      const next = sessionValuesFolder(temp);
       if (await lstat(next).catch(missingAsNull)) {
         throw new Error(`${label}: its given values are in both ${old} and ${next}, so none were moved. ` +
           `Keep the folder that holds the values it needs, remove the other, and run the upgrade again.`);
@@ -77,7 +76,7 @@ async function moveSessionSecretValues({ apply, report, systemRoot }) {
       found += 1;
       const root = path.dirname(next);
       if (!roots.has(root)) {
-        await preparedSecretsRoot(root, apply);
+        await preparedValuesRoot(root, apply);
         roots.add(root);
       }
       if (!apply) {

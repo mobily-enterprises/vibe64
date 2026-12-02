@@ -53,8 +53,11 @@ renewed session asks again if it still needs one.
 
 ## What to know
 
-- Only this session's own commands can read the file. Other sessions of the
-  workspace, their Previews and their agents never see it, and the value stays
+- The file is the workspace's, like everything else of its sessions: on a
+  hosted workspace every session runs as the workspace's own account, so the
+  other sessions of the workspace, their Previews and their AI can read it too
+  (see [What sessions see of each other](sessions.md#what-sessions-see-of-each-other)).
+  A managed service, such as the project's database, sees none. The value stays
   out of the chat, history, logs and Git.
 - If the AI ever prints the file, the value is in that AI's own transcript.
   Ask it not to, and change the value if it happened.

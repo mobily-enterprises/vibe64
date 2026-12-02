@@ -246,15 +246,17 @@ keep the session's folder from being removed at archive. Sources:
 `tests/server/sessionTempFolder.unit.test.js`.
 
 Removing a session's temporary folder (archive, renewal, project deletion) also
-removes the session's folder of given values, `v64-session-secrets/<the
-temporary folder's name>` beside it (`sessionSecretsPath`, which the secret
-questions write; only the session's own units see it). The
+removes the session's folder of given values, `v64-session-values/<the
+temporary folder's name>` beside it (`sessionValuesPath`, which the secret
+questions write; every session reads it), and its folder of secrets,
+`v64-session-secrets/<the temporary folder's name>` (`sessionSecretsPath`, which
+only the session's own units see). The
 `20261203-session-secret-values` state upgrade renames each session's values
 from `secrets` in its temporary folder, where release 22 kept them and every
 session could read them, into that folder, whole and unread. Runtime's
 `sessionSecretsUpgrade.js`, supplied by `bin/upgrade-state.js`, leaves a link,
 a file, or a folder others may enter of that name, never following a link, and
-stops at values in both places or a sessions' secrets folder it did not make.
+stops at values in both places or a sessions' values folder it did not make.
 Sources: `tests/server/sessionSecretsUpgrade.unit.test.js` and
 `tests/server/secretQuestions.unit.test.js`.
 

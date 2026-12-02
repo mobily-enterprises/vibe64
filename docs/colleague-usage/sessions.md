@@ -252,6 +252,27 @@ gh commands that reach GitHub with your sign-in, the AI's and Save's, run no
 program the AI or the repository picked
 (see [What the AI's Git does with your GitHub sign-in](ai-save-and-update.md#what-the-ais-git-does-with-your-github-sign-in)).
 
+## What sessions see of each other
+
+On a hosted workspace every session runs as the workspace's own account, and
+the workspace is one trust domain: a session's AI, its commands and its Preview
+can read the other sessions' sources and temporary folders, and the private
+values given to them ([Private values a session asks for](secret-questions.md)).
+What no session reaches is Vibe64's own: its private state, the requests it
+hands the host, other commands' environments and your approvals.
+
+There is one deliberate exception. What a host gives one session alone, such as
+a copy of the key that logs in to its project's Staging while the workspace's
+owner allows it, lies in that session's own folder of the sessions' secrets
+folder (`v64-session-secrets/` beside the sessions' temporary folders, in a
+folder named as the session's temporary folder is). Only that session's own
+commands see it, and only to read it. Every other session's AI, the shell
+commands it runs and its Preview see that folder empty, whether they started
+before the key was given or after, and none of them can change, replace or
+remove it, or move it or a folder above it out of the way. Keep it that way: if
+every session could read it, an owner's permission for one session's Staging
+would reach every session of the workspace.
+
 ## Links in a session's files
 
 The AI and its commands can change everything in the session's source, its

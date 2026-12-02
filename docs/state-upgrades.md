@@ -2926,11 +2926,13 @@ Release 22's secret questions kept each value a person gave a session in
 `secrets`, a folder of the session's temporary folder. On a managed host every
 session runs as the workspace's daemon, so every other session's commands,
 Previews and agents could read it whatever its mode. This release keeps a
-session's values in its own folder of the sessions' secrets folder,
-`v64-session-secrets/<the session's temporary folder's name>`, beside the
-sessions' temporary folders (Runtime's `sessionSecretsPath`), where every
+session's values in its own folder of the sessions' values folder,
+`v64-session-values/<the session's temporary folder's name>`, beside the
+sessions' temporary folders (Runtime's `sessionValuesPath`), where every
 session's units read them, as a workspace's sessions are one another's, and a
-managed service's none (Execution's `sessionSecrets.js`).
+managed service's none (Execution's `sessionSecrets.js`). The sessions' secrets
+folder beside it, `v64-session-secrets/` (`sessionSecretsPath`), keeps what only
+a session's own units may read, which this upgrade does not touch.
 This upgrade follows `20261203-archived-learn-transcripts` and moves each
 session's folder of values there. The owner is Runtime's
 `sessionSecretsUpgrade.js`, supplied by the candidate CLI; the script refuses to
@@ -2942,7 +2944,7 @@ and for each managed session checkout recorded in `source_path` looks at
 `TMPDIR`, which must be the editor's: a managed host's upgrade runner sets it to
 the workspace's temporary folder). A real folder of this account's that nobody
 else enters, as release 22 made it, is renamed whole into place, on the same
-filesystem, and kept exactly `0700`; the sessions' secrets folder is made `0700`
+filesystem, and kept exactly `0700`; the sessions' values folder is made `0700`
 first where it is missing. Nothing is copied or read, so nothing is backed up.
 Anything else named `secrets` there (a link, a file, another account's folder or
 one others may enter) is not what Vibe64 made and stays, unread and never

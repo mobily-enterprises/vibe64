@@ -64,7 +64,7 @@ import {
 } from "./managedWorkflows.js";
 import { editorPrivateStateUnitLines, ensureEditorPrivateState } from "./editorPrivateState.js";
 import { ensureManagedExecutionPayloadFolder, managedExecutionPayloadFolderLines } from "./helperPayload.js";
-import { ensureSessionSecretsFolders } from "./sessionSecrets.js";
+import { ensureSessionSecretsFolders, sessionSecretsLines } from "./sessionSecrets.js";
 import {
   assertManagedServiceFolder,
   ensureManagedServicesFolder,
@@ -254,8 +254,8 @@ function handleManagedExecutionOperation(payload = {}) {
   }, { privateDirectory: mode === "detached" });
   // The runner reads its command as the target user, with no privilege to lend.
   const runnerPayloadPath = path.join(receiptRoot, "command.json");
-  // The session whose temporary folder is the command's TMPDIR, as helperChildEnv checked it: root makes its folder of
-  // given values where it is missing. Every execution sees every session's, as a workspace's sessions are one another's.
+  // The session whose temporary folder is the command's TMPDIR, as helperChildEnv checked it: its unit alone sees that
+  // session's secrets (sessionSecretsLines), the owner's one exception to a workspace's sessions seeing one another.
   const sessionTemp = stagingAccount ? "" : sessionTempDirectory(env.TMPDIR, targetUser, owner.username);
   if (!stagingAccount) {
     ensureEditorPrivateState(owner, groupId);
@@ -286,6 +286,9 @@ function handleManagedExecutionOperation(payload = {}) {
     // Nor its services folder, but for the folders sessions use and the one the editor named for its own operation for
     // a managed service (managedServicesLines).
     ...(stagingAccount ? [] : managedServicesLines(owner, { serviceFolder, sessionFolders })).map((line) => `--property=${line}`),
+    // Nor any session's secrets but its own session's, read-only (sessionSecretsLines); every session's given values it
+    // sees, as one workspace's sessions may.
+    ...(stagingAccount ? [] : sessionSecretsLines(owner, sessionTemp)).map((line) => `--property=${line}`),
     // Nor any other execution's receipt, its command and environment, or a service's private folder there
     // (executionReceiptLines); a staging account's receipts are its own, in root's folder.
     ...(stagingAccount ? [] : executionReceiptLines(owner, receiptRoot)).map((line) => `--property=${line}`),

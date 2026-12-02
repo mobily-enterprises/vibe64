@@ -57,9 +57,9 @@ The person's card uses `POST /api/app/:slug/vibe64/sessions/:sessionId/secrets/:
 the signed-in person, refused for a session that isn't open and for a name it
 isn't waiting for. A value is a string that is not blank, at most 16 KiB in
 UTF-8, sent only in the body and never repeated by a refusal. A given value is
-written atomically, as 0600, to `v64-session-secrets/<the session's temporary
+written atomically, as 0600, to `v64-session-values/<the session's temporary
 folder's name>/<NAME>` beside the sessions' temporary folders, in the editor's
-own temporary folder (`sessionSecretsPath`; Execution's `sessionSecrets.js`),
+own temporary folder (`sessionValuesPath`; Execution's `sessionSecrets.js`),
 each folder 0700, exactly, so a setgid temporary folder's bit and its default
 ACL's group reach nothing; a link or anything but a file in its place, or a
 folder of values that is a link, another account's or one others may enter, is
@@ -74,13 +74,14 @@ The files go with the session's temporary folder: `forget`, archive (**Archive
 session**, which closes it), renewal and project deletion, which removes each
 active session's temporary folder, and its folder of values with it, before its
 namespace. On a managed host every session of a workspace runs as one account,
-so a file's mode keeps no session from another's: the exec helper shows every
-unit it starts for the daemon or a person the sessions' secrets folder as an
-empty, read-only folder, with only the folder of the session whose temporary
-folder is the unit's TMPDIR bound back, read-only. Another session's commands,
-Preview and agents, whether they started before the value was given or after,
-see none of it, and the session's own commands read its values by the path the
-AI is told. An AI that prints the file puts the value in its own transcript.
+and a workspace is one trust domain whose sessions may see one another (the
+owner's principle, 1 Dec 2026): every session's commands, Preview and agents
+read every session's given values, and the session's own read its values by the
+path the AI is told; a managed service sees the sessions' values folder as an
+empty, read-only folder. What only a session's own units may read is kept apart,
+in the sessions' secrets folder (`sessionSecretsPath`, the owner's one exception;
+Execution's `sessionSecrets.js` and `workflow-accounting.md`). An AI that prints
+the file puts the value in its own transcript.
 
 The header shows **Private value asked** (or **N private values asked**) while
 any waits; its card lists each with its label, a masked field
