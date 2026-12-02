@@ -416,6 +416,84 @@ session's hooks. Sources: `tests/server/codexGitCommandToken.unit.test.js`,
 `tests/server/codexGitCommand.unit.test.js` and
 `tests/server/editorGitProgramsOff.unit.test.js`.
 
+The editor's Git that carries the person's GitHub credential is wider than
+Save's: Save's, Update's and work inspection's Git (`saveCommand`), a session
+source's and a connected copy's making (`runSourceCommand`), the GitHub
+mirror's refresh (`githubMirrorRefreshInvocation`, from Save's publication, a
+source's or copy's making and Stack inspection) and Stack inspection's reads
+(`projectStackInspection.js`). The credential is in that command's environment
+(`VIBE64_GIT_AUTH_TOKEN`) or comes from the person's own GitHub helper, so every
+program the command starts can reach it, and config the session's AI can write
+may name one: the repository's own, a file it includes, a repository the AI
+makes in a folder above the one the command runs in (the folder a session's
+connected copies go in), and the GitHub mirror's. Whichever caller starts it,
+such a command (purpose `github`, the `github-token` and `github-https`
+transports) gets from the execution gateway everything `GITHUB_TOKEN_COMMAND_ENV`
+holds (`credentialedGitProgramsOffEnv`, `gitEnv.js`), and the person's own
+helper there follows an empty `credential.helper` too, so no helper the
+repository names is handed the credential Git stores after it authenticates;
+a project's Staging command keeps the person's helpers for other hosts.
+`gitConfigEnv.js` owns the list, and `GITHUB_TOKEN_COMMAND_ENV` is built from
+it. A read of a remote by its URL alone with the credential (a connected copy's
+default branch, Stack inspection's verification, Save's pull request branch
+check, an authority's heads when not read in process, and Save's confirmation
+of its push) runs as outside any repository (`NO_REPOSITORY_GIT_ENV`, a
+`GIT_DIR` that cannot be one, `githubTokenGit.js`), so no folder's config
+steers it. Save confirms its push by reading the recorded repository URL
+rather than `origin`, so a push an origin URL, push URL or insteadOf the AI
+wrote sent elsewhere never reads as published. The mirror refresh replaces,
+as disposable, a mirror whose own config holds any key the refresh does not
+write (an include, an insteadOf, a proxy or TLS setting, a program), before
+fetching with the credential. Git without the credential (purpose `source`:
+Save and Update on a project in Vibe64 Git or a local folder, a session
+branch's push, a managed project's making, a release's export and shared
+clone) is not held to https and still reaches repositories on this host. Each
+kind of setting, and what keeps it from the credential:
+
+- `core.sshCommand`, `GIT_SSH`, `remote.<name>.uploadpack` and `receivepack`,
+  `protocol.<name>.allow`, `ext::` and remote helpers (`remote.<name>.vcs`,
+  `<helper>::`): `GIT_ALLOW_PROTOCOL=https` overrides every protocol setting,
+  so no ssh, local, `ext::` or remote-helper program runs.
+- `url.<base>.insteadOf` and `pushInsteadOf`, `remote.<name>.url` and
+  `pushurl`: an `ext::`, ssh or local target is refused as above; another https
+  host is handed no credential, since Vibe64's helper and the person's own both
+  answer for `https://github.com` alone; another GitHub repository fails Save's
+  confirmation from the recorded URL.
+- `credential.helper`, a URL's own included: cleared before Vibe64's or the
+  person's GitHub helper.
+- `core.askPass`, `core.editor`, `sequence.editor`: an empty `core.askPass`,
+  and `GIT_EDITOR` and `GIT_SEQUENCE_EDITOR` `:`.
+- `gpg.program`, `gpg.ssh.program`, `gpg.x509.program` and signing:
+  `commit.gpgSign`, `tag.gpgSign`, `tag.forceSignAnnotated` and `push.gpgSign`
+  false, and no signature check (`merge.verifySignatures`, `log.showSignature`).
+- `core.alternateRefsCommand`: command scope runs the shell's own `:` in its
+  place; Save's read still refuses it, and the mirror refresh replaces a mirror
+  that sets it.
+- `include.path` and `includeIf`: what they include is config like the rest,
+  under the same rules; Save's read follows them, and the mirror refresh
+  replaces a mirror that has one.
+- `core.pager` and `pager.<command>`: the editor's Git captures its output and
+  never writes to a terminal, so no pager runs (`GIT_PAGER=cat` besides).
+- `alias.<name>`: the editor runs Git's own commands, which no alias replaces.
+- `http.proxy` and `http.<url>.extraHeader`: no program runs and TLS to GitHub
+  is still checked end to end, so neither reads the credential.
+
+Not closed. A filter (`filter.<name>.clean`, `smudge`, `process`), merge
+driver or `diff.<name>.textconv`, chosen by `.gitattributes` or
+`$GIT_DIR/info/attributes`, and `diff.external`, have no command-scope switch:
+Save's and Update's operation, which merges, checks out and diffs with the
+credential in its environment, refuses them in the repository's config only
+in the read just before it starts, which a write after that read escapes. The
+TLS settings that read refuses (`http.sslCAInfo`, `sslCAPath`, `sslVerify`,
+`curloptResolve`) can likewise be written between it and the network command,
+in the repository or the mirror, and global config, which some hosts let a
+session write, is trusted. On a managed host a program the session starts runs
+as the same user as the editor, so it can read the environment of the editor's
+Git command while that runs. Closing these takes running the credential's
+network Git apart, in a unit whose config no session can write, with Save's
+operation never holding the credential. Source:
+`tests/server/editorGitConfigPrograms.unit.test.js`.
+
 Native Save confirms a lost push acknowledgement when the remote contains its
 exact proposed commit, then uses the original reconciliation path. An unreadable
 post-push authority records `vibe64_session_save_publication_unknown` on the

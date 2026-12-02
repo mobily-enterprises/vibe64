@@ -25,6 +25,7 @@ import {
   sessionWorkComparison,
   treeWithDerivedArtifactsFromCommit
 } from "./sessionWorkGit.js";
+import { outsideRepository } from "./githubTokenGit.js";
 import { readCanonical } from "./sessionWorkAuthority.js";
 import { newerSavedRefusal, readNewerSaved } from "./sessionNewerSaved.js";
 import {
@@ -55,7 +56,8 @@ async function prepareSessionPullRequestBranch({
   const context = repositoryContext(session, project);
   const ref = `refs/heads/${context.branch}`;
   const options = { commandOptions, project };
-  const existing = await gitOutput(runCommand, context, ["ls-remote", "--heads", context.remoteUrl, ref], options);
+  const listArgs = ["ls-remote", "--heads", context.remoteUrl, ref];
+  const existing = await gitOutput(runCommand, context, listArgs, outsideRepository(options));
   if (!existing) {
     // An empty lease creates only an absent ref, including for locally committed baselines.
     await git(runCommand, context, ["push", `--force-with-lease=${ref}:`, context.remoteUrl, `${context.baseCommit}:${ref}`], options);

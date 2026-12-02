@@ -23,6 +23,7 @@ import {
 import {
   VIBE64_GITHUB_ACCOUNT_MODE_ENV
 } from "../../packages/vibe64-execution/src/server/credentialHomes.js";
+import { runVibe64Command } from "../../packages/vibe64-execution/src/server/runVibe64Command.js";
 import {
   withTemporaryRoot
 } from "./vibe64TestHelpers.js";
@@ -103,11 +104,17 @@ function sourceContext(root, sessionId = "session-1") {
   };
 }
 
+// Git with the person's GitHub credential reaches GitHub over HTTPS only (gitConfigEnv.js); these tests' GitHub is a
+// repository on this computer.
+function localGithubCommand(request = {}) {
+  return runVibe64Command({ ...request, env: { ...(request.env || {}), GIT_ALLOW_PROTOCOL: "https:file" } });
+}
+
 function githubSourceContext(root, sessionId, {
   branch = "main",
   remoteRoot
 } = {}) {
-  const context = sourceContext(root, sessionId);
+  const context = { ...sourceContext(root, sessionId), runCommand: localGithubCommand };
   context.project = {
     githubMirrorPath: path.join(root, "runtime", "github-mirror", "repository.git"),
     githubRepository: {

@@ -4,6 +4,7 @@ import { PROJECT_REPOSITORY_MODE_GITHUB, PROJECT_REPOSITORY_MODE_MANAGED_GIT } f
 import { commandFailureMessage } from "@local/vibe64-core/server/commandFailureDetail";
 import { runVibe64Command } from "@local/vibe64-execution/server";
 import { inspectGenesisStackComponents } from "@local/vibe64-genesis/server";
+import { NO_REPOSITORY_GIT_ENV } from "./githubTokenGit.js";
 import { canonicalProjectSource, githubSourceCommandOptions, prepareGithubMirrorReference } from "./sessionSource.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
@@ -40,7 +41,7 @@ async function inspectCanonicalProjectStack({
   const roots = [scratch, ...(source.mode === PROJECT_REPOSITORY_MODE_MANAGED_GIT ? [source.source] : []),
     ...(source.mirrorPath ? [source.mirrorPath, path.dirname(source.mirrorPath)] : [])];
   async function git(args, options = {}) {
-    const { cwd = scratch, auth = {} } = options;
+    const { cwd = scratch, auth = {}, env } = options;
     signal?.throwIfAborted();
     const result = await runCommand({
       actor: "daemon",
@@ -48,6 +49,7 @@ async function inspectCanonicalProjectStack({
       command: "git",
       args,
       cwd,
+      ...(env ? { env } : {}),
       allowedRoots: roots,
       gitSafeDirectories: roots,
       mode: "capture",
@@ -76,7 +78,8 @@ async function inspectCanonicalProjectStack({
         commandOptions: { ...auth, runCommand }
       });
       // Remote verification is mandatory even when every object is cached.
-      const remote = await git(["ls-remote", "--exit-code", "--", source.remoteUrl, `refs/heads/${source.branch}`], { auth });
+      const verifyArgs = ["ls-remote", "--exit-code", "--", source.remoteUrl, `refs/heads/${source.branch}`];
+      const remote = await git(verifyArgs, { auth, env: NO_REPOSITORY_GIT_ENV });
       const lines = remote.trim().split("\n");
       const [objectId, ref] = lines[0].split(/\s+/u);
       if (lines.length !== 1 || !/^[a-f0-9]{40,64}$/u.test(objectId) || ref !== `refs/heads/${source.branch}`) {

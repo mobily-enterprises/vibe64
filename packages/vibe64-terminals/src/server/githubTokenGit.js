@@ -13,6 +13,11 @@
 //   the command could run, or a TLS setting under which another program could
 //   read its traffic (githubTokenConfigRefusal).
 
+import {
+  CREDENTIALED_GIT_ENV,
+  CREDENTIALED_GIT_PROGRAMS_OFF_CONFIG,
+  EDITOR_GIT_PROGRAMS_OFF_CONFIG
+} from "@local/vibe64-execution/server";
 import { normalizeText } from "@local/vibe64-execution/server/normalize";
 import { commandFailure } from "./commandFailure.js";
 import { parseGitInvocation } from "./gitInvocation.js";
@@ -23,27 +28,31 @@ const TOKEN_RULE = "Git or gh that carries this session's GitHub token, the AI's
 
 // Command-scope config outranks the repository's, so this switches off hooks
 // (.git/hooks and core.hooksPath alike), fsmonitor, askpass, signing (a
-// signing program) and recursion into submodules, whose own config is never
-// read. GIT_ALLOW_PROTOCOL overrides every protocol setting: no ssh, local,
-// ext or remote-helper program. GIT_EDITOR and GIT_SEQUENCE_EDITOR ":" open no
-// editor. Every program the command starts inherits all of it.
+// signing program), the alternate refs command and recursion into submodules,
+// whose own config is never read. GIT_ALLOW_PROTOCOL overrides every protocol
+// setting: no ssh, local, ext or remote-helper program. GIT_EDITOR and
+// GIT_SEQUENCE_EDITOR ":" open no editor. Every program the command starts
+// inherits all of it. The editor's own Git with the credential gets the same
+// from the execution gateway (gitEnv.js), which owns the list.
 const TOKEN_COMMAND_CONFIG = Object.freeze([
-  ["commit.gpgSign", "false"],
-  ["core.askPass", ""],
-  ["core.fsmonitor", "false"],
-  ["core.hooksPath", "/dev/null"],
-  ["fetch.recurseSubmodules", "false"],
-  ["merge.verifySignatures", "false"],
-  ["push.gpgSign", "false"],
-  ["push.recurseSubmodules", "no"],
-  ["submodule.recurse", "false"]
+  ...EDITOR_GIT_PROGRAMS_OFF_CONFIG,
+  ...CREDENTIALED_GIT_PROGRAMS_OFF_CONFIG
 ]);
 const GITHUB_TOKEN_COMMAND_ENV = Object.freeze({
-  GIT_ALLOW_PROTOCOL: "https",
-  GIT_CONFIG_PARAMETERS: TOKEN_COMMAND_CONFIG.map(([key, value]) => `'${key}'='${value}'`).join(" "),
-  GIT_EDITOR: ":",
-  GIT_SEQUENCE_EDITOR: ":"
+  ...CREDENTIALED_GIT_ENV,
+  GIT_CONFIG_PARAMETERS: TOKEN_COMMAND_CONFIG.map(({ key, value }) => `'${key}'='${value}'`).join(" ")
 });
+
+// Git that reads a remote by its URL alone (`ls-remote <url>`) with the credential runs as outside any repository: it
+// reads no repository's config, neither of the folder it runs in nor of one above it, so nothing the session's AI
+// wrote there (an insteadOf, a remote's URL or push URL, a protocol, a TLS setting or a program) steers it. A GIT_DIR
+// that cannot be a repository makes Git run as outside one.
+const NO_REPOSITORY_GIT_ENV = Object.freeze({ GIT_DIR: "/dev/null/no-repository" });
+
+/** A Git command's options, run as outside any repository (NO_REPOSITORY_GIT_ENV). */
+function outsideRepository(options = {}) {
+  return { ...options, env: { ...options.env, ...NO_REPOSITORY_GIT_ENV } };
+}
 
 const TLS_SETTING = "a TLS setting under which another program could read the token on its way to GitHub";
 // Config naming a program that nothing above switches off, or a TLS setting.
@@ -152,6 +161,8 @@ export {
   configRefusalReason,
   GITHUB_TOKEN_COMMAND_ENV,
   githubTokenConfigRefusal,
+  NO_REPOSITORY_GIT_ENV,
+  outsideRepository,
   TOKEN_RULE,
   tokenRefusal
 };

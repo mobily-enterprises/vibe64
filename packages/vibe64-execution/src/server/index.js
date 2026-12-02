@@ -78,6 +78,11 @@ export {
   githubGitAuthScript
 } from "./env/githubGitAuthShell.js";
 export {
+  CREDENTIALED_GIT_ENV,
+  CREDENTIALED_GIT_PROGRAMS_OFF_CONFIG,
+  EDITOR_GIT_PROGRAMS_OFF_CONFIG
+} from "./env/gitConfigEnv.js";
+export {
   commandCallerEnv,
   rejectCallerEnvPolicy
 } from "./env/callerEnv.js";

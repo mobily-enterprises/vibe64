@@ -135,11 +135,33 @@ fi
 exec 9>"$lock_path"
 flock -x 9
 
+# The mirror's config is this refresh's own, as Git writes it. The refresh's Git carries the person's GitHub credential
+# and the session's AI can write the mirror, so a mirror whose config holds anything else (a file it includes, an
+# insteadOf, a proxy or TLS setting, a program) is replaced, as disposable, before Git reads that config with the
+# credential to fetch.
+github_mirror_config_is_own() {
+  local names name
+  names="$(git --git-dir "$mirror_path" config --local --name-only --list -z | tr '\\0' '\\n')" || return 1
+  while IFS= read -r name; do
+    case "$name" in
+      core.bare|core.filemode|core.ignorecase|core.logallrefupdates|core.precomposeunicode) ;;
+      core.repositoryformatversion|core.sharedrepository|core.symlinks) ;;
+      extensions.objectformat|extensions.refstorage|receive.denynonfastforwards) ;;
+      remote.origin.fetch|remote.origin.url) ;;
+      *) return 1 ;;
+    esac
+  done <<< "$names"
+}
+
 if [ -L "$mirror_path" ]; then
   printf '[studio] Replacing symlinked disposable GitHub mirror %s.\n' "$mirror_path" >&2
   rm -f "$mirror_path"
 elif [ -e "$mirror_path" ] && [ "$(git --git-dir "$mirror_path" rev-parse --is-bare-repository 2>/dev/null || true)" != "true" ]; then
   printf '[studio] Replacing invalid disposable GitHub mirror %s.\n' "$mirror_path" >&2
+  rm -rf "$mirror_path"
+elif [ -e "$mirror_path" ] && ! github_mirror_config_is_own; then
+  printf '[studio] Replacing disposable GitHub mirror %s: its config holds settings this refresh does not write.\n' \
+    "$mirror_path" >&2
   rm -rf "$mirror_path"
 fi
 

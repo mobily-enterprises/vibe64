@@ -113,6 +113,13 @@ function githubHttpsGitTransportEnv(env = {}) {
   return githubCredentialHelperGitEnv(githubSshToHttpsGitEnv(env));
 }
 
+// The person's own helper alone: the empty helper first clears every one Git's own config files name (the
+// repository's, a file it includes and the person's own), so none is handed the credential Git stores after it
+// authenticates (`git credential approve`), which every helper named receives.
+function githubHttpsOwnHelperGitTransportEnv(env = {}) {
+  return githubHttpsGitTransportEnv(gitCredentialHelpersClearedEnv(env));
+}
+
 function githubTokenGitTransportEnv(env = {}) {
   return githubTokenCredentialHelperGitEnv(githubSshToHttpsGitEnv(env));
 }
@@ -141,14 +148,58 @@ function editorGitProgramsOffEnv(env = {}) {
   return applyGitConfigEntriesToEnv(env, EDITOR_GIT_PROGRAMS_OFF_CONFIG);
 }
 
+// What else Git that carries the person's GitHub credential (its token in VIBE64_GIT_AUTH_TOKEN, or the person's own
+// helper) switches off at command scope, beside its hooks and fsmonitor: every program the command starts can reach the
+// credential, and config the session's AI can write (the repository's, a file it includes, a repository in a folder
+// above the one the command runs in, the GitHub mirror's) may name programs. Command scope outranks all of it, so none
+// of these runs: no askpass, no signing or signature check (gpg.program, gpg.ssh.program and gpg.x509.program), no
+// submodule's Git, and no alternate refs command: Git runs this one's value with the shell, and `:` is the shell's own.
+// githubTokenGit.js passes the same to the AI's own Git and gh with the token.
+const CREDENTIALED_GIT_PROGRAMS_OFF_CONFIG = Object.freeze([
+  { key: "commit.gpgSign", value: "false" },
+  { key: "core.alternateRefsCommand", value: ": lists no alternate refs" },
+  { key: "core.askPass", value: "" },
+  { key: "fetch.recurseSubmodules", value: "false" },
+  { key: "log.showSignature", value: "false" },
+  { key: "merge.verifySignatures", value: "false" },
+  { key: "push.gpgSign", value: "false" },
+  { key: "push.recurseSubmodules", value: "no" },
+  { key: "submodule.recurse", value: "false" },
+  { key: "tag.forceSignAnnotated", value: "false" },
+  { key: "tag.gpgSign", value: "false" }
+]);
+// GIT_ALLOW_PROTOCOL overrides every protocol.*.allow setting: Git reaches GitHub over https alone, so no ssh
+// (core.sshCommand), local transport (remote.<name>.uploadpack, receivepack), ext:: or remote helper
+// (remote.<name>.vcs, <helper>::) program runs. GIT_EDITOR and GIT_SEQUENCE_EDITOR outrank core.editor and
+// sequence.editor: ":" opens none.
+const CREDENTIALED_GIT_ENV = Object.freeze({
+  GIT_ALLOW_PROTOCOL: "https",
+  GIT_EDITOR: ":",
+  GIT_SEQUENCE_EDITOR: ":"
+});
+
+/**
+ * The editor's own Git that carries the person's GitHub credential runs no program config the session's AI can write
+ * names (CREDENTIALED_GIT_PROGRAMS_OFF_CONFIG, CREDENTIALED_GIT_ENV), whichever of its callers starts it: Save's and
+ * Update's, a session source's and a connected copy's making, the GitHub mirror's refresh, Stack inspection.
+ */
+function credentialedGitProgramsOffEnv(env = {}) {
+  return { ...applyGitConfigEntriesToEnv(env, CREDENTIALED_GIT_PROGRAMS_OFF_CONFIG), ...CREDENTIALED_GIT_ENV };
+}
+
 const __testables = Object.freeze({ applyGitConfigEntriesToEnv, githubSshToHttpsGitEnv, gitSafeDirectoryArgs });
 
 export {
   applyGitSafeDirectoriesToEnv,
+  CREDENTIALED_GIT_ENV,
+  CREDENTIALED_GIT_PROGRAMS_OFF_CONFIG,
+  credentialedGitProgramsOffEnv,
+  EDITOR_GIT_PROGRAMS_OFF_CONFIG,
   editorGitProgramsOffEnv,
   gitCredentialHelpersClearedEnv,
   githubGitNonInteractiveEnv,
   githubHttpsGitTransportEnv,
+  githubHttpsOwnHelperGitTransportEnv,
   githubTokenGitTransportEnv,
   __testables
 };
