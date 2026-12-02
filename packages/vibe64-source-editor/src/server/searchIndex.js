@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { runVibe64Command } from "@local/vibe64-execution/server";
@@ -13,7 +13,10 @@ function sourceEditorIndexDirectory(context) {
   return path.join(context.runtime.stateRoot, "source-editor", "indexes", identity);
 }
 
-function createSourceEditorSearchIndex() {
+/**
+ * @param {{ runCommand?: typeof runVibe64Command }} [dependencies]
+ */
+function createSourceEditorSearchIndex({ runCommand = runVibe64Command } = {}) {
   const entries = new Map();
   let queue = Promise.resolve();
   let closed = false;
@@ -36,15 +39,19 @@ function createSourceEditorSearchIndex() {
   }
 
   async function run(context, operation, input = {}) {
-    const result = await runVibe64Command({
+    // The worker reads the session's source and writes the index in its own folder of the editor's state, which exists
+    // before the run so a host that gives the run only its folders binds it.
+    const directory = sourceEditorIndexDirectory(context);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const result = await runCommand({
       actor: "app",
-      allowedRoots: [context.sourceRoot],
+      allowedRoots: [context.sourceRoot, directory],
       command: "node",
       args: [require.resolve("@local/vibe64-source-editor/server/search-index-worker")],
       input: JSON.stringify({
         ...input,
         operation,
-        directory: sourceEditorIndexDirectory(context),
+        directory,
         policy: { exclude: context.policy.exclude, protectSourceContract: context.policy.protectSourceContract },
         sourceRoot: context.sourceRoot
       }),

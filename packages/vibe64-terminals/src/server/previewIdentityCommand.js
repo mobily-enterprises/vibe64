@@ -193,6 +193,8 @@ function parsePreviewIdentityCommandResponse(stdout = "", options = {}) {
  * @param {object} [dependencies.session]
  * @param {string} [dependencies.sourceRoot]
  * @param {string} [dependencies.targetHref]
+ * @param {{ hide: string[], read: string[], write: string[] }} [dependencies.view] what its unit sees of the daemon's
+ *   state (sessionExecutionView.js)
  */
 function createPreviewIdentityCommandRunner({
   allowedRoots = [],
@@ -203,7 +205,8 @@ function createPreviewIdentityCommandRunner({
   runtimes = [],
   session = {},
   sourceRoot = "",
-  targetHref = ""
+  targetHref = "",
+  view
 }) {
   // capability is the Outputs Preview identity @local/vibe64-genesis validated.
   if (!capability) {
@@ -235,7 +238,8 @@ function createPreviewIdentityCommandRunner({
         ? capability.runtimes
         : runtimes,
       session,
-      timeout: capability.timeoutMs
+      timeout: capability.timeoutMs,
+      ...(view ? { view } : {})
     });
     if (result?.timedOut === true) {
       throw previewIdentityCommandError(

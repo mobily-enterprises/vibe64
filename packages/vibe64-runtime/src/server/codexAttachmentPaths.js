@@ -2,10 +2,10 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
 import { resolveDefaultLocalEditorSystemRoot } from "@local/vibe64-core/server/studioRoots";
+// The command gateway hides the folder this env names from every view of the daemon's commands (editorHiddenRoots).
+import { VIBE64_CODEX_ATTACHMENTS_ROOT_ENV } from "@local/vibe64-execution/server/editorHiddenRoots";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
-
-const VIBE64_CODEX_ATTACHMENTS_ROOT_ENV = "VIBE64_CODEX_ATTACHMENTS_ROOT";
 
 function configuredRoot(env = {}) {
   return String(env[VIBE64_CODEX_ATTACHMENTS_ROOT_ENV] || "").trim();

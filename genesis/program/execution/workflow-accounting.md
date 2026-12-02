@@ -688,13 +688,15 @@ or one that is not a plain folder of the daemon's directly below the services
 folder, reached without a link. The values a person gives a session's secret
 questions are the daemon's files too, in the session's folder of the sessions'
 secrets folder (`v64-session-secrets/<the session's temporary folder's name>`
-in the workspace's temporary folder, Execution's `sessionSecrets.js`). A
-workspace is one trust domain and its sessions one another's (the owner's
-principle, 1 Dec 2026), so every execution of the daemon or a person sees every
-session's values; a managed service, which needs none, sees that folder as an
-empty, read-only folder (`sessionSecretsLines`). Root makes the folder, and the
-session's whose temporary folder is an execution's `TMPDIR` (as
-`sessionTempDirectory` checks it), where missing before it starts the unit. Every unit the helper starts, executions, managed services and
+in the workspace's temporary folder, Execution's `sessionSecrets.js`): every
+unit for the daemon or a person, executions and managed services alike, sees
+that folder as an empty, read-only folder with, for an execution whose `TMPDIR`
+is a session's temporary folder (as `sessionTempDirectory` checks it), only that
+session's folder bound back, read-only (`sessionSecretsLines`). Root makes the
+folder, and the session's, where missing before it starts the unit, so a value
+given while the unit runs appears there, and a unit that started before another
+session's value was given sees none of it; the workspace's temporary folder
+above is pinned by every unit, so no session moves either out of view. Every unit the helper starts, executions, managed services and
 staging services alike, also hides the host provider's runtime folder
 (`HOST_PROVIDER_RUNTIME_LINE` in `systemdUnits.js`), where the agent of the
 provider that made the machine hands the editor's own service credentials as
@@ -708,8 +710,110 @@ toolchains (`publishing-toolchains`: Java, the Android SDK), which the editor
 alone installs, in its own process, and runs with tokens and keys at hand. A job
 unit (a Stage 1 build, which Packaging's `buildApk.js` hands `JAVA_HOME` and
 `ANDROID_HOME` there) sees the private state as an empty read-only folder with
-the toolchains bound back read-only (`editorPrivateStateUnitLines`); root
-refuses a link there, and no other unit sees them.
+the toolchains bound back read-only, and a viewed job unit gets that bind into
+its empty home (`editorPrivateStateUnitLines`); root refuses a link there, and
+no other unit sees them.
+
+Hiding the private parts one by one left everything else of the daemon's in
+reach of every session: every project's sources, every session's temporary
+folder and attachments, the state root's records (the publishing keys, the
+Preview exchange secret, the profile and sign-in markers) and the engines'
+homes. So an execution whose request names a `view` (`executionView.js`) sees
+the daemon's home and the workspace's folder, and each folder the view names to
+`hide` (only the daemon's own private folder, such as a managed host's session
+helpers' and agents' runtime folders), as empty folders of the unit's own: the
+home writable and dropped with the unit, the workspace read-only with its
+temporary folder an empty writable one, and `/tmp` private. Into them root binds
+back the package caches (`~/.cache`, `~/.npm`) and each home folder the host's
+settings name for sessions (`VIBE64_SESSION_HOME_FOLDERS`, a tool's settings a
+session signs in to; made where missing, so a first sign-in keeps what it
+writes) writable, the Git identity and the host's tools read-only, the
+session's temporary folder, and the view's `write` and `read` folders. Root
+checks each first: below a hidden folder, reached through no link, the
+daemon's own, never in or above the editor's private state, the payload folder,
+the sessions' given values or the services folder, never a managed service's,
+and never a whole folder of the services (every project's or session's); the
+working folder must lie in a bound folder. A viewed unit gets no services folder
+back whole, only what its view names: `sqlite/<database>/`, one database's own
+folder, and its own session's speech token's folder. Only the daemon's (and its sessions')
+executions of a viewed kind (a job, a Preview, a browser, the browser-test
+wrapper, a service) and terminals may name a view (`parseExecutionView`; the
+request's `view`, `request.js`). The editor names it with
+`sessionExecutionView` (Terminals): an agent's command gets its session's
+source and its run's output writable, its helper programs and its session's
+attachments read-only; an output target's launch (the Preview, tests, builds)
+the folders it may run in and its usage recording's writable; both their
+session's control sockets' folder read-only; and both their
+managed resources' folders (`managedResourceFolders`, Project: the folder of
+each file value the host's resource provider gives, a database's writable,
+since SQLite writes its journal beside it, a speech token's read-only).
+
+A forgotten caller fails closed. `executionViewKinds.js` (the helper's) names
+each kind of unit the helper starts (`MANAGED_EXECUTION_KINDS`) viewed, not yet
+viewed, or exempt with its reason. A command of the daemon's (or a session's,
+`app`) of a viewed kind whose request names no view gets from the gateway its
+`allowedRoots` as its view's writable folders and nothing else
+(`daemonCommandView`, `request.js`): it sees the folders its command works in
+and none of the daemon's other folders. A unit of a viewed kind that reaches
+the helper with no view (a provider or caller that bypasses the gateway's
+default) gets an empty view, sees none of the daemon's folders, and its working
+folder in them starts nothing, the helper's refusal naming the fix (a view, or
+`allowedRoots` through the gateway). Every view of the daemon's commands, named
+or by default, also hides the editor's hidden roots (`editorHiddenRoots`,
+Execution: the session helpers' folder, `VIBE64_CODEX_ATTACHMENTS_ROOT`, and
+the agents' runtime folder, `VIBE64_AGENT_RUNTIME_DIR`, as the editor's env
+names them), which on a managed host lie outside the home and the workspace. A
+host whose editor env names them makes both at setup, before the editor
+starts: the helper refuses to hide a missing folder, so a unit then starts
+nothing, loudly. `tests/server/gatewayCallViews.unit.test.js` walks every call
+into the gateway in `packages/*/src` under each name it goes by: each names its
+view or `allowedRoots` where it is written, or its file and function are listed
+there with the reason it needs neither. A folder's entry covers the calls of
+the modules directly in it whose runner their caller hands in through a wrapper
+that names the folders, and refuses a module there that imports the gateway
+itself.
+
+The helper answers `session-reach` with one line computed from that table:
+`allow-list` once no kind is left not yet viewed, else `partial: ` and the kinds
+that keep the daemon's folders (today `partial: assistant and terminal units
+that name no view keep the daemon's folders`), which a host reads before it
+rotates secrets.
+
+A session's controls (its Git, session command, Preview, Env, database and
+Pages controls, `unixJsonCommand.js`) listen on Unix sockets the editor serves
+in a folder of that session's own below its `TMPDIR`,
+`v64-<uid>-<hash of the session's control folder>` (`unixCommandSocketFolder`),
+which a managed host's viewed unit sees as an empty folder of its own: a view
+that names the session's control folder names that sockets' folder back,
+read-only, since a client needs no write access to connect, and writable only
+for a unit that listens there itself (`sockets: "write"`, its session's Preview
+browser worker). The server makes the folder its own alone (`0700`) and refuses
+one that is a link, not a folder, another account's or open to others, without
+following it. A unit binds the folder, not a socket, so a control the editor
+makes again while the unit runs is still reached; the folder lives as long as
+the session's control folder, whose final close removes both
+(`removeCodexGitCommandSession`). Any `TMPDIR` a managed host gives, and any
+the editor starts sessions' controls under (`assertSessionTempRootFits`), leaves
+room for the socket's path. No output target's launch connects to a session's
+control today (its environment is the project's and the target's own,
+`composeLaunchTerminalEnvironment`); its view names the folder all the same.
+
+What a view does not cover yet: the engines' units and the AI Terminal's and
+sign-in terminals' units that name no view keep the folders they always saw,
+the private parts hidden; one of them could swap a folder a later viewed unit
+binds for a link between root's check and the mount. A tool's settings in the
+home (`VIBE64_SESSION_HOME_FOLDERS`) and the package caches are every
+session's, writable; a unit that names no view and is not of a viewed kind
+still gets back whole each services folder the settings name for sessions.
+What each of the Projects subsystem's commands names, and so reaches once a
+job that names no view gets `write: allowedRoots`, is in
+[What the project's commands reach](../projects/command-reach.md).
+`tests/server/executionView.unit.test.js` covers the view's lines, refusals,
+the empty default and `session-reach`, `tests/server/sessionExecutionView.unit.test.js`
+the editor's views, the gateway's default and the request's checks, and
+`tests/server/sessionEscapesHost.unit.test.js` each reach on a real systemd in
+a VM, `session-reach` against what each kind's unit really reads.
+`tests/server/agentControlSocketPaths.unit.test.js` covers the sockets' folder.
 
 Host setup runs the root-only
 `upgrade-person-registry <workspace>` once per workspace: it registers each
@@ -1282,3 +1386,45 @@ private `cache-maintenance` directory, with no project source or arbitrary home
 path substitution. It reuses ordinary runtime declarations, job accounting,
 timeouts and process cleanup. The host schedules cache work and the package
 manager retains its format and garbage-collection rules.
+
+## The editor's own commands' folders (draft, not finished)
+
+A host whose exec helper starts each command in a unit of its own will give a
+daemon's job that names no view only its allowed roots, writable
+(`executionView.js`). So each of the editor's own commands names exactly the
+folders it works in, or its view. This table records what each one names. It
+covers the calls outside `vibe64-project` that are neither Workspace setup's,
+packaging's builds, nor an engine's or a terminal's.
+
+| Call | Kind, actor | Folders before → after | Default enough? | Git programs |
+| --- | --- | --- | --- | --- |
+| `sessionWorkCommands.js#saveCommand` (Save, Update, inspection) | job, daemon (GitHub Save: app) | source, its session folder, Vibe64 Git's repository and its folder (`mutation.lock`, `backups.git`), local source and its folder | yes | hooks and fsmonitor off (purpose source/github); the receiving repository's own pre-receive still runs |
+| `sessionWorkGit.js#runSessionWorkOperation` (Save's child process) | job, daemon | + the editor's own code folder → removed | yes | inherits the command's config |
+| `gitTurnCheckpoint.js` (one job and each Git) | job, daemon | source | yes | off |
+| `sessionSource.js#prepareGithubMirrorReference` | job, daemon | the project's whole folder, `github-mirror/`, the mirror → `github-mirror/` (its `refresh.lock`) and the mirror; works in `github-mirror/` | yes | off |
+| `sessionSource.js#githubMirrorCanReference` | job, daemon | the project's folder, `github-mirror/`, the mirror → `github-mirror/`, the mirror | yes (reads) | off |
+| `sessionSource.js#cloneCanonicalSource` | job, daemon | reference, source, its parent, the preparation folder | yes | off |
+| `repositoryHistory.js#git` | job, daemon | the command's folder, the repository and its folder | yes (reads) | off |
+| `projectStackInspection.js` | job, daemon | scratch, Vibe64 Git's repository or the mirror and its folder | yes | off |
+| `sessionConnectedRelease.js#connectedCopyPins`, `#recordRelease` | job, daemon | the copy and its folder; the source and its folder | yes | off (`checkout` hooks too) |
+| `sessionArchive*.js`, `sessionStateUpgrades.js` (tar) | job, daemon | + the project's whole folder (as the working folder) → the session's, extraction's, archive's or upgrade's folder alone | yes | — |
+| `sessionSourceRecovery.js` | job, daemon | source, artifacts, the backup's folder | yes | off |
+| `searchIndex.js#run` | job, app | source → source and the index's own folder, made first | yes | — |
+| `studio-health/service.js#aiCommandRow` | job, app | none → view: its helper's folder read-only; the session helpers' and agents' runtime folders hidden | no: explicit view | — |
+| `studio-health/service.js#commandCheck`, `#gitIdentityCheck` | job, app | unnamed → none (`[]`) | yes | — |
+| `localToolCheck.js` | job, app | unnamed | runs only without runtime packs, so never under a view | — |
+| training `catalogue.js`, `courseInstaller.js`, `stepEvidence.js` | job, daemon | its own scratch or source | yes | off; installer also `-c core.hooksPath=/dev/null` |
+| `studioProjectRecords.js#runGitCommand` | job, daemon | a local project's folder (no view) | yes | reads only |
+| `system-graph/service.js` inspectors | job, app | the session's source | yes | off |
+| source editor `sourceFiles.js`, `fileAreaIncoming.js`, `integrationSetupCommand.js` | job, app (or Staging account) | the session's source | yes | — |
+| `repositoryStorage.js` scripts | inside the jobs above | `mutation.lock` in Vibe64 Git's repository folder, `refresh.lock` in `github-mirror/` | both folders named writable, nothing wider | — |
+| `blockedTools.js#openBlockedToolsRecord` | inside any command | the record is a file in the session temp (TMPDIR) | a viewed command with no session temp loses only the record; the guard still refuses the tool | — |
+| `accountHostCommands.js`, `authTerminals.js` | a person's account | their tool home | outside views | — |
+
+A managed service's operation works in that service's folder, which its unit
+gets back by `serviceFolder`, not by a view, and `executionViewLines` counts it
+as its working folder.
+
+Not finished: the export and release checkouts are in a separate draft, and so
+is the page refresh checkout. The remaining work is the managed provider's own calls (GitHub
+scripts, managed databases, SQLite) and the first-run proof on a host.

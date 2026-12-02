@@ -120,7 +120,7 @@ const Vibe64TerminalsFeature = defineFeature({
       logger,
       stagingEnvironmentProvider: stagingEnvironmentProvider ?? NO_STAGING_ENVIRONMENT,
       productionEnvironmentProvider: productionEnvironmentProvider ?? NO_PRODUCTION_ENVIRONMENT,
-      projectServices: createProjectServices(),
+      projectServices: createProjectServices({ env }),
       project,
       publishProjectRuntimeChanged: createProjectRuntimeChangedPublisher(events),
       publishSessionChanged: createTerminalSessionChangedPublishers(events),

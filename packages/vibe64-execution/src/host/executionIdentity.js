@@ -15,6 +15,7 @@ import {
 import { assertActablePerson } from "./personRegistry.js";
 
 const MANAGED_EXECUTION_ID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu;
+// Every kind of unit the helper starts (executionViewKinds.js says what each sees of the daemon's state).
 const MANAGED_EXECUTION_KINDS = new Set([
   "assistant",
   "browser",
@@ -103,6 +104,7 @@ function managedExecutionSliceName(owner = {}) {
 
 export {
   MANAGED_EXECUTION_ID_PATTERN,
+  MANAGED_EXECUTION_KINDS,
   MANAGED_EXECUTION_MEMORY_MAX_BYTES,
   MANAGED_EXECUTION_MEMORY_MIN_BYTES,
   MANAGED_EXECUTION_TASKS_MAX,

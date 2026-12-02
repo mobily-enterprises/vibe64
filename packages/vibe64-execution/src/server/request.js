@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 
 import {
   envRecord,
@@ -8,11 +9,15 @@ import {
   uniqueStrings
 } from "./normalize.js";
 import { isAiPurpose } from "../shared/aiPurpose.js";
+import { VIEWED_EXECUTION_KINDS } from "../host/executionViewKinds.js";
+import { editorHiddenRoots } from "./editorHiddenRoots.js";
 import { rejectCallerEnvPolicy } from "./env/callerEnv.js";
 import {
   RUNTIME_PACKS,
   VIBE64_INTERACTIVE_RUNTIME_PACKS
 } from "./runtime/runtimePacks.js";
+
+/** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 
 const VIBE64_COMMAND_ACTORS = Object.freeze([
   "daemon",
@@ -23,6 +28,7 @@ const VIBE64_COMMAND_ACTORS = Object.freeze([
 // A host may run an application under its own registered OS account instead of
 // the editor's account; only that host's privileged helper can switch to it.
 const STAGING_ACCOUNT_PATTERN = /^[a-z_][a-z0-9_-]{0,31}$/u;
+const VIEW_FIELDS = Object.freeze(["hide", "read", "write"]);
 const VIBE64_COMMAND_PURPOSES = Object.freeze([
   "account",
   "assistant",
@@ -356,7 +362,32 @@ function normalizeRequestedRuntimes(request = {}, purpose = "") {
     .filter(Boolean));
 }
 
-function normalizeVibe64CommandRequest(input = {}) {
+/**
+ * What a command of the daemon's sees of its state on a host whose exec helper starts each command in a unit of its own
+ * (the helper's executionView.js), or null for a person's or a Staging account's command, which no view covers:
+ * - the view its request names;
+ * - else, for a command of a viewed kind (a job, a Preview, a browser, the browser-test wrapper, a service:
+ *   executionViewKinds.js), its allowedRoots as its writable folders and nothing else, so a caller that forgot its view
+ *   sees what its command may run in and none of the daemon's other folders, and a caller that names neither starts
+ *   nothing in them;
+ * and in either case the editor's hidden roots (editorHiddenRoots: the session helpers' and agents' runtime folders, which
+ * on a managed host lie outside the folders every view hides) hidden too.
+ * @param {{ actor: string, allowedRoots: string[], editorEnv: RuntimeEnv, kind: string,
+ *   stagingAccount: string, view: { hide: string[], read: string[], write: string[] } | null }} request
+ */
+function daemonCommandView({ actor, allowedRoots, editorEnv, kind, stagingAccount, view }) {
+  if (stagingAccount || !["app", "daemon"].includes(actor)) return null;
+  if (!view && !VIEWED_EXECUTION_KINDS.includes(kind)) return null;
+  const named = view || { hide: [], read: [], write: [...new Set(allowedRoots)] };
+  return { ...named, hide: [...new Set([...editorHiddenRoots(editorEnv), ...named.hide])] };
+}
+
+/**
+ * A command request, checked and with its defaults.
+ * @param {object} input
+ * @param {{ editorEnv: RuntimeEnv }} options the editor's env, which names its hidden roots
+ */
+function normalizeVibe64CommandRequest(input, { editorEnv }) {
   const request = recordValue(input);
   const command = normalizeText(request.command);
   if (!command) {
@@ -458,11 +489,45 @@ function normalizeVibe64CommandRequest(input = {}) {
       "vibe64_command_service_folder_invalid"
     );
   }
+  // The folders of the daemon's state the command's unit sees, on a host whose helper starts each command in a unit of
+  // its own: the daemon's home, the workspace's folders and each `hide` folder are empty there but for the `write` and
+  // `read` folders bound back (its session's source and temporary folder, its own helpers and attachments), checked by
+  // the helper (executionView.js). Only the editor's own account's commands name one, the daemon's or a session's
+  // (`app`), never a person's or a Staging account's; the helper refuses a kind it does not cover. Such a command of a
+  // viewed kind that names none gets its allowedRoots, and every view the editor's hidden roots (daemonCommandView).
+  const view = request.view ?? null;
+  if (view !== null && (typeof view !== "object" || Array.isArray(view) ||
+      Object.keys(view).some((field) => !VIEW_FIELDS.includes(field)) ||
+      VIEW_FIELDS.some((field) => view[field] !== undefined && (!Array.isArray(view[field]) ||
+        view[field].some((folder) => typeof folder !== "string" || !folder.startsWith("/") || /[\r\n\0]/u.test(folder)))) ||
+      !["app", "daemon"].includes(request.actor ?? "daemon") || stagingAccount)) {
+    throw commandRequestError(
+      "A command's view belongs only to the workspace daemon's own commands: lists of absolute hide, read and write folders.",
+      "vibe64_command_view_invalid"
+    );
+  }
+  const actor = normalizeEnum(request.actor, VIBE64_COMMAND_ACTORS, "daemon", "actor");
+  const allowedRoots = normalizeAbsolutePaths(request.allowedRoots);
+  const execution = normalizeExecutionDescriptor(request.execution, {
+    mode,
+    project,
+    purpose,
+    session
+  });
   return {
-    actor: normalizeEnum(request.actor, VIBE64_COMMAND_ACTORS, "daemon", "actor"),
+    actor,
     stagingAccount,
     serviceFolder,
-    allowedRoots: normalizeAbsolutePaths(request.allowedRoots),
+    view: daemonCommandView({
+      actor,
+      allowedRoots,
+      editorEnv,
+      kind: execution.kind,
+      stagingAccount,
+      view: view && Object.fromEntries(VIEW_FIELDS.map((field) => [field,
+        [...new Set((view[field] ?? []).map((folder) => path.resolve(folder)))]]))
+    }),
+    allowedRoots,
     args: normalizeCommandArgs(request.args, {
       mode
     }),
@@ -475,12 +540,7 @@ function normalizeVibe64CommandRequest(input = {}) {
     stagingEnvironmentFile,
     sandboxAllowances: [...sandboxAllowances],
     tempDirectory: normalizeAbsolutePath(tempDirectory),
-    execution: normalizeExecutionDescriptor(request.execution, {
-      mode,
-      project,
-      purpose,
-      session
-    }),
+    execution,
     credentialHome: normalizeCredentialHome(request.credentialHome),
     gitAuthToken: normalizeText(request.gitAuthToken),
     gitIdentity: normalizeEnum(request.gitIdentity, VIBE64_COMMAND_GIT_IDENTITIES, "session", "git_identity"),

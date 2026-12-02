@@ -26,7 +26,6 @@ import {
 } from "./sessionStoreLayout.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 
-/** @typedef {import("./types.js").SessionStoreState} SessionStoreState */
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
 
 // An archived session's record is published once, by renaming it into the
@@ -51,10 +50,9 @@ function rememberArchiveList(directory, records) {
  * archives and archive checks, and the active session root, which refuses a
  * session once it is archived.
  * @param {object} dependencies
- * @param {SessionStoreState} dependencies.state
  * @param {SessionStorePaths} dependencies.storePaths
  */
-function createSessionArchiveRecords({ state, storePaths }) {
+function createSessionArchiveRecords({ storePaths }) {
   async function ensureActiveSessionRoot(sessionId) {
     const sessionPaths = storePaths.paths(sessionId);
     if (!await pathExists(sessionPaths.manifestPath)) {
@@ -300,7 +298,7 @@ function createSessionArchiveRecords({ state, storePaths }) {
       archivePath
     ], {
       allowedRoots: [path.dirname(archivePath)],
-      cwd: state.normalizedProjectContextRoot,
+      cwd: path.dirname(archivePath),
       execution: ARCHIVE_EXECUTIONS.check,
       sizedBy: archivePath
     });

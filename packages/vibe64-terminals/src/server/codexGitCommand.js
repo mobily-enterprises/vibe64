@@ -716,7 +716,9 @@ async function prepareCodexGitCommand({
  * that never went live) stops its Git control and removes its helper
  * directory, which holds every agent command wrapper of the session.
  * Renewal, changeover and project runtime closes keep both: the same session
- * reconnects and its helpers are rewritten in place.
+ * reconnects and its helpers are rewritten in place. It also removes the
+ * folder of the session's control sockets, which its other controls' closes
+ * leave for the units that bound it.
  * @param {{ env: RuntimeEnv, sessionId?: string, stateRoot?: string }} options
  */
 async function removeCodexGitCommandSession({
@@ -731,6 +733,8 @@ async function removeCodexGitCommandSession({
   const options = { env, sessionId: normalizedSessionId, stateRoot };
   await commandServers.close(commandSocketHostPath(options));
   await rm(commandHostDir(options), { force: true, recursive: true });
+  // And the folder of its controls' sockets, which its helper folder names (unixCommandSocketFolder).
+  await rm(path.dirname(commandSocketHostPath(options)), { force: true, recursive: true });
   return { ok: true, removed: true };
 }
 

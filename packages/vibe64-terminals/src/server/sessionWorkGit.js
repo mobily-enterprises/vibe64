@@ -183,7 +183,9 @@ async function runSessionWorkOperation({
     "node",
     [SESSION_WORK_OPERATION_COMMAND_PATH],
     {
-      additionalAllowedRoots: [path.dirname(SESSION_WORK_OPERATION_COMMAND_PATH), ...additionalAllowedRoots],
+      // Its folders are the session's and its repository's: the editor's own code it runs is no folder of its work, and
+      // a host's job that names no view gets its folders writable.
+      additionalAllowedRoots,
       commandOptions: {
         ...commandOptions,
         timeout,

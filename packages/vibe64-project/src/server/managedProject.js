@@ -175,7 +175,9 @@ async function materializeInitialProject({
     recursive: true
   });
   const sourceRoot = await mkdtemp(path.join(temporaryRoot, "initial-project-"));
-  const allowedRoots = [sourceRoot, runtimeRoot];
+  // Its Git sees the temporary checkout alone, never the project's whole runtime state (its records, sessions and
+  // repositories): on a managed host a command's unit sees only the folders its request names.
+  const allowedRoots = [sourceRoot];
   try {
     await runGit(["init", `--initial-branch=${branch}`], {
       allowedRoots,
@@ -291,7 +293,8 @@ async function initializeManagedProject({
     projectName,
     projectRuntimeRoot: runtimeRoot,
     publish: async ({ branch, commit, sourceRoot }) => {
-      const allowedRoots = [sourceRoot, runtimeRoot, repositoryRoot, repositoryPath];
+      // The checkout it installs from and the canonical storage (the repository, its backups and its hook's lock).
+      const allowedRoots = [sourceRoot, repositoryRoot, repositoryPath];
       await mkdir(repositoryRoot, {
         recursive: true
       });
@@ -394,7 +397,8 @@ async function verifyManagedProjectSource({
     }
   }
   const commandOptions = {
-    allowedRoots: [runtimeRoot, repositoryRoot, repositoryPath],
+    // It reads the canonical repository alone.
+    allowedRoots: [repositoryRoot, repositoryPath],
     cwd: repositoryRoot,
     runCommand
   };

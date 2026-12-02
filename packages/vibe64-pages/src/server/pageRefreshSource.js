@@ -71,8 +71,10 @@ async function withSavedCheckout({ root, commit }, scratchRoot, operation) {
   const folder = await mkdtemp(path.join(scratchRoot, "run-"));
   try {
     const checkout = path.join(folder, "project");
-    await git(root, ["clone", "--quiet", "--no-checkout", "--shared", root, checkout]);
-    await git(checkout, ["-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", commit]);
+    // The clone writes only the run's folder and the checkout only the clone; both read the project's repository,
+    // whose objects the shared clone borrows, never writing it.
+    await git(root, ["clone", "--quiet", "--no-checkout", "--shared", root, checkout], { read: [root], write: [folder] });
+    await git(checkout, ["-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", commit], { read: [root] });
     // A committed link in the refresh folder's place is refused before anything is made or written through it.
     await statBeneath(checkout, REFRESH_FOLDER, REFRESH_CHECKOUT_FILES).catch((error) => {
       if (error?.code !== "ENOENT") throw error;

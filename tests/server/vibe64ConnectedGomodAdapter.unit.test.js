@@ -394,3 +394,29 @@ test("gomod: a bump Go refuses puts go.mod and go.sum back where they are, never
   }).catch(() => null);
   assert.equal(await readFile(outside, "utf8"), "OUTSIDE");
 });
+
+// Session status hands the adapters the plain command gateway, which names no folders of its own; on a managed host a
+// daemon's command sees only the folders its request names (the coming default view, `write: allowedRoots`). So every
+// command an adapter runs names the session's trees, its source and connected copies, and nothing else: Git in a
+// copy then runs that copy's hooks, fsmonitor and filters only where the session's own commands reach.
+test("gomod: every command an adapter runs, status's Git included, names exactly the session's trees", async (t) => {
+  const { app, library, other, repositories, state } = await fixture(t);
+  await git(library, "init", "-q", "--initial-branch=main");
+  await git(library, "add", "--all");
+  await git(library, "commit", "-qm", "library");
+  await git(library, "tag", "v1.0.0");
+  const requests = [];
+  const runCommand = toolchain(state);
+  const gateway = async (request) => {
+    requests.push(request);
+    return runCommand(request);
+  };
+  assert.equal((await runConnectedAdapterStep({ action: "apply", repository: repositories[0].repository, repositories,
+    sessionSourceRoot: app, runCommand: gateway })).ok, true);
+  const [inspected] = await inspectConnectedAdapters({ repositories, sessionSourceRoot: app, runCommand: gateway });
+  assert.equal(inspected.published[0].unreleased, false);
+  assert.ok(requests.some((request) => request.command === "git"), "status asked Git");
+  for (const request of requests) {
+    assert.deepEqual(request.allowedRoots, [app, library, other], `${request.command} ${request.args.join(" ")}`);
+  }
+});

@@ -16,6 +16,7 @@ import {
   initializeGenesisProject
 } from "../../packages/vibe64-genesis/src/server/index.js";
 import { resolveCommandEnv } from "../../packages/vibe64-execution/src/server/env/resolveCommandEnv.js";
+import { unixCommandSocketPath } from "../../packages/vibe64-terminals/src/server/unixJsonCommand.js";
 import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 
@@ -107,7 +108,9 @@ test("agent shell commands run as session-owned managed executions and drain on 
         assert.equal(input.sessionId, sessionId);
         assert.equal(input.session.metadata.source_path, sourceRoot);
         if (environmentFailure) throw environmentFailure;
-        return projectEnv;
+        return input.includeResourceFolders
+          ? { environment: projectEnv, resourceFolders: { read: ["/services/voice/app/development/s"], write: ["/services/sqlite/shop"] } }
+          : projectEnv;
       },
       async projectEnvironmentStatus() {
         return { status: environmentStatus, keys: Object.keys(projectEnv), resources: [] };
@@ -184,9 +187,6 @@ test("agent shell commands run as session-owned managed executions and drain on 
     const tempRoot = sessionTempPath(sourceRoot);
     assert.equal(path.dirname(tempRoot), editorTemp);
     assert.deepEqual(request.allowedRoots, [sourceRoot, tempRoot]);
-    // It names no view: a workspace is one trust domain, so the command sees what every session sees, other sessions'
-    // folders and its own session's control sockets in the editor's TMPDIR among them.
-    assert.equal(Object.hasOwn(request, "view"), false);
     assert.equal(request.tempDirectory, tempRoot);
     assert.equal((await stat(tempRoot)).mode & 0o777, 0o770 & ~process.umask());
     assert.equal(resolveCommandEnv({ baseEnv: { ...request.baseEnv, TMPDIR: "/tmp" }, request }).TMPDIR, tempRoot);
@@ -203,6 +203,15 @@ test("agent shell commands run as session-owned managed executions and drain on 
     ]);
     assert.equal(request.baseEnv.SAFE_ENV, "kept");
     assert.deepEqual(request.project.runtimeConfigEnv, projectEnv);
+    // On a host that starts each command in a unit of its own, it sees its session's source, its own run's output, its
+    // helper programs, the folder of its session's control sockets (which its wrappers connect to) and its managed
+    // resources' folders, and nothing else of the daemon's state.
+    assert.deepEqual(request.view.write,
+      [sourceRoot, path.dirname(request.baseEnv.VIBE64_AGENT_SESSION_RUN_OUTPUT_PATH), "/services/sqlite/shop"]);
+    const controlSockets = path.dirname(unixCommandSocketPath(path.join(wrapperHostDir, "session-command.sock"), { env: process.env }));
+    assert.equal(path.dirname(controlSockets), editorTemp);
+    assert.deepEqual(request.view.read.filter((folder) => !folder.includes(`${path.sep}files${path.sep}`)),
+      [wrapperHostDir, controlSockets, "/services/voice/app/development/s"]);
     assert.equal(resolveCommandEnv({ baseEnv: request.baseEnv, request }).DB_NAME, "new_database");
     assert.equal(resolveCommandEnv({ baseEnv: request.baseEnv, request }).SERVICE_URL, "https://current.example.test");
     assert.equal(request.baseEnv.VIBE64_SESSION_RENAME_CONTROL, "rename-only-capability");

@@ -93,13 +93,15 @@ function editorPrivateStateLines(owner = {}) {
 
 /**
  * The lines that keep the daemon's private state from a unit, by its kind: a job unit's show it the publishing
- * toolchains alone, read-only, while they are a plain folder of the daemon's (a link there is refused); every other
- * unit's hide it whole (editorPrivateStateLines).
+ * toolchains alone, read-only, while they are a plain folder of the daemon's (a link there is refused); a viewed unit's
+ * home is hidden whole already (executionView.js), so it gets only that bind; every other unit's hide it whole
+ * (editorPrivateStateLines).
  * @param {{ home?: string, uid: number }} owner the workspace daemon's account
- * @param {{ job?: boolean }} unit
+ * @param {{ job?: boolean, viewed?: boolean }} unit
  */
-function editorPrivateStateUnitLines(owner, { job = false } = {}) {
+function editorPrivateStateUnitLines(owner, { job = false, viewed = false } = {}) {
   const toolchains = job ? publishingToolchainsLines(owner) : [];
+  if (viewed) return toolchains;
   const lines = editorPrivateStateLines(owner);
   if (!toolchains.length) return lines;
   return [...lines.slice(0, -1), `TemporaryFileSystem=${editorPrivateStateRoot(owner)}:ro`, ...toolchains];
@@ -129,6 +131,7 @@ function ensureEditorPrivateState(owner, gid) {
 
 export {
   DAEMON_STATE_PARTS,
+  daemonHome,
   EDITOR_PRIVATE_STATE_FOLDER,
   ensureEditorPrivateState,
   editorPrivateStateLine,

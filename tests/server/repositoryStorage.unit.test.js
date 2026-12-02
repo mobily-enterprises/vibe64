@@ -126,6 +126,41 @@ test("canonical repository pushes are guarded and copy the old ref to backup sto
   });
 });
 
+// On a managed host a daemon's command sees, of the daemon's state, only the folders its request names (the coming
+// default view, `write: allowedRoots`): a new branch's push must name where the repository's own pre-receive hook
+// writes, its lock and temporary list beside the repository and the backup repository, and a read only the repository.
+test("a managed project's branch reads reach only its canonical repository, and its push the storage its hook writes", async () => {
+  await withTemporaryRoot(async (root) => {
+    const sourceRoot = path.join(root, "source");
+    const canonicalPath = path.join(root, "runtime", "canonical-repository", "repository.git");
+    const storage = path.dirname(canonicalPath);
+    const firstCommit = await createRepositoryWithCommit(sourceRoot);
+    await runScript(canonicalRepositoryInitializeScript({ defaultBranch: "main", repositoryPath: canonicalPath }), root);
+    await runScript(canonicalRepositoryInstallRefScript({
+      repositoryPath: canonicalPath, sourceRef: "refs/heads/main", sourceRepository: sourceRoot, targetRef: "refs/heads/main"
+    }), root);
+    const requests = [];
+    const options = { runCommand: async (request) => {
+      requests.push(request);
+      try { return { ok: true, stdout: await run(request.command, request.args, request.cwd) }; }
+      catch (error) { return { ok: false, stderr: error.stderr || error.message }; }
+    } };
+    const project = { slug: "test", projectRuntimeRoot: path.join(root, "runtime"), canonicalRepositoryPath: canonicalPath,
+      repository: { mode: "managed_git", defaultBranch: "main" } };
+    await repositoryBranches(project, { selection: { name: "feature/one", fromBranch: "main", expectedCommit: firstCommit } }, options);
+    assert.equal(await run("git", ["--git-dir", canonicalPath, "rev-parse", "refs/heads/feature/one"], root), firstCommit);
+    const reach = (request, folder) => request.allowedRoots.some((allowed) => folder === allowed || folder.startsWith(`${allowed}/`));
+    const push = requests.find((request) => request.args.includes("push"));
+    for (const written of [path.join(storage, "mutation.lock"), canonicalRepositoryBackupPath(canonicalPath), canonicalPath]) {
+      assert.equal(reach(push, written), true, `the push reaches ${written}`);
+    }
+    assert.equal(reach(push, path.dirname(storage)), false, "nothing else of the project's runtime state");
+    for (const read of requests.filter((request) => request !== push)) {
+      assert.deepEqual(read.allowedRoots, [canonicalPath], `${read.args.join(" ")} reaches only the repository`);
+    }
+  });
+});
+
 test("canonical administrative installs back up old refs and require fast-forwards by default", async () => {
   await withTemporaryRoot(async (root) => {
     const sourceRoot = path.join(root, "source");

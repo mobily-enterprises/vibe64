@@ -1306,10 +1306,14 @@ test("a suite's own process, and its test target's identity command, open only i
     const resources = [{ component: "app", resource: { id: "database", kind: "mysql", environmentAlternatives: [{ preferred: true,
       bindings: { database: "DB_NAME", host: "DB_HOST", password: "DB_PASSWORD", port: "DB_PORT", username: "DB_USER" } }],
     optionalBindings: { browserTestDatabase: "BROWSER_TEST_DB_NAME" } } }];
-    // As the project's session environment answers (projectSessionEnvironment.js): its Env, for a suite its databases'.
-    f.project.projectInspectionEnvironment = async (input) => input.browserSuiteData
-      ? { ...development, ...browserSuiteDatabaseEnvironment(resources, development, { testData: input.browserSuiteData === "test" }) }
-      : development;
+    // As the project's session environment answers (projectSessionEnvironment.js): its Env, for a suite its databases',
+    // with its managed resources' folders when asked (a server database names none).
+    f.project.projectInspectionEnvironment = async (input) => {
+      const environment = input.browserSuiteData
+        ? { ...development, ...browserSuiteDatabaseEnvironment(resources, development, { testData: input.browserSuiteData === "test" }) }
+        : development;
+      return input.includeResourceFolders === true ? { environment, resourceFolders: { read: [], write: [] } } : environment;
+    };
     // A spec that opens the database as a fixture does through the app's knexfile, with .env loaded into its process.
     await writeFile(path.join(f.sourceRoot, "browser.spec.mjs"), `
 import { test } from '@playwright/test';

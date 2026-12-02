@@ -193,7 +193,10 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
         signal,
         projectSlug: slug,
         operationId: "page-refresh",
-        timeout: COMMAND_TIMEOUT_MS
+        timeout: COMMAND_TIMEOUT_MS,
+        // Its unit writes the checkout, its home and the page's data among it, and reads the project's repository,
+        // whose objects the checkout borrows.
+        read: [saved.root]
       }));
       const log = [`Saved version ${saved.commit.slice(0, 12)} on ${saved.branch}.`, result?.stdout, result?.stderr]
         .map((text) => String(text || "").trimEnd()).filter((text) => text.trim()).join("\n");

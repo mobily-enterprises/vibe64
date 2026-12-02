@@ -29,6 +29,20 @@ test("release Git runs as the daemon with the project policy and the repository 
   await assert.rejects(releaseGit(ROOT, ["status"], { runCommand: missing, optional: true }), { code: "vibe64_git_missing" }, "a missing Git is said, even for an optional read");
 });
 
+test("release Git's unit sees its repository and the folders it names, and nothing else of the daemon's state", async () => {
+  const requests = [];
+  const ok = async (request) => { requests.push(request); return { ok: true, stdout: "" }; };
+  await releaseGit(ROOT, ["tag", "v1"], { runCommand: ok });
+  await releaseGit(ROOT, ["checkout", "--detach"], { runCommand: ok, read: ["/projects/shop/repository"] });
+  // A command that only reads its repository names it read-only, and writes only what it names.
+  await releaseGit(ROOT, ["checkout-index", "--all"], { runCommand: ok, read: [ROOT], write: ["/tmp/index", "/tmp/export"] });
+  assert.deepEqual(requests.map((request) => request.view), [
+    { read: [], write: [ROOT] },
+    { read: ["/projects/shop/repository"], write: [ROOT] },
+    { read: [ROOT], write: ["/tmp/index", "/tmp/export"] }
+  ]);
+});
+
 test("no release module starts a process of its own", async () => {
   for (const file of [
     "packages/vibe64-packaging/src/server/release/exportCommit.js",

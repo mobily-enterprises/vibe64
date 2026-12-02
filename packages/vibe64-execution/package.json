@@ -18,6 +18,7 @@
     "./server/repositoryStorage": "./src/server/repositoryStorage.js",
     "./server/result": "./src/server/result.js",
     "./server/connectedGradleEnv": "./src/server/env/connectedGradleEnv.js",
+    "./server/editorHiddenRoots": "./src/server/editorHiddenRoots.js",
     "./server/editorPrivateState": "./src/host/editorPrivateState.js",
     "./server/hostSettings": "./src/host/hostSettings.js",
     "./server/inheritedDescriptors": "./src/server/runtime/inheritedDescriptors.js",

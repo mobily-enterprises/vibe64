@@ -151,17 +151,24 @@ function ours(text) {
   return text !== null && text.startsWith(MARKER);
 }
 
-/** The Gradle user home the session's commands would have without a connection: the login's, as a command sees it. */
+/**
+ * The Gradle user home the session's commands would have without a connection: the person's own GRADLE_USER_HOME, else
+ * the login's ~/.gradle, as a command sees them. It is asked in the session's source, where the adapter's commands may
+ * run (their runner names only the session's trees): there a command's GRADLE_USER_HOME is the session's own once the
+ * connection is applied, unless the person names one of their own, which wins; the session's own is never the default.
+ */
 async function defaultGradleHome({ sessionSourceRoot, runCommand }) {
-  // Run beside the session source, outside its tree, so the session's own home is not what answers.
   const probe = await runCommand({
     command: "sh",
-    args: ["-c", "printf '%s' \"${GRADLE_USER_HOME:-$HOME/.gradle}\""],
-    cwd: path.dirname(sessionSourceRoot),
+    args: ["-c", "printf '%s\\n%s' \"${GRADLE_USER_HOME:-}\" \"$HOME\""],
+    cwd: sessionSourceRoot,
     timeout: 60_000
   });
-  const home = probe?.ok === true ? String(probe.stdout || "").trim() : "";
-  return path.isAbsolute(home) && !home.startsWith(`${path.resolve(sessionSourceRoot)}${path.sep}`) ? home : "";
+  if (probe?.ok !== true) return "";
+  const [named = "", login = ""] = String(probe.stdout || "").split("\n").map(line => line.trim());
+  const ownTree = `${path.resolve(sessionSourceRoot)}${path.sep}`;
+  const home = named && !`${named}${path.sep}`.startsWith(ownTree) ? named : login && path.join(login, ".gradle");
+  return path.isAbsolute(home || "") && !home.startsWith(ownTree) ? home : "";
 }
 
 /**

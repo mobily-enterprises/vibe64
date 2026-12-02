@@ -1,6 +1,6 @@
 import crypto, { randomUUID } from "node:crypto";
 import http from "node:http";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
@@ -86,16 +86,33 @@ function shortCommandHash(value = "") {
 }
 
 /**
- * A short socket path for one command identity, under the environment's TMPDIR.
- * @param {string} identity
+ * The folder of one session's control sockets, `<TMPDIR>/v64-<uid>-<hash of its control folder>`: each session's
+ * controls (its Git, session command, Preview, Env, database and Pages) listen there, and its Preview's browser worker
+ * too. On a managed host TMPDIR is the workspace's temporary folder, which every viewed unit sees empty but for the
+ * folders its view names, so a session's units get this folder back (sessionExecutionView.js) and no other session's.
+ * It lives as long as the session's control folder, which removes it (removeCodexGitCommandSession): a unit binds the
+ * folder, not a socket, so a socket made again in it while the unit runs is still reachable.
+ * @param {string} controlFolder the session's wrappers' folder, which names its controls
  * @param {{ env: RuntimeEnv }} options
  */
-function unixCommandSocketPath(identity, options) {
+function unixCommandSocketFolder(controlFolder, options) {
   const { env } = options;
   // readable-check: allow method-probe - platform object: process.getuid() exists only on POSIX
   const owner = typeof process.getuid === "function" ? process.getuid() : "user";
   const root = path.resolve(String(env.TMPDIR || "").trim() || tmpdir());
-  const socketPath = path.join(root, `v64-${owner}-${shortCommandHash(identity)}.sock`);
+  return path.join(root, `v64-${owner}-${shortCommandHash(path.resolve(controlFolder))}`);
+}
+
+/**
+ * A short socket path for one command identity (a socket's name in its session's control folder), in its session's
+ * socket folder (unixCommandSocketFolder). Any TMPDIR a managed host gives, and any the editor starts sessions' controls
+ * with (assertSessionTempRootFits), leaves room for it.
+ * @param {string} identity
+ * @param {{ env: RuntimeEnv }} options
+ */
+function unixCommandSocketPath(identity, options) {
+  const folder = unixCommandSocketFolder(path.dirname(path.resolve(identity)), options);
+  const socketPath = path.join(folder, `${shortCommandHash(identity)}.sock`);
   const maxBytes = process.platform === "darwin" ? 103 : 107;
   if (Buffer.byteLength(socketPath, "utf8") > maxBytes) {
     throw new AppError(
@@ -105,6 +122,32 @@ function unixCommandSocketPath(identity, options) {
     );
   }
   return socketPath;
+}
+
+/**
+ * Makes a control socket's folder, the server's alone, where it is missing. Every session runs as the account that
+ * serves its controls, so a session could make that folder first: a link to a folder of its choosing, a file, or a
+ * folder others may enter. Each is refused, never followed, and left as it is.
+ * @param {string} folder
+ */
+async function ensureUnixCommandSocketFolder(folder) {
+  await mkdir(path.dirname(folder), { recursive: true });
+  await mkdir(folder, { mode: 0o700 }).catch((error) => {
+    if (error?.code !== "EEXIST") throw error;
+  });
+  const info = await lstat(folder);
+  // readable-check: allow method-probe - platform object: process.getuid() exists only on POSIX
+  const uid = typeof process.getuid === "function" ? process.getuid() : info.uid;
+  let problem = "";
+  if (info.isSymbolicLink()) problem = "a link";
+  else if (!info.isDirectory()) problem = "not a folder";
+  else if (info.uid !== uid) problem = "another account's";
+  else if ((info.mode & 0o077) !== 0) problem = "open to other accounts";
+  if (problem) {
+    throw new AppError(500, `The assistant cannot start because its control folder ${folder} is ${problem}. Remove it, then retry.`, {
+      code: "vibe64_agent_control_folder_unsafe"
+    });
+  }
 }
 
 async function unixCommandSocketIsPresent(socketPath = "") {
@@ -251,7 +294,6 @@ async function listenUnixJsonCommandServer(server, socketPath = "") {
  * @param {object} dependencies.rejection
  * @param {object} dependencies.requestFailure
  * @param {(payload: object) => object} [dependencies.errorBody]
- * @param {number} dependencies.directoryMode
  * @param {number} [dependencies.healthTimeoutMs]
  */
 function createSessionCommandServers({
@@ -266,7 +308,6 @@ function createSessionCommandServers({
   rejection,
   requestFailure,
   errorBody = (payload) => payload,
-  directoryMode,
   healthTimeoutMs = 2000
 }) {
   const healthPath = `${routePrefix}/health`;
@@ -357,7 +398,7 @@ function createSessionCommandServers({
       return existing;
     }
     await closeUnixJsonCommandServer(servers, socketPath, existing);
-    await mkdir(path.dirname(socketPath), { recursive: true, ...(directoryMode ? { mode: directoryMode } : {}) });
+    await ensureUnixCommandSocketFolder(path.dirname(socketPath));
     await removeDeadUnixJsonCommandSocket(socketPath, {
       healthPath,
       ownerErrorMessage: `The managed ${label} socket is owned by an unverified listener.`,
@@ -525,6 +566,7 @@ export {
   requestUnixJsonCommand,
   shortCommandHash,
   subscribeUnixCommandControlChanges,
+  unixCommandSocketFolder,
   unixCommandSocketPath,
   unixCommandSocketIsPresent
 };

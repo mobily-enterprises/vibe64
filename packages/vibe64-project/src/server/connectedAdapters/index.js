@@ -38,8 +38,9 @@
 // The context: the connection ({ name, repository, relationship, type, sourceRoot }), `connections`
 // (every dependency connection of the same type), the session source, its trees (the session source
 // and every connected copy), `runCommand({ command, args, cwd, timeout?, env? })` (a managed command
-// in the session's trees; null for status) and `writeGitExcludes(tree, paths)`. An adapter never
-// writes a tracked file, and keeps what it generates out of Git.
+// in the session's trees, whose request names them, treesCommand; null for status) and
+// `writeGitExcludes(tree, paths)`. An adapter never writes a tracked file, and keeps what it
+// generates out of Git.
 import path from "node:path";
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { connectedPackageTypeHasAdapter } from "@local/vibe64-genesis/shared/connectedPackageTypes";
@@ -101,16 +102,28 @@ function typedDependencies(repositories, type = "") {
     (!type || entry.type === type));
 }
 
+/**
+ * The runner an adapter gets: each command names the session's trees as the folders it may run in, which on a managed
+ * host are also the only folders of the daemon's state its unit sees (the default view, `write: allowedRoots`). So a
+ * copy's own Git hooks, fsmonitor and filters, and a toolchain's build scripts, run where the session's own commands
+ * reach and no further. Preparation's and Save's runners name the same trees themselves; status hands in the plain
+ * gateway, which names none.
+ */
+function treesCommand(runCommand, trees) {
+  return runCommand && (request => runCommand({ ...request, allowedRoots: trees }));
+}
+
 function adapterContext({ connection, repositories, sessionSourceRoot, runCommand = null }) {
   const sameType = typedDependencies(repositories, connection.type);
+  const trees = sessionTrees(sessionSourceRoot, repositories);
   return {
     connection,
     connections: sameType,
     npmConnections: typedDependencies(repositories, "npm"),
     repositories,
     sessionSourceRoot,
-    trees: sessionTrees(sessionSourceRoot, repositories),
-    runCommand,
+    trees,
+    runCommand: treesCommand(runCommand, trees),
     // One managed block per type, so each type's paths stay when another type writes its own.
     writeGitExcludes: (tree, paths) => writeManagedGitExcludes(tree, paths, { section: `connected ${connection.type} packages` })
   };

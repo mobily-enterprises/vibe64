@@ -7,7 +7,8 @@ import { normalizeVibe64CommandRequest } from "../../packages/vibe64-execution/s
 // data), but an operation the editor runs for one service names that one folder, which its unit alone gets back. Only
 // the daemon's own commands name one, by one plain folder name, never a person's or an application's.
 test("only the daemon's own commands name a managed service's folder, by one plain folder name", () => {
-  const request = (fields) => normalizeVibe64CommandRequest({ args: ["-s"], command: "bash", mode: "capture", ...fields });
+  const request = (fields) => normalizeVibe64CommandRequest({ args: ["-s"], command: "bash", mode: "capture", ...fields },
+    { editorEnv: {} });
   assert.equal(request({}).serviceFolder, "");
   assert.equal(request({ serviceFolder: "mariadb" }).serviceFolder, "mariadb");
   assert.equal(request({ actor: "daemon", serviceFolder: "postgresql" }).serviceFolder, "postgresql");

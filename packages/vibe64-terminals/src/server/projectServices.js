@@ -10,10 +10,14 @@ import {
   stopVibe64Execution,
   stopVibe64OwnedExecutions
 } from "@local/vibe64-execution/server";
+import { sessionExecutionView } from "./sessionExecutionView.js";
 import { vibe64RuntimePacks } from "./vibe64OutputTargets.js";
+
+/** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 
 /**
  * @param {object} dependencies
+ * @param {RuntimeEnv} [dependencies.env] the editor's env, which names the folders a service's view hides
  * @param {typeof inspectVibe64ProjectServices} [dependencies.inspect]
  * @param {typeof runVibe64Command} [dependencies.runCommand]
  * @param {typeof inspectVibe64Service} [dependencies.inspectExecution]
@@ -21,12 +25,13 @@ import { vibe64RuntimePacks } from "./vibe64OutputTargets.js";
  * @param {typeof stopVibe64OwnedExecutions} [dependencies.stopOwned]
  */
 function createProjectServices({
+  env,
   inspect = inspectVibe64ProjectServices,
   runCommand = runVibe64Command,
   inspectExecution = inspectVibe64Service,
   stopExecution = stopVibe64Execution,
   stopOwned = stopVibe64OwnedExecutions
-} = {}) {
+}) {
   const projects = new Map();
 
   function projectState(context) {
@@ -154,6 +159,10 @@ function createProjectServices({
           project: { runtimeConfigEnv: context.projectEnvironment },
           ...(scoped ? { session: { ...context.session, sourcePath: source } } : {}),
           runtimes: runtime.runtimes,
+          // Its unit sees its source and the folders of the managed resources its launch's Env names (a database's
+          // writable, a speech token's read-only), read with that Env (outputTargetLaunchContext.js), and nothing else
+          // of the daemon's state (sessionExecutionView.js).
+          view: sessionExecutionView({ env, resourceFolders: context.resourceFolders, write: [source] }),
           execution: {
             kind: "preview",
             lifecycle: "service",

@@ -284,7 +284,7 @@ async function runBuildStage({
       if (!Array.isArray(step.argv) || !step.argv.length || step.argv.some((value) => typeof value !== "string")) {
         throw publishError("VIBE64_PUBLISH_STAGE_STEP_INVALID", `Build step ${step.label} needs argv.`);
       }
-      const result = await runCommand({ command: step.argv[0], args: step.argv.slice(1), cwd: step.cwd, env, signal, projectSlug });
+      const result = await runCommand({ command: step.argv[0], args: step.argv.slice(1), cwd: step.cwd, env, signal, projectSlug, roots });
       if (result?.ok !== true) {
         throw publishError(
           "VIBE64_PUBLISH_BUILD_FAILED",

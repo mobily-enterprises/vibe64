@@ -18,7 +18,7 @@ import {
 import {
   genesisPackageBinDirectory
 } from "@local/vibe64-genesis/server";
-import { codexAttachmentHostRoot } from "@local/vibe64-runtime/server/codexAttachmentPaths";
+import { VIBE64_CODEX_ATTACHMENTS_ROOT_ENV, codexAttachmentHostRoot } from "@local/vibe64-runtime/server/codexAttachmentPaths";
 
 /** @typedef {import("@local/vibe64-accounts/server/types").ConnectionsService} ConnectionsService */
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -76,6 +76,8 @@ async function commandCheck({
 }) {
   const result = await runCommand({
     actor: "app",
+    // A tool's answer about itself: it works in no folder of the daemon's state.
+    allowedRoots: [],
     args,
     command,
     cwd: studioRoot,
@@ -198,6 +200,12 @@ async function aiCommandRow({ env, mountTable, runCommand, studioRoot }) {
   } catch (error) {
     return failedCheck({ ...check, observed: `Vibe64 cannot write its helper in ${root}: ${error.message}` });
   }
+  // On a host that starts each job in a unit of its own, it sees of the session helpers' folder only its helper's
+  // folder, read-only, as a session's command sees its own helpers (sessionExecutionView.js): the folder, where the
+  // editor's env names it, and the agents' runtime folder (their sign-ins) are hidden.
+  const agentRuntime = String(env?.VIBE64_AGENT_RUNTIME_DIR || "").trim();
+  const hide = [String(env?.[VIBE64_CODEX_ATTACHMENTS_ROOT_ENV] || "").trim() ? root : "", agentRuntime]
+    .filter((folder) => path.isAbsolute(folder)).map((folder) => path.resolve(folder));
   const result = await runCommand({
     actor: "app",
     args: ["-c", '"$0"', helper],
@@ -206,7 +214,8 @@ async function aiCommandRow({ env, mountTable, runCommand, studioRoot }) {
     mode: "capture",
     purpose: "health",
     runtimes: [],
-    timeout: COMMAND_TIMEOUT_MS
+    timeout: COMMAND_TIMEOUT_MS,
+    view: { hide: [...new Set(hide)], read: [path.dirname(helper)], write: [] }
   });
   const output = compactOutput(result?.output);
   if (result?.ok && output === AI_COMMAND_ANSWER) {
@@ -314,6 +323,8 @@ async function inspectLocalTools({ env, nodeMajor, runCommand, studioRoot }) {
 async function gitIdentityCheck({ runCommand, studioRoot }) {
   const result = await runCommand({
     actor: "app",
+    // Git's identity, from the daemon's Git config: no folder of its state.
+    allowedRoots: [],
     args: ["var", "GIT_AUTHOR_IDENT"],
     command: "git",
     cwd: studioRoot,

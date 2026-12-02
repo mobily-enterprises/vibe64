@@ -43,3 +43,27 @@ test("passing checks keep no output", async (t) => {
   assert.equal("output" in result, false);
   assert.equal("failedCommand" in result, false);
 });
+
+test("a check's unit gets its checkout writable and the repository its shared clone borrows from read-only", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-publishing-checks-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const checkout = path.join(root, "checkout");
+  const asked = [];
+  const checks = createVerificationRunner({
+    runtimeRoot: root,
+    repository: { withCheckout: async (_root, _commit, operation) => operation(checkout) },
+    baseEnvironment: process.env,
+    processRunner: async (command, args, options) => {
+      asked.push(options);
+      return { status: 0, signal: null, stdout: Buffer.from(""), stderr: Buffer.from("") };
+    },
+    verify: async ({ processRunner, projectRoot, environment }) => {
+      await processRunner("npm", ["test"], { cwd: path.join(projectRoot, "packages", "core"), env: environment });
+      return { status: "passed", summary: "Passed 1.", commands: [{ label: "Tests" }], diagnostics: [] };
+    }
+  });
+  assert.equal((await checks.run({ repositoryRoot: "/projects/shop/repository", commit: "c".repeat(40) })).status, "passed");
+  assert.equal(asked.length, 1);
+  assert.deepEqual({ read: asked[0].read, write: asked[0].write }, { read: ["/projects/shop/repository"], write: [checkout] });
+  assert.equal(asked[0].cwd, path.join(checkout, "packages", "core"));
+});

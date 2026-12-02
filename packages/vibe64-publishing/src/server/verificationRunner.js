@@ -85,11 +85,14 @@ function createVerificationRunner({
         const onEvent = (event) => {
           if (event?.code === "VERIFICATION_STARTED") current = String(event.details?.label || "");
         };
+        // Each check's unit writes the checkout and reads the repository its shared clone borrows objects from.
         const outcome = await repository.withCheckout(repositoryRoot, commit, (root) => verify({
           projectRoot: root,
           environment: checkEnvironment(home, baseEnvironment),
           onEvent,
-          processRunner
+          processRunner: (command, args, options = {}) => processRunner(command, args, {
+            ...options, read: [repositoryRoot], write: [root]
+          })
         }));
         const result = outcome?.status === "passed" ? "passed" : outcome?.status === "unconfigured" ? "unconfigured" : "failed";
         return await record({

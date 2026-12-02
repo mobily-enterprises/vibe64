@@ -206,7 +206,7 @@ test("the gateway gives a session's command its temporary folder as TMPDIR, whic
   const actor = { actor: "app", requiresRealUser: false, user: { home: root, username: os.userInfo().username } };
   const env = (request) => resolveCommandEnv({ actor, baseEnv: { PATH: process.env.PATH, TMPDIR: "/tmp" }, request: normalizeVibe64CommandRequest({
     actor: "app", args: [], command: "true", cwd: root, ...request
-  }) });
+  }, { editorEnv: {} }) });
 
   assert.equal(env({ tempDirectory: temp }).TMPDIR, temp);
   assert.notEqual(env({}).TMPDIR, temp);
@@ -223,7 +223,7 @@ test("plain local Git keeps its own identity and reaches remotes with no credent
   const own = { GIT_AUTHOR_NAME: "Own Name", GIT_AUTHOR_EMAIL: "own@example.invalid" };
   const env = (request) => resolveCommandEnv({ actor, baseEnv: { PATH: process.env.PATH }, request: normalizeVibe64CommandRequest({
     actor: "app", args: ["commit"], command: "git", cwd: root, env: own, ...request
-  }) });
+  }, { editorEnv: {} }) });
   const config = (resolved) => Object.fromEntries(Array.from({ length: Number(resolved.GIT_CONFIG_COUNT || 0) }, (_, index) =>
     [resolved[`GIT_CONFIG_KEY_${index}`], resolved[`GIT_CONFIG_VALUE_${index}`]]));
 

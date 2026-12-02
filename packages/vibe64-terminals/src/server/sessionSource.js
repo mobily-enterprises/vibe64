@@ -135,7 +135,6 @@ async function prepareGithubMirrorReference({
     return outcome;
   }
   const mirrorParent = path.dirname(resolvedMirrorPath);
-  const runtimeRoot = path.dirname(mirrorParent);
   if (
     path.basename(resolvedMirrorPath) !== "repository.git" ||
     path.basename(mirrorParent) !== "github-mirror"
@@ -144,7 +143,9 @@ async function prepareGithubMirrorReference({
   }
 
   try {
-    await mkdir(runtimeRoot, {
+    // The refresh works in the mirror's own folder (its lock and its repository), never the project's whole folder,
+    // whose Env values and sessions a host's job that names no view would get writable.
+    await mkdir(mirrorParent, {
       recursive: true
     });
     const [command, ...args] = githubMirrorRefreshInvocation({
@@ -153,8 +154,8 @@ async function prepareGithubMirrorReference({
     });
     await runSourceCommand(command, args, {
       ...commandOptions,
-      allowedRoots: [runtimeRoot, mirrorParent, resolvedMirrorPath],
-      cwd: runtimeRoot
+      allowedRoots: [mirrorParent, resolvedMirrorPath],
+      cwd: mirrorParent
     });
     outcome.refresh = "refreshed";
   } catch {
@@ -185,13 +186,13 @@ async function githubMirrorCanReference({
     if (mirrorStat.isSymbolicLink() || parentStat.isSymbolicLink()) {
       return false;
     }
-    const roots = [path.dirname(mirrorParent), mirrorParent, mirrorPath];
+    const roots = [mirrorParent, mirrorPath];
     const [bare, origin] = await Promise.all([
-      optionalGitOutput(path.dirname(mirrorParent), [
+      optionalGitOutput(mirrorParent, [
         "--git-dir", mirrorPath,
         "rev-parse", "--is-bare-repository"
       ], roots, { runCommand }),
-      optionalGitOutput(path.dirname(mirrorParent), [
+      optionalGitOutput(mirrorParent, [
         "--git-dir", mirrorPath,
         "remote", "get-url", "origin"
       ], roots, { runCommand })

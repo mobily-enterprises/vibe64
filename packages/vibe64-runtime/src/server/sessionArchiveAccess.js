@@ -20,7 +20,6 @@ import {
 } from "./sessionStoreLayout.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 
-/** @typedef {import("./types.js").SessionStoreState} SessionStoreState */
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
 /** @typedef {import("./types.js").SessionStoreLocks} SessionStoreLocks */
 /** @typedef {import("./types.js").SessionRecordFiles} SessionRecordFiles */
@@ -31,14 +30,12 @@ import { doNothing } from "@local/vibe64-core/shared/doNothing";
  * republishes it, prunes its artifacts and attachments, and resolves the
  * readable paths of open and archived sessions.
  * @param {object} dependencies
- * @param {SessionStoreState} dependencies.state
  * @param {SessionStorePaths} dependencies.storePaths
  * @param {SessionStoreLocks} dependencies.locks
  * @param {SessionRecordFiles} dependencies.recordFiles
  * @param {SessionArchiveRecords} dependencies.archiveRecords
  */
 function createSessionArchiveAccess({
-  state,
   storePaths,
   locks,
   recordFiles,
@@ -65,7 +62,7 @@ function createSessionArchiveAccess({
           extractionRoot,
           path.dirname(record.archivePath)
         ],
-        cwd: state.normalizedProjectContextRoot,
+        cwd: extractionRoot,
         execution: ARCHIVE_EXECUTIONS.read,
         sizedBy: record.archivePath
       });
@@ -323,7 +320,7 @@ function createSessionArchiveAccess({
     await writeFileAtomic(session.archivePath, async (candidatePath) => {
       const result = await runCommand("tar", ["-czf", candidatePath, "-C", path.dirname(session.sessionRoot), session.sessionId], {
         allowedRoots: [path.dirname(session.sessionRoot), path.dirname(session.archivePath)],
-        cwd: state.normalizedProjectContextRoot,
+        cwd: path.dirname(session.sessionRoot),
         execution: ARCHIVE_EXECUTIONS.write
       });
       if (!result.ok) {

@@ -15,6 +15,8 @@ import { runVibe64Command } from "../../packages/vibe64-execution/src/server/run
 import { usageRecordingNodeOptions as localNodeOptions } from "../../packages/vibe64-execution/src/server/usageRecordingPreload.js";
 import nodejs from "../../packages/vibe64-usage-recording/src/server/tracers/nodejs.js";
 
+const normalizeRequest = (request) => normalizeVibe64CommandRequest(request, { editorEnv: {} });
+
 // Where the checking code and the recorder runtime may sit: the source tree's
 // sibling packages, an application's node_modules, and a helper installed on
 // its own with the runtime in a node_modules folder above it.
@@ -89,9 +91,9 @@ test("an unmanaged launch applies the same preload check before setting NODE_OPT
 test("only a Preview or Output launch may name a recorder preload", () => {
   const request = { command: "node", cwd: "/", usageRecordingPreload: "/recorder/preload.mjs" };
   for (const purpose of ["preview", "output"]) {
-    assert.equal(normalizeVibe64CommandRequest({ ...request, purpose }).usageRecordingPreload, "/recorder/preload.mjs");
+    assert.equal(normalizeRequest({ ...request, purpose }).usageRecordingPreload, "/recorder/preload.mjs");
   }
-  assert.equal(normalizeVibe64CommandRequest({ command: "node", cwd: "/" }).usageRecordingPreload, "");
+  assert.equal(normalizeRequest({ command: "node", cwd: "/" }).usageRecordingPreload, "");
   for (const invalid of [
     { purpose: "terminal" },
     { purpose: "assistant" },
@@ -101,7 +103,7 @@ test("only a Preview or Output launch may name a recorder preload", () => {
     { purpose: "preview", usageRecordingPreload: ["/recorder/preload.mjs"] },
     { purpose: "output", actor: "app" }
   ]) {
-    assert.throws(() => normalizeVibe64CommandRequest({ ...request, ...invalid }),
+    assert.throws(() => normalizeRequest({ ...request, ...invalid }),
       { code: "vibe64_command_usage_recording_preload_invalid" }, JSON.stringify(invalid));
   }
 });
@@ -141,16 +143,16 @@ test("a usage recording completion sees the environment the gateway resolves, fo
   // Only a Preview or Output launch may name one, as a function.
   const request = { command: "php", cwd: "/", usageRecordingEnvironment: () => ({}) };
   for (const purpose of ["preview", "output"]) {
-    assert.equal(typeof normalizeVibe64CommandRequest({ ...request, purpose }).usageRecordingEnvironment, "function");
+    assert.equal(typeof normalizeRequest({ ...request, purpose }).usageRecordingEnvironment, "function");
   }
-  assert.equal(normalizeVibe64CommandRequest({ command: "php", cwd: "/" }).usageRecordingEnvironment, null);
+  assert.equal(normalizeRequest({ command: "php", cwd: "/" }).usageRecordingEnvironment, null);
   for (const invalid of [
     { purpose: "terminal" },
     { purpose: "assistant" },
     { purpose: "output", actor: "app" },
     { purpose: "output", usageRecordingEnvironment: { PHP_INI_SCAN_DIR: "/x" } }
   ]) {
-    assert.throws(() => normalizeVibe64CommandRequest({ ...request, ...invalid }),
+    assert.throws(() => normalizeRequest({ ...request, ...invalid }),
       { code: "vibe64_command_usage_recording_environment_invalid" }, JSON.stringify(invalid));
   }
 });

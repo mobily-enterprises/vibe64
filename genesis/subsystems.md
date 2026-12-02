@@ -581,6 +581,7 @@ protect host-owned values; stored-value inspection and secret reveal stay in Env
 - `genesis/program/projects/add-a-service.md`
 - `genesis/program/projects/catalog.md`
 - `genesis/program/projects/collaboration-approach.md`
+- `genesis/program/projects/command-reach.md`
 - `genesis/program/projects/connected-projects.md`
 - `genesis/program/projects/engineering-approach.md`
 - `genesis/program/projects/github-issues.md`

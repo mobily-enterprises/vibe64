@@ -43,9 +43,8 @@ function createVibe64SessionStore(options = {}) {
   const storePaths = createSessionStorePaths({ state });
   const locks = createSessionStoreLocks({ state, storePaths });
   const recordFiles = createSessionRecordFiles({ state, storePaths });
-  const archiveRecords = createSessionArchiveRecords({ state, storePaths });
+  const archiveRecords = createSessionArchiveRecords({ storePaths });
   const archiveAccess = createSessionArchiveAccess({
-    state,
     storePaths,
     locks,
     recordFiles,
