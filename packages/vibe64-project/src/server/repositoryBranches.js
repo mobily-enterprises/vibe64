@@ -128,11 +128,14 @@ async function repositoryBranches(project, input = {}, {
   const api = mode === "github" ? githubApi(input, { env, runCommand, feature: "Branches", failureCode: "vibe64_github_branches_failed" }) : null;
   const repository = api ? requireGithubRepository(project, "Branches") : "";
   const root = project.canonicalRepositoryPath;
-  async function git(args) {
+  // What each Git command may reach: a read only the repository; a push its storage folder too, where the repository's
+  // own pre-receive hook takes its lock and keeps the old commit in the backup repository beside it
+  // (repositoryStorage.js), so a unit that sees only what it names still runs that hook.
+  async function git(args, { storage = false } = {}) {
     if (!path.isAbsolute(root || "")) throw new Error("The Vibe64 repository is unavailable.");
     const result = await runCommand({
       actor: "daemon",
-      allowedRoots: [root],
+      allowedRoots: storage ? [path.dirname(root)] : [root],
       command: "git",
       args: ["--git-dir", root, ...args],
       cwd: root,
@@ -193,7 +196,7 @@ async function repositoryBranches(project, input = {}, {
         await api(`repos/${repository}/git/refs`, { ref: `refs/heads/${name}`, sha: source.commit });
       } else {
         await git(["push", "--push-option=vibe64-atomic", `--force-with-lease=refs/heads/${name}:`,
-          root, `${source.commit}:refs/heads/${name}`]);
+          root, `${source.commit}:refs/heads/${name}`], { storage: true });
       }
     }
     return { name, commit: source.commit };

@@ -129,8 +129,13 @@ function createProjectRepository({ readProject }) {
     const parent = await mkdtemp(path.join(os.tmpdir(), "vibe64-release-checkout-"));
     const root = path.join(parent, "project");
     try {
-      await git(repositoryRoot, ["clone", "--quiet", "--no-checkout", "--shared", repositoryRoot, root]);
-      await git(root, ["-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", commit]);
+      // The clone writes only the checkout's folder, the editor's own temporary one, and the checkout only the clone;
+      // both read the repository, whose objects the shared clone borrows, never writing it.
+      await git(repositoryRoot, ["clone", "--quiet", "--no-checkout", "--shared", repositoryRoot, root], {
+        read: [repositoryRoot],
+        write: [parent]
+      });
+      await git(root, ["-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", commit], { read: [repositoryRoot] });
       return await operation(root);
     } finally {
       await rm(parent, { recursive: true, force: true });

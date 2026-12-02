@@ -175,7 +175,9 @@ async function runVibe64Command(input = {}) {
   // names that tool and its fix whatever the tool that ran it did with the guard's own message.
   let blockedTools = null;
   try {
-    request = normalizeVibe64CommandRequest(input);
+    // The editor's own env names its hidden roots, which every view of the daemon's commands hides (server.js names the
+    // session helpers' folder there at startup).
+    request = normalizeVibe64CommandRequest(input, { editorEnv: process.env });
     if (request.signal?.aborted) {
       return commandErrorResult("Command cancelled.", "vibe64_command_cancelled", { execution: request.execution });
     }

@@ -69,6 +69,10 @@ tar -C "$tree" --exclude=./.git -cf - . | "${incus[@]}" exec "$vm" -- bash -c \
 # helper alone, as a managed host's root command does.
 I exec "$vm" -- bash -euo pipefail -c "
   command -v python3 > /dev/null
+  # Git, for the proof of the editor's own Git in a unit (a release's export and shared clone), where the image has
+  # none: without it that proof skips and says so.
+  command -v git > /dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git; } \
+    > /dev/null 2>&1 || true
   getent group vibe64 > /dev/null || groupadd --system vibe64
   getent group nix-users > /dev/null || groupadd --system nix-users
   useradd --system --user-group --groups vibe64 --home-dir '/home/$owner' --shell /bin/bash '$owner'
@@ -96,8 +100,11 @@ I exec "$vm" -- bash -euo pipefail -c "
   install -d -o root -g root -m 0755 /etc/vibe64
   # The helper's settings, which root alone writes: the Staging area, and which folders of a workspace's services its
   # sessions use and which its managed services own.
-  printf '%s\\n' VIBE64_STAGING_AREA_ROOT=/srv/vibe64-staging VIBE64_SESSION_SERVICE_FOLDERS=sqlite \\
-    'VIBE64_MANAGED_SERVICE_FOLDERS=mariadb postgresql' > /etc/vibe64/exec-helper.env
+  printf '%s\\n' VIBE64_STAGING_AREA_ROOT=/srv/vibe64-staging 'VIBE64_SESSION_SERVICE_FOLDERS=sqlite voice' \\
+    'VIBE64_MANAGED_SERVICE_FOLDERS=mariadb postgresql' VIBE64_SESSION_HOME_FOLDERS=.config/lent-tool > /etc/vibe64/exec-helper.env
+  # The workspace's session helpers' folder, outside its folders: the daemon's alone, in root's runtime folder.
+  install -d -o root -g root -m 0711 /var/lib/vibe64/runtime /var/lib/vibe64/runtime/session-helpers
+  install -d -o '$owner' -g vibe64 -m 0700 '/var/lib/vibe64/runtime/session-helpers/$workspace'
   # A Staging application's area, as the helper makes it: root's folders down to the project's, and the daemon's
   # handover folder there, holding the application's environment and start script.
   for folder in /srv/vibe64-staging /srv/vibe64-staging/$workspace /srv/vibe64-staging/$workspace/shop; do

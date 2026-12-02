@@ -1264,7 +1264,7 @@ test("the AI's Git reaches a remote from the temporary folder with no credential
       const env = resolveCommandEnv({
         actor: { actor: "app", requiresRealUser: false, user: { home: root, username: currentOsUser().username } },
         baseEnv: { PATH: process.env.PATH, GH_TOKEN: "ambient", GIT_ASKPASS: "/ambient" },
-        request: normalizeVibe64CommandRequest(command)
+        request: normalizeVibe64CommandRequest(command, { editorEnv: {} })
       });
       const config = Object.fromEntries(Array.from({ length: Number(env.GIT_CONFIG_COUNT || 0) }, (_, index) =>
         [env[`GIT_CONFIG_KEY_${index}`], env[`GIT_CONFIG_VALUE_${index}`]]));
@@ -1381,7 +1381,8 @@ function workspaceServiceSaveEnv(serviceHome, commandOptions = {}) {
   return resolveCommandEnv({
     actor: { actor: "daemon", requiresRealUser: false, user: { home: serviceHome, username: "workspace_service" } },
     baseEnv: { PATH: process.env.PATH },
-    request: normalizeVibe64CommandRequest({ args: ["commit-tree"], command: "git", cwd: serviceHome, ...commandOptions })
+    request: normalizeVibe64CommandRequest({ args: ["commit-tree"], command: "git", cwd: serviceHome, ...commandOptions },
+      { editorEnv: {} })
   });
 }
 

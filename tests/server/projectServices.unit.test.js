@@ -71,6 +71,24 @@ test("session cleanup retains shared services and cleans the exact owner after d
   assert.equal(first.calls.length, 4, "neither shared service nor b was restarted");
 });
 
+test("a project service's unit sees its source and its managed resources' folders, nothing else of the daemon's state", async () => {
+  const env = { VIBE64_AGENT_RUNTIME_DIR: "/state/agents", VIBE64_CODEX_ATTACHMENTS_ROOT: "/state/session-helpers" };
+  const { manager, calls } = fixture({ env, inspect: async () => ({ services: [service, { ...service, id: "reference", scope: "session" }] }) });
+  // The launch context's own folders, read with the Env the services get (outputTargetLaunchContext.js).
+  const resourceFolders = { read: ["/services/voice/app/development/a"], write: ["/services/sqlite/shop"] };
+  await manager.ensure({ ...sessionContext("a"), resourceFolders });
+  const view = {
+    hide: ["/state/session-helpers", "/state/agents"],
+    read: ["/services/voice/app/development/a"],
+    write: ["/projects/a/a/source", "/services/sqlite/shop"]
+  };
+  assert.deepEqual(calls.map((request) => request.view), [view, view]);
+  // A context with no managed resources gives back its source alone.
+  const other = fixture({ env });
+  await other.manager.ensure(context("/projects/b"));
+  assert.deepEqual(other.calls[0].view, { hide: view.hide, read: [], write: ["/projects/b/session-a/source"] });
+});
+
 test("session service cannot start or clean up without session identity", async () => {
   const { manager, calls } = fixture({ inspect: async () => ({ services: [{ ...service, scope: "session" }] }) });
   await assert.rejects(manager.ensure(context()), /exact session identity/);

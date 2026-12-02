@@ -20,6 +20,7 @@
     "./server/previewDiagnosticFiles": "./src/server/previewDiagnosticFiles.js",
     "./server/openedFileWithin": "./src/server/openedFileWithin.js",
     "./server/projectExecutionEnv": "./src/server/projectExecutionEnv.js",
+    "./server/sessionExecutionView": "./src/server/sessionExecutionView.js",
     "./server/serviceControl": "./src/server/serviceControl.js",
     "./server/stagingEnvironment": "./src/server/stagingEnvironment.js",
     "./server/productionEnvironment": "./src/server/productionEnvironment.js",
@@ -100,6 +101,10 @@
           {
             "subpath": "./server/projectExecutionEnv",
             "summary": "Resolves Vibe64-owned project Env for terminal processes."
+          },
+          {
+            "subpath": "./server/sessionExecutionView",
+            "summary": "Names what a session's execution sees of the daemon's state: its own folders and its managed resources' folders."
           },
           {
             "subpath": "./server/vibe64OutputTargets",

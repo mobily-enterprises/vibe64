@@ -1,10 +1,17 @@
 // Where a session keeps the private values a person gives its secret questions (vibe64-terminals' secretFiles.js), and
-// which units see them. Each session keeps its values in a folder of its own in the sessions' secrets folder,
+// which units see them. On a managed host every session runs as the workspace's daemon, so a file of the daemon's is
+// every session's to read, whatever its mode: kept in a session's own temporary folder, a value was read by every other
+// session of every project. So each session keeps its values in a folder of its own in the sessions' secrets folder,
 // `v64-session-secrets/<its temporary folder's name>` beside the sessions' temporary folders, in the editor's own
-// temporary folder (sessionSecretsFolder), which root makes, where it is missing, before it starts a unit
-// (ensureSessionSecretsFolders). A workspace is one trust domain and its sessions one another's (the owner's principle,
-// 1 Dec 2026), so every execution of the daemon or a person sees every session's values; a managed service, which
-// needs none, sees the sessions' secrets folder as an empty, read-only folder (sessionSecretsLines, with no session).
+// temporary folder (sessionSecretsFolder), and every unit the helper starts for the daemon or a person sees the
+// sessions' secrets folder as an empty, read-only folder (TemporaryFileSystem=) with its own session's folder alone
+// bound back, read-only: the session whose temporary folder is the unit's TMPDIR, as commandEnvironment.js's
+// sessionTempDirectory checks it. A unit that started before another session's value was given sees nothing of it
+// either, since its view of the folder is its own empty one. Inside the unit the folder is a mount point, which rename(2)
+// refuses (EBUSY), and so is the workspace's temporary folder above it, which every unit pins (helperPayload.js's
+// managedExecutionPayloadFolderLines), so no session moves either out of view. Root makes both, where they are missing,
+// before it starts a unit (ensureSessionSecretsFolders), so a session's unit always has its folder bound back and sees a
+// value given while it runs.
 
 import path from "node:path";
 

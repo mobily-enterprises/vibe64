@@ -4,7 +4,7 @@ import { assertSourceInspectionHealthy } from "@local/vibe64-runtime/server/sess
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { currentProjectSlug } from "./terminalShared.js";
-import { loadProjectExecutionEnv } from "./projectExecutionEnv.js";
+import { loadProjectExecutionEnvRecords, projectExecutionEnvFromRecords } from "./projectExecutionEnv.js";
 import { inspectVibe64WorkspaceSetupForContext, listVibe64OutputTargets } from "./vibe64OutputTargets.js";
 import { launchTerminalIsRunning } from "./launchPreviewReadiness.js";
 import { launchWorkerCount } from "./outputTargetMetadata.js";
@@ -19,7 +19,8 @@ import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 
 /**
  * What a launch works from, for a session already read: its source root,
- * project environment, Preview identities and the project's roots.
+ * project environment with its managed resources' folders, Preview identities
+ * and the project's roots.
  * @param {ProjectService} project
  * @param {Vibe64SessionRuntime} runtime
  * @param {object} session
@@ -27,7 +28,8 @@ import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
  */
 async function launchContextFor(project, runtime, session, prepareEnvironment) {
   const sessionSourceRoot = sessionSourcePath(session);
-  const projectEnvironment = await loadProjectExecutionEnv({
+  const environmentRecords = await loadProjectExecutionEnvRecords({
+    includeResourceFolders: true,
     prepare: prepareEnvironment,
     reusePrepared: prepareEnvironment,
     project,
@@ -58,10 +60,14 @@ async function launchContextFor(project, runtime, session, prepareEnvironment) {
         ? previewIdentitySettings.invalidIdentities
         : []
     },
-    projectEnvironment,
+    projectEnvironment: projectExecutionEnvFromRecords(environmentRecords),
     projectsRoot: project.selectedProject?.projectsRoot || "",
     projectContextRoot,
     projectSlug: currentProjectSlug(project),
+    // The folders of the files its managed resources name in that environment (a database's, a speech token's), which
+    // the units that run with it get back where the host shows each only its own folders: its project services' and
+    // its identity command's (sessionExecutionView.js).
+    resourceFolders: environmentRecords.resourceFolders,
     runtime,
     serviceDataRoot: project.currentServiceDataRoot(),
     session,

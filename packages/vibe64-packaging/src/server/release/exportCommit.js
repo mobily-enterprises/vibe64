@@ -5,12 +5,16 @@ import path from "node:path";
 import { publishError } from "../errors.js";
 import { COMMIT_ID, releaseGit } from "../git.js";
 
+// Each command reads the repository, never writing it, and writes only the
+// export's own index and work tree.
 function git(projectRoot, args, env = {}, options = {}) {
-  const { workTree = null } = options;
+  const { workTree = null, write = [] } = options;
   return releaseGit(projectRoot, [...(workTree ? [`--work-tree=${workTree}`] : []), ...args], {
     code: "VIBE64_PUBLISH_EXPORT_FAILED",
     env,
-    maxBuffer: 16 * 1024 * 1024
+    maxBuffer: 16 * 1024 * 1024,
+    read: [projectRoot],
+    write: [...write, ...(workTree ? [workTree] : [])]
   });
 }
 
@@ -48,12 +52,18 @@ async function exportSavedCommit({ projectRoot, commit, directory, exclude = [] 
   const indexHome = await mkdtemp(path.join(os.tmpdir(), "vibe64-export-index-"));
   try {
     const env = { GIT_INDEX_FILE: path.join(indexHome, "index") };
-    await git(projectRoot, ["read-tree", commit], env);
+    await git(projectRoot, ["read-tree", commit], env, { write: [indexHome] });
     if (exclude.length) {
-      await git(projectRoot, ["rm", "--cached", "-r", "-q", "--ignore-unmatch", "--", ...exclude], env, { workTree: directory });
+      await git(projectRoot, ["rm", "--cached", "-r", "-q", "--ignore-unmatch", "--", ...exclude], env, {
+        workTree: directory,
+        write: [indexHome]
+      });
     }
     // The export folder is the work tree, so a bare canonical repository exports too.
-    await git(projectRoot, ["checkout-index", "--all", "--force", `--prefix=${directory}${path.sep}`], env, { workTree: directory });
+    await git(projectRoot, ["checkout-index", "--all", "--force", `--prefix=${directory}${path.sep}`], env, {
+      workTree: directory,
+      write: [indexHome]
+    });
   } finally {
     await rm(indexHome, { recursive: true, force: true });
   }

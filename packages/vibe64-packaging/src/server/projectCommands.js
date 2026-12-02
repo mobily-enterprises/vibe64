@@ -5,6 +5,12 @@
 // the editor's own environment: the caller's credential-free HOME, caches and
 // declared variables are all they get. The gateway supplies PATH; folders the
 // caller put in front of the editor's own PATH (a tool venv) stay in front.
+// On a host that shows each unit only the folders its request names, such a
+// command sees its own folders (where it runs and what its build may write),
+// its throwaway HOME and its cache, writable, and the folders it names to read
+// (the repository a shared clone borrows from), and nothing else of the
+// daemon's state: the editor makes those folders in its own temporary folder,
+// which a viewed unit sees empty.
 import path from "node:path";
 
 import { runVibe64Command } from "@local/vibe64-execution/server";
@@ -22,7 +28,15 @@ function callerPathFolders(env) {
   return String(env.PATH || "").split(path.delimiter).filter((folder) => path.isAbsolute(folder) && !inherited.has(folder));
 }
 
-function projectCommandRequest({ command, args = [], cwd, env = {}, signal = null, projectSlug = "", operationId, timeout }) {
+/** `folders` without those inside another of them, each once. */
+function outermost(folders) {
+  const unique = [...new Set(folders.filter((folder) => path.isAbsolute(folder || "")).map((folder) => path.resolve(folder)))];
+  return unique.filter((folder) => !unique.some((other) => other !== folder && folder.startsWith(`${other}${path.sep}`)));
+}
+
+function projectCommandRequest({
+  command, args = [], cwd, env = {}, signal = null, projectSlug = "", operationId, timeout, read = [], write = []
+}) {
   if (!env.HOME) throw new TypeError("A project command needs its own credential-free HOME.");
   return {
     actor: "app",
@@ -46,15 +60,22 @@ function projectCommandRequest({ command, args = [], cwd, env = {}, signal = nul
     ...(projectSlug ? { project: { slug: projectSlug } } : {}),
     maxBuffer: 32 * 1024 * 1024,
     timeout: timeout || COMMAND_TIMEOUT_MS,
+    view: {
+      read: outermost(read),
+      write: outermost([cwd, ...write, env.HOME, env.XDG_CACHE_HOME, env.XDG_CONFIG_HOME])
+    },
     ...(signal ? { signal } : {})
   };
 }
 
 /**
- * Stage 1's runner: { command, args, cwd, env, signal } -> { ok, exitCode, stdout, stderr, error }.
+ * Stage 1's runner: { command, args, cwd, env, signal, roots } -> { ok, exitCode, stdout, stderr, error }; `roots` are
+ * the build's own folders, which it may write.
  */
-async function runStageCommand({ command, args, cwd, env, signal, projectSlug } = {}, { runCommand = runVibe64Command } = {}) {
-  const result = await runCommand(projectCommandRequest({ command, args, cwd, env, signal, projectSlug, operationId: "publish-build" }));
+async function runStageCommand({ command, args, cwd, env, signal, projectSlug, roots = [] } = {}, { runCommand = runVibe64Command } = {}) {
+  const result = await runCommand(projectCommandRequest({
+    command, args, cwd, env, signal, projectSlug, operationId: "publish-build", write: roots
+  }));
   return {
     ok: result?.ok === true,
     exitCode: Number.isInteger(result?.exitCode) ? result.exitCode : null,
@@ -66,11 +87,13 @@ async function runStageCommand({ command, args, cwd, env, signal, projectSlug } 
 
 /**
  * A Genesis `processRunner` for checks on the saved commit: resolves on success,
- * throws with the command's output otherwise, as Genesis's own runner does.
+ * throws with the command's output otherwise, as Genesis's own runner does. Its
+ * caller adds the checkout it may write (`write`) and the folders it reads
+ * (`read`) to Genesis's options.
  */
 function checkCommandRunner({ projectSlug = "", runCommand = runVibe64Command } = {}) {
   return async (command, args, options = {}) => {
-    const { cwd, env = {}, signal, timeoutMs, code = "VERIFICATION_FAILED" } = options;
+    const { cwd, env = {}, signal, timeoutMs, code = "VERIFICATION_FAILED", read = [], write = [] } = options;
     const result = await runCommand(projectCommandRequest({
       command,
       args,
@@ -79,7 +102,9 @@ function checkCommandRunner({ projectSlug = "", runCommand = runVibe64Command } 
       signal,
       projectSlug,
       operationId: "publish-check",
-      timeout: timeoutMs
+      timeout: timeoutMs,
+      read,
+      write
     }));
     if (result?.ok === true) {
       return {

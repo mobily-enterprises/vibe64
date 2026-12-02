@@ -8,6 +8,8 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
+import { installVibe64ManagedExecutionProvider } from "@local/vibe64-execution/server";
+
 import { exportSavedCommit } from "../../packages/vibe64-packaging/src/server/release/exportCommit.js";
 import { gitProject } from "./packagingRegistryTestTools.js";
 
@@ -57,4 +59,30 @@ test("a package build leaves out the project's Genesis and agent files, from che
   }
   const { stdout } = await run("git", ["-C", root, "status", "--porcelain"]);
   assert.equal(stdout, "", "the project's own index and worktree are untouched");
+});
+
+test("an export reads the repository and writes only its own index and the export", async (t) => {
+  const { root, commit } = await gitProject(t, { "package.json": "{\"name\":\"notes\"}\n", "genesis/stack.md": "# Stack\n" });
+  const scratch = await mkdtemp(path.join(os.tmpdir(), "vibe64-export-test-"));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const requests = [];
+  t.after(installVibe64ManagedExecutionProvider({
+    async runCommand(request, context) {
+      requests.push({ request, env: context.env });
+      return context.runLocal();
+    },
+    async stopExecution() {
+      return { ok: true, scopeEmpty: true };
+    }
+  }));
+  const directory = path.join(scratch, "export");
+  await exportSavedCommit({ projectRoot: root, commit, directory, exclude: ["genesis"] });
+  // The index it reads the commit into, in a folder of the editor's own temporary folder, which a viewed unit sees empty.
+  const index = path.dirname(requests.find(({ env }) => env.GIT_INDEX_FILE).env.GIT_INDEX_FILE);
+  assert.deepEqual(requests.map(({ request }) => [request.args.find((arg) => !arg.startsWith("-")), request.view]), [
+    ["read-tree", { hide: [], read: [root], write: [index] }],
+    ["rm", { hide: [], read: [root], write: [index, directory] }],
+    ["checkout-index", { hide: [], read: [root], write: [index, directory] }],
+    ["show", { hide: [], read: [root], write: [] }]
+  ]);
 });

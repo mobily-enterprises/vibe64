@@ -54,7 +54,7 @@ function terminalsServiceCollaborators({ publishSessionChanged = {}, projectServ
     ...dependencies,
     // A test helper that has no catalogue of its own passes null.
     actions: dependencies.actions || NO_ACTIONS,
-    projectServices: projectServices ?? createProjectServices(),
+    projectServices: projectServices ?? createProjectServices({}),
     publishSessionChanged: {
       agentTerminal: publishNothing,
       agentTerminalClosed: publishNothing,

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import path from "node:path";
 import { workspaceSetupStateFromMetadata } from "@local/vibe64-runtime/server/workspaceSetupState";
 import { normalizeRuntimeConfigRecord, runtimeConfigRecordsForScope } from "@local/vibe64-core/server/runtimeConfig";
 import { vibe64Error } from "@local/vibe64-core/server/core";
@@ -20,8 +21,31 @@ import { envScope } from "./projectEnvironment.js";
 /** @typedef {import("./types.js").ProjectEnvironment} ProjectEnvironment */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 
+/**
+ * The folders of the files the host's managed resources name in the environment (a project's SQLite database, a
+ * session's speech token), which a session's executions get back where the host shows each only its own folders
+ * (vibe64-terminals' sessionExecutionView.js): a database's writable, since SQLite writes its journal beside it, every
+ * other read-only. A host keeps each database in a folder of its own (sqlite/<database>/), and the exec helper binds
+ * no whole service folder, so a database still directly in sqlite/ starts nothing. Only the host's values count, never
+ * one a person or a session set.
+ * @param {{ platformEnvironment?: Record<string, string>, platformEnvironmentSources?: Record<string, string> }} resolved
+ */
+function managedResourceFolders({ platformEnvironment = {}, platformEnvironmentSources = {} }) {
+  const folders = { read: [], write: [] };
+  for (const [name, value] of Object.entries(platformEnvironment)) {
+    if (typeof value !== "string" || !path.isAbsolute(value) || path.normalize(value) !== value || value === "/") continue;
+    const kind = String(platformEnvironmentSources[name] || "").split(":")[2] || "";
+    const list = resourceKindIsDatabase(kind) ? folders.write : folders.read;
+    if (!list.includes(path.dirname(value))) list.push(path.dirname(value));
+  }
+  return folders;
+}
+
 function projectEnvironmentResult(resolved, input, userRecords) {
-  if (input.includeResourceConfiguration !== true) return resolved.projectEnvironment;
+  const folders = input.includeResourceFolders === true ? { resourceFolders: managedResourceFolders(resolved) } : {};
+  if (input.includeResourceConfiguration !== true) {
+    return input.includeResourceFolders === true ? { environment: resolved.projectEnvironment, ...folders } : resolved.projectEnvironment;
+  }
   const values = [];
   const userByKey = new Map(runtimeConfigRecordsForScope(
     [...(resolved.savedRecords || []), ...userRecords],
@@ -41,6 +65,7 @@ function projectEnvironmentResult(resolved, input, userRecords) {
   ]).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
   return {
     environment: resolved.projectEnvironment,
+    ...folders,
     ...(Object.hasOwn(resolved, "resourcePreparation") ? { resourcePreparation: resolved.resourcePreparation } : {}),
     resourceConfigurationFingerprint: resolved.environmentInspectionFailed ? null : createHash("sha256")
       .update(JSON.stringify({ values: values.sort(([left], [right]) => left.localeCompare(right)), resources }))
@@ -111,12 +136,15 @@ function createProjectSessionEnvironment({
       const records = await environment.userEnvRecords();
       const resolved = await environment.resolvedProjectEnvironment(input, records);
       if (input.browserSuiteData) {
-        return {
+        const suiteEnvironment = {
           ...resolved.projectEnvironment,
           ...browserSuiteDatabaseEnvironment(resolved.resources, resolved.projectEnvironment, {
             testData: input.browserSuiteData === "test"
           })
         };
+        return input.includeResourceFolders === true
+          ? { environment: suiteEnvironment, resourceFolders: managedResourceFolders(resolved) }
+          : suiteEnvironment;
       }
       return projectEnvironmentResult(resolved, input, records);
     },
@@ -220,5 +248,6 @@ function createProjectSessionEnvironment({
 }
 
 export {
-  createProjectSessionEnvironment
+  createProjectSessionEnvironment,
+  managedResourceFolders
 };

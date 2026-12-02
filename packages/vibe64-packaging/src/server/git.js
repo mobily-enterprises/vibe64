@@ -16,13 +16,21 @@ function withoutCredentials(value = "") {
 /**
  * Runs `git <args>` in `root` and returns its trimmed output. An optional
  * command that fails returns null; any other failure throws `code` with Git's
- * own message. `env` adds Git variables such as GIT_INDEX_FILE.
+ * own message. `env` adds Git variables such as GIT_INDEX_FILE. Its unit sees
+ * `root` writable, unless `read` names it (a command that only reads its
+ * repository), the folders `write` names writable (an export's work tree and
+ * index, a clone's new folder) and those `read` names read-only (the
+ * repository a shared clone borrows objects from), and nothing else of the
+ * daemon's state: the editor makes those folders in its own temporary folder,
+ * which a viewed unit sees empty.
  */
 async function releaseGit(root, args, {
   code = "VIBE64_PUBLISH_GIT_FAILED",
   optional = false,
   stdin,
   env,
+  read = [],
+  write = [],
   timeout = 60_000,
   maxBuffer = 8 * 1024 * 1024,
   runCommand = runVibe64Command
@@ -42,7 +50,8 @@ async function releaseGit(root, args, {
     timeout,
     maxBuffer,
     ...(env ? { env } : {}),
-    ...(stdin === undefined ? {} : { input: stdin })
+    ...(stdin === undefined ? {} : { input: stdin }),
+    view: { read, write: read.includes(root) ? write : [root, ...write] }
   });
   if (result?.ok !== true) {
     const missingGit = gitFailureError(result);

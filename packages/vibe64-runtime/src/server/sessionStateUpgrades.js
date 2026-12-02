@@ -384,7 +384,7 @@ function createSessionStateUpgrades({
           const replacementPath = path.join(temporaryRoot, `${randomUUID()}.tar.gz`);
           const result = await runCommand("tar", ["-czf", replacementPath, "-C", path.dirname(sessionPaths.sessionRoot), "."], {
             allowedRoots: [temporaryRoot],
-            cwd: state.normalizedProjectContextRoot,
+            cwd: temporaryRoot,
             execution: ARCHIVE_EXECUTIONS.write,
             // The archive it rebuilds, as big as the new one within what the upgrade changes.
             sizedBy: filePath

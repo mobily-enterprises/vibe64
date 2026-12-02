@@ -8,6 +8,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { installVibe64ManagedExecutionProvider } from "@local/vibe64-execution/server";
+
 import { createProjectRepository } from "../../packages/vibe64-publishing/src/server/projectRepository.js";
 
 const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, "-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "-c", "commit.gpgSign=false", ...args], { stdio: "pipe" }).toString().trim();
@@ -57,4 +59,29 @@ test("a remote that moved on is never overwritten", async (t) => {
   await assert.rejects(repository.pushSaved(await repository.baseline()), { code: "vibe64_publishing_git_failed" });
   assert.equal(git(remote, "rev-parse", "main"), theirs);
   assert.equal((await repository.baseline()).pushed, false);
+});
+
+test("a release checkout's Git writes only the new checkout and reads the repository its shared clone borrows from", async (t) => {
+  const { root, repository } = await fixture(t);
+  const commit = git(root, "rev-parse", "HEAD");
+  const requests = [];
+  t.after(installVibe64ManagedExecutionProvider({
+    async runCommand(request, context) {
+      requests.push(request);
+      return context.runLocal();
+    },
+    async stopExecution() {
+      return { ok: true, scopeEmpty: true };
+    }
+  }));
+  let checkout = "";
+  await repository.withCheckout(root, commit, async (folder) => {
+    checkout = folder;
+  });
+  // The clone makes the checkout in a folder the editor made in its own temporary folder; neither command writes the
+  // project's repository.
+  assert.deepEqual(requests.map((request) => [request.args.find((arg) => ["clone", "checkout"].includes(arg)), request.view]), [
+    ["clone", { hide: [], read: [root], write: [path.dirname(checkout)] }],
+    ["checkout", { hide: [], read: [root], write: [checkout] }]
+  ]);
 });

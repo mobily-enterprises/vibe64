@@ -11,6 +11,7 @@ import {
 } from "@local/vibe64-runtime/server/workspaceSetupState";
 
 import { loadProjectExecutionEnvRecords, projectExecutionEnvFromRecords } from "./projectExecutionEnv.js";
+import { sessionExecutionView } from "./sessionExecutionView.js";
 import { failed, persist } from "./workspaceSetupRecords.js";
 import {
   WORKSPACE_SETUP_COMMAND_TIMEOUT_MS,
@@ -223,6 +224,7 @@ function createWorkspaceSetupExecution({
     const environmentRecords = preparedEnvironment || await loadProjectExecutionEnvRecords({
       prepare: true,
       includeResourceConfiguration: true,
+      includeResourceFolders: true,
       project,
       session,
       target: "workspace-setup"
@@ -350,6 +352,12 @@ function createWorkspaceSetupExecution({
           runtimes: recipe.runtimes,
           ...(signal ? { signal } : {}),
           timeout: WORKSPACE_SETUP_COMMAND_TIMEOUT_MS,
+          // Its unit sees the session's source and connected copies and the folders of the managed resources the
+          // prepared Env names (a migration writes the database), and nothing else of the daemon's state.
+          view: sessionExecutionView({
+            resourceFolders: environmentRecords.resourceFolders,
+            write: [sourcePath, ...connectedRoots]
+          }),
           ...request
         });
         // A typed connected dependency's step is Vibe64's own: its adapter runs the commands it needs.

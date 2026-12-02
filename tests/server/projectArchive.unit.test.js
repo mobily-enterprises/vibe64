@@ -286,6 +286,45 @@ test("the state archive leaves out each session's Drop Zone, usage recordings an
   });
 });
 
+// On a managed host a daemon's command sees, of the daemon's state, only the folders its request names (the coming
+// default view, `write: allowedRoots`): archiving a project names its own folders and its bundle, never the catalogue's
+// or the runtime roots' folder, which hold every other project's.
+test("archiving a project runs each command on its own folders and bundle, never on every project's", async () => {
+  await withArchiveTest(async ({ projectContext }) => {
+    await projectContext.createWorkspaceProjectRecord({ slug: "own" });
+    await projectContext.createWorkspaceProjectRecord({ slug: "other" });
+    const projectContextRoot = path.join(projectContext.projectsRoot, "own");
+    const projectRuntimeRoot = projectContext.projectRuntimeRootForSlug("own");
+    await writeFile(path.join(projectContextRoot, "marker.txt"), "own\n");
+    const requests = [];
+    const service = createProjectArchiveService({
+      closeProjectRuntime: async () => ({ ok: true }),
+      projectContext,
+      runCommand: (request) => {
+        requests.push(request);
+        return runVibe64Command(request);
+      }
+    });
+    const completed = await service.archiveProject({ slug: "own" });
+    const source = String((await execFileAsync("tar", ["-tzf", path.join(completed.bundlePath, "source.tgz")])).stdout);
+    assert.ok(source.includes("own/marker.txt"));
+    const inside = (folder, root) => folder === root || folder.startsWith(`${root}${path.sep}`);
+    const creates = requests.filter((request) => request.args.includes("-czf"));
+    assert.equal(creates.length, 2);
+    // Where the bundle is built: the folder of each archive's temporary file.
+    const own = [projectContextRoot, projectRuntimeRoot,
+      ...creates.map((request) => path.dirname(request.args[request.args.indexOf("-czf") + 1]))];
+    for (const request of requests) {
+      const label = `${request.command} ${request.args.join(" ").slice(0, 60)}`;
+      for (const allowed of request.allowedRoots) {
+        assert.equal(own.some((root) => inside(allowed, root)), true,
+          `${label} names ${allowed}, outside the project's own folders and its bundle`);
+      }
+      assert.equal(request.allowedRoots.some((allowed) => inside(request.cwd, allowed)), true, `${label} runs in a folder it names`);
+    }
+  });
+});
+
 test("archive recovery rehearsal restores session source and conversation ACLs and detects corruption", async () => {
   await withArchiveTest(async ({ projectContext, tempRoot }) => {
     const slug = "restore-rehearsal";

@@ -263,7 +263,18 @@ test("a command refresh runs its script on the project as last saved, through th
   assert.deepEqual(request.args.map((arg) => path.basename(arg)), ["refresh.mjs"]);
   assert.notEqual(request.cwd, world.source);
   assert.ok(request.cwd.startsWith(path.join(world.pagesRoot, ".refresh-runs") + path.sep), "the checkout is in the project's own state");
+  // Its unit writes the checkout (its home and the page's data lie in it) and reads the project's repository, whose
+  // objects the checkout borrows: nothing else of the daemon's state.
+  assert.deepEqual(request.view, { hide: [], read: [world.source], write: [request.cwd] });
   await assert.rejects(stat(request.cwd), { code: "ENOENT" }, "the throwaway checkout is gone once the run ends");
+  // Its checkout of the saved commit: the clone writes only the run's own folder and the checkout only the clone, and
+  // both read the project's repository, whose objects the shared clone borrows, never writing it.
+  const saved = world.requests.filter((request) => request.command === "git" && ["clone", "checkout"].some((verb) => request.args.includes(verb)));
+  const checkout = saved.find((request) => request.args.includes("clone")).args.at(-1);
+  assert.deepEqual(saved.map((request) => [request.args.find((arg) => ["clone", "checkout"].includes(arg)), request.view]), [
+    ["clone", { hide: [], read: [world.source], write: [path.dirname(checkout)] }],
+    ["checkout", { hide: [], read: [world.source], write: [checkout] }]
+  ]);
 });
 
 // The refresh script runs on a checkout of the saved project and can write it,

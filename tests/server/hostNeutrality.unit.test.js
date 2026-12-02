@@ -36,9 +36,10 @@ const ALLOWED_FILES = new Set([
   "tests/server/vibe64ExecutionStagingAccess.unit.test.js",
   "tests/server/vibe64ManagedWorkflow.unit.test.js",
   // That test's real-host proof, which makes the helper's host inside its disposable VM, and
-  // sessionEscapesHost.unit.test.js's, which does the same.
+  // sessionEscapesHost.unit.test.js's and the engine units proof's, which do the same.
   "tooling/proof/systemd-workflow/run.sh",
   "tooling/proof/session-escapes/run.sh",
+  "tooling/proof/engine-units/run.sh",
   "tooling/release/runtime-package.mjs"
 ]);
 

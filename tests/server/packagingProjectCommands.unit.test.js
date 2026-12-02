@@ -6,7 +6,7 @@ import test from "node:test";
 
 import { installVibe64ManagedExecutionProvider } from "@local/vibe64-execution/server";
 
-import { checkCommandRunner } from "../../packages/vibe64-packaging/src/server/projectCommands.js";
+import { checkCommandRunner, projectCommandRequest } from "../../packages/vibe64-packaging/src/server/projectCommands.js";
 import { runBuildStage } from "../../packages/vibe64-packaging/src/server/stages.js";
 
 const TOKEN = "npm_SECRETvalue0123456789";
@@ -66,6 +66,9 @@ test("release builds run through the command gateway as the app, with only their
   assert.ok(request.timeout >= 30 * 60_000, "a long build is not cut off at the gateway's short default");
   assert.notEqual(env.HOME, "/home/person");
   assert.equal(env.HOME, request.credentialHome.home, "the stage's throwaway HOME is the command's home");
+  // Its unit sees the build's own roots and its throwaway home, writable, and nothing else of the daemon's state: on a
+  // managed host the home lies in the editor's temporary folder, which a viewed unit sees empty.
+  assert.deepEqual(request.view, { hide: [], read: [], write: [source, request.credentialHome.home] });
   assert.ok(!Object.values(env).some((value) => String(value).includes(TOKEN)), "no editor credential reaches the build");
 
   const [{ path: artifact }] = built.manifest.files;
@@ -96,5 +99,20 @@ test("checks on the saved commit run through the command gateway and fail with t
     assert.equal(request.execution.projectSlug, "weather-kit");
     assert.equal(env.HOME, environment.HOME);
     assert.equal(env.CI, "1");
+    assert.deepEqual(request.view, { hide: [], read: [], write: [source, environment.HOME] });
   }
+});
+
+test("a project command's unit sees its own folders, its throwaway home and its cache, and reads what it names", () => {
+  const request = projectCommandRequest({
+    command: "gradlew",
+    cwd: "/work/shell/android",
+    env: { HOME: "/tmp/build-home", XDG_CACHE_HOME: "/cache/publishing", XDG_CONFIG_HOME: "/tmp/build-home/.config" },
+    operationId: "publish-build",
+    read: ["/projects/shop/repository"],
+    write: ["/work/shell"]
+  });
+  // The Android build runs in shell/android and reads shell/node_modules; Gradle's cache is the publishing cache.
+  assert.deepEqual(request.view, { read: ["/projects/shop/repository"], write: ["/work/shell", "/tmp/build-home", "/cache/publishing"] });
+  assert.deepEqual(request.allowedRoots, ["/work/shell/android"]);
 });

@@ -13,6 +13,8 @@ import {
 } from "../../packages/vibe64-project/src/server/connectedAdapters/index.js";
 import { gradleAdapter } from "../../packages/vibe64-project/src/server/connectedAdapters/gradle.js";
 import { resolveCommandEnv } from "../../packages/vibe64-execution/src/server/env/resolveCommandEnv.js";
+import { connectedGradleEnv } from "../../packages/vibe64-execution/src/server/env/connectedGradleEnv.js";
+import { assertCwdAllowed } from "../../packages/vibe64-execution/src/server/policy/cwdPolicy.js";
 
 // Vibe64's gradle adapter against a fake Gradle that answers like the real one where the adapter
 // looks: the proof task prints each runtime artifact with the build it comes from, the published
@@ -470,4 +472,43 @@ test("gradle: bump writes no build script that is a link out of the session's so
   await gradleAdapter.bump(context(swapping)).catch(() => null);
   assert.equal(swapped, true);
   assert.equal(await readFile(outside, "utf8"), APP_BUILD);
+});
+
+// Preparation and Save run the adapters' commands in the session's trees alone (the gateway refuses a working folder
+// outside the roots their runner names, and on a managed host a unit sees only those folders): the default Gradle user
+// home is asked there, where a command's Gradle home is the session's own once applied, so the login's own answers.
+test("gradle: the default Gradle user home is asked inside the session's trees, where preparation's commands may run", async t => {
+  const { app, copy, other, defaultHome } = await fixture(t);
+  const personHome = path.join(path.dirname(defaultHome), "person");
+  await mkdir(path.join(personHome, ".gradle"), { recursive: true });
+  await writeFile(path.join(personHome, ".gradle", "gradle.properties"), "org.gradle.parallel=true\n");
+  const toolchain = fakeGradle({ app, copy, calls: [], defaultHome });
+  // `ownHome`: a GRADLE_USER_HOME of the person's own, which wins over the session's (resolveCommandEnv).
+  const runner = (ownHome = "") => async (request) => {
+    try {
+      assertCwdAllowed(request.cwd, { allowedRoots: [app, copy, other] });
+    } catch (error) {
+      return { ok: false, stdout: "", stderr: error.message, error: error.message };
+    }
+    if (request.command !== "sh") return toolchain(request);
+    // A real shell, with what a command in the tree gets: the session's own Gradle home once the init script is there.
+    const { stdout } = await exec("sh", request.args, {
+      cwd: request.cwd,
+      env: { PATH: process.env.PATH, HOME: personHome, ...connectedGradleEnv(request.cwd), ...(ownHome ? { GRADLE_USER_HOME: ownHome } : {}) }
+    });
+    return { ok: true, stdout, stderr: "" };
+  };
+  const repositories = [
+    { name: "Library", repository: library, relationship: "dependency", type: "gradle", sourceRoot: copy },
+    { name: "Tools", repository: tools, relationship: "dependency", type: "gradle", sourceRoot: other }
+  ];
+  const apply = (runCommand) => runConnectedAdapterStep({ action: "apply", repository: library, repositories, sessionSourceRoot: app, runCommand });
+  const applied = await apply(runner());
+  assert.equal(applied.ok, true, applied.error);
+  assert.doesNotMatch(applied.output, /could not find the default Gradle user home/u);
+  assert.equal(await readlink(path.join(app, HOME, "gradle.properties")), path.join(personHome, ".gradle", "gradle.properties"),
+    "the session's own Gradle home answers in its tree, so the login's is the default");
+  assert.equal((await apply(runner(defaultHome))).ok, true);
+  assert.equal(await readlink(path.join(app, HOME, "gradle.properties")), path.join(defaultHome, "gradle.properties"),
+    "a Gradle home of the person's own is the default");
 });

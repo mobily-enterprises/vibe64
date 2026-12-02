@@ -30,6 +30,8 @@ import {
 } from "./vibe64OutputTargets.js";
 import { createLaunchRestartBaseline } from "./launchRestart.js";
 import { previewPublicOriginForLaunch } from "./previewPublicOrigin.js";
+import { sessionExecutionView } from "./sessionExecutionView.js";
+import { commandHostDir } from "./codexGitCommandWrappers.js";
 import { launchExecutionProject } from "./launchPreviewAuth.js";
 import {
   clearLaunchMetadataForTerminal,
@@ -103,6 +105,25 @@ function previewStartedBefore(sessionId, time) {
     launchTerminalIsRunning(terminal) &&
     terminal.metadata?.outputPresentationKind === "web" &&
     String(terminal.createdAt || "") < String(time || "");
+}
+
+/**
+ * What a launch's unit sees of the daemon's state (sessionExecutionView.js): the folders it may run in, its recording's
+ * and its managed resources', its session's control sockets' folder, read-only, and nothing else. No launch's
+ * environment names a session's control today (composeLaunchTerminalEnvironment: the project's env and the target's
+ * own), so none connects to one; one whose command runs a session's wrapper reaches its own session's controls alone.
+ * @param {object} options
+ * @param {{ runtime?: { stateRoot?: string } }} options.context its launch's context, whose project runtime's state
+ *   root names its session's control folder (commandHostDir), as for its agent's controls (agentCommandEnvironment.js)
+ */
+function launchView({ context, env, resources, roots, sessionId, usageLaunch }) {
+  return sessionExecutionView({
+    controlFolder: commandHostDir({ env, sessionId, stateRoot: normalizeText(context.runtime?.stateRoot) }),
+    env,
+    resourceFolders: resources.resourceFolders,
+    sessionId,
+    write: [...roots, ...(usageLaunch?.recordingDirectory ? [usageLaunch.recordingDirectory] : [])]
+  });
 }
 
 /**
@@ -371,6 +392,7 @@ function createOutputTargetLaunchStart({
         try {
           const terminalEnvRecords = await loadProjectExecutionEnvRecords({
             includeResourceConfiguration: true,
+            includeResourceFolders: true,
             project,
             runCommand,
             runtime: context.runtime,
@@ -501,6 +523,7 @@ function createOutputTargetLaunchStart({
               ...(usageLaunch?.usageRecordingPreload ? { usageRecordingPreload: usageLaunch.usageRecordingPreload } : {}),
               ...(usageLaunch ? { usageRecordingEnvironment: usageLaunch.usageRecordingEnvironment } : {}),
               session: context.session || {},
+              view: launchView({ context, env, resources: terminalEnvRecords, roots: commandAllowedRoots, sessionId, usageLaunch }),
               terminal: {
                 commandPreview: spec.commandPreview,
                 maxRunning: 1,
@@ -724,5 +747,6 @@ function createOutputTargetLaunchStart({
 
 export {
   createOutputTargetLaunchStart,
+  launchView,
   previewStartedBefore
 };

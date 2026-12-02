@@ -67,15 +67,18 @@ async function createTarArchive({
       sourceParent,
       sourceName
     ];
+    // tar enters sourceParent itself (-C); the command names only the folder it archives and the bundle it writes,
+    // never sourceParent, which holds every other project's folder: on a managed host a command's unit sees only the
+    // folders its request names.
     const result = await runCommand({
       actor: "daemon",
       allowedRoots: [
-        sourceParent,
+        path.join(sourceParent, sourceName),
         path.dirname(archivePath)
       ],
       args,
       command: "tar",
-      cwd: sourceParent,
+      cwd: path.dirname(archivePath),
       envPolicy: "project",
       maxBuffer: COMMAND_BUFFER_BYTES,
       mode: "capture",

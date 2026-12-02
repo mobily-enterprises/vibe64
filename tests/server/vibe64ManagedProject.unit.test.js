@@ -130,6 +130,46 @@ test("managed projects begin as one canonical technology-neutral Genesis commit"
 });
 
 
+// On a managed host a daemon's command sees, of the daemon's state, only the folders its request names (the coming
+// default view, `write: allowedRoots`): materializing and proving a project's source names its temporary checkout and
+// the canonical repository's storage, never the project's whole runtime state (its records, sessions and Env).
+test("managed project materialization and its source proof reach only the temporary checkout and canonical storage", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-managed-project-reach-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const namespaceRoot = path.join(root, "namespace");
+  const projectRuntimeRoot = path.join(root, "runtime");
+  await Promise.all([mkdir(namespaceRoot), mkdir(projectRuntimeRoot)]);
+  const requests = [];
+  const recording = async (request) => {
+    requests.push(request);
+    return directCommand(request);
+  };
+  const files = [{ path: "README.md", bytes: Buffer.from("Pinned\n") }, { path: "nested/value.txt", bytes: Buffer.from("one\n") }];
+  const initialized = await initializeManagedProject({
+    projectContextRoot: namespaceRoot,
+    projectRuntimeRoot,
+    runCommand: recording,
+    initializeProject: async ({ projectRoot }) => {
+      for (const file of files) {
+        await mkdir(path.dirname(path.join(projectRoot, file.path)), { recursive: true });
+        await writeFile(path.join(projectRoot, file.path), file.bytes, { mode: 0o644 });
+      }
+    }
+  });
+  assert.deepEqual(await verifyManagedProjectSource({ branch: "main", files, projectRuntimeRoot, runCommand: recording }),
+    { branch: "main", commit: initialized.commit });
+  const storage = path.dirname(initialized.repositoryPath);
+  const inside = (folder, root) => folder === root || folder.startsWith(`${root}${path.sep}`);
+  assert.ok(requests.length > 8);
+  for (const request of requests) {
+    const label = `${request.command} ${request.args.join(" ").slice(0, 80)}`;
+    assert.equal(request.allowedRoots.includes(projectRuntimeRoot), false, `${label} names no whole runtime state`);
+    assert.equal(request.allowedRoots.every((allowed) => inside(allowed, storage) ||
+      inside(allowed, path.join(projectRuntimeRoot, "tmp"))), true, `${label} names only its checkout or canonical storage`);
+    assert.equal(request.allowedRoots.some((allowed) => inside(request.cwd, allowed)), true, `${label} runs in a folder it names`);
+  }
+});
+
 test("managed project initialization removes its temporary checkout after every failure stage", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-managed-project-failures-"));
   t.after(() => rm(root, {
@@ -573,8 +613,10 @@ test("the canonical repository's scripts keep their safe directories whatever a 
 
   const seen = (await readFile(record, "utf8").catch(() => "")).split("\n").filter(Boolean);
   assert.ok(seen.length > 0, "the canonical repository's scripts ran git");
+  // The canonical repository, which its request names (never the whole runtime state).
+  const repositoryPath = path.join(path.resolve(projectRuntimeRoot), "canonical-repository", "repository.git");
   for (const line of seen) {
-    assert.ok(line.slice("git:".length).split(" ").includes(path.resolve(projectRuntimeRoot)),
+    assert.ok(line.slice("git:".length).split(" ").includes(repositoryPath),
       `git saw these safe directories: "${line.slice("git:".length).trim()}"`);
   }
 });

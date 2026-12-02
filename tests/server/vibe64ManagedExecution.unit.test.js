@@ -38,6 +38,7 @@ import {
 } from "../fixtures/processGroupMembers.js";
 
 const { normalizeExecutionDescriptor } = requestTestables;
+const normalizeRequest = (request) => normalizeVibe64CommandRequest(request, { editorEnv: {} });
 
 const execFileAsync = promisify(execFile);
 const EXEC_HELPER = path.resolve("packages/vibe64-execution/src/host/execHelper.js");
@@ -59,10 +60,10 @@ test("release commands reject caller Env and non-application execution", () => {
     { stagingEnvironmentFile: "relative/environment" },
     { stagingEnvironmentFile: 123 }
   ]) {
-    assert.throws(() => normalizeVibe64CommandRequest({ ...request, ...change }),
+    assert.throws(() => normalizeRequest({ ...request, ...change }),
       { code: "vibe64_command_staging_environment_invalid" });
   }
-  assert.equal(normalizeVibe64CommandRequest(request).inheritProcessEnv, false);
+  assert.equal(normalizeRequest(request).inheritProcessEnv, false);
 });
 
 test("release commands exclude editable Env and cannot fall back to local execution", async (t) => {
@@ -106,8 +107,8 @@ test("release commands exclude editable Env and cannot fall back to local execut
 
 test("staging accounts are only for finite application commands", () => {
   const request = { command: process.execPath, actor: "app", stagingAccount: "v64s_0123456789ab", runtimes: [] };
-  assert.equal(normalizeVibe64CommandRequest(request).stagingAccount, "v64s_0123456789ab");
-  assert.equal(normalizeVibe64CommandRequest({ ...request, stagingAccount: undefined }).stagingAccount, "");
+  assert.equal(normalizeRequest(request).stagingAccount, "v64s_0123456789ab");
+  assert.equal(normalizeRequest({ ...request, stagingAccount: undefined }).stagingAccount, "");
   for (const change of [
     { actor: "daemon" },
     { actor: "named-user" },
@@ -117,13 +118,13 @@ test("staging accounts are only for finite application commands", () => {
     { stagingAccount: "../v64a" },
     { stagingAccount: 1000 }
   ]) {
-    assert.throws(() => normalizeVibe64CommandRequest({ ...request, ...change }),
+    assert.throws(() => normalizeRequest({ ...request, ...change }),
       { code: "vibe64_command_staging_account_invalid" });
   }
   // What its release allows the application's sandbox travels only with the
   // application's own command; the host helper decides what it grants.
-  assert.deepEqual(normalizeVibe64CommandRequest(request).sandboxAllowances, []);
-  assert.deepEqual(normalizeVibe64CommandRequest({ ...request, sandboxAllowances: ["fuse", "gvisor"] }).sandboxAllowances,
+  assert.deepEqual(normalizeRequest(request).sandboxAllowances, []);
+  assert.deepEqual(normalizeRequest({ ...request, sandboxAllowances: ["fuse", "gvisor"] }).sandboxAllowances,
     ["fuse", "gvisor"]);
   for (const change of [
     { stagingAccount: undefined, sandboxAllowances: ["gvisor"] },
@@ -132,7 +133,7 @@ test("staging accounts are only for finite application commands", () => {
     { sandboxAllowances: ["G Visor"] },
     { sandboxAllowances: [1] }
   ]) {
-    assert.throws(() => normalizeVibe64CommandRequest({ ...request, ...change }),
+    assert.throws(() => normalizeRequest({ ...request, ...change }),
       { code: "vibe64_command_sandbox_allowances_invalid" }, JSON.stringify(change));
   }
 });

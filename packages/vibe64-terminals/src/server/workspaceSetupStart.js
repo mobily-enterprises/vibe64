@@ -361,6 +361,8 @@ function createWorkspaceSetupStart({
             prepare: true,
             reusePrepared: true,
             includeResourceConfiguration: true,
+            // The steps it may run get these folders back (workspaceSetupExecution.js).
+            includeResourceFolders: true,
             project,
             session,
             target: "workspace-setup"

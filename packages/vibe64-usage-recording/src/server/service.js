@@ -366,6 +366,8 @@ function createService({
         if (!recorded || entry.stopRequested) return null;
         return {
           ...recorderEnvironment({ directory, environment, sourceRoot: context.sourceRoot, target, tracers }),
+          // Where the recorded program writes what it records: the launch's view names it writable.
+          recordingDirectory: directory,
           exited() {
             if (target.kind === "terminal") void stopEntry(entry, "target-exited");
           }

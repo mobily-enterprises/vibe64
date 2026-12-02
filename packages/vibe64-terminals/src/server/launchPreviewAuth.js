@@ -17,6 +17,7 @@ import {
 import { previewApplicationIdentityLabel } from "@local/vibe64-core/shared/previewIdentity";
 import { vibe64SessionDebugError, vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { createPreviewIdentityCommandRunner } from "./previewIdentityCommand.js";
+import { sessionExecutionView } from "./sessionExecutionView.js";
 
 function previewAuthForLaunchTerminal(terminal = {}, options = {}) {
   const {
@@ -212,11 +213,12 @@ function previewIdentityCommandRunnerForLaunchTerminal({
   if (!previewAuthIdentityAvailable(previewAuth || {})) {
     return null;
   }
-  const runner = (runtimeConfigEnv) => createPreviewIdentityCommandRunner({
-    allowedRoots: [
-      context.sessionSourceRoot,
-      capability.sourceRoot
-    ].filter(Boolean),
+  const allowedRoots = [context.sessionSourceRoot, capability.sourceRoot].filter(Boolean);
+  // Its unit sees the session's source and the folders of the managed resources of the Env it runs with, and nothing
+  // else of the daemon's state (sessionExecutionView.js): a command that signs a person in through the app's own .env
+  // opens the database the launch's Env names.
+  const runner = ({ environment: runtimeConfigEnv, resourceFolders }) => createPreviewIdentityCommandRunner({
+    allowedRoots,
     capability,
     env: previewAuthEnvironment({
       ...previewAuth,
@@ -229,15 +231,16 @@ function previewIdentityCommandRunnerForLaunchTerminal({
     runtimes: capability.runtimes,
     session: context.session || {},
     sourceRoot: capability.sourceRoot,
-    targetHref
+    targetHref,
+    view: sessionExecutionView({ resourceFolders, write: allowedRoots })
   });
   if (terminal.metadata.outputDataMode !== "test") {
     // Identity exchange is a host-to-app protocol invocation, not another app
     // launch. It needs only the one-time exchange secret and its declared
     // aliases. Loading the complete project environment here can provision or
     // inspect managed resources (notably a session database) while the user is
-    // waiting on a ten-second UI interaction.
-    return runner({});
+    // waiting on a ten-second UI interaction. Its resources' folders are those the launch's context read.
+    return runner({ environment: {}, resourceFolders: context.resourceFolders });
   }
   // On a test-data target the command's own process gets the target's test database in every name the Stack's
   // databases bind, as the target's browser suite does (browserSuiteDatabaseEnvironment.js), so a command that opens
@@ -245,6 +248,7 @@ function previewIdentityCommandRunnerForLaunchTerminal({
   return async (selection) => runner(await context.project.runInProjectContext(context.projectSlug, () => (
     context.project.projectInspectionEnvironment({
       browserSuiteData: "test",
+      includeResourceFolders: true,
       sessionId: terminal.metadata.sessionId,
       target: "preview"
     })

@@ -264,7 +264,7 @@ function createSessionArchivePublishing({
           rootPaths.closingSessionsRoot,
           stagedRoot
         ],
-        cwd: state.normalizedProjectContextRoot,
+        cwd: rootPaths.closingSessionsRoot,
         execution: ARCHIVE_EXECUTIONS.write
       });
       if (!tarResult.ok) {
