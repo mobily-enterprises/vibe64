@@ -92,12 +92,13 @@ function createServiceAssistantPreparation({
   }
 
   /**
-   * Refreshes the project's agent skills and integrations when Genesis reports them missing or outdated.
+   * Refreshes the project's agent skills and integrations when Genesis reports them missing or outdated. Genesis
+   * reports the copies Git ignores (its own, a local cache) apart, as `ignored`, so stale ones are refreshed too.
    */
   async function refreshAgentGuidance(sessionId, projectRoot) {
     const inspection = await inspectAgentSkills({ projectRoot });
     const guidance = await inspectGenesisAgentIntegrations({ projectRoot });
-    const refreshSkills = ["missing", "outdated"].includes(inspection.status);
+    const refreshSkills = ["missing", "outdated"].includes(inspection.status) || inspection.ignored === "stale";
     if (!refreshSkills && guidance.status === "current") return;
     const result = await project.runProjectSourceExclusive(
       async () => {

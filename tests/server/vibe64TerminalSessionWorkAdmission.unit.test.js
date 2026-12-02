@@ -280,8 +280,10 @@ async function terminalServiceFixture(t, lock, {
 // that serves other ones is Genesis's own source, which stands in for that older release while it
 // syncs the project, then goes. The project keeps the older genesis-project skill as managed. A Genesis
 // never downgrades copies a newer one recorded writing (the manifest's genesisVersion), so the
-// project's copies first read as written before Genesis recorded its release.
-async function outdatedSkillFixture(projectRoot) {
+// project's copies first read as written before Genesis recorded its release. Genesis's init ignores
+// its own copies, a local cache inspection reports apart (`ignored: "stale"`); a project that still
+// commits them (`tracked`) has an outdated source copy instead.
+async function outdatedSkillFixture(projectRoot, { tracked = false } = {}) {
   await execFileAsync("git", ["init", "--quiet"], { cwd: projectRoot });
   await initializeGenesisProject({ projectRoot });
   const skillPath = path.join(projectRoot, ".agents/skills/genesis-project/SKILL.md");
@@ -298,7 +300,9 @@ async function outdatedSkillFixture(projectRoot) {
   await rm(olderSkills, { recursive: true });
   await rm(path.join(projectRoot, "package.json"));
   assert.equal(await readFile(skillPath, "utf8"), original);
-  assert.equal((await inspectGenesisSkills({ projectRoot })).status, "outdated");
+  if (tracked) await execFileAsync("git", ["add", "--force", "--", ".agents/skills/genesis-project/SKILL.md"], { cwd: projectRoot });
+  const { status, ignored } = await inspectGenesisSkills({ projectRoot });
+  assert.deepEqual({ status, ignored }, tracked ? { status: "outdated", ignored: "current" } : { status: "current", ignored: "stale" });
   return { skillPath, original, expected };
 }
 
@@ -542,7 +546,7 @@ test("native retirement reads no archive to learn its status, and works inside t
   assert.match(await f.runtime.store.readArtifact("session-1", "native/ses_second.chat.jsonl"), /Native-only question/u);
 });
 
-for (const kind of ["main", "temporary", "goal"]) test(`${kind} assistant work refreshes skills under both write locks and preserves source customization`, async (t) => {
+for (const [kind, tracked] of [["main", false], ["temporary", false], ["goal", false], ["main", true]]) test(`${kind} assistant work refreshes ${tracked ? "tracked" : "ignored"} Genesis skill copies under both write locks and preserves the project's own skills`, async (t) => {
   const provider = kind === "temporary" ? await controllerHarness({
     withCommandBoundary: true,
     beforePrompt() { throw new Error("This fixture does not perform inference."); }
@@ -579,22 +583,31 @@ for (const kind of ["main", "temporary", "goal"]) test(`${kind} assistant work r
     });
   }
   const projectRoot = session.metadata.source_path;
-  const { skillPath, expected } = await outdatedSkillFixture(projectRoot);
+  const { skillPath, expected } = await outdatedSkillFixture(projectRoot, { tracked });
   const pluginPath = path.join(projectRoot, ".opencode/plugins/genesis-project-guidance.js");
   const expectedPlugin = await readFile(pluginPath, "utf8");
   await writeFile(pluginPath, "// Outdated generated adapter\n");
   const claudePath = path.join(projectRoot, ".claude/settings.json");
   const expectedClaude = await readFile(claudePath, "utf8");
   await rm(claudePath);
-  const customPath = path.join(projectRoot, ".agents/skills/genesis-program/SKILL.md");
-  const custom = `${await readFile(customPath, "utf8")}\nKeep the project's custom rule.\n`;
+  // Genesis's own copies are always Genesis's, so an edited one is replaced; a project names its own skills
+  // otherwise, and Genesis never touches those.
+  const editedPath = path.join(projectRoot, ".agents/skills/genesis-program/SKILL.md");
+  const expectedEdited = await readFile(editedPath, "utf8");
+  await writeFile(editedPath, `${expectedEdited}\nAn edit Genesis replaces.\n`);
+  const customPath = path.join(projectRoot, ".agents/skills/shop-checkout/SKILL.md");
+  const custom = "---\nname: shop-checkout\ndescription: The project's own checkout rules.\n---\n\nKeep the project's custom rule.\n";
+  await mkdir(path.dirname(customPath), { recursive: true });
   await writeFile(customPath, custom);
   let sourceWrites = 0;
+  let refreshedInsideLocks = false;
   project.runProjectSourceExclusive = async (operation, options) => {
     assert.equal(lock.held, true);
     assert.equal(options.operation, "sync-agent-skills");
     sourceWrites += 1;
-    return operation();
+    const result = await operation();
+    refreshedInsideLocks = lock.held && await readFile(skillPath, "utf8") === expected;
+    return result;
   };
 
   // The original controlled provider rejects inference; preparation is deterministic.
@@ -606,7 +619,9 @@ for (const kind of ["main", "temporary", "goal"]) test(`${kind} assistant work r
       : service.sendAgentMessage(session.sessionId, { message: "Continue." }, { engineId: "opencode" });
   await send().catch(() => null);
   assert.equal(sourceWrites, 1);
+  assert.equal(refreshedInsideLocks, true);
   assert.equal(await readFile(skillPath, "utf8"), expected);
+  assert.equal(await readFile(editedPath, "utf8"), expectedEdited);
   assert.equal(await readFile(pluginPath, "utf8"), expectedPlugin);
   assert.equal(await readFile(claudePath, "utf8"), expectedClaude);
   assert.equal(await readFile(customPath, "utf8"), custom);
@@ -881,14 +896,15 @@ test("an agent integration file Genesis cannot read is noticed once per conversa
   assert.equal(await readFile(path.join(projectRoot, ".claude/settings.json"), "utf8"), "{ \"hooks\": ");
 });
 
-test("assistant inspection and active-turn steering leave outdated skills untouched", async (t) => {
+test("assistant inspection and active-turn steering leave outdated source skills untouched", async (t) => {
   const lock = agentWriteLockHarness();
   const { service, session, project } = await terminalServiceFixture(t, lock, {
     opencodeTerminalController: {
       createServerProcess() { throw new Error("The test does not start an AI provider."); }
     }
   });
-  const { skillPath, original } = await outdatedSkillFixture(session.metadata.source_path);
+  // Copies Git tracks are source, which only a prepared refresh under the source lock writes.
+  const { skillPath, original } = await outdatedSkillFixture(session.metadata.source_path, { tracked: true });
   let sourceWrites = 0;
   project.runProjectSourceExclusive = async () => {
     sourceWrites += 1;

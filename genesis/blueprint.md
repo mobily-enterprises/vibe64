@@ -886,11 +886,12 @@ remain Vibe64 turn orchestration; Genesis does not route those turns. For a new 
 what the person wants to make, who it is for, and the first useful outcome, then
 asks before selecting any technology.
 Before starting foreground assistant work in an idle session, Vibe64 refreshes
-outdated unmodified Genesis skills and missing or outdated agent integrations
-through Genesis's own synchronization. Generated Claude settings preserve
-user-owned settings and unrelated hooks. Codex receives the complete session
-guide without truncating its skills or managed-operation rules.
-Customized skills are preserved and changes remain visible in the source diff.
+missing or outdated Genesis skills, the copies Git ignores included, and missing
+or outdated agent integrations through Genesis's own synchronization. Generated
+Claude settings preserve user-owned settings and unrelated hooks. Codex receives
+the complete session guide without truncating its skills or managed-operation rules.
+Genesis's own skill copies are always Genesis's; the project's own skills are
+preserved, and changes to copies the project commits remain visible in the source diff.
 Incomplete project setup declarations defer this automatic refresh so people can
 continue chatting with the assistant to repair them.
 Pending host-managed resources also leave starter selection, project inspection,
