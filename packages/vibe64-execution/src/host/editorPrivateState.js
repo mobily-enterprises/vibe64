@@ -19,6 +19,8 @@
 // which the editor alone installs, in its own process, and runs itself with tokens and keys at hand, so no session may
 // write them; a Stage 1 build (Packaging's buildApk.js, run as a job) runs them. A job unit sees the private state as
 // an empty read-only folder of its own with the toolchains bound back read-only, and nothing else of it.
+// A build job (privateBuilds.js) also gets its own build folder back, writable, where the private builds are in the
+// private state.
 
 import { lstatSync } from "node:fs";
 import path from "node:path";
@@ -93,16 +95,17 @@ function editorPrivateStateLines(owner = {}) {
 
 /**
  * The lines that keep the daemon's private state from a unit, by its kind: a job unit's show it the publishing
- * toolchains alone, read-only, while they are a plain folder of the daemon's (a link there is refused); every other
- * unit's hide it whole (editorPrivateStateLines).
+ * toolchains, read-only, while they are a plain folder of the daemon's (a link there is refused), and a build job's its
+ * own build folder (`bound`, privateBuilds.js), writable, alone of it; every other unit's hide it whole
+ * (editorPrivateStateLines).
  * @param {{ home?: string, uid: number }} owner the workspace daemon's account
- * @param {{ job?: boolean }} unit
+ * @param {{ job?: boolean, bound?: string[] }} unit `bound`: the lines that bind its build folder back
  */
-function editorPrivateStateUnitLines(owner, { job = false } = {}) {
-  const toolchains = job ? publishingToolchainsLines(owner) : [];
+function editorPrivateStateUnitLines(owner, { job = false, bound = [] } = {}) {
+  const binds = [...(job ? publishingToolchainsLines(owner) : []), ...bound];
   const lines = editorPrivateStateLines(owner);
-  if (!toolchains.length) return lines;
-  return [...lines.slice(0, -1), `TemporaryFileSystem=${editorPrivateStateRoot(owner)}:ro`, ...toolchains];
+  if (!binds.length) return lines;
+  return [...lines.slice(0, -1), `TemporaryFileSystem=${editorPrivateStateRoot(owner)}:ro`, ...binds];
 }
 
 function publishingToolchainsLines(owner) {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { lstat, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { backoffPauses, deployError, retryable } from "./failures.js";
@@ -15,8 +15,9 @@ import { reporterOf } from "./report.js";
 // waited for its signature). Building runs the line's command at the saved commit through the host's runner, which
 // gives it V64_COMMIT, V64_RELEASE_KEY (the fingerprint of the release key the person chose), V64_RELEASE_SETTINGS (the
 // plain settings the release sends, the Production Env's: one JSON object of names and text, `{}` for none) and
-// V64_RELEASE_DIR (a folder of its own), and must leave there output.tar and manifest.json, which are checked against
-// each other and the key. A release that sends settings must fix each in its own declaration at exactly the value given
+// V64_RELEASE_DIR (a folder of its own, which the host keeps where no session reaches), and must leave there output.tar
+// and manifest.json, each a plain file of its own (a link, or a file with another name elsewhere, is refused: what is
+// hashed must be what it left there), which are checked against each other and the key. A release that sends settings must fix each in its own declaration at exactly the value given
 // (the provider's releaseSettingsProblem), so the release key signs them with the rest; a secret, or a setting the
 // provider's installation's operator alone sets, is refused before anything is built and again in the release built,
 // by the provider's own marks, naming where the provider sets it (the owner's decision of 30 Nov 2026: every secret is
@@ -84,6 +85,19 @@ async function fileSize(file) {
   }
 }
 
+/**
+ * What a file the release's command left is: "plain" (a file of its own: no link, and no other name of it elsewhere,
+ * which could change it after it is hashed), "other", or null when there is none. @param {string} file
+ */
+async function leftFile(file) {
+  try {
+    const found = await lstat(file);
+    return found.isFile() && found.nlink === 1 ? "plain" : "other";
+  } catch {
+    return null;
+  }
+}
+
 /** A file's bytes, or null when it is gone. @param {string} file */
 async function bytesOrNull(file) {
   try {
@@ -112,6 +126,11 @@ function sentSettings(given) {
  * @param {{ vps: string, app: string, settings: Record<string, string> }} sends what it sends, and to which app
  */
 async function releaseFiles(adapter, releaseDir, key, { vps, app, settings }) {
+  for (const name of [MANIFEST_FILE, OUTPUT_FILE]) {
+    if (await leftFile(path.join(releaseDir, name)) === "other") {
+      return { problem: `The release's command left ${name} in V64_RELEASE_DIR as a link, or a file with another name: it must leave a plain file of its own.` };
+    }
+  }
   const manifestBytes = await bytesOrNull(path.join(releaseDir, MANIFEST_FILE));
   if (!manifestBytes) return { problem: `The release's command left no ${MANIFEST_FILE} in V64_RELEASE_DIR.` };
   const outputFile = path.join(releaseDir, OUTPUT_FILE);

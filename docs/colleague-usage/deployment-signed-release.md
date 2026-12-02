@@ -32,7 +32,11 @@ staging.
   `output.tar` and `manifest.json`, the manifest naming that key, as the
   provider's own release tooling writes them (for mobilynet, a prebuilt
   release, whose `release/signed-release.sh` writes the settings into the
-  release). It never sets those four names and serves nothing.
+  release), each a plain file, not a link to one elsewhere. It never sets those
+  four names and serves nothing. On a managed host the checkout, that folder
+  and the command's `TMPDIR` are in a folder no session reaches, so nothing a
+  session does changes what the owner signs: the command builds from its own
+  checkout, not from a session's folders.
 - The line belongs to the whole Deployment, above any `### Service` heading,
   and never beside `- Production: managed by`: Production is released one way.
 

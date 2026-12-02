@@ -1728,9 +1728,14 @@ every signed release.
 The host's runner (`build`) runs the line's command at the commit in a checkout
 of its own, with `V64_COMMIT`, `V64_RELEASE_KEY`, `V64_RELEASE_SETTINGS` (the
 settings sent as one JSON object by name, `{}` for none) and `V64_RELEASE_DIR`
-(a folder it makes and answers), its output reported as it comes. What it
+(a folder it makes and answers), its output reported as it comes. The engine
+hashes what the command left there, so the host keeps that folder, and the
+checkout, where no session reaches between the checkout and the hash (a managed
+host's private builds, Execution's `privateBuilds.js`). What it
 leaves is checked before anything waits for a signature: a `manifest.json` and
-an `output.tar`, the manifest mobilynet's (`readReleaseManifest`), naming the
+an `output.tar`, each a plain file of its own (a link, or a file with another
+name elsewhere, is refused, as its other name could change after the hash), the
+manifest mobilynet's (`readReleaseManifest`), naming the
 key chosen, and the output of the size and SHA-256 it names; with settings sent,
 the output's declaration (`readReleaseDeclaration`: its first entry after the
 root folder, `mobilynet.json`, of the SHA-256 the manifest names) must declare

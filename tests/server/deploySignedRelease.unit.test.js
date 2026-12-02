@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -258,6 +258,18 @@ test("a signed release starts only for the Stack's line, one of the project's re
       writeFileSync(path.join(dir, "output.tar"), Buffer.concat([made.output, Buffer.alloc(512)]));
       writeFileSync(path.join(dir, "manifest.json"), made.manifest);
     }, /^output\.tar is \d+ bytes with the SHA-256 [0-9a-f]{64}; its manifest names \d+ bytes with [0-9a-f]{64}\.$/u],
+    // What is hashed must be what the command left there: a link, or a file with another name somewhere else (which
+    // whatever can write there could change after the hash), is refused, its target as right as it may be.
+    [(dir, made) => {
+      writeFileSync(path.join(path.dirname(dir), `${path.basename(dir)}-output.tar`), made.output);
+      symlinkSync(path.join(path.dirname(dir), `${path.basename(dir)}-output.tar`), path.join(dir, "output.tar"));
+      writeFileSync(path.join(dir, "manifest.json"), made.manifest);
+    }, /^The release's command left output\.tar in V64_RELEASE_DIR as a link, or a file with another name: it must leave a plain file of its own\.$/u],
+    [(dir, made) => {
+      writeFileSync(path.join(dir, "output.tar"), made.output);
+      writeFileSync(path.join(path.dirname(dir), `${path.basename(dir)}-manifest.json`), made.manifest);
+      linkSync(path.join(path.dirname(dir), `${path.basename(dir)}-manifest.json`), path.join(dir, "manifest.json"));
+    }, /^The release's command left manifest\.json in V64_RELEASE_DIR as a link, or a file with another name: it must leave a plain file of its own\.$/u],
     [() => {
       throw new Error("release/signed-release.sh exited with status 2");
     }, /^The release's command failed: release\/signed-release\.sh exited with status 2$/u]
