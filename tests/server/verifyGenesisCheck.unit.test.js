@@ -25,7 +25,7 @@ test("verify's Genesis step fails managed skill copies that are not the pinned G
   for (const skills of ["outdated", "missing", "customized"]) {
     assert.deepEqual(genesisCheckFailures({ ...passing, skills }), [
       `Agent Skills are ${skills}, not current: run \`npm exec --no -- genesis skills sync\` `
-        + "(the pinned Genesis, never one on PATH) and commit the refreshed .agents/skills copies."
+        + "(the pinned Genesis, never one on PATH) and commit what it changes: Genesis ignores its own copies."
     ]);
   }
 });

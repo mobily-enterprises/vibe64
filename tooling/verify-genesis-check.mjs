@@ -22,7 +22,7 @@ export function genesisCheckFailures(result) {
   if (result.skills !== "current") {
     failures.push(
       `Agent Skills are ${result.skills}, not current: run \`npm exec --no -- genesis skills sync\` `
-      + "(the pinned Genesis, never one on PATH) and commit the refreshed .agents/skills copies."
+      + "(the pinned Genesis, never one on PATH) and commit what it changes: Genesis ignores its own copies."
     );
   }
   return failures;
