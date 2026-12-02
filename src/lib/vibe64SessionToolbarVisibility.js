@@ -39,7 +39,7 @@ function splitVibe64SessionHeaderActions(available = [], slots = Infinity) {
 }
 
 /**
- * Which of the session header's status chips (messages waiting for approval, private values asked) and
+ * Which of the session header's status chips (messages waiting for approval) and
  * actions stay in the header, and which move into Session actions, in `room` (the header's width after Save, in px).
  * Everything stays while everything fits at its full width. Otherwise Session actions takes one action's room; the
  * status chips stay whole, in the header's order, while each fits beside the session names at their smallest (each

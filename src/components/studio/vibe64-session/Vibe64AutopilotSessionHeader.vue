@@ -71,30 +71,6 @@
     >
       <span class="studio-autopilot__status-label">{{ mainChatApprovals.waitingCount }} waiting</span>
     </v-chip>
-    <!-- The private values the session's AI asks for, until each is given or declined. -->
-    <v-chip
-      v-if="secretQuestions"
-      class="studio-autopilot__secret-questions-chip studio-autopilot__header-fixed"
-      :class="{ 'studio-autopilot__header-fixed--away': headerStatus.overflow.includes('secret-questions') }"
-      color="warning"
-      variant="tonal"
-      size="small"
-      prepend-icon="$passkey"
-      :aria-label="`${secretQuestions.label}. ${secretQuestions.title}`"
-      :title="secretQuestions.title"
-      data-vibe64-secret-questions
-      data-vibe64-header-status="secret-questions"
-      @click="secretQuestionsOpen = true"
-    >
-      <span class="studio-autopilot__status-label">{{ secretQuestions.label }}</span>
-    </v-chip>
-    <Vibe64SecretQuestionDialog
-      v-if="secretQuestionsOpen && props.session?.sessionId && readRefOrGetterValue(props.sessionsApiPath)"
-      :session="props.session"
-      :sessions-api-path="readRefOrGetterValue(props.sessionsApiPath)"
-      @close="secretQuestionsOpen = false"
-      @changed="props.refreshSessionData()"
-    />
     <!-- After Save, actions keep the header in priority order; the lowest move into Session actions first. -->
     <div class="studio-autopilot__header-actions">
       <v-badge
@@ -202,16 +178,6 @@
             :title="`${mainChatApprovals.waitingCount} waiting`"
             @click="revealApprovals"
           />
-          <v-list-item
-            v-if="headerStatus.overflow.includes('secret-questions')"
-            base-color="warning"
-            class="studio-autopilot__session-action-item"
-            data-vibe64-header-status-item="secret-questions"
-            prepend-icon="$passkey"
-            :subtitle="secretQuestions.title"
-            :title="secretQuestions.label"
-            @click="secretQuestionsOpen = true"
-          />
           <v-divider v-if="headerStatus.overflow.length && headerActions.overflow.length" />
           <v-list-item
             v-if="headerActions.overflow.includes('temporary-ai')"
@@ -270,7 +236,6 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import Vibe64SecretQuestionDialog from "./Vibe64SecretQuestionDialog.vue";
 import Vibe64SessionPin from "./Vibe64SessionPin.vue";
 import Vibe64SessionToolbar from "@/components/studio/vibe64-session/Vibe64SessionToolbar.vue";
 import {
@@ -281,7 +246,6 @@ import {
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { vibe64SessionSaveTarget } from "@/lib/vibe64SessionSaveTarget.js";
 import { saveWorkButtonPress } from "@/lib/vibe64SaveWorkButton.js";
-import { vibe64SecretQuestionsPresentation, vibe64SessionSecretQuestions } from "@/lib/vibe64SecretQuestions.js";
 
 // The session header: the session names, Save, this session's actions and
 // Session actions, which holds whatever does not fit.
@@ -317,9 +281,6 @@ const sessionActionsTrigger = ref(null);
 const approvalsLabel = computed(() => (
   `${mainChatApprovals.waitingCount} ${mainChatApprovals.waitingCount === 1 ? "message" : "messages"} waiting for your approval`
 ));
-// The private values the session's AI asks for: a chip while any waits, which opens their card.
-const secretQuestions = computed(() => vibe64SecretQuestionsPresentation(vibe64SessionSecretQuestions(props.session)));
-const secretQuestionsOpen = ref(false);
 const temporaryAiHasUnreadMessages = computed(() => temporaryAiWorkspace.value?.hasUnreadMessages === true);
 // Session names get the header's room first, then Save, then the status chips, then these actions in priority order;
 // whatever does not fit moves into Session actions (splitVibe64SessionHeader).
@@ -368,7 +329,7 @@ const headerActions = computed(() => headerSplit.value?.actions || { inline: hea
 const headerStatus = computed(() => headerSplit.value?.statuses || { inline: [], overflow: [] });
 // The status chips that wait in Session actions, each in the words its chip says.
 const awayStatusLabels = computed(() => headerStatus.value.overflow.map((id) => (
-  id === "approvals" ? approvalsLabel.value : secretQuestions.value?.label
+  id === "approvals" ? approvalsLabel.value : ""
 )).filter(Boolean));
 const sessionActionsMenuVisible = computed(() => headerActions.value.overflow.length + headerStatus.value.overflow.length > 0);
 const sessionActionsAttention = computed(() => awayStatusLabels.value.length > 0 ||
@@ -464,7 +425,6 @@ async function requestSessionSaveWork() {
 watch(() => [
   (props.sessionToolbar?.sessions || []).map((session) => session?.sessionName || session?.sessionId).join("\n"),
   headerActionsAvailable.value.join(),
-  secretQuestions.value?.label || "",
   saveWorkHeaderVisible.value,
   mainChatApprovals.waitingCount
 ].join("|"), () => nextTick(measureHeaderActionRoom));
@@ -546,8 +506,7 @@ watch(() => [
 }
 
 /* A status chip the header keeps is whole: splitVibe64SessionHeader keeps it only where it fits whole. */
-.studio-autopilot__approvals-chip,
-.studio-autopilot__secret-questions-chip {
+.studio-autopilot__approvals-chip {
   align-self: center;
   flex-shrink: 0;
 }

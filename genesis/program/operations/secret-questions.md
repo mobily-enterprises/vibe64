@@ -20,8 +20,8 @@ rebuilds the private workflow input the editor once had, for every AI engine.
 - `packages/vibe64-terminals/src/server/agentSessionCommand.js`
 - `packages/vibe64-project/src/server/projectArchive.js`
 - `src/lib/vibe64SecretQuestions.js`
-- `src/components/studio/vibe64-session/Vibe64SecretQuestionDialog.vue`
-- `src/components/studio/vibe64-session/Vibe64AutopilotSessionHeader.vue`
+- `src/components/studio/vibe64-session/Vibe64SecretQuestions.vue`
+- `src/components/studio/vibe64-session/Vibe64AutopilotChat.vue`
 - `tests/server/secretQuestions.unit.test.js`
 - `tests/client/secretQuestions.vitest.js`
 - `docs/colleague-usage/secret-questions.md`
@@ -82,7 +82,8 @@ Preview and agents, whether they started before the value was given or after,
 see none of it, and the session's own commands read its values by the path the
 AI is told. An AI that prints the file puts the value in its own transcript.
 
-The header shows **Private value asked** (or **N private values asked**) while
-any waits; its card lists each with its label, a masked field
-(`autocomplete="new-password"`), **Give** and **Decline**, and says Production
-values go only into the Production Env form.
+Each value waiting is a card in the session's chat above the message box, beside
+a host's questions: its name and label, a masked field
+(`autocomplete="new-password"`), **Decline** and **Give**, and the line that
+Production values go only into the Production Env form. The card stays until the
+value is given or declined; the session header shows nothing of it.

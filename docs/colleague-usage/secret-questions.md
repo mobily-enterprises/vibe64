@@ -2,21 +2,20 @@
 
 Sometimes a session's AI needs a private value for its own work: a password, a
 token or a key, such as a test account's password or an API token for a tool it
-runs. It never asks you to paste one into the chat. It asks on a card instead,
-and what you give goes to a private file for that session's AI, never into the
-chat, the session's history, its logs or Git.
+runs. It never asks you to paste one as a message. It asks on a card in the
+chat instead, and what you give goes to a private file for that session's AI,
+never into the chat, the session's history, its logs or Git.
 
 ## Where it shows
 
-While the shown session waits for a value, its header shows a **Private value
-asked** chip beside Save (**2 private values asked** for two, and so on), or
-lists it in **Session actions** when the header is too narrow.
-Select the chip to open **Private values asked**.
+While the shown session waits for a value, its chat shows a card for it above
+the message box, one card for each value: **The AI asks for** and the value's
+name. Nothing about it appears in the session's header.
 
 ## Give or decline a value
 
-**Private values asked** lists each value the AI asks for: its name (such as
-`STRIPE_TEST_KEY`) and what it is and what the AI needs it for.
+Each card shows the value's name (such as `STRIPE_TEST_KEY`), what it is and
+what the AI needs it for, and a masked field to type it into.
 
 - **Give**: type or paste the value into its masked field and select **Give**,
   or press Enter in the field. The AI is told at once while it works, or with
@@ -24,7 +23,8 @@ Select the chip to open **Private values asked**.
   holds it, never the value. The field forgets the value once it is given.
 - **Decline**: the AI is told you declined, and carries on without it or tells
   you what it blocks.
-- **Close**: leaves the values waiting; the chip stays.
+
+A card stays in the chat until you give or decline its value.
 
 A value holds up to 16 KiB, on one line. An empty value is refused: decline
 instead. If a send fails, the field keeps what you typed, to try again.
@@ -62,5 +62,5 @@ renewed session asks again if it still needs one.
 ## What Colleague can do
 
 Colleague can ask for a value on a session's card for that session's AI,
-explain the card and point at the header's chip. It never sees a value, and
+explain the card and point at it in the session's chat. It never sees a value, and
 never gives or declines one: you do that yourself, on desktop and mobile alike.

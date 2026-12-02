@@ -29,7 +29,7 @@ const SESSION_NAMES = [
 ];
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
-// Two private values asked ("2 private values asked").
+// Two private values asked: cards in the chat, never in the header.
 const SECRET_QUESTIONS = { schema: "vibe64.secret-questions.v1", questions: [
   { name: "PAYMENTS_API_KEY", label: "The payment provider's sandbox key", state: "asked", askedAt: minutesAgo(5), askedBy: "agent" },
   { name: "MAPS_API_KEY", label: "The maps service's key", state: "asked", askedAt: minutesAgo(4), askedBy: "agent" }
@@ -60,8 +60,8 @@ function session(index: number) {
 }
 
 // The fullest editor: a long project name on a local checkout with a GitHub repository (its branch control, Create
-// pull request), and three sessions with long names, each with its GitHub actor, two private values asked, three
-// messages waiting for the owner's approval and every session action.
+// pull request), and three sessions with long names, each with its GitHub actor, two private values asked (in the chat),
+// three messages waiting for the owner's approval and every session action.
 async function mockFullestEditor(page: Page) {
   await mockProjectGateReady(page);
   // The project's slug is its name in the app bar.
@@ -182,11 +182,13 @@ for (const width of WIDTHS) {
       await expect(chat.or(showChat).first()).toBeVisible();
       if (await showChat.isVisible()) await showChat.click();
       await expect(chat).toBeVisible();
-      // The fullest contents are all shown: three sessions, the GitHub actor, the private values asked and the messages
-      // waiting for approval.
+      // The fullest contents are all shown: three sessions, the GitHub actor and the messages waiting for approval; the
+      // private values asked are cards in the chat, and nothing of them is in the header.
       await expect(header.locator(".studio-ai-sessions__tab")).toHaveCount(3);
       await expect(page.locator("#studio-home-shell-github-actor .studio-home-shell-session-github-actor")).toBeVisible();
-      await expect(header.locator("[data-vibe64-secret-questions]")).toHaveAttribute("aria-label", /^2 private values asked\./u);
+      await expect(page.locator("[data-vibe64-secret-question]")).toHaveCount(2);
+      await expect(page.getByLabel("Value for PAYMENTS_API_KEY")).toBeVisible();
+      await expect(header).not.toContainText(/private value/iu);
       await expect(header.locator(".studio-autopilot__approvals-chip")).toHaveAttribute("aria-label", "3 messages waiting for your approval");
       await page.screenshot({ path: info.outputPath(`header-${width}-${scheme}.png`), animations: "disabled" });
       expect.soft({ width, scheme, misfits: await headerMisfits(page) }).toEqual({ width, scheme, misfits: [] });
@@ -208,12 +210,12 @@ for (const width of WIDTHS) {
       }
       // A status chip the header has no room for waits in Session actions, whose name says so and whose menu opens it.
       const away: string[] = [];
-      for (const status of ["approvals", "secret-questions"]) {
+      for (const status of ["approvals"]) {
         if (!await header.locator(`[data-vibe64-header-status=${status}]`).isVisible()) away.push(status);
       }
       if (away.length) {
         const sessionActions = header.getByRole("button", { name: /^Session actions/u });
-        await expect(sessionActions).toHaveAccessibleName(/^Session actions: .*(waiting for your approval|private values)/u);
+        await expect(sessionActions).toHaveAccessibleName(/^Session actions: .*waiting for your approval/u);
         await sessionActions.click();
         for (const status of away) {
           await expect(page.locator(`.v-overlay--active [data-vibe64-header-status-item=${status}]`)).toBeVisible();

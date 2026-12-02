@@ -68,6 +68,13 @@
           :sessions-api-path="readRefOrGetterValue(props.sessionsApiPath)"
           @changed="props.refreshSessionData()"
         />
+        <!-- The private values the session's AI asks for, until the person gives or declines each. -->
+        <Vibe64SecretQuestions
+          v-if="props.session?.sessionId && readRefOrGetterValue(props.sessionsApiPath) && !props.sessionSelectionArchived"
+          :session="props.session"
+          :sessions-api-path="readRefOrGetterValue(props.sessionsApiPath)"
+          @changed="props.refreshSessionData()"
+        />
         <Vibe64NextStep
           :step="nextStep"
           :request="routingRequest"
@@ -263,6 +270,7 @@ import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedba
 import Vibe64AgentPlanUsage from "@/components/studio/vibe64-session/Vibe64AgentPlanUsage.vue";
 import Vibe64NextStep from "./Vibe64NextStep.vue";
 import Vibe64ProblemConsents from "./Vibe64ProblemConsents.vue";
+import Vibe64SecretQuestions from "./Vibe64SecretQuestions.vue";
 import Vibe64WorkPlan from "./Vibe64WorkPlan.vue";
 import Vibe64ChatModeControls from "./Vibe64ChatModeControls.vue";
 import Vibe64SessionAssistantMenu from "@/components/studio/vibe64-session/Vibe64SessionAssistantMenu.vue";

@@ -2148,8 +2148,8 @@ service policy. A goal read can target a retained Codex or Claude goal while the
 visible chat uses OpenCode; its native capability remains `goals: false`.
 
 The session header gives its room to session names first, then Save, which never
-leaves the header, then the status chips (messages waiting for approval,
-private values asked). Temporary AI, Renew session, Pin session, Pull request and
+leaves the header, then the status chips (messages waiting for approval; a
+private value asked is a card in the chat, never a chip). Temporary AI, Renew session, Pin session, Pull request and
 Prepare workspace follow in that priority; when the pane is too narrow, the
 lowest-priority actions move into Session actions first. Header actions are JSKIT's
 40 px icon buttons with 48 px touch targets; the name strip's room counts 42 px for

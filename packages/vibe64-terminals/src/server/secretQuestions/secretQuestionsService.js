@@ -15,7 +15,7 @@ import { removeSecretFile, secretFilePath, writeSecretFile } from "./secretFiles
 // asks the person for a private value by name; the person gives it, which writes it to the session's private file
 // (secretFiles.js) and tells the main chat's AI the file's path, or declines, which tells the AI that. The AI forgets a
 // value it no longer needs. The requests are the session's metadata, changed one at a time per session and published
-// so its header shows them at once; the timeline records each change by name. A value is never kept anywhere else:
+// so its chat shows them at once; the timeline records each change by name. A value is never kept anywhere else:
 // not in the metadata, the chat, the timeline, a log or an answer.
 
 const CHANGED = Object.freeze({ reason: "secret-questions-changed", payload: Object.freeze({ clientRefresh: Object.freeze({ includeList: true }) }) });
@@ -153,7 +153,7 @@ function createSecretQuestionsService({ project, publishSessionChanged, noteMain
   }
 
   /**
-   * Asks the person for a private value by name: the session's header shows the card until they give or decline it.
+   * Asks the person for a private value by name: the session's chat shows its card until they give or decline it.
    * Asking again for a name still waiting changes its label; a declined name may be asked again; a given one is
    * forgotten first.
    * @param {string} sessionId

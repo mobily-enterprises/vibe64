@@ -111,8 +111,8 @@ list **Status**, **Assistant**, **Model**, **Work**, **Saves to**, **Session**,
 AI needs something it can't fix itself, it raises a problem and tells you in its
 reply; a host's question about it is a card in the session's chat (see
 [Problems the AI raises](raised-problems.md)). While the session's AI waits
-for a private value, such as a password or token, its header shows a **Private
-value asked** chip (see [Private values a session asks for](secret-questions.md)).
+for a private value, such as a password or token, its chat shows a card for it
+above the message box (see [Private values a session asks for](secret-questions.md)).
 **Saves to**
 always names where that session's **Save** puts its work: the repository in
 short form (`owner/name` for GitHub, the project's short name for Vibe64 Git,
