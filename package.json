@@ -115,7 +115,7 @@
     "@fastify/static": "^10.1.4",
     "@fastify/websocket": "^11.2.0",
     "@fontsource-variable/roboto": "^5.3.0",
-    "@jskit-ai/assistant-core": "0.2.112",
+    "@jskit-ai/assistant-core": "0.2.114",
     "@jskit-ai/connector-google-calendar": "0.2.67",
     "@jskit-ai/connectors-catalog": "0.2.72",
     "@jskit-ai/connectors-core": "0.2.67",
@@ -179,11 +179,11 @@
     "ws": "^8.20.1"
   },
   "devDependencies": {
-    "@jskit-ai/agent-docs": "0.1.391",
+    "@jskit-ai/agent-docs": "0.1.393",
     "@jskit-ai/auth-web": "0.2.78",
     "@jskit-ai/config-eslint": "0.1.256",
-    "@jskit-ai/jskit-catalog": "0.2.143",
-    "@jskit-ai/release": "0.1.18",
+    "@jskit-ai/jskit-catalog": "0.2.145",
+    "@jskit-ai/release": "0.1.19",
     "@playwright/test": "1.61.1",
     "@typescript-eslint/eslint-plugin": "8.72.2",
     "@typescript-eslint/parser": "8.72.2",
@@ -208,6 +208,18 @@
     },
     "@fastify/static": {
       "glob": "^14.0.6"
+    },
+    "@fastify/websocket": {
+      "ws": "^8.23.0"
+    },
+    "engine.io-client": {
+      "ws": "^8.23.0"
+    },
+    "openai": {
+      "ws": "^8.23.0"
+    },
+    "@local/vibe64-runtime": {
+      "ws": "^8.23.0"
     }
   }
 }
