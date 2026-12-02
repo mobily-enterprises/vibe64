@@ -19,3 +19,9 @@ server.bundle.mjs
 /.genesis/machine-city.json
 /.genesis/program-city.json
 /.genesis/call-web.json
+
+# Genesis writes its own Agent Skill copies here, from the Genesis that runs it; genesis skills sync regenerates them
+/.agents/skills/genesis-*/
+/.agents/skills/.genesis-managed.json
+/.claude/skills/genesis-*
+/.opencode/plugins/genesis-project-guidance.js

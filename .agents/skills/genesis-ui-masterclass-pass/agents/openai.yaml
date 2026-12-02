@@ -1,4 +1,0 @@
-interface:
-  display_name: "Genesis UI masterclass pass"
-  short_description: "Rebuild the whole UI and UX to the design system's standard, on request only"
-  default_prompt: "Use $genesis-ui-masterclass-pass to UI masterclass pass the whole app."
