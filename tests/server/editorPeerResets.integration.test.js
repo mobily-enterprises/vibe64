@@ -26,6 +26,8 @@ const BROWSER_LIFECYCLE_PATH = "/api/studio/browser-lifecycle/ws";
 const UPGRADE_WARNING = "vibe64.server.upgrade_socket_error";
 // How long a reset that the editor handles in silence gets to reach it: a loopback reset takes well under a millisecond.
 const RESET_SETTLE_MS = 200;
+// How long a reset the editor logs gets to reach its log before the case fails, naming what it waited for.
+const RESET_LOG_MS = 10_000;
 // The case that waits on Linux's TCP socket table (/proc/net/tcp) runs on Linux only.
 const linux = { skip: process.platform !== "linux" };
 
@@ -223,7 +225,11 @@ async function startEditor(t, root) {
       await Promise.race([exited, delay(RESET_SETTLE_MS)]);
     },
     async untilEndedOr(check) {
-      await waitFor(() => exit !== null || check());
+      const deadline = Date.now() + RESET_LOG_MS;
+      await waitFor(() => {
+        assert.ok(Date.now() < deadline, `the editor neither ended nor logged the reset in ${RESET_LOG_MS} ms:\n${report()}`);
+        return exit !== null || check();
+      });
     },
     async stop() {
       if (exit) return exit;

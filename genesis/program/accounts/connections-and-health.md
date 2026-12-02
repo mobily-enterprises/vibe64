@@ -208,10 +208,12 @@ editor: Node takes its own error listener off a WebSocket upgrade's connection
 before it hands it over, and a route's handler adds one only at its handshake,
 after every Fastify hook (a host's sign-in check among them), so `server.js`
 gives every upgrade's connection a listener before any handler sees it
-(`server/lib/upgradeSocketErrors.js`). A reset before a handler has taken the
-connection is logged at warn (`vibe64.server.upgrade_socket_error`, with the
-address's path, never its query) and the connection is destroyed; a taken one is
-its handler's to close. Every request's wait is visible from its arrival
+(`server/lib/upgradeSocketErrors.js`). A reset before the editor has written
+anything on the connection (no handshake, no refusal) is logged at warn
+(`vibe64.server.upgrade_socket_error`, with the address's path, never its query),
+judged from the connection's own written bytes, never from which libraries'
+error listeners it carries; the connection is destroyed either way, and an
+answered one is its handler's to close. Every request's wait is visible from its arrival
 (`server/lib/slowRequestLog.js`): an answer that starts five seconds or more
 after its request arrived logs `vibe64.server.slow_answer`, and a request whose
 client closed before its answer (the hosted edge's minute, a closed page) logs
