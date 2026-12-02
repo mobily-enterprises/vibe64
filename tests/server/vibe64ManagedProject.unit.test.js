@@ -123,7 +123,18 @@ test("managed projects begin as one canonical technology-neutral Genesis commit"
   assert.match(stack, /## Components/u);
   assert.doesNotMatch(stack, /- `jskit`/u);
   assert.equal(files.includes("genesis/engineering.md"), true);
-  assert.equal(files.includes(".opencode/plugins/genesis-project-guidance.js"), true);
+  // Genesis's own Agent Skill copies are regenerated in every working copy, like node_modules: the commit carries
+  // the ignore block, never the copies.
+  const ignore = (await execFileAsync("git", [
+    "--git-dir", initialized.repositoryPath, "show", "main:.gitignore"
+  ])).stdout.split("\n");
+  for (const line of [
+    "/.agents/skills/genesis-*/",
+    "/.agents/skills/.genesis-managed.json",
+    "/.claude/skills/genesis-*",
+    "/.opencode/plugins/genesis-project-guidance.js"
+  ]) assert.equal(ignore.includes(line), true, line);
+  assert.deepEqual(files.filter((file) => /^(\.agents\/skills\/(genesis-|\.genesis-managed\.json)|\.claude\/skills\/genesis-|\.opencode\/plugins\/genesis-project-guidance\.js$)/u.test(file)), []);
   assert.equal(files.includes("package.json"), false);
   assert.deepEqual(await readdir(namespaceRoot), []);
   assert.deepEqual(await readdir(path.join(projectRuntimeRoot, "tmp")), []);
