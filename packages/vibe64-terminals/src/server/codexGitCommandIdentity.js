@@ -1,9 +1,11 @@
 // Who the AI's commits name, and what a push of the AI's may publish besides.
 //
 // The AI's commits in the source and its connected copies name the person who last spoke in the session: the
-// session's recorded Git actor. Their name and email are the person's own Git config, read as that person in their
-// own account (commitAuthorOptions, as Save reads it), or else a stand-in made from their Vibe64 account, never config
-// the AI can write (the repository's, or its own account's). Real Git in the session takes it at command scope
+// session's recorded Git actor. Where each person has their own account (user account mode), their name and email
+// are the person's own Git config, read as that person in their own account (commitAuthorOptions, as Save reads it),
+// or else a stand-in made from their Vibe64 account, never config the AI can write (the repository's, or its own
+// account's). On a single account (one person, the AI running as them) they are that account's own Git config, as Git
+// reads it in the repository, as Save's are. Real Git in the session takes it at command scope
 // (codexGitCommandLocal.js). The session runs as the editor's own account, so nothing stops it naming someone else:
 // a push that carries the session's GitHub token publishes only commits that name people the session's commits have
 // named (gitPushCheck.js).
@@ -13,7 +15,14 @@
 // spoke, as now, and the first command of theirs records them before any push reads the record.
 
 import { normalizeText } from "@local/vibe64-execution/server/normalize";
-import { fallbackGitIdentity, resolveGithubHomeForStoredActor } from "@local/vibe64-execution/server";
+import {
+  fallbackGitIdentity,
+  GITHUB_ACCOUNT_MODE_USER,
+  normalizeGithubAccountMode,
+  personGitConfigIdentity,
+  resolveGithubHomeForStoredActor,
+  VIBE64_GITHUB_ACCOUNT_MODE_ENV
+} from "@local/vibe64-execution/server";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { commitAuthorOptions, gatewayGitIdentityUserKey } from "./codexGitCommandOperations.js";
 import { identityKey } from "./gitPushCheck.js";
@@ -92,7 +101,25 @@ function createSessionGitIdentities({ answeredAuthors, env, logger, now = Date.n
     return author.ok === false ? { failure: author } : author.options;
   }
 
-  async function resolve({ actor, runCommand, session }) {
+  // Each person has their own account here, and the AI runs as none of them.
+  function multiPerson(actor) {
+    return actor.actorScope === GITHUB_ACCOUNT_MODE_USER ||
+      normalizeGithubAccountMode(env[VIBE64_GITHUB_ACCOUNT_MODE_ENV]) === GITHUB_ACCOUNT_MODE_USER;
+  }
+
+  async function resolve({ actor, cwd, runCommand, session }) {
+    if (!multiPerson(actor)) {
+      const own = await personGitConfigIdentity({ cwd, env });
+      if (own) {
+        return {
+          author: person(own.authorName, own.authorEmail),
+          committer: person(own.committerName, own.committerEmail),
+          ok: true,
+          options: {}
+        };
+      }
+      return standIn(session, actor, {});
+    }
     const options = await personOptions({ actor, runCommand, session });
     if (options.failure) return options.failure;
     const own = options.personGitIdentity;
@@ -100,6 +127,11 @@ function createSessionGitIdentities({ answeredAuthors, env, logger, now = Date.n
       const named = person(own.name, own.email);
       return { author: named, committer: named, ok: true, options };
     }
+    return standIn(session, actor, options);
+  }
+
+  // A stand-in made from the person's Vibe64 account, for someone with no Git name and email of their own.
+  function standIn(session, actor, options) {
     const stand = fallbackGitIdentity({
       userKey: gatewayGitIdentityUserKey(session, actor, {}),
       workspace: env.VIBE64_WORKSPACE || env.VIBE64_RUNTIME_NAMESPACE || ""
@@ -122,11 +154,11 @@ function createSessionGitIdentities({ answeredAuthors, env, logger, now = Date.n
   /**
    * Who the session's commits name now: `{ author, committer, options }`, options being what a gateway command of
    * that person's takes.
-   * @param {{ actor: object, projectSlug?: string, runCommand: Function, session: object }} request
+   * @param {{ actor: object, cwd: string, runCommand: Function, session: object }} request `cwd` is the repository's root
    */
   async function current(request) {
-    const { actor, session } = request;
-    const key = JSON.stringify([session.sessionId, actor.actorScope || "", actor.actorUserKey || ""]);
+    const { actor, cwd, session } = request;
+    const key = JSON.stringify([session.sessionId, actor.actorScope || "", actor.actorUserKey || "", cwd]);
     const at = now();
     for (const [entryKey, entry] of answers) {
       if (entry.expiresAt <= at) answers.delete(entryKey);

@@ -216,6 +216,7 @@ function localGitCommandToolHome() {
  * @param {RuntimeLogger} dependencies.logger
  * @param {() => number} [dependencies.now]
  * @param {ProjectService} dependencies.project
+ * @param {string} [dependencies.pushCheckHooksDir] the hooks a push with the token runs (gitPushCheck.js)
  * @param {typeof runVibe64Command} [dependencies.runGatewayCommand]
  */
 function createCodexGitCommandService({
@@ -226,6 +227,7 @@ function createCodexGitCommandService({
   logger,
   now = Date.now,
   project,
+  pushCheckHooksDir = PUSH_CHECK_HOOKS_DIR,
   runGatewayCommand: gatewayCommandRunner = runVibe64Command
 }) {
   const actorCredentials = createActorCredentialCache({ now });
@@ -602,7 +604,7 @@ function createCodexGitCommandService({
     stage = "identity";
     const speaker = command === "git" && operation && !GIT_READ_ONLY_OPERATIONS.has(operation) &&
       (!requiresGithubToken || ["pull", "push"].includes(operation))
-      ? await identities.current({ actor, runCommand: runWithinBudget, session })
+      ? await identities.current({ actor, cwd: commandRoot, runCommand: runWithinBudget, session })
       : null;
     if (speaker?.ok === false) return finish(speaker, { ...actor, cwd: commandCwd });
     if (command === "git" && !requiresGithubToken) return runLocally(speaker);
@@ -690,7 +692,7 @@ function createCodexGitCommandService({
       // hook's folder is named after every option of the AI's, so it outranks theirs, and the repository's hooks
       // stay off. Git skips a hook it cannot run, so a check that cannot run stops the push here.
       stage = "push-check";
-      const hookRuns = await access(path.join(PUSH_CHECK_HOOKS_DIR, "pre-push"), fsConstants.X_OK).then(() => true, () => false);
+      const hookRuns = await access(path.join(pushCheckHooksDir, "pre-push"), fsConstants.X_OK).then(() => true, () => false);
       if (!hookRuns) {
         return finish(commandFailure(
           "Vibe64's check of whose commits this push would publish cannot run here, so nothing was pushed.",
@@ -700,7 +702,7 @@ function createCodexGitCommandService({
       }
       const records = await identities.pushRecords(session);
       const operationIndex = parseGitInvocation(args).operationIndex;
-      commandArgs = [...args.slice(0, operationIndex), "-c", `core.hooksPath=${PUSH_CHECK_HOOKS_DIR}`, ...args.slice(operationIndex)];
+      commandArgs = [...args.slice(0, operationIndex), "-c", `core.hooksPath=${pushCheckHooksDir}`, ...args.slice(operationIndex)];
       checkEnv = {
         [PUSH_CHECK_ENV.known]: records.known.join(" "),
         [PUSH_CHECK_ENV.node]: process.execPath,

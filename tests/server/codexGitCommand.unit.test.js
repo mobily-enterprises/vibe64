@@ -1439,7 +1439,7 @@ test("on a single account the AI's commits name the person's own Git name and em
     const globalConfig = path.join(root, "home.gitconfig");
     await writeFile(globalConfig, "[user]\n\tname = Laptop Person\n\temail = laptop@example.test\n");
     const service = serviceForSession(session, {
-      env: { ...process.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1", HOME: root },
+      env: { ...process.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1", HOME: root, VIBE64_GITHUB_ACCOUNT_MODE: "local" },
       runGatewayCommand: runVibe64Command
     });
     const result = await service.run({ args: ["commit", "--allow-empty", "-m", "x"], command: "git", runsLocally: true, sessionId: session.sessionId });

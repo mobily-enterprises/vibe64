@@ -369,12 +369,15 @@ the agent's, whose guard may refuse Git), the place's environment with
 and its copies the identity of the person who last spoke, as `user.*`,
 `author.*` and `committer.*`, with the shell's GIT_AUTHOR_* and GIT_COMMITTER_*
 unset. That identity (`createSessionGitIdentities` in
-`codexGitCommandIdentity.js`) is the session's recorded Git actor's: their own
-Git name and email, read as them in their own account as Save reads it
+`codexGitCommandIdentity.js`) is the session's recorded Git actor's. Where each
+person has their own account (user account mode) it is their own Git name and
+email, read as them in their own account as Save reads it
 (`commitAuthorOptions`), or else a stand-in from their Vibe64 account
 (`fallbackGitIdentity`: `<user> via Vibe64`, committed by `Vibe64`), never the
 repository's config or the editor account's, which the AI can write; a read
-that fails stops the command. One answer serves 30 seconds, and every identity
+that fails stops the command. On a single account (one person, the AI running
+as them) it is that account's own Git config as Git reads it in the
+repository, as Save's is, and the stand-in only where it names nobody. One answer serves 30 seconds, and every identity
 handed out is remembered in the session's `session_git_identities` metadata,
 before the command runs. The wrapper then replaces itself with Git
 (`process.execve`; where Node lacks it, a child with the same stdio whose exit

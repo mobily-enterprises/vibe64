@@ -91,7 +91,8 @@ export {
   fallbackGitIdentity,
   GIT_IDENTITY_COMMANDS,
   globalGitConfigPaths,
-  isFallbackGitIdentityEmail
+  isFallbackGitIdentityEmail,
+  personGitConfigIdentity
 } from "./env/gitIdentityEnv.js";
 export {
   gitFailureError

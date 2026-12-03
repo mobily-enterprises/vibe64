@@ -465,5 +465,6 @@ export {
   gitIdentityEnv,
   gitIdentityEnvSync,
   globalGitConfigPaths,
-  isFallbackGitIdentityEmail
+  isFallbackGitIdentityEmail,
+  personGitConfigIdentity
 };

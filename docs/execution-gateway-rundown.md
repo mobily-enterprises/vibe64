@@ -956,9 +956,10 @@ Git binary, the place's environment, and Git config at command scope
 (`GIT_CONFIG_COUNT`, after the shell's own entries): `safe.directory`, in the
 temporary folder an empty `credential.helper`, and in the source and its copies
 the identity of the person who last spoke in the session
-(`codexGitCommandIdentity.js`): their own Git name and email, read as them as
-Save reads it, else a stand-in from their Vibe64 account, never config the AI
-can write; it is remembered in the session's metadata. The wrapper then becomes Git
+(`codexGitCommandIdentity.js`): where each person has their own account, their
+own Git name and email, read as them as Save reads it, else a stand-in from
+their Vibe64 account, never config the AI can write; on a single account, that
+account's own Git config, as Save's. It is remembered in the session's metadata. The wrapper then becomes Git
 (`process.execve`), so the command keeps the session's stdin, terminal, signals
 and exit code; it runs as the account the agent's own shell runs as, and no
 credential of the session's reaches it.
