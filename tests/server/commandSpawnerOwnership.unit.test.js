@@ -58,6 +58,11 @@ const PROCESS_STARTERS = new Map([
     uses: 1,
     why: "A plugin OpenCode loads into its own server process, inside that execution's scope, which runs a fixed Node composer with bounded output and a timeout."
   }],
+  ["packages/vibe64-terminals/src/server/gitPushCheck.js", {
+    kind: NOT_THE_EDITOR,
+    uses: 1,
+    why: "The pre-push hook Git runs on a push of the AI's that carries the session's GitHub token, its own program, which runs Git's fixed ls-remote, cat-file, fetch and log on the push's repository without a shell."
+  }],
   ["packages/vibe64-packaging/bin/vibe64-publish.js", {
     kind: NOT_THE_EDITOR,
     uses: 1,
