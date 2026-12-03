@@ -941,61 +941,55 @@ does not assemble host `PATH`, browser paths, or account homes.
 
 `packages/vibe64-terminals/src/server/codexGitCommand.js`
 
-Codex is only allowed to reach Git/GitHub through a narrow command path:
+A session's `git` and `gh` on PATH are wrappers (`codexGitCommandWrappers.js`)
+that ask the editor's Git control, over the session's socket, how to run each
+command. The service decides by the repository a command acts on, not its
+working directory alone (`codexGitCommandPlaces.js`): `-C`, `--git-dir`,
+`--work-tree`, the `GIT_DIR` and `GIT_WORK_TREE` the wrapper forwards, and what
+`init` and `clone` make. It refuses Git on anything outside the session's
+source, its connected copies and its own temporary folder, and pauses
+`git commit`, `push` and `rebase` in a planned restart's window.
 
-```js
-await runVibe64Command({
-  actor: actor.githubRequired === false ? "app" : "owner-user",
-  userKey: gatewayUserKey,
-  purpose: actor.githubRequired === false ? "codex" : "github",
-  command,
-  args,
-  cwd: cwd.cwd,
-  allowedRoots: [actor.targetRoot],
-  envPolicy: "auth",
-  gitSafeDirectories: [
-    actor.targetRoot,
-    cwd.cwd
-  ],
-  gitTransport: actor.githubRequired === false ? "none" : "github-https",
-  runtimes: ["git", "gh"],
-  session: {
-    metadata: session.metadata || {},
-    sessionId,
-    targetRoot: actor.targetRoot
-  }
-});
-```
+A local command (every Git command that does not reach GitHub) runs as real Git
+in the session. The editor answers with a plan (`codexGitCommandLocal.js`): the
+Git binary, the place's environment, and Git config at command scope
+(`GIT_CONFIG_COUNT`, after the shell's own entries): `safe.directory`, in the
+temporary folder an empty `credential.helper`, and in the source and its copies
+the identity of the person who last spoke in the session
+(`codexGitCommandIdentity.js`), read through the gateway as Save reads it and
+remembered in the session's metadata. The wrapper then becomes Git
+(`process.execve`), so the command keeps the session's stdin, terminal, signals
+and exit code; it runs as the account the agent's own shell runs as, and no
+credential of the session's reaches it.
 
-This is the path that should prevent Codex from losing GitHub credentials or
-using the wrong HOME.
-
-The service decides by the repository a command acts on, not its working
-directory alone (`codexGitCommandPlaces.js`): `-C`, `--git-dir`, `--work-tree`,
-the `GIT_DIR` and `GIT_WORK_TREE` the wrapper forwards, and what `init` and
-`clone` make. The source and each connected copy keep the request above; a
-repository in the session's temporary folder runs as plain local Git, and a
-command whose shell sets a variable that points Git at a program or config
-(`GIT_CONFIG_COUNT` with its `GIT_CONFIG_KEY_<n>`/`GIT_CONFIG_VALUE_<n>`,
-`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_GLOBAL`, `GIT_SSH_COMMAND` and the rest of
-`CODEX_GIT_COMMAND_PROGRAM_ENV_NAMES`), none of which reaches it, is refused,
-naming them, as one carrying the token is, rather than run without them (in
-the source and a connected copy, a local command runs without them and ends
-its output with one line naming them, and that its config goes on its command
-line as `git -c <key>=<value>`):
+Commands that reach GitHub (every `gh` command, and in the source `git fetch`,
+`pull`, `push`, `ls-remote`, `clone` and `remote` unless the repository is on
+this computer) run in the editor with the session's token, which never enters
+the session:
 
 ```js
 await runVibe64Command({
   actor: "app",
-  command: "git",
-  allowedRoots: [tempRoot, cwdRoot],
-  env: { GIT_CEILING_DIRECTORIES: sessionFolder, /* the command's GIT_DIR, GIT_WORK_TREE, GIT_AUTHOR_*, GIT_COMMITTER_* */ },
-  gitIdentity: "none",     // no person's Git identity
-  gitTransport: "anonymous", // no credential, Git's credential helpers cleared
-  purpose: "codex",
-  session: { sessionId }   // no metadata, user key or token
+  userKey: gatewayUserKey,
+  purpose: "github",
+  command,
+  args,
+  cwd: commandCwd,
+  allowedRoots: commandRoots,
+  envPolicy: "auth",
+  gitAuthToken: githubToken.token, // git; gh gets GH_TOKEN
+  gitSafeDirectories: [commandRoot, commandCwd],
+  gitTransport: "github-token",
+  runtimes: ["git", "gh"],
+  session: { metadata: session.metadata || {}, sessionId, sourcePath: commandRoot }
 });
 ```
+
+The wrapper sends such a command's stdin only when the command takes input (a
+`-` argument, `gh secret set` with no value, `git fetch --stdin`, ...), so a
+program that leaves stdin open never hangs it. Before a push it dry-runs the
+push and refuses commits it would publish whose author or committer is not
+someone the session's commits have named, naming the fix.
 
 ## What New Code Should Do
 

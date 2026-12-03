@@ -146,8 +146,13 @@ the `git config ... --unset-all` command that removes it; remove it, or ask
 Colleague or the session's AI to, then try again.
 
 Every other Git command of the AI, such as `commit`, `log`, `merge` or
-`rebase`, runs without your sign-in and keeps the repository's hooks and
-settings, as does a `fetch` or `push` that names a folder on this computer.
-Your own and the computer's Git settings are left alone. Colleague can explain
+`rebase`, runs as ordinary Git inside the session, without your sign-in, and
+keeps the repository's hooks and settings, as does a `fetch` or `push` that
+names a folder on this computer. Your own and the computer's Git settings are
+left alone. Its commits in the source and connected repositories carry the
+name and email of the person who last spoke in the session, whatever the
+repository's settings say, and a `push` with your sign-in refuses commits whose
+author or committer is someone who never spoke in the session, naming them and
+the command that rewrites them under the right name. Colleague can explain
 such a refusal; the AI itself chooses what to run. The same applies on desktop
 and mobile.

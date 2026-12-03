@@ -1853,6 +1853,8 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/gitInvocation.js`
 - `packages/vibe64-terminals/src/server/codexGitCommandPlaces.js`
 - `packages/vibe64-terminals/src/server/codexGitCommandToken.js`
+- `packages/vibe64-terminals/src/server/codexGitCommandLocal.js`
+- `packages/vibe64-terminals/src/server/codexGitCommandIdentity.js`
 - `packages/vibe64-terminals/src/server/codexGitCommandWrappers.js`
 - `packages/vibe64-terminals/src/server/githubTokenGit.js`
 - `packages/vibe64-terminals/src/server/unixJsonCommand.js`
@@ -3571,9 +3573,11 @@ interrupted checkpoint, so a slow Git checkpoint never holds up shutdown.
 Neither these nor restart restoration
 selects Claude as the main chat. A main-chat operation binds the selected
 Claude identity even when its entry was already restored in memory.
-The launcher identifies Claude's own PID for startup Git probes that leave stdin
-open, so those probes cannot stall session preparation or the first prompt.
-Shell-tool pipelines still forward their input through the normal Git broker.
+The launcher identifies Claude's own PID for startup git and gh probes that leave
+stdin open, so a managed command that takes input never waits on Claude's own.
+Local Git reads no stdin through the broker at all: it runs as real Git in the
+session with the shell's own stdin; a gh or GitHub command run from a shell-tool
+pipeline still forwards its input when it takes some.
 The chat control labels Claude by name.
 If Claude cannot produce a renewal handover, the shared renewal flow opens its
 editable manual handover instead. The original conversation stays intact while
@@ -4173,7 +4177,10 @@ runtime paths. This is an execution
 capability, not a Staging Integrations screen or an active-release selector.
 The caller must still select and coordinate the active release.
 
-The managed Git/gh command boundary preserves stdout and stderr bytes, including
+A local Git command is real Git in the session, so its stdin, stdout, stderr,
+terminal, signals and exit status are Git's own (the wrapper becomes Git through
+`process.execve`). For gh and Git that reaches GitHub, which run in the editor,
+the managed boundary preserves stdout and stderr bytes, including
 NUL-delimited filenames, binary data, and leading or trailing whitespace. Capture
 does not trim either stream. The existing base64 output encoding carries bytes
 through the JSON socket; the wrapper decodes them and lets output flush before
@@ -4182,8 +4189,9 @@ logs decode the transport without changing the returned streams. Display-only
 combined output may still be trimmed. Genesis verification therefore remains
 current across repeated checks until relevant source or its contract changes.
 
-Managed `git` and `gh` share a thirty-second budget across credential lookup and
-the requested command. The command service deducts elapsed preparation and lookup
+Managed `gh`, and `git` that reaches GitHub, share a thirty-second budget across
+credential lookup and the requested command; a local Git command has the editor's
+placement and identity answer within it, then no limit of Vibe64's. The command service deducts elapsed preparation and lookup
 time before each gateway call and refuses to start the next call after expiry.
 The existing execution gateway owns termination and verified cleanup; admission
 and cleanup can extend wall-clock response time. The Unix socket wrapper limits

@@ -334,12 +334,12 @@ naming two of the session's repositories is refused
 `prepareSessionTempFolder` on the AI's first shell command and its TMPDIR, and
 counted only as a real folder this account made) gets plain local Git: a command
 that changes only that folder and reads at most the source or one copy runs with
-`gitTransport: "anonymous"` (no credential and none of Git's credential
-helpers), `gitIdentity: "none"` (the command's own GIT_AUTHOR_* and
-GIT_COMMITTER_*), no user key or session metadata, `GIT_CEILING_DIRECTORIES` at
-the session's folder and the folder that holds the temporary folder and, while
-it reads the source or a copy,
-`GIT_OPTIONAL_LOCKS=0`. A `rev-parse` probe follows what Git itself finds there
+an empty `credential.helper` at command scope (none of Git's credential
+helpers), the shell's own GIT_AUTHOR_* and GIT_COMMITTER_*, no user key or
+session metadata, `GIT_CEILING_DIRECTORIES` at the session's folder and the
+folder that holds the temporary folder and, while it reads the source or a copy,
+`GIT_OPTIONAL_LOCKS=0`. A `rev-parse` probe, run by the editor with
+`gitTransport: "anonymous"` and `gitIdentity: "none"`, follows what Git itself finds there
 (a `.git` file or `core.worktree`) and the local remotes push and fetch reach;
 a change to the source or a copy from the temporary folder is refused
 (`vibe64_codex_git_command_place_mixed`), and anything outside the session
@@ -357,11 +357,42 @@ renewal and a failed source's archive remove the temporary folder
 `tests/server/vibe64SessionWorktreeArchive.unit.test.js` and
 `tests/server/agentSessionCommand.unit.test.js`.
 
+Every Git command of the AI's that carries no token (below) runs as real Git in
+the session, as the account its shell runs as. The wrapper
+(`codexGitCommandWrappers.js`) sends the command with `runsLocally: true` and
+reads no stdin for it; the editor places it, applies the planned restart's
+pause, and answers with a plan (`localGitPlan` in `codexGitCommandLocal.js`):
+the Git binary (the host's Git runtime pack, else the editor's own PATH, never
+the agent's, whose guard may refuse Git), the place's environment with
+`GIT_TERMINAL_PROMPT=0`, and config appended after the shell's own
+`GIT_CONFIG_COUNT` entries: `safe.directory` for the place, and in the source
+and its copies the identity of the person who last spoke, as `user.*`,
+`author.*` and `committer.*`, with the shell's GIT_AUTHOR_* and GIT_COMMITTER_*
+unset. That identity (`createSessionGitIdentities` in
+`codexGitCommandIdentity.js`) is the session's recorded Git actor's, with
+Save's own read of the person's Git name and email (`commitAuthorOptions`), as
+`git var -l` answers it through the gateway; one answer serves 30 seconds, and
+every identity handed out is remembered in the session's
+`session_git_identities` metadata. The wrapper then replaces itself with Git
+(`process.execve`; where Node lacks it, a child with the same stdio whose exit
+code or signal it mirrors), with `GIT_EDITOR=:` when stdin is no terminal. An
+earlier wrapper, which sends the command to run in the editor, is refused with
+`vibe64_agent_control_unavailable`, saying to reconnect the assistant. Before,
+the editor ran every command and the wrapper read all of stdin first, so a
+program running Git with stdin an open pipe (Node's async `execFile`) hung for
+ever. A push that carries the token first runs itself with `--dry-run
+--porcelain` and refuses (`vibe64_codex_git_command_push_identity_refused`)
+commits on none of the repository's remote branches whose author or committer
+is not among the remembered people, naming them and the
+`git commit --amend --no-edit --reset-author` rewrite (`pushIdentityRefusal`).
+Sources: `tests/server/codexGitCommand.unit.test.js` and
+`tests/server/codexGitCommandToken.unit.test.js`.
+
 In a GitHub session's source the AI's `git clone`, `fetch`, `ls-remote`,
 `pull`, `push` and `remote`, unless the repository they name is a path on this
 computer, and every `gh` command carry the session's GitHub token
 (`commandRequiresGithubToken` in `codexGitCommandToken.js`); every other Git
-command runs without it, as before, so `git credential fill`, a submodule
+command runs without it, as real Git in the session, so `git credential fill`, a submodule
 `foreach`, an alias or an external `git-*` program no longer get it. The token
 is in the command's environment, where every program it starts can read it,
 so a command that carries it runs no program the AI chose. It refuses, with
@@ -372,7 +403,8 @@ TLS or undoes what it switches off; `--config-env` and `--exec-path=`;
 `clone -c`, signing (`--signed`, `-S`, `--verify-signatures`), merge strategies
 that are not Git's own, and `--recurse-submodules`, Git's abbreviations
 included; the program-naming variables the wrapper reports from the shell
-(`CODEX_GIT_COMMAND_PROGRAM_ENV_NAMES`), which never reach a command; and gh's
+(`CODEX_GIT_COMMAND_PROGRAM_ENV_NAMES`), which never reach a command with the
+token; and gh's
 `auth`, `alias`, `config`, `extension` and `codespace` and any name that is
 not one of gh's own commands. What it then shares with Save's Git follows.
 

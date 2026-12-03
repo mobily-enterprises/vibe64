@@ -55,7 +55,10 @@ Every routine operation inside a managed project/session source runs as the
 workspace daemon account. This includes agent commands, Git index
 and worktree operations, package managers, generators, workspace setup, and
 preview processes. A selected human account supplies Git authorship and remote
-authorization; it does not change the Unix identity of the Git process. This
+authorization; it does not change the Unix identity of the Git process. The
+AI's local Git runs as real Git inside the agent's own command, as that same
+account; only a command that reaches GitHub runs in the editor, with the
+person's authorization, which never enters the session. This
 single-writer rule makes an application-owned `0600` file readable to Git
 without any permission repair and removes cross-identity races from live
 source work.

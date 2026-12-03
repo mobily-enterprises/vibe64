@@ -236,7 +236,13 @@ it**, naming the longest `TMPDIR` that fits. Start Vibe64 again with a shorter
 
 The AI's Git decides by the repository a command acts on: the folder it names
 with `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_WORK_TREE`, not just the
-folder it runs from. A repository in the temporary folder gets plain local Git:
+folder it runs from. Every command that does not reach GitHub runs as ordinary
+Git inside the session, so a program or test that runs Git (even with its input
+left open) behaves as it would on your own computer, and Ctrl-C stops it. In the
+source and its connected repositories the AI's commits carry the name and email
+of the person who last spoke in the session (yours, when you last spoke), and a
+push to GitHub refuses commits naming anyone else, saying how to rewrite them.
+A repository in the temporary folder gets plain local Git:
 `init`, `clone`, `commit`, `log`, and `push` or `fetch` between repositories in
 that folder all work, with none of the session's GitHub sign-in and not your Git
 name and email (a test names its commits' author itself, with `GIT_AUTHOR_NAME`

@@ -14,8 +14,9 @@ const server = net.createServer({ allowHalfOpen: true }, (socket) => {
   if (connected) return socket.destroy();
   connected = true;
   server.close();
-  // Claude's own Git probes leave stdin open. Identify Claude itself as their
-  // parent; exec preserves this PID while keeping Bash tool pipelines intact.
+  // Claude's own git and gh probes leave stdin open, which a managed command
+  // that takes input would wait on. Identify Claude itself as their parent, whose
+  // commands read none; exec preserves this PID while keeping Bash tool pipelines intact.
   child = spawn("/bin/sh", ["-c",
     'export VIBE64_CODEX_GIT_COMMAND_NO_STDIN_PARENT_PID=$$; exec "$@"',
     "vibe64-stdio", command, ...args

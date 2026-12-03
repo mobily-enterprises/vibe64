@@ -189,10 +189,17 @@ Wherever it runs, a check gets this and nothing more, so write checks that need 
   },
   {
     name: "managed-git",
-    title: "Managed Git and gh: what carries the token, attachments, reporting a failure",
+    title: "Managed Git and gh: local Git, what carries the token, attachments, reporting a failure",
     text: () => `# Managed Git and gh
 
 A session's \`git\` and \`gh\` on PATH are Vibe64's managed commands. The always-loaded session guidance says which repository they act on and carries these rules too; a failed command's own output names this spec.
+
+## Local commands
+
+- A Git command that does not reach GitHub runs as real Git in this session: your shell's stdin, terminal, signals, exit code and Git variables, and the repository's hooks. Vibe64 decides only where it may run and adds Git config at command scope.
+- In the source and its connected repositories, its commits name the person who last spoke in the session, whatever GIT_AUTHOR_*/GIT_COMMITTER_* or the repository's config say. A push to GitHub refuses commits whose author or committer is not someone the session's commits have named: rewrite them with \`git commit --amend --no-edit --reset-author\` (several: \`git rebase --exec 'git commit --amend --no-edit --reset-author' <the commit before them>\`) and push again.
+- A commit, merge or rebase run with no terminal opens no editor: give its message with \`-m\` or \`--no-edit\`.
+- \`git commit\`, \`push\` and \`rebase\` wait out a planned restart: the refusal says until when.
 
 ## Commands that carry the session's GitHub token
 

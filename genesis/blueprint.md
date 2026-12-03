@@ -673,9 +673,16 @@ directly and do not retain another project-level checkout. A new catalogue proje
 is not ready until its authority contains its initial Genesis foundation and
 can create a session.
 
-Vibe64 preserves the exact output of managed Git commands so file discovery,
-binary content, and verification checks see the same data as ordinary Git.
-Managed Git and GitHub commands share a thirty-second execution budget with
+The assistant's local Git commands run as ordinary Git inside the session, so
+programs, tests and tools that run Git (including with their input left open)
+behave as they would on the person's own computer, with exact output, input,
+interruption and exit status. Their commits in the session's source and
+connected repositories name the person who last spoke in the session, whatever
+the repository's settings say, and a push to GitHub refuses commits naming
+anyone who never spoke there, saying how to rewrite them. Commands that reach
+GitHub run through Vibe64 with the session's sign-in, which never enters the
+session; they read input only when they take it.
+Commands that reach GitHub share a thirty-second execution budget with
 their credential lookup. A slow command is not reported as a disconnected
 assistant. Vibe64 waits for execution cleanup before returning its result,
 distinguishes connection failures from timeouts, and never automatically repeats
