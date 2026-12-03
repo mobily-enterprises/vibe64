@@ -384,10 +384,8 @@ before the command runs. The wrapper then replaces itself with Git
 (`process.execve`; where Node lacks it, a child with the same stdio whose exit
 code or signal it mirrors), with `GIT_EDITOR=:` when stdin is no terminal
 (asked with `tty.isatty(0)`: opening `process.stdin` would leave a pipe it
-shares with the shell non-blocking). Node puts stdin's flags back only when it
-exits, so before Git replaces it the wrapper starts Git's own `--version` with
-a pipe stdin inherited, which makes it blocking again whatever a Node preload
-of the shell's opened. An
+shares with the shell non-blocking, which Git, replacing the wrapper, would
+keep: Node puts the flag back only when it exits). An
 earlier wrapper, which sends the command to run in the editor, is refused with
 `vibe64_agent_control_unavailable`, saying to reconnect the assistant. Before,
 the editor ran every command and the wrapper read all of stdin first, so a

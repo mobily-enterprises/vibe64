@@ -1451,11 +1451,11 @@ test("on a single account the AI's commits name the person's own Git name and em
   });
 });
 
-// Node's process.stdin makes a pipe non-blocking, for every process sharing it, and so does any Node preload the shell
-// names that opens it (NODE_OPTIONS --import of node:process, as a test run's own preloads once did). Node puts the
-// flag back when it exits, but Git replaces the wrapper instead (execve), so it would leave stdin non-blocking and the
-// shell's next command would find its input "temporarily unavailable". The flag is read directly, so no timing decides.
-test("real Git leaves a stdin it shares with the shell's next command blocking, whatever a Node preload opened", async () => {
+// Node's process.stdin makes a pipe non-blocking, for every process sharing it (importing node:process opens it too).
+// Node puts the flag back when it exits, but Git replaces the wrapper instead (execve), so a wrapper that opened it
+// would leave stdin non-blocking and the shell's next command would find its input "temporarily unavailable". The flag
+// is read directly, so no timing decides. (A test run's own preload once opened it in every Node child.)
+test("real Git leaves a stdin it shares with the shell's next command blocking", async () => {
   await withTemporaryRoot(async (root) => {
     const session = sessionSource(root, "shared-stdin");
     const cwd = session.metadata.source_path;
@@ -1467,13 +1467,9 @@ test("real Git leaves a stdin it shares with the shell's next command blocking, 
       sessionId: session.sessionId,
       stateRoot: root
     });
-    const preload = path.join(root, "opens-stdin.mjs");
-    await writeFile(preload, "import process from \"node:process\";\nvoid process;\n");
-    const shell = agentShellEnv();
-    const nodeOptions = `${shell.NODE_OPTIONS || ""} --import=${pathToFileURL(preload).href}`.trim();
     const script = '"$0" rev-parse --is-inside-work-tree >/dev/null && sed -n "s/^flags:[[:space:]]*//p" /proc/self/fdinfo/0 && cat';
     const child = spawn("/bin/sh", ["-c", script, path.join(prepared.hostWrapperDir, "git")], {
-      cwd, env: { ...shell, ...prepared.env, NODE_OPTIONS: nodeOptions }, stdio: ["pipe", "pipe", "pipe"]
+      cwd, env: { ...agentShellEnv(), ...prepared.env }, stdio: ["pipe", "pipe", "pipe"]
     });
     let stdout = "";
     let stderr = "";

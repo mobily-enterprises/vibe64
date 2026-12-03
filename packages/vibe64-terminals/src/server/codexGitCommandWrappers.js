@@ -85,7 +85,7 @@ function controlFileHostPath(options) {
 /** @param {string} controlFilePath */
 function wrapperScriptSource(controlFilePath) {
   return `#!/usr/bin/env node
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { fstatSync, readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -218,11 +218,6 @@ function runRealGit(plan, input) {
   // node:process reads every property of it, process.stdin too.)
   if (!tty.isatty(0) && !env.GIT_EDITOR) env.GIT_EDITOR = ":";
   if (input === undefined && typeof process.execve === "function") {
-    // Node puts stdin's flags back when it exits, but Git replaces it instead, so a pipe that anything in this process
-    // made non-blocking (Node's process.stdin, opened by a preload the shell's NODE_OPTIONS names) would stay so for
-    // the shell's next command. A child that inherits stdin is started with it blocking, which, the flag being the
-    // pipe's own, makes it blocking here too: Git's own --version, which reads nothing.
-    if (stdinKind() === "pipe") spawnSync(gitPath, ["--version"], { stdio: ["inherit", "ignore", "ignore"] });
     try {
       process.execve(gitPath, ["git", ...args], env);
     } catch (error) {
