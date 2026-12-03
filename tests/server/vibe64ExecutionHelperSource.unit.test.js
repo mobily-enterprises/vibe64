@@ -1281,7 +1281,9 @@ test("every unit pins the folders above the daemon's private state, so no sessio
 // starts a unit: else a session could make the folder itself, keep it open, and read what the editor later writes in
 // it. A link in the chain, or a chain below a parent the daemon could write, is refused.
 test("root makes the folders a unit pins and hides, never through a link, below a parent only root changes", async (t) => {
-  const { uid, gid } = os.userInfo();
+  // The group the process holds: a sandboxed run (a Vibe64 session) is not in its login's own group, so chown to it fails.
+  const uid = process.getuid();
+  const gid = process.getgid();
   const top = await mkdtemp(path.join(os.tmpdir(), "vibe64-hidden-folders-"));
   t.after(() => rm(top, { force: true, recursive: true }));
   const home = path.join(top, "home");

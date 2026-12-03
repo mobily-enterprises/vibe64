@@ -599,7 +599,8 @@ function runStagingUnit(environmentFile = "", startScript = "") {
       // A file it cannot remove (in a folder it made read-only, as Go's module downloads are) never stops the start.
       process.stderr.write(`Vibe64 left what remains in the staging service's temporary folder ${temporaryFolder}: ${error.message}\n`);
     }
-    makeDirectory(temporaryFolder, 0o700);
+    // Exactly 0700: a folder made below a setgid parent would otherwise keep its setgid bit and share its group.
+    if (makeDirectory(temporaryFolder, 0o700)) chmodSync(temporaryFolder, 0o700);
     env.JAVA_TOOL_OPTIONS = javaTemporaryOptions(env);
   }
   process.execve(startScript, [startScript], env);
