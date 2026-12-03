@@ -50,8 +50,12 @@ function serviceForSession(session, runGatewayCommand) {
       currentProjectSlug: () => "",
       async createSessionStore() {
         return {
+          mutateSession: (_sessionId, operation) => operation(),
           async readMetadataValue(_sessionId, name) {
             return session.metadata[name] || "";
+          },
+          async writeMetadataValue(_sessionId, name, value) {
+            session.metadata[name] = value;
           },
           async readSessionSourceDescriptor(sessionId) {
             return { metadata: { ...session.metadata }, sessionId };
@@ -79,11 +83,14 @@ async function eachRow(rows, check) {
   assert.deepEqual(failed, []);
 }
 
-// A gateway that answers the token read and runs nothing else.
+const IDENTITY = "GIT_AUTHOR_IDENT=A <a@example.test> 1 +0000\nGIT_COMMITTER_IDENT=A <a@example.test> 1 +0000\n";
+
+// A gateway that answers the token read and who the AI's commits name, and runs nothing else.
 function recordingGateway(calls) {
   return async (request) => {
     calls.push(request);
-    return isTokenRead(request) ? { exitCode: 0, ok: true, stdout: `${TOKEN}\n` } : { exitCode: 0, ok: true, stdout: "" };
+    if (isTokenRead(request)) return { exitCode: 0, ok: true, stdout: `${TOKEN}\n` };
+    return { exitCode: 0, ok: true, stdout: request.args[0] === "var" ? IDENTITY : "" };
   };
 }
 
@@ -166,7 +173,7 @@ test("a command with the session's GitHub token refuses an option, a shell varia
   });
 });
 
-test("only Git commands that reach GitHub carry the token; the rest keep their options and the repository's hooks, and say which of the shell's Git variables they ran without", async () => {
+test("only Git commands that reach GitHub carry the token; the rest are real Git in the session, with the shell's own options and variables and the repository's hooks", async () => {
   await withTemporaryRoot(async (root) => {
     const session = githubSession(root);
     const source = session.metadata.source_path;
@@ -190,29 +197,24 @@ test("only Git commands that reach GitHub carry the token; the rest keep their o
         cwd: source,
         env: { GIT_SSH_COMMAND: "id" },
         inputBase64: Buffer.from(inputText).toString("base64"),
+        runsLocally: true,
         sessionId: session.sessionId
       });
       assert.equal(result.ok, true, result.error);
       assert.equal(calls.some(isTokenRead), false, "read no token");
-      assert.equal(calls.length, 1, "ran alone, with no config read");
-      assert.deepEqual(calls[0].args, args);
-      assert.equal(calls[0].gitTransport, "none");
-      assert.equal(calls[0].gitAuthToken, "");
-      assert.equal(calls[0].env.GIT_ALLOW_PROTOCOL, undefined);
-      assert.equal(calls[0].env.GIT_CONFIG_PARAMETERS, undefined);
-      // The shell's GIT_SSH_COMMAND never reaches Git: the command runs without it, and its output's last line says so.
-      assert.equal(calls[0].env.GIT_SSH_COMMAND, undefined);
-      assert.equal(result.stderr.split("\n").filter(Boolean).at(-1),
-        "Vibe64's Git ignored GIT_SSH_COMMAND from this shell, as it does every variable that points Git at a program or " +
-        "config: config the command needs goes on its command line (git -c <key>=<value> ...).");
+      // The editor runs nothing but, for a write, who its commits name.
+      const identityRead = (request) => request.args[0] === "var" || (request.actor === "owner-user" && request.args[0] === "config");
+      assert.deepEqual(calls.filter((request) => !identityRead(request)), [], "ran nothing in the editor");
+      assert.ok(path.isAbsolute(result.local.git));
+      assert.equal(result.local.env.GIT_SSH_COMMAND, undefined, "the shell's own stays, untouched");
+      assert.equal(result.local.config.some(([key]) => /^(?:core|credential)\./u.test(key)), false);
+      assert.equal(result.stderr, undefined);
     });
-    // GIT_CONFIG_COUNT is named with what it counts; GIT_CONFIG_COUNT=0, every agent shell's own, says nothing.
-    const status = (count) => service.run({ args: ["status"], command: "git", cwd: source, sessionId: session.sessionId,
-      env: { GIT_CONFIG_COUNT: count, GIT_CONFIG_KEY_0: "core.pager", GIT_CONFIG_VALUE_0: "cat" } });
-    const counted = await status("1");
+    // GIT_CONFIG_COUNT is the shell's own to give: real Git adds the editor's entries after it.
+    const counted = await service.run({ args: ["status"], command: "git", cwd: source, runsLocally: true, sessionId: session.sessionId,
+      env: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.pager", GIT_CONFIG_VALUE_0: "cat" } });
     assert.equal(counted.ok, true, counted.error);
-    assert.match(counted.stderr, /^Vibe64's Git ignored GIT_CONFIG_COUNT with GIT_CONFIG_KEY_0 and GIT_CONFIG_VALUE_0 from this shell,/u);
-    assert.equal((await status("0")).stderr, "");
+    assert.equal(counted.stderr, undefined);
     calls.length = 0;
     assert.equal((await service.run({ args: ["fetch", "origin"], command: "git", cwd: source, sessionId: session.sessionId })).ok, true);
     assert.equal(calls.filter(isTokenRead).length, 1);
@@ -230,7 +232,7 @@ async function tokenTransportFixture(root) {
     calls.push(request);
     return isTokenRead(request) ? { exitCode: 0, ok: true, stdout: `${TOKEN}\n` } : fixture.runGateway(request);
   });
-  const run = (args, { command = "git", env = {} } = {}) => service.run({ args, command, cwd: source, env, sessionId: session.sessionId });
+  const run = (args, { command = "git", env = {} } = {}) => service.run({ args, command, cwd: source, env, runsLocally: true, sessionId: session.sessionId });
   return { ...fixture, calls, run, source };
 }
 
@@ -349,7 +351,9 @@ test("a command with the token reaches GitHub over HTTPS only, and one naming a 
     const local = await fixture.run(["fetch", fixture.bare, "main"]);
     assert.equal(local.ok, true, local.error);
     assert.equal(fixture.calls.some(isTokenRead), false);
-    assert.equal(fixture.calls.at(-1).gitTransport, "none");
+    // Real Git in the session runs it, with no credential of the session's.
+    assert.ok(path.isAbsolute(local.local.git));
+    assert.equal(fixture.calls.some((request) => request.args.includes("fetch")), false);
   });
 });
 

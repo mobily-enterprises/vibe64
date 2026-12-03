@@ -36,13 +36,17 @@ import {
   githubAuthenticationRejected,
   gitCommandIsLocal,
   gitOperation,
+  GIT_READ_ONLY_OPERATIONS,
   logGitCommandResult,
   readGithubToken
 } from "./codexGitCommandOperations.js";
 import { commandFailure } from "./commandFailure.js";
+import { createSessionGitIdentities, pushIdentityRefusal } from "./codexGitCommandIdentity.js";
+import { localGitPlan } from "./codexGitCommandLocal.js";
 import { createSessionGitPlaces, forwardedGitEnv, placeGitCommand, placeGithubCommand } from "./codexGitCommandPlaces.js";
-import { commandRequiresGithubToken, githubTokenCommandRefusal, ignoredProgramEnvNote, temporaryFolderEnvRefusal } from "./codexGitCommandToken.js";
+import { commandRequiresGithubToken, githubTokenCommandRefusal } from "./codexGitCommandToken.js";
 import { GITHUB_TOKEN_COMMAND_ENV, githubTokenConfigRefusal } from "./githubTokenGit.js";
+import { parseGitInvocation } from "./gitInvocation.js";
 
 // The Git writes a planned restart pauses: what it would cut halfway.
 const PLANNED_RESTART_GIT_WRITES = new Set(["commit", "push", "rebase"]);
@@ -227,6 +231,7 @@ function createCodexGitCommandService({
   // Each person's last answered Git identity read, used only when a read fails.
   // It lives in this process's memory, one entry per person and tool home.
   const answeredAuthors = new Map();
+  const identities = createSessionGitIdentities({ answeredAuthors, env, logger, now, project });
 
   function readActorToken(credentialKey, request) {
     return actorCredentials.read(credentialKey, async () => {
@@ -512,22 +517,27 @@ function createCodexGitCommandService({
     if (placed.failure) return finish(placed.failure, { ...actor, cwd: commandCwd });
     const commandRoot = placed.place.root;
     const commandRoots = [...new Set([commandRoot, ...await cwdRoots()])];
+    // A local command runs as real Git in the session (codexGitCommandLocal.js): the wrapper starts it with the plan
+    // this answers. A wrapper from before that sends the command to run here, which no longer happens.
+    const runLocally = async (identity = null) => {
+      if (input.runsLocally !== true) {
+        return finish(commandFailure(
+          "This session's git command is from an earlier Vibe64. Reconnect the assistant to get the current one.",
+          "vibe64_agent_control_unavailable",
+          { diagnostic: { stage: "control", commandSubmitted: false, executionId: null }, exitCode: 1 }
+        ), { ...actor, cwd: commandCwd });
+      }
+      stage = "local";
+      const plan = localGitPlan({ cwd: commandCwd, identity, place: placed.place, placedEnv: placed.env, readRoots: placed.readRoots });
+      if (!plan.git) {
+        return finish(commandFailure("Vibe64 found no Git program on this computer.", "vibe64_codex_git_command_git_missing",
+          { exitCode: 127 }), { ...actor, cwd: commandCwd });
+      }
+      return finish({ exitCode: 0, local: plan, ok: true }, { ...actor, cwd: commandCwd, runsInSession: true });
+    };
     if (placed.place.kind === "temp") {
-      // Plain local Git: no credential, GitHub token or person's identity, so no access to the project's GitHub
-      // either; it takes none of the shell's Git program or config variables, so a command that sets one is refused.
-      const envRefusal = temporaryFolderEnvRefusal(input.env);
-      if (envRefusal) return finish(envRefusal, { ...actor, cwd: commandCwd });
-      stage = "command";
-      const result = await runWithinBudget({
-        ...plainGitRequest({
-          args,
-          env: placed.env,
-          input: normalizeText(input.inputBase64) ? Buffer.from(normalizeText(input.inputBase64), "base64") : undefined,
-          readRoots: placed.readRoots
-        }),
-        allowedRoots: commandRoots
-      });
-      return finish(commandResultPayload(result, { commandSubmitted }), { ...actor, cwd: commandCwd });
+      // Plain local Git: no credential, GitHub token or person's identity, so no access to the project's GitHub either.
+      return runLocally();
     }
     const copy = placed.place.kind === "copy" ? placed.place.copy : null;
     // Save publishes a copy and Update brings in its main, so only Git's local
@@ -584,8 +594,17 @@ function createCodexGitCommandService({
     }
     if (phaseElapsedMs) phaseElapsedMs.access = Math.round(performance.now() - startedAt);
     const requiresGithubToken = !copy && actor.githubRequired !== false && commandRequiresGithubToken(command, args);
+    const operation = gitOperation(args);
     const tokenRefusal = requiresGithubToken && githubTokenCommandRefusal({ args, command, env: input.env });
     if (tokenRefusal) return finish(tokenRefusal, actor);
+    // Its commits, and a pull's merges, name the person who last spoke; a push checks what it would publish.
+    stage = "identity";
+    const speaker = command === "git" && operation && !GIT_READ_ONLY_OPERATIONS.has(operation) &&
+      (!requiresGithubToken || ["pull", "push"].includes(operation))
+      ? await identities.current({ actor, projectSlug, runCommand: runWithinBudget, session, sourceRoot: commandRoot })
+      : null;
+    if (speaker?.ok === false) return finish(speaker, { ...actor, cwd: commandCwd });
+    if (command === "git" && !requiresGithubToken) return runLocally(speaker);
     stage = "github-account";
     const toolHome = actor.githubRequired === false || !requiresGithubToken
       ? localGitCommandToolHome()
@@ -626,12 +645,11 @@ function createCodexGitCommandService({
     const configRefusal = requiresGithubToken && await githubTokenConfigRefusal({ args, command, readConfig });
     if (configRefusal?.timedOut) return finish(commandResultPayload(configRefusal, { commandSubmitted }), { ...actor, cwd: commandCwd });
     if (configRefusal) return finish(configRefusal, { ...actor, cwd: commandCwd });
-    if (phaseElapsedMs) phaseElapsedMs.commandStarted = Math.round(performance.now() - startedAt);
     const commandEnv = command === "gh" && githubToken.token ? { GH_TOKEN: githubToken.token } : placed.env;
-    const result = await runWithinBudget({
+    const tokenRequest = (commandArgs) => ({
       actor: "app",
       allowedRoots: commandRoots,
-      args,
+      args: commandArgs,
       command,
       cwd: commandCwd,
       env: requiresGithubToken ? { ...commandEnv, ...GITHUB_TOKEN_COMMAND_ENV } : commandEnv,
@@ -661,13 +679,32 @@ function createCodexGitCommandService({
         sessionId,
         sourcePath: commandRoot
       },
-      userKey: gatewayUserKey
+      userKey: gatewayUserKey,
+      ...speaker?.options
     });
+    if (operation === "push" && requiresGithubToken) {
+      // A dry run is no command of the AI's: until the push itself starts, nothing was submitted.
+      stage = "push-check";
+      const check = await pushIdentityRefusal({
+        args,
+        operationIndex: parseGitInvocation(args).operationIndex,
+        people: await identities.people(sessionId),
+        runDryRun: async (dryRunArgs) => {
+          const dryRun = await runWithinBudget({ ...tokenRequest(dryRunArgs), input: undefined });
+          if (githubToken.token) dropRejectedCredentials(credentialKey, dryRun);
+          return dryRun;
+        },
+        runLocal: (logArgs) => readConfig(logArgs)
+      });
+      if (check?.failure) return finish(check.failure, { ...actor, cwd: commandCwd });
+      if (check?.result) return finish(commandResultPayload(check.result, { commandSubmitted }), { ...actor, cwd: commandCwd });
+      stage = "command";
+    }
+    if (phaseElapsedMs) phaseElapsedMs.commandStarted = Math.round(performance.now() - startedAt);
+    const result = await runWithinBudget(tokenRequest(args));
     if (githubToken.token) dropRejectedCredentials(credentialKey, result);
     if (phaseElapsedMs) phaseElapsedMs.commandFinished = Math.round(performance.now() - startedAt);
-    // Git here ran without the shell's program and config variables (one carrying the token refused them), so it says which.
-    const note = command === "git" ? ignoredProgramEnvNote(input.env) : "";
-    return finish(commandResultPayload(result, { commandSubmitted, note }), { ...actor, cwd: commandCwd });
+    return finish(commandResultPayload(result, { commandSubmitted }), { ...actor, cwd: commandCwd });
   }
 
   return Object.freeze({

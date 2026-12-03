@@ -127,11 +127,8 @@ function commandOutput(result = {}) {
     : result.error || result.output);
 }
 
-/**
- * What the wrapper receives for a command that ran; `note`, when given, is one more line after the command's own
- * stderr, unless the platform failed it (its own message is what the wrapper shows then).
- */
-function commandResultPayload(result = {}, { commandSubmitted = false, note = "" } = {}) {
+/** What the wrapper receives for a command that ran. */
+function commandResultPayload(result = {}, { commandSubmitted = false } = {}) {
   let error = "";
   if (result.timedOut && commandSubmitted) {
     error = "Managed Git command timed out.";
@@ -146,17 +143,10 @@ function commandResultPayload(result = {}, { commandSubmitted = false, note = ""
     ok: result.ok === true,
     outputEncoding: result.outputEncoding || "utf8",
     signal: result.signal || "",
-    stderr: note && !result.timedOut && (result.ok || !result.code) ? withLastLine(result, note) : result.stderr || "",
+    stderr: result.stderr || "",
     stdout: result.stdout || "",
     timedOut: result.timedOut === true
   };
-}
-
-/** The command's stderr, in its own encoding, with `line` after what it wrote. */
-function withLastLine(result, line) {
-  const encoding = result.outputEncoding === "base64" ? "base64" : "utf8";
-  const written = Buffer.from(result.stderr || "", encoding).toString("utf8");
-  return Buffer.from(`${written}${written && !written.endsWith("\n") ? "\n" : ""}${line}\n`, "utf8").toString(encoding);
 }
 
 function commandOutputTail(value = "", limit = 1000) {
@@ -428,6 +418,8 @@ function logGitCommandResult(logger, result = {}, fields = {}) {
     outputTail,
     purpose: gitCommandPurpose(fields.command, args, fields.purpose),
     ok,
+    // A local command: the editor placed it, and real Git runs it in the session, whose exit code the editor never sees.
+    ...(fields.runsInSession ? { runsInSession: true } : {}),
     sessionId: normalizeText(fields.sessionId),
     signal: normalizeText(result.signal),
     source: normalizeText(fields.actorSource),

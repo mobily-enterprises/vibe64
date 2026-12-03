@@ -85,27 +85,56 @@ function controlFileHostPath(options) {
 /** @param {string} controlFilePath */
 function wrapperScriptSource(controlFilePath) {
   return `#!/usr/bin/env node
-import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { fstatSync, readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import process from "node:process";
 
 const allowedCommands = new Set(${JSON.stringify(CODEX_GIT_COMMAND_WRAPPER_NAMES)});
 const command = path.basename(process.argv[1] || "");
+const args = process.argv.slice(2);
 
 function fail(message, code = 1) {
   process.stderr.write(String(message || "Codex git command failed.") + "\\n");
   process.exit(code);
 }
 
-function readStdinBase64() {
+// A regular file, a pipe or socket, or anything else (a terminal, /dev/null, a closed stdin).
+function stdinKind() {
+  try {
+    const entry = fstatSync(0);
+    if (entry.isFile()) return "file";
+    if (entry.isFIFO() || entry.isSocket()) return "pipe";
+  } catch {
+    // No stdin at all.
+  }
+  return "other";
+}
+
+// Whether a command Vibe64 runs (gh, and Git that reaches GitHub) reads stdin: only then does a pipe that nobody may
+// ever close get read. Local Git keeps its own stdin.
+function takesInput() {
+  const has = (...names) => args.some((arg) => names.some((name) => arg === name || arg.startsWith(name + "=")));
+  if (command === "git") return args.includes("fetch") && args.includes("--stdin");
+  if (command !== "gh") return false;
+  if (args.some((arg) => arg === "-" || arg.endsWith("=-") || arg.endsWith("@-"))) return true;
+  const [group, action, ...rest] = args.filter((arg) => !arg.startsWith("-"));
+  if ((group === "secret" || group === "variable") && action === "set") return !has("-b", "--body", "-f", "--env-file");
+  if ((group === "ssh-key" || group === "gpg-key") && action === "add") return rest.length === 0;
+  if (group === "gist" && action === "create") return rest.length === 0;
+  if (group === "workflow" && action === "run") return has("--json");
+  return false;
+}
+
+function readStdin() {
   return new Promise((resolve, reject) => {
     const chunks = [];
     process.stdin.on("data", (chunk) => {
       chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
     });
     process.stdin.once("error", reject);
-    process.stdin.once("end", () => resolve(Buffer.concat(chunks).toString("base64")));
+    process.stdin.once("end", () => resolve(Buffer.concat(chunks)));
   });
 }
 
@@ -161,6 +190,53 @@ function requestSocket({ body, socketPath }) {
   });
 }
 
+// Real Git, as the editor's answer says: its binary, with the shell's environment, those names removed and set, and
+// the answer's config after the shell's own GIT_CONFIG_COUNT entries. It takes this process's place where Node can
+// (process.execve), so its stdin, stdout, terminal, signals and exit code are the session's own.
+function runRealGit(plan, input) {
+  const gitPath = String(plan?.git || "");
+  if (!path.isAbsolute(gitPath)) {
+    fail("vibe64_codex_git_command_response_invalid: Managed Git returned no Git program. The requested command was not submitted.");
+  }
+  const env = { ...process.env };
+  for (const name of Array.isArray(plan.unset) ? plan.unset : []) delete env[name];
+  for (const [name, value] of Object.entries(plan.env || {})) env[name] = String(value);
+  const config = Array.isArray(plan.config) ? plan.config : [];
+  if (config.length) {
+    const given = Number.parseInt(env.GIT_CONFIG_COUNT || "", 10);
+    let count = Number.isInteger(given) && given >= 0 ? given : 0;
+    for (const [key, value] of config) {
+      env["GIT_CONFIG_KEY_" + count] = String(key);
+      env["GIT_CONFIG_VALUE_" + count] = String(value);
+      count += 1;
+    }
+    env.GIT_CONFIG_COUNT = String(count);
+  }
+  // A commit, merge or rebase that would open an editor with no terminal to answer it ends at once, as before.
+  if (!process.stdin.isTTY && !env.GIT_EDITOR) env.GIT_EDITOR = ":";
+  if (input === undefined && typeof process.execve === "function") {
+    try {
+      process.execve(gitPath, ["git", ...args], env);
+    } catch (error) {
+      fail("vibe64_codex_git_command_git_missing: Git could not start (" + String(error?.code || error) + ").");
+    }
+  }
+  const child = spawn(gitPath, args, { argv0: "git", env, stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"] });
+  if (input !== undefined) child.stdin.end(input);
+  // A terminal sends Ctrl-C and Ctrl-\\ to Git as well; anything else that stops this process stops Git.
+  for (const signal of ["SIGINT", "SIGQUIT"]) process.on(signal, () => {});
+  for (const signal of ["SIGHUP", "SIGTERM"]) process.on(signal, () => child.kill(signal));
+  child.once("error", (error) => fail("vibe64_codex_git_command_git_missing: Git could not start (" + String(error?.code || error) + ")."));
+  child.once("exit", (exitCode, signal) => {
+    if (signal) {
+      process.removeAllListeners(signal);
+      process.kill(process.pid, signal);
+      return;
+    }
+    process.exit(exitCode ?? 1);
+  });
+}
+
 if (!allowedCommands.has(command)) {
   fail("Codex git command wrapper was invoked with an unsupported command.");
 }
@@ -175,13 +251,14 @@ if (!socketPath || !sessionId || !token || !generationId) {
   fail("vibe64_agent_control_unavailable: Managed Git control identity is unavailable. The requested command was not submitted. Reconnect the assistant.");
 }
 
-const inputBase64 = command === "vibe64-github" || noStdinParentPid === process.ppid
-  ? ""
-  : await readStdinBase64();
+// The agent's own shell keeps a stdin nobody closes, so a command it starts directly reads none. Otherwise a command
+// Vibe64 runs gets a file given as stdin, and a pipe only when it reads one.
+const kind = command === "vibe64-github" || noStdinParentPid === process.ppid ? "other" : stdinKind();
+const input = (kind === "file" && command !== "git") || (kind !== "other" && takesInput()) ? await readStdin() : undefined;
 const response = await requestSocket({
   socketPath,
   body: {
-    args: process.argv.slice(2),
+    args,
     command,
     cwd: process.cwd(),
     // Where Git's repository is and who its commits name, as the command's
@@ -192,7 +269,9 @@ const response = await requestSocket({
       .filter((name) => typeof process.env[name] === "string")
       .map((name) => [name, process.env[name]])),
     generationId,
-    inputBase64,
+    inputBase64: input ? input.toString("base64") : "",
+    // This wrapper runs a local Git command itself, as the answer says.
+    runsLocally: command === "git",
     sessionId,
     token
   }
@@ -217,34 +296,38 @@ if (!payload || typeof payload !== "object" || Array.isArray(payload) || typeof 
   fail("vibe64_codex_git_command_response_invalid: Managed Git returned an incomplete response. Its outcome is unknown. Check the result before retrying a write.");
 }
 
-if (payload.stdout) {
-  process.stdout.write(Buffer.from(String(payload.stdout), payload.outputEncoding === "base64" ? "base64" : "utf8"));
-}
-if (payload.stderr) {
-  process.stderr.write(Buffer.from(String(payload.stderr), payload.outputEncoding === "base64" ? "base64" : "utf8"));
-}
-const timedOut = payload.timedOut === true;
-const hasPlatformFailure = payload.ok === false && (timedOut || payload.code !== "vibe64_codex_git_command_failed");
-if (timedOut) {
-  process.stderr.write(String(payload.code || "vibe64_codex_git_command_timed_out") + ": " + String(payload.error || "Managed Git command timed out.") + "\\n");
-} else if (hasPlatformFailure && !payload.stderr && payload.error) {
-  const prefix = payload.code ? String(payload.code) + ": " : "";
-  process.stderr.write(prefix + String(payload.error) + "\\n");
-}
-if (hasPlatformFailure) {
-  if (payload.diagnostic) {
-    process.stderr.write("Managed Git diagnostic: " + JSON.stringify(payload.diagnostic) + "\\n");
+if (payload.ok === true && payload.local && command === "git") {
+  runRealGit(payload.local, input);
+} else {
+  if (payload.stdout) {
+    process.stdout.write(Buffer.from(String(payload.stdout), payload.outputEncoding === "base64" ? "base64" : "utf8"));
   }
-  if (payload.diagnostic?.commandSubmitted === false) {
-    process.stderr.write("The requested command was not submitted.\\n");
-  } else if (timedOut) {
-    process.stderr.write("The command's effects are unconfirmed. Check the result before retrying a write.\\n");
+  if (payload.stderr) {
+    process.stderr.write(Buffer.from(String(payload.stderr), payload.outputEncoding === "base64" ? "base64" : "utf8"));
   }
-  process.stderr.write("Before you report it or repeat a write: vibe64-helper spec managed-git\\n");
-}
+  const timedOut = payload.timedOut === true;
+  const hasPlatformFailure = payload.ok === false && (timedOut || payload.code !== "vibe64_codex_git_command_failed");
+  if (timedOut) {
+    process.stderr.write(String(payload.code || "vibe64_codex_git_command_timed_out") + ": " + String(payload.error || "Managed Git command timed out.") + "\\n");
+  } else if (hasPlatformFailure && !payload.stderr && payload.error) {
+    const prefix = payload.code ? String(payload.code) + ": " : "";
+    process.stderr.write(prefix + String(payload.error) + "\\n");
+  }
+  if (hasPlatformFailure) {
+    if (payload.diagnostic) {
+      process.stderr.write("Managed Git diagnostic: " + JSON.stringify(payload.diagnostic) + "\\n");
+    }
+    if (payload.diagnostic?.commandSubmitted === false) {
+      process.stderr.write("The requested command was not submitted.\\n");
+    } else if (timedOut) {
+      process.stderr.write("The command's effects are unconfirmed. Check the result before retrying a write.\\n");
+    }
+    process.stderr.write("Before you report it or repeat a write: vibe64-helper spec managed-git\\n");
+  }
 
-const exitCode = Number.isInteger(payload.exitCode) ? payload.exitCode : (payload.ok === false ? 1 : 0);
-process.exitCode = exitCode;
+  const exitCode = Number.isInteger(payload.exitCode) ? payload.exitCode : (payload.ok === false ? 1 : 0);
+  process.exitCode = exitCode;
+}
 `;
 }
 

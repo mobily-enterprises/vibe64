@@ -5,12 +5,8 @@
 // what to do instead, and never drops one unseen. Its repository's own config
 // and what it runs with are those of any Git with the token (githubTokenGit.js).
 //
-// Only commands that reach GitHub carry the token; every other command keeps
-// its freedom, none of this applying to it. Git in the session's temporary
-// folder, plain local Git that takes none of the shell's program or config
-// variables either, refuses those the same way (temporaryFolderEnvRefusal);
-// in the source and its copies, which run without them too, the command says
-// which it ignored (ignoredProgramEnvNote).
+// Only commands that reach GitHub carry the token; every other command is real
+// Git in the session (codexGitCommandLocal.js), none of this applying to it.
 
 import { normalizeText } from "@local/vibe64-execution/server";
 import { commandFailure } from "./commandFailure.js";
@@ -24,8 +20,8 @@ const GITHUB_GIT_OPERATIONS = new Set(["clone", "fetch", "ls-remote", "pull", "p
 const LOCAL_REPOSITORY = /^(?:\/|~|\.\.?(?:\/|$)|file:)/iu;
 
 // The shell variables that point Git at a program or config. None ever
-// reaches a command (the wrapper forwards only CODEX_GIT_COMMAND_FORWARDED_ENV_NAMES),
-// so one carrying the token, or run in the temporary folder, refuses them
+// reaches a command the editor runs (the wrapper forwards only
+// CODEX_GIT_COMMAND_FORWARDED_ENV_NAMES), so one carrying the token refuses them
 // rather than run without them unseen. Every agent shell has GIT_CONFIG_COUNT=0
 // of Vibe64's own; GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n> count only below it.
 const CODEX_GIT_COMMAND_PROGRAM_ENV_NAMES = Object.freeze([
@@ -182,15 +178,6 @@ function subcommandOptionRefusal(operation, values) {
   return null;
 }
 
-const TEMPORARY_FOLDER_RULE = "Git in this session's temporary folder is plain local Git, which takes only GIT_DIR, " +
-  "GIT_WORK_TREE and the author's and committer's names, emails and dates from its shell.";
-const TEMPORARY_FOLDER_ENV_REFUSED_CODE = "vibe64_codex_git_command_temp_env_refused";
-
-/**
- * Why a command may not run with the shell's Git program and config variables, which never reach it, or "".
- * @param {unknown} env what the wrapper sent from the command's shell
- * @param {string} rule what the command takes instead
- */
 /**
  * The shell's variables that point Git at a program or config (`names`), and how a message names them (`shown`):
  * GIT_CONFIG_COUNT with the GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n> it counts.
@@ -219,37 +206,9 @@ function programEnvRefusalMessage(env, rule) {
     `unset ${one ? "it" : "them"} for this command (env ${names.map((name) => `-u ${name}`).join(" ")} git ...).`;
 }
 
-/**
- * The line a Git command in the source or a connected copy ends its output with when it ran without some of the
- * shell's program or config variables, which never reach it, or "".
- * @param {unknown} env what the wrapper sent from the command's shell
- */
-function ignoredProgramEnvNote(env) {
-  const { shown } = programEnvNames(env);
-  return shown.length
-    ? `Vibe64's Git ignored ${shown.join(", ")} from this shell, as it does every variable that points Git at a program ` +
-      "or config: config the command needs goes on its command line (git -c <key>=<value> ...)."
-    : "";
-}
-
 function programEnvRefusal(env) {
   const message = programEnvRefusalMessage(env, TOKEN_RULE);
   return message ? tokenRefusal(message) : null;
-}
-
-/**
- * Why a command in the session's temporary folder may not run as its shell gives it, or null: a shell variable that
- * would point Git at a program or config, which plain local Git there never takes.
- * @param {unknown} env what the wrapper sent from the command's shell
- */
-function temporaryFolderEnvRefusal(env) {
-  const message = programEnvRefusalMessage(env, TEMPORARY_FOLDER_RULE);
-  if (!message) return null;
-  return commandFailure(
-    `${message} Config the command needs goes on its command line (git -c <key>=<value> ...).`,
-    TEMPORARY_FOLDER_ENV_REFUSED_CODE,
-    { statusCode: 403 }
-  );
 }
 
 function ghCommandRefusal(args) {
@@ -283,7 +242,5 @@ function githubTokenCommandRefusal({ args, command, env }) {
 export {
   CODEX_GIT_COMMAND_PROGRAM_ENV_NAMES,
   commandRequiresGithubToken,
-  githubTokenCommandRefusal,
-  ignoredProgramEnvNote,
-  temporaryFolderEnvRefusal
+  githubTokenCommandRefusal
 };
