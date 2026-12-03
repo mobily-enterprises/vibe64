@@ -580,7 +580,8 @@ test.describe("direct chat", () => {
     expect(messages).toHaveLength(0);
     // Then Continue carries on the lost turn: with a draft it only returns to it, and it sends "Continue." once the
     // message box is empty.
-    await expect(page.getByText("Vibe64 lost track of the assistant", { exact: true })).toBeVisible();
+    // The step's own headline: a cut headline's tooltip, open while the pointer rests on it, holds the same words.
+    await expect(page.getByTestId("vibe64-next-step").getByText("Vibe64 lost track of the assistant", { exact: true })).toBeVisible();
     await continueButton.click();
     await expect(input).toBeFocused();
     await expect(input).toHaveValue("Keep my draft");
