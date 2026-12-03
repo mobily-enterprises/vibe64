@@ -1933,6 +1933,10 @@ test.describe("direct chat", () => {
         turnId: "turn-markdown-answers"
       }];
       const openedPaths: string[] = [];
+      // A file link first asks the server which Files area holds the path; this one is in the session's source.
+      await routeApiEndpoint(page, `/vibe64/sessions/${SESSION_ID}/files/locate`, (route) => fulfillJson(route, {
+        ok: true, area: "repo", path: new URL(route.request().url()).searchParams.get("path") || "", type: "file"
+      }));
       await routeApiEndpoint(page, `/vibe64/sessions/${SESSION_ID}/source-editor/file`, async (route) => {
         const path = new URL(route.request().url()).searchParams.get("path") || "";
         openedPaths.push(path);
