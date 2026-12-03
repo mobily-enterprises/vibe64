@@ -388,7 +388,12 @@ since every test file owns its state.
   invalid Program module or managed Agent Skill copies that are not that
   Genesis's fail it. Refresh them with the same pinned Genesis,
   `npm exec --no -- genesis skills sync`, never a `genesis` on PATH, whose
-  newer copies this check refuses.
+  newer copies this check refuses. The same step then runs Vibe64's Stack
+  check (`vibe64 spec --check`, `vibe64-helper spec --check` in a session):
+  Genesis carries Vibe64's own Stack sections (Deployment, Outputs, Workspace
+  setup and the rest `vibe64 spec` lists) as opaque text, so only this check
+  reads each with its grammar and refuses a bad entry, naming its line and the
+  entries allowed there.
 - Tests run with `APP_ENV=test` whatever the shell says; a shell whose
   `APP_ENV` is `staging` or `production` runs no tests.
 - A test removes every temporary folder it creates by the time it ends, so a

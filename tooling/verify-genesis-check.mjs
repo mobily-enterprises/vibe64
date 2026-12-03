@@ -6,6 +6,8 @@ import { pathToFileURL } from "node:url";
 // the managed-skill manifest, saved evidence) and on managed Agent Skill copies that are not exactly that Genesis's
 // (`npm exec --no -- genesis skills sync` refreshes them with the same Genesis). Everything else the check reports,
 // such as verification evidence never saved, is the check's attention, which a verify run does not fail on.
+// Genesis carries Vibe64's own Stack sections as opaque text, so the step then runs Vibe64's Stack check
+// (`vibe64 spec --check`): every Vibe64 section read with its grammar, each bad entry named with its line.
 
 /**
  * What a `genesis check --json` result fails verify for: one line each, empty when it passes.
@@ -28,7 +30,7 @@ export function genesisCheckFailures(result) {
   return failures;
 }
 
-function run() {
+async function run() {
   const check = spawnSync("npm", ["exec", "--no", "--", "genesis", "check", "--json"], { encoding: "utf8" });
   if (check.error) throw check.error;
   let result;
@@ -42,12 +44,14 @@ function run() {
   if (failures.length === 0) {
     const { status, program, skills } = result;
     process.stdout.write(`Genesis check: ${status} (Program: ${program}, Agent Skills: ${skills}).\n`);
-    return 0;
+  } else {
+    process.stderr.write(`${failures.join("\n")}\n`);
   }
-  process.stderr.write(`${failures.join("\n")}\n`);
-  return 1;
+  const { runAgentSpecCli } = await import("../server/lib/agentSpecCli.js");
+  const stackCheck = await runAgentSpecCli(["--check", process.cwd()]);
+  return failures.length === 0 && stackCheck === 0 ? 0 : 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exitCode = run();
+  process.exitCode = await run();
 }

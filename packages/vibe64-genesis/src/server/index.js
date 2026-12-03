@@ -50,6 +50,7 @@ import {
   vibe64ResourceEstimatesInspection
 } from "./resourceEstimates.js";
 import { VIBE64_INTEGRATION_SETUP_SECTION, parseVibe64IntegrationSetupLines, vibe64IntegrationSetupInspection } from "./integrationSetup.js";
+import { VIBE64_CHECKED_STACK_SECTIONS, vibe64StackSectionProblemText, vibe64StackSectionProblems } from "./stackSectionCheck.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 /** @typedef {import("./types.js").GenesisPass} GenesisPass */
@@ -588,6 +589,30 @@ async function inspectVibe64ResourceEstimates(options = {}) {
 }
 
 /**
+ * The Stack check (stackSectionCheck.js): every Vibe64-owned section of the project's Stack read with its grammar, from
+ * one Stack read, and each problem found with its file, section, line, entry and the grammar's own message.
+ * @param {{ projectRoot: string, rootMode?: string }} options
+ * @returns {Promise<{ stackHash: string, sections: readonly string[], problems: ReturnType<typeof vibe64StackSectionProblems> }>}
+ */
+async function checkVibe64StackSections(options = {}) {
+  const [sections, environment] = await Promise.all([
+    inspectGenesisStackSections([...VIBE64_CHECKED_STACK_SECTIONS], options),
+    exactGenesisInspection(inspectEnvironment, GENESIS_CONTRACTS.environment, options)
+  ]);
+  // Only to give each project problem its line in the file: a Stack without the file has no project sections.
+  const stackText = await readFileBeneath(options.projectRoot, GENESIS_STACK_PATH, { area: "the project", encoding: "utf8" })
+    .catch((error) => {
+      if (error?.code === "ENOENT") return "";
+      throw error;
+    });
+  return {
+    stackHash: sections[0].stackHash,
+    sections: VIBE64_CHECKED_STACK_SECTIONS,
+    problems: vibe64StackSectionProblems({ sections, environment, stackText })
+  };
+}
+
+/**
  * @param {object} request
  * @param {object} [request.action] the prompt task: its genesisTask, id and label
  * @param {string[]} [request.connectedRoots] the session's connected copies, which a pass over the whole app covers too
@@ -661,6 +686,9 @@ async function renderGenesisPrompt({
 export {
   GENESIS_STACK_PATH,
   GENESIS_STACK_SECTION_AMBIGUOUS,
+  VIBE64_CHECKED_STACK_SECTIONS,
+  checkVibe64StackSections,
+  vibe64StackSectionProblemText,
   genesisProjectContractNeedsAttention,
   genesisProjectFileDiagnostic,
   genesisProjectFileUnreadable,

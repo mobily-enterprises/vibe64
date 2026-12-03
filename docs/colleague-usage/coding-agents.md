@@ -86,6 +86,22 @@ These specs are part of the installed Vibe64 release, so the agent does not need
 Vibe64's source. A Stack error ends with the spec to read, for example
 `Exact grammar: vibe64-helper spec outputs.`
 
+After changing `genesis/stack.md`, the agent runs `vibe64-helper spec --check`.
+It reads every Vibe64-owned section of the Stack (Architecture inspection,
+Architecture layout, Connected development, Deployment, Integration setup,
+Outputs, Packaging, Project services, Resource estimates, Staging data and
+Workspace setup) with its grammar, as nothing else does until a step uses that
+section: Genesis's own check treats these sections as text it does not read. A
+bad entry would otherwise wait unnoticed, for example a Deployment line that
+only refuses when the project publishes to Staging, deploys to Production or
+builds a test machine's container. The check exits 0 and lists the sections
+when all of them read; otherwise it exits 1 and prints each problem as
+`genesis/stack.md:<line>, ## <section>: <entry>`, then the grammar's own
+message, which lists the entries allowed there and the spec to read. A problem
+of the whole section, such as a missing Serve step, has no line. The agent
+fixes each one and runs the check again. Outside a session,
+`vibe64 spec --check [<project folder>]` does the same.
+
 Colleague does not run this command. To get a contract applied, ask the coding
 agent in Main chat; Colleague can explain which contract applies and offer to
 send that request. Desktop and mobile behave the same.
