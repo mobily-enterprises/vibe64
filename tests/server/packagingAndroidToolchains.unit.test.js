@@ -19,7 +19,7 @@ import { describeJdk, findJdk } from "../../packages/vibe64-packaging/src/server
 import { fakeAndroidSdk, fakeToolchains } from "./packagingAndroidTestTools.js";
 import { temporaryFolder } from "./packagingRegistryTestTools.js";
 
-const { licenceFromRepository } = __testables;
+const { PINNED_COMMAND_LINE_TOOLS, licenceFromRepository, runSdkManager } = __testables;
 
 const LICENCE = "Terms &amp; Conditions\n\n1. You &lt;must&gt; read this.\n";
 const REPOSITORY = `<?xml version="1.0"?><repo><license id="android-sdk-license" type="text">${LICENCE}</license>`
@@ -73,10 +73,89 @@ test("installing the SDK refuses without the person's acceptance of the current 
 async function sdkWithTools(t) {
   const directory = await temporaryFolder(t, "vibe64-sdk-install-");
   await mkdir(path.join(directory, "downloads"), { recursive: true });
-  await writeFile(path.join(directory, "downloads", "commandlinetools-linux-16111833_latest.zip"), "zip");
-  await mkdir(path.join(directory, "cmdline-tools", "latest", "bin"), { recursive: true });
+  await writeFile(path.join(directory, "downloads", "commandlinetools-linux-15859902_latest.zip"), "zip");
+  await mkdir(path.join(directory, "cmdline-tools", "22.0", "bin"), { recursive: true });
   return directory;
 }
+
+test("the SDK is installed by command-line tools 22.0's own sdkmanager, never one that hands over to a downloaded Android CLI", async (t) => {
+  // 23.0 and later make bin/sdkmanager a script that runs bin/android, which downloads Google's Android CLI from a
+  // "latest" address at run time (no version or checksum to pin) and sends usage data unless told not to.
+  assert.deepEqual(PINNED_COMMAND_LINE_TOOLS, {
+    "linux-x64": {
+      version: "22.0",
+      url: "https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip",
+      file: "commandlinetools-linux-15859902_latest.zip",
+      size: 181833628,
+      sha256: "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583"
+    }
+  });
+
+  // A folder set up by an earlier release holds 23.0 as cmdline-tools/latest; the install never runs it.
+  const directory = await sdkWithTools(t);
+  await mkdir(path.join(directory, "cmdline-tools", "latest", "bin"), { recursive: true });
+  const javaHome = (await fakeToolchains(await temporaryFolder(t, "vibe64-fake-tools-"))).javaHome;
+  const licence = licenceFromRepository(REPOSITORY);
+  const ran = [];
+  await installAndroidSdk(
+    {
+      baseEnvironment: { PATH: "/usr/bin:/bin", ANDROID_CLI_BIN: "/elsewhere/android", JAVA_HOME: "/other/jdk" },
+      directory,
+      javaHome,
+      acceptance: { id: licence.id, hash: licence.hash, acceptedBy: "ada", acceptedAt: "2026-12-03T00:00:00Z" },
+      platform: "linux-x64",
+      repositoryUrl: "https://repo.invalid/r.xml",
+      tempRoot: await temporaryFolder(t, "vibe64-sdk-temp-")
+    },
+    {
+      fetchImpl: fetchStub({ "https://repo.invalid/r.xml": REPOSITORY }),
+      runCommand: async (request) => {
+        ran.push(request);
+        await fakeAndroidSdk(directory);
+        return { ok: true, exitCode: 0, stdout: "", stderr: "" };
+      }
+    }
+  );
+  assert.equal(ran.length, 1);
+  const [{ command, args, env, cwd }] = ran;
+  assert.equal(command, path.join(directory, "cmdline-tools", "22.0", "bin", "sdkmanager"));
+  assert.deepEqual(args, [`--sdk_root=${directory}`, "platforms;android-37.0", "build-tools;36.0.0"]);
+  assert.deepEqual(Object.keys(env).sort(), ["ANDROID_USER_HOME", "HOME", "JAVA_HOME", "JAVA_TOOL_OPTIONS", "PATH"]);
+  assert.equal(env.JAVA_HOME, javaHome);
+  assert.equal(env.HOME, cwd);
+  assert.equal(env.ANDROID_USER_HOME, path.join(cwd, ".android"));
+});
+
+test("the person's recorded acceptance becomes sdkmanager's licence record before it runs, and only then", async (t) => {
+  const directory = await sdkWithTools(t);
+  const javaHome = (await fakeToolchains(await temporaryFolder(t, "vibe64-fake-tools-"))).javaHome;
+  // A licence laid out as Google's is: wrapped lines, indentation, runs of spaces, paragraphs.
+  const repository = "<repo><license id=\"android-sdk-license\" type=\"text\">Terms\n   and   Conditions\n\n1. You must\n\tread this.\n</license></repo>";
+  const licence = licenceFromRepository(repository);
+  // sdkmanager 22.0 hashes the text as its TrimStringAdapter reads it: whitespace runs and single line breaks become
+  // one space, paragraphs stay, the ends are trimmed; then License.getLicenseHash takes the SHA-1 of its UTF-8. Read
+  // so, Google's android-sdk-license is the 24333f8a63b6825ea9c5514f83c2829b004d1fee every SDK records.
+  const sdkmanagerHash = createHash("sha1").update("Terms and Conditions\n\n1. You must read this.", "utf8").digest("hex");
+  const acceptance = { id: licence.id, hash: licence.hash, acceptedBy: "ada", acceptedAt: "2026-12-03T00:00:00Z" };
+  const install = (runCommand) => installAndroidSdk(
+    { baseEnvironment: process.env, directory, javaHome, acceptance, platform: "linux-x64", repositoryUrl: "https://repo.invalid/r.xml" },
+    { fetchImpl: fetchStub({ "https://repo.invalid/r.xml": repository }), runCommand }
+  );
+  const record = path.join(directory, "licenses", "android-sdk-license");
+  const seenRecords = [];
+  await install(async () => {
+    seenRecords.push(await readFile(record, "utf8"));
+    await fakeAndroidSdk(directory);
+    return { ok: true, exitCode: 0, stdout: "", stderr: "" };
+  });
+  assert.deepEqual(seenRecords, [`${sdkmanagerHash}\n`], "sdkmanager found the person's acceptance when it ran");
+
+  // An earlier record keeps its lines; the person's is added once.
+  await writeFile(record, "\nfeedfacefeedfacefeedfacefeedfacefeedface");
+  await install(async () => ({ ok: true, exitCode: 0, stdout: "", stderr: "" }));
+  await install(async () => ({ ok: true, exitCode: 0, stdout: "", stderr: "" }));
+  assert.equal(await readFile(record, "utf8"), `\nfeedfacefeedfacefeedfacefeedfacefeedface\n${sdkmanagerHash}\n`);
+});
 
 test("an sdkmanager run that leaves a package out fails the install with what it said, never ready", async (t) => {
   const directory = await sdkWithTools(t);
