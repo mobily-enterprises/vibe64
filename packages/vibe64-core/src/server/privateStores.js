@@ -47,8 +47,8 @@
 // or its place there already taken, is refused, naming each), and each folder and file gets the editor's mode before
 // the one rename, so an apply stopped at any point leaves the store whole in one place, which the next apply finishes.
 //
-// The trusted records (trustedSessionRecords.js): 20261203-trusted-records takes in by rename those a forged copy
-// cannot turn into another person's authority (moveTrustedRecords, whose header and the upgrade's say which).
+// The trusted records (trustedSessionRecords.js): 20261203-trusted-records takes in every one an earlier release left
+// below the state root, as it is, by rename (moveTrustedRecords).
 //
 // No value is ever reported, only paths.
 
@@ -1009,7 +1009,8 @@ async function movePublishingStore(systemRoot, { apply = true, report = () => {}
 
 /**
  * The trusted records below the state root the editor takes in, each with its place in its private state: the given
- * session metadata values of each open or closing session, each project's publishing/releases and each page's refresh
+ * session metadata values and each temporary chat's and AI task's record (conversations/<id>/conversation.json, as
+ * conversations/<id>.json) of each open or closing session, each project's publishing/ folder and each page's refresh
  * record and refresh/ folder, and ai-connections/routing.json. An item that is, or holds anywhere, an entry that is not
  * a plain file of one name stays where it is, unread: skipped holds it, with why, and the rest moves.
  */
@@ -1040,9 +1041,9 @@ async function trustedRecordFiles(ctx, names) {
   await take(path.join("ai-connections", "routing.json"), path.join("ai-connections", "routing.json"));
   for (const project of await subfolders(ctx, PROJECTS_FOLDER)) {
     const key = path.basename(project);
-    // The project's release history, which only shows what was released.
-    await takeFolder(path.join(project, PUBLISHING_FOLDER, "releases"), path.join(PROJECTS_FOLDER, key, PUBLISHING_FOLDER, "releases"));
-    // Each page's refresh, which the editor shows paused until a person resumes it (Pages' pageRefreshRecords.js).
+    // The project's publishing records, whole: targets, confirmations, checks, builds and release history.
+    await takeFolder(path.join(project, PUBLISHING_FOLDER), path.join(PROJECTS_FOLDER, key, PUBLISHING_FOLDER));
+    // Each page's refresh: its record (whom each run acts as) and a command refresh's script.
     for (const page of await subfolders(ctx, path.join(project, "pages"))) {
       const to = path.join(PROJECTS_FOLDER, key, "pages", path.basename(page));
       await take(path.join(page, "refresh.json"), path.join(to, "refresh.json"));
@@ -1054,9 +1055,16 @@ async function trustedRecordFiles(ctx, names) {
       for (const session of await subfolders(ctx, path.join(sessionsFolder, group))) {
         const to = path.join(PROJECTS_FOLDER, key, "sessions", path.basename(session));
         const metadata = path.join(session, "metadata");
-        if (!await plainFolder(ctx, metadata)) continue;
-        const present = (await readdir(path.join(ctx.systemRoot, metadata))).filter(name => wanted.has(name)).sort();
-        for (const name of present) await take(path.join(metadata, name), path.join(to, name));
+        if (await plainFolder(ctx, metadata)) {
+          const present = (await readdir(path.join(ctx.systemRoot, metadata))).filter(name => wanted.has(name)).sort();
+          for (const name of present) await take(path.join(metadata, name), path.join(to, name));
+        }
+        for (const conversation of await subfolders(ctx, path.join(session, "conversations"))) {
+          const id = path.basename(conversation);
+          if (/^[a-zA-Z0-9_-]{1,128}$/u.test(id)) {
+            await take(path.join(conversation, "conversation.json"), path.join(to, "conversations", `${id}.json`));
+          }
+        }
       }
     }
   }
@@ -1113,7 +1121,7 @@ async function moveTrustedRecords(systemRoot, { names, apply = true, report = ()
       "it is left where it is, never followed. Inspect it: no session should change it.");
   }
   for (const line of skipped) {
-    report("warning", `${line}; that record stays where it is, unread, and is set up again by a person.`);
+    report("warning", `${line}; that record stays where it is, unread: nothing reads that place any more.`);
   }
   const items = [...folders, ...files];
   const privateInfo = items.length ? await privateFolder(systemRoot) ?? await lstat(systemRoot) : null;
@@ -1137,8 +1145,8 @@ async function moveTrustedRecords(systemRoot, { names, apply = true, report = ()
   const refused = [];
   const refuse = (item, why) => {
     refused.push(item.relative);
-    report("error", `${item.relative} ${why}, so it was not moved: it stays below the state root, unread, and is set up ` +
-      "again by a person. Inspect it as the editor's account: no session should change it.");
+    report("error", `${item.relative} ${why}, so it was not moved: it stays below the state root, unread. Inspect it ` +
+      "as the editor's account: no session should change it.");
   };
   for (const folder of folders) {
     const from = path.join(systemRoot, folder.relative);

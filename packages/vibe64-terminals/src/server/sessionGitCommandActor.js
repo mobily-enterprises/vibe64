@@ -151,8 +151,8 @@ function sessionGitCommandActorFromMetadata(session = {}) {
   };
   if (!actor.actorScope || !actor.actorUserKey || !actor.sessionId || !actor.sourceRoot) {
     return commandFailure(
-      "No one has sent this session a message since Vibe64 last recorded whose GitHub sign-in its commands use " +
-        "(an update clears it), so this GitHub command was not run. Send the session a message, then try again.",
+      "No one has sent this session a message yet, so Vibe64 has not recorded whose GitHub sign-in its commands use " +
+        "and this GitHub command was not run. Send the session a message, then try again.",
       "vibe64_session_git_command_actor_missing"
     );
   }

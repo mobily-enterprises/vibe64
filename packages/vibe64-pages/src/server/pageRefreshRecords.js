@@ -15,17 +15,6 @@ import { trustedProjectRoot } from "@local/vibe64-core/server/trustedSessionReco
 
 const REFRESH_CONTRACT = "vibe64.page-refresh.v1";
 const REFRESH_FILE = "refresh.json";
-// Every record this editor writes says it was set where no session can change it. One without it was set below the
-// project's state, where a session's AI could have named another person to run it as, and moved here by
-// 20261203-trusted-records: it reads as paused, with why, until a person resumes it, which runs it as them.
-const KEPT_PRIVATELY = "keptPrivately";
-const MOVED_PAUSE_REASON = "Paused by Vibe64's update: resume it to keep it running, as you.";
-
-/** A record as the editor uses it: one set before its move reads as paused until a person resumes it. */
-function asKept(record) {
-  if (!record || record[KEPT_PRIVATELY] === true) return record;
-  return { ...record, paused: true, pausedReason: MOVED_PAUSE_REASON };
-}
 const SCRIPT_DIR = "refresh";
 const RUNS_KEPT = 10;
 const LOG_LIMIT = 8000;
@@ -64,7 +53,7 @@ function createPageRefreshRecords() {
       if (error?.code === "ENOENT" || error?.code === "ENOTDIR" || error instanceof SyntaxError) return null;
       throw error;
     }
-    return record?.contract === REFRESH_CONTRACT ? asKept(record) : null;
+    return record?.contract === REFRESH_CONTRACT ? record : null;
   }
 
   /**
@@ -78,7 +67,7 @@ function createPageRefreshRecords() {
       const current = await readAt(folder);
       const next = await edit(current);
       if (!next) return current;
-      const record = { ...next, contract: REFRESH_CONTRACT, [KEPT_PRIVATELY]: true, runs: (next.runs || []).slice(-RUNS_KEPT) };
+      const record = { ...next, contract: REFRESH_CONTRACT, runs: (next.runs || []).slice(-RUNS_KEPT) };
       await writeJsonFileAtomic(path.join(folder, REFRESH_FILE), record);
       return record;
     });

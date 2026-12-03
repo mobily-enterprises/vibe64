@@ -125,10 +125,6 @@ how it stands. An open page shows the same beside its version.
 - **Paused:** and why, in red: it refreshes no more until someone resumes it.
   A refresh also pauses when the person who set it can no longer run it, for
   example once they can no longer open the project; resuming makes it yours.
-  After the update of 3 December 2026 every refresh set before it shows
-  **Paused by Vibe64's update: resume it to keep it running, as you.**: Vibe64
-  now keeps whom a refresh runs as where no session can change it, so a person
-  resumes each one (**Resume**), which runs it as them.
 - **Stopped while archived**: an archived page doesn't refresh.
 
 Under it:

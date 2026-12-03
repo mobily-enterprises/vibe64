@@ -59,11 +59,7 @@ dialog asks for an account, **Add account** opens Accounts & keys and, when you
 press Done, comes back to the same target. A card's **⋮** menu switches the
 target to another account of the same kind or removes it. Targets are kept by
 Vibe64 for this project on this computer, not in the project's files, where no
-session can change them. After the update of 3 December 2026 a project's
-targets start empty: add each again, choosing its account and address, since
-the ones set before it were kept where a session could have changed which
-account and address a release uses. Its release **History** stays; checks and
-builds run again on the next release.
+session can change them.
 
 ### Release
 

@@ -3067,32 +3067,16 @@ leaves in the old place. The same release refuses a routing helper's cleanup
 whose saved id is not a routing helper's own (`router_<uuid>`), which once named
 a folder outside `assistant-helpers`.
 
-Any of these an AI could have forged before this release, so this upgrade,
-after `20261203-publishing-private-store`, takes in by rename only what a
-forged copy cannot turn into another person's authority, and leaves the rest
-where it was, unread (`moveTrustedRecords`, `privateStores.js`):
-
-- moved: each open or closing session's `assistant_selection` and
-  `codex_routing_home_provider` (whether the person may use that AI is checked
-  against them at each use), `ai-connections/routing.json` (a team member is
-  refused a personal connection whatever the setup names), each project's
-  release history (`publishing/releases/`, which only shows what was released),
-  and each page's `refresh.json` and `refresh/` script, which the editor shows
-  paused ("Paused by Vibe64's update: resume it to keep it running, as you.")
-  until a person resumes it, which runs it as them;
-- left, unread: the GitHub actor (recorded again when a person next speaks; a
-  GitHub command before that is refused, saying to send the session a message),
-  `session_git_identities` (the next speaker's first Git command records them
-  again), the routed request, the pinned goal and a held goal (a person sends or sets
-  them again), `created_by` (preparing connected copies waits for a person),
-  `main_chat_approvals` (team members send waiting messages again),
-  `problem_consents` (the host asks again), each temporary chat's and AI task's
-  record (a person starts them again), and a project's publishing targets,
-  confirmations, checks and built packages (`publishing/targets.json`,
-  `confirmations.json`, `verification.json`, `results/`: a person adds each
-  target again, choosing its account and registry, and checks and builds run
-  again). `git_identity`, which nothing writes, is read from the private state
-  alone and never moved.
+This upgrade, after `20261203-publishing-private-store`, moves every one of
+them an earlier release left below the state root into the private state as it
+is, by rename, never by copy (`moveTrustedRecords`, `privateStores.js`): each
+open or closing session's values above (and `git_identity`, the Git name and
+email its Save commits as, where a session has one), each temporary chat's and
+AI task's record, each project's `publishing/` folder whole, each page's
+`refresh.json` and `refresh/` script, and `ai-connections/routing.json`. It
+takes them as they are, the owner's choice of 3 December 2026: with no users
+yet, none can have been forged. A page refresh keeps running as it was set, as
+the person who set it.
 
 Each file moves by one rename, each folder whole by one rename. An item that is
 a link, a special file or a plain file with a second name, or a folder holding
