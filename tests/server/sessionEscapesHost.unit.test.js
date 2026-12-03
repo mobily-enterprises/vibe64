@@ -853,3 +853,42 @@ test("a session can neither read nor change the records that pick a person, and 
   assert.equal(editor("console.log(await actor());"), "alice");
   assert.equal(editor(`await speak("bob"); console.log(await actor());`), "bob");
 });
+
+// The people a session's commits may name (Terminals' codexGitCommandIdentity.js), which its push with the session's
+// GitHub token may publish, are one of those records: a session can neither change them nor name itself there through
+// its own folder.
+test("a session can neither change nor add to the people its commits may name", { skip }, (t) => {
+  const project = `proof-${randomUUID()}`;
+  const runtimeRoot = path.join(STATE_ROOT, "projects", project);
+  const record = path.join(STATE_ROOT, "editor-private", "projects", project, "sessions", "session-a", "session_git_identities");
+  const own = path.join(runtimeRoot, "sessions", "active", "session-a", "metadata", "session_git_identities");
+  t.after(() => {
+    rmSync(runtimeRoot, { force: true, recursive: true });
+    rmSync(path.join(STATE_ROOT, "editor-private", "projects", project), { force: true, recursive: true });
+  });
+  const href = JSON.stringify(new URL("../../packages/vibe64-runtime/src/server/sessionStore.js", import.meta.url).href);
+  const editor = (body) => asEditor(`
+    const { createVibe64SessionStore } = await import(${href});
+    const store = createVibe64SessionStore({ projectContextRoot: ${JSON.stringify(runtimeRoot)}, projectRuntimeRoot: ${JSON.stringify(runtimeRoot)} });
+    ${body}`);
+  const alice = JSON.stringify([{ email: "alice@example.test", name: "Alice" }]);
+  const mallory = JSON.stringify([{ email: "mallory@example.test", name: "Mallory" }]);
+  editor(`
+    await store.createSession({ runtimeKind: "genesis", sessionId: "session-a" });
+    await store.writeMetadataValue("session-a", "session_git_identities", ${JSON.stringify(alice)});`);
+  const attack = `{ echo ${quoted(mallory)} > ${quoted(record)} && echo wrote-record; }; ` +
+    `{ echo ${quoted(mallory)} > ${quoted(own)} && echo wrote-own; }; true`;
+  const runs = Object.fromEntries(["assistant", "job"].map((kind) => [kind, helper({
+    input: `${JSON.stringify({ ...sessionRequest(attack), kind })}\n`
+  })]));
+  assert.deepEqual(Object.fromEntries(Object.entries(runs).map(([kind, run]) => [kind, {
+    status: run.status,
+    wroteRecord: run.stdout.includes("wrote-record"),
+    wroteOwn: run.stdout.includes("wrote-own")
+  }])), {
+    assistant: { status: 0, wroteRecord: false, wroteOwn: true },
+    job: { status: 0, wroteRecord: false, wroteOwn: true }
+  }, JSON.stringify(runs));
+  assert.equal(readFileSync(record, "utf8"), `${alice}\n`);
+  assert.equal(editor(`console.log(await store.readMetadataValue("session-a", "session_git_identities"));`), alice);
+});

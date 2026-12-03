@@ -72,6 +72,27 @@ test("the store keeps a session's trusted records in the editor's private state,
   assert.equal((await f.store.readMetadata("session-a")).session_git_command_actor_user_key, undefined);
 });
 
+// The people a session's commits may name (Terminals' codexGitCommandIdentity.js), which its push with the session's
+// GitHub token may publish: an AI that wrote itself a name there could publish commits under anyone's.
+test("the people a session's commits may name are the editor's own record: a list the session plants is never read, nor an earlier one the upgrade leaves", async (t) => {
+  const f = await fixture(t);
+  const alice = JSON.stringify([{ email: "alice@example.test", name: "Alice" }]);
+  const mallory = JSON.stringify([{ email: "mallory@example.test", name: "Mallory" }]);
+  await f.store.createSession({ runtimeKind: "genesis", sessionId: "session-a" });
+  await f.store.writeMetadataValue("session-a", "session_git_identities", alice);
+  assert.equal(await readFile(f.trusted("session-a", "session_git_identities"), "utf8"), `${alice}\n`);
+  await writeFile(f.own("session-a", "metadata", "session_git_identities"), `${mallory}\n`);
+  assert.equal(await f.store.readMetadataValue("session-a", "session_git_identities"), alice);
+  // A list from before the move, which an AI could have forged, stays where it was, unread, as the GitHub actor does:
+  // the next speaker's first command records them again.
+  await f.store.createSession({ runtimeKind: "genesis", sessionId: "session-b" });
+  await writeFile(f.own("session-b", "metadata", "session_git_identities"), `${mallory}\n`);
+  await upgrade.run({ systemRoot: f.systemRoot, apply: true, report: () => {} });
+  assert.equal(await exists(f.trusted("session-b", "session_git_identities")), false);
+  assert.equal(await readFile(f.own("session-b", "metadata", "session_git_identities"), "utf8"), `${mallory}\n`);
+  assert.equal(await f.store.readMetadataValue("session-b", "session_git_identities"), "");
+});
+
 test("the person who last spoke is the session's GitHub actor, whose sign-in its GitHub commands read, and a speaker change switches it", async (t) => {
   const f = await fixture(t);
   await f.store.createSession({ runtimeKind: "genesis", sessionId: "session-a" });
