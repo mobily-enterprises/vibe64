@@ -47,12 +47,8 @@
 // or its place there already taken, is refused, naming each), and each folder and file gets the editor's mode before
 // the one rename, so an apply stopped at any point leaves the store whole in one place, which the next apply finishes.
 //
-// A session's trusted records: the metadata values and conversation records of each session the editor trusts to pick
-// a person, a credential or a permission (trustedSessionRecords.js), which earlier editors kept in the session's own
-// folder until 3 Dec 2026, with each project's publishing records and page refreshes and the workspace's model routing.
-// 20261203-trusted-records moves each one left there by rename (moveTrustedRecords): session records file by file,
-// a project's publishing/ and a page's refresh/ whole, refusing another filesystem or a place already taken; a session
-// record that is not a plain file of one name stays, unread.
+// The trusted records (trustedSessionRecords.js): 20261203-trusted-records takes in by rename those a forged copy
+// cannot turn into another person's authority (moveTrustedRecords, whose header and the upgrade's say which).
 //
 // No value is ever reported, only paths.
 
@@ -595,7 +591,8 @@ async function makePrivateFolder(folder) {
 /** Refuses, unchanged, a source that is not the entry the plan found. */
 async function requireSame(systemRoot, file, { dev, ino }) {
   const info = await entryAt(file);
-  if (!info || info.dev !== dev || info.ino !== ino) {
+  // A plain file must still have one name: a second one, made since the check, is a way a session still reaches it.
+  if (!info || info.dev !== dev || info.ino !== ino || info.isFile() && info.nlink !== 1) {
     throw new Error(`${path.relative(systemRoot, file)} changed since the upgrade's check; run the upgrade again.`);
   }
 }
@@ -1011,15 +1008,14 @@ async function movePublishingStore(systemRoot, { apply = true, report = () => {}
 }
 
 /**
- * A session's trusted records an earlier release kept in its own folder below the state root, for each open or closing
- * session of each project: each metadata file of the given names (projects/<key>/sessions/<active|closing>/<id>/
- * metadata/<name>), and each temporary chat's or AI task's record (…/<id>/conversations/<conversation>/
- * conversation.json), each with its place in the editor's private state (trustedSessionRecords.js). A file under such a
- * name that is not a plain file of one name (a link, a special file, a second name a session could still write through)
- * is never moved or followed: skipped holds it, with why.
+ * The trusted records below the state root the editor takes in, each with its place in its private state: the given
+ * session metadata values of each open or closing session, each project's publishing/releases and each page's refresh
+ * record and refresh/ folder, and ai-connections/routing.json. An item that is, or holds anywhere, an entry that is not
+ * a plain file of one name stays where it is, unread: skipped holds it, with why, and the rest moves.
  */
 async function trustedRecordFiles(ctx, names) {
   const files = [];
+  const folders = [];
   const skipped = [];
   const wanted = new Set(names);
   const take = async (relative, to) => {
@@ -1029,49 +1025,38 @@ async function trustedRecordFiles(ctx, names) {
     if (problem) skipped.push(`${relative}: ${problem}`);
     else files.push({ relative, to, dev: info.dev, ino: info.ino });
   };
-  const folders = [];
+  const takeFolder = async (relative, to) => {
+    const info = await entryAt(path.join(ctx.systemRoot, relative));
+    if (!info) return;
+    if (!info.isDirectory()) {
+      skipped.push(`${relative}: ${kindProblem(info)}`);
+      return;
+    }
+    const walked = await folderTree(ctx.systemRoot, relative);
+    if (walked.problems.length) skipped.push(...walked.problems);
+    else folders.push({ relative, to, dev: info.dev, ino: info.ino, tree: walked });
+  };
   // ai-connections/routing.json, which engine and model each role of the owner's and the team's setups takes.
   await take(path.join("ai-connections", "routing.json"), path.join("ai-connections", "routing.json"));
   for (const project of await subfolders(ctx, PROJECTS_FOLDER)) {
     const key = path.basename(project);
-    // The project's publishing records, whole: every entry in them checked as the publishing store's move checks it.
-    const publishing = path.join(project, PUBLISHING_FOLDER);
-    const info = await entryAt(path.join(ctx.systemRoot, publishing));
-    if (info?.isDirectory()) {
-      const tree = await treeEntries(ctx, publishing, { dev: info.dev });
-      folders.push({ relative: publishing, to: path.join(PROJECTS_FOLDER, key, PUBLISHING_FOLDER), dev: info.dev, ino: info.ino, tree });
-    } else if (info) {
-      ctx.refused.push(`${publishing}: ${kindProblem(info)}`);
-    }
-    // Each page's refresh: its record (whom each run acts as) and a command refresh's script.
+    // The project's release history, which only shows what was released.
+    await takeFolder(path.join(project, PUBLISHING_FOLDER, "releases"), path.join(PROJECTS_FOLDER, key, PUBLISHING_FOLDER, "releases"));
+    // Each page's refresh, which the editor shows paused until a person resumes it (Pages' pageRefreshRecords.js).
     for (const page of await subfolders(ctx, path.join(project, "pages"))) {
       const to = path.join(PROJECTS_FOLDER, key, "pages", path.basename(page));
       await take(path.join(page, "refresh.json"), path.join(to, "refresh.json"));
-      const script = path.join(page, "refresh");
-      const scriptInfo = await entryAt(path.join(ctx.systemRoot, script));
-      if (scriptInfo?.isDirectory()) {
-        const tree = await treeEntries(ctx, script, { dev: scriptInfo.dev });
-        folders.push({ relative: script, to: path.join(to, "refresh"), dev: scriptInfo.dev, ino: scriptInfo.ino, tree });
-      } else if (scriptInfo) {
-        skipped.push(`${script}: ${kindProblem(scriptInfo)}`);
-      }
+      await takeFolder(path.join(page, "refresh"), path.join(to, "refresh"));
     }
     const sessionsFolder = path.join(project, "sessions");
     if (!await plainFolder(ctx, sessionsFolder)) continue;
     for (const group of ["active", "closing"]) {
       for (const session of await subfolders(ctx, path.join(sessionsFolder, group))) {
-        const to = path.join(PROJECTS_FOLDER, path.basename(project), "sessions", path.basename(session));
+        const to = path.join(PROJECTS_FOLDER, key, "sessions", path.basename(session));
         const metadata = path.join(session, "metadata");
-        if (await plainFolder(ctx, metadata)) {
-          const present = (await readdir(path.join(ctx.systemRoot, metadata))).filter(name => wanted.has(name)).sort();
-          for (const name of present) await take(path.join(metadata, name), path.join(to, name));
-        }
-        for (const conversation of await subfolders(ctx, path.join(session, "conversations"))) {
-          const id = path.basename(conversation);
-          if (/^[a-zA-Z0-9_-]{1,128}$/u.test(id)) {
-            await take(path.join(conversation, "conversation.json"), path.join(to, "conversations", `${id}.json`));
-          }
-        }
+        if (!await plainFolder(ctx, metadata)) continue;
+        const present = (await readdir(path.join(ctx.systemRoot, metadata))).filter(name => wanted.has(name)).sort();
+        for (const name of present) await take(path.join(metadata, name), path.join(to, name));
       }
     }
   }
@@ -1079,17 +1064,45 @@ async function trustedRecordFiles(ctx, names) {
 }
 
 /**
- * Moves each open or closing session's trusted records (trustedSessionRecords.js: the metadata values of the given
- * names, and each conversation's record) from the session's own folder into the editor's private state, file by file,
- * by rename (the check, with apply false, moves nothing). One that is not a plain file of one name stays where it is,
- * unread, with a warning: nothing reads that place any more, and the session's next speaker records its value again. A
- * file on another filesystem, or whose place in the private state is taken, refuses the move, naming each, and nothing
- * moves; an apply stopped part way leaves each file in one place or the other, and the next apply moves the rest. Its
- * cost is a listing of each session's metadata and conversations folders and an lstat of each record found, whatever
- * the state holds besides.
+ * Every folder and file in the folder at relative (below the state root), and what makes any entry unfit to move whole
+ * (a link, a special file, a second name), each named.
+ * @returns {Promise<{ folders: string[], files: Array<{ name: string, dev: number, ino: number }>, problems: string[] }>}
+ */
+async function folderTree(systemRoot, relative) {
+  const tree = { folders: [], files: [], problems: [] };
+  const walk = async (inside) => {
+    for (const name of (await readdir(path.join(systemRoot, relative, inside))).sort()) {
+      const child = path.join(inside, name);
+      const info = await lstat(path.join(systemRoot, relative, child));
+      if (info.isDirectory()) {
+        tree.folders.push(child);
+        await walk(child);
+        continue;
+      }
+      const problem = fileProblem(info);
+      if (problem) tree.problems.push(`${path.join(relative, child)}: ${problem}`);
+      else tree.files.push({ name: child, dev: info.dev, ino: info.ino });
+    }
+  };
+  await walk("");
+  return tree;
+}
+
+/** Whether the folder walked again now holds exactly what its check found, every file still of one name. */
+async function sameTree(systemRoot, folder) {
+  const now = await folderTree(systemRoot, folder.relative);
+  const key = (tree) => JSON.stringify([tree.folders, tree.files.map(({ name, dev, ino }) => [name, dev, ino])]);
+  return !now.problems.length && key(now) === key(folder.tree);
+}
+
+/**
+ * Moves what trustedRecordFiles names into the editor's private state, each item by one rename (a check, apply false,
+ * moves nothing). Another filesystem or mount, or a taken place, refuses the move, naming each, before anything moves.
+ * Each item is checked again right before its rename (a folder walked again), and a file's link count after it; an item
+ * that changed is refused, loudly, and left or put back where it was, unread, while the rest moves.
  * @param {string} systemRoot
  * @param {{ names: readonly string[], apply?: boolean, report?: (level: string, message: string) => void }} options
- * @returns {Promise<{ moved: number }>}
+ * @returns {Promise<{ moved: number, refused: string[] }>}
  */
 async function moveTrustedRecords(systemRoot, { names, apply = true, report = () => {} }) {
   systemRoot = requireSystemRoot(systemRoot);
@@ -1100,31 +1113,49 @@ async function moveTrustedRecords(systemRoot, { names, apply = true, report = ()
       "it is left where it is, never followed. Inspect it: no session should change it.");
   }
   for (const line of skipped) {
-    report("warning", `${line}; it stays where it is, unread, and the session's next speaker records it again.`);
+    report("warning", `${line}; that record stays where it is, unread, and is set up again by a person.`);
   }
-  const target = files.length || folders.length ? await privateFolder(systemRoot) ?? await lstat(systemRoot) : null;
-  for (const file of [...files, ...folders]) {
-    if (file.dev !== target.dev) {
-      ctx.refused.push(`${file.relative}: on another filesystem than the editor's private state`);
-    } else if (await entryAt(privateStatePath(systemRoot, file.to))) {
-      ctx.refused.push(`${file.relative}: its place in the editor's private state (${path.join(EDITOR_PRIVATE_STATE_FOLDER, file.to)}) is taken`);
+  const items = [...folders, ...files];
+  const privateInfo = items.length ? await privateFolder(systemRoot) ?? await lstat(systemRoot) : null;
+  const elsewhere = await elsewhereThanPrivate(systemRoot, privateInfo);
+  for (const item of items) {
+    const inside = item.tree ? item.tree.files.map(file => ({ relative: path.join(item.relative, file.name), dev: file.dev })) : [];
+    const away = [item, ...inside].find(entry => elsewhere(entry.relative, entry.dev));
+    if (away) {
+      ctx.refused.push(`${away.relative}: on another filesystem than the editor's private state, or another mount of it`);
+    } else if (await entryAt(privateStatePath(systemRoot, item.to))) {
+      ctx.refused.push(`${item.relative}: its place in the editor's private state (${path.join(EDITOR_PRIVATE_STATE_FOLDER, item.to)}) is taken`);
     }
   }
   if (ctx.refused.length) {
-    throw refusal(ctx.refused, "where a trusted record moves are not plain files and folders of one name on the editor's " +
-      "private state's filesystem, or cannot take their place");
+    throw refusal(ctx.refused, "where a trusted record moves are on another filesystem or mount than the editor's private " +
+      "state, or cannot take their place");
   }
   report("info", `${files.length} trusted record(s) and ${folders.length} folder(s) of them to move into the editor's ` +
     "private state by rename.");
-  if (!apply) return { moved: 0 };
+  if (!apply) return { moved: 0, refused: [] };
+  const refused = [];
+  const refuse = (item, why) => {
+    refused.push(item.relative);
+    report("error", `${item.relative} ${why}, so it was not moved: it stays below the state root, unread, and is set up ` +
+      "again by a person. Inspect it as the editor's account: no session should change it.");
+  };
   for (const folder of folders) {
     const from = path.join(systemRoot, folder.relative);
     const to = privateStatePath(systemRoot, folder.to);
+    const info = await entryAt(from);
+    if (!info?.isDirectory() || info.dev !== folder.dev || info.ino !== folder.ino || !await sameTree(systemRoot, folder)) {
+      refuse(folder, "changed since the upgrade's check");
+      continue;
+    }
     await setMode(systemRoot, from, FOLDER_MODE, report);
     for (const inner of folder.tree.folders) await setMode(systemRoot, path.join(from, inner), FOLDER_MODE, report);
-    for (const inner of folder.tree.files) await setMode(systemRoot, path.join(from, inner), FILE_MODE, report);
-    await requireSame(systemRoot, from, folder);
+    for (const inner of folder.tree.files) await setMode(systemRoot, path.join(from, inner.name), FILE_MODE, report);
     await makePrivateFolder(path.dirname(to));
+    if (!await sameTree(systemRoot, folder)) {
+      refuse(folder, "changed while it was being moved");
+      continue;
+    }
     await renameInto(systemRoot, from, to);
     await syncDirectory(path.dirname(to));
     await syncDirectory(path.dirname(from));
@@ -1132,17 +1163,29 @@ async function moveTrustedRecords(systemRoot, { names, apply = true, report = ()
   for (const file of files) {
     const from = path.join(systemRoot, file.relative);
     const to = privateStatePath(systemRoot, file.to);
-    await requireSame(systemRoot, from, file);
+    const before = await entryAt(from);
+    if (!before?.isFile() || before.dev !== file.dev || before.ino !== file.ino || before.nlink !== 1) {
+      refuse(file, "changed since the upgrade's check, or has another name");
+      continue;
+    }
     await makePrivateFolder(path.dirname(to));
     await setMode(systemRoot, path.dirname(to), FOLDER_MODE, report);
     await renameInto(systemRoot, from, to);
+    const after = await entryAt(to);
+    if (!after || after.ino !== file.ino || after.nlink !== 1) {
+      // A second name made while it moved: put it back, where nothing reads it.
+      await rename(to, from);
+      refuse(file, "gained another name while it was being moved");
+      continue;
+    }
     await setMode(systemRoot, to, FILE_MODE, report);
     await syncDirectory(path.dirname(to));
     await syncDirectory(path.dirname(from));
   }
-  report("info", `${files.length} trusted record(s) and ${folders.length} folder(s) of them moved into the editor's private ` +
-    "state by rename; nothing was copied.");
-  return { moved: files.length + folders.length };
+  const moved = files.length + folders.length - refused.length;
+  report("info", `${moved} trusted record(s) or folder(s) of them moved into the editor's private state by rename; ` +
+    "nothing was copied.");
+  return { moved, refused };
 }
 
 export {

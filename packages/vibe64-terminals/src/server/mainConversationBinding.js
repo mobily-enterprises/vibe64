@@ -419,7 +419,9 @@ function createMainConversationBinding(store, sessionId, context) {
           previous: {
             conversationId: expectedId,
             assistantSelection: selection,
-            modelProviderId: metadata.codex_routing_home_provider || metadata.agent_identity_model_provider || selection.modelProviderId,
+            // The session's own records (Core's trustedSessionRecords.js); agent_identity_model_provider is in the session's
+            // folder, where its AI can write, so it never decides the provider.
+            modelProviderId: metadata.codex_routing_home_provider || selection.modelProviderId,
             workdir: metadata.agent_identity_workdir
           }
         };

@@ -3053,7 +3053,8 @@ hidden (Core's `trustedSessionRecords.js`):
   Codex's own `auth.json`, which Codex writes where a session's AI runs; nothing
   there can be trusted, so the upgrade derives nothing from it: a sign-in from
   before this release counts as the owner's alone until the owner signs in
-  again, with an API key if the team should use it;
+  again, with an API key if the team should use it. The team may use the
+  sign-in only when this record and `auth.json` both say it is an API key;
 - the session record `opencode_turn_people`, the person behind each recent
   OpenCode turn, written when the editor sends the turn's message, which a turn
   restored after a restart acts as (never the person JSKIT's run record names).
@@ -3064,23 +3065,47 @@ leaves in the old place. The same release refuses a routing helper's cleanup
 whose saved id is not a routing helper's own (`router_<uuid>`), which once named
 a folder outside `assistant-helpers`.
 
-This upgrade, after `20261203-publishing-private-store`, moves each one an
-earlier release left there by rename, never by copy (`moveTrustedRecords`,
-`privateStores.js`): each session value and record file by file, in open and
-closing sessions; each project's `publishing/` and each page's `refresh/` whole,
-every entry in them checked first as the publishing store's move checks it;
-each page's `refresh.json` and `routing.json` as files. A session file under one
-of those names that is a link, a special file or a plain file with a second name
-(which a session could still write through) is not moved or followed: it stays,
-unread, with a warning, and the session's next speaker records the value again.
-An entry of a folder that moves whole that is such a file, anything on another
-filesystem than the editor's private state, or a place there already taken
-refuses the move, in the check and the apply alike, naming each, and nothing
-moves. Moved files are `0600`, in folders `0700`. An apply stopped part way
-leaves each file or folder in one place or the other, and the next apply moves
-the rest. Nothing is read or changed in place, so it keeps no backup. Upgrades
-ordered before this one run, in the upgrade command, with these records where
-their time kept them (`inTrustedRecordsFormerPlace`).
+Any of these an AI could have forged before this release, so this upgrade,
+after `20261203-publishing-private-store`, takes in by rename only what a
+forged copy cannot turn into another person's authority, and leaves the rest
+where it was, unread (`moveTrustedRecords`, `privateStores.js`):
+
+- moved: each open or closing session's `assistant_selection` and
+  `codex_routing_home_provider` (whether the person may use that AI is checked
+  against them at each use), `ai-connections/routing.json` (a team member is
+  refused a personal connection whatever the setup names), each project's
+  release history (`publishing/releases/`, which only shows what was released),
+  and each page's `refresh.json` and `refresh/` script, which the editor shows
+  paused ("Paused by Vibe64's update: resume it to keep it running, as you.")
+  until a person resumes it, which runs it as them;
+- left, unread: the GitHub actor (recorded again when a person next speaks; a
+  GitHub command before that is refused, saying to send the session a message),
+  the routed request, the pinned goal and a held goal (a person sends or sets
+  them again), `created_by` (preparing connected copies waits for a person),
+  `main_chat_approvals` (team members send waiting messages again),
+  `problem_consents` (the host asks again), each temporary chat's and AI task's
+  record (a person starts them again), and a project's publishing targets,
+  confirmations, checks and built packages (`publishing/targets.json`,
+  `confirmations.json`, `verification.json`, `results/`: a person adds each
+  target again, choosing its account and registry, and checks and builds run
+  again). `git_identity`, which nothing writes, is read from the private state
+  alone and never moved.
+
+Each file moves by one rename, each folder whole by one rename. An item that is
+a link, a special file or a plain file with a second name, or a folder holding
+one anywhere inside, is not moved or followed: it stays, unread, with a warning,
+and the rest moves. Anything on another filesystem or another mount than the
+editor's private state (a bind mount included), or a place there already taken,
+refuses the move, in the check and the apply alike, naming each, before anything
+moves. Right before each rename the item is checked again (the same file, still
+of one name, or a folder that holds exactly what the check found), and a file's
+link count once more after it; an item that changed is reported as an error and
+left (or put back) where it was, unread, and the rest moves. Moved files are
+`0600`, in folders `0700`. An apply stopped part way leaves each item in one
+place or the other, and the next apply moves the rest. Nothing is read or
+changed in place, so it keeps no backup. Upgrades ordered before this one run,
+in the upgrade command, with these records where their time kept them
+(`inTrustedRecordsFormerPlace`).
 
 A session archived before this release keeps its old copy inside its archive,
 which nothing reads: its GitHub actor shows as not selected, and its next

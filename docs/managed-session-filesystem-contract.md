@@ -112,7 +112,8 @@ nothing the editor keeps in a session's own folder below the state root may
 pick a person, a credential or a permission: a session can rewrite all of it.
 The records that do (whose GitHub sign-in and Git name a session's commands
 take, whom a routed request, a goal or an AI task acts as, the owner's approval
-queue, a host's consent questions, the session's AI and Codex provider) are
+queue, a host's consent questions, the session's AI and Codex provider, the Git
+name and email its Save commits as) are
 kept in the editor's private state, `editor-private/projects/<key>/sessions/<id>/`
 (Core's `trustedSessionRecords.js`), which every unit has hidden, as its
 membership records are; so are each project's publishing records and page

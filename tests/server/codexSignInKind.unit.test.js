@@ -35,11 +35,14 @@ test("a planted auth_mode cannot open the owner's Codex subscription to the team
   assert.equal(access.endpointCode, "codex_subscription");
 });
 
-test("an API key sign-in the editor recorded is open to the team, whatever auth.json says, and no record is the owner's alone", async (t) => {
+test("the team may use the sign-in only when the editor's record and auth.json both say API key; without a record it is the owner's alone", async (t) => {
   const f = await fixture(t);
-  await f.authMode("chatgpt");
   await f.signedIn("api-key");
-  assert.equal((await readCodexSelectedAccountAccess({ systemRoot: f.systemRoot, toolHomeSource: f.toolHomeSource })).ownerOnly, false);
+  for (const [mode, ownerOnly] of [["chatgpt", true], ["", true], ["apikey", false]]) {
+    await f.authMode(mode);
+    assert.equal((await readCodexSelectedAccountAccess({ systemRoot: f.systemRoot, toolHomeSource: f.toolHomeSource })).ownerOnly,
+      ownerOnly, mode);
+  }
   const unrecorded = await fixture(t);
   await unrecorded.authMode("apikey");
   assert.equal((await readCodexSelectedAccountAccess({ systemRoot: unrecorded.systemRoot, toolHomeSource: unrecorded.toolHomeSource })).ownerOnly, true);

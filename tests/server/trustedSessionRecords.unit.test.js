@@ -163,13 +163,12 @@ test("an upgrade ordered before the records' move finds them in the session's ow
   assert.equal(await f.store.readMetadataValue("session-a", "assistant_routing_request"), "");
 });
 
-test("the upgrade moves each open or closing session's trusted records into the private state by rename, and leaves a link or a second name unread", async (t) => {
+test("the upgrade moves what a forged copy cannot turn into another person's authority, by rename, and leaves a link or a second name unread", async (t) => {
   const f = await fixture(t);
-  // Every name the upgrade moves is one the store reads from the private state; a record that joins the store's list
-  // later and had values on hosts before needs a move of its own.
+  // Every name the upgrade moves is one the store reads from the private state.
   const published = readFileSync(new URL("../../packages/vibe64-core/src/server/stateUpgrades/20261203-trusted-records.js", import.meta.url), "utf8");
   const movedNames = [...published.matchAll(/^ {2}"([a-z_]+)",?$/gmu)].map((match) => match[1]);
-  assert.equal(movedNames.length, 16);
+  assert.deepEqual(movedNames, ["assistant_selection", "codex_routing_home_provider"]);
   assert.deepEqual(movedNames.filter((name) => !TRUSTED_SESSION_RECORDS.includes(name)), []);
   const sessions = path.join(f.projectRuntimeRoot, "sessions");
   const put = async (relative, text) => {
@@ -177,77 +176,67 @@ test("the upgrade moves each open or closing session's trusted records into the 
     await writeFile(path.join(sessions, relative), text);
   };
   await f.store.createSession({ runtimeKind: "genesis", sessionId: "session-a" });
+  await put("active/session-a/metadata/assistant_selection", "{\"engineId\":\"codex\"}\n");
   await put("active/session-a/metadata/session_git_command_actor_user_key", "alice\n");
-  await put("active/session-a/metadata/assistant_routing_request", "{}\n");
   await put("active/session-a/metadata/label", "Shop\n");
-  await put("active/session-a/conversations/chat-1/conversation.json", "{\"conversationId\":\"chat-1\"}\n");
-  await put("active/session-a/conversations/chat-1/conversation-log/stays.json", "{}\n");
-  await put("closing/session-b/metadata/main_chat_approvals", "{\"schemaVersion\":1,\"entries\":[]}\n");
+  await put("closing/session-b/metadata/codex_routing_home_provider", "openai\n");
   await put("active/session-c/metadata/elsewhere", "planted\n");
-  await symlink(path.join(sessions, "active/session-c/metadata/elsewhere"), path.join(sessions, "active/session-c/metadata/created_by"));
-  await put("active/session-c/metadata/problem_consents", "{}\n");
-  // A project's publishing records and a page's refresh, and the workspace's model routing, move too.
-  await mkdir(path.join(f.projectRuntimeRoot, "publishing", "results"), { recursive: true });
-  await writeFile(path.join(f.projectRuntimeRoot, "publishing", "targets.json"), "{\"targets\":[]}\n");
+  await symlink(path.join(sessions, "active/session-c/metadata/elsewhere"), path.join(sessions, "active/session-c/metadata/assistant_selection"));
+  await put("active/session-c/metadata/codex_routing_home_provider", "openai\n");
+  await link(path.join(sessions, "active/session-c/metadata/codex_routing_home_provider"), path.join(sessions, "active/session-c/kept-name"));
   await mkdir(path.join(f.projectRuntimeRoot, "pages", "p-1", "refresh"), { recursive: true });
   await writeFile(path.join(f.projectRuntimeRoot, "pages", "p-1", "refresh.json"), "{}\n");
   await writeFile(path.join(f.projectRuntimeRoot, "pages", "p-1", "refresh", "run.sh"), "echo\n");
   await writeFile(path.join(f.projectRuntimeRoot, "pages", "p-1", "index.html"), "<p>stays</p>\n");
   await mkdir(path.join(f.systemRoot, "ai-connections"), { recursive: true });
   await writeFile(path.join(f.systemRoot, "ai-connections", "routing.json"), "{\"schemaVersion\":5}\n");
-  await link(path.join(sessions, "active/session-c/metadata/problem_consents"), path.join(sessions, "active/session-c/kept-name"));
-  const before = await stat(path.join(sessions, "active/session-a/metadata/session_git_command_actor_user_key"));
+  const before = await stat(path.join(sessions, "active/session-a/metadata/assistant_selection"));
   const messages = [];
   const report = (level, message) => messages.push(`${level}: ${message}`);
 
-  assert.deepEqual(await moveTrustedRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS, apply: false, report }), { moved: 0 });
+  assert.deepEqual(await moveTrustedRecords(f.systemRoot, { names: movedNames, apply: false, report }), { moved: 0, refused: [] });
   assert.equal(await exists(f.trusted("session-a")), false);
   await upgrade.run({ systemRoot: f.systemRoot, apply: true, report });
-  const moved = f.trusted("session-a", "session_git_command_actor_user_key");
+  const moved = f.trusted("session-a", "assistant_selection");
   assert.equal((await stat(moved)).ino, before.ino);
   assert.equal(await modeOf(moved), 0o600);
-  assert.equal(await readFile(f.trusted("session-a", "assistant_routing_request"), "utf8"), "{}\n");
-  assert.equal(await readFile(f.trusted("session-a", "conversations", "chat-1.json"), "utf8"), "{\"conversationId\":\"chat-1\"}\n");
-  assert.equal(await readFile(f.trusted("session-b", "main_chat_approvals"), "utf8"), "{\"schemaVersion\":1,\"entries\":[]}\n");
-  assert.deepEqual((await readdir(path.join(sessions, "active/session-a/metadata"))).sort(), ["label"]);
-  assert.equal(await exists(path.join(sessions, "active/session-a/conversations/chat-1/conversation-log/stays.json")), true);
+  assert.equal(await readFile(f.trusted("session-b", "codex_routing_home_provider"), "utf8"), "openai\n");
+  // The GitHub actor stays where it was, unread.
+  assert.deepEqual((await readdir(path.join(sessions, "active/session-a/metadata"))).sort(), ["label", "session_git_command_actor_user_key"]);
+  assert.equal(await f.store.readMetadataValue("session-a", "session_git_command_actor_user_key"), "");
   // A link, and a file a session still holds by a second name, stay where they are, unread, named by the check and
   // the apply.
   assert.equal(await exists(f.trusted("session-c")), false);
-  assert.equal(await exists(path.join(sessions, "active/session-c/metadata/created_by")), true);
-  assert.equal(await exists(path.join(sessions, "active/session-c/metadata/problem_consents")), true);
   assert.equal(messages.filter((line) => line.startsWith("warning:") && line.includes("session-c")).length, 4);
-  assert.ok(messages.some((line) => line.includes("6 trusted record(s) and 2 folder(s) of them moved")), messages.join("\n"));
   const privateProject = path.join(f.systemRoot, "editor-private", "projects", "example");
-  assert.equal(await readFile(path.join(privateProject, "publishing", "targets.json"), "utf8"), "{\"targets\":[]}\n");
-  assert.equal(await modeOf(path.join(privateProject, "publishing", "targets.json")), 0o600);
-  assert.equal(await exists(path.join(f.projectRuntimeRoot, "publishing")), false);
   assert.equal(await readFile(path.join(privateProject, "pages", "p-1", "refresh", "run.sh"), "utf8"), "echo\n");
+  assert.equal(await modeOf(path.join(privateProject, "pages", "p-1", "refresh", "run.sh")), 0o600);
   assert.equal(await readFile(path.join(privateProject, "pages", "p-1", "refresh.json"), "utf8"), "{}\n");
   assert.equal(await exists(path.join(f.projectRuntimeRoot, "pages", "p-1", "index.html")), true);
   assert.equal(await readFile(path.join(f.systemRoot, "editor-private", "ai-connections", "routing.json"), "utf8"), "{\"schemaVersion\":5}\n");
+  assert.ok(messages.some((line) => line.includes("5 trusted record(s) or folder(s) of them moved")), messages.join("\n"));
   // The store reads the moved records, and a rerun finds nothing left.
-  assert.equal(await f.store.readMetadataValue("session-a", "session_git_command_actor_user_key"), "alice");
+  assert.equal(await f.store.readMetadataValue("session-a", "assistant_selection"), "{\"engineId\":\"codex\"}");
   assert.equal(await f.store.readMetadataValue("session-a", "label"), "Shop");
-  assert.deepEqual(await moveTrustedRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS, report }), { moved: 0 });
+  assert.deepEqual(await moveTrustedRecords(f.systemRoot, { names: movedNames, report }), { moved: 0, refused: [] });
 });
 
 test("the upgrade refuses a place already taken in the private state, naming it, and moves nothing", async (t) => {
   const f = await fixture(t);
   const sessions = path.join(f.projectRuntimeRoot, "sessions");
   await mkdir(path.join(sessions, "active/session-a/metadata"), { recursive: true });
-  await writeFile(path.join(sessions, "active/session-a/metadata/created_by"), "alice\n");
-  await writeFile(path.join(sessions, "active/session-a/metadata/assistant_goal_intent"), "null\n");
+  await writeFile(path.join(sessions, "active/session-a/metadata/assistant_selection"), "alice\n");
+  await writeFile(path.join(sessions, "active/session-a/metadata/codex_routing_home_provider"), "null\n");
   await mkdir(f.trusted("session-a"), { recursive: true });
-  await writeFile(f.trusted("session-a", "created_by"), "bob\n");
+  await writeFile(f.trusted("session-a", "assistant_selection"), "bob\n");
   await assert.rejects(
     upgrade.run({ systemRoot: f.systemRoot, apply: true, report() {} }),
-    (error) => error.code === "vibe64_private_stores_refused" && error.message.includes("session-a/metadata/created_by") &&
+    (error) => error.code === "vibe64_private_stores_refused" && error.message.includes("session-a/metadata/assistant_selection") &&
       error.message.includes("is taken")
   );
-  assert.equal(await readFile(path.join(sessions, "active/session-a/metadata/assistant_goal_intent"), "utf8"), "null\n");
-  assert.equal(await exists(f.trusted("session-a", "assistant_goal_intent")), false);
-  assert.equal(await readFile(f.trusted("session-a", "created_by"), "utf8"), "bob\n");
+  assert.equal(await readFile(path.join(sessions, "active/session-a/metadata/codex_routing_home_provider"), "utf8"), "null\n");
+  assert.equal(await exists(f.trusted("session-a", "codex_routing_home_provider")), false);
+  assert.equal(await readFile(f.trusted("session-a", "assistant_selection"), "utf8"), "bob\n");
 });
 
 /** The bytes this process has read so far (rchar). */
@@ -267,7 +256,7 @@ test("the upgrade reads, holds and takes the same on a workspace with GBs of ses
     for (let index = 0; index < scale.sessions; index += 1) {
       const metadata = path.join(sessions, `session-${index}`, "metadata");
       await mkdir(metadata, { recursive: true });
-      await writeFile(path.join(metadata, "session_git_command_actor_user_key"), "alice\n");
+      await writeFile(path.join(metadata, "assistant_selection"), "{}\n");
       for (let other = 0; other < scale.beside; other += 1) await writeFile(path.join(metadata, `value_${other}`), "x".repeat(4096));
     }
     for (let index = 0; index < scale.bigFiles; index += 1) {

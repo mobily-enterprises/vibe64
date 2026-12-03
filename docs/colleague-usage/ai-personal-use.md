@@ -10,7 +10,7 @@ DeepSeek, an OpenAI API key or the free Z.AI key) are **Workspace use** instead.
 
 For Codex's own sign-in, Vibe64 remembers which kind it is when the owner signs
 in: **Sign in with ChatGPT** is personal use, and an OpenAI API key is workspace
-use. A Codex sign-in made before Vibe64 remembered this counts as personal use,
+use, as long as Codex itself still reports an API key. A Codex sign-in made before Vibe64 remembered this counts as personal use,
 so team members cannot use it; if it is an OpenAI API key the team should use,
 the owner signs in to Codex again with that key (**AI Accounts** → **Codex**).
 

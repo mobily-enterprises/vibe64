@@ -971,22 +971,21 @@ test("routing compatibility boundary validates current native evidence without r
       } }), /interrupted validation before ledger/u);
     await assertStoppedInFirstPending(f.ledgerPath, ledgerBefore);
     assert.deepEqual(await f.run(true), { pending: [], applied: [routingCompatibilityId, "20261006-colleague-conversation-history", assessmentsId, attemptHistoryId, questionAdmissionId, personalVoicePolicyId, learningPracticeSessionsId, practiceHistoryId, planProgressId, codexCompletedPolicyId, nativeContinuityId, nativeInstructionsId, workflowId, independentCredentialsId, retiredOperationId, interactiveContinuityId, continuityScopeId, conversationDraftIdentityId, connectedProjectBindingsId, claudeRejectedInputId, workspaceResourceIdentityId, goalContinuationIntentId, claudeCommandMessagesId, claudePausedGoalId, claudeBlockedGoalId, learningSpaceResetId, freeModelRetirementId, teamSetupsId, retiredTourPreferenceId, retiredProjectBootstrapId, workspaceAssistantNameOnlyId, codexUnusedCachesId, clonedDefaultBranchId, temporaryRepairChatsRemovedId, connectedRepositoryCopiesId, chatFinishingStepsId, archivedClosingChatsId, workspacePreparedTreeId, workspacePreparedStepsId, afterPlanPassesId, stagingEnvScopeId, stagingFoldersId, passesInPlansId, sessionTempFoldersId, chatTranscriptLogId, agentRunHistoryId, chatHistorySegmentsId, chatHistoryRevisionsId, privateSecretStoresId, formerSecretStoresRemovedId, archivedLearnTranscriptsId, sessionSecretValuesId, publishingPrivateStoreId, trustedSessionRecordsId] });
-    // 20261203-trusted-records moved the request, unchanged, into the editor's private state by rename.
-    const moved = path.join(f.systemRoot, "editor-private/projects/current/sessions/current/assistant_routing_request");
+    // 20261203-trusted-records moved the routing, unchanged, into the editor's private state by rename, and left the
+    // request, which names the person it acts as, where it was, unread.
     for (const original of before) {
-      const filename = path.basename(original.filename) === "assistant_routing_request" ? moved
-        : original.filename === configPath ? path.join(f.systemRoot, "editor-private/ai-connections/routing.json") : original.filename;
+      const filename = original.filename === configPath ? path.join(f.systemRoot, "editor-private/ai-connections/routing.json") : original.filename;
       assert.deepEqual(await readFile(filename), original.bytes);
       const metadata = await stat(filename);
       assert.equal(metadata.ino, original.metadata.ino);
       assert.equal(metadata.mtimeMs, original.metadata.mtimeMs);
     }
-    assert.equal(JSON.parse(await store.readMetadataValue("current", "assistant_routing_request")).admissionRequired, undefined);
+    assert.equal(JSON.parse(await readFile(path.join(store.paths("current").metadataRoot, "assistant_routing_request"), "utf8")).admissionRequired,
+      undefined);
     await assert.rejects(stat(path.join(f.systemRoot, "upgrades/backups", routingCompatibilityId)), { code: "ENOENT" });
     assert.deepEqual(await f.run(true), { pending: [], applied: [] });
     // Back to state from before the routing compatibility boundary, which kept the request in the session's own folder.
     await writeFile(f.ledgerPath, JSON.stringify(prior));
-    await rm(moved);
     const leaveAgain = enterTrustedRecordsFormerPlace();
     await store.writeMetadataValue("current", "assistant_routing_request", JSON.stringify({ ...request, assignments: { plan: selected } }));
     const corrupt = await store.readMetadataValue("current", "assistant_routing_request");

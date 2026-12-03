@@ -151,7 +151,8 @@ function sessionGitCommandActorFromMetadata(session = {}) {
   };
   if (!actor.actorScope || !actor.actorUserKey || !actor.sessionId || !actor.sourceRoot) {
     return commandFailure(
-      "Vibe64 does not have a complete GitHub command actor for this session.",
+      "No one has sent this session a message since Vibe64 last recorded whose GitHub sign-in its commands use " +
+        "(an update clears it), so this GitHub command was not run. Send the session a message, then try again.",
       "vibe64_session_git_command_actor_missing"
     );
   }

@@ -20,6 +20,7 @@ import {
   unixCommandSocketPath
 } from "./unixJsonCommand.js";
 import { writeExecutableFileIfChanged } from "./writeExecutableFileIfChanged.js";
+import { readWorkspaceTeam } from "@local/vibe64-core/server/workspaceTeam";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -302,16 +303,29 @@ const commandServers = createSessionCommandServers({
 });
 
 /**
- * Who a page from this session is by, and so whom a refresh it sets runs as: the person who submitted the session's
- * current request, from the routed request the editor alone keeps (Core's trustedSessionRecords.js), else whoever runs
- * Vibe64 here. The chat's turns name who sent each message too, but a session's AI can write them.
- * @param {Vibe64SessionStore} store
+ * Who a page from this session is by, and so whom a refresh it sets runs as, from the records the editor alone keeps
+ * (Core's trustedSessionRecords.js): the person who submitted the session's current request, else the person who last
+ * spoke in it (its GitHub actor). Where the workspace has a team and neither is known, it is refused, rather than
+ * taken as whoever runs Vibe64; alone, that is the person. The chat's turns name who sent each message too, but a
+ * session's AI can write them.
+ * @param {{ readMetadataValue: (sessionId: string, name: string) => Promise<string> }} store
  * @param {string} sessionId
  */
 async function pageAuthor(store, sessionId) {
   const request = JSON.parse(await store.readMetadataValue(sessionId, "assistant_routing_request") || "null");
-  const actor = await conversationActorMetadata({ vibe64User: request?.submittedBy || null });
-  return { id: toText(actor.actorId), name: toText(actor.actorDisplayName) };
+  const byActor = (actor) => ({ id: toText(actor.actorId), name: toText(actor.actorDisplayName) });
+  if (request?.submittedBy) return byActor(await conversationActorMetadata({ vibe64User: request.submittedBy }));
+  const scope = toText(await store.readMetadataValue(sessionId, "session_git_command_actor_scope"));
+  const userKey = toText(await store.readMetadataValue(sessionId, "session_git_command_actor_user_key"));
+  if (scope === "user" && userKey) return { id: userKey, name: userKey };
+  if ((await readWorkspaceTeam()).available) {
+    throw vibe64Error(
+      "Vibe64 cannot tell who this page is by: no one has sent this session a message since it last recorded who did. " +
+        "Send the session a message, then try again.",
+      "vibe64_agent_pages_author_unknown"
+    );
+  }
+  return byActor(await conversationActorMetadata());
 }
 
 /** A schedule such as "Daily at 07:30 (Europe/Rome)" inside a sentence. */
@@ -533,6 +547,7 @@ const __testables = Object.freeze({
 
 export {
   createAgentPagesCommandService,
+  pageAuthor,
   prepareAgentPagesCommand,
   __testables
 };

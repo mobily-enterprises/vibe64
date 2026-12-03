@@ -85,6 +85,7 @@ const codexAccountReader = createCodexAccountReader({
 });
 const codexAppServerHelperAuthError = codexAccountReader.error;
 const codexAccountIdentitySignature = codexAccountReader.identitySignature;
+const readBoundedCodexAuthJson = codexAccountReader.readRecord;
 const readCodexSelectedAccountAuth = codexAccountReader.readSelected;
 
 async function readCodexSelectedAccountAccess(options = {}) {
@@ -96,9 +97,14 @@ async function readCodexSelectedAccountAccess(options = {}) {
       { messageCode: "assistant.codex.accountUnavailable" }
     );
   }
-  // Who the sign-in is open to is the editor's own record of how the person signed in (codexAuthState.js), never
-  // Codex's auth.json, which Codex writes where the session's AI runs: an API key the team may use, else the owner's alone.
-  const ownerOnly = (options.systemRoot ? await readCodexSignInKind(options.systemRoot) : "") !== "api-key";
+  // The team may use the sign-in only when both the editor's own record of how the person signed in
+  // (codexAuthState.js) and Codex's auth.json, which Codex writes where the session's AI runs, say it is an API key;
+  // anything else, either of them missing or unreadable included, is the owner's alone.
+  const recorded = options.systemRoot ? await readCodexSignInKind(options.systemRoot) : "";
+  const authMode = recorded === "api-key"
+    ? toText((await readBoundedCodexAuthJson(path.join(toolHomeSource, ".codex", "auth.json")).catch(() => null))?.auth_mode).toLowerCase()
+    : "";
+  const ownerOnly = !(recorded === "api-key" && ["apikey", "api_key"].includes(authMode));
   const endpointCode = ownerOnly ? "codex_subscription" : "openai_api";
   const loginId = options.systemRoot ? await readCodexLoginId(options.systemRoot) : "";
   return Object.freeze({
