@@ -17,6 +17,7 @@ import { createCodexSessionAgentProvider } from "../fixtures/codexProviderAdapte
 import { createWritesWhileAssistantWorks } from "../../packages/vibe64-terminals/src/server/writesWhileAssistantWorks.js";
 import { fixture, planDocument, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { eventually } from "./eventually.js";
+import { recordCodexSignInKind } from "../../packages/vibe64-core/src/server/codexAuthState.js";
 
 const request = { messageId: "request-1", message: "Yes, implement it.", submissionKind: "send" };
 // Every pass ticked After a plan, with automatic save: none of it runs after a turn that completes no plan.
@@ -284,6 +285,8 @@ for (const mode of ["senior", "junior"]) {
     await writeFile(authPath, JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "fixture-key-not-sent" }));
     await writeFile(markerPath, JSON.stringify({ connected: true, version: 1,
       loginId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", updatedAt: "2026-09-25T00:00:00.000Z" }));
+    // The editor recorded an API key sign-in when the owner signed in.
+    await recordCodexSignInKind(root, "api-key");
     const access = await readCodexSelectedAccountAccess({ toolHomeSource: root, systemRoot: root });
     assert.equal(access.ownerOnly, false);
     assert.equal(access.endpointCode, "openai_api");

@@ -7,7 +7,7 @@ import { readTerminalSession } from "@local/vibe64-execution/server/terminalSess
 import { operatorCliProblem, resolveOperatorCli } from "@local/vibe64-execution/server";
 
 import { logAccountChange } from "./accountChangeLog.js";
-import { API_KEY_AUTH_MODE, authError } from "./accountsRuntime.js";
+import { API_KEY_AUTH_MODE, authError, codexSignInKindForMode } from "./accountsRuntime.js";
 import { ensureToolHomeSource } from "./accountFiles.js";
 import {
   accountCommandActor,
@@ -30,6 +30,7 @@ import {
   terminalArgsForAuth,
   unsupportedAuthMode
 } from "./authCommands.js";
+import { recordCodexSignInKind } from "@local/vibe64-core/server/codexAuthState";
 
 /** @typedef {import("./accountsDebug.js").AuthDebug} AuthDebug */
 /** @typedef {import("./types.js").AccountsRuntime} AccountsRuntime */
@@ -74,6 +75,7 @@ function createAuthTerminals({
   function createAuthTerminalCloseHandler({
     accountId,
     githubContext,
+    mode,
     previousGithub,
     vibe64User
   }) {
@@ -98,6 +100,8 @@ function createAuthTerminals({
       const finalizedCodexAuthSession = authSessionViews.rotateCodexMarkerForFinalizedAuthSession(id, {
         accountId
       }, exitCode);
+      // Who the sign-in is open to follows from how the person chose to sign in (codexAuthState.js).
+      if (finalizedCodexAuthSession) await recordCodexSignInKind(access.systemRoot, codexSignInKindForMode(mode));
       const account = finalizedCodexAuthSession
         ? await statusReads.codexStatusWithNewMarker(reason || "terminal-close")
         : await statusReads.accountStatus(accountId, {
@@ -250,6 +254,7 @@ function createAuthTerminals({
               await createAuthTerminalCloseHandler({
                 accountId,
                 githubContext,
+                mode,
                 previousGithub: options.previousGithub,
                 vibe64User: options.vibe64User
               })(event);

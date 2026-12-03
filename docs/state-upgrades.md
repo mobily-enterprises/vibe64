@@ -3045,7 +3045,19 @@ hidden (Core's `trustedSessionRecords.js`):
   (`publishing/`: targets with their accounts and registries, confirmations,
   release history, checks and built artifacts) and each page's refresh
   (`pages/<page id>/refresh.json` and its `refresh/` script);
-- `editor-private/ai-connections/routing.json`.
+- `editor-private/ai-connections/routing.json`;
+- `editor-private/auth/codex/sign-in.json`, the kind of the workspace's Codex
+  sign-in (the owner's personal subscription, or an API key the team may use),
+  which the editor records when the person signs in, from the way they signed
+  in, and forgets when they sign out. Who the sign-in is open to was read from
+  Codex's own `auth.json`, which Codex writes where a session's AI runs; nothing
+  there can be trusted, so the upgrade derives nothing from it: a sign-in from
+  before this release counts as the owner's alone until the owner signs in
+  again, with an API key if the team should use it;
+- the session record `opencode_turn_people`, the person behind each recent
+  OpenCode turn, written when the editor sends the turn's message, which a turn
+  restored after a restart acts as (never the person JSKIT's run record names).
+  It is new, so nothing moves.
 
 The editor reads and writes them there alone, and never reads one a session
 leaves in the old place. The same release refuses a routing helper's cleanup

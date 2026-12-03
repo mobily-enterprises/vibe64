@@ -59,6 +59,7 @@ import {
 import {
   genesisCommandShimDirectory
 } from "@local/vibe64-genesis/server";
+import { recordCodexSignInKind } from "../../packages/vibe64-core/src/server/codexAuthState.js";
 
 const { CODEX_APP_SERVER_MODEL_CATALOG_ERROR_CODE } = __testables;
 
@@ -3014,9 +3015,12 @@ test("Codex access distinguishes account authentication from API keys without ex
       account
     );
 
+    // Who a sign-in is open to is the editor's record of how the person signed in, never auth.json's auth_mode.
     const apiKeyHome = path.join(root, "api-key-home");
     await writeApiKeyAuth(apiKeyHome, "sk-private-selected-key");
-    const apiKey = await readCodexSelectedAccountAccess({ toolHomeSource: apiKeyHome });
+    assert.equal((await readCodexSelectedAccountAccess({ toolHomeSource: apiKeyHome, systemRoot })).ownerOnly, true);
+    await recordCodexSignInKind(systemRoot, "api-key");
+    const apiKey = await readCodexSelectedAccountAccess({ toolHomeSource: apiKeyHome, systemRoot });
     assert.equal(apiKey.ownerOnly, false);
     assert.equal(apiKey.endpointCode, "openai_api");
     assert.doesNotMatch(JSON.stringify(apiKey), /sk-private-selected-key/u);

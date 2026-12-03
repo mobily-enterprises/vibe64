@@ -6,6 +6,7 @@ import { accountsResult, normalizedAccountId } from "./accountRecords.js";
 import { accountDebugSummary } from "./accountsDebug.js";
 import { githubGitIdentityFromInput, gitIdentitySaveCommandArgs, logoutCommandArgs } from "./authCommands.js";
 import { readGithubStoredStatus, recordGithubAuthInvalidState, writeGithubAuthStatus } from "./githubAccountStatus.js";
+import { clearCodexSignInKind } from "@local/vibe64-core/server/codexAuthState";
 
 /** @typedef {import("./accountsDebug.js").AuthDebug} AuthDebug */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
@@ -139,6 +140,7 @@ function createAccountCredentials({
           systemRoot: access.systemRoot
         });
       } else {
+        if (accountId === "codex" && result.ok) await clearCodexSignInKind(access.systemRoot);
         account = accountId === "codex"
           ? await statusReads.codexStatusWithNewMarker("logout")
           : await statusReads.accountStatus(accountId, { githubContext });

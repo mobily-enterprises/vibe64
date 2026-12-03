@@ -53,6 +53,7 @@ import {
 } from "../../packages/vibe64-genesis/src/server/index.js";
 import process from "node:process";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
+import { recordCodexSignInKind } from "../../packages/vibe64-core/src/server/codexAuthState.js";
 
 // The server configures the Studio project context before any feature reads it.
 configureStudioProjectContext({ env: process.env });
@@ -155,6 +156,8 @@ async function terminalServiceFixture(t, lock, {
     mkdir(path.join(codexToolHomeSource, ".codex"), { recursive: true })
   ]);
   await writeFile(path.join(codexToolHomeSource, ".codex", "auth.json"), JSON.stringify({ auth_mode: "apikey" }));
+  // The editor recorded an API key sign-in, open to the team, when the owner signed in.
+  await recordCodexSignInKind(path.join(root, "system"), "api-key");
   const session = {
     metadata: {
       ...(assistantSelection ? { assistant_selection: JSON.stringify(assistantSelection) } : {}),

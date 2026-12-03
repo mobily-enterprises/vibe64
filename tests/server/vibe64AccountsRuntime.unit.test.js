@@ -1890,10 +1890,12 @@ test("Codex status exposes the account email and access scope without rotating a
     assert.equal(refreshed.username, "live@example.com");
     assert.equal(refreshed.ownerOnly, true);
     assert.equal(commands.length, 1);
+    // auth.json never decides who the sign-in is open to: the editor's record of how the owner signed in does, and
+    // without one it is the owner's alone.
     for (const [contents, ownerOnly] of [
-      [JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "private-api-key" }), false],
+      [JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "private-api-key" }), true],
       [JSON.stringify({ auth_mode: "chatgpt", tokens: { id_token: "invalid" } }), true],
-      ["{invalid json", undefined]
+      ["{invalid json", true]
     ]) {
       await writeFile(authPath, contents);
       const status = await service.getStatus({ accountIds: ["codex"] });

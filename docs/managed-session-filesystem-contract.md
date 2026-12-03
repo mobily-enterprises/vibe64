@@ -116,8 +116,9 @@ queue, a host's consent questions, the session's AI and Codex provider) are
 kept in the editor's private state, `editor-private/projects/<key>/sessions/<id>/`
 (Core's `trustedSessionRecords.js`), which every unit has hidden, as its
 membership records are; so are each project's publishing records and page
-refreshes (`editor-private/projects/<key>/`) and the workspace's model routing
-(`editor-private/ai-connections/routing.json`). The session store reads them there alone; what a session writes
+refreshes (`editor-private/projects/<key>/`), the workspace's model routing
+(`editor-private/ai-connections/routing.json`) and the kind of its Codex
+sign-in (`editor-private/auth/codex/sign-in.json`). The session store reads them there alone; what a session writes
 under their names in its own folder is never read. Sessions still share one
 account and see one another's sources and temporary folders; that is the
 workspace's trust domain, not this rule.

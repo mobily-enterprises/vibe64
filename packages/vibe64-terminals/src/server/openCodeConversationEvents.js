@@ -11,6 +11,7 @@ import { openCodeFingerprint } from "./openCodeConversationStorage.js";
 import { conversationMessageId, upstreamMessageId, OPENCODE_AGENT_RUN_ID } from "./openCodeConversationPresentation.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
+import { openCodeTurnPerson } from "./openCodeTurnPeople.js";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 /** @typedef {import("./types.js").OpenCodeSharedRuntime} OpenCodeSharedRuntime */
@@ -289,13 +290,13 @@ function createOpenCodeConversationEvents({
     return {
       runInContext: operation => runWithProjectRequestContext(projectContext || {}, operation),
       prepare(admitted, options) {
-        const previous = context.session?.agentRuns?.find((run) => run.id === OPENCODE_AGENT_RUN_ID && run.turnId === admitted.id);
         const route = assistantRoutingRequestForMessage(context.session?.metadata, (id) => upstreamMessageId(id) === admitted.id);
         const routed = Boolean(route);
-        const actorKnown = !admitted.restored || Object.hasOwn(previous || {}, "submittedBy") || routed;
-        // The routed request's person is the editor's own record (Core's trustedSessionRecords.js); the run's, which a
-        // session's AI can rewrite, stands only for a restored turn no request names.
-        const actor = routed ? route.submittedBy : Object.hasOwn(previous || {}, "submittedBy") ? previous.submittedBy : options.vibe64User;
+        // The routed request's person, and the one the editor recorded when it sent the turn (openCodeTurnPeople.js),
+        // are its own records; the run record JSKIT keeps, which a session's AI can rewrite, is never taken.
+        const kept = openCodeTurnPerson(context.session?.metadata || {}, admitted.id);
+        const actorKnown = !admitted.restored || kept.found || routed;
+        const actor = routed ? route.submittedBy : kept.found ? kept.submittedBy : admitted.restored ? null : options.vibe64User;
         const submittedBy = actor ? Object.fromEntries(["id", "username", "role"].filter((key) => actor[key] !== undefined)
           .map((key) => [key, actor[key]])) : null;
         return { actorKnown, submittedBy, fields: actorKnown ? { submittedBy } : {} };

@@ -8,10 +8,11 @@ import {
 } from "@local/vibe64-execution/server/terminalSessions";
 
 import { cleanAuthOutput, redactedAuthOutputTail } from "../shared/authOutput.js";
-import { authError } from "./accountsRuntime.js";
+import { authError, codexSignInKindForMode } from "./accountsRuntime.js";
 import { accountsResult, authenticatingAccount, normalizedAccountId, normalizedAuthMode } from "./accountRecords.js";
 import { accountDebugSummary } from "./accountsDebug.js";
 import { ACCOUNT_AUTH_NAMESPACE, parseAuthOutput, publicAuthSession } from "./authCommands.js";
+import { recordCodexSignInKind } from "@local/vibe64-core/server/codexAuthState";
 
 /** @typedef {import("./accountsDebug.js").AuthDebug} AuthDebug */
 /** @typedef {import("./service.js").AccountNotifications} AccountNotifications */
@@ -180,6 +181,8 @@ function createAuthSessionViews({
     const finalizedCodexAuthSession = terminal.status === "exited"
       ? rotateCodexMarkerForFinalizedAuthSession(sessionId, metadata, terminal.exitCode)
       : false;
+    // Who the sign-in is open to follows from how the person chose to sign in (codexAuthState.js).
+    if (finalizedCodexAuthSession) await recordCodexSignInKind(access.systemRoot, codexSignInKindForMode(metadata.mode));
     const account = terminal.status === "exited"
       ? metadata.account || await (finalizedCodexAuthSession
         ? statusReads.codexStatusWithNewMarker("auth-session-exited")

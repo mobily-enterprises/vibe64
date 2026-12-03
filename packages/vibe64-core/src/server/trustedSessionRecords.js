@@ -54,6 +54,8 @@ const SESSION_GIT_COMMAND_ACTOR_RECORDS = Object.freeze([
  * - assistant_goal_intent: a held or continuing goal, whose actor (a person and their role) the goal resumes as;
  * - created_by: the person who made the session, whose GitHub sign-in prepares its connected copies when nobody else
  *   started that preparation, and who is then recorded as its Git actor;
+ * - opencode_turn_people: the person behind each recent OpenCode turn, written when the editor sends its message, which
+ *   a turn restored after a restart acts as (Terminals' openCodeTurnPeople.js);
  * - main_chat_approvals: a team member's main-chat messages waiting for the owner, each with its sender and the text
  *   the owner approves, which is then sent as the owner's;
  * - problem_consents: a host's questions about a reported problem, each of which the person's allow grants the host.
@@ -67,6 +69,7 @@ const TRUSTED_SESSION_RECORDS = Object.freeze([
   "codex_routing_home_provider",
   "created_by",
   "main_chat_approvals",
+  "opencode_turn_people",
   "problem_consents"
 ]);
 

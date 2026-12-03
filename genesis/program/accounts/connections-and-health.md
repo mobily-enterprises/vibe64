@@ -559,7 +559,10 @@ use a connection is left to the host: `AiSetup` takes `owner-notice` and
 (`{ connection, card, place }`, place `badge`, `card` below a connected card's
 name, `row` or `success`) that the onboarding shell and host forward; Manage,
 Advanced and each row pass it on. Manager rows carry the neutral `ownerOnly` and
-`modelProviderId` for it.
+`modelProviderId` for it. Codex's own sign-in is `ownerOnly` unless the editor recorded,
+when the person signed in, that it is an OpenAI API key
+(`editor-private/auth/codex/sign-in.json`, `codexAuthState.js`); Codex's
+`auth.json`, which a session's AI can write, never decides it.
 
 Main AI is the card whose provider matches the owner setup's effective Senior;
 `aiOnboardingMainAi` labels it "DeepSeek, via Claude Code" when the Senior's

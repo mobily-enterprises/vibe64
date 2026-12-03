@@ -34,7 +34,8 @@ import {
   codexAuthStateSignature,
   markCodexReconnectRequired,
   readCodexAuthStatus,
-  readCodexLoginId
+  readCodexLoginId,
+  readCodexSignInKind
 } from "@local/vibe64-core/server/codexAuthState";
 import {
   noteVibe64SharedExecution,
@@ -84,7 +85,6 @@ const codexAccountReader = createCodexAccountReader({
 });
 const codexAppServerHelperAuthError = codexAccountReader.error;
 const codexAccountIdentitySignature = codexAccountReader.identitySignature;
-const readBoundedCodexAuthJson = codexAccountReader.readRecord;
 const readCodexSelectedAccountAuth = codexAccountReader.readSelected;
 
 async function readCodexSelectedAccountAccess(options = {}) {
@@ -96,16 +96,9 @@ async function readCodexSelectedAccountAccess(options = {}) {
       { messageCode: "assistant.codex.accountUnavailable" }
     );
   }
-  const auth = await readBoundedCodexAuthJson(path.join(toolHomeSource, ".codex", "auth.json"));
-  const authMode = toText(auth.auth_mode).toLowerCase();
-  if (!["chatgpt", "apikey", "api_key"].includes(authMode)) {
-    throw codexAppServerHelperAuthError(
-      "vibe64_codex_helper_auth_invalid",
-      "The selected Codex authentication mode is unsupported. Reconnect Codex and retry.",
-      { messageCode: "assistant.codex.authModeUnsupported" }
-    );
-  }
-  const ownerOnly = authMode === "chatgpt";
+  // Who the sign-in is open to is the editor's own record of how the person signed in (codexAuthState.js), never
+  // Codex's auth.json, which Codex writes where the session's AI runs: an API key the team may use, else the owner's alone.
+  const ownerOnly = (options.systemRoot ? await readCodexSignInKind(options.systemRoot) : "") !== "api-key";
   const endpointCode = ownerOnly ? "codex_subscription" : "openai_api";
   const loginId = options.systemRoot ? await readCodexLoginId(options.systemRoot) : "";
   return Object.freeze({

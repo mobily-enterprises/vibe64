@@ -211,6 +211,9 @@ async function controllerHarness({
         userMessages.push(input);
         return { id: input.messageId, text: input.text, type: "user" };
       },
+      async readMetadataValue(_sessionId, name) {
+        return session.metadata[name] || "";
+      },
       async writeMetadataValue(_sessionId, name, value) {
         metadataWrites.push({ name, value });
         session.metadata[name] = value;

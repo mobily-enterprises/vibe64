@@ -2,6 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import { upstreamMessageId } from "./openCodeConversationStorage.js";
+import { recordOpenCodeTurnPerson } from "./openCodeTurnPeople.js";
 import { vibe64SessionDebugLog } from "@local/vibe64-runtime/server/sessionDebugLog";
 import { recordSessionGitCommandActor, sessionGitCommandActorFromMetadata } from "./sessionGitCommandActor.js";
 import { clearCodexAppServerContextRefreshPending } from "./codexContextRenewalSignals.js";
@@ -601,6 +602,9 @@ function createOpenCodeMainMessagePreparation({
             vibe64User: options.vibe64User,
             workdir: context.workdir
           });
+          // The person a restored turn acts as, kept by the editor itself (openCodeTurnPeople.js).
+          const turnId = upstreamMessageId(messageId);
+          await recordOpenCodeTurnPerson(context.runtime.store, context.sessionId, turnId, options.vibe64User || null);
           if (actor?.ok === false) {
             actorFailure = {
               code: actor.code || "vibe64_opencode_git_actor_unavailable",

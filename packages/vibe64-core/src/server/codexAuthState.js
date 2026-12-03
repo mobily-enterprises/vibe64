@@ -4,6 +4,7 @@ import { readFileSync, statSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { writeJsonFileAtomic } from "./atomicFile.js";
+import { trustedStatePath } from "./trustedSessionRecords.js";
 
 import {
   CODEX_RECONNECT_REQUIRED_CODE,
@@ -12,6 +13,13 @@ import {
 
 const CODEX_AUTH_MARKER_RELATIVE_PATH = Object.freeze(["auth", "codex", "status.json"]);
 const CODEX_AUTH_STATUS_RELATIVE_PATH = Object.freeze(["auth", "codex", "auth-status.json"]);
+// Whether the workspace's Codex sign-in is the owner's personal subscription (theirs alone) or an API key the team may
+// use: the editor records it when the person signs in, from how they chose to sign in, in its private state
+// (trustedSessionRecords.js), since Codex's own auth.json is where the session's AI runs and writes. Until 3 Dec 2026
+// it was read from auth.json's auth_mode; a sign-in from before then has no record, and is the owner's alone until
+// they sign in again.
+const CODEX_SIGN_IN_RELATIVE_PATH = Object.freeze(["auth", "codex", "sign-in.json"]);
+const CODEX_SIGN_IN_KINDS = Object.freeze(["subscription", "api-key"]);
 const CODEX_AUTH_STATE_SIGNATURE_VERSION = 1;
 const CODEX_AUTH_RECONNECTING_CODE = "vibe64_codex_reconnecting";
 const CODEX_AUTH_RECONNECTING_MESSAGE = "Codex is reconnecting with the current account.";
@@ -69,6 +77,40 @@ async function readCodexAuthStatus(systemRoot = "") {
   } catch {
     return null;
   }
+}
+
+function codexSignInPath(systemRoot = "") {
+  return trustedStatePath(requireCodexAuthSystemRoot(systemRoot), ...CODEX_SIGN_IN_RELATIVE_PATH);
+}
+
+/**
+ * The kind of the workspace's Codex sign-in the editor recorded ("subscription" or "api-key"), or "" without one.
+ * @param {string} systemRoot
+ */
+async function readCodexSignInKind(systemRoot = "") {
+  try {
+    const kind = JSON.parse(await readFile(codexSignInPath(systemRoot), "utf8"))?.kind;
+    return CODEX_SIGN_IN_KINDS.includes(kind) ? kind : "";
+  } catch (error) {
+    if (error?.code === "ENOENT" || error instanceof SyntaxError) return "";
+    throw error;
+  }
+}
+
+/**
+ * Records the kind of the sign-in that just finished, from the way the person chose to sign in.
+ * @param {string} systemRoot
+ * @param {"subscription" | "api-key"} kind
+ */
+async function recordCodexSignInKind(systemRoot = "", kind = "") {
+  if (!CODEX_SIGN_IN_KINDS.includes(kind)) throw new Error(`Unknown Codex sign-in kind: ${kind}`);
+  const record = { version: 1, kind, recordedAt: new Date().toISOString() };
+  await writeJsonFileAtomic(codexSignInPath(systemRoot), record, { directoryMode: 0o700, fileMode: 0o600 });
+}
+
+/** Forgets the sign-in's kind, when the person signs out. @param {string} systemRoot */
+async function clearCodexSignInKind(systemRoot = "") {
+  await rm(codexSignInPath(systemRoot), { force: true });
 }
 
 async function readCodexLoginId(systemRoot = "") {
@@ -194,6 +236,9 @@ export {
   markCodexAuthReconnecting,
   markCodexReconnectRequired,
   readCodexAuthStatus,
+  clearCodexSignInKind,
   readCodexLoginId,
+  readCodexSignInKind,
+  recordCodexSignInKind,
   writeCodexAuthMarker
 };

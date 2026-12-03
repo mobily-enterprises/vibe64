@@ -17,6 +17,15 @@ const ALL_CODEX_AUTH_MODES = Object.freeze([
   API_KEY_AUTH_MODE
 ]);
 
+/**
+ * The kind of Codex sign-in a way of signing in makes: an API key the team may use, else the person's own subscription.
+ * @param {string} mode
+ * @returns {"api-key" | "subscription"}
+ */
+function codexSignInKindForMode(mode = "") {
+  return mode === API_KEY_AUTH_MODE ? "api-key" : "subscription";
+}
+
 function resolveVibe64AccountsRoot(targetRoot, env) {
   return resolveStudioTargetRoot({
     env,
@@ -200,6 +209,7 @@ export {
   API_KEY_AUTH_MODE,
   authError,
   BROWSER_AUTH_MODE,
+  codexSignInKindForMode,
   createAccountsRuntime,
   DEVICE_AUTH_MODE
 };
