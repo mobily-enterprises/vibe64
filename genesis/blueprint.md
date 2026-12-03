@@ -1760,7 +1760,11 @@ the last pass Vibe64 completes and archives the plan and Automatically save
 changes runs Save; the last pass's reply is the plan's one closing message.
 Beside each pass the owner ticks whether a new plan's Passes start with it
 (After a plan) and, where Genesis offers a deep run over a plan's changes,
-Deeply. Review and Security pass are always there and cannot be unticked; new
+Deeply. A pass Genesis runs only when a person names it, the Visual identity
+(which decides the app's look once) and the UI masterclass pass, has no tick,
+is never suggested and is left out of several passes; it runs from its own row
+or a message that names it, and a tick a chat saved for it before stays saved
+but starts no plan's pass. Review and Security pass are always there and cannot be unticked; new
 chats also tick Data pass, Quality pass, UI pass and Deslop, with none deep.
 Each chat keeps its own ticks, and the server refuses a choice that leaves Review
 or Security pass out, names an unknown pass or makes an unticked pass deep. A

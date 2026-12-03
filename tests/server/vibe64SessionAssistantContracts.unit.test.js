@@ -49,9 +49,10 @@ for (const [name, tool] of Object.entries(tools)) {
 // Colleague changes a chat's After a plan ticks from what this description says, so it names the passes in the order
 // the server takes and refuses them in (29 Nov: Genesis 1.10.34 added the Test pass after the Review, and the
 // description still listed nine).
-test("Colleague's selection tool names the passes after a plan in the order the server takes them", () => {
+test("Colleague's selection tool names the passes after a plan in the order the server takes them, and says a pass Genesis runs only when named starts no plan's Passes", () => {
   assert.match(contracts.ASSISTANT_TOOL_DESCRIPTIONS.updateAssistantSelection,
-    new RegExp(`in the order ${AFTER_PLAN_PASS_ORDER.join(", ")};`, "u"));
+    new RegExp(`in the order ${AFTER_PLAN_PASS_ORDER.join(", ")}; a pass Genesis runs only when a person names it \\(the Visual identity, ` +
+      "which Passes shows no After a plan tick\\) starts no plan's Passes, though a tick saved for it stays;", "u"));
 });
 
 test("projections copy only declared values of the declared type", () => {

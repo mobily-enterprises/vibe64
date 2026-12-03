@@ -4,13 +4,16 @@ A pass is one kind of improvement the AI makes to your app in one go, such
 as **Deslop** (simpler code that does the same thing), the **UI pass**
 (screens in line with the project's UI guidance), **Review** (a test for each
 behavior the app should have, and each defect it finds fixed after its failing
-test) and the other passes Genesis offers: **Visual
-identity**, **Quality pass**, **Data pass**, **Security pass**, **User
-experience pass**, **Speed pass** and **Test pass** (a test suite that proves
-what the app does, quickly), and the **UI masterclass pass** (the whole app's
-screens rebuilt to the design system's own standard: rare, long and costly, so
-it runs only when you name it). Genesis writes what each pass does and the runs
-it offers; Vibe64 lists them and suggests one now and then.
+test) and the other passes Genesis offers: **Quality pass**, **Data pass**,
+**Security pass**, **User experience pass**, **Speed pass** and **Test pass**
+(a test suite that proves what the app does, quickly), and two that run only
+when you name them: **Visual identity** (the app's own look: one seed colour,
+artwork, a logo, empty states, a loading screen and a sign-in page; it decides
+the look once, so you ask for it once a first working version exists, and
+again only for a rebrand or a big new area) and the **UI masterclass pass**
+(the whole app's screens rebuilt to the design system's own standard: rare,
+long and costly). Genesis writes what each pass does and the runs it offers;
+Vibe64 lists them and suggests one now and then.
 
 In main chat, passes always run as part of a plan: the plan's last section,
 **Passes**, lists them, one checklist item each, and the plan is the only list.
@@ -85,11 +88,11 @@ way, except a pass you name without a run that the plan's Passes still have to
 run: that is the plan's own item, never a second one. **Run the Review pass**
 while the plan's Review is still to run runs the plan's Review when the plan is
 at its passes; before that, Senior says it is in the plan already. With no run named they check the changes since your last plan (**the
-changes since abc1234**), except the **UI masterclass pass**, which has no run
-over changes and takes the whole app. **Run every pass** and **Run the Master
-pass** (every pass, deeply) leave the UI masterclass pass out: it runs only
-when you name it. A message steered into a running turn is a steer, never a
-pass.
+changes since abc1234**), except **Visual identity** and the **UI masterclass
+pass**, which take the whole app. **Run every pass** and **Run the Master
+pass** (every pass, deeply) leave those two out: they run only when you name
+them, such as **Run the Visual identity**. A message steered into a running
+turn is a steer, never a pass.
 
 In a lesson or **Fix it with AI**, a run is its own turn, as there are no
 plans: typing **Deslop** or **UI pass** works on your own changes for the
@@ -119,9 +122,10 @@ the chat is free.
 **Several passes**, the last entry in the list, runs the passes you tick with
 one run for all of them. Its tick boxes, **Passes to run, in this order**, are
 in Genesis's order: **Review**, **Test pass**, **Security pass**, **Data
-pass**, **Quality pass**, **Speed pass**, **User experience pass**, **Visual
-identity**, **UI pass** and **Deslop**. The **UI masterclass pass** is not
-among them: it runs only when you name it, from its own row or in a message.
+pass**, **Quality pass**, **Speed pass**, **User experience pass**, **UI
+pass** and **Deslop**. **Visual identity** and the **UI masterclass pass** are
+not among them: they run only when you name them, from their own rows or in a
+message.
 None is ticked when the list opens. Its buttons are
 **Whole app**, **Since last completed** (only when every ticked pass offers it)
 and **Deep**. The list says **Tick passes and choose one run for all of them.
@@ -287,14 +291,18 @@ ask in the chat and Senior changes the item.
 - **Review** and **Security pass** are always ticked and can't be unticked:
   each says **Always in a new plan's Passes.**
 - **Data pass**, **Quality pass**, **UI pass** and **Deslop** are ticked in a
-  new chat; **Test pass**, **User experience pass**, **Speed pass** and
-  **Visual identity** are not.
+  new chat; **Test pass**, **User experience pass** and **Speed pass** are
+  not.
 - A pass whose Genesis offers a deep run over a plan's changes also has a
   **Deeply** tick, which you can tick once **After a plan** is ticked. Its item
   then reads **the plan's changes, deeply**. None is ticked in a new chat.
-- The **UI masterclass pass** has no **After a plan** tick: it never runs over
-  a plan's changes. A Passes item that names it over them holds the plan with
-  **UI masterclass pass has no run for “the plan's changes”.**
+- **Visual identity** and the **UI masterclass pass** have no **After a
+  plan** tick: they never run over a plan's changes. Each of their rows says
+  **Runs only when you ask for it by name: never after a plan or in Several
+  passes.** A chat that ticked **Visual identity** before it ran only when
+  named keeps that tick saved, but no new plan's Passes start with it. A
+  Passes item that names one of them over a plan's changes holds the plan,
+  such as **UI masterclass pass has no run for “the plan's changes”.**
 
 A tick saves at once, for this chat, and applies to plans made later; an open
 plan keeps its own Passes. To change those, ask in the chat (Senior changes
@@ -341,15 +349,14 @@ Each pass has an interval, from Genesis's advice on when to run it:
 | Genesis suggests running it | Passes | Suggested again after |
 | --- | --- | --- |
 | after each change | Deslop, UI pass, Review | 7 days and 20 commits |
-| once a first working version exists | Visual identity | 90 days and 30 commits |
 | every few weeks of active work | Quality pass, Data pass, Security pass, User experience pass, Speed pass, Test pass | 21 days and 30 commits |
 
 A pass is suggested once both parts of its interval have passed since it
 last completed: the days, and that many commits. A pass that was never
 completed is suggested once the app has that many commits in all, and comes
-first; otherwise the one most overdue for its interval is suggested. The
-**UI masterclass pass**, which Genesis runs only when you ask for it by name,
-is never suggested.
+first; otherwise the one most overdue for its interval is suggested.
+**Visual identity** and the **UI masterclass pass**, which Genesis runs only
+when you ask for them by name, are never suggested.
 
 - Each run button, such as **Whole app**, starts the pass exactly as that
   run does in the list. A suggestion never offers the **Deep** run: open the

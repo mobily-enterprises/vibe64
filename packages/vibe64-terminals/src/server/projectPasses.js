@@ -26,10 +26,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const PASS_SNOOZE_DAYS = 7;
 // Vibe64's interval for each of Genesis's recommendation hints: a pass is due once this many days
 // have passed since it last completed and the app has had this many commits since. A pass that
-// never completed is due once the app has this many commits in all.
+// never completed is due once the app has this many commits in all. A pass Genesis runs only when a
+// person names it ("on-request", or a Genesis up to 1.10.41's "first-version") has none: it is never due.
 const PASS_INTERVALS = Object.freeze({
   "after-change": Object.freeze({ days: 7, commits: 20 }),
-  "first-version": Object.freeze({ days: 90, commits: 30 }),
   periodic: Object.freeze({ days: 21, commits: 30 })
 });
 const passInterval = (pass) => PASS_INTERVALS[Object.hasOwn(PASS_INTERVALS, pass.recommend?.when) ? pass.recommend.when : "periodic"];

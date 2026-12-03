@@ -2,11 +2,16 @@
 // has completed and whose own Genesis runs them all, for the server, client and browser tests that
 // stand in for Genesis: each pass offers the whole app, with the pass's own request, and the whole
 // app deeply, sized in the project's own files and lines, with its requests over the changes since a
-// base commit (sinceBase); the UI masterclass pass, which runs only when a person names it; and the Master pass,
-// which runs the others deeply in its order. genesisPasses.integration.test.js checks them against the installed
-// Genesis, sizes aside.
+// base commit (sinceBase), but for the passes that run only when a person names them: the Visual identity
+// and the UI masterclass pass; and the Master pass, which runs the others deeply in its order.
+// genesisPasses.integration.test.js checks them against the installed Genesis, sizes aside, or, for a Genesis
+// up to 1.10.41, against EARLIER_GENESIS_IDENTITY_PASS and EARLIER_GENESIS_MASTER_PASS.
 const SIZE = Object.freeze({ files: 212, lines: 18450 });
 const sized = (label) => `${label} (212 files, 18,450 lines)`;
+const sinceBase = (title) => Object.freeze({
+  request: `${title}: the changes since base commit {base}, judged against the whole app.`,
+  deep: `${title} deeply: the changes since base commit {base}, judged against the whole app.`
+});
 const GENESIS_PASSES = Object.freeze([
   {
     id: "deslop",
@@ -26,7 +31,10 @@ const GENESIS_PASSES = Object.freeze([
     id: "identity-pass",
     title: "Visual identity",
     description: "Gives the app a look of its own: one seed colour, artwork drawn for its content, a logo, empty states, a loading screen and a sign-in page.",
-    recommend: { when: "first-version", hint: "once a first working version exists" },
+    recommend: {
+      when: "on-request",
+      hint: "only when a person asks for it by name: once a first working version exists, and again only for a rebrand or a big new area, named as its scope"
+    },
     request: "Give the whole app its visual identity."
   },
   {
@@ -89,12 +97,18 @@ const GENESIS_PASSES = Object.freeze([
     Object.freeze({ id: "whole", label: "Whole app", request: pass.request }),
     Object.freeze({ id: "deep", label: sized("Deep"), request: pass.request.replace(/\.$/u, " deeply."), ...SIZE })
   ]),
-  // The runs over the changes since a base commit a host chooses ({base}), which Genesis never records.
-  sinceBase: Object.freeze({
-    request: `${pass.title}: the changes since base commit {base}, judged against the whole app.`,
-    deep: `${pass.title} deeply: the changes since base commit {base}, judged against the whole app.`
-  })
+  // The runs over the changes since a base commit a host chooses ({base}), which Genesis never records; none for a pass
+  // that runs only when a person names it.
+  sinceBase: pass.recommend.when === "on-request" ? null : sinceBase(pass.title)
 })));
+
+// The Visual identity as Genesis up to 1.10.41 lists it: recommended once a first working version exists, with runs over
+// a base, which a Master pass that names no passes runs. Vibe64 runs it only when a person names it there too.
+const EARLIER_GENESIS_IDENTITY_PASS = Object.freeze({
+  ...GENESIS_PASSES.find(({ id }) => id === "identity-pass"),
+  recommend: Object.freeze({ when: "first-version", hint: "once a first working version exists" }),
+  sinceBase: sinceBase("Visual identity")
+});
 
 // Genesis's UI masterclass pass, which runs only when a person names it: Genesis recommends it on request, offers no
 // run over a base commit (sinceBase), and a Master pass that names no passes leaves it out (onlyWhenNamed).
@@ -124,9 +138,8 @@ const GENESIS_MASTER_PASS = Object.freeze({
   lastRun: null,
   lastPasses: null,
   unavailable: null,
-  passes: Object.freeze(["review", "test-pass", "security-pass", "data-pass", "quality-pass", "speed-pass", "ux-pass", "identity-pass", "ui-pass",
-    "deslop"]),
-  onlyWhenNamed: Object.freeze(["ui-masterclass-pass"]),
+  passes: Object.freeze(["review", "test-pass", "security-pass", "data-pass", "quality-pass", "speed-pass", "ux-pass", "ui-pass", "deslop"]),
+  onlyWhenNamed: Object.freeze(["identity-pass", "ui-masterclass-pass"]),
   runs: Object.freeze([Object.freeze({
     id: "whole",
     label: sized("Whole app"),
@@ -136,4 +149,12 @@ const GENESIS_MASTER_PASS = Object.freeze({
   })])
 });
 
-export { GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS };
+// The Master pass as Genesis up to 1.10.41 lists it: the Visual identity runs in its place when no passes are named.
+const EARLIER_GENESIS_MASTER_PASS = Object.freeze({
+  ...GENESIS_MASTER_PASS,
+  passes: Object.freeze(["review", "test-pass", "security-pass", "data-pass", "quality-pass", "speed-pass", "ux-pass", "identity-pass", "ui-pass",
+    "deslop"]),
+  onlyWhenNamed: Object.freeze(["ui-masterclass-pass"])
+});
+
+export { EARLIER_GENESIS_IDENTITY_PASS, EARLIER_GENESIS_MASTER_PASS, GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS };

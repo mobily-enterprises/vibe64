@@ -15,12 +15,30 @@ import {
 import { createProjectPasses } from "../../packages/vibe64-terminals/src/server/projectPasses.js";
 import { AFTER_PLAN_PASS_ORDER } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { assistantModePrompt } from "@local/vibe64-runtime/shared/assistantRouting";
-import { GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS } from "../fixtures/genesisPasses.js";
+import {
+  EARLIER_GENESIS_IDENTITY_PASS,
+  EARLIER_GENESIS_MASTER_PASS,
+  GENESIS_MASTER_PASS,
+  GENESIS_PASSES,
+  GENESIS_UI_MASTERCLASS_PASS
+} from "../fixtures/genesisPasses.js";
 
 const run = promisify(execFile);
 const DAY = 24 * 60 * 60 * 1000;
 // Every pass Genesis lists: the ten every project is offered, then the UI masterclass pass, which runs only when named.
 const LISTED = [...GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS];
+/**
+ * The list and Master pass the installed Genesis gives: the fixture's, or, from a Genesis up to 1.10.41, which recommends
+ * the Visual identity once a first working version exists and runs it in a Master pass that names none, the earlier ones.
+ * Vibe64 runs the Visual identity only when a person names it from either.
+ * @param {{ passes: { id: string, recommend: { when: string } }[] }} listed
+ */
+function installedGenesis(listed) {
+  const earlier = listed.passes.some(({ id, recommend }) => id === "identity-pass" && recommend.when === "first-version");
+  return earlier
+    ? { passes: LISTED.map((pass) => pass.id === "identity-pass" ? EARLIER_GENESIS_IDENTITY_PASS : pass), master: EARLIER_GENESIS_MASTER_PASS }
+    : { passes: LISTED, master: GENESIS_MASTER_PASS };
+}
 
 test("Passes read Genesis's own list for a fresh project: never run, then a recorded run with its runs, and the suggestions", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-genesis-passes-"));
@@ -39,9 +57,9 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   await git(["commit", "-q", "-m", "A fresh Genesis project"], { GIT_AUTHOR_DATE: created, GIT_COMMITTER_DATE: created });
 
   // Genesis lists all eleven passes, the Test pass among them, none run, each with its whole-app and deep runs and,
-  // but for the UI masterclass pass, which runs only when named, its requests since a base commit, and the Master pass,
-  // which leaves that pass out when no passes are named; the fixture the other tests use is the same list, its sample
-  // size aside, since a run's size follows the project's own files.
+  // but for the passes that run only when named, its requests since a base commit, and the Master pass, which leaves
+  // those out when no passes are named; the fixture the other tests use is the same list, its sample size aside, since a
+  // run's size follows the project's own files.
   const shape = ({ id, title, description, recommend, request, lastRun, unavailable, runs, sinceBase }) =>
     ({ id, title, description, recommend, request, lastRun, unavailable, runs, sinceBase });
   const masterShape = ({ id, title, description, request, lastRun, lastPasses, unavailable, passes, onlyWhenNamed, runs }) =>
@@ -52,9 +70,13 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   assert.ok(Number.isSafeInteger(files) && files > 0 && Number.isSafeInteger(lines) && lines > 0, "the fresh project's own source");
   const size = `${files.toLocaleString("en-US")} files, ${lines.toLocaleString("en-US")} lines`;
   const resized = (runs) => runs.map((run) => run.files === undefined ? run : { ...run, label: run.label.replace(/\(.*\)$/u, `(${size})`), files, lines });
-  assert.deepEqual(listed.passes.map(shape), LISTED.map((pass) => shape({ ...pass, runs: resized(pass.runs) })));
-  assert.deepEqual(masterShape(listed.master), masterShape({ ...GENESIS_MASTER_PASS, runs: resized(GENESIS_MASTER_PASS.runs) }));
-  assert.deepEqual(AFTER_PLAN_PASS_ORDER, listed.master.passes, "passes after a plan run in Genesis's Master pass order");
+  const genesis = installedGenesis(listed);
+  assert.deepEqual(listed.passes.map(shape), genesis.passes.map((pass) => shape({ ...pass, runs: resized(pass.runs) })));
+  assert.deepEqual(masterShape(listed.master), masterShape({ ...genesis.master, runs: resized(genesis.master.runs) }));
+  // Passes after a plan run in Genesis's Master pass order, which keeps a place for the Visual identity, run only when named.
+  assert.deepEqual(AFTER_PLAN_PASS_ORDER.filter((id) => listed.master.passes.includes(id)), listed.master.passes);
+  assert.deepEqual(AFTER_PLAN_PASS_ORDER.filter((id) => !listed.master.passes.includes(id)),
+    listed.master.onlyWhenNamed.filter((id) => AFTER_PLAN_PASS_ORDER.includes(id)));
 
   const clock = { now: Date.now() };
   const passes = createProjectPasses({
@@ -142,24 +164,24 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
     assert.deepEqual(after.byId[id].runs, due.byId[id].runs, `${id}: its runs, Since last completed among them, are unchanged`);
     assert.deepEqual(after.byId[id].sinceBase, due.byId[id].sinceBase, id);
   }
-  // Passes that never ran come first, in Genesis's order; Later and Dismiss move on to the next. The UI masterclass
-  // pass, never run, is never among them: Genesis recommends it only on request.
+  // Passes that never ran come first, in Genesis's order; Later and Dismiss move on to the next. The Visual identity
+  // and the UI masterclass pass, never run, are never among them: they run only when a person names them.
   const order = [];
   let current = due.recommendation;
-  for (const action of ["snooze", "dismiss", "snooze", "dismiss", "snooze", "dismiss", "snooze", "dismiss", "snooze", "dismiss"]) {
+  for (const action of ["snooze", "dismiss", "snooze", "dismiss", "snooze", "dismiss", "snooze", "dismiss", "snooze"]) {
     order.push(current);
     current = (await passes.changePassRecommendation("session-1", { passId: current, action })).recommendation;
   }
-  assert.deepEqual(order, ["deslop", "ui-pass", "identity-pass", "data-pass", "security-pass", "ux-pass", "speed-pass", "review",
+  assert.deepEqual(order, ["deslop", "ui-pass", "data-pass", "security-pass", "ux-pass", "speed-pass", "review",
     "test-pass", "quality-pass"], "never-run passes first, then the overdue one");
-  assert.equal(current, "", "every pass is snoozed or dismissed, but the UI masterclass pass, which is never suggested");
+  assert.equal(current, "", "every pass is snoozed or dismissed, but the two that run only when named, which are never suggested");
   clock.now += 7 * DAY;
   const later = await read();
   assert.equal(later.recommendation, "deslop", "a snooze ends after a week");
   assert.equal(later.byId["ui-pass"].dismissed, true, "a dismissal lasts until the pass completes again");
 
   // Of Genesis's Master pass the list keeps only the order several passes run in: Several passes replaces its row.
-  assert.deepEqual(later.master, { passes: GENESIS_MASTER_PASS.passes });
+  assert.deepEqual(later.master, { passes: genesis.master.passes });
 });
 
 test("a project that declares an older genesis-compiler is served the Genesis Vibe64 runs: every pass runs, and one is suggested", async (t) => {
@@ -195,14 +217,15 @@ test("a project that declares an older genesis-compiler is served the Genesis Vi
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.unavailable, null, "the Genesis Vibe64 runs runs every pass, whatever the project declares");
   assert.deepEqual(result.passes.map(({ id }) => id), LISTED.map(({ id }) => id));
+  const genesis = installedGenesis(result);
   for (const pass of result.passes) {
     assert.equal(pass.unavailable, null, pass.id);
     assert.deepEqual(pass.runs.map(({ id }) => id), ["whole", "deep"], pass.id);
-    if (pass.id === GENESIS_UI_MASTERCLASS_PASS.id) assert.equal(pass.sinceBase, null, "it runs only when named, never over a base");
+    if (!genesis.passes.find(({ id }) => id === pass.id).sinceBase) assert.equal(pass.sinceBase, null, `${pass.id} runs only when named, never over a base`);
     else assert.ok(pass.sinceBase?.request, pass.id);
   }
   assert.ok(result.passes.every(({ commitsSince }) => commitsSince >= 30), "every pass is due by its commits");
   assert.notEqual(result.recommendation, "", "so one is suggested");
-  assert.deepEqual(result.master, { passes: GENESIS_MASTER_PASS.passes }, "and several passes run in Genesis's order");
+  assert.deepEqual(result.master, { passes: genesis.master.passes }, "and several passes run in Genesis's order");
   assert.doesNotMatch(JSON.stringify(result), /npm install|genesis-compiler@|commit the change/u, "nothing asks the project to change its dependencies");
 });

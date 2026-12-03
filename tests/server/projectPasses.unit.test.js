@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
-import { GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS } from "../fixtures/genesisPasses.js";
+import { EARLIER_GENESIS_IDENTITY_PASS, GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS } from "../fixtures/genesisPasses.js";
 import {
   PASS_INTERVALS,
   PASS_SNOOZE_DAYS,
@@ -141,18 +141,25 @@ test("the suggestion rule: a never-run or overdue pass, never-run first, then th
   const due = (passes) => passRecommendation(passes, START)?.id || "";
   // Deslop's after-change interval is 7 days and the data pass's periodic one 21: 28 days is four Deslop intervals, 42 two data ones.
   assert.equal(due([pass("data-pass", { lastRun: ago(42) }), pass("deslop", { lastRun: ago(28) })]), "deslop", "the most overdue");
-  assert.equal(due([pass("deslop", { lastRun: ago(70) }), pass("identity-pass")]), "identity-pass",
+  assert.equal(due([pass("deslop", { lastRun: ago(70) }), pass("ux-pass")]), "ux-pass",
     "a pass that never ran comes before an overdue one");
   assert.equal(due([pass("ui-pass"), pass("quality-pass")]), "ui-pass", "passes that never ran keep Genesis's order");
   assert.equal(due([pass("deslop", { lastRun: ago(1) })]), "", "nothing due, nothing suggested");
 });
 
-test("a pass Genesis recommends only on request, the UI masterclass pass, is never suggested, however long the app has waited", () => {
-  const waiting = (state) => ({ ...GENESIS_UI_MASTERCLASS_PASS, commitsSince: 400, snoozedUntil: "", dismissed: false, ...state });
-  assert.equal(passRecommendation([waiting()], START), null, "never completed, with 400 commits");
-  assert.equal(passRecommendation([waiting({ lastRun: ago(400) })], START), null, "last completed 400 days ago");
-  const deslop = { ...GENESIS_PASSES.find(({ id }) => id === "deslop"), lastRun: ago(70), commitsSince: 60, snoozedUntil: "", dismissed: false };
-  assert.equal(passRecommendation([waiting(), deslop], START)?.id, "deslop", "the passes due beside it are suggested as before");
+test("a pass Genesis runs only when a person names it is never suggested, however long the app has waited", () => {
+  // The UI masterclass pass and the Visual identity, which Genesis recommends on request, and the Visual identity as a
+  // Genesis up to 1.10.41 lists it, once a first working version exists: Vibe64 has no interval for that hint.
+  const identity = GENESIS_PASSES.find(({ id }) => id === "identity-pass");
+  assert.equal(identity.recommend.when, "on-request");
+  assert.equal(Object.hasOwn(PASS_INTERVALS, "first-version"), false);
+  for (const named of [GENESIS_UI_MASTERCLASS_PASS, identity, EARLIER_GENESIS_IDENTITY_PASS]) {
+    const waiting = (state) => ({ ...named, commitsSince: 400, snoozedUntil: "", dismissed: false, ...state });
+    assert.equal(passRecommendation([waiting()], START), null, `${named.recommend.when}: never completed, with 400 commits`);
+    assert.equal(passRecommendation([waiting({ lastRun: ago(400) })], START), null, `${named.recommend.when}: last completed 400 days ago`);
+    const deslop = { ...GENESIS_PASSES.find(({ id }) => id === "deslop"), lastRun: ago(70), commitsSince: 60, snoozedUntil: "", dismissed: false };
+    assert.equal(passRecommendation([waiting(), deslop], START)?.id, "deslop", "the passes due beside it are suggested as before");
+  }
 });
 
 test("Later hides a suggestion for a week and Dismiss until the pass completes again", async (t) => {

@@ -2,7 +2,13 @@
 // optionally followed by `: <scope>` in any words (none is the plan's changes). The plan is the only
 // list: the next pass is its first item not yet ticked, and a pass the person starts is added to the
 // open plan, or to a small plan of its own when none is open.
-import { AFTER_PLAN_PASS_TITLES, ASSISTANT_FINISHING_DEFAULTS, PLAN_REVIEW_PASS, inAfterPlanOrder } from "@local/vibe64-runtime/shared/assistantFinishing";
+import {
+  AFTER_PLAN_PASS_TITLES,
+  ASSISTANT_FINISHING_DEFAULTS,
+  PLAN_REVIEW_PASS,
+  inAfterPlanOrder,
+  passRunsOnlyWhenNamed
+} from "@local/vibe64-runtime/shared/assistantFinishing";
 import {
   ASSISTANT_ROUTING_METADATA,
   assistantPlanPass,
@@ -117,7 +123,10 @@ function planPassItemsCheck(readListing) {
 /**
  * A new plan's text with the Passes items it starts with: the chat's After a plan ticks, in Genesis's
  * Master pass order, each over the plan's changes, deeply where Deeply is ticked, each named by
- * Genesis's own title. A plan that lists passes already keeps them (the person asked for other passes).
+ * Genesis's own title. A tick the chat holds for a pass Genesis runs only when a person names it (the
+ * Visual identity, ticked before it became one) stays saved but adds no item: that pass has no run over
+ * a plan's changes, and the Passes list shows it no tick. A plan that lists passes already keeps them
+ * (the person asked for other passes).
  * @param {string} text
  * @param {{ readMetadataValue: (sessionId: string, name: string) => Promise<string> }} store
  * @param {string} sessionId
@@ -137,8 +146,10 @@ async function withAfterPlanPasses(text, store, sessionId, readListing = noListi
   }
   // Each pass by Genesis's own title; the chat setting's name only while Genesis's list can't be read.
   const listing = await readListing().catch(() => null);
-  const titleOf = (id) => listing?.passes.find((pass) => pass.id === id)?.title || AFTER_PLAN_PASS_TITLES[id];
-  return withWorkPlanPasses(text, inAfterPlanOrder(choice.afterPlan).map((id) =>
+  const listed = (id) => listing?.passes.find((pass) => pass.id === id);
+  const titleOf = (id) => listed(id)?.title || AFTER_PLAN_PASS_TITLES[id];
+  const ticked = inAfterPlanOrder(choice.afterPlan).filter((id) => !passRunsOnlyWhenNamed(listed(id)));
+  return withWorkPlanPasses(text, ticked.map((id) =>
     passLine(titleOf(id), PLAN_CHANGES + (choice.afterPlanDeep.includes(id) ? DEEPLY : ""))));
 }
 
@@ -245,10 +256,11 @@ const TYPED_PASSES = /^(?:please\s+)?(?:run|do|start)\s|\bpass(?:es)?\b|^(?:desl
 
 /**
  * The passes a typed message asks to run: "Run Security, Data and Deslop", "Do the UX and UI
- * passes deeply", "Run every pass on the whole app", "Run the Master pass" (every pass, deeply),
- * a pass's own Genesis request, "Deslop" alone or a UI pass message. Each named pass must be one
- * Genesis lists, by its title or id, or by its short name ("Security") after "run" or with the
- * word pass; null for any other message, which goes to the chat as usual.
+ * passes deeply", "Run every pass on the whole app", "Run the Master pass" (every pass, deeply;
+ * both leave out the passes Genesis runs only when named), a pass's own Genesis request,
+ * "Deslop" alone or a UI pass message. Each named pass must be one Genesis lists, by its title
+ * or id, or by its short name ("Security") after "run" or with the word pass; null for any other
+ * message, which goes to the chat as usual.
  * @param {string} message
  * @param {{ passes: object[], master?: { passes?: string[] } }} listing
  * @returns {{ ids: string[], run: string, section?: string } | null} run "" means the changes since
@@ -281,8 +293,10 @@ function passesInMessage(message, listing) {
     }
   }
   const order = listing.master?.passes?.length ? listing.master.passes : listing.passes.map(({ id }) => id);
-  if (MASTER_PASS.test(names)) return { ids: order.filter((id) => listing.passes.some((pass) => pass.id === id)), run: run || "deep" };
-  if (ALL_PASSES.test(names)) return { ids: order.filter((id) => listing.passes.some((pass) => pass.id === id)), run };
+  // Every pass and the Master pass leave out the passes Genesis runs only when a person names them.
+  const every = () => order.filter((id) => listing.passes.some((pass) => pass.id === id && !passRunsOnlyWhenNamed(pass)));
+  if (MASTER_PASS.test(names)) return { ids: every(), run: run || "deep" };
+  if (ALL_PASSES.test(names)) return { ids: every(), run };
   const ids = [];
   for (const raw of names.replace(/\s+passes$/iu, "").split(/\s*,\s*(?:and\s+)?|\s+and\s+|\s*[&+]\s*/iu)) {
     const name = raw.trim().replace(/^the\s+/iu, "").replace(/\s+pass$/iu, "").toLowerCase();
@@ -404,8 +418,12 @@ async function applyPlanPasses(context, request, listing) {
   const titleOf = (id) => listing.passes.find((pass) => pass.id === id).title;
   if (request.action === "add") {
     // A pass named without a run checks the changes since the session's base, except one Genesis has no run over a
-    // base for (a pass that runs only when named), which reads the whole app.
-    const overBase = (id) => Boolean(listing.passes.find((entry) => entry.id === id).sinceBase);
+    // base for, or runs only when named (it may still offer one: the Visual identity of a Genesis up to 1.10.41), which
+    // reads the whole app.
+    const overBase = (id) => {
+      const pass = listing.passes.find((entry) => entry.id === id);
+      return Boolean(pass.sinceBase) && !passRunsOnlyWhenNamed(pass);
+    };
     const base = request.run || request.section || !request.ids.some(overBase) ? "" : await afterPlanBase(context.session);
     const scope = request.section ? `this section of the app: ${request.section}`
       : request.run ? RUN_SCOPES[request.run] : base ? `the changes since ${base}` : RUN_SCOPES.whole;

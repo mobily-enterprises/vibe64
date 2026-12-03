@@ -12,7 +12,9 @@
 // The order the after-plan passes run in, Genesis's Master pass order: Review
 // first, so every later pass starts from tested work, then the Test pass, so
 // every later pass's checks use a correct, fast suite, then Security, and Deslop
-// last, so it cleans up after the others.
+// last, so it cleans up after the others. It keeps the Visual identity's place:
+// a chat may hold a tick for it, but After a plan offers only the passes Genesis
+// doesn't keep for naming (passRunsAfterPlan).
 const AFTER_PLAN_PASS_ORDER = Object.freeze([
   "review", "test-pass", "security-pass", "data-pass", "quality-pass", "speed-pass", "ux-pass", "identity-pass", "ui-pass",
   "deslop"
@@ -74,13 +76,25 @@ function afterPlanChoiceProblem(afterPlan, afterPlanDeep) {
 /** Pass ids in the after-plan order, each once. */
 const inAfterPlanOrder = (ids) => AFTER_PLAN_PASS_ORDER.filter((id) => ids.includes(id));
 
+// Genesis's recommendations for a pass that runs only when a person names it: "on-request" (the Visual identity and
+// the UI masterclass pass), and "first-version", which a Genesis up to 1.10.41 gives the Visual identity (once a first
+// working version exists) and later Genesis folds into "on-request".
+const ONLY_WHEN_NAMED = Object.freeze(["on-request", "first-version"]);
+
 /**
- * Whether Genesis runs a pass only when a person names it (its UI masterclass pass), which its listing recommends
- * "on-request": Vibe64 never suggests it, After a plan has no tick for it and Several passes leaves it out, so it
- * runs from its own row or when a message names it.
+ * Whether Genesis runs a pass only when a person names it: Vibe64 never suggests it, After a plan has no tick for it
+ * and Several passes, every pass and the Master pass leave it out, so it runs from its own row or when a message names
+ * it, over the whole app unless the message says otherwise.
  * @param {{ recommend?: { when?: string } }} pass a pass in Genesis's list
  */
-const passRunsOnlyWhenNamed = (pass) => pass?.recommend?.when === "on-request";
+const passRunsOnlyWhenNamed = (pass) => ONLY_WHEN_NAMED.includes(pass?.recommend?.when);
+
+/**
+ * Whether After a plan offers a pass: one in the after-plan order that Genesis doesn't run only when named. A tick a
+ * chat saved for another pass stays saved, as the person left it, and a new plan's Passes leave that pass out.
+ * @param {{ id: string, recommend?: { when?: string } }} pass a pass in Genesis's list
+ */
+const passRunsAfterPlan = (pass) => AFTER_PLAN_PASS_ORDER.includes(pass?.id) && !passRunsOnlyWhenNamed(pass);
 
 /**
  * The system notice a plan's pass writes when Vibe64 starts it.
@@ -262,6 +276,7 @@ export {
   assistantPlanCompletionFollows,
   assistantWorkflowEnding,
   inAfterPlanOrder,
+  passRunsAfterPlan,
   passRunsOnlyWhenNamed,
   planPassNotice
 };

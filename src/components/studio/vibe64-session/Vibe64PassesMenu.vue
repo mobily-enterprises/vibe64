@@ -99,7 +99,8 @@
               </v-btn>
             </div>
             <p v-if="pass.runs.some(({ id }) => id === 'deep')" class="text-body-small vibe64-passes__muted">{{ DEEP_NOTE }}</p>
-            <div v-if="afterPlanShown && AFTER_PLAN_PASS_ORDER.includes(pass.id)" class="vibe64-passes__after-plan">
+            <p v-if="onlyWhenNamedShown(pass)" class="text-body-small vibe64-passes__muted">{{ ONLY_WHEN_NAMED_NOTE }}</p>
+            <div v-else-if="afterPlanTick(pass)" class="vibe64-passes__after-plan">
               <v-checkbox
                 :aria-label="`${pass.title}: After a plan`"
                 class="vibe64-passes__tick"
@@ -180,7 +181,13 @@ import { useDisplay } from "vuetify";
 import { VBottomSheet, VMenu } from "vuetify/components";
 import { useCommand } from "@jskit-ai/http-web/client/composables/useCommand";
 import { ROUTE_VISIBILITY_PUBLIC } from "@jskit-ai/kernel/shared/support/visibility";
-import { AFTER_PLAN_MANDATORY_PASSES, AFTER_PLAN_PASS_ORDER, ASSISTANT_FINISHING_DEFAULTS, inAfterPlanOrder } from "@local/vibe64-runtime/shared/assistantFinishing";
+import {
+  AFTER_PLAN_MANDATORY_PASSES,
+  ASSISTANT_FINISHING_DEFAULTS,
+  inAfterPlanOrder,
+  passRunsAfterPlan,
+  passRunsOnlyWhenNamed
+} from "@local/vibe64-runtime/shared/assistantFinishing";
 import { assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
 import { chatRunsPlanPasses, runKey } from "@/composables/useVibe64Passes.js";
 import { vibe64RealtimeOriginPayload } from "@/lib/vibe64BrowserTabOrigin.js";
@@ -193,6 +200,8 @@ const DEEP_NOTE = "Deep reads every file: it takes much longer and uses far more
 const SERIES_NOTE = "Tick passes and choose one run for all of them. They join the plan's Passes and run one after another, each in its own turn.";
 const AFTER_PLAN_NOTE = "After a plan: each new plan's Passes section starts with the ticked passes, which check the plan's changes: " +
   "Review in Senior's review of the plan, the others each in its own turn after it. To change one plan's passes, change that plan.";
+// Where After a plan would be, for a pass Genesis runs only when a person names it.
+const ONLY_WHEN_NAMED_NOTE = "Runs only when you ask for it by name: never after a plan or in Several passes.";
 const RUN_NOTE = "A run starts a small plan of its own with that pass, which runs at once.";
 const RUN_IN_PLAN_NOTE = "A run joins this plan's Passes.";
 // Senior's review of the plan runs the plan's Review in the same turn while it is the plan's next pass.
@@ -252,6 +261,17 @@ const afterPlanStatus = computed(() => props.afterPlanReason ||
   (preferences.value ? "" : "Choose a Chat mode to change these; until then the ticked passes run after a plan."));
 /** @param {string} id */
 const mandatory = (id) => AFTER_PLAN_MANDATORY_PASSES.includes(id);
+/**
+ * Whether a pass's row has After a plan: where the list shows the ticks, unless Genesis runs that pass only when a
+ * person names it. A tick the chat saved for such a pass stays saved, as the person left it.
+ * @param {import("@/composables/useVibe64Passes.js").Vibe64Pass} pass
+ */
+const afterPlanTick = (pass) => afterPlanShown.value && passRunsAfterPlan(pass);
+/**
+ * Whether a pass's row says it runs only when named, where After a plan would be.
+ * @param {import("@/composables/useVibe64Passes.js").Vibe64Pass} pass
+ */
+const onlyWhenNamedShown = (pass) => afterPlanShown.value && passRunsOnlyWhenNamed(pass);
 const afterPlanCommand = useCommand({
   access: "never", apiSuffix: VIBE64_SESSIONS_API_SUFFIX, placementSource: "vibe64.sessions.assistant-selection.update",
   buildCommandOptions: () => ({

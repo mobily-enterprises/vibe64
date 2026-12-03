@@ -3151,13 +3151,18 @@ for (const width of [390, 1280]) {
         await expect(tick(title)).toBeDisabled();
       }
       await expect(list.getByText("Always in a new plan's Passes.", { exact: true })).toHaveCount(2);
-      // The defaults: Data, Quality, UI pass and Deslop on; User experience, Speed and Visual identity off; none deeply.
+      // The defaults: Data, Quality, UI pass and Deslop on; User experience, Test and Speed pass off; none deeply.
       for (const title of ["Data pass", "Quality pass", "UI pass", "Deslop"]) await expect(tick(title)).toBeChecked();
-      for (const title of ["User experience pass", "Speed pass", "Visual identity"]) await expect(tick(title)).not.toBeChecked();
+      for (const title of ["User experience pass", "Test pass", "Speed pass"]) await expect(tick(title)).not.toBeChecked();
       await expect(deeply("Data pass")).not.toBeChecked();
       await expect(deeply("Data pass")).toBeEnabled();
-      await expect(deeply("Visual identity"), "Deeply needs After a plan").toBeDisabled();
+      await expect(deeply("User experience pass"), "Deeply needs After a plan").toBeDisabled();
       await expect(deeply("Speed pass"), "no deep run, no Deeply").toHaveCount(0);
+      // The Visual identity runs only when a person names it: no tick, and its row says so.
+      await expect(tick("Visual identity")).toHaveCount(0);
+      await expect(deeply("Visual identity")).toHaveCount(0);
+      await expect(list.getByText("Runs only when you ask for it by name: never after a plan or in Several passes.", { exact: true }))
+        .toHaveCount(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath(`after-plan-${width}.png`), animations: "disabled" });
 
@@ -3166,16 +3171,16 @@ for (const width of [390, 1280]) {
       await expect(tick("UI pass")).not.toBeChecked();
       await expect.poll(() => saves.length).toBe(1);
       expect(saves[0]).toEqual({ mode: "auto", afterPlan: ["review", "security-pass", "data-pass", "quality-pass", "deslop"], afterPlanDeep: [] });
-      // Deeply on the Data pass, then ticking Visual identity, keeps both.
+      // Deeply on the Data pass, then ticking the User experience pass, keeps both.
       await deeply("Data pass").click();
       await expect.poll(() => saves.length).toBe(2);
       expect(saves[1]).toMatchObject({ afterPlanDeep: ["data-pass"] });
-      await tick("Visual identity").click();
+      await tick("User experience pass").click();
       await expect.poll(() => saves.length).toBe(3);
-      expect(saves[2]).toEqual({ mode: "auto", afterPlan: ["review", "security-pass", "data-pass", "quality-pass", "identity-pass", "deslop"],
+      expect(saves[2]).toEqual({ mode: "auto", afterPlan: ["review", "security-pass", "data-pass", "quality-pass", "ux-pass", "deslop"],
         afterPlanDeep: ["data-pass"] });
       expect(JSON.parse(session.metadata.assistant_routing)).toEqual({ mode: "auto",
-        afterPlan: ["review", "security-pass", "data-pass", "quality-pass", "identity-pass", "deslop"], afterPlanDeep: ["data-pass"], autoSave: true });
+        afterPlan: ["review", "security-pass", "data-pass", "quality-pass", "ux-pass", "deslop"], afterPlanDeep: ["data-pass"], autoSave: true });
       // Clicking a mandatory tick sends nothing.
       await tick("Review").click({ force: true });
       await expect(tick("Review")).toBeChecked();

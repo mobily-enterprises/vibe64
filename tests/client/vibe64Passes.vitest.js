@@ -20,7 +20,13 @@ vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
   useCommand: (options) => ({ run: () => mocks.saveSelection(options.buildCommandOptions(), options.buildRawPayload().assistantRouting) })
 }));
 
-import { GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS } from "../fixtures/genesisPasses.js";
+import {
+  EARLIER_GENESIS_IDENTITY_PASS,
+  EARLIER_GENESIS_MASTER_PASS,
+  GENESIS_MASTER_PASS,
+  GENESIS_PASSES,
+  GENESIS_UI_MASTERCLASS_PASS
+} from "../fixtures/genesisPasses.js";
 import { runKey, seriesMessage, useVibe64Passes } from "../../src/composables/useVibe64Passes.js";
 import Vibe64PassesMenu from "../../src/components/studio/vibe64-session/Vibe64PassesMenu.vue";
 import Vibe64PassSuggestion from "../../src/components/studio/vibe64-session/Vibe64PassSuggestion.vue";
@@ -149,9 +155,9 @@ it("suggests the pass the server's rule picked; Later and Dismiss change only th
   expect(mocks.resource.reload).toHaveBeenCalledTimes(2);
   expect(send).not.toHaveBeenCalled();
 
-  const never = { ...state.passes.value.find(({ id }) => id === "identity-pass"), commitsSince: 60 };
+  const never = { ...state.passes.value.find(({ id }) => id === "data-pass"), commitsSince: 60 };
   const first = mount(Vibe64PassSuggestion, { passes: state, pass: never });
-  expect(first.headline).toBe("Visual identity has never been completed on this app. Run it?");
+  expect(first.headline).toBe("Data pass has never been completed on this app. Run it?");
   expect(first.detail).toBe("60 commits so far.");
 });
 
@@ -218,6 +224,30 @@ it("Several passes leaves out the UI masterclass pass, which runs only when a pe
   expect(menu.runnable).toEqual(GENESIS_MASTER_PASS.passes);
 });
 
+it("the Visual identity runs only when a person names it, as Genesis lists it now and up to 1.10.41: no After a plan tick, not in Several passes, run from its own row; a chat's earlier tick for it stays saved", async () => {
+  for (const identity of [GENESIS_PASSES.find(({ id }) => id === "identity-pass"), EARLIER_GENESIS_IDENTITY_PASS]) {
+    const master = identity.recommend.when === "on-request" ? GENESIS_MASTER_PASS : EARLIER_GENESIS_MASTER_PASS;
+    mocks.resource.data.value = { ok: true, passes: listed({ "identity-pass": identity }), master: { passes: master.passes }, plan: null, recommendation: "" };
+    mocks.saveSelection.mockClear();
+    const { state } = passes();
+    const menu = mount(Vibe64PassesMenu, { passes: state, sessionsApiPath: "/api/sessions",
+      session: mainChat({ afterPlan: ["review", "security-pass", "identity-pass", "deslop"], afterPlanDeep: ["identity-pass"] }) });
+    const row = menu.list.find(({ id }) => id === "identity-pass");
+    expect(menu.list.filter(menu.afterPlanTick).map(({ id }) => id), "every pass but the Visual identity has After a plan")
+      .toEqual(["deslop", "ui-pass", "quality-pass", "data-pass", "security-pass", "ux-pass", "speed-pass", "review", "test-pass"]);
+    expect(menu.onlyWhenNamedShown(row), "its row says it runs only when named instead").toBe(true);
+    expect(menu.list.filter(menu.onlyWhenNamedShown).map(({ id }) => id)).toEqual(["identity-pass"]);
+    expect(menu.ONLY_WHEN_NAMED_NOTE).toBe("Runs only when you ask for it by name: never after a plan or in Several passes.");
+    expect(row.runs.map(({ id }) => id), "its own row runs it").toEqual(["whole", "deep"]);
+    expect(menu.runnable, "Several passes leaves it out").toEqual(GENESIS_MASTER_PASS.passes);
+    // Ticking another pass keeps the chat's earlier ticks for it, which no new plan acts on.
+    menu.tickAfterPlan("speed-pass", true);
+    await settle();
+    expect(mocks.saveSelection).toHaveBeenLastCalledWith({ method: "PATCH", path: "/api/sessions/session-1/assistant-selection" },
+      { mode: "auto", afterPlan: ["review", "security-pass", "speed-pass", "identity-pass", "deslop"], afterPlanDeep: ["identity-pass"] });
+  }
+});
+
 it("the open plan's passes show each one's state; the plan's Continue (the chat's next step's), Run this pass again and Restart send the person's message for them", async () => {
   mocks.resource.data.value.plan = { title: "Bookings", atPasses: true, passes: [
     { id: "review", title: "Review", scope: "the plan's changes", item: "Review: the plan's changes", done: true, state: "done" },
@@ -276,7 +306,8 @@ it("a suggestion offers the pass's ordinary runs; its deep run stays in Passes b
   const suggestion = mount(Vibe64PassSuggestion, { passes: state, pass: state.recommendation.value });
   expect(state.recommendation.value.runs.map(({ id }) => id)).toEqual(["whole", "deep"]);
   expect(suggestion.runs.map(({ id }) => id)).toEqual(["whole"]);
-  expect(state.order.value, "a read without Genesis's order keeps its list order").toEqual(GENESIS_PASSES.map(({ id }) => id));
+  expect(state.order.value, "a read without Genesis's order keeps its list order, without the Visual identity, run only when named")
+    .toEqual(GENESIS_PASSES.filter(({ id }) => id !== "identity-pass").map(({ id }) => id));
 });
 
 // Lets a save started by a tick finish.

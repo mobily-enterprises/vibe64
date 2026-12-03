@@ -8,7 +8,13 @@ import {
   tickItems, tickReview, writePlan
 } from "../fixtures/assistantPlanFlow.js";
 import { AFTER_PLAN_MANDATORY_PASSES, afterPlanChoiceProblem } from "@local/vibe64-runtime/shared/assistantFinishing";
-import { GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS } from "../fixtures/genesisPasses.js";
+import {
+  EARLIER_GENESIS_IDENTITY_PASS,
+  EARLIER_GENESIS_MASTER_PASS,
+  GENESIS_MASTER_PASS,
+  GENESIS_PASSES,
+  GENESIS_UI_MASTERCLASS_PASS
+} from "../fixtures/genesisPasses.js";
 import { readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { afterPlanBase, rememberAfterPlanBase } from "../../packages/vibe64-terminals/src/server/afterPlanBase.js";
 import { passesInMessage, planPassesView } from "../../packages/vibe64-terminals/src/server/planPasses.js";
@@ -414,6 +420,41 @@ test("the UI masterclass pass runs only when a person names it: never after a pl
   assert.equal(requestOf(f.sends[0]), "UI masterclass pass the whole app.");
 });
 
+test("the Visual identity runs only when a person names it, from a Genesis that recommends it on request and from one up to 1.10.41 that recommends it once a first working version exists: a chat's After a plan tick for it stays saved but starts no plan's pass, every pass and the Master pass leave it out, and named it runs over the whole app", async (t) => {
+  for (const identity of [GENESIS_PASSES.find(({ id }) => id === "identity-pass"), EARLIER_GENESIS_IDENTITY_PASS]) {
+    const when = identity.recommend.when;
+    const passes = GENESIS_PASSES.map((pass) => pass.id === identity.id ? identity : pass);
+    const master = when === "on-request" ? GENESIS_MASTER_PASS : EARLIER_GENESIS_MASTER_PASS;
+    const listing = { passes, master };
+    assert.deepEqual(passesInMessage("Run every pass", listing), { ids: GENESIS_MASTER_PASS.passes, run: "" }, when);
+    assert.deepEqual(passesInMessage("Run the Master pass", listing), { ids: GENESIS_MASTER_PASS.passes, run: "deep" }, when);
+    assert.deepEqual(passesInMessage("Run the Visual identity", listing), { ids: ["identity-pass"], run: "" }, when);
+
+    // A chat ticked it After a plan, deeply, when it ran over a plan's changes: its ticks are kept as saved, and a new
+    // plan's Passes leave it out.
+    const ticked = { mode: "auto", afterPlan: ["review", "security-pass", "identity-pass", "deslop"], afterPlanDeep: ["identity-pass"] };
+    const f = await fixture(t, ticked, { readyPlan: false, source: true });
+    Object.assign(f.genesis, listing);
+    f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior", reason: "planning" }) });
+    await f.service.send("session-1", { ...request, message: "Make the plan" }, f.context);
+    const { plan } = await planCommands(f);
+    const made = await plan({ operation: "new", text: "# Contact threads\n\n- [ ] One thread per contact\n" });
+    assert.deepEqual(workPlanPassItems(made.text).map(({ text }) => text),
+      ["Review: the plan's changes", "Security pass: the plan's changes", "Deslop: the plan's changes"], when);
+    assert.deepEqual(JSON.parse(f.metadata.assistant_routing), { ...ticked, autoSave: true }, `${when}: the chat's ticks are unchanged`);
+
+    // Named with no run, in a session whose history has a base, it runs over the whole app, never the changes since the base.
+    const named = await fixture(t, { mode: "senior" }, { readyPlan: false, source: true });
+    Object.assign(named.genesis, listing);
+    assert.ok(await afterPlanBase(named.context.session), "the session has a base the other passes would check the changes since");
+    await named.service.send("session-1", { ...request, message: "Run the Visual identity" }, named.context);
+    assert.deepEqual(workPlanPassItems((await readWorkPlan(named.context)).text).map(({ text }) => text), ["Visual identity: whole app"], when);
+    assert.equal(named.sends.length, 1);
+    assert.equal(named.sends[0].input.genesisTask, "identity-pass");
+    assert.equal(requestOf(named.sends[0]), "Give the whole app its visual identity.", when);
+  }
+});
+
 test("passes asked for while the plan is still being worked on join its Passes, and Senior says so without running one", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
   // Continue waits while an item is still open (once every item is built it starts Senior's review of the plan);
@@ -771,7 +812,7 @@ test("Genesis's pass list is read for a message only when it may ask for passes,
 });
 
 test("typed words name passes only as a request to run them", () => {
-  const listing = { passes: GENESIS_PASSES, master: { passes: ["review", "security-pass", "data-pass", "quality-pass", "speed-pass", "ux-pass", "identity-pass", "ui-pass", "deslop"] } };
+  const listing = { passes: GENESIS_PASSES, master: { passes: GENESIS_MASTER_PASS.passes } };
   for (const [message, expected] of [
     ["Security pass the whole app.", { ids: ["security-pass"], run: "whole" }],
     ["Deslop", { ids: ["deslop"], run: "" }],

@@ -2274,7 +2274,9 @@ ids), `afterPlanDeep` (those over the plan's changes deeply) and `autoSave`, in
 the existing conversation metadata, in every main-chat mode. The chat mode only
 chooses who works. `assistantFinishing.js` holds the pass order
 (`AFTER_PLAN_PASS_ORDER`, Genesis's pass order, which the Genesis passes
-integration test checks against Genesis's own listing), the mandatory pair (`AFTER_PLAN_MANDATORY_PASSES`: review
+integration test checks against Genesis's own listing: its Master pass's passes
+in order, and the Visual identity in its place, which Genesis's `onlyWhenNamed`
+lists from the Genesis after 1.10.41), the mandatory pair (`AFTER_PLAN_MANDATORY_PASSES`: review
 and security-pass), `ASSISTANT_FINISHING_DEFAULTS` (review, security-pass,
 data-pass, quality-pass, ui-pass and deslop, none deep, save on) and
 `afterPlanChoiceProblem`, with which `assistantRoutingPreferences` refuses a
@@ -2303,7 +2305,18 @@ a confirmation naming what is lost, and Cancel keeps it on. The Passes list
 (`Vibe64PassesMenu`) shows each pass's After a plan tick and, where Genesis offers
 `sinceBase.deep`, its Deeply tick, saved through the same assistant-selection
 route; Review and Security pass show ticked and disabled, and the ticks are
-unavailable during a goal or before the chat has a mode. A role resolves to a live, available
+unavailable during a goal or before the chat has a mode. A pass Genesis runs
+only when a person names it (`passRunsOnlyWhenNamed` in `assistantFinishing.js`:
+its listing recommends it `on-request`, as it does the Visual identity and the
+UI masterclass pass, or `first-version`, as a Genesis up to 1.10.41 does the
+Visual identity) has no After a plan tick (`passRunsAfterPlan`); its row says
+**Runs only when you ask for it by name: never after a plan or in Several
+passes.** It is never suggested, Several passes, **Run every pass** and **Run
+the Master pass** leave it out, and named without a run it reads the whole app.
+A tick a chat saved for the Visual identity before it became one stays saved:
+the saved format did not change, so no state upgrade rewrites it, and
+`withAfterPlanPasses` leaves that pass out of a new plan's Passes, deciding from
+Genesis's listing. A role resolves to a live, available
 selection through the owner's setup, independently of the last native engine;
 main chat runs in the Senior's tool.
 The mode menu consumes the session's access decisions, including their loading,
@@ -6564,8 +6577,8 @@ pass included.
 
 Vibe64 picks each pass's interval from Genesis's `recommend.when` hint
 (`PASS_INTERVALS` in `projectPasses.js`: after-change 7 days and 20 commits,
-first-version 90 days and 30 commits, periodic, and any hint it does not know,
-21 days and 30 commits). A pass is due once its interval's days have passed since
+periodic, and any hint it does not know, 21 days and 30 commits; a pass that
+runs only when named has none and is never due). A pass is due once its interval's days have passed since
 its `lastRun` and its commits since then reach the interval's commits; a pass
 that never completed needs only the commits, counted over the whole history. Of the passes
 due, one that never completed comes first, then the most overdue for its interval,
