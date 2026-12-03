@@ -128,8 +128,12 @@ function createAssistantRoutingRecords({
       cleanupExecutionId: helper.executionId || ""
     }, { assistantSelection: helper.selection, vibe64User: state.submittedBy });
     if (result?.ok !== true) throw failure("The routing helper could not be closed. Retry after reconnecting the assistant.", "vibe64_assistant_routing_helper_close_failed");
-    const root = path.join(context.runtime.stateRoot, "assistant-helpers", helper.scope.id);
-    if (helper.scope.runtimeRoot !== path.join(root, "runtime") || helper.scope.workdir !== path.join(root, "workdir")) {
+    // The id comes from the saved request: only a routing helper's own (router_<uuid>, assistantRoutingDecisions.js)
+    // names a folder of assistant-helpers, where "..", a path or nothing would name one outside it.
+    const id = String(helper.scope?.id || "");
+    const root = path.join(context.runtime.stateRoot, "assistant-helpers", id);
+    if (!/^router_[a-f0-9-]+$/u.test(id) ||
+        helper.scope.runtimeRoot !== path.join(root, "runtime") || helper.scope.workdir !== path.join(root, "workdir")) {
       throw failure("The routing helper directory does not match its request.", "vibe64_assistant_routing_helper_directory_mismatch");
     }
     await rm(root, { recursive: true, force: true });
