@@ -13,11 +13,8 @@ import { describeAndroidSdk } from "../toolchains/androidSdk.js";
 import { describeJdk } from "../toolchains/jdk.js";
 import { VIBE64_PREFLIGHT_CHECKS, definePreflightCheck } from "./index.js";
 
+// Google Play's floor for new apps and updates since 31 August 2026; the shell targets its own level above it.
 const REQUIRED_TARGET_SDK = 36;
-
-function major(version) {
-  return Number(String(version || "").split(".")[0]);
-}
 
 /**
  * facts.android: { packages: [{ id, targetSdk, icon: [problem], permissions:
@@ -46,12 +43,8 @@ async function gatherAndroidFacts({ sourceRoot, packaging, packageIds, toolchain
       problems: [{ message: `Content ${entry.content} is missing.` }],
       core: null
     };
+    // Lockfile problems and an @capacitor/core on another major, with the steps that move the app.
     const plugins = found.problems.map(({ message }) => message);
-    if (found.core && major(found.core) !== major(CAPACITOR_SHELL_TEMPLATE.capacitor)) {
-      plugins.push(
-        `The app uses @capacitor/core ${found.core}; Vibe64 builds with Capacitor ${CAPACITOR_SHELL_TEMPLATE.capacitor}. Move the app to Capacitor ${major(CAPACITOR_SHELL_TEMPLATE.capacitor)}.`
-      );
-    }
     packages.push({
       id: entry.id,
       targetSdk: CAPACITOR_SHELL_TEMPLATE.targetSdk,

@@ -1,4 +1,4 @@
-// The Java toolchain Android builds need (Capacitor 8 compiles for Java 21). A
+// The Java toolchain Android builds need (Capacitor 9 compiles for Java 21). A
 // JDK the person already has (JAVA_HOME or `java` on PATH) is used when it is new
 // enough; otherwise Vibe64 installs a pinned, checksum-verified Eclipse Temurin
 // build into the folder its caller names (always a user-space folder).

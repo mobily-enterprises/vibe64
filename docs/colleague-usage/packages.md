@@ -173,14 +173,31 @@ Package registries Vibe64 releases to:
   one `Permission` line with a plain reason per capability (camera,
   microphone, location, notifications, photos, contacts, calendar, bluetooth,
   vibration). Native plugins are ordinary dependencies of the client at the
-  exact versions in its `package-lock.json`, on Capacitor 8; Vibe64 builds
+  exact versions in its `package-lock.json`, on Capacitor 9; Vibe64 builds
   with exactly those and stops if the lockfile disagrees.
-- The build needs Java 21 and the Android SDK (platform 36). Vibe64 shows the
-  Android SDK licence; only after **you** accept it does it download the SDK
-  into Vibe64's private folder in your home folder. It never accepts the
-  licence for you.
+- An app on an earlier Capacitor is stopped with the steps that move it, run
+  where its `package.json` is: Capacitor's own migration
+  (`npm install --save-dev @capacitor/cli@^9.0.0`, then `npx cap migrate`,
+  one major at a time from Capacitor 7), or, for an app that uses JSKIT's
+  `@jskit-ai/mobile-capacitor`, `npm run jskit:update`, which refuses the
+  app and lists each step that moves it. Save afterwards: Vibe64 builds from
+  the saved `package-lock.json`.
+- The build needs Java 21 and the Android SDK (platform 37.0 and build-tools
+  36.0.0). Vibe64 shows the Android SDK licence; only after **you** accept it
+  does it download the SDK into Vibe64's private folder in your home folder.
+  It never accepts the licence for you.
   The first build downloads about 2 GB in all and needs about 2 GB of free
   memory; later builds take a minute or two.
+- Moving to Capacitor 9: on a computer set up for Capacitor 8, **Android
+  build tools** shows as not set up again. **Set up → Download tools** adds
+  the new platform and build-tools beside the old ones (the licence you
+  accepted still covers them; if Google has changed its text, you are asked
+  again), and the next build downloads Gradle 9.8.2 once. Phone apps target
+  Android 17 (API 37) and need Android 8.0 (API 26) or newer.
+- Release builds keep Android's R8 code shrinking off, although Capacitor 9's
+  own template turns it on: the app shell holds only Capacitor's and the
+  plugins' code and has no place for keep rules, so the APK runs the same code
+  as your debug build.
 - The card lists three one-time tasks in order. **Android build tools → Set
   up** shows Google's licence in full; **Accept and download** records your
   acceptance and downloads Java and the SDK into Vibe64's private folder.

@@ -70,8 +70,10 @@ function patchAppBuildGradle(text, spec) {
   const file = "app/build.gradle";
   let result = replaceOnce(text, /versionCode \d+/u, `versionCode ${spec.versionCode}`, file, "versionCode");
   result = replaceOnce(result, /versionName "[^"\n]*"/u, `versionName "${spec.version}"`, file, "versionName");
-  result = replaceOnce(result, /minifyEnabled false/u, "minifyEnabled false", file, "release minifyEnabled");
-  return result;
+  // Capacitor 9's template turns R8 on for release builds; the shell keeps it off. Its code is Capacitor's and the
+  // plugins', each plugin kept whole by Capacitor's own rules, the project can add no keep rules to it, and none of
+  // Vibe64's destinations asks for shrunk code: so the APK runs the same code as the app's debug build.
+  return replaceOnce(result, /minifyEnabled true/u, "minifyEnabled false", file, "release minifyEnabled true");
 }
 
 function patchStrings(text, spec) {

@@ -1,6 +1,8 @@
-// The Android SDK an APK build needs: platform android-36 and the build-tools
-// AGP expects (which also hold zipalign and apksigner). The SDK licence binds
-// the person who accepts it, so Vibe64 never accepts it for them:
+// The Android SDK an APK build needs: the shell template's platform and the
+// build-tools AGP expects (which also hold zipalign and apksigner). An SDK set up
+// for an earlier template lacks them, and the same install adds them beside the
+// old ones. The SDK licence binds the person who accepts it, so Vibe64 never
+// accepts it for them:
 // androidSdkLicence() returns the text and its hash for the caller to show, and
 // installAndroidSdk() refuses to download anything unless the caller passes the
 // person's recorded acceptance of exactly that text. The SDK goes into the folder

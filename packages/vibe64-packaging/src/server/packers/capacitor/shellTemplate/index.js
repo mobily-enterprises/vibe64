@@ -2,36 +2,41 @@
 // version that decides the bytes of the APK lives here, so a template change is
 // one reviewed edit and shows up in the plan's template record.
 //
-// Capacitor 8.5.3's own Android template supplies AGP 8.13.0 and Gradle 8.14.3;
-// Vibe64 pins the SDK levels, the Gradle distribution checksum and the
-// build-tools AGP expects, and patches the generated project (shellPatch.js).
+// Capacitor 9.0.0's own Android template supplies AGP 9.4.1 and Gradle 9.8.2, and
+// its app/build.gradle names no targetSdkVersion, so AGP targets compileSdk: the
+// two levels are one. Vibe64 pins the SDK levels, the Gradle distribution
+// checksum, the SDK platform and the build-tools AGP 9.4 needs (36.0.0, its
+// minimum and default), and patches the generated project (shellPatch.js). The
+// Capacitor 9 CLI needs Node.js 24 or newer; it runs on the editor's own Node.js.
 const CAPACITOR_SHELL_TEMPLATE = Object.freeze({
-  id: "vibe64.capacitor-android.v1",
-  capacitor: "8.5.3",
-  compileSdk: 36,
-  targetSdk: 36,
-  minSdk: 24,
-  buildTools: "35.0.0",
-  platform: "android-36",
+  id: "vibe64.capacitor-android.v2",
+  capacitor: "9.0.0",
+  compileSdk: 37,
+  targetSdk: 37,
+  minSdk: 26,
+  buildTools: "36.0.0",
+  // Google's SDK repository names API 37's platform package with its minor level.
+  platform: "android-37.0",
   java: 21,
+  node: 24,
   gradle: Object.freeze({
-    version: "8.14.3",
-    distributionUrl: "https\\://services.gradle.org/distributions/gradle-8.14.3-all.zip",
-    distributionSha256Sum: "ed1a8d686605fd7c23bdf62c7fc7add1c5b23b2bbc3721e661934ef4a4911d7c"
+    version: "9.8.2",
+    distributionUrl: "https\\://services.gradle.org/distributions/gradle-9.8.2-all.zip",
+    distributionSha256Sum: "a1bb7e9651ef09e4cd9a62d471564e0ee23b5757e5f21fd7358d7cfc21018fdf"
   }),
-  // AndroidX levels Capacitor 8.5.3 was released against (its variables.gradle).
+  // AndroidX levels Capacitor 9.0.0 was released against (its variables.gradle).
   androidx: Object.freeze({
-    androidxActivityVersion: "1.11.0",
-    androidxAppCompatVersion: "1.7.1",
+    androidxActivityVersion: "1.13.0",
+    androidxAppCompatVersion: "1.8.0",
     androidxCoordinatorLayoutVersion: "1.3.0",
-    androidxCoreVersion: "1.17.0",
-    androidxFragmentVersion: "1.8.9",
+    androidxCoreVersion: "1.19.1",
+    androidxFragmentVersion: "1.9.1",
     coreSplashScreenVersion: "1.2.0",
-    androidxWebkitVersion: "1.14.0",
+    androidxWebkitVersion: "1.17.1",
     junitVersion: "4.13.2",
     androidxJunitVersion: "1.3.0",
     androidxEspressoCoreVersion: "3.7.0",
-    cordovaAndroidVersion: "14.0.1"
+    cordovaAndroidVersion: "15.1.0"
   })
 });
 

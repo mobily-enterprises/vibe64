@@ -19,6 +19,8 @@ const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 // Capacitor's own platform and tool packages are the shell's, never plugins.
 const CAPACITOR_PLATFORM_PACKAGES = new Set(["@capacitor/android", "@capacitor/ios", "@capacitor/cli", "@capacitor/core"]);
 const MAX_VERSION_CODE = 2_100_000_000;
+// JSKIT's Capacitor package: its update moves an app to the Capacitor major JSKIT needs and lists the steps.
+const JSKIT_CAPACITOR = "@jskit-ai/mobile-capacitor";
 
 // A file the source does not have, or one that is no JSON, reads as null; a link
 // out of the project is refused (readProjectFile).
@@ -60,8 +62,9 @@ function lockEntry(lockfile, workspaceKey, name) {
 
 /**
  * The native plugins the app really installed: its direct dependencies whose
- * lockfile entry is a Capacitor plugin (it peers on @capacitor/core). Problems
- * are reported, not repaired; preflight shows them and the packer refuses them.
+ * lockfile entry is a Capacitor plugin (it peers on @capacitor/core), and an
+ * @capacitor/core on another major than the shell's. Problems are reported, not
+ * repaired; preflight shows them and the packer refuses them.
  */
 function nativePlugins({ manifest, lockfile, workspaceKey = "" }) {
   const problems = [];
@@ -113,7 +116,40 @@ function nativePlugins({ manifest, lockfile, workspaceKey = "" }) {
     }
     plugins.push({ name, version: entry.version });
   }
+  const moving = core ? capacitorMajorProblem(core, manifest) : null;
+  if (moving) problems.push({ code: "capacitor-major", package: "@capacitor/core", message: moving });
   return { plugins, core, problems };
+}
+
+function majorOf(version) {
+  return Number.parseInt(String(version || ""), 10);
+}
+
+/**
+ * Why an app whose @capacitor/core is on another major than the shell's cannot be built, with the steps that move
+ * it: Capacitor's own migration, one major at a time (each major's `npx cap migrate` takes only the major before
+ * it), or for a JSKIT app JSKIT's update, which refuses it and lists them. Null on the shell's major.
+ */
+function capacitorMajorProblem(core, manifest) {
+  const pinned = CAPACITOR_SHELL_TEMPLATE.capacitor;
+  const target = majorOf(pinned);
+  const found = majorOf(core);
+  if (found === target) return null;
+  const head = `The app uses @capacitor/core ${core}; Vibe64 builds apps with Capacitor ${pinned}`;
+  if (!(found < target)) {
+    return `${head} and cannot build ${Number.isInteger(found) ? `a Capacitor ${found} app` : "it"} yet: keep the app on Capacitor ${target}.`;
+  }
+  if (manifest.dependencies?.[JSKIT_CAPACITOR] || manifest.devDependencies?.[JSKIT_CAPACITOR]) {
+    return `${head}. The app uses JSKIT's ${JSKIT_CAPACITOR}, whose update moves it: run npm run jskit:update where its ` +
+      `package.json is; it refuses the app and lists each step that moves it to Capacitor ${target}, starting with ` +
+      "npx cap migrate; follow them, then save.";
+  }
+  const steps = [];
+  for (let step = found + 1; step <= target; step += 1) steps.push(`npm install --save-dev @capacitor/cli@^${step}.0.0`, "npx cap migrate");
+  steps.push("change by hand what npx cap migrate says it could not", "save, so Vibe64 builds from the new package-lock.json");
+  return `${head}. Move the app to Capacitor ${target} with Capacitor's migration ` +
+    `(https://capacitorjs.com/docs/updating/${target}-0), with Node.js ${CAPACITOR_SHELL_TEMPLATE.node} or newer, ` +
+    `where its package.json is: ${steps.map((step, index) => `${index + 1}. ${step}`).join(" ")}.`;
 }
 
 function nextVersionCode(previous = null) {
