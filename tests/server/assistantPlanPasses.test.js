@@ -721,6 +721,59 @@ test("a new plan's Passes section starts with the chat's After a plan ticks; a p
   assert.equal((await plan({ operation: "new", text: own, archiveCurrent: true, ...await revisions() })).text, `Status: active\n${own}`);
 });
 
+test("a new plan's Passes start only with the ticks Genesis's list confirms run over a plan's changes; the others are left out with a note in the plan, Review and Security always kept", async (t) => {
+  const ticks = { mode: "auto", afterPlan: ["review", "security-pass", "data-pass", "ui-pass", "deslop"], afterPlanDeep: ["deslop"] };
+  const newPlan = async (prepare) => {
+    const f = await fixture(t, ticks, { readyPlan: false, source: true });
+    f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior", reason: "planning" }) });
+    await f.service.send("session-1", { ...request, message: "Make the plan" }, f.context);
+    prepare(f);
+    const { plan } = await planCommands(f);
+    return { f, made: await plan({ operation: "new", text: "# Contact threads\n\n- [ ] One thread per contact\n" }) };
+  };
+  // Genesis's list can't be read: no tick's run over a plan's changes can be confirmed. Review and Security pass, which
+  // every plan runs, start its Passes; the plan says which ticks it left out and how to add them.
+  const unread = await newPlan((f) => { f.passReads.failure = new Error("Genesis could not read this project."); });
+  assert.equal(unread.made.text, "Status: active\n# Contact threads\n\n- [ ] One thread per contact\n\n## Passes\n\n" +
+    "- [ ] Review: the plan's changes\n- [ ] Security pass: the plan's changes\n\n" +
+    "Left out of this plan: Data pass, UI pass and Deslop, ticked After a plan. Genesis's pass list couldn't be read when the plan " +
+    "was made (Genesis could not read this project), so Vibe64 couldn't confirm they run over a plan's changes. Ask to add them " +
+    "to this plan's Passes, or run them from Passes.\n");
+  assert.deepEqual(JSON.parse(unread.f.metadata.assistant_routing), { ...ticks, autoSave: true }, "the chat's ticks are unchanged");
+  // A tick for a pass Genesis no longer lists is left out the same way.
+  const gone = await newPlan((f) => { f.genesis.passes = GENESIS_PASSES.filter(({ id }) => id !== "ui-pass"); });
+  assert.deepEqual(workPlanPassItems(gone.made.text).map(({ text }) => text),
+    ["Review: the plan's changes", "Security pass: the plan's changes", "Data pass: the plan's changes", "Deslop: the plan's changes, deeply"]);
+  assert.match(gone.made.text, /\n\nLeft out of this plan: UI pass, ticked After a plan\. Genesis doesn't list it, so Vibe64 couldn't confirm it runs over a plan's changes\. Ask to add it to this plan's Passes, or run it from Passes\.\n$/u);
+});
+
+test("the plan command refuses a Passes item asking for a run over the plan's changes that its pass doesn't have, naming the run to write instead", async (t) => {
+  const f = await fixture(t, { mode: "auto", afterPlan: ["review", "security-pass"] }, { readyPlan: false, source: true });
+  f.genesis.passes = [...GENESIS_PASSES.map((pass) => pass.id === "speed-pass" ? { ...pass, sinceBase: { ...pass.sinceBase, deep: null } } : pass),
+    GENESIS_UI_MASTERCLASS_PASS];
+  f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior", reason: "planning" }) });
+  await f.service.send("session-1", { ...request, message: "Make the plan" }, f.context);
+  const { plan } = await planCommands(f);
+  const asked = (items) => `# Contact threads\n\n- [ ] One thread per contact\n\n## Passes\n\n${items.map((item) => `- [ ] ${item}`).join("\n")}\n`;
+  await assert.rejects(plan({ operation: "new", text: asked(["Review: the plan's changes", "Visual identity: the plan's changes"]) }), {
+    code: "vibe64_work_plan_pass_run_unavailable",
+    message: "The plan's Passes item “Visual identity: the plan's changes” asks for a run Genesis doesn't offer: nothing changed. " +
+      "Visual identity has no run over the plan's changes: it runs only when a person names it, over the whole app. " +
+      "Write it as “Visual identity: whole app”, or leave it out, and write the plan again."
+  });
+  // An item with no scope is over the plan's changes; a deep run over them is refused where the pass has none.
+  await assert.rejects(plan({ operation: "new", text: asked(["UI masterclass pass", "Speed pass: the changes since abc1234, deeply"]) }), {
+    code: "vibe64_work_plan_pass_run_unavailable",
+    message: "The plan's Passes items “UI masterclass pass” and “Speed pass: the changes since abc1234, deeply” ask for runs Genesis " +
+      "doesn't offer: nothing changed. UI masterclass pass has no run over the plan's changes: it runs only when a person names it, " +
+      "over the whole app. Write it as “UI masterclass pass: whole app”, or leave it out. Speed pass has no deep run over the changes " +
+      "since abc1234. Write it as “Speed pass: the changes since abc1234”, or leave it out. Then write the plan again."
+  });
+  assert.equal(await readWorkPlan(f.context), null, "nothing is written");
+  const made = await plan({ operation: "new", text: asked(["Review: the plan's changes", "Visual identity: whole app", "UI masterclass pass: deep"]) });
+  assert.deepEqual(workPlanPassItems(made.text).map(({ text }) => text), ["Review: the plan's changes", "Visual identity: whole app", "UI masterclass pass: deep"]);
+});
+
 test("the plan command refuses a Passes item that names a pass Genesis doesn't have, naming it and Genesis's exact titles, so the AI renames it in the same turn", async (t) => {
   const f = await fixture(t, { mode: "auto", afterPlan: ["review", "security-pass"] }, { readyPlan: false, source: true });
   f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior", reason: "planning" }) });

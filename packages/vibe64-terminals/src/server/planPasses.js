@@ -3,6 +3,7 @@
 // list: the next pass is its first item not yet ticked, and a pass the person starts is added to the
 // open plan, or to a small plan of its own when none is open.
 import {
+  AFTER_PLAN_MANDATORY_PASSES,
   AFTER_PLAN_PASS_TITLES,
   ASSISTANT_FINISHING_DEFAULTS,
   PLAN_REVIEW_PASS,
@@ -72,6 +73,46 @@ function unknownPlanPassesError(items, listing) {
 }
 
 /**
+ * Why a Passes item over the plan's changes, or the changes since a commit, asks for a run its pass doesn't have, and
+ * the item to write instead; null when the pass has that run, the item asks for another, or the Genesis serving the
+ * project can't run the pass at all (its pass turn says so). Genesis offers no run over a base for a pass that runs
+ * only when a person names it, and some passes no deep one.
+ * @param {{ text: string, scope: string }} item
+ * @param {{ title: string, unavailable?: string | null, sinceBase?: { request: string, deep: string | null } | null }} pass
+ * @returns {{ item: string, why: string, fix: string } | null}
+ */
+function missingBaseRun(item, pass) {
+  if (pass.unavailable) return null;
+  const words = item.scope || PLAN_CHANGES;
+  const deeply = words.endsWith(DEEPLY);
+  const scope = deeply ? words.slice(0, -DEEPLY.length) : words;
+  if (scope !== PLAN_CHANGES && !SINCE_COMMIT.test(scope)) return null;
+  if (deeply ? pass.sinceBase?.deep : pass.sinceBase?.request) return null;
+  if (deeply && pass.sinceBase?.request) {
+    return { item: item.text, why: `${pass.title} has no deep run over ${scope}`, fix: `${pass.title}: ${scope}` };
+  }
+  const named = passRunsOnlyWhenNamed(pass) ? ": it runs only when a person names it, over the whole app" : "";
+  return { item: item.text, why: `${pass.title} has no run over ${scope}${named}`, fix: `${pass.title}: ${RUN_SCOPES.whole}` };
+}
+
+/**
+ * The plan write's refusal for Passes items that ask for a run their pass doesn't have (missingBaseRun): it names
+ * each item, why, and the item to write instead.
+ * @param {{ item: string, why: string, fix: string }[]} problems
+ */
+function missingBaseRunsError(problems) {
+  const several = problems.length > 1;
+  const each = problems.map(({ why, fix }) => `${why}. Write it as “${fix}”, or leave it out`);
+  return planError(
+    `The plan's Passes ${several ? "items" : "item"} ${quoted(problems.map(({ item }) => item))} ` +
+      `${several ? "ask for runs" : "asks for a run"} Genesis doesn't offer: nothing changed. ` +
+      (several ? `${each.join(". ")}. Then write the plan again.` : `${each[0]}, and write the plan again.`),
+    "vibe64_work_plan_pass_run_unavailable",
+    { items: problems.map(({ item }) => item), fixes: problems.map(({ fix }) => fix) }
+  );
+}
+
+/**
  * Genesis's passes for a session: over its source and its connected copies, the repositories its app is built from,
  * which a deep run is sized over and a run over the whole app covers. Every listing of a session's passes is this one.
  * A session's source is its clone's own root, so Genesis reads it without asking Git where the worktree is.
@@ -100,8 +141,9 @@ function planPassListing(listPasses, { store, sessionId, descriptor }) {
 }
 
 /**
- * Refuses a plan write whose added or changed Passes items name a pass Genesis doesn't have (the
- * plan command's check, through manageWorkPlan). An item the current plan already holds, word for
+ * Refuses a plan write whose added or changed Passes items name a pass Genesis doesn't have, or ask
+ * for a run over the plan's changes their pass doesn't have (the plan command's check, through
+ * manageWorkPlan). An item the current plan already holds, word for
  * word, is not checked again: Genesis may have changed since it was written, and the plan's pass
  * turn says so when it reaches the item (resolvePlanPass), so a write that only ticks never fails on
  * it. Genesis's list is read only when the write adds or changes a Passes item; when it can't be
@@ -115,8 +157,11 @@ function planPassItemsCheck(readListing) {
     const written = workPlanPassItems(text).filter((item) => !kept.has(item.text));
     if (!written.length) return;
     const listing = await readListing().catch(() => null);
-    const unknown = listing ? written.filter((item) => !passTitled(listing, item.title)) : [];
+    if (!listing) return;
+    const unknown = written.filter((item) => !passTitled(listing, item.title));
     if (unknown.length) throw unknownPlanPassesError(unknown, listing);
+    const missing = written.flatMap((item) => missingBaseRun(item, passTitled(listing, item.title)) || []);
+    if (missing.length) throw missingBaseRunsError(missing);
   };
 }
 
@@ -125,8 +170,11 @@ function planPassItemsCheck(readListing) {
  * Master pass order, each over the plan's changes, deeply where Deeply is ticked, each named by
  * Genesis's own title. A tick the chat holds for a pass Genesis runs only when a person names it (the
  * Visual identity, ticked before it became one) stays saved but adds no item: that pass has no run over
- * a plan's changes, and the Passes list shows it no tick. A plan that lists passes already keeps them
- * (the person asked for other passes).
+ * a plan's changes, and the Passes list shows it no tick. A tick Genesis's list can't confirm, because
+ * the list can't be read or doesn't list its pass, adds no item either, so the plan never stops later at
+ * a run its pass lacks: the plan's Passes say which it left out and how to add them. Review and Security
+ * pass, which every plan runs, are kept unless the list says they run only when named. A plan that
+ * lists passes already keeps them (the person asked for other passes).
  * @param {string} text
  * @param {{ readMetadataValue: (sessionId: string, name: string) => Promise<string> }} store
  * @param {string} sessionId
@@ -144,13 +192,25 @@ async function withAfterPlanPasses(text, store, sessionId, readListing = noListi
   } catch {
     // Unreadable preferences give the defaults; the chat's settings say why when opened.
   }
-  // Each pass by Genesis's own title; the chat setting's name only while Genesis's list can't be read.
-  const listing = await readListing().catch(() => null);
+  // Each pass by Genesis's own title; the chat setting's name only while Genesis's list can't confirm it.
+  let unread = "";
+  const listing = await readListing().catch((error) => {
+    unread = String(error?.message || error).replace(/\.$/u, "");
+    return null;
+  });
   const listed = (id) => listing?.passes.find((pass) => pass.id === id);
   const titleOf = (id) => listed(id)?.title || AFTER_PLAN_PASS_TITLES[id];
   const ticked = inAfterPlanOrder(choice.afterPlan).filter((id) => !passRunsOnlyWhenNamed(listed(id)));
-  return withWorkPlanPasses(text, ticked.map((id) =>
-    passLine(titleOf(id), PLAN_CHANGES + (choice.afterPlanDeep.includes(id) ? DEEPLY : ""))));
+  const kept = ticked.filter((id) => listed(id) || AFTER_PLAN_MANDATORY_PASSES.includes(id));
+  const left = ticked.filter((id) => !kept.includes(id)).map(titleOf);
+  const lines = kept.map((id) => passLine(titleOf(id), PLAN_CHANGES + (choice.afterPlanDeep.includes(id) ? DEEPLY : "")));
+  if (!left.length) return withWorkPlanPasses(text, lines);
+  const several = left.length > 1;
+  const why = listing ? `Genesis doesn't list ${several ? "them" : "it"}`
+    : `Genesis's pass list couldn't be read when the plan was made${unread ? ` (${unread})` : ""}`;
+  return withWorkPlanPasses(text, [...lines, "", `Left out of this plan: ${titleList(left)}, ticked After a plan. ${why}, so Vibe64 ` +
+    `couldn't confirm ${several ? "they run" : "it runs"} over a plan's changes. Ask to add ${several ? "them" : "it"} to this plan's ` +
+    `Passes, or run ${several ? "them" : "it"} from Passes.`]);
 }
 
 /**

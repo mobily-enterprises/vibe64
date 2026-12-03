@@ -301,8 +301,19 @@ ask in the chat and Senior changes the item.
   **Runs only when you ask for it by name: never after a plan or in Several
   passes.** A chat that ticked **Visual identity** before it ran only when
   named keeps that tick saved, but no new plan's Passes start with it. A
-  Passes item that names one of them over a plan's changes holds the plan,
-  such as **UI masterclass pass has no run for “the plan's changes”.**
+  plan whose Passes item asks one of them for the plan's changes is refused
+  when it is written, naming the item to write instead, such as **Write it as
+  “Visual identity: whole app”, or leave it out**; the same goes for a deep run
+  over the plan's changes that a pass doesn't offer. A plan written before
+  this check holds at such an item, such as **UI masterclass pass has no run
+  for “the plan's changes”.**
+- When Vibe64 can't read Genesis's pass list as a plan is made, or Genesis no
+  longer lists a ticked pass, the plan's Passes start with **Review** and
+  **Security pass** only, and the plan says which ticked passes it left out,
+  such as **Left out of this plan: Data pass, UI pass and Deslop, ticked After
+  a plan. Genesis's pass list couldn't be read when the plan was made, so
+  Vibe64 couldn't confirm they run over a plan's changes. Ask to add them to
+  this plan's Passes, or run them from Passes.** Your ticks stay as they are.
 
 A tick saves at once, for this chat, and applies to plans made later; an open
 plan keeps its own Passes. To change those, ask in the chat (Senior changes

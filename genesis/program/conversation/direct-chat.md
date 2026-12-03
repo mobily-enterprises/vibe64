@@ -2316,7 +2316,16 @@ the Master pass** leave it out, and named without a run it reads the whole app.
 A tick a chat saved for the Visual identity before it became one stays saved:
 the saved format did not change, so no state upgrade rewrites it, and
 `withAfterPlanPasses` leaves that pass out of a new plan's Passes, deciding from
-Genesis's listing. A role resolves to a live, available
+Genesis's listing. A tick the listing can't confirm, because it can't be read
+or doesn't list the pass, adds no item either, except Review and Security
+pass, which every plan runs; the plan's Passes then end with a line naming the
+ticks left out and how to add them. The plan command's check
+(`planPassItemsCheck`) refuses an added or changed Passes item over the plan's
+changes, or the changes since a commit, whose pass has no such run (no
+`sinceBase`, or no `sinceBase.deep` for a deep one), with
+`vibe64_work_plan_pass_run_unavailable`, naming the item to write instead:
+the whole app for a pass that runs only when named, the same changes without
+deeply otherwise. A role resolves to a live, available
 selection through the owner's setup, independently of the last native engine;
 main chat runs in the Senior's tool.
 The mode menu consumes the session's access decisions, including their loading,
