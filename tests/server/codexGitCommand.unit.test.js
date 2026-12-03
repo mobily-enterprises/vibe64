@@ -1125,8 +1125,52 @@ async function temporaryFolderFixture(root, editorTemp, { identity = {} } = {}) 
     cwd,
     env: { ...baseEnv, ...prepared.env, ...identity, ...env }
   });
-  return { calls, copy, git, otherSource, plain, session, sharedTemp, source, temp };
+  return { baseEnv, calls, copy, git, otherSource, plain, prepared, session, sharedTemp, source, temp };
 }
+
+// Runs `program` (an ES module) with Node, its `git` the session's wrapper, and kills it at `limitMs`.
+function runNodeProgramBounded(program, args, { cwd, env, limitMs }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", program, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, limitMs);
+    child.once("error", reject);
+    child.once("close", (exitCode) => {
+      clearTimeout(timer);
+      resolve({ exitCode, stderr, stdout, timedOut });
+    });
+  });
+}
+
+// Node's async execFile and spawn leave a child's stdin an open pipe nobody writes: a test fixture's `git init` hung
+// for ever while the wrapper read all stdin before sending the command.
+test("a program in the session runs Git through promisified async execFile, stdin left open, and it finishes", { timeout: 60_000 }, async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async (editorTemp) => {
+    const { baseEnv, prepared, source, temp } = await temporaryFolderFixture(root, editorTemp);
+    const program = [
+      "import { execFile } from \"node:child_process\";",
+      "import { promisify } from \"node:util\";",
+      "const { stdout } = await promisify(execFile)(\"git\", [\"init\", process.argv[1]]);",
+      "process.stdout.write(stdout);"
+    ].join("\n");
+    const repository = path.join(temp, "fixture-repository");
+    const env = { ...baseEnv, ...prepared.env, PATH: `${prepared.hostWrapperDir}${path.delimiter}${baseEnv.PATH}` };
+    for (const cwd of [source, temp]) {
+      const result = await runNodeProgramBounded(program, [repository], { cwd, env, limitMs: 15_000 });
+      assert.equal(result.timedOut, false, `git init from ${cwd} hung on its open stdin`);
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.match(result.stdout, /Git repository in /u);
+      assert.equal((await stat(path.join(repository, ".git"))).isDirectory(), true);
+    }
+  }));
+});
 
 test("the AI's Git runs plain local Git in the session's temporary folder and reads the source and its copies from there", async () => {
   await withTemporaryRoot(async (root) => withEditorTemp(async (editorTemp) => {
