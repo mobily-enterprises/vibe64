@@ -204,8 +204,13 @@ Package registries Vibe64 releases to:
 - The card lists three one-time tasks in order. **Android build tools → Set
   up** shows Google's licence in full; **Accept and download** records your
   acceptance and downloads Java and the SDK into Vibe64's private folder; it
-  never runs Google's installer before you accept. If a part is still missing
-  afterwards, the card says which; it never shows the tools as ready.
+  never runs Google's installer before you accept. The installer is Google's
+  `sdkmanager` from command-line tools 22.0, pinned by checksum: later ones
+  hand over to an Android CLI downloaded unpinned at run time, which sends
+  Google usage data. Yours installs only under the licence you accepted, which
+  Vibe64 records in the SDK folder's `licenses/`, and sends no usage data. If a
+  part is still missing afterwards, the card says which; it never shows the
+  tools as ready.
   **Install key → Create** makes the app's **install key** in your publishing
   keys. **Recovery kit → Save kit** downloads a kit that includes it. Preflight
   stops a phone release until all three are done.

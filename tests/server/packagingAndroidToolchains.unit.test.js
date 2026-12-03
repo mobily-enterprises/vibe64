@@ -19,7 +19,7 @@ import { describeJdk, findJdk } from "../../packages/vibe64-packaging/src/server
 import { fakeAndroidSdk, fakeToolchains } from "./packagingAndroidTestTools.js";
 import { temporaryFolder } from "./packagingRegistryTestTools.js";
 
-const { PINNED_COMMAND_LINE_TOOLS, licenceFromRepository, runSdkManager } = __testables;
+const { PINNED_COMMAND_LINE_TOOLS, licenceFromRepository } = __testables;
 
 const LICENCE = "Terms &amp; Conditions\n\n1. You &lt;must&gt; read this.\n";
 const REPOSITORY = `<?xml version="1.0"?><repo><license id="android-sdk-license" type="text">${LICENCE}</license>`
@@ -110,20 +110,22 @@ test("the SDK is installed by command-line tools 22.0's own sdkmanager, never on
     {
       fetchImpl: fetchStub({ "https://repo.invalid/r.xml": REPOSITORY }),
       runCommand: async (request) => {
-        ran.push(request);
+        // Its analytics report only when analytics.settings there opts in; the folder is new and empty for each run.
+        ran.push({ ...request, androidUserHome: await readdir(request.env.ANDROID_USER_HOME).catch((error) => error.code) });
         await fakeAndroidSdk(directory);
         return { ok: true, exitCode: 0, stdout: "", stderr: "" };
       }
     }
   );
   assert.equal(ran.length, 1);
-  const [{ command, args, env, cwd }] = ran;
+  const [{ command, args, env, cwd, androidUserHome }] = ran;
   assert.equal(command, path.join(directory, "cmdline-tools", "22.0", "bin", "sdkmanager"));
   assert.deepEqual(args, [`--sdk_root=${directory}`, "platforms;android-37.0", "build-tools;36.0.0"]);
   assert.deepEqual(Object.keys(env).sort(), ["ANDROID_USER_HOME", "HOME", "JAVA_HOME", "JAVA_TOOL_OPTIONS", "PATH"]);
   assert.equal(env.JAVA_HOME, javaHome);
   assert.equal(env.HOME, cwd);
   assert.equal(env.ANDROID_USER_HOME, path.join(cwd, ".android"));
+  assert.equal(androidUserHome, "ENOENT", "no analytics.settings opts sdkmanager in");
 });
 
 test("the person's recorded acceptance becomes sdkmanager's licence record before it runs, and only then", async (t) => {

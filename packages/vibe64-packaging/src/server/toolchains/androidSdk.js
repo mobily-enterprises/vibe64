@@ -5,11 +5,13 @@
 // accepts it for them:
 // androidSdkLicence() returns the text and its hash for the caller to show, and
 // installAndroidSdk() refuses to download anything unless the caller passes the
-// person's recorded acceptance of exactly that text. The SDK goes into the folder
-// the caller names (always user-space) with Google's own `sdkmanager`; nothing
-// is redistributed and nothing is written to the real home folder.
+// person's recorded acceptance of exactly that text, which it then records where
+// sdkmanager reads it (licenses/<id>): sdkmanager runs with no input, so it
+// installs a package only under a licence the person accepted. The SDK goes into
+// the folder the caller names (always user-space) with Google's own `sdkmanager`;
+// nothing is redistributed and nothing is written to the real home folder.
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -22,18 +24,24 @@ const ANDROID_REPOSITORY_URL = "https://dl.google.com/android/repository/reposit
 const ANDROID_TERMS_URL = "https://developer.android.com/studio/terms";
 const ANDROID_LICENCE_ID = "android-sdk-license";
 const ACCEPTANCE_FILE = "vibe64-licence-acceptance.json";
+// sdkmanager's record of accepted licences: licenses/<id>, a line per accepted text, its SHA-1 (License.getLicenseHash).
+const SDKMANAGER_LICENCES = "licenses";
 const SDK_PACKAGES = Object.freeze([
   `platforms;${CAPACITOR_SHELL_TEMPLATE.platform}`,
   `build-tools;${CAPACITOR_SHELL_TEMPLATE.buildTools}`
 ]);
-// Command-line tools 23.0 (sdkmanager); Google publishes SHA-1, Vibe64 pins SHA-256.
+// Command-line tools 22.0, the last whose bin/sdkmanager is Google's Java SdkManagerCli. From 23.0 it is a script that
+// runs bin/android, which downloads Google's Android CLI from a "latest" address at run time (no version or checksum to
+// pin, so Vibe64 would run a binary it never checked) and collects usage data by default. Google publishes SHA-1;
+// Vibe64 pins SHA-256. It is unpacked into a folder named by its version, so a 23.0 an earlier release unpacked as
+// cmdline-tools/latest is never run.
 const PINNED_COMMAND_LINE_TOOLS = Object.freeze({
   "linux-x64": Object.freeze({
-    version: "23.0",
-    url: "https://dl.google.com/android/repository/commandlinetools-linux-16111833_latest.zip",
-    file: "commandlinetools-linux-16111833_latest.zip",
-    size: 181052239,
-    sha256: "0877a1d048fe4a24efe2eff536ca4223f7adeb58648bb81909d33c446918cfa8"
+    version: "22.0",
+    url: "https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip",
+    file: "commandlinetools-linux-15859902_latest.zip",
+    size: 181833628,
+    sha256: "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583"
   })
 });
 
@@ -95,6 +103,37 @@ function assertAcceptance(acceptance, licence) {
   }
 }
 
+/**
+ * The hash sdkmanager records for a licence: it reads the text through its TrimStringAdapter (whitespace after
+ * whitespace dropped, a single line break made a space, runs of spaces made one, the ends trimmed) and takes the SHA-1
+ * of its UTF-8 (License.getLicenseHash). Google's android-sdk-license gives 24333f8a63b6825ea9c5514f83c2829b004d1fee.
+ */
+function sdkmanagerLicenceHash(text) {
+  const read = String(text)
+    .replace(/(?<=[ \t\n\v\f\r])[ \t]*/gu, "")
+    .replace(/(?<!\n)\n(?!\n)/gu, " ")
+    .replace(/ +/gu, " ")
+    .trim();
+  return createHash("sha1").update(read, "utf8").digest("hex");
+}
+
+/**
+ * Records the person's acceptance where sdkmanager reads it, keeping any earlier lines. Called only after
+ * assertAcceptance has matched it to the text Google publishes now, so sdkmanager installs under the licence the
+ * person accepted and is never answered on their behalf.
+ */
+async function recordAcceptanceForSdkManager(directory, licence) {
+  const file = path.join(directory, SDKMANAGER_LICENCES, licence.id);
+  const hash = sdkmanagerLicenceHash(licence.text);
+  const current = await readFile(file, "utf8").catch((error) => {
+    if (error?.code === "ENOENT") return "";
+    throw error;
+  });
+  if (current.split(/\r?\n/u).some((line) => line.trim() === hash)) return;
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, `${current}${current && !current.endsWith("\n") ? "\n" : ""}${hash}\n`, { mode: 0o644 });
+}
+
 function buildToolsOf(androidHome) {
   const root = path.join(androidHome, "build-tools", CAPACITOR_SHELL_TEMPLATE.buildTools);
   return {
@@ -145,10 +184,12 @@ async function findAndroidSdk({ directory = null, baseEnvironment }) {
 
 /**
  * sdkmanager installs SDK_PACKAGES with a private HOME, which also holds its Java temporary files, and no stdin: it can
- * never be answered "yes" on the person's behalf, and leaves nothing in their home folder or the shared /tmp. Command-line
- * tools 23.0's sdkmanager hands over to Google's Android CLI, which shows where the SDK terms are and installs licensed
- * packages without asking (seen on a test host, 3 Dec 2026): the person's recorded acceptance, checked before this
- * runs, is the only acceptance. Returns its result, so a run that leaves a package out can say what it printed.
+ * never be answered "yes" on the person's behalf, and leaves nothing in their home folder or the shared /tmp. It installs
+ * a package only under a licence recorded in licenses/, which Vibe64 writes only from the person's acceptance; without
+ * one it skips the package and still exits 0. Its analytics report only when analytics.settings in ANDROID_USER_HOME
+ * opts in, and that folder is the run's own new one. Checked offline on a test host (3 Dec 2026, a local repository
+ * with a made-up licence): it asked for nothing but the repository's lists and archives. Returns its result, so a run
+ * that leaves a package out can say what it printed.
  */
 async function runSdkManager({ baseEnvironment, commandLineTools, directory, javaHome, runCommand, tempRoot = os.tmpdir() }) {
   const home = await mkdtemp(path.join(tempRoot, "vibe64-sdkmanager-"));
@@ -205,7 +246,7 @@ async function installAndroidSdk({
     );
   }
   const archive = await downloadVerified(tools, path.join(directory, "downloads"), { fetchImpl, signal });
-  const commandLineTools = await unpackInto(archive, path.join(directory, "cmdline-tools", "latest"), {
+  const commandLineTools = await unpackInto(archive, path.join(directory, "cmdline-tools", tools.version), {
     inner: "cmdline-tools",
     kind: "zip",
     baseEnvironment,
@@ -217,6 +258,7 @@ async function installAndroidSdk({
     acceptedBy: acceptance.acceptedBy,
     acceptedAt: acceptance.acceptedAt
   }, null, 2)}\n`, { mode: 0o644 });
+  await recordAcceptanceForSdkManager(directory, licence);
   const result = await runSdkManager({ baseEnvironment, commandLineTools, directory, javaHome, runCommand, tempRoot });
   const description = await describeAndroidSdk({ androidHome: directory });
   if (!description.ok) {
@@ -229,7 +271,7 @@ async function installAndroidSdk({
   return { ...description, licence: { id: licence.id, hash: licence.hash }, commandLineTools: tools.version };
 }
 
-const __testables = Object.freeze({ licenceFromRepository, runSdkManager });
+const __testables = Object.freeze({ PINNED_COMMAND_LINE_TOOLS, licenceFromRepository, runSdkManager });
 
 export {
   ANDROID_TERMS_URL,
