@@ -10,7 +10,7 @@ import { isMissingPathError, pathExists, vibe64Error } from "@local/vibe64-core/
 import { readFileBeneath, writeFileBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
-import { writeJsonFile, writeTextFile } from "./sessionFiles.js";
+import { writeJsonFile, writePrivateTextFile, writeTextFile } from "./sessionFiles.js";
 import { sessionLockPath } from "./sessionLocks.js";
 import {
   assertNormalSessionIsMutable,
@@ -42,6 +42,7 @@ import {
   artifactFilePath,
   backgroundTaskFilePath,
   metadataFilePath,
+  metadataIsPrivate,
   readTextIfExists,
   revisionNumber,
   withRevisionMarker
@@ -240,7 +241,7 @@ function createSessionRecords({
     const filePath = metadataFilePath(sessionPaths, name);
     const text = `${toText(value)}\n`;
     if (await readTextIfExists(filePath) === text) return false;
-    await writeTextFile(filePath, text);
+    await (metadataIsPrivate(sessionPaths, name) ? writePrivateTextFile : writeTextFile)(filePath, text);
     return true;
   }
 

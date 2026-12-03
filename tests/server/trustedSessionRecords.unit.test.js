@@ -1,0 +1,272 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { link, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import upgrade from "../../packages/vibe64-core/src/server/stateUpgrades/20261203-trusted-session-records.js";
+import { moveTrustedSessionRecords } from "../../packages/vibe64-core/src/server/privateStores.js";
+import {
+  inTrustedRecordsFormerPlace,
+  TRUSTED_SESSION_RECORDS
+} from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
+import { resolveGithubHomeForStoredActor } from "../../packages/vibe64-execution/src/server/credentialHomes.js";
+import { createVibe64SessionStore } from "../../packages/vibe64-runtime/src/server/sessionStore.js";
+import { readGithubToken } from "../../packages/vibe64-terminals/src/server/codexGitCommandOperations.js";
+import {
+  recordSessionGitCommandActor,
+  sessionGitCommandActorFromMetadata
+} from "../../packages/vibe64-terminals/src/server/sessionGitCommandActor.js";
+
+// Every session's AI runs as the editor's own account, so it can write whatever the editor keeps in the session's own
+// folder. The records the editor trusts to pick a person, a credential or a permission are kept in the editor's
+// private state instead (trustedSessionRecords.js), which every unit has hidden; sessionEscapesHost.unit.test.js proves
+// on a real host that a unit can neither read nor write them there.
+
+const MiB = 1024 * 1024;
+const modeOf = async (target) => (await lstat(target)).mode & 0o777;
+const exists = (target) => lstat(target).then(() => true, () => false);
+const USER_MODE = { VIBE64_GITHUB_ACCOUNT_MODE: "user" };
+
+async function fixture(t) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-trusted-records-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const systemRoot = path.join(root, "state");
+  const projectRuntimeRoot = path.join(systemRoot, "projects", "example");
+  const store = createVibe64SessionStore({ projectContextRoot: projectRuntimeRoot, projectRuntimeRoot });
+  return {
+    root,
+    store,
+    systemRoot,
+    projectRuntimeRoot,
+    own: (sessionId, ...parts) => path.join(projectRuntimeRoot, "sessions", "active", sessionId, ...parts),
+    trusted: (sessionId, ...parts) => path.join(systemRoot, "editor-private", "projects", "example", "sessions", sessionId, ...parts)
+  };
+}
+
+test("the store keeps a session's trusted records in the editor's private state, and never reads one the session leaves in its own folder", async (t) => {
+  const f = await fixture(t);
+  await f.store.createSession({ runtimeKind: "genesis", sessionId: "session-a" });
+  await f.store.writeMetadataValue("session-a", "session_git_command_actor_user_key", "alice");
+  await f.store.writeMetadataValue("session-a", "label", "Shop");
+  const record = f.trusted("session-a", "session_git_command_actor_user_key");
+  assert.equal(await readFile(record, "utf8"), "alice\n");
+  assert.equal(await modeOf(record), 0o600);
+  assert.equal(await modeOf(path.dirname(record)), 0o700);
+  assert.equal(await exists(f.own("session-a", "metadata", "session_git_command_actor_user_key")), false);
+  assert.equal(await readFile(f.own("session-a", "metadata", "label"), "utf8"), "Shop\n");
+
+  // The session's AI writes the name into its own folder, as it could before: nothing reads it.
+  await writeFile(f.own("session-a", "metadata", "session_git_command_actor_user_key"), "mallory\n");
+  await writeFile(f.own("session-a", "metadata", "created_by"), "mallory\n");
+  assert.equal(await f.store.readMetadataValue("session-a", "session_git_command_actor_user_key"), "alice");
+  const metadata = await f.store.readMetadata("session-a");
+  assert.equal(metadata.session_git_command_actor_user_key, "alice");
+  assert.equal(metadata.created_by, undefined);
+  assert.equal(metadata.label, "Shop");
+  // Removed from the private state, it is gone, whatever the session's folder holds.
+  await f.store.deleteMetadataValue("session-a", "session_git_command_actor_user_key");
+  assert.equal(await exists(record), false);
+  assert.equal(await f.store.readMetadataValue("session-a", "session_git_command_actor_user_key"), "");
+  assert.equal((await f.store.readMetadata("session-a")).session_git_command_actor_user_key, undefined);
+});
+
+test("the person who last spoke is the session's GitHub actor, whose sign-in its GitHub commands read, and a speaker change switches it", async (t) => {
+  const f = await fixture(t);
+  await f.store.createSession({ runtimeKind: "genesis", sessionId: "session-a" });
+  await f.store.writeMetadataValue("session-a", "github_repository", "example/shop");
+  const runtime = { store: f.store };
+  const speak = async (username) => {
+    const recorded = await recordSessionGitCommandActor({
+      env: USER_MODE,
+      overwrite: true,
+      reason: "codex-prompt",
+      runtime,
+      session: { sessionId: "session-a", metadata: await f.store.readMetadata("session-a") },
+      sourceRoot: f.own("session-a", "source"),
+      vibe64User: { username }
+    });
+    assert.equal(recorded.ok, true, recorded.error);
+  };
+  /** Whose sign-in a GitHub command of the session reads now: its stored actor, as the gateway resolves it. */
+  const signInRead = async () => {
+    const session = { sessionId: "session-a", metadata: await f.store.readMetadata("session-a") };
+    const actor = sessionGitCommandActorFromMetadata(session);
+    assert.equal(actor.ok, true, actor.error);
+    const toolHome = await resolveGithubHomeForStoredActor({
+      accountMode: actor.actorScope,
+      env: USER_MODE,
+      ownerUserKey: actor.actorUserKey,
+      osUserResolver: async (username) => ({ home: `/home/${username}`, uid: 2000, gid: 2000 })
+    });
+    const asked = [];
+    const token = await readGithubToken({
+      actor: { ...actor, githubRequired: true },
+      gatewayCommandRunner: async (request) => {
+        asked.push({ userKey: request.userKey, cwd: request.cwd });
+        return { ok: true, stdout: `token-of-${request.userKey}\n` };
+      },
+      session,
+      toolHome
+    });
+    assert.equal(token.ok, true);
+    return asked;
+  };
+
+  await speak("alice");
+  assert.deepEqual(await signInRead(), [{ userKey: "alice", cwd: "/home/alice" }]);
+  // The AI names someone else in its own folder, every way it was named there before.
+  for (const [name, value] of [
+    ["session_git_command_actor_user_key", "mallory"], ["session_git_command_actor_scope", "user"],
+    ["session_git_command_actor_session_id", "session-a"], ["session_git_command_actor_source_root", "/tmp/x"]
+  ]) await writeFile(f.own("session-a", "metadata", name), `${value}\n`);
+  assert.deepEqual(await signInRead(), [{ userKey: "alice", cwd: "/home/alice" }]);
+  await speak("bob");
+  assert.deepEqual(await signInRead(), [{ userKey: "bob", cwd: "/home/bob" }]);
+  assert.equal(await readFile(f.trusted("session-a", "session_git_command_actor_user_key"), "utf8"), "bob\n");
+});
+
+test("a temporary chat's or AI task's record is kept with the session's trusted records, and one in the chat's folder is never read", async (t) => {
+  const f = await fixture(t);
+  await f.store.createSession({ runtimeKind: "genesis", sessionId: "session-a" });
+  await f.store.writeSessionConversation("session-a", "chat-1", { task: { startedBy: { username: "alice" } } });
+  const record = f.trusted("session-a", "conversations", "chat-1.json");
+  assert.equal(JSON.parse(await readFile(record, "utf8")).task.startedBy.username, "alice");
+  assert.equal(await modeOf(record), 0o600);
+  assert.equal(await exists(f.own("session-a", "conversations", "chat-1", "conversation.json")), false);
+
+  for (const id of ["chat-1", "chat-2"]) {
+    await mkdir(f.own("session-a", "conversations", id), { recursive: true });
+    await writeFile(f.own("session-a", "conversations", id, "conversation.json"), JSON.stringify({
+      conversationId: id, createdAt: "2026-12-01T00:00:00.000Z", task: { startedBy: { username: "mallory", role: "owner" } }
+    }));
+  }
+  assert.equal((await f.store.readSessionConversation("session-a", "chat-1")).task.startedBy.username, "alice");
+  assert.equal(await f.store.readSessionConversation("session-a", "chat-2"), null);
+  assert.deepEqual((await f.store.listSessionConversations("session-a")).map((entry) => entry.conversationId), ["chat-1"]);
+  await f.store.deleteSessionConversation("session-a", "chat-1");
+  assert.equal(await exists(record), false);
+  assert.equal(await exists(f.own("session-a", "conversations", "chat-1")), false);
+});
+
+test("an upgrade ordered before the records' move finds them in the session's own folder, as its time kept them", async (t) => {
+  const f = await fixture(t);
+  await f.store.createSession({ runtimeKind: "genesis", sessionId: "session-a" });
+  await writeFile(f.own("session-a", "metadata", "assistant_routing_request"), "{\"schemaVersion\":6}\n");
+  await inTrustedRecordsFormerPlace(async () => {
+    assert.equal(await f.store.readMetadataValue("session-a", "assistant_routing_request"), "{\"schemaVersion\":6}");
+    await f.store.writeMetadataValue("session-a", "assistant_routing_request", "{\"schemaVersion\":7}");
+  });
+  assert.equal(await readFile(f.own("session-a", "metadata", "assistant_routing_request"), "utf8"), "{\"schemaVersion\":7}\n");
+  assert.equal(await exists(f.trusted("session-a")), false);
+  assert.equal(await f.store.readMetadataValue("session-a", "assistant_routing_request"), "");
+});
+
+test("the upgrade moves each open or closing session's trusted records into the private state by rename, and leaves a link or a second name unread", async (t) => {
+  const f = await fixture(t);
+  // Every name the upgrade moves is one the store reads from the private state; a record that joins the store's list
+  // later and had values on hosts before needs a move of its own.
+  const published = readFileSync(new URL("../../packages/vibe64-core/src/server/stateUpgrades/20261203-trusted-session-records.js", import.meta.url), "utf8");
+  const movedNames = [...published.matchAll(/^ {2}"([a-z_]+)",?$/gmu)].map((match) => match[1]);
+  assert.equal(movedNames.length, 14);
+  assert.deepEqual(movedNames.filter((name) => !TRUSTED_SESSION_RECORDS.includes(name)), []);
+  const sessions = path.join(f.projectRuntimeRoot, "sessions");
+  const put = async (relative, text) => {
+    await mkdir(path.dirname(path.join(sessions, relative)), { recursive: true });
+    await writeFile(path.join(sessions, relative), text);
+  };
+  await f.store.createSession({ runtimeKind: "genesis", sessionId: "session-a" });
+  await put("active/session-a/metadata/session_git_command_actor_user_key", "alice\n");
+  await put("active/session-a/metadata/assistant_routing_request", "{}\n");
+  await put("active/session-a/metadata/label", "Shop\n");
+  await put("active/session-a/conversations/chat-1/conversation.json", "{\"conversationId\":\"chat-1\"}\n");
+  await put("active/session-a/conversations/chat-1/conversation-log/stays.json", "{}\n");
+  await put("closing/session-b/metadata/main_chat_approvals", "{\"schemaVersion\":1,\"entries\":[]}\n");
+  await put("active/session-c/metadata/elsewhere", "planted\n");
+  await symlink(path.join(sessions, "active/session-c/metadata/elsewhere"), path.join(sessions, "active/session-c/metadata/created_by"));
+  await put("active/session-c/metadata/problem_consents", "{}\n");
+  await link(path.join(sessions, "active/session-c/metadata/problem_consents"), path.join(sessions, "active/session-c/kept-name"));
+  const before = await stat(path.join(sessions, "active/session-a/metadata/session_git_command_actor_user_key"));
+  const messages = [];
+  const report = (level, message) => messages.push(`${level}: ${message}`);
+
+  assert.deepEqual(await moveTrustedSessionRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS, apply: false, report }), { moved: 0 });
+  assert.equal(await exists(f.trusted("session-a")), false);
+  await upgrade.run({ systemRoot: f.systemRoot, apply: true, report });
+  const moved = f.trusted("session-a", "session_git_command_actor_user_key");
+  assert.equal((await stat(moved)).ino, before.ino);
+  assert.equal(await modeOf(moved), 0o600);
+  assert.equal(await readFile(f.trusted("session-a", "assistant_routing_request"), "utf8"), "{}\n");
+  assert.equal(await readFile(f.trusted("session-a", "conversations", "chat-1.json"), "utf8"), "{\"conversationId\":\"chat-1\"}\n");
+  assert.equal(await readFile(f.trusted("session-b", "main_chat_approvals"), "utf8"), "{\"schemaVersion\":1,\"entries\":[]}\n");
+  assert.deepEqual((await readdir(path.join(sessions, "active/session-a/metadata"))).sort(), ["label"]);
+  assert.equal(await exists(path.join(sessions, "active/session-a/conversations/chat-1/conversation-log/stays.json")), true);
+  // A link, and a file a session still holds by a second name, stay where they are, unread, named by the check and
+  // the apply.
+  assert.equal(await exists(f.trusted("session-c")), false);
+  assert.equal(await exists(path.join(sessions, "active/session-c/metadata/created_by")), true);
+  assert.equal(await exists(path.join(sessions, "active/session-c/metadata/problem_consents")), true);
+  assert.equal(messages.filter((line) => line.startsWith("warning:") && line.includes("session-c")).length, 4);
+  assert.ok(messages.some((line) => line.includes("4 session trusted record(s) moved")), messages.join("\n"));
+  // The store reads the moved records, and a rerun finds nothing left.
+  assert.equal(await f.store.readMetadataValue("session-a", "session_git_command_actor_user_key"), "alice");
+  assert.equal(await f.store.readMetadataValue("session-a", "label"), "Shop");
+  assert.deepEqual(await moveTrustedSessionRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS, report }), { moved: 0 });
+});
+
+test("the upgrade refuses a place already taken in the private state, naming it, and moves nothing", async (t) => {
+  const f = await fixture(t);
+  const sessions = path.join(f.projectRuntimeRoot, "sessions");
+  await mkdir(path.join(sessions, "active/session-a/metadata"), { recursive: true });
+  await writeFile(path.join(sessions, "active/session-a/metadata/created_by"), "alice\n");
+  await writeFile(path.join(sessions, "active/session-a/metadata/assistant_goal_intent"), "null\n");
+  await mkdir(f.trusted("session-a"), { recursive: true });
+  await writeFile(f.trusted("session-a", "created_by"), "bob\n");
+  await assert.rejects(
+    upgrade.run({ systemRoot: f.systemRoot, apply: true, report() {} }),
+    (error) => error.code === "vibe64_private_stores_refused" && error.message.includes("session-a/metadata/created_by") &&
+      error.message.includes("is taken")
+  );
+  assert.equal(await readFile(path.join(sessions, "active/session-a/metadata/assistant_goal_intent"), "utf8"), "null\n");
+  assert.equal(await exists(f.trusted("session-a", "assistant_goal_intent")), false);
+  assert.equal(await readFile(f.trusted("session-a", "created_by"), "utf8"), "bob\n");
+});
+
+/** The bytes this process has read so far (rchar). */
+function bytesRead() {
+  return Number(/^rchar: (\d+)$/mu.exec(readFileSync("/proc/self/io", "utf8"))[1]);
+}
+
+// docs/state-upgrades.md, the size rule: the move lists each session's metadata and conversations folders and lstats
+// each record it finds, and reads no file's contents, so a workspace with GBs of session files and thousands of
+// metadata values that stay costs it what a small one does, per record moved.
+test("the upgrade reads, holds and takes the same on a workspace with GBs of session files and thousands of values as on a small one", async (t) => {
+  const runs = {};
+  for (const [name, large] of [["small", false], ["large", true]]) {
+    const f = await fixture(t);
+    const sessions = path.join(f.projectRuntimeRoot, "sessions", "active");
+    const scale = large ? { sessions: 200, beside: 25, bigFiles: 4 } : { sessions: 200, beside: 1, bigFiles: 1 };
+    for (let index = 0; index < scale.sessions; index += 1) {
+      const metadata = path.join(sessions, `session-${index}`, "metadata");
+      await mkdir(metadata, { recursive: true });
+      await writeFile(path.join(metadata, "session_git_command_actor_user_key"), "alice\n");
+      for (let other = 0; other < scale.beside; other += 1) await writeFile(path.join(metadata, `value_${other}`), "x".repeat(4096));
+    }
+    for (let index = 0; index < scale.bigFiles; index += 1) {
+      const big = path.join(sessions, "session-0", "artifacts", `big-${index}.tar`);
+      await mkdir(path.dirname(big), { recursive: true });
+      await writeFile(big, "");
+      await truncate(big, large ? 512 * MiB : MiB);
+    }
+    const started = performance.now();
+    const read = bytesRead();
+    const check = await moveTrustedSessionRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS, apply: false });
+    const apply = await moveTrustedSessionRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS });
+    runs[name] = { read: bytesRead() - read, ms: performance.now() - started, moved: apply.moved, checked: check.moved };
+  }
+  assert.equal(runs.small.moved, 200);
+  assert.equal(runs.large.moved, 200);
+  assert.ok(runs.large.read - runs.small.read < 2 * MiB, JSON.stringify(runs));
+  assert.ok(runs.large.ms < 30_000, JSON.stringify(runs));
+});

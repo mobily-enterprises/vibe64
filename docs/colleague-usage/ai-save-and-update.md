@@ -117,7 +117,12 @@ saves once the other has finished. The same applies on desktop and mobile.
 
 In a GitHub project's session, the AI's `git fetch`, `pull`, `push`,
 `ls-remote`, `clone` and `remote`, and its `gh` commands, reach GitHub with the
-session's GitHub sign-in. The token travels with the command, so such a command
+session's GitHub sign-in: the sign-in of the person who last sent the session a
+message (the session's header shows their name beside the GitHub mark). When
+someone else sends the next message, the AI's next GitHub command uses theirs.
+Vibe64 keeps who that is where the AI cannot change it, so the AI cannot make
+its commands use another person's sign-in, nor make a request, a goal, a Save
+or an approval act as someone else. The token travels with the command, so such a command
 never runs a program the AI picked: it runs none of the repository's hooks,
 reaches GitHub only over HTTPS, uses only Vibe64's own credential, and does not
 enter submodules. It refuses, saying what to do instead, when the command or

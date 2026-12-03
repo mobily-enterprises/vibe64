@@ -10,6 +10,11 @@ import {
   VIBE64_SESSION_STATUS
 } from "@local/vibe64-runtime/server/sessionStore";
 import { projectRuntimeRoot, withTemporaryRoot } from "./vibe64TestHelpers.js";
+import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
+
+// This upgrade runs on state from before 20261203-trusted-session-records, which kept a session's trusted records in
+// its own folder: the upgrade command runs it so (inTrustedRecordsFormerPlace), and so does this file.
+enterTrustedRecordsFormerPlace();
 
 const execFileAsync = promisify(execFile);
 const createStore = (targetRoot) => createVibe64SessionStore({

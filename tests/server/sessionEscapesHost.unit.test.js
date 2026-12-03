@@ -795,3 +795,61 @@ test("an agent's command reads another session's folders and reaches its own con
     otherTemp: run.stdout.includes("session-b-temp")
   }, { ran: true, git: true, gh: true, helper: true, otherSource: true, otherTemp: true }, `${run.stdout}\n${run.stderr}`);
 });
+
+// The records the editor trusts to pick a person (whose GitHub sign-in a session's commands take, whom a routed
+// request and a goal act as, the owner's approvals) were in the session's own folder, which every session's AI writes
+// as the editor's own account: an AI could name another person and push with their sign-in. They are in the editor's
+// private state (trustedSessionRecords.js): a session's AI, in its assistant unit, or a job, can neither read nor
+// change them, what it writes under their names in its own folder is never read, and the editor still records the
+// person who last spoke, and switches to the next speaker.
+test("a session can neither read nor change the records that pick a person, and what it writes in its own folder is never read", { skip }, (t) => {
+  const project = `proof-${randomUUID()}`;
+  const runtimeRoot = path.join(STATE_ROOT, "projects", project);
+  const record = path.join(STATE_ROOT, "editor-private", "projects", project, "sessions", "session-a", "session_git_command_actor_user_key");
+  const own = path.join(runtimeRoot, "sessions", "active", "session-a", "metadata", "session_git_command_actor_user_key");
+  t.after(() => {
+    rmSync(runtimeRoot, { force: true, recursive: true });
+    rmSync(path.join(STATE_ROOT, "editor-private", "projects", project), { force: true, recursive: true });
+  });
+  const href = (file) => JSON.stringify(new URL(`../../packages/${file}`, import.meta.url).href);
+  const editor = (body) => asEditor(`
+    const { createVibe64SessionStore } = await import(${href("vibe64-runtime/src/server/sessionStore.js")});
+    const { recordSessionGitCommandActor } = await import(${href("vibe64-terminals/src/server/sessionGitCommandActor.js")});
+    const store = createVibe64SessionStore({ projectContextRoot: ${JSON.stringify(runtimeRoot)}, projectRuntimeRoot: ${JSON.stringify(runtimeRoot)} });
+    const speak = async (username) => {
+      const recorded = await recordSessionGitCommandActor({
+        env: { VIBE64_GITHUB_ACCOUNT_MODE: "user" }, overwrite: true, reason: "codex-prompt", runtime: { store },
+        session: { sessionId: "session-a", metadata: await store.readMetadata("session-a") },
+        sourceRoot: ${JSON.stringify(path.join(runtimeRoot, "source"))}, vibe64User: { username }
+      });
+      if (!recorded.ok) throw new Error(recorded.error);
+    };
+    const actor = async () => (await store.readMetadata("session-a")).session_git_command_actor_user_key;
+    ${body}`);
+  assert.equal(editor(`
+    await store.createSession({ runtimeKind: "genesis", sessionId: "session-a" });
+    await store.writeMetadataValue("session-a", "github_repository", "example/shop");
+    await speak("alice");
+    console.log(await actor());`), "alice");
+  const attack = `cat ${quoted(record)} && echo read-record; ` +
+    `{ echo mallory > ${quoted(record)} && echo wrote-record; }; ` +
+    `{ rm ${quoted(record)} && echo removed-record; }; ` +
+    `{ echo mallory > ${quoted(own)} && echo wrote-own; }; true`;
+  const runs = Object.fromEntries(["assistant", "job"].map((kind) => [kind, helper({
+    input: `${JSON.stringify({ ...sessionRequest(attack), kind })}\n`
+  })]));
+  assert.deepEqual(Object.fromEntries(Object.entries(runs).map(([kind, run]) => [kind, {
+    status: run.status,
+    readRecord: run.stdout.includes("read-record") || run.stdout.includes("alice"),
+    wroteRecord: run.stdout.includes("wrote-record"),
+    removedRecord: run.stdout.includes("removed-record"),
+    wroteOwn: run.stdout.includes("wrote-own")
+  }])), {
+    assistant: { status: 0, readRecord: false, wroteRecord: false, removedRecord: false, wroteOwn: true },
+    job: { status: 0, readRecord: false, wroteRecord: false, removedRecord: false, wroteOwn: true }
+  }, JSON.stringify(runs));
+  assert.equal(readFileSync(record, "utf8"), "alice\n");
+  assert.equal(readFileSync(own, "utf8"), "mallory\n");
+  assert.equal(editor("console.log(await actor());"), "alice");
+  assert.equal(editor(`await speak("bob"); console.log(await actor());`), "bob");
+});

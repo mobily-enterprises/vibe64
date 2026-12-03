@@ -3023,6 +3023,61 @@ which downloads them into the new place. `VIBE64_PUBLISHING_TOOLCHAINS` still
 names another folder, and the build cache stays in
 `~/.cache/vibe64/publishing/build-cache`.
 
+## Session trusted records in the private state (`20261203-trusted-session-records`)
+
+Until this release, the editor kept in each session's own folder below the
+state root (`projects/<key>/sessions/active/<id>/`) the records it trusts to
+pick a person, a credential or a permission. Every session's AI, its commands
+and its Preview run as the editor's own account, so an AI could rewrite them:
+name another person of the workspace as the session's GitHub actor and push
+with their GitHub sign-in, make a routed request or a goal act as the owner,
+or change a message waiting for the owner's approval. This release keeps them
+in the editor's private state, which every unit has hidden, at
+`editor-private/projects/<key>/sessions/<id>/` (Core's
+`trustedSessionRecords.js`): the metadata values
+`session_git_command_actor_*`, `assistant_routing_request`,
+`assistant_routing_goal`, `assistant_goal_intent`, `created_by`,
+`main_chat_approvals` and `problem_consents`, one file each, and each temporary
+chat's and AI task's record (its `conversation.json`, with its own routing
+request and the AI task's `startedBy`) as `conversations/<conversation id>.json`.
+The session store reads and writes those names there alone, and never reads one
+a session leaves in its own folder.
+
+This upgrade, after `20261203-publishing-private-store`, moves each one an
+earlier release left in an open or closing session there by rename, file by
+file, never by copy (`moveTrustedSessionRecords`, `privateStores.js`). A file
+under one of those names that is a link, a special file or a plain file with a
+second name (which a session could still write through) is not moved or
+followed: it stays where it is, unread, with a warning, and the session's next
+speaker records the value again. A file on another filesystem than the editor's
+private state, or whose place there is taken, refuses the move, in the check and
+the apply alike, naming each, and nothing moves. Each moved file is `0600`, in
+folders made `0700`. An apply stopped part way leaves each file in one place or
+the other, and the next apply moves the rest. Nothing is read or changed in
+place, so it keeps no backup. Upgrades ordered before this one run, in the
+upgrade command, with the session store keeping these records in each session's
+own folder, where their time kept them (`inTrustedRecordsFormerPlace`).
+
+A session archived before this release keeps its old copy inside its archive,
+which nothing reads: its GitHub actor shows as not selected, and its next
+speaker records it again if it is renewed.
+
+Cost: per open or closing session, one listing of its `metadata` and
+`conversations` folders, and one `lstat` and one `rename` per record it holds;
+it reads no file. Measured (`trustedSessionRecords.unit.test.js`): 200
+sessions with GBs of sparse session files and 5,000 values that stay move their
+200 records reading under 2 MiB more than a small workspace, in about a second.
+The largest hosted workspace has a few hundred open sessions, well inside the
+host's start limit.
+
+Run it as the OS user that owns the state, with Vibe64 and every session process
+stopped. Focused evidence: `trustedSessionRecords.unit.test.js`,
+`stateUpgrades.unit.test.js`, and on a managed host
+`sessionEscapesHost.unit.test.js` (`tooling/proof/session-escapes/run.sh`).
+
+Putting the release before back after this upgrade: it does not start (the
+ledger is newer, or records this upgrade begun).
+
 ## Auto plan handoff (no upgrade)
 
 The saved Auto request (`assistant_routing_request`, schema version 7) may hold

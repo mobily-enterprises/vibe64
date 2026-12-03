@@ -10,6 +10,11 @@ import { validateAssistantRoutingConfiguration } from "@local/vibe64-core/server
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { upgradeSessionConversations } from "@local/vibe64-runtime/server/conversationStorageUpgrade";
 import { upgradeChatTranscripts } from "./vibe64TestHelpers.js";
+import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
+
+// This upgrade runs on state from before 20261203-trusted-session-records, which kept a session's trusted records in
+// its own folder: the upgrade command runs it so (inTrustedRecordsFormerPlace), and so does this file.
+enterTrustedRecordsFormerPlace();
 
 const { upgradeAssistantRoleSession, upgradeAssistantRoleTurn } = __testables;
 

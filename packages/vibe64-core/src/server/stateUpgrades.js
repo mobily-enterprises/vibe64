@@ -85,6 +85,8 @@ import formerSecretStoresRemoved from "./stateUpgrades/20261202-former-secret-st
 import archivedLearnTranscripts from "./stateUpgrades/20261203-archived-learn-transcripts.js";
 import sessionSecretValues from "./stateUpgrades/20261203-session-secret-values.js";
 import publishingPrivateStore from "./stateUpgrades/20261203-publishing-private-store.js";
+import trustedSessionRecords from "./stateUpgrades/20261203-trusted-session-records.js";
+import { inTrustedRecordsFormerPlace } from "./trustedSessionRecords.js";
 
 const upgrades = [
   codexLoginId,
@@ -154,7 +156,8 @@ const upgrades = [
   formerSecretStoresRemoved,
   archivedLearnTranscripts,
   sessionSecretValues,
-  publishingPrivateStore
+  publishingPrivateStore,
+  trustedSessionRecords
 ];
 
 /** A valid ISO time, as the ledger records one. */
@@ -372,7 +375,12 @@ async function runStateUpgrades({
     const movedAt = upgrades.indexOf(privateSecretStores);
     const backupsFor = upgrade => upgrades.indexOf(upgrade) < movedAt &&
       !ledger.applied.some(entry => entry.id === privateSecretStores.id) ? formerUpgradeBackupsRoot(systemRoot) : backupsRoot;
-    const run = (upgrade, write, backupSuffix = "") => upgrade.run({
+    // An upgrade before the session trusted records' move finds them in each session's own folder, where its time kept
+    // them (trustedSessionRecords.js), as the session store keeps them while it runs.
+    const recordsMovedAt = upgrades.indexOf(trustedSessionRecords);
+    const inItsTime = (upgrade, operation) => upgrades.indexOf(upgrade) < recordsMovedAt
+      ? inTrustedRecordsFormerPlace(operation) : operation();
+    const run = (upgrade, write, backupSuffix = "") => inItsTime(upgrade, () => upgrade.run({
       ...operations,
       systemRoot,
       projectsRoot,
@@ -388,7 +396,7 @@ async function runStateUpgrades({
       backupRoot: path.join(backupsFor(upgrade), upgrade.id, backupSuffix),
       ...(plans.has(upgrade.id) && !backupSuffix ? { plan: plans.get(upgrade.id) } : {}),
       report: (level, message) => report(level, `${upgrade.id}: ${message}`)
-    }).catch(error => {
+    })).catch(error => {
       throw new Error(`${upgrade.id}: ${error.message}${ledgerMissingHint}`, { cause: error });
     });
     if (repairRetiredOperation || repairInteractiveContinuity) {

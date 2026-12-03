@@ -15,6 +15,11 @@ import {
 } from "@local/vibe64-runtime/server/sessionStore";
 import { validateAssistantRoutingConfiguration as validateV4Routing } from "../../packages/vibe64-core/src/server/stateUpgrades/routingV4Format.js";
 import routingFormatCompatibility from "../../packages/vibe64-core/src/server/stateUpgrades/20261006-routing-format-compatibility.js";
+import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
+
+// This upgrade runs on state from before 20261203-trusted-session-records, which kept a session's trusted records in
+// its own folder: the upgrade command runs it so (inTrustedRecordsFormerPlace), and so does this file.
+enterTrustedRecordsFormerPlace();
 
 const { upgradeAssistantRoutingConfiguration } = __testables;
 

@@ -16,7 +16,7 @@ import {
   vibe64AssistantSelectionFromMetadata
 } from "../shared/assistantSelection.js";
 import { normalizeVibe64ConversationAttachments } from "../shared/conversationAttachments.js";
-import { writeJsonFile } from "./sessionFiles.js";
+import { writeJsonFile, writePrivateTextFile, writeTextFile } from "./sessionFiles.js";
 import {
   CONVERSATION_MESSAGE_FILE_PATTERN,
   CONVERSATION_TURN_ATTACHMENTS_FILE,
@@ -580,9 +580,7 @@ function createSessionConversationStore({
 
   async function readSessionConversation(sessionId, conversationId) {
     return archiveAccess.withReadableSessionPaths(sessionId, async (paths) => {
-      const text = await readTextIfExists(
-        path.join(recordFiles.conversationPaths(paths, conversationId).conversationRoot, "conversation.json")
-      );
+      const text = await readTextIfExists(recordFiles.conversationRecordPath(paths, conversationId));
       return text ? JSON.parse(text) : null;
     });
   }
@@ -593,7 +591,7 @@ function createSessionConversationStore({
 
   async function writeSessionConversation(sessionId, conversationId, patch) {
     return sessionRecords.mutateSession(sessionId, async (paths) => {
-      const file = path.join(recordFiles.conversationPaths(paths, conversationId).conversationRoot, "conversation.json");
+      const file = recordFiles.conversationRecordPath(paths, conversationId);
       const text = await readTextIfExists(file);
       const previous = text ? JSON.parse(text) : {};
       const record = {
@@ -603,16 +601,17 @@ function createSessionConversationStore({
         createdAt: previous.createdAt || state.now().toISOString(),
         updatedAt: state.now().toISOString()
       };
-      await writeJsonFile(file, record);
+      const recordText = `${JSON.stringify(record, null, 2)}\n`;
+      await (paths.trustedRecordsRoot ? writePrivateTextFile : writeTextFile)(file, recordText);
       return record;
     });
   }
 
   async function deleteSessionConversation(sessionId, conversationId) {
-    return sessionRecords.mutateSession(sessionId, (paths) => rm(recordFiles.conversationPaths(paths, conversationId).conversationRoot, {
-      recursive: true,
-      force: true
-    }));
+    return sessionRecords.mutateSession(sessionId, async (paths) => {
+      await rm(recordFiles.conversationPaths(paths, conversationId).conversationRoot, { recursive: true, force: true });
+      await rm(recordFiles.conversationRecordPath(paths, conversationId), { force: true });
+    });
   }
 
   /**

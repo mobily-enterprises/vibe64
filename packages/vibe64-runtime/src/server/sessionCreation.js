@@ -4,7 +4,7 @@ import path from "node:path";
 import process from "node:process";
 import { isPlainObject, vibe64Error } from "@local/vibe64-core/server/core";
 import { assertRenewalId } from "./sessionRenewalIds.js";
-import { writeJsonFile, writeTextFile } from "./sessionFiles.js";
+import { writeJsonFile, writePrivateTextFile, writeTextFile } from "./sessionFiles.js";
 import {
   assertSafeMetadataName,
   assertValidVibe64SessionId,
@@ -17,6 +17,7 @@ import {
 import {
   createAvailableSessionId,
   metadataFilePath,
+  metadataIsPrivate,
   removeStaleSessionCreationStages,
   sessionCreatingRoot,
   sessionRecordExists,
@@ -139,7 +140,7 @@ function createSessionCreation({
             writeJsonFile(stagedPaths.manifestPath, manifest),
             writeTextFile(stagedPaths.statusPath, `${normalizedStatus}\n`),
             ...Object.entries(normalizedMetadata).map(([name, value]) => {
-              return writeTextFile(metadataFilePath(stagedPaths, name), `${value}\n`);
+              return (metadataIsPrivate(stagedPaths, name) ? writePrivateTextFile : writeTextFile)(metadataFilePath(stagedPaths, name), `${value}\n`);
             })
           ]);
           if (await sessionRecordExists(rootPaths, resolvedSessionId)) {

@@ -5,6 +5,7 @@ import { chmod, lstat, mkdir, mkdtemp, open, readFile, rm, symlink, utimes, writ
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
 import { promisify } from "node:util";
 import { __testables as assistantWorkPlanTestables, manageWorkPlan, readWorkPlan, readWorkPlanPage, planProgressUpgradeChanges } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
@@ -422,6 +423,9 @@ test("upgrade uses explicit file completion rather than a successful-turn snapsh
 
 test("stopped-service upgrade is read-only in preflight, backs up old plans and safely retries", async t => {
   const f = await fixture(t);
+  // Plan history's upgrade runs on state from before 20261203-trusted-session-records, which kept a chat's record in
+  // its folder.
+  t.after(enterTrustedRecordsFormerPlace());
   const systemRoot = path.join(f.root, "system");
   const projectRuntimeRoot = path.join(systemRoot, "projects", "project");
   const store = createVibe64SessionStore({ projectContextRoot: projectRuntimeRoot, projectRuntimeRoot });
@@ -605,6 +609,9 @@ test("offline pair conversion preserves exact legacy Markdown identities timesta
 
 test("actual paired offline publisher is read-only then backs up complete current and archived evidence before interrupted retry", async t => {
   const f = await fixture(t);
+  // Plan history's upgrade runs on state from before 20261203-trusted-session-records, which kept a chat's record in
+  // its folder.
+  t.after(enterTrustedRecordsFormerPlace());
   const systemRoot = path.join(f.root, "system");
   const projectRuntimeRoot = path.join(systemRoot, "projects", "project");
   const store = createVibe64SessionStore({ projectContextRoot: projectRuntimeRoot, projectRuntimeRoot });

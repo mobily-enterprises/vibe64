@@ -6,6 +6,11 @@ import path from "node:path";
 import { createVibe64SessionStore, VIBE64_SESSION_STATUS } from "@local/vibe64-runtime/server/sessionStore";
 import { upgradeAssistantWorkflow } from "../../packages/vibe64-terminals/src/server/assistantPlanProgressUpgrade.js";
 import { assistantWorkflowUpgradeChanges } from "@local/vibe64-runtime/shared/assistantWorkflowUpgrade";
+import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
+
+// This upgrade runs on state from before 20261203-trusted-session-records, which kept a session's trusted records in
+// its own folder: the upgrade command runs it so (inTrustedRecordsFormerPlace), and so does this file.
+enterTrustedRecordsFormerPlace();
 
 const legacy = { schemaVersion: 4, mode: "auto", resolvedMode: "junior", reason: "plan_implementation", status: "review_uncertain",
   messageId: "original", input: { message: "Execute the plan" }, assignments: { senior: {}, junior: {} },

@@ -9,6 +9,7 @@ import {
   pathInsideOrEqual,
   vibe64Error
 } from "@local/vibe64-core/server/core";
+import { isTrustedSessionRecord, trustedSessionRecordsRoot } from "@local/vibe64-core/server/trustedSessionRecords";
 import { runSourceCommand } from "./sourceCommand.js";
 import { fileIdentity } from "./sessionFiles.js";
 import { AGENT_RUN_HISTORY_SUFFIX } from "./agentRunHistory.js";
@@ -234,7 +235,10 @@ function sessionPathsFromRoot({
     sessionRoot,
     sessionsRoot,
     stateRoot,
-    statusPath: sessionRoot ? path.join(sessionRoot, "status") : ""
+    statusPath: sessionRoot ? path.join(sessionRoot, "status") : "",
+    // The session's trusted records, in the editor's private state (Core's trustedSessionRecords.js), wherever its
+    // own folder is: open, closing, being made, or an archive's extracted copy.
+    trustedRecordsRoot: trustedSessionRecordsRoot(stateRoot, sessionId)
   };
 }
 
@@ -286,7 +290,11 @@ async function readActiveSessionMetadataValues({ projectRuntimeRoot = "", name =
   const values = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const sessionPaths = sessionPathsFromRoot({ sessionRoot: path.join(activeSessionsRoot, entry.name) });
+    const sessionPaths = sessionPathsFromRoot({
+      sessionId: entry.name,
+      sessionRoot: path.join(activeSessionsRoot, entry.name),
+      stateRoot: path.resolve(projectRuntimeRoot)
+    });
     values.push({ sessionId: entry.name, value: await readTextIfExists(metadataFilePath(sessionPaths, name)) });
   }
   return values;
@@ -405,8 +413,20 @@ async function sessionRecordExists(rootPaths = {}, sessionId = "") {
     await sessionArchiveRecordExists(rootPaths, normalizedSessionId);
 }
 
+/**
+ * Where a session's metadata value `name` is kept: a trusted record (Core's trustedSessionRecords.js) in the editor's
+ * private state alone, never in the session's own folder, which its AI can write; every other value in its metadata
+ * folder. Only a store whose runtime root has no private state (one not below a state root's projects folder, as a
+ * test's) or an upgrade ordered before the records' move keeps them in the session's folder.
+ */
 function metadataFilePath(sessionPaths, name) {
-  return path.join(sessionPaths.metadataRoot, assertSafeMetadataName(name));
+  const safeName = assertSafeMetadataName(name);
+  return path.join(isTrustedSessionRecord(safeName) && sessionPaths.trustedRecordsRoot || sessionPaths.metadataRoot, safeName);
+}
+
+/** Whether the store keeps the metadata value `name` in the editor's private state, so writes it as the editor's alone. */
+function metadataIsPrivate(sessionPaths, name) {
+  return Boolean(sessionPaths.trustedRecordsRoot) && isTrustedSessionRecord(name);
 }
 
 function normalizeSessionLabel(value = "") {
@@ -474,6 +494,7 @@ export {
   createParsedFileCache,
   isoFromConversationTimestamp,
   metadataFilePath,
+  metadataIsPrivate,
   normalizeManifest,
   normalizeSessionLabel,
   preparedRenewalArchivePath,

@@ -11,6 +11,11 @@ import upgrade from "../../packages/vibe64-core/src/server/stateUpgrades/2026111
 import { retireArchivedClosingChats } from "../../packages/vibe64-terminals/src/server/archivedClosingChatsUpgrade.js";
 import { nativeConversationBindings } from "../../packages/vibe64-terminals/src/server/nativeConversationRetirement.js";
 import { removeTemporaryRepairChats } from "../../packages/vibe64-terminals/src/server/temporaryRepairChatsUpgrade.js";
+import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
+
+// This upgrade runs on state from before 20261203-trusted-session-records, which kept a session's trusted records in
+// its own folder: the upgrade command runs it so (inTrustedRecordsFormerPlace), and so does this file.
+enterTrustedRecordsFormerPlace();
 
 const exec = promisify(execFile);
 const claudeId = (number) => `0b5b8c55-0000-4000-8000-00000000000${number}`;

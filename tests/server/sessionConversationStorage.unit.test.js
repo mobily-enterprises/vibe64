@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
 import { promisify } from "node:util";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { upgradeSessionConversations, inspectConversationUndoRetirement } from "@local/vibe64-runtime/server/conversationStorageUpgrade";
@@ -366,6 +367,9 @@ test("Undo retirement preserves completed historical decisions and rejects incom
 });
 
 test("Undo retirement checks temporary, closing, archived and prepared renewal conversations", async t => {
+  // Undo retirement runs on state from before 20261203-trusted-session-records, which kept a chat's record in its folder.
+  const leave = enterTrustedRecordsFormerPlace();
+  t.after(leave);
   for (const kind of ["temporary", "closing", "archived", "prepared"]) await t.test(kind, async t => {
     const f = await fixture(t);
     await f.store.createSession({ sessionId: "one", runtimeKind: "genesis" });

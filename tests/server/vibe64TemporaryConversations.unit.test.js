@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import trustedSessionRecordsUpgrade from "../../packages/vibe64-core/src/server/stateUpgrades/20261203-trusted-session-records.js";
+import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, access, utimes } from "node:fs/promises";
 import path from "node:path";
@@ -1172,6 +1174,9 @@ test("Close retains a retryable record until stop, native deletion and attachmen
 test("an old repair chat the state upgrade hands to Close goes with its Codex thread after Codex's next turn in the session", async () => {
   await withTemporaryRoot(async (root) => {
     const f = await conversationFixture(root);
+    // The chat is made, and the upgrade runs, on state from before 20261203-trusted-session-records, which kept a
+    // chat's record in its folder; that upgrade then moves it into the private state, and the editor starts.
+    const leave = enterTrustedRecordsFormerPlace();
     const service = f.restart();
     // An Update repair chat from before AI tasks, with its Codex thread and an attachment.
     const upload = await f.attachments.uploadAttachment({ sessionId: "one" }, { fileName: "notes.txt", stream: Readable.from(["notes"]) });
@@ -1193,6 +1198,8 @@ test("an old repair chat the state upgrade hands to Close goes with its Codex th
       env: { CLAUDE_CONFIG_DIR: path.join(root, "claude") }
     });
     assert.ok(reports.some(message => message.includes(", and 1 to hand to Close")), reports.join("\n"));
+    leave();
+    await trustedSessionRecordsUpgrade.run({ systemRoot, apply: true, report() {} });
 
     const restarted = f.restart();
     const [listed] = (await restarted.listTemporaryConversations("one")).conversations;

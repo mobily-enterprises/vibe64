@@ -18,6 +18,8 @@ const TRANSCRIPTS_ID = "20261203-archived-learn-transcripts";
 // The sessions' given values' move follows; sessionSecretsUpgrade.unit.test.js bounds its owner against real session records.
 const VALUES_ID = "20261203-session-secret-values";
 const PUBLISHING_ID = "20261203-publishing-private-store";
+// The session trusted records' move follows; trustedSessionRecords.unit.test.js bounds it against real session records.
+const RECORDS_ID = "20261203-trusted-session-records";
 const moveSessionSecretValues = async () => {};
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
@@ -125,7 +127,7 @@ test("the stores' move reads, holds and takes the same on a workspace with GBs o
     const w = await workspace(t, large);
     const check = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, report() {}, moveSessionSecretValues }));
     const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {}, moveSessionSecretValues }));
-    assert.deepEqual(apply.result.applied, [MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID]);
+    assert.deepEqual(apply.result.applied, [MOVE_ID, REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID, RECORDS_ID]);
     runs[name] = { check, apply, files: w.files.length, bytes: w.bytes };
   }
   const summary = JSON.stringify(Object.fromEntries(Object.entries(runs).map(([name, { check, apply, files, bytes }]) =>
@@ -145,7 +147,7 @@ test("the removal of release 20's old copies reads only its record, however much
   for (const [name, large] of [["small", false], ["large", true]]) {
     const w = await copiedByRelease20(t, large);
     const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {}, moveSessionSecretValues }));
-    assert.deepEqual(apply.result.applied, [REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID]);
+    assert.deepEqual(apply.result.applied, [REMOVAL_ID, TRANSCRIPTS_ID, VALUES_ID, PUBLISHING_ID, RECORDS_ID]);
     runs[name] = apply;
   }
   const summary = JSON.stringify(Object.fromEntries(Object.entries(runs).map(([name, run]) =>
@@ -190,8 +192,8 @@ test("the publishing store's move reads, holds and takes the same with a GB keys
     const w = await publishingWorkspace(t, large);
     const check = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, report() {}, moveSessionSecretValues }));
     const apply = await measured(() => stateUpgrades.runStateUpgrades({ systemRoot: w.systemRoot, apply: true, report() {}, moveSessionSecretValues }));
-    assert.deepEqual(check.result.pending, [PUBLISHING_ID]);
-    assert.deepEqual(apply.result.applied, [PUBLISHING_ID]);
+    assert.deepEqual(check.result.pending, [PUBLISHING_ID, RECORDS_ID]);
+    assert.deepEqual(apply.result.applied, [PUBLISHING_ID, RECORDS_ID]);
     runs[name] = { check, apply, bytes: w.bytes };
   }
   const summary = JSON.stringify(Object.fromEntries(Object.entries(runs).map(([name, { check, apply, bytes }]) =>

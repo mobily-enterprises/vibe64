@@ -107,6 +107,19 @@ in it, only for the workspace's own commands and only as a real folder of that
 name there. Archive and renewal remove it with the session's folder; the
 `20261124-session-temp-folders` state upgrade removed the old `tmp` folders.
 
+Because every session's AI, its commands and its Preview run as the daemon,
+nothing the editor keeps in a session's own folder below the state root may
+pick a person, a credential or a permission: a session can rewrite all of it.
+The records that do (whose GitHub sign-in and Git name a session's commands
+take, whom a routed request, a goal or an AI task acts as, the owner's approval
+queue, a host's consent questions) are kept in the editor's private state,
+`editor-private/projects/<key>/sessions/<id>/` (Core's
+`trustedSessionRecords.js`), which every unit has hidden, as its membership
+records are. The session store reads them there alone; what a session writes
+under their names in its own folder is never read. Sessions still share one
+account and see one another's sources and temporary folders; that is the
+workspace's trust domain, not this rule.
+
 The ACL contract must survive or be re-established before exposing a path
 created by clone, copy, atomic replacement, checkout, reset, move, archive
 restore, or session-source recovery. A path must not become visible to a live

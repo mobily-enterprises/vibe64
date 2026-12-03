@@ -7,6 +7,11 @@ import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionSt
 import { assistantRoutingRequestForMessage } from "../../packages/vibe64-terminals/src/server/assistantRoutingRequests.js";
 import passesInPlans from "../../packages/vibe64-core/src/server/stateUpgrades/20261123-passes-in-plans.js";
 import { __testables, upgradePassesInPlans } from "../../packages/vibe64-terminals/src/server/passesInPlansUpgrade.js";
+import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
+
+// This upgrade runs on state from before 20261203-trusted-session-records, which kept a session's trusted records in
+// its own folder: the upgrade command runs it so (inTrustedRecordsFormerPlace), and so does this file.
+enterTrustedRecordsFormerPlace();
 
 const { passesInPlansChanges } = __testables;
 

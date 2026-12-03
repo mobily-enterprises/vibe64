@@ -535,6 +535,8 @@ function createSessionRenewalTransitions({
           force: true,
           recursive: true
         });
+        // Its trusted records, in the editor's private state, go with it.
+        if (sessionPaths.trustedRecordsRoot) await rm(sessionPaths.trustedRecordsRoot, { force: true, recursive: true });
         return {
           removed: true,
           renewalId: normalizedRenewalId,

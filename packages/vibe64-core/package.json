@@ -13,6 +13,7 @@
     "./server/stateUpgradeFiles": "./src/server/stateUpgradeFiles.js",
     "./server/stateUpgrades": "./src/server/stateUpgrades.js",
     "./server/privateStores": "./src/server/privateStores.js",
+    "./server/trustedSessionRecords": "./src/server/trustedSessionRecords.js",
     "./server/types": "./src/server/types.js",
     "./server/atomicFile": "./src/server/atomicFile.js",
     "./server/crashRecords": "./src/server/crashRecords.js",

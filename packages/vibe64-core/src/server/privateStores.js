@@ -47,6 +47,12 @@
 // or its place there already taken, is refused, naming each), and each folder and file gets the editor's mode before
 // the one rename, so an apply stopped at any point leaves the store whole in one place, which the next apply finishes.
 //
+// A session's trusted records: the metadata values and conversation records of each session the editor trusts to pick
+// a person, a credential or a permission (trustedSessionRecords.js), which earlier editors kept in the session's own
+// folder until 3 Dec 2026. 20261203-trusted-session-records moves each one left in an open or closing session there by
+// rename, file by file (moveTrustedSessionRecords), refusing another filesystem or a place already taken; one that is
+// not a plain file of one name stays, unread.
+//
 // No value is ever reported, only paths.
 
 import { constants as fsConstants } from "node:fs";
@@ -1003,11 +1009,104 @@ async function movePublishingStore(systemRoot, { apply = true, report = () => {}
   return { moved: 1 };
 }
 
+/**
+ * A session's trusted records an earlier release kept in its own folder below the state root, for each open or closing
+ * session of each project: each metadata file of the given names (projects/<key>/sessions/<active|closing>/<id>/
+ * metadata/<name>), and each temporary chat's or AI task's record (…/<id>/conversations/<conversation>/
+ * conversation.json), each with its place in the editor's private state (trustedSessionRecords.js). A file under such a
+ * name that is not a plain file of one name (a link, a special file, a second name a session could still write through)
+ * is never moved or followed: skipped holds it, with why.
+ */
+async function sessionTrustedRecordFiles(ctx, names) {
+  const files = [];
+  const skipped = [];
+  const wanted = new Set(names);
+  const take = async (relative, to) => {
+    const info = await entryAt(path.join(ctx.systemRoot, relative));
+    if (!info) return;
+    const problem = fileProblem(info);
+    if (problem) skipped.push(`${relative}: ${problem}`);
+    else files.push({ relative, to, dev: info.dev, ino: info.ino });
+  };
+  for (const project of await subfolders(ctx, PROJECTS_FOLDER)) {
+    const sessionsFolder = path.join(project, "sessions");
+    if (!await plainFolder(ctx, sessionsFolder)) continue;
+    for (const group of ["active", "closing"]) {
+      for (const session of await subfolders(ctx, path.join(sessionsFolder, group))) {
+        const to = path.join(PROJECTS_FOLDER, path.basename(project), "sessions", path.basename(session));
+        const metadata = path.join(session, "metadata");
+        if (await plainFolder(ctx, metadata)) {
+          const present = (await readdir(path.join(ctx.systemRoot, metadata))).filter(name => wanted.has(name)).sort();
+          for (const name of present) await take(path.join(metadata, name), path.join(to, name));
+        }
+        for (const conversation of await subfolders(ctx, path.join(session, "conversations"))) {
+          const id = path.basename(conversation);
+          if (/^[a-zA-Z0-9_-]{1,128}$/u.test(id)) {
+            await take(path.join(conversation, "conversation.json"), path.join(to, "conversations", `${id}.json`));
+          }
+        }
+      }
+    }
+  }
+  return { files, skipped };
+}
+
+/**
+ * Moves each open or closing session's trusted records (trustedSessionRecords.js: the metadata values of the given
+ * names, and each conversation's record) from the session's own folder into the editor's private state, file by file,
+ * by rename (the check, with apply false, moves nothing). One that is not a plain file of one name stays where it is,
+ * unread, with a warning: nothing reads that place any more, and the session's next speaker records its value again. A
+ * file on another filesystem, or whose place in the private state is taken, refuses the move, naming each, and nothing
+ * moves; an apply stopped part way leaves each file in one place or the other, and the next apply moves the rest. Its
+ * cost is a listing of each session's metadata and conversations folders and an lstat of each record found, whatever
+ * the state holds besides.
+ * @param {string} systemRoot
+ * @param {{ names: readonly string[], apply?: boolean, report?: (level: string, message: string) => void }} options
+ * @returns {Promise<{ moved: number }>}
+ */
+async function moveTrustedSessionRecords(systemRoot, { names, apply = true, report = () => {} }) {
+  systemRoot = requireSystemRoot(systemRoot);
+  const ctx = planningContext(systemRoot);
+  const { files, skipped } = await sessionTrustedRecordFiles(ctx, names);
+  for (const relative of ctx.skipped) {
+    report("warning", `${relative} is a link or another kind of file where a project's or a session's folder should be; ` +
+      "it is left where it is, never followed. Inspect it: no session should change it.");
+  }
+  for (const line of skipped) {
+    report("warning", `${line}; it stays where it is, unread, and the session's next speaker records it again.`);
+  }
+  const target = files.length ? await privateFolder(systemRoot) ?? await lstat(systemRoot) : null;
+  for (const file of files) {
+    if (file.dev !== target.dev) {
+      ctx.refused.push(`${file.relative}: on another filesystem than the editor's private state`);
+    } else if (await entryAt(privateStatePath(systemRoot, file.to))) {
+      ctx.refused.push(`${file.relative}: its place in the editor's private state (${path.join(EDITOR_PRIVATE_STATE_FOLDER, file.to)}) is taken`);
+    }
+  }
+  if (ctx.refused.length) throw refusal(ctx.refused, "where a session's trusted record moves are on another filesystem, or cannot take its place");
+  report("info", `${files.length} session trusted record(s) to move into the editor's private state by rename.`);
+  if (!apply) return { moved: 0 };
+  for (const file of files) {
+    const from = path.join(systemRoot, file.relative);
+    const to = privateStatePath(systemRoot, file.to);
+    await requireSame(systemRoot, from, file);
+    await makePrivateFolder(path.dirname(to));
+    await setMode(systemRoot, path.dirname(to), FOLDER_MODE, report);
+    await renameInto(systemRoot, from, to);
+    await setMode(systemRoot, to, FILE_MODE, report);
+    await syncDirectory(path.dirname(to));
+    await syncDirectory(path.dirname(from));
+  }
+  report("info", `${files.length} session trusted record(s) moved into the editor's private state by rename; nothing was copied.`);
+  return { moved: files.length };
+}
+
 export {
   ARCHIVES_BUILDING_FOLDER,
   moveArchivedLearnTranscripts,
   moveFormerStores,
   movePublishingStore,
+  moveTrustedSessionRecords,
   privateProjectRoot,
   privateStatePath,
   removeFormerCopies

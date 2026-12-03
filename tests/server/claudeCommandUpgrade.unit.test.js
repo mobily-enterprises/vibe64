@@ -8,6 +8,11 @@ import test from "node:test";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { upgradeClaudeCommandMessages } from "../../packages/vibe64-terminals/src/server/assistantClaudeCommandUpgrade.js";
 import { assistantGoalManagementMessage } from "@local/vibe64-runtime/shared/assistantRouting";
+import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
+
+// This upgrade runs on state from before 20261203-trusted-session-records, which kept a session's trusted records in
+// its own folder: the upgrade command runs it so (inTrustedRecordsFormerPlace), and so does this file.
+enterTrustedRecordsFormerPlace();
 
 const nativeId = "c117ec52-748a-4b8a-8a1b-d70653ab3732";
 const commandId = "8d9f8b5f-81a2-4a08-a0ee-bf2e0ed1160b";

@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import { conversationAgentRunRecord } from "@jskit-ai/assistant-core/server/conversation";
 import { isMissingPathError, isPlainObject, pathExists, vibe64Error } from "@local/vibe64-core/server/core";
+import { isTrustedSessionRecord, trustedConversationRecordPath } from "@local/vibe64-core/server/trustedSessionRecords";
 import { readVibe64CurrentSessionAlias } from "./currentSessionAlias.js";
 import {
   assertSafeAgentRunId,
@@ -102,17 +103,30 @@ function createSessionRecordFiles({ state, storePaths }) {
   /**
    * Offline upgrades validate a supported old record before adding its binding.
    * Ordinary readers always pass through readMetadataFromPaths above.
+   * The session's own metadata folder holds every value but its trusted records, which are read from the editor's
+   * private state alone (Core's trustedSessionRecords.js): one the session's AI leaves in its own folder under a
+   * trusted name is never read.
    */
   async function readUnboundMetadataFromPaths(sessionPaths) {
-    const folderPath = sessionPaths.metadataRoot;
+    if (!sessionPaths.trustedRecordsRoot) return readMetadataFolder(sessionPaths, sessionPaths.metadataRoot, () => true);
+    const [own, trusted] = await Promise.all([
+      readMetadataFolder(sessionPaths, sessionPaths.metadataRoot, (name) => !isTrustedSessionRecord(name)),
+      readMetadataFolder(sessionPaths, sessionPaths.trustedRecordsRoot, isTrustedSessionRecord)
+    ]);
+    return { ...own, ...trusted };
+  }
+
+  /** The values in one folder whose names `kept` keeps, each read again only when its file changed. */
+  async function readMetadataFolder(sessionPaths, folderPath, kept) {
     const folder = folderPath ? await statIfExists(folderPath) : null;
-    const identity = folder ? `${folder.dev}:${folder.ino}:${folder.mtimeNs}:${folder.ctimeNs}` : "";
+    if (!folder) return {};
+    const identity = `${folder.dev}:${folder.ino}:${folder.mtimeNs}:${folder.ctimeNs}`;
     const cached = metadataFolderCache.get(folderPath);
-    if (identity && cached?.identity === identity && cached.metadata) return { ...cached.metadata };
+    if (cached?.identity === identity && cached.metadata) return { ...cached.metadata };
     const settledBefore = BigInt(Date.now()) * 1_000_000n - METADATA_SETTLED_NS;
     const names = sortedFileNames(
       await readDirectoryEntries(folderPath),
-      (name) => METADATA_NAME_PATTERN.test(name)
+      (name) => METADATA_NAME_PATTERN.test(name) && kept(name)
     );
     const values = new Map();
     const metadataEntries = await Promise.all(
@@ -124,11 +138,9 @@ function createSessionRecordFiles({ state, storePaths }) {
     );
     const metadata = Object.fromEntries(metadataEntries);
     metadataFolderCache.delete(folderPath);
-    if (folder) {
-      metadataFolderCache.set(folderPath, { identity, metadata: folder.mtimeNs < settledBefore ? metadata : null, values });
-      if (metadataFolderCache.size > METADATA_FOLDER_CACHE_LIMIT) {
-        metadataFolderCache.delete(metadataFolderCache.keys().next().value);
-      }
+    metadataFolderCache.set(folderPath, { identity, metadata: folder.mtimeNs < settledBefore ? metadata : null, values });
+    if (metadataFolderCache.size > METADATA_FOLDER_CACHE_LIMIT) {
+      metadataFolderCache.delete(metadataFolderCache.keys().next().value);
     }
     return { ...metadata };
   }
@@ -271,13 +283,38 @@ function createSessionRecordFiles({ state, storePaths }) {
   }
 
   /**
+   * Where a temporary chat's or AI task's record is kept: with the session's trusted records in the editor's private
+   * state (Core's trustedSessionRecords.js, trustedConversationRecordPath), since its routing request and goal and the
+   * AI task's startedBy pick the person its turns, Save and Update act as; conversation.json in the conversation's own
+   * folder only where the session keeps its trusted records there (metadataFilePath).
+   * @param {object} sessionPaths
+   * @param {string} conversationId
+   */
+  function conversationRecordPath(sessionPaths, conversationId) {
+    const { conversationRoot } = conversationPaths(sessionPaths, conversationId);
+    return sessionPaths.trustedRecordsRoot
+      ? trustedConversationRecordPath(sessionPaths.trustedRecordsRoot, conversationId)
+      : path.join(conversationRoot, "conversation.json");
+  }
+
+  /** The ids of a session's conversations that have a record, from where their records are kept. */
+  async function conversationIdsFromPaths(sessionPaths) {
+    if (!sessionPaths.trustedRecordsRoot) {
+      return (await readDirectoryEntries(sessionPaths.conversationsRoot)).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+    }
+    return (await readDirectoryEntries(path.dirname(trustedConversationRecordPath(sessionPaths.trustedRecordsRoot, "x"))))
+      .filter((entry) => entry.isFile() && /^[a-zA-Z0-9_-]{1,128}\.json$/u.test(entry.name))
+      .map((entry) => entry.name.slice(0, -".json".length));
+  }
+
+  /**
    * A session's temporary chat and AI task records, oldest first.
    * @param {object} sessionPaths
    */
   async function readConversationsFromPaths(sessionPaths) {
-    const entries = await readDirectoryEntries(sessionPaths.conversationsRoot);
-    const records = await Promise.all(entries.filter((entry) => entry.isDirectory()).map(async (entry) => {
-      const text = await readTextIfExists(path.join(conversationPaths(sessionPaths, entry.name).conversationRoot, "conversation.json"));
+    const ids = await conversationIdsFromPaths(sessionPaths);
+    const records = await Promise.all(ids.map(async (conversationId) => {
+      const text = await readTextIfExists(conversationRecordPath(sessionPaths, conversationId));
       return text ? JSON.parse(text) : null;
     }));
     return records.filter(Boolean).sort((left, right) => left.createdAt.localeCompare(right.createdAt));
@@ -386,6 +423,7 @@ function createSessionRecordFiles({ state, storePaths }) {
     assertSessionNotPinned,
     assertStoredLearningScope,
     conversationPaths,
+    conversationRecordPath,
     forgetAgentRunActivity,
     readAgentRunActivityFromPaths,
     readAgentRunFromPath,
