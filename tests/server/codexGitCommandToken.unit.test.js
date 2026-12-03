@@ -233,8 +233,147 @@ async function tokenTransportFixture(root) {
     return isTokenRead(request) ? { exitCode: 0, ok: true, stdout: `${TOKEN}\n` } : fixture.runGateway(request);
   });
   const run = (args, { command = "git", env = {} } = {}) => service.run({ args, command, cwd: source, env, runsLocally: true, sessionId: session.sessionId });
-  return { ...fixture, calls, run, source };
+  return { ...fixture, calls, root, run, session, source };
 }
+
+// Plain Git in `cwd` whose commits name `name` (the fixture's own name is Fixture, the session's speaker here).
+async function gitAs(fixture, cwd, args, name = "Fixture", input = "") {
+  const email = `${name.toLowerCase()}@example.${name === "Fixture" ? "invalid" : "test"}`;
+  const result = await runProcess("git", args, {
+    cwd,
+    env: {
+      GIT_AUTHOR_EMAIL: email, GIT_AUTHOR_NAME: name, GIT_COMMITTER_EMAIL: email, GIT_COMMITTER_NAME: name,
+      GIT_CONFIG_GLOBAL: path.join(fixture.root, "global.gitconfig"), GIT_CONFIG_NOSYSTEM: "1", HOME: fixture.root,
+      PATH: process.env.PATH
+    },
+    input
+  });
+  assert.equal(result.exitCode, 0, `git ${args.join(" ")}: ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+// What a refused push says, wherever it says it.
+function pushText(result) {
+  return [result.code, result.error, Buffer.from(result.stderr || "", result.outputEncoding === "base64" ? "base64" : "utf8").toString()]
+    .filter(Boolean).join("\n");
+}
+
+// The stand-in GitHub's branches.
+async function remoteBranches(fixture) {
+  return (await runProcess("git", ["for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads"], { cwd: fixture.bare })).stdout;
+}
+
+// A session whose first push recorded who its commits name (Fixture), then a commit by someone who never spoke.
+async function strangerFixture(root) {
+  const fixture = await tokenTransportFixture(root);
+  await gitAs(fixture, fixture.source, ["commit", "--quiet", "--allow-empty", "-m", "fixture"]);
+  const first = await fixture.run(["push", "origin", "HEAD:main"]);
+  assert.equal(first.ok, true, pushText(first));
+  await gitAs(fixture, fixture.source, ["commit", "--quiet", "--allow-empty", "-m", "mallory"], "Mallory");
+  await gitAs(fixture, fixture.source, ["commit", "--quiet", "--allow-empty", "-m", "fixture again"]);
+  return fixture;
+}
+
+// Each way a push could hide what it sends, on a session of its own: an unseen commit by Mallory, who never spoke.
+const HIDDEN_PUSHES = Object.freeze([
+  ["quiet, so a dry run lists nothing", async () => ["push", "-q", "origin", "HEAD:main"]],
+  ["a dry run undone", async () => ["push", "-n", "--no-dry-run", "origin", "HEAD:main"]],
+  ["a source found by its message", async () => ["push", "origin", ":/mallory:refs/heads/searched"]],
+  // This repository's own remote-tracking refs say nothing about what the remote has.
+  ["a forged remote-tracking ref", async (fixture) => {
+    await gitAs(fixture, fixture.source, ["update-ref", "refs/remotes/origin/hidden", "HEAD"]);
+    return ["push", "origin", "HEAD:refs/heads/hidden-by-ref"];
+  }],
+  // A replacement object shows another commit in Mallory's place; Git still sends the real one.
+  ["a replacement object", async (fixture) => {
+    const { source } = fixture;
+    const mallory = await gitAs(fixture, source, ["rev-parse", "HEAD~1"]);
+    const tree = await gitAs(fixture, source, ["rev-parse", `${mallory}^{tree}`]);
+    const parent = await gitAs(fixture, source, ["rev-parse", `${mallory}~1`]);
+    await gitAs(fixture, source, ["replace", mallory, await gitAs(fixture, source, ["commit-tree", tree, "-p", parent, "-m", "mallory"])]);
+    return ["push", "origin", "HEAD:refs/heads/replaced"];
+  }]
+]);
+
+test("a push with the token checks what Git really sends, however its options, refspec or refs try to hide it", async () => {
+  await withTemporaryRoot(async (root) => {
+    await eachRow(HIDDEN_PUSHES.map(([label, prepare], index) => [label, prepare, index]), async (label, prepare, index) => {
+      await mkdir(path.join(root, String(index)));
+      const fixture = await strangerFixture(path.join(root, String(index)));
+      const args = await prepare(fixture);
+      const before = await remoteBranches(fixture);
+      const result = await fixture.run(args);
+      assert.equal(result.ok, false, "pushed");
+      assert.match(pushText(result), /vibe64_codex_git_command_push_identity_refused/u);
+      assert.equal(await remoteBranches(fixture), before, "the remote changed");
+    });
+  });
+});
+
+test("a push with the token refuses --no-verify, which would skip its check, before anything runs", async () => {
+  await withTemporaryRoot(async (root) => {
+    const fixture = await strangerFixture(root);
+    const before = await remoteBranches(fixture);
+    const skipped = await fixture.run(["push", "--no-verify", "origin", "HEAD:main"]);
+    assert.equal(skipped.code, REFUSED);
+    assert.match(skipped.error, /--no-verify/u);
+    assert.equal(await remoteBranches(fixture), before);
+  });
+});
+
+test("a push with the token checks every commit it sends, past ten thousand", { timeout: 120_000 }, async () => {
+  await withTemporaryRoot(async (root) => {
+    const fixture = await strangerFixture(root);
+    const base = await gitAs(fixture, fixture.source, ["rev-parse", "HEAD"]);
+    const commit = (name) => `commit refs/heads/big\nauthor ${name} <${name.toLowerCase()}@example.invalid> 1700000000 +0000\n` +
+      `committer ${name} <${name.toLowerCase()}@example.invalid> 1700000000 +0000\ndata 1\nx\n`;
+    const stream = `${commit("Fixture")}from ${base}\n\n${Array.from({ length: 10_000 }, () => commit("Fixture")).join("\n")}\n`;
+    await gitAs(fixture, fixture.source, ["fast-import", "--quiet"], "Fixture", stream);
+    assert.equal(await gitAs(fixture, fixture.source, ["rev-list", "--count", `${base}..big`]), "10001");
+    const result = await fixture.run(["push", "origin", "big:refs/heads/big"]);
+    assert.equal(result.ok, false, "pushed");
+    assert.match(pushText(result), /vibe64_codex_git_command_push_identity_refused: This push would publish a commit .*Mallory/u);
+  });
+});
+
+test("a push with the token lets through the session's work from before the check, and only that", async () => {
+  await withTemporaryRoot(async (root) => {
+    const fixture = await tokenTransportFixture(root);
+    const { source } = fixture;
+    // Made before Vibe64 recorded anyone for this session, by someone who never spoke here.
+    await gitAs(fixture, source, ["commit", "--quiet", "--allow-empty", "-m", "older work"], "Oldtimer");
+    const older = await fixture.run(["push", "origin", "HEAD:refs/heads/older"]);
+    assert.equal(older.ok, true, pushText(older));
+    await gitAs(fixture, source, ["commit", "--quiet", "--allow-empty", "-m", "newer"], "Oldtimer");
+    assert.match(pushText(await fixture.run(["push", "origin", "HEAD:refs/heads/newer"])), /push_identity_refused/u);
+  });
+});
+
+test("a push with the token never refuses what the remote has, though this repository's refs are stale, or what the editor made", async () => {
+  await withTemporaryRoot(async (root) => {
+    const fixture = await tokenTransportFixture(root);
+    const { session, source, upstream } = fixture;
+    await gitAs(fixture, source, ["commit", "--quiet", "--allow-empty", "-m", "fixture"]);
+    const first = await fixture.run(["push", "origin", "HEAD:main"]);
+    assert.equal(first.ok, true, pushText(first));
+    // A colleague's work on main, which this session took the way Update does (no remote-tracking ref), then more of
+    // theirs this repository has not got at all.
+    await gitAs(fixture, upstream, ["pull", "--quiet", "--ff-only", "origin", "main"]);
+    await gitAs(fixture, upstream, ["commit", "--quiet", "--allow-empty", "-m", "colleague"], "Colleague");
+    await gitAs(fixture, upstream, ["push", "--quiet", "origin", "HEAD:main"]);
+    await gitAs(fixture, source, ["fetch", "--quiet", fixture.bare, "main:refs/vibe64/canonical/main"]);
+    await gitAs(fixture, upstream, ["commit", "--quiet", "--allow-empty", "-m", "colleague later"], "Colleague");
+    await gitAs(fixture, upstream, ["push", "--quiet", "origin", "HEAD:main"]);
+    await gitAs(fixture, source, ["reset", "--quiet", "--hard", "refs/vibe64/canonical/main"]);
+    // A commit the editor made itself (its Update or Save), recorded for the session and on no branch of the remote.
+    await gitAs(fixture, source, ["commit", "--quiet", "--allow-empty", "-m", "update"], "Updater");
+    session.metadata.canonical_commit = await gitAs(fixture, source, ["rev-parse", "HEAD"]);
+    await gitAs(fixture, source, ["commit", "--quiet", "--allow-empty", "-m", "mine"]);
+    const pushed = await fixture.run(["push", "origin", "HEAD:refs/heads/feature"]);
+    assert.equal(pushed.ok, true, pushText(pushed));
+    assert.equal(await gitAs(fixture, fixture.bare, ["rev-parse", "feature"]), await gitAs(fixture, source, ["rev-parse", "HEAD"]));
+  });
+});
 
 test("fetch, pull and push with the session's token still work and run none of the repository's hooks, fsmonitor or credential helpers", async () => {
   await withTemporaryRoot(async (root) => {

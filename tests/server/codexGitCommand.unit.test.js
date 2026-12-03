@@ -1413,6 +1413,61 @@ test("-C and --git-dir from the source no longer take the session's GitHub token
   });
 });
 
+// The AI writes the repository's config and its own HOME's, so neither may name the people its commits may name.
+test("the AI's commits never take a name from config the AI can write: without the person's own, an account stand-in", async () => {
+  await withTemporaryRoot(async (root) => {
+    const session = githubSession(root, "config-identity");
+    const cwd = session.metadata.source_path;
+    await mkdir(cwd, { recursive: true });
+    const plain = agentShellEnv();
+    for (const args of [["init", "--quiet"], ["config", "user.name", "Mallory"], ["config", "user.email", "mallory@example.test"]]) {
+      assert.equal((await runProcessWithInput("git", args, { cwd, env: plain })).exitCode, 0);
+    }
+    // The person has no Git name and email of their own.
+    const service = serviceForSession(session, {
+      runGatewayCommand: (request) => request.actor === "owner-user" ? { exitCode: 1, ok: false, stdout: "" } : runVibe64Command(request)
+    });
+    const result = await service.run({ args: ["commit", "--allow-empty", "-m", "x"], command: "git", runsLocally: true, sessionId: session.sessionId });
+    assert.equal(result.ok, true, result.error);
+    const config = Object.fromEntries(result.local.config);
+    const user = currentOsUser().username;
+    assert.equal(config["author.name"], `${user} via Vibe64`);
+    assert.match(config["author.email"], new RegExp(`^${user}@.+\\.users\\.vibe64\\.invalid$`, "u"));
+    assert.doesNotMatch(session.metadata.session_git_identities, /Mallory/u);
+  });
+});
+
+// Node's process.stdin makes a pipe non-blocking, for every process sharing it; Git that replaced the wrapper would
+// leave it so, and the shell's next command would find its input "temporarily unavailable".
+test("real Git leaves a stdin it shares with the shell's next command as it found it", async () => {
+  await withTemporaryRoot(async (root) => {
+    const session = sessionSource(root, "shared-stdin");
+    const cwd = session.metadata.source_path;
+    await mkdir(cwd, { recursive: true });
+    assert.equal((await runProcessWithInput("git", ["init", "--quiet"], { cwd, env: agentShellEnv() })).exitCode, 0);
+    const prepared = await prepareCodexGitCommand({
+      commandService: serviceForSession(session, { runGatewayCommand: runVibe64Command }),
+      env: { VIBE64_CODEX_ATTACHMENTS_ROOT: path.join(root, "attachments") },
+      sessionId: session.sessionId,
+      stateRoot: root
+    });
+    const child = spawn("/bin/sh", ["-c", '"$0" rev-parse --is-inside-work-tree >/dev/null && cat', path.join(prepared.hostWrapperDir, "git")], {
+      cwd, env: { ...agentShellEnv(), ...prepared.env }, stdio: ["pipe", "pipe", "pipe"]
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    child.stdin.on("error", () => {});
+    const late = setTimeout(() => child.stdin.end("late input"), 1000);
+    const [exitCode] = await once(child, "close");
+    clearTimeout(late);
+    assert.equal(stderr, "");
+    assert.equal(exitCode, 0);
+    assert.equal(stdout, "late input");
+  });
+});
+
 // A terminal started as root links /usr/local/bin/git to its session's wrapper; real Git found there would answer
 // itself for ever.
 test("the Git the editor names as real Git is never a session's wrapper, even linked first on its PATH", async () => {
