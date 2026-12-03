@@ -17,7 +17,7 @@ const REMOVAL_ID = "20261202-former-secret-stores-removed";
 const TRANSCRIPTS_ID = "20261203-archived-learn-transcripts";
 const VALUES_ID = "20261203-session-secret-values";
 const PUBLISHING_ID = "20261203-publishing-private-store";
-const RECORDS_ID = "20261203-trusted-session-records";
+const RECORDS_ID = "20261203-trusted-records";
 // The sessions' given values' move has its owner run against real session records in sessionSecretsUpgrade.unit.test.js.
 const runUpgrades = options => stateUpgrades.runStateUpgrades({ moveSessionSecretValues: async () => {}, ...options });
 

@@ -24,6 +24,7 @@ import { currentProjectRequestContext } from "@local/vibe64-core/server/projectR
 import { runtimePackBinPaths } from "@local/vibe64-execution/server";
 import { getStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 import { privateStatePath } from "@local/vibe64-core/server/privateStores";
+import { trustedProjectRoot } from "@local/vibe64-core/server/trustedSessionRecords";
 import { resolveDefaultLocalEditorSystemRoot } from "@local/vibe64-core/server/studioRoots";
 
 import { PUBLISH_ACCOUNT_KINDS, PUBLISH_DESTINATION_CATALOG } from "../shared/destinationCatalog.js";
@@ -198,7 +199,10 @@ function createPublishingService({
     const runtimeRoot = String(context?.projectRuntimeRoot || "").trim();
     if (!path.isAbsolute(runtimeRoot)) throw publishingError("Open a project to publish it.", "vibe64_publishing_project_required");
     if (!projects.has(runtimeRoot)) {
-      const publishingRoot = path.join(runtimeRoot, "publishing");
+      // The project's publishing records (targets with their accounts and registries, the person's confirmations,
+      // release history and built artifacts) are the editor's alone, in the project's private folder of its private
+      // state, which no session writes (Core's trustedSessionRecords.js).
+      const publishingRoot = path.join(trustedProjectRoot(runtimeRoot) || runtimeRoot, "publishing");
       const targets = createTargetsStore({ runtimeRoot: publishingRoot, now });
       const history = createReleaseHistoryStore({ runtimeRoot: publishingRoot, now });
       const verification = createVerificationRunner({

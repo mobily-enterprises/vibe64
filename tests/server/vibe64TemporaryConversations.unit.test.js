@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import trustedSessionRecordsUpgrade from "../../packages/vibe64-core/src/server/stateUpgrades/20261203-trusted-session-records.js";
+import trustedSessionRecordsUpgrade from "../../packages/vibe64-core/src/server/stateUpgrades/20261203-trusted-records.js";
 import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, access, utimes } from "node:fs/promises";
@@ -674,9 +674,9 @@ test("archive routing cleanup can finish a closing temporary chat without reopen
     f.sessionAgent.deleteEphemeralConversation = async () => ({ ok: cleanupSucceeds });
     await f.service.createTemporaryConversation("one", { conversationId: "chat" });
     const record = await f.store.readSessionConversation("one", "chat");
-    const helperRoot = path.join(f.runtime.stateRoot, "assistant-helpers", "saved-router");
+    const helperRoot = path.join(f.runtime.stateRoot, "assistant-helpers", "router_5a7ed000");
     const helper = { conversationId: "router", runId: "router-turn", selection: f.selection,
-      scope: { id: "saved-router", runtimeRoot: path.join(helperRoot, "runtime"), workdir: path.join(helperRoot, "workdir") } };
+      scope: { id: "router_5a7ed000", runtimeRoot: path.join(helperRoot, "runtime"), workdir: path.join(helperRoot, "workdir") } };
     await f.store.writeSessionConversation("one", "chat", { state: "closing", routingMetadata: { ...record.routingMetadata,
       assistant_routing_request: JSON.stringify({ schemaVersion: 7, status: "waiting", delivery: "failed", messageId: "owned-helper",
         input: { message: "Preserved request" }, mode: "auto", helper }) } });
@@ -705,9 +705,9 @@ test("Close retains a temporary chat when its saved helper cannot be cleaned up"
     f.sessionAgent.deleteEphemeralConversation = async () => ({ ok: cleanupSucceeds });
     await f.service.createTemporaryConversation("one", { conversationId: "chat" });
     const record = await f.store.readSessionConversation("one", "chat");
-    const helperRoot = path.join(f.runtime.stateRoot, "assistant-helpers", "saved-router");
+    const helperRoot = path.join(f.runtime.stateRoot, "assistant-helpers", "router_5a7ed000");
     const helper = { conversationId: "router", runId: "router-turn", selection: f.selection,
-      scope: { id: "saved-router", runtimeRoot: path.join(helperRoot, "runtime"), workdir: path.join(helperRoot, "workdir") } };
+      scope: { id: "router_5a7ed000", runtimeRoot: path.join(helperRoot, "runtime"), workdir: path.join(helperRoot, "workdir") } };
     await f.store.writeSessionConversation("one", "chat", { routingMetadata: { ...record.routingMetadata,
       assistant_routing_request: JSON.stringify({ schemaVersion: 7, status: "waiting", delivery: "failed", messageId: "owned-helper", input: { message: "Preserved request" }, mode: "auto", helper }) } });
     await assert.rejects(f.service.deleteTemporaryConversation("one", { conversationId: "chat" }), /routing helper could not be closed/);
@@ -1173,10 +1173,10 @@ test("Close retains a retryable record until stop, native deletion and attachmen
 
 test("an old repair chat the state upgrade hands to Close goes with its Codex thread after Codex's next turn in the session", async () => {
   await withTemporaryRoot(async (root) => {
-    const f = await conversationFixture(root);
-    // The chat is made, and the upgrade runs, on state from before 20261203-trusted-session-records, which kept a
+    // The chat is made, and the upgrade runs, on state from before 20261203-trusted-records, which kept a
     // chat's record in its folder; that upgrade then moves it into the private state, and the editor starts.
     const leave = enterTrustedRecordsFormerPlace();
+    const f = await conversationFixture(root);
     const service = f.restart();
     // An Update repair chat from before AI tasks, with its Codex thread and an attachment.
     const upload = await f.attachments.uploadAttachment({ sessionId: "one" }, { fileName: "notes.txt", stream: Readable.from(["notes"]) });
@@ -1200,6 +1200,8 @@ test("an old repair chat the state upgrade hands to Close goes with its Codex th
     assert.ok(reports.some(message => message.includes(", and 1 to hand to Close")), reports.join("\n"));
     leave();
     await trustedSessionRecordsUpgrade.run({ systemRoot, apply: true, report() {} });
+    // The fixture's model routing has a state root of its own.
+    await trustedSessionRecordsUpgrade.run({ systemRoot: root, apply: true, report() {} });
 
     const restarted = f.restart();
     const [listed] = (await restarted.listTemporaryConversations("one")).conversations;

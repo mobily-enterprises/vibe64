@@ -112,10 +112,12 @@ nothing the editor keeps in a session's own folder below the state root may
 pick a person, a credential or a permission: a session can rewrite all of it.
 The records that do (whose GitHub sign-in and Git name a session's commands
 take, whom a routed request, a goal or an AI task acts as, the owner's approval
-queue, a host's consent questions) are kept in the editor's private state,
-`editor-private/projects/<key>/sessions/<id>/` (Core's
-`trustedSessionRecords.js`), which every unit has hidden, as its membership
-records are. The session store reads them there alone; what a session writes
+queue, a host's consent questions, the session's AI and Codex provider) are
+kept in the editor's private state, `editor-private/projects/<key>/sessions/<id>/`
+(Core's `trustedSessionRecords.js`), which every unit has hidden, as its
+membership records are; so are each project's publishing records and page
+refreshes (`editor-private/projects/<key>/`) and the workspace's model routing
+(`editor-private/ai-connections/routing.json`). The session store reads them there alone; what a session writes
 under their names in its own folder is never read. Sessions still share one
 account and see one another's sources and temporary folders; that is the
 workspace's trust domain, not this rule.

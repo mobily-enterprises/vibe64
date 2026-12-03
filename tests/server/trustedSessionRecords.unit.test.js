@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import upgrade from "../../packages/vibe64-core/src/server/stateUpgrades/20261203-trusted-session-records.js";
-import { moveTrustedSessionRecords } from "../../packages/vibe64-core/src/server/privateStores.js";
+import upgrade from "../../packages/vibe64-core/src/server/stateUpgrades/20261203-trusted-records.js";
+import { moveTrustedRecords } from "../../packages/vibe64-core/src/server/privateStores.js";
 import {
   inTrustedRecordsFormerPlace,
   TRUSTED_SESSION_RECORDS
@@ -167,9 +167,9 @@ test("the upgrade moves each open or closing session's trusted records into the 
   const f = await fixture(t);
   // Every name the upgrade moves is one the store reads from the private state; a record that joins the store's list
   // later and had values on hosts before needs a move of its own.
-  const published = readFileSync(new URL("../../packages/vibe64-core/src/server/stateUpgrades/20261203-trusted-session-records.js", import.meta.url), "utf8");
+  const published = readFileSync(new URL("../../packages/vibe64-core/src/server/stateUpgrades/20261203-trusted-records.js", import.meta.url), "utf8");
   const movedNames = [...published.matchAll(/^ {2}"([a-z_]+)",?$/gmu)].map((match) => match[1]);
-  assert.equal(movedNames.length, 14);
+  assert.equal(movedNames.length, 16);
   assert.deepEqual(movedNames.filter((name) => !TRUSTED_SESSION_RECORDS.includes(name)), []);
   const sessions = path.join(f.projectRuntimeRoot, "sessions");
   const put = async (relative, text) => {
@@ -186,12 +186,21 @@ test("the upgrade moves each open or closing session's trusted records into the 
   await put("active/session-c/metadata/elsewhere", "planted\n");
   await symlink(path.join(sessions, "active/session-c/metadata/elsewhere"), path.join(sessions, "active/session-c/metadata/created_by"));
   await put("active/session-c/metadata/problem_consents", "{}\n");
+  // A project's publishing records and a page's refresh, and the workspace's model routing, move too.
+  await mkdir(path.join(f.projectRuntimeRoot, "publishing", "results"), { recursive: true });
+  await writeFile(path.join(f.projectRuntimeRoot, "publishing", "targets.json"), "{\"targets\":[]}\n");
+  await mkdir(path.join(f.projectRuntimeRoot, "pages", "p-1", "refresh"), { recursive: true });
+  await writeFile(path.join(f.projectRuntimeRoot, "pages", "p-1", "refresh.json"), "{}\n");
+  await writeFile(path.join(f.projectRuntimeRoot, "pages", "p-1", "refresh", "run.sh"), "echo\n");
+  await writeFile(path.join(f.projectRuntimeRoot, "pages", "p-1", "index.html"), "<p>stays</p>\n");
+  await mkdir(path.join(f.systemRoot, "ai-connections"), { recursive: true });
+  await writeFile(path.join(f.systemRoot, "ai-connections", "routing.json"), "{\"schemaVersion\":5}\n");
   await link(path.join(sessions, "active/session-c/metadata/problem_consents"), path.join(sessions, "active/session-c/kept-name"));
   const before = await stat(path.join(sessions, "active/session-a/metadata/session_git_command_actor_user_key"));
   const messages = [];
   const report = (level, message) => messages.push(`${level}: ${message}`);
 
-  assert.deepEqual(await moveTrustedSessionRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS, apply: false, report }), { moved: 0 });
+  assert.deepEqual(await moveTrustedRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS, apply: false, report }), { moved: 0 });
   assert.equal(await exists(f.trusted("session-a")), false);
   await upgrade.run({ systemRoot: f.systemRoot, apply: true, report });
   const moved = f.trusted("session-a", "session_git_command_actor_user_key");
@@ -208,11 +217,19 @@ test("the upgrade moves each open or closing session's trusted records into the 
   assert.equal(await exists(path.join(sessions, "active/session-c/metadata/created_by")), true);
   assert.equal(await exists(path.join(sessions, "active/session-c/metadata/problem_consents")), true);
   assert.equal(messages.filter((line) => line.startsWith("warning:") && line.includes("session-c")).length, 4);
-  assert.ok(messages.some((line) => line.includes("4 session trusted record(s) moved")), messages.join("\n"));
+  assert.ok(messages.some((line) => line.includes("6 trusted record(s) and 2 folder(s) of them moved")), messages.join("\n"));
+  const privateProject = path.join(f.systemRoot, "editor-private", "projects", "example");
+  assert.equal(await readFile(path.join(privateProject, "publishing", "targets.json"), "utf8"), "{\"targets\":[]}\n");
+  assert.equal(await modeOf(path.join(privateProject, "publishing", "targets.json")), 0o600);
+  assert.equal(await exists(path.join(f.projectRuntimeRoot, "publishing")), false);
+  assert.equal(await readFile(path.join(privateProject, "pages", "p-1", "refresh", "run.sh"), "utf8"), "echo\n");
+  assert.equal(await readFile(path.join(privateProject, "pages", "p-1", "refresh.json"), "utf8"), "{}\n");
+  assert.equal(await exists(path.join(f.projectRuntimeRoot, "pages", "p-1", "index.html")), true);
+  assert.equal(await readFile(path.join(f.systemRoot, "editor-private", "ai-connections", "routing.json"), "utf8"), "{\"schemaVersion\":5}\n");
   // The store reads the moved records, and a rerun finds nothing left.
   assert.equal(await f.store.readMetadataValue("session-a", "session_git_command_actor_user_key"), "alice");
   assert.equal(await f.store.readMetadataValue("session-a", "label"), "Shop");
-  assert.deepEqual(await moveTrustedSessionRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS, report }), { moved: 0 });
+  assert.deepEqual(await moveTrustedRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS, report }), { moved: 0 });
 });
 
 test("the upgrade refuses a place already taken in the private state, naming it, and moves nothing", async (t) => {
@@ -261,8 +278,8 @@ test("the upgrade reads, holds and takes the same on a workspace with GBs of ses
     }
     const started = performance.now();
     const read = bytesRead();
-    const check = await moveTrustedSessionRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS, apply: false });
-    const apply = await moveTrustedSessionRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS });
+    const check = await moveTrustedRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS, apply: false });
+    const apply = await moveTrustedRecords(f.systemRoot, { names: TRUSTED_SESSION_RECORDS });
     runs[name] = { read: bytesRead() - read, ms: performance.now() - started, moved: apply.moved, checked: check.moved };
   }
   assert.equal(runs.small.moved, 200);

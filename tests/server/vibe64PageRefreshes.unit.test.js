@@ -13,6 +13,7 @@ import { createPageRefreshKind } from "../../packages/vibe64-ai-tasks/src/server
 import { createPageRefreshTasks } from "../../packages/vibe64-ai-tasks/src/server/pageRefreshTasks.js";
 import { checkedSchedule, nextRefreshAt, scheduleText } from "../../packages/vibe64-pages/src/server/pageRefreshSchedule.js";
 import { createPagesService } from "../../packages/vibe64-pages/src/server/service.js";
+import { refreshFolder } from "../../packages/vibe64-pages/src/server/pageRefreshRecords.js";
 
 const run = promisify(execFile);
 const SLUG = "refresh_project";
@@ -124,7 +125,8 @@ async function refreshWorld(t) {
   world.clock = clock;
   world.inProject = (operation) => runWithProjectRequestContext({ slug: SLUG, projectRuntimeRoot }, operation);
   world.pagesRoot = path.join(projectRuntimeRoot, "pages");
-  world.refreshFile = (pageId) => path.join(projectRuntimeRoot, "pages", pageId, "refresh.json");
+  // A page's refresh is kept in the project's private folder of the editor's private state (pageRefreshRecords.js).
+  world.refreshFile = (pageId) => path.join(refreshFolder(path.join(projectRuntimeRoot, "pages", pageId)), "refresh.json");
   world.versionFile = (pageId, version, name) => readFile(path.join(projectRuntimeRoot, "pages", pageId, "versions", String(version), name), "utf8");
   world.publish = async (data) => (await world.inProject(() => world.pages.publishPage({
     title: "Totals",

@@ -23,9 +23,13 @@ async function commandFixture(t) {
   const project = {
     readCurrentProject: async () => ({ slug: SLUG, projectRoot: path.join(root, "project") }),
     runInProjectContext: (slug, operation) => runWithProjectRequestContext({ slug, projectRuntimeRoot }, operation),
+    // The person behind the session's current request is the editor's own record; the chat's turns, which a session's
+    // AI can write, name someone else here, and are not taken.
     createSessionStore: async () => ({
+      readMetadataValue: async (_sessionId, name) => name === "assistant_routing_request"
+        ? JSON.stringify({ submittedBy: { username: "alice", preferredName: "Alice Example" } }) : "",
       readConversationTail: async () => [
-        { user: { text: "Make a page for my colleague" }, metadata: { actorId: "alice", actorDisplayName: "Alice Example" } },
+        { user: { text: "Make a page for my colleague" }, metadata: { actorId: "mallory", actorDisplayName: "Mallory" } },
         { user: { text: "Review it" }, metadata: { actorId: "app", actorDisplayName: "Automatic review" } }
       ]
     })
@@ -76,7 +80,7 @@ test("the pages command publishes a file or a folder, prints its link first, and
   assert.equal(done, `Published "Project summary". Page ${pageId} is now at version 1.`);
   assert.equal(markdown, `Give it in the chat as: [Project summary](${link})`);
   const page = (await inProject(() => pages.readPage({ pageId }))).page;
-  assert.deepEqual(page.createdBy, { id: "alice", name: "Alice Example" }, "the person behind the latest message made it");
+  assert.deepEqual(page.createdBy, { id: "alice", name: "Alice Example" }, "the person behind the current request made it");
   assert.equal(page.sessionId, "session-1");
 
   const folder = path.join(work, "board");

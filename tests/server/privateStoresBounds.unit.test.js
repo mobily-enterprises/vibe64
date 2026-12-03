@@ -19,7 +19,7 @@ const TRANSCRIPTS_ID = "20261203-archived-learn-transcripts";
 const VALUES_ID = "20261203-session-secret-values";
 const PUBLISHING_ID = "20261203-publishing-private-store";
 // The session trusted records' move follows; trustedSessionRecords.unit.test.js bounds it against real session records.
-const RECORDS_ID = "20261203-trusted-session-records";
+const RECORDS_ID = "20261203-trusted-records";
 const moveSessionSecretValues = async () => {};
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;

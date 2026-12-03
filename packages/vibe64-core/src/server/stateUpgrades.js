@@ -85,7 +85,7 @@ import formerSecretStoresRemoved from "./stateUpgrades/20261202-former-secret-st
 import archivedLearnTranscripts from "./stateUpgrades/20261203-archived-learn-transcripts.js";
 import sessionSecretValues from "./stateUpgrades/20261203-session-secret-values.js";
 import publishingPrivateStore from "./stateUpgrades/20261203-publishing-private-store.js";
-import trustedSessionRecords from "./stateUpgrades/20261203-trusted-session-records.js";
+import trustedSessionRecords from "./stateUpgrades/20261203-trusted-records.js";
 import { inTrustedRecordsFormerPlace } from "./trustedSessionRecords.js";
 
 const upgrades = [

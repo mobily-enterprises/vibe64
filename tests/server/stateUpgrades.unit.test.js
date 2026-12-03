@@ -74,7 +74,7 @@ const formerSecretStoresRemovedId = "20261202-former-secret-stores-removed";
 const archivedLearnTranscriptsId = "20261203-archived-learn-transcripts";
 const sessionSecretValuesId = "20261203-session-secret-values";
 const publishingPrivateStoreId = "20261203-publishing-private-store";
-const trustedSessionRecordsId = "20261203-trusted-session-records";
+const trustedSessionRecordsId = "20261203-trusted-records";
 // Earlier registry fixtures have no Learning state; the real owners are
 // exercised by the learning-space reset boundary case below and their own files.
 const resetLearningForLearningSpace = async () => {};
@@ -494,12 +494,15 @@ test("the packaged standalone CLI checks, applies and reports failure without so
   const routingPath = path.join(f.systemRoot, "ai-connections/routing.json");
   await mkdir(path.dirname(routingPath), { recursive: true });
   await writeFile(routingPath, JSON.stringify({ schemaVersion: 1, revision: 4, orchestrators: {} }));
+  // An archived session as a release before 20261203-trusted-records left it, with its AI in its own folder.
+  const leave = enterTrustedRecordsFormerPlace();
   const store = createVibe64SessionStore({ projectContextRoot: f.root, projectRuntimeRoot: path.join(f.systemRoot, "projects/example") });
   await store.createSession({ runtimeKind: "genesis", sessionId: "archived" });
   await store.writeMetadataValue("archived", "assistant_selection", JSON.stringify({ schema: "vibe64.assistant-selection.v1",
     engineId: "opencode", agentId: "build", modelProviderId: "opencode", modelId: "big-pickle", variantId: "", catalogRevision: `sha256:${"a".repeat(64)}` }));
   await store.writeStatus("archived", "archived");
   await store.publishSessionArchive("archived");
+  leave();
   const archivePath = path.join(store.paths().archivedSessionsRoot, "archived.tar.gz");
   const originalArchive = await readFile(archivePath);
   const entry = "bin/upgrade-state.js";
@@ -519,7 +522,8 @@ test("the packaged standalone CLI checks, applies and reports failure without so
   assert.deepEqual(await readFile(archivePath), originalArchive);
   await exec(process.execPath, [...args, "--apply"], { cwd: f.root });
   assert.ok(await readCodexLoginId(f.systemRoot));
-  const routing = JSON.parse(await readFile(routingPath, "utf8"));
+  // 20261203-trusted-records moved the upgraded routing into the editor's private state.
+  const routing = JSON.parse(await readFile(path.join(f.systemRoot, "editor-private/ai-connections/routing.json"), "utf8"));
   assert.equal(routing.schemaVersion, 5);
   // Routing V2 assigned the then-included free model; 20261022 retires it, so
   // every role is unset and the next use recommends from connected AI.
@@ -731,8 +735,10 @@ test("a crash after routing publication but before its ledger entry resumes the 
   await assertStoppedInFirstPending(f.ledgerPath, JSON.stringify({ version: 1, applied: [{ id, completedAt: "" }] }), { completedIds: [id] });
   const published = await readFile(routingPath, "utf8");
   assert.deepEqual((await f.run(true)).applied, upgradeIds.slice(1));
-  assert.equal(JSON.parse(await readFile(routingPath, "utf8")).schemaVersion, 4);
-  assert.equal(JSON.parse(await readFile(routingPath, "utf8")).revision, JSON.parse(published).revision);
+  // 20261203-trusted-records moved it, unchanged, into the editor's private state.
+  const movedRouting = path.join(f.systemRoot, "editor-private/ai-connections/routing.json");
+  assert.equal(JSON.parse(await readFile(movedRouting, "utf8")).schemaVersion, 4);
+  assert.equal(JSON.parse(await readFile(movedRouting, "utf8")).revision, JSON.parse(published).revision);
   // The routing upgrade wrote its backup below the state root, and the stores' move renamed the backups into the
   // editor's private state.
   assert.equal(await readFile(path.join(f.systemRoot, "editor-private/upgrades/backups", routingId, "before/ai-connections/routing.json"), "utf8"), original);
@@ -935,7 +941,7 @@ test("routing compatibility boundary validates current native evidence without r
     const configPath = path.join(f.systemRoot, "ai-connections/routing.json");
     await mkdir(path.dirname(configPath), { recursive: true });
     await writeFile(configPath, JSON.stringify(config, null, 2));
-    // State from before 20261203-trusted-session-records, which kept the request in the session's own folder.
+    // State from before 20261203-trusted-records, which kept the request in the session's own folder.
     const leave = enterTrustedRecordsFormerPlace();
     const store = createVibe64SessionStore({ projectContextRoot: f.root, projectRuntimeRoot: path.join(f.systemRoot, "projects/current") });
     await store.createSession({ runtimeKind: "genesis", sessionId: "current" });
@@ -965,10 +971,11 @@ test("routing compatibility boundary validates current native evidence without r
       } }), /interrupted validation before ledger/u);
     await assertStoppedInFirstPending(f.ledgerPath, ledgerBefore);
     assert.deepEqual(await f.run(true), { pending: [], applied: [routingCompatibilityId, "20261006-colleague-conversation-history", assessmentsId, attemptHistoryId, questionAdmissionId, personalVoicePolicyId, learningPracticeSessionsId, practiceHistoryId, planProgressId, codexCompletedPolicyId, nativeContinuityId, nativeInstructionsId, workflowId, independentCredentialsId, retiredOperationId, interactiveContinuityId, continuityScopeId, conversationDraftIdentityId, connectedProjectBindingsId, claudeRejectedInputId, workspaceResourceIdentityId, goalContinuationIntentId, claudeCommandMessagesId, claudePausedGoalId, claudeBlockedGoalId, learningSpaceResetId, freeModelRetirementId, teamSetupsId, retiredTourPreferenceId, retiredProjectBootstrapId, workspaceAssistantNameOnlyId, codexUnusedCachesId, clonedDefaultBranchId, temporaryRepairChatsRemovedId, connectedRepositoryCopiesId, chatFinishingStepsId, archivedClosingChatsId, workspacePreparedTreeId, workspacePreparedStepsId, afterPlanPassesId, stagingEnvScopeId, stagingFoldersId, passesInPlansId, sessionTempFoldersId, chatTranscriptLogId, agentRunHistoryId, chatHistorySegmentsId, chatHistoryRevisionsId, privateSecretStoresId, formerSecretStoresRemovedId, archivedLearnTranscriptsId, sessionSecretValuesId, publishingPrivateStoreId, trustedSessionRecordsId] });
-    // 20261203-trusted-session-records moved the request, unchanged, into the editor's private state by rename.
+    // 20261203-trusted-records moved the request, unchanged, into the editor's private state by rename.
     const moved = path.join(f.systemRoot, "editor-private/projects/current/sessions/current/assistant_routing_request");
     for (const original of before) {
-      const filename = path.basename(original.filename) === "assistant_routing_request" ? moved : original.filename;
+      const filename = path.basename(original.filename) === "assistant_routing_request" ? moved
+        : original.filename === configPath ? path.join(f.systemRoot, "editor-private/ai-connections/routing.json") : original.filename;
       assert.deepEqual(await readFile(filename), original.bytes);
       const metadata = await stat(filename);
       assert.equal(metadata.ino, original.metadata.ino);

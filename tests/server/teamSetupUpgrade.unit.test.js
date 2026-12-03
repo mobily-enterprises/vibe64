@@ -9,7 +9,7 @@ import { upgradeTeamSetupRouting } from "../../packages/vibe64-accounts/src/serv
 import { __testables, upgradeTeamSetupSessions } from "../../packages/vibe64-terminals/src/server/teamSetupSessionUpgrade.js";
 import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
 
-// This upgrade runs on state from before 20261203-trusted-session-records, which kept a session's trusted records in
+// This upgrade runs on state from before 20261203-trusted-records, which kept a session's trusted records in
 // its own folder: the upgrade command runs it so (inTrustedRecordsFormerPlace), and so does this file.
 enterTrustedRecordsFormerPlace();
 

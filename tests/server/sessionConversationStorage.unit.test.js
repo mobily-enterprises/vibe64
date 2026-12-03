@@ -367,7 +367,7 @@ test("Undo retirement preserves completed historical decisions and rejects incom
 });
 
 test("Undo retirement checks temporary, closing, archived and prepared renewal conversations", async t => {
-  // Undo retirement runs on state from before 20261203-trusted-session-records, which kept a chat's record in its folder.
+  // Undo retirement runs on state from before 20261203-trusted-records, which kept a chat's record in its folder.
   const leave = enterTrustedRecordsFormerPlace();
   t.after(leave);
   for (const kind of ["temporary", "closing", "archived", "prepared"]) await t.test(kind, async t => {

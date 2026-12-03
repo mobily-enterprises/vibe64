@@ -78,7 +78,9 @@ schedule, from the project as last saved. Nothing runs between refreshes.
   starts it from then. Deleting the page deletes its refresh. When Vibe64 stops,
   scripts are aborted; at start, a script run left behind ends as cancelled, and
   a prompt refresh's task is followed again.
-- Storage: `<project state>/pages/<page id>/refresh.json` (contract
+- Storage: the project's private folder of the editor's private state,
+  `editor-private/projects/<key>/pages/<page id>/refresh.json` (until 3 Dec 2026
+  `<project state>/pages/<page id>/refresh.json`, which a session's AI writes; contract
   `vibe64.page-refresh.v1`: kind, schedule, script name or prompt, session,
   who scheduled it and when, paused and why, failures in a row, next time, the running
   run, and the last ten runs, each with its outcome, message, the last 8000

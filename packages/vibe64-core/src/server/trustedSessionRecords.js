@@ -12,8 +12,8 @@
 // The session store reads and writes these names there alone, for an open, closing or archived session alike, and
 // never reads one from the session's own folder, whatever a session leaves there (Runtime's sessionStoreLayout.js,
 // metadataFilePath). A project's archive keeps them with its other private state, and deleting the project deletes
-// them. 20261203-trusted-session-records moves the values earlier editors kept in each open or closing session's
-// metadata folder here, by rename (privateStores.js, moveTrustedSessionRecords); a session archived before it keeps
+// them. 20261203-trusted-records moves the values earlier editors kept in each open or closing session's
+// metadata folder here, by rename (privateStores.js, moveTrustedRecords); a session archived before it keeps
 // its old copy inside its archive, which nothing reads, and its next speaker records them again.
 //
 // Two kinds of store keep them in the session's own folder still: one whose runtime root has no private state (not
@@ -30,7 +30,7 @@
 // also needs an upgrade that moves them, as this one does.
 
 import path from "node:path";
-import { privateProjectRoot } from "./privateStores.js";
+import { privateProjectRoot, privateStatePath } from "./privateStores.js";
 
 /** Who a session's GitHub and Git commands run as (Terminals' sessionGitCommandActor.js): the person who last spoke. */
 const SESSION_GIT_COMMAND_ACTOR_RECORDS = Object.freeze([
@@ -49,6 +49,8 @@ const SESSION_GIT_COMMAND_ACTOR_RECORDS = Object.freeze([
  * - session_git_command_actor_*: whose GitHub sign-in, tool home and Git name the session's commands take;
  * - assistant_routing_request, assistant_routing_goal: the routed request and the pinned goal, whose submittedBy is the
  *   person every follow-up delivery, Save and cross-project command of the request acts as, with their role;
+ * - assistant_selection, codex_routing_home_provider: the session's AI, and the provider whose key and tool home its
+ *   Codex takes;
  * - assistant_goal_intent: a held or continuing goal, whose actor (a person and their role) the goal resumes as;
  * - created_by: the person who made the session, whose GitHub sign-in prepares its connected copies when nobody else
  *   started that preparation, and who is then recorded as its Git actor;
@@ -61,6 +63,8 @@ const TRUSTED_SESSION_RECORDS = Object.freeze([
   "assistant_goal_intent",
   "assistant_routing_goal",
   "assistant_routing_request",
+  "assistant_selection",
+  "codex_routing_home_provider",
   "created_by",
   "main_chat_approvals",
   "problem_consents"
@@ -113,6 +117,34 @@ function isTrustedSessionRecord(name) {
 }
 
 /**
+ * Where a record of the workspace's that the editor trusts is kept, given its path below the state root: the same path
+ * in the editor's private state (privateStores.js's privateStatePath), or below the state root for an upgrade ordered
+ * before the records' move. ai-connections/routing.json, which engine and model each role of the owner's and the
+ * team's setups takes, is one.
+ * @param {string} systemRoot
+ * @param {...string} parts
+ */
+function trustedStatePath(systemRoot, ...parts) {
+  return formerPlaceRuns > 0 ? path.join(systemRoot, ...parts) : privateStatePath(systemRoot, ...parts);
+}
+
+/**
+ * A project's private folder for the records the editor trusts that are the project's own (its publishing records,
+ * each page's refresh schedule), for a project runtime root <state root>/projects/<key>; "" where they are in the
+ * project's own state, as for a session's (this file's header).
+ * @param {string} projectRuntimeRoot
+ */
+function trustedProjectRoot(projectRuntimeRoot) {
+  if (formerPlaceRuns > 0 || !projectRuntimeRoot) return "";
+  try {
+    return privateProjectRoot(projectRuntimeRoot);
+  } catch (error) {
+    if (error?.code === "vibe64_project_private_root_invalid") return "";
+    throw error;
+  }
+}
+
+/**
  * The folder of one session's trusted records, for a project runtime root <state root>/projects/<key>; "" where they
  * are in the session's own folder (this file's header): a runtime root that is not below a state root's projects
  * folder, or an upgrade ordered before their move.
@@ -148,5 +180,7 @@ export {
   SESSION_GIT_COMMAND_ACTOR_RECORDS,
   TRUSTED_SESSION_RECORDS,
   trustedConversationRecordPath,
-  trustedSessionRecordsRoot
+  trustedProjectRoot,
+  trustedSessionRecordsRoot,
+  trustedStatePath
 };

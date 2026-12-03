@@ -302,15 +302,15 @@ const commandServers = createSessionCommandServers({
 });
 
 /**
- * Who a page from this session is by: the person behind its latest message,
- * else whoever runs Vibe64 here.
+ * Who a page from this session is by, and so whom a refresh it sets runs as: the person who submitted the session's
+ * current request, from the routed request the editor alone keeps (Core's trustedSessionRecords.js), else whoever runs
+ * Vibe64 here. The chat's turns name who sent each message too, but a session's AI can write them.
  * @param {Vibe64SessionStore} store
  * @param {string} sessionId
  */
 async function pageAuthor(store, sessionId) {
-  const turns = await store.readConversationTail(sessionId, { userLimit: 3 });
-  const metadata = turns.findLast((turn) => turn?.user && turn.metadata?.actorId && turn.metadata.actorId !== "app")?.metadata;
-  const actor = metadata || await conversationActorMetadata();
+  const request = JSON.parse(await store.readMetadataValue(sessionId, "assistant_routing_request") || "null");
+  const actor = await conversationActorMetadata({ vibe64User: request?.submittedBy || null });
   return { id: toText(actor.actorId), name: toText(actor.actorDisplayName) };
 }
 

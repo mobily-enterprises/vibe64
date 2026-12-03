@@ -3,6 +3,7 @@ import path from "node:path";
 import { serializeByKey, writeFileAtomic } from "./atomicFile.js";
 import { isPlainObject } from "./isPlainObject.js";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
+import { trustedStatePath } from "./trustedSessionRecords.js";
 
 const writes = new Map();
 const setupRoles = Object.freeze({
@@ -64,10 +65,13 @@ function validateAssistantRoutingConfiguration(value) {
 
 function createAssistantRoutingStore({ systemRoot } = {}) {
   if (!path.isAbsolute(systemRoot || "")) throw new Error("Model routing requires the private workspace system root.");
-  const filePath = path.join(systemRoot, "ai-connections", "routing.json");
+  // Which engine and model each role of the owner's and the team's setups takes: the editor's alone, in its private
+  // state (trustedSessionRecords.js), since a session's AI writes the state root as the editor's own account. Its place
+  // is found at each read and write, as an upgrade ordered before its move finds it in its former place.
+  const routingFile = () => trustedStatePath(systemRoot, "ai-connections", "routing.json");
   async function read() {
     try {
-      const value = JSON.parse(await readFile(filePath, "utf8"));
+      const value = JSON.parse(await readFile(routingFile(), "utf8"));
       if (value.schemaVersion !== 5) {
         throw new AppError(409, "Vibe64's saved AI settings need an upgrade. The workspace administrator must stop Vibe64, run this version's upgrade-state command, and restart it.", { code: "vibe64_assistant_routing_upgrade_required" });
       }
@@ -81,6 +85,7 @@ function createAssistantRoutingStore({ systemRoot } = {}) {
     }
   }
   async function write({ owner, nonOwner }, expectedRevision) {
+    const filePath = routingFile();
     return serializeByKey(writes, filePath, async () => {
       const current = await read();
       if (current.revision !== expectedRevision) throw new AppError(409, "Models changed in another tab. Reload and review the current choices.", { code: "vibe64_assistant_routing_stale" });

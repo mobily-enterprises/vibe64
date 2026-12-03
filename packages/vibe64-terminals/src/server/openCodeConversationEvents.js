@@ -293,7 +293,9 @@ function createOpenCodeConversationEvents({
         const route = assistantRoutingRequestForMessage(context.session?.metadata, (id) => upstreamMessageId(id) === admitted.id);
         const routed = Boolean(route);
         const actorKnown = !admitted.restored || Object.hasOwn(previous || {}, "submittedBy") || routed;
-        const actor = Object.hasOwn(previous || {}, "submittedBy") ? previous.submittedBy : routed ? route.submittedBy : options.vibe64User;
+        // The routed request's person is the editor's own record (Core's trustedSessionRecords.js); the run's, which a
+        // session's AI can rewrite, stands only for a restored turn no request names.
+        const actor = routed ? route.submittedBy : Object.hasOwn(previous || {}, "submittedBy") ? previous.submittedBy : options.vibe64User;
         const submittedBy = actor ? Object.fromEntries(["id", "username", "role"].filter((key) => actor[key] !== undefined)
           .map((key) => [key, actor[key]])) : null;
         return { actorKnown, submittedBy, fields: actorKnown ? { submittedBy } : {} };

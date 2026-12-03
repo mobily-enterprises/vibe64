@@ -19,7 +19,7 @@ const REMOVAL_ID = "20261202-former-secret-stores-removed";
 const TRANSCRIPTS_ID = "20261203-archived-learn-transcripts";
 const VALUES_ID = "20261203-session-secret-values";
 const PUBLISHING_ID = "20261203-publishing-private-store";
-const RECORDS_ID = "20261203-trusted-session-records";
+const RECORDS_ID = "20261203-trusted-records";
 const REVISIONS_ID = "20261130-chat-history-revisions";
 const SECRET = "fixture-only-secret-value";
 // The sessions' given values' move, which follows, has its owner run against real session records in
@@ -45,10 +45,10 @@ const storeFiles = {
   "project-archives/old/20261001T100000000Z-old/source.tgz": `${SECRET}-old-archive`
 };
 // Beside the stores, and never moved: what the engines run with, what holds no secret, and an archive still being built.
+// (ai-connections/routing.json stayed too, until 20261203-trusted-records, which moves it into the private state.)
 const otherFiles = {
   "ai-connections/codex/deepseek/home/.codex/config.toml": "engine runtime copy",
   "ai-connections/codex/deepseek/auth/codex/status.json": JSON.stringify({ connected: true }),
-  "ai-connections/routing.json": JSON.stringify({ version: 2 }),
   "projects/alpha/env/other.json": "{}",
   "projects/alpha/sessions/one/record.json": "{}",
   "colleague/NDI/colleague_0123456789abcdef0123456789abcdef/native.jsonl": "engine history",

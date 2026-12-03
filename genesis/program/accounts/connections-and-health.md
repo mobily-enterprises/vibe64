@@ -314,7 +314,8 @@ and Quick helper as Router, so a personal plan is never reached. Dispatch knows
 the lesson from the practice request scope or the practice runtime, never from
 input. Each role holds an exact selection, `null`
 (off), `{ follows: role }`, or nothing. Saves are atomic and revision-checked in
-private installation state at `ai-connections/routing.json` (schema 5);
+the editor's private state at `editor-private/ai-connections/routing.json`
+(schema 5; below the state root until 3 Dec 2026, where a session's AI writes);
 unreadable settings are preserved for recovery and older formats require the
 explicit stopped-service upgrade. Only the owner saves either setup; the team
 setup refuses personal (`ownerOnly`) selections per field. The server validates

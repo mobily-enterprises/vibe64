@@ -16,6 +16,7 @@ import { currentProjectRequestContext } from "@local/vibe64-core/server/projectR
 
 import { isPageId } from "../shared/pageLinks.js";
 import { PAGE_LIMITS } from "../shared/pageLimits.js";
+import { refreshFolder } from "./pageRefreshRecords.js";
 
 /** @typedef {import("./pageFiles.js").PageFile} PageFile */
 /** @typedef {import("./types.js").PageAuthor} PageAuthor */
@@ -343,6 +344,8 @@ function createPageStore({ now = () => new Date().toISOString() } = {}) {
       const doomed = path.join(pagesRoot, `.deleting-${pageId}-${randomBytes(4).toString("hex")}`);
       await rename(folder, doomed);
       await rm(doomed, { force: true, recursive: true });
+      // Its refresh, kept in the project's private folder (pageRefreshRecords.js), goes with it.
+      await rm(refreshFolder(folder), { force: true, recursive: true });
       return current;
     });
   }

@@ -563,7 +563,8 @@ test("routing saves are atomic, revision-checked, private and preserve unreadabl
   assert.equal(first.revision, 1);
   await assert.rejects(store.write({ owner: {}, nonOwner: {} }, 0), /another tab/);
   assert.deepEqual(await store.read(), first);
-  const file = path.join(root, "ai-connections", "routing.json");
+  // The editor's own record, in its private state (trustedSessionRecords.js).
+  const file = path.join(root, "editor-private", "ai-connections", "routing.json");
   for (const owner of [{ colleague: { follows: "junior" }, fix: { follows: "colleague" } }, { senior: { follows: "junior" } },
     { colleague: { follows: "colleague" } }, { colleague: { follows: "senior", extra: true } }, { sharedBackup: senior }]) {
     await assert.rejects(store.write({ owner, nonOwner: {} }, 1), /unsupported shape/);

@@ -423,7 +423,7 @@ test("upgrade uses explicit file completion rather than a successful-turn snapsh
 
 test("stopped-service upgrade is read-only in preflight, backs up old plans and safely retries", async t => {
   const f = await fixture(t);
-  // Plan history's upgrade runs on state from before 20261203-trusted-session-records, which kept a chat's record in
+  // Plan history's upgrade runs on state from before 20261203-trusted-records, which kept a chat's record in
   // its folder.
   t.after(enterTrustedRecordsFormerPlace());
   const systemRoot = path.join(f.root, "system");
@@ -609,7 +609,7 @@ test("offline pair conversion preserves exact legacy Markdown identities timesta
 
 test("actual paired offline publisher is read-only then backs up complete current and archived evidence before interrupted retry", async t => {
   const f = await fixture(t);
-  // Plan history's upgrade runs on state from before 20261203-trusted-session-records, which kept a chat's record in
+  // Plan history's upgrade runs on state from before 20261203-trusted-records, which kept a chat's record in
   // its folder.
   t.after(enterTrustedRecordsFormerPlace());
   const systemRoot = path.join(f.root, "system");

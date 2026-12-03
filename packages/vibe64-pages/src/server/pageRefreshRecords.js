@@ -1,13 +1,17 @@
-// A page's refresh, kept beside its versions:
+// A page's refresh: its schedule, who set it (the person each run acts as), its state and its last runs, and a command
+// refresh's script, as the agent wrote it. A session's AI writes the project's state as the editor's own account, so
+// both are kept in the project's private folder of the editor's private state (Core's trustedSessionRecords.js,
+// trustedProjectRoot), not beside the page's versions, where they were until 3 Dec 2026:
 //
-//   <project state>/pages/<page id>/refresh.json        the schedule, who set it, its state and its last runs
-//   <project state>/pages/<page id>/refresh/<script>    a command refresh's script, as the agent wrote it
+//   <private project folder>/pages/<page id>/refresh.json        (was <project state>/pages/<page id>/refresh.json)
+//   <private project folder>/pages/<page id>/refresh/<script>    (was <project state>/pages/<page id>/refresh/<script>)
 //
-// Deleting the page deletes both with it.
+// Callers name the page's own folder; refreshFolder gives the place its refresh is kept. Deleting the page deletes both.
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { serializeByKey, writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
+import { trustedProjectRoot } from "@local/vibe64-core/server/trustedSessionRecords";
 
 const REFRESH_CONTRACT = "vibe64.page-refresh.v1";
 const REFRESH_FILE = "refresh.json";
@@ -24,6 +28,16 @@ function logTail(text) {
   return value.length > LOG_LIMIT ? `…${value.slice(-LOG_LIMIT)}` : value;
 }
 
+/**
+ * Where the refresh of the page whose folder is <project state>/pages/<page id> is kept: the same page's folder in the
+ * project's private folder, or the page's own folder where the project's state has no private folder.
+ * @param {string} folder the page's folder
+ */
+function refreshFolder(folder) {
+  const trusted = trustedProjectRoot(path.dirname(path.dirname(folder)));
+  return trusted ? path.join(trusted, "pages", path.basename(folder)) : folder;
+}
+
 function createPageRefreshRecords() {
   const pending = new Map();
 
@@ -31,7 +45,7 @@ function createPageRefreshRecords() {
    * @param {string} folder the page's folder
    * @returns {Promise<object | null>}
    */
-  async function read(folder) {
+  async function readAt(folder) {
     let record;
     try {
       record = JSON.parse(await readFile(path.join(folder, REFRESH_FILE), "utf8"));
@@ -48,9 +62,9 @@ function createPageRefreshRecords() {
    * @param {string} folder
    * @param {(record: object | null) => object | null | Promise<object | null>} edit
    */
-  function change(folder, edit) {
+  function changeAt(folder, edit) {
     return serializeByKey(pending, folder, async () => {
-      const current = await read(folder);
+      const current = await readAt(folder);
       const next = await edit(current);
       if (!next) return current;
       const record = { ...next, contract: REFRESH_CONTRACT, runs: (next.runs || []).slice(-RUNS_KEPT) };
@@ -65,8 +79,8 @@ function createPageRefreshRecords() {
    * @param {object} record
    * @param {{ name: string, content: Buffer } | null} script
    */
-  function replace(folder, record, script) {
-    return change(folder, async () => {
+  function replaceAt(folder, record, script) {
+    return changeAt(folder, async () => {
       await rm(path.join(folder, SCRIPT_DIR), { force: true, recursive: true });
       if (script) {
         await mkdir(path.join(folder, SCRIPT_DIR), { recursive: true });
@@ -77,9 +91,9 @@ function createPageRefreshRecords() {
   }
 
   /** @param {string} folder */
-  function remove(folder) {
+  function removeAt(folder) {
     return serializeByKey(pending, folder, async () => {
-      const current = await read(folder);
+      const current = await readAt(folder);
       await rm(path.join(folder, REFRESH_FILE), { force: true });
       await rm(path.join(folder, SCRIPT_DIR), { force: true, recursive: true });
       return current;
@@ -91,8 +105,37 @@ function createPageRefreshRecords() {
    * @param {string} folder
    * @param {string} name
    */
-  function readScript(folder, name) {
+  function readScriptAt(folder, name) {
     return readFile(path.join(folder, SCRIPT_DIR, name));
+  }
+
+  /**
+   * change, read, readScript, remove and replace each take the page's own folder, and work where its refresh is kept.
+   * @param {string} folder
+   * @param {(record: object | null) => object | null | Promise<object | null>} edit
+   */
+  function change(folder, edit) {
+    return changeAt(refreshFolder(folder), edit);
+  }
+
+  /** @param {string} folder */
+  function read(folder) {
+    return readAt(refreshFolder(folder));
+  }
+
+  /** @param {string} folder @param {string} name */
+  function readScript(folder, name) {
+    return readScriptAt(refreshFolder(folder), name);
+  }
+
+  /** @param {string} folder */
+  function remove(folder) {
+    return removeAt(refreshFolder(folder));
+  }
+
+  /** @param {string} folder @param {object} record @param {{ name: string, content: Buffer } | null} script */
+  function replace(folder, record, script) {
+    return replaceAt(refreshFolder(folder), record, script);
   }
 
   return Object.freeze({
@@ -104,4 +147,4 @@ function createPageRefreshRecords() {
   });
 }
 
-export { createPageRefreshRecords, logTail, RUNS_KEPT };
+export { createPageRefreshRecords, logTail, refreshFolder, RUNS_KEPT };

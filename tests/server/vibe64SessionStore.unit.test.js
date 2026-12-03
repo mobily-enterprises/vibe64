@@ -537,7 +537,8 @@ for (const writeMethod of ["writeMetadataValue", "writeMetadataValueForRenewal"]
       const previous = JSON.stringify({ engineId: "codex", modelId: "gpt-6-astra" });
       const next = JSON.stringify({ engineId: "claude", modelId: "deepseek-flash" });
       await store.createSession({ sessionId: "switching", metadata: { assistant_selection: previous } });
-      const metadataRoot = store.paths("switching").metadataRoot;
+      // The session's AI is a trusted record: the store keeps it in the editor's private state (trustedSessionRecords.js).
+      const metadataRoot = store.paths("switching").trustedRecordsRoot || store.paths("switching").metadataRoot;
       let observed;
       const write = mockMetadataFileWrites(t, metadataRoot, async (originalWrite, contents, options) => {
         // Pause at the real truncate/write boundary while an ordinary reader runs.
@@ -620,7 +621,8 @@ test("failed metadata replacement preserves the saved value and removes the inco
   await withTemporaryRoot(async (targetRoot) => {
     const store = createStore(targetRoot);
     await store.createSession({ sessionId: "switching", metadata: { assistant_selection: "previous" } });
-    const metadataRoot = store.paths("switching").metadataRoot;
+    // The session's AI is a trusted record: the store keeps it in the editor's private state (trustedSessionRecords.js).
+    const metadataRoot = store.paths("switching").trustedRecordsRoot || store.paths("switching").metadataRoot;
     const write = mockMetadataFileWrites(t, metadataRoot, async (originalWrite, contents, options) => {
       await originalWrite("partial", options);
       throw Object.assign(new Error("Simulated storage failure"), { code: "ENOSPC" });
