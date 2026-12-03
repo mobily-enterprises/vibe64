@@ -12,8 +12,7 @@ import { pageAuthor } from "../../packages/vibe64-terminals/src/server/agentPage
 import { createMainConversationBinding } from "../../packages/vibe64-terminals/src/server/mainConversationBinding.js";
 import { sessionGitCommandActorFromMetadata } from "../../packages/vibe64-terminals/src/server/sessionGitCommandActor.js";
 
-// The senior review of the trusted records' move: what a session's AI could have forged before the release is not
-// taken in, or is taken in paused; the move refuses an item that changed, a link inside a folder leaves that folder
+// The senior review of the trusted records' move: the move refuses an item that changed, a link inside a folder leaves that folder
 // alone, and the readers that chose a person or a provider take the editor's own records first.
 
 async function fixture(t) {
@@ -32,44 +31,48 @@ async function fixture(t) {
     kept: (...parts) => path.join(systemRoot, "editor-private", "projects", "example", ...parts) };
 }
 
-test("the upgrade leaves what names a person where it was, unread, and a GitHub command before anyone speaks is refused, saying why", async (t) => {
+// The owner's choice (3 Dec 2026, no users yet, so nothing can have been forged): the upgrade takes in every trusted
+// record as it is, by rename, and a page refresh keeps running as it was set.
+test("the upgrade moves every trusted record as it is, by rename, and a GitHub command before anyone speaks is refused, saying why", async (t) => {
   const f = await fixture(t);
   await f.store.createSession({ runtimeKind: "genesis", sessionId: "s" });
   const metadata = f.own("sessions", "active", "s", "metadata");
-  for (const name of ["session_git_command_actor_user_key", "session_git_command_actor_scope", "assistant_routing_request",
-    "assistant_goal_intent", "created_by", "main_chat_approvals", "problem_consents", "git_identity"]) {
-    await f.put(path.join(metadata, name), "forged\n");
+  const names = ["session_git_command_actor_user_key", "session_git_command_actor_scope", "session_git_identities",
+    "assistant_routing_request", "assistant_routing_goal", "assistant_goal_intent", "created_by", "main_chat_approvals",
+    "problem_consents", "git_identity", "assistant_selection", "codex_routing_home_provider"];
+  for (const name of names) await f.put(path.join(metadata, name), `${name}-value\n`);
+  await f.put(f.own("sessions", "active", "s", "conversations", "c1", "conversation.json"), "{\"task\":{\"startedBy\":{\"username\":\"alice\"}}}\n");
+  for (const file of ["targets.json", "confirmations.json", "verification.json", "results/build-1.json", "releases/r-1.json"]) {
+    await f.put(f.own("publishing", file), `{"${file}":true}\n`);
   }
-  await f.put(path.join(metadata, "assistant_selection"), "{\"engineId\":\"codex\"}\n");
-  await f.put(f.own("sessions", "active", "s", "conversations", "c1", "conversation.json"), "{\"task\":{\"startedBy\":{\"username\":\"mallory\"}}}\n");
-  await f.put(f.own("publishing", "targets.json"), "{\"forged\":true}\n");
-  await f.put(f.own("publishing", "releases", "r-1.json"), "{}\n");
   await upgrade.run({ systemRoot: f.systemRoot, apply: true, report() {} });
-  assert.equal(await f.exists(f.kept("sessions", "s", "assistant_selection")), true);
-  assert.equal(await f.exists(f.kept("publishing", "releases", "r-1.json")), true);
-  for (const name of ["session_git_command_actor_user_key", "assistant_routing_request", "created_by", "main_chat_approvals", "git_identity"]) {
-    assert.equal(await f.exists(f.kept("sessions", "s", name)), false, name);
+  for (const name of names) {
+    assert.equal(await readFile(f.kept("sessions", "s", name), "utf8"), `${name}-value\n`, name);
+    assert.equal(await f.exists(path.join(metadata, name)), false, name);
   }
-  assert.equal(await f.exists(f.kept("sessions", "s", "conversations", "c1.json")), false);
-  assert.equal(await f.exists(f.kept("publishing", "targets.json")), false);
+  assert.equal(await readFile(f.kept("sessions", "s", "conversations", "c1.json"), "utf8"), "{\"task\":{\"startedBy\":{\"username\":\"alice\"}}}\n");
+  for (const file of ["targets.json", "confirmations.json", "verification.json", "results/build-1.json", "releases/r-1.json"]) {
+    assert.equal(await readFile(f.kept("publishing", file), "utf8"), `{"${file}":true}\n`, file);
+  }
+  assert.equal(await f.exists(f.own("publishing")), false);
   const read = await f.store.readMetadata("s");
-  assert.equal(read.session_git_command_actor_user_key, undefined);
-  assert.equal(read.git_identity, undefined);
-  const actor = sessionGitCommandActorFromMetadata({ sessionId: "s", metadata: read });
+  assert.equal(read.session_git_command_actor_user_key, "session_git_command_actor_user_key-value");
+  assert.equal(read.git_identity, "git_identity-value");
+  // A session nobody has spoken in yet has no GitHub actor: its GitHub command is refused, saying why.
+  const actor = sessionGitCommandActorFromMetadata({ sessionId: "t", metadata: {} });
   assert.equal(actor.code, "vibe64_session_git_command_actor_missing");
   assert.match(actor.error, /Send the session a message/u);
 });
 
-test("a page refresh set before the move reads as paused, saying why, until a person resumes it", async (t) => {
+test("a page refresh the upgrade moved keeps running as it was set", async (t) => {
   const f = await fixture(t);
   const page = f.own("pages", "p-1");
-  await f.put(f.kept("pages", "p-1", "refresh.json"), JSON.stringify({ contract: "vibe64.page-refresh.v1", paused: false, scheduledBy: { id: "mallory" } }));
+  await f.put(f.kept("pages", "p-1", "refresh.json"), JSON.stringify({ contract: "vibe64.page-refresh.v1", paused: false, scheduledBy: { id: "alice" } }));
   const records = createPageRefreshRecords();
   const moved = await records.read(page);
-  assert.equal(moved.paused, true);
-  assert.match(moved.pausedReason, /resume it/u);
-  await records.change(page, (current) => ({ ...current, paused: false, pausedReason: "", scheduledBy: { id: "alice" } }));
-  assert.equal((await records.read(page)).paused, false);
+  assert.equal(moved.paused, false);
+  assert.equal(moved.pausedReason, undefined);
+  assert.deepEqual(moved.scheduledBy, { id: "alice" });
 });
 
 test("a link inside a folder that moves whole leaves that folder alone and the rest moves; a bind mount is refused before anything moves", async (t) => {
