@@ -78,7 +78,9 @@ test("a page refresh the upgrade moved keeps running as it was set", async (t) =
 test("a link inside a folder that moves whole leaves that folder alone and the rest moves; a bind mount is refused before anything moves", async (t) => {
   const f = await fixture(t);
   await f.put(f.own("pages", "p-1", "refresh", "run.sh"), "echo\n");
-  await symlink("/etc/hostname", f.own("pages", "p-1", "refresh", "planted"));
+  // A link to a file outside the state, which the test makes in its own folder.
+  await f.put(path.join(f.root, "outside", "secret"), "outside\n");
+  await symlink(path.join(f.root, "outside", "secret"), f.own("pages", "p-1", "refresh", "planted"));
   await f.put(f.own("pages", "p-2", "refresh", "run.sh"), "echo\n");
   await f.put(f.own("publishing", "releases", "r-1.json"), "{}\n");
   await link(f.own("publishing", "releases", "r-1.json"), f.own("publishing", "second-name"));
