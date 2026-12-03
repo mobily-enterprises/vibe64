@@ -1428,6 +1428,29 @@ test("the AI's commits never take a name from config the AI can write: without t
   });
 });
 
+// One account, one person (a laptop): the AI runs as the person, so their own Git config, as Git reads it in that
+// repository, names its commits, as it names Save's.
+test("on a single account the AI's commits name the person's own Git name and email, never a stand-in", async () => {
+  await withTemporaryRoot(async (root) => {
+    const session = githubSession(root, "single-account");
+    session.metadata.session_git_command_actor_scope = "local";
+    const cwd = session.metadata.source_path;
+    await mkdir(cwd, { recursive: true });
+    const globalConfig = path.join(root, "home.gitconfig");
+    await writeFile(globalConfig, "[user]\n\tname = Laptop Person\n\temail = laptop@example.test\n");
+    const service = serviceForSession(session, {
+      env: { ...process.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1", HOME: root },
+      runGatewayCommand: runVibe64Command
+    });
+    const result = await service.run({ args: ["commit", "--allow-empty", "-m", "x"], command: "git", runsLocally: true, sessionId: session.sessionId });
+    assert.equal(result.ok, true, result.error);
+    const config = Object.fromEntries(result.local.config);
+    assert.deepEqual([config["author.name"], config["author.email"], config["committer.name"], config["committer.email"]],
+      ["Laptop Person", "laptop@example.test", "Laptop Person", "laptop@example.test"]);
+    assert.deepEqual(JSON.parse(session.metadata.session_git_identities), [{ email: "laptop@example.test", name: "Laptop Person" }]);
+  });
+});
+
 // Node's process.stdin makes a pipe non-blocking, for every process sharing it; Git that replaced the wrapper would
 // leave it so, and the shell's next command would find its input "temporarily unavailable".
 test("real Git leaves a stdin it shares with the shell's next command as it found it", async () => {

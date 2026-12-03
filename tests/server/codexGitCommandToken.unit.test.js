@@ -43,8 +43,9 @@ function githubSession(root) {
   };
 }
 
-function serviceForSession(session, runGatewayCommand) {
+function serviceForSession(session, runGatewayCommand, options = {}) {
   return createCodexGitCommandService({
+    ...options,
     env: process.env,
     logger: silentLogger,
     project: {
@@ -227,7 +228,7 @@ test("only Git commands that reach GitHub carry the token; the rest are real Git
 });
 
 // The session's source served by a stand-in GitHub (githubTokenTransportFixture.js), through the AI's managed Git.
-async function tokenTransportFixture(root) {
+async function tokenTransportFixture(root, serviceOptions = {}) {
   const session = githubSession(root);
   const source = session.metadata.source_path;
   const fixture = await githubTokenTransportFixture(root, source);
@@ -235,7 +236,7 @@ async function tokenTransportFixture(root) {
   const service = serviceForSession(session, async (request) => {
     calls.push(request);
     return isTokenRead(request) ? { exitCode: 0, ok: true, stdout: `${TOKEN}\n` } : fixture.runGateway(request);
-  });
+  }, serviceOptions);
   const run = (args, { command = "git", env = {} } = {}) => service.run({ args, command, cwd: source, env, runsLocally: true, sessionId: session.sessionId });
   return { ...fixture, calls, root, run, session, source };
 }
@@ -321,6 +322,24 @@ test("a push with the token refuses --no-verify, which would skip its check, bef
     const skipped = await fixture.run(["push", "--no-verify", "origin", "HEAD:main"]);
     assert.equal(skipped.code, REFUSED);
     assert.match(skipped.error, /--no-verify/u);
+    assert.equal(await remoteBranches(fixture), before);
+  });
+});
+
+// Git skips a hook it cannot run and pushes unchecked, so Vibe64 stops such a push before it starts.
+test("a push with the token stops before anything runs when its check cannot run", async () => {
+  await withTemporaryRoot(async (root) => {
+    const hooks = path.join(root, "unrunnable-hooks");
+    await mkdir(hooks);
+    await writeFile(path.join(hooks, "pre-push"), "#!/bin/sh\nexit 0\n", { mode: 0o644 });
+    const fixture = await tokenTransportFixture(root, { pushCheckHooksDir: hooks });
+    await gitAs(fixture, fixture.source, ["commit", "--quiet", "--allow-empty", "-m", "fixture"]);
+    const before = await remoteBranches(fixture);
+    fixture.calls.length = 0;
+    const result = await fixture.run(["push", "origin", "HEAD:main"]);
+    assert.equal(result.ok, false, "pushed");
+    assert.equal(result.code, "vibe64_codex_git_command_push_identity_refused");
+    assert.equal(fixture.calls.some((request) => request.args.includes("push")), false, "no push ran");
     assert.equal(await remoteBranches(fixture), before);
   });
 });
