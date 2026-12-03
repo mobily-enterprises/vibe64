@@ -104,6 +104,11 @@ test("an app on another Capacitor major is refused with the steps that move it, 
   const jskit = await pluginsOf({ "@capacitor/core": "8.5.3", "@jskit-ai/mobile-capacitor": "0.2.0" });
   assert.match(jskit, /The app uses JSKIT's @jskit-ai\/mobile-capacitor, whose update moves it: run npm run jskit:update where its package\.json is/u);
   assert.match(jskit, /it refuses the app and lists each step that moves it to Capacitor 9, starting with npx cap migrate; follow them, then save\./u);
+  const halfMoved = lockfile({ dependencies: { "@capacitor/core": "9.0.0", "@capacitor/haptics": "8.0.2" } });
+  halfMoved.packages["node_modules/@capacitor/haptics"].peerDependencies = { "@capacitor/core": ">=8.0.0" };
+  const halfSource = await sourceWith(t, canaryFiles({ dependencies: { "@capacitor/core": "9.0.0", "@capacitor/haptics": "8.0.2" }, lock: halfMoved }));
+  const half = await gatherAndroidFacts({ baseEnvironment: process.env, sourceRoot: halfSource, packaging, packageIds: ["app"], toolchains: {} });
+  assert.match(half.packages[0].plugins.join(" "), /@capacitor\/haptics 8\.0\.2 \(built for Capacitor 8\)\. Where its package\.json is, run npm install @capacitor\/haptics@\^9\.0\.0, then save\./u);
   const newer = await pluginsOf({ "@capacitor/core": "10.0.0" });
   assert.match(newer, /Vibe64 builds apps with Capacitor 9\.0\.0 and cannot build a Capacitor 10 app yet: keep the app on Capacitor 9\./u);
 });

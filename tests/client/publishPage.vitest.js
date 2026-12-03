@@ -138,6 +138,14 @@ it("walks a phone target through tools, install key and recovery kit before it o
   expect(fresh).toContain("Recovery kit");
   expect(fresh).not.toContain("Install on phone");
 
+  const sdkSaid = "sdkmanager finished without installing platforms;android-37.0 into /tools/android-sdk.";
+  const unfinished = await render(AndroidSideloadCard, {
+    target,
+    toolchains: { java: { ready: true }, androidSdk: { ready: false }, install: { status: "failed", message: sdkSaid } }
+  });
+  expect(unfinished, "a download that left a part out says so, and the tools stay not ready").toContain(`The download did not finish: ${sdkSaid}`);
+  expect(unfinished).not.toContain("Java and the Android SDK are ready.");
+
   const tools = { java: { ready: true }, androidSdk: { ready: true } };
   const keyed = { ...target, settings: { certificateSha256: "ab".repeat(32) }, installKey: { ...installKey, exists: true } };
   const uncovered = await render(AndroidSideloadCard, { target: keyed, toolchains: tools });

@@ -3,7 +3,7 @@
 // downloads keep nothing that fails its pinned checksum.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile, readdir, readlink, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, readlink, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { deflateRawSync } from "node:zlib";
@@ -67,6 +67,35 @@ test("installing the SDK refuses without the person's acceptance of the current 
   await attempt({ id: "android-sdk-preview-license", hash, acceptedBy: "ada", acceptedAt: "2026-10-23T00:00:00Z" }, notAccepted);
   await attempt({ id: "android-sdk-license", hash, acceptedBy: "", acceptedAt: "2026-10-23T00:00:00Z" }, "VIBE64_PUBLISH_LICENCE_ACCEPTANCE_INCOMPLETE");
   assert.deepEqual(await readdir(directory), []);
+});
+
+// An SDK folder whose pinned command-line tools are already downloaded and unpacked, so an install runs only sdkmanager.
+async function sdkWithTools(t) {
+  const directory = await temporaryFolder(t, "vibe64-sdk-install-");
+  await mkdir(path.join(directory, "downloads"), { recursive: true });
+  await writeFile(path.join(directory, "downloads", "commandlinetools-linux-16111833_latest.zip"), "zip");
+  await mkdir(path.join(directory, "cmdline-tools", "latest", "bin"), { recursive: true });
+  return directory;
+}
+
+test("an sdkmanager run that leaves a package out fails the install with what it said, never ready", async (t) => {
+  const directory = await sdkWithTools(t);
+  const javaHome = (await fakeToolchains(await temporaryFolder(t, "vibe64-fake-tools-"))).javaHome;
+  const licence = licenceFromRepository(REPOSITORY);
+  const acceptance = { id: licence.id, hash: licence.hash, acceptedBy: "ada", acceptedAt: "2026-12-03T00:00:00Z" };
+  await assert.rejects(
+    installAndroidSdk(
+      { baseEnvironment: process.env, directory, javaHome, acceptance, platform: "linux-x64", repositoryUrl: "https://repo.invalid/r.xml" },
+      {
+        fetchImpl: fetchStub({ "https://repo.invalid/r.xml": REPOSITORY }),
+        runCommand: async () => ({ ok: true, exitCode: 0, stdout: "Skipping following packages as the license is not accepted:\nAndroid SDK Platform 37.0\n", stderr: "" })
+      }
+    ),
+    (error) => error.code === "VIBE64_PUBLISH_SDK_INSTALL_INCOMPLETE" &&
+      error.message === `sdkmanager finished without installing platforms;android-37.0, build-tools;36.0.0 into ${directory}.` &&
+      /Skipping following packages as the license is not accepted/u.test(error.details.output)
+  );
+  assert.equal((await describeAndroidSdk({ androidHome: directory })).ok, false);
 });
 
 test("downloads land only when their pinned checksum matches", async (t) => {

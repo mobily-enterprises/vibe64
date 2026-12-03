@@ -120,6 +120,59 @@ test("a lockfile that disagrees with package.json, or none at all, blocks the sh
   assert.throws(() => nextVersionCode(2_100_000_000), /below 2,100,000,000/u);
 });
 
+// The canary on Capacitor 9 with more packages: each { version, peer, dev } goes into package.json and its lockfile.
+function canaryWith(packages) {
+  const dependencies = { "@capacitor/core": "9.0.0" };
+  const devDependencies = { vite: "8.3.5" };
+  for (const [name, { version, dev }] of Object.entries(packages)) (dev ? devDependencies : dependencies)[name] = version;
+  const lock = lockfile({ dependencies });
+  for (const [name, { version, peer, dev }] of Object.entries(packages)) {
+    lock.packages[`node_modules/${name}`] = { version, license: "MIT", ...(dev ? { dev: true } : {}), ...(peer ? { peerDependencies: { "@capacitor/core": peer } } : {}) };
+  }
+  const files = canaryFiles({ dependencies, lock });
+  files["package.json"] = `${JSON.stringify({ ...JSON.parse(files["package.json"]), devDependencies }, null, 2)}\n`;
+  return files;
+}
+
+test("a Capacitor package or plugin built for another Capacitor major blocks the shell, with the npm commands that move it", async (t) => {
+  const { app, web } = appEntries(packagingFor());
+  const shellOf = async (files) => {
+    const source = await temporaryFolder(t, "vibe64-shell-majors-");
+    await writeTree(source, files);
+    return generateShell({ sourceRoot: source, entry: app, content: web, version: "1.4.2", versionCode: 1 });
+  };
+  const refused = await shellOf(canaryWith({
+    "@capacitor/haptics": { version: "8.0.2", peer: ">=8.0.0" },
+    "@capacitor/inappbrowser": { version: "4.0.2", peer: ">=8.0.0" },
+    "capacitor-plugin-foo": { version: "2.1.0", peer: "^8.0.0" },
+    "@capacitor/cli": { version: "8.5.3", dev: true },
+    "@capacitor/assets": { version: "3.0.5", dev: true }
+  })).catch((error) => error);
+  assert.equal(refused.code, "VIBE64_PUBLISH_SHELL_PLUGINS_INVALID");
+  assert.equal(
+    refused.message,
+    "Capacitor packages the app installs are not on Capacitor 9, which Vibe64 builds apps with (9.0.0): " +
+      "@capacitor/haptics 8.0.2 (built for Capacitor 8), @capacitor/inappbrowser 4.0.2 (built for Capacitor 8), " +
+      "capacitor-plugin-foo 2.1.0 (built for Capacitor 8), @capacitor/cli 8.5.3 (Capacitor 8). Where its package.json is, run " +
+      "npm install @capacitor/haptics@^9.0.0 @capacitor/inappbrowser@latest capacitor-plugin-foo@latest, then " +
+      "npm install --save-dev @capacitor/cli@^9.0.0, then save. Preflight checks again that each plugin is built for " +
+      "Capacitor 9: its @capacitor/core peer starts at 9.0.0."
+  );
+
+  const built = await shellOf(canaryWith({
+    "@capacitor/haptics": { version: "9.0.0", peer: ">=9.0.0" },
+    "@capacitor/inappbrowser": { version: "5.0.0", peer: ">=9.0.0" },
+    "capacitor-plugin-span": { version: "3.0.0", peer: "^7.0.0 || ^8.0.0 || ^9.0.0" },
+    "capacitor-plugin-bounded": { version: "1.2.0", peer: ">=8.0.0 <10.0.0" },
+    "capacitor-plugin-any": { version: "0.4.0", peer: "*" },
+    "@capacitor/cli": { version: "9.0.0", dev: true },
+    "@capacitor/assets": { version: "3.0.5", dev: true }
+  }));
+  assert.deepEqual(built.plugins.map(({ name }) => name), [
+    "@capacitor/haptics", "@capacitor/inappbrowser", "capacitor-plugin-any", "capacitor-plugin-bounded", "capacitor-plugin-span"
+  ]);
+});
+
 test("the Android project patch sets the app's facts and fails loudly on template drift", () => {
   const spec = {
     applicationId: "dev.vibe64.canary.notes",
