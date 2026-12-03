@@ -168,7 +168,10 @@ function createSessionGitIdentities({ answeredAuthors, env, logger, now = Date.n
     return rememberedPeople(await store.readMetadataValue(sessionId, SESSION_GIT_IDENTITIES_METADATA_NAME));
   }
 
-  return Object.freeze({ current, people });
+  return Object.freeze({
+    current,
+    people
+  });
 }
 
 /** The pushes a `git push --dry-run --porcelain` lists: each local source and the remote's old commit, where known. */

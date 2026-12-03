@@ -530,8 +530,8 @@ function createCodexGitCommandService({
       stage = "local";
       const plan = localGitPlan({ cwd: commandCwd, identity, place: placed.place, placedEnv: placed.env, readRoots: placed.readRoots });
       if (!plan.git) {
-        return finish(commandFailure("Vibe64 found no Git program on this computer.", "vibe64_codex_git_command_git_missing",
-          { exitCode: 127 }), { ...actor, cwd: commandCwd });
+        const missing = commandFailure("Vibe64 found no Git program on this computer.", "vibe64_codex_git_command_git_missing", { exitCode: 127 });
+        return finish(missing, { ...actor, cwd: commandCwd });
       }
       return finish({ exitCode: 0, local: plan, ok: true }, { ...actor, cwd: commandCwd, runsInSession: true });
     };
