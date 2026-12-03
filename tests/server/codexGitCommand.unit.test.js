@@ -1413,6 +1413,29 @@ test("-C and --git-dir from the source no longer take the session's GitHub token
   });
 });
 
+// A terminal started as root links /usr/local/bin/git to its session's wrapper; real Git found there would answer
+// itself for ever.
+test("the Git the editor names as real Git is never a session's wrapper, even linked first on its PATH", async () => {
+  await withTemporaryRoot(async (root) => {
+    const wrapper = path.join(root, "attachments", "codex-git-command", "0123456789abcdef", "git");
+    await mkdir(path.dirname(wrapper), { recursive: true });
+    await writeFile(wrapper, "#!/bin/sh\necho wrapper\n", { mode: 0o755 });
+    const linked = path.join(root, "local-bin");
+    await mkdir(linked);
+    await symlink(wrapper, path.join(linked, "git"));
+    const module = new URL("../../packages/vibe64-terminals/src/server/codexGitCommandLocal.js", import.meta.url).href;
+    const found = await runProcessWithInput(process.execPath, ["--input-type=module", "-e",
+      `const { realGitPath } = await import(${JSON.stringify(module)}); process.stdout.write(realGitPath());`], {
+      cwd: root,
+      env: { ...process.env, PATH: `${linked}${path.delimiter}${process.env.PATH}` }
+    });
+    assert.equal(found.exitCode, 0, found.stderr);
+    assert.ok(path.isAbsolute(found.stdout), found.stdout);
+    assert.notEqual(await realpath(found.stdout), await realpath(wrapper));
+    assert.match((await runProcessWithInput(found.stdout, ["--version"], { cwd: root })).stdout, /^git version /u);
+  });
+});
+
 // Real Git through the wrapper: the commit names the person the editor answers with, over the repository's own
 // config and the names the shell had from when its assistant started.
 test("the AI's commit through the wrapper names the person who last spoke, whatever the repository or the shell says", async () => {

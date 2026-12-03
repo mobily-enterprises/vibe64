@@ -384,6 +384,7 @@ function commandEnvironment({
 }
 
 export {
+  CODEX_GIT_COMMAND_DIR_NAME,
   CODEX_GIT_COMMAND_HEALTH_TIMEOUT_MS,
   CODEX_GIT_COMMAND_WRAPPER_NAMES,
   commandEnvironment,

@@ -6,10 +6,11 @@
 // It reaches nothing the session's other commands cannot: they run as the same account (the AI's shell is the
 // editor's own account, the workspace daemon on a managed host), and no credential of the session's ever reaches it.
 
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { runtimePackBinPaths } from "@local/vibe64-execution/server";
+import { CODEX_GIT_COMMAND_DIR_NAME } from "./codexGitCommandWrappers.js";
 
 // The names the AI's shell has from when its assistant started: in the source and its copies the editor's identity
 // replaces them, as the editor's own Git ignored them there before.
@@ -19,19 +20,22 @@ const SYSTEM_BIN_DIRECTORIES = Object.freeze(["/usr/local/bin", "/usr/bin", "/bi
 let foundGit = "";
 
 /**
- * The Git binary the editor itself runs: the host's Git runtime pack, else the first on the editor's own PATH (which
- * no session wrapper is on). An agent's PATH may hold a guard that refuses Git for an undeclared runtime, so the wrapper
- * never searches its own.
+ * The Git binary the editor itself runs, where it really is: the host's Git runtime pack, else the first on the
+ * editor's own PATH (which no session wrapper is on). An agent's PATH may hold a guard that refuses Git for an
+ * undeclared runtime, so the wrapper never searches its own. A session's wrapper is never Git, wherever a link to it
+ * lies (a terminal started as root links /usr/local/bin/git to its own): one would answer itself for ever.
  */
 function realGitPath() {
   if (foundGit) return foundGit;
   const directories = [...runtimePackBinPaths("git"), ...String(process.env.PATH || "").split(path.delimiter), ...SYSTEM_BIN_DIRECTORIES];
   for (const directory of directories) {
     if (!path.isAbsolute(directory)) continue;
-    const candidate = path.join(directory, "git");
     try {
+      const candidate = realpathSync(path.join(directory, "git"));
       accessSync(candidate, constants.X_OK);
-      if (statSync(candidate).isFile()) return (foundGit = candidate);
+      if (statSync(candidate).isFile() && !candidate.split(path.sep).includes(CODEX_GIT_COMMAND_DIR_NAME)) {
+        return (foundGit = candidate);
+      }
     } catch {
       // Not here; the next folder.
     }
