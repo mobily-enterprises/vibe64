@@ -2170,7 +2170,7 @@ test("temporary canonical facade uses the original logical record, actions, stre
         assert.deepEqual(input, { projectSlug: project.slug, sessionId: "one" });
         return { actor: { id: user.username }, user, project };
       }
-      actionCalls.push({ actionId, input });
+      actionCalls.push({ actionId, input, context });
       return actionById(definitions, actionId).execute(input, { ...context, vibe64Action: { user, project } });
     } };
     const originalStart = f.sessionAgent.startConversationTurn;
@@ -2288,6 +2288,12 @@ test("temporary canonical facade uses the original logical record, actions, stre
     assert.equal(f.native.starts, 1);
     readFailure = false;
     await browser.cancel();
+    // The Stop's action relays the stop JSKIT gave the chat's command (who or what, and when), never input; the saved
+    // request records it for the card that says who stopped it.
+    const stopCall = actionCalls.find(call => call.actionId === ACTION_STOP_TEMPORARY_CONVERSATION);
+    assert.deepEqual(Object.keys(stopCall.input).sort(), ["conversationId", "projectSlug", "sessionId"]);
+    assert.equal(typeof stopCall.context.conversationStop.stopped.at, "string");
+    assert.equal(stopCall.context.conversationStop.stopped.by, "application", "this chat's handle names no signed-in person");
     await browser.select({ assistantRouting: { mode: "junior" } });
     assert.equal(f.native.starts, 1);
     assert.equal((await f.store.readConversationLog({ sessionId: "one", conversationId: "chat" })).length, 1);

@@ -12,6 +12,7 @@ import {
 } from "./assistantRoutingRequests.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
+import { conversationStopFields } from "./conversationStop.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").AssistantRoutingState} AssistantRoutingState */
@@ -25,11 +26,14 @@ import { doNothing } from "@local/vibe64-core/shared/doNothing";
  * person's answer, which Stop ends instead of answering it. True when no turn of its own is left to interrupt: it was
  * not yet sent, or its turn ended asking the person.
  * @param {object} state the saved routing request
+ * @param {{ by: string, name?: string, at: string }} stoppedBy who or what stopped it, and when (conversationStopFields),
+ *   which the next-step card words on the viewer's own clock
  */
-function markStopped(state) {
+function markStopped(state, stoppedBy) {
   const unsent = ["routing", "pending", "failed"].includes(state.delivery) && !state.attemptedMessageId;
   const asked = state.awaitingAnswer === true;
   state.stopped = true;
+  state.stoppedBy = stoppedBy;
   state.status = "waiting";
   delete state.outcome;
   delete state.awaitingAnswer;
@@ -122,7 +126,7 @@ function createAssistantRoutingCancellation({
           finished = task.finished.promise;
         }
         if (!state) return false;
-        const pending = markStopped(state);
+        const pending = markStopped(state, conversationStopFields(routingOptions));
         await records.save(context, state);
         if (!task && state.helper) {
           await records.releaseHelper(context, state);
@@ -223,7 +227,7 @@ function createAssistantRoutingCancellation({
     await store.mutateSession(sessionId, async () => {
       state = await read(store, sessionId);
       if (!state) return;
-      pending = markStopped(state);
+      pending = markStopped(state, conversationStopFields(routingOptions));
       for (const messageId of assistantWorkflowMessageIds(state)) {
         routingState.stopping.add(records.cancelKey(sessionId, context, messageId));
       }

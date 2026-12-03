@@ -92,7 +92,7 @@ it("can continue a stopped first implementation without an existing follow-up", 
   const value = request("implementation", "accepted", { stopped: true, followup: null, error: "Paused at your request." });
   expect(assistantNextStep({ request: value }).primary.kind).toBe("continue");
   const html = await render(value); expect(html).toMatch(CONTINUE); expect(html).toContain("Paused at your request.");
-  expect(html).toContain("You stopped it."); expect(html).not.toMatch(STOP);
+  expect(html).toContain("It was stopped."); expect(html).not.toMatch(STOP);
 });
 
 it("offers Implement plan and View plan only for a saved active plan at the waiting planning stage", async () => {
@@ -251,7 +251,7 @@ it("shows every status on one line, cut with an ellipsis, with a tooltip of the 
   // Continue, a stopped plan's passes, and a plan waiting for Implement plan.
   const steps = [implementing,
     { state: "plan", icon: "$checklist", headline, supporting: "", next: "" },
-    { state: "paused", icon: "$pending", headline: `Item 3 of 6, ${LONG_TITLE} paused`, supporting: "You stopped it. Continue carries it on.",
+    { state: "paused", icon: "$pending", headline: `Item 3 of 6, ${LONG_TITLE} paused`, supporting: "It was stopped. Continue carries it on.",
       next: "", primary: { kind: "passes", label: "Continue", enabled: true, waits: "", progress: "" }, secondary: { kind: "stop", label: "Stop" } },
     { state: "passes-stopped", icon: "$pending", headline: "Passes stopped at Security pass (whole app)", supporting: "1 pass left.", next: "" },
     { state: "plan-ready", icon: "$checklist", headline: "Plan ready", supporting: `Implement plan starts item 1 of 6, ${LONG_TITLE}.`, next: "",

@@ -278,9 +278,11 @@ function workPlanPausedStep(request) {
   if (request?.planAwaitsApproval) return null;
   if (request?.planPaused) return request.planPaused;
   if (request?.stopped !== true) return null;
-  if (request.stage === "pass") return { stage: "pass", ...(request.pass?.item ? { title: request.pass.title, item: request.pass.item } : {}) };
-  if (request.stage === "implementation") return { stage: "implementation" };
-  return request.stage === "review" && request.planInvolved === true ? { stage: "review" } : null;
+  // Who stopped it, and when, stays with the pause for the card that says so (assistantNextStep).
+  const by = request.stoppedBy ? { stoppedBy: request.stoppedBy } : {};
+  if (request.stage === "pass") return { stage: "pass", ...(request.pass?.item ? { title: request.pass.title, item: request.pass.item } : {}), ...by };
+  if (request.stage === "implementation") return { stage: "implementation", ...by };
+  return request.stage === "review" && request.planInvolved === true ? { stage: "review", ...by } : null;
 }
 
 /**

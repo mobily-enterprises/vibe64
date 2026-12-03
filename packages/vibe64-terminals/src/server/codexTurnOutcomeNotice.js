@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
+import { utcClock } from "../shared/turnInterruptionText.js";
+import { turnStopNoticeText } from "../shared/turnStopText.js";
 
 const CODEX_TURN_OUTCOME = Object.freeze({
   PROVIDER_FAILURE: "provider_failure",
@@ -18,7 +20,7 @@ const CODEX_TURN_OUTCOME_MESSAGES = Object.freeze({
   [CODEX_TURN_OUTCOME.SERVICE_RESTART]:
     "Codex was interrupted by a Vibe64 restart before it could finish. Saved file changes remain; send a message to continue.",
   [CODEX_TURN_OUTCOME.USER_CANCELLED]:
-    "You stopped Codex before it finished. Saved file changes remain; send a message to continue.",
+    "Codex was stopped before it finished. Saved file changes remain; send a message to continue.",
   [CODEX_TURN_OUTCOME.CONTROL_RECONFIGURATION]:
     "Codex was interrupted while Vibe64 restored its controls. Saved file changes remain; send a message to continue.",
   [CODEX_TURN_OUTCOME.INTERRUPTED]:
@@ -41,10 +43,39 @@ function codexAppServerResultDeliveryFailureMessage({
   return `Codex completed, but Vibe64 could not process its response: ${normalizedError}${punctuation}`;
 }
 
+// What JSKIT's stop says (its conversationStop), by the turn outcome it gives that stop's kind: a person's Stop ends the
+// turn user_cancelled, the application's or its time limit interrupted, the application's shutdown service_restart. A
+// stopped turn's detail is that stop's sentence alone; who and when are the notice's fields (vibe64TurnStop).
+const STOP_SENTENCES = Object.freeze({
+  [CODEX_TURN_OUTCOME.USER_CANCELLED]: { "Stopped by someone.": { by: "person" } },
+  [CODEX_TURN_OUTCOME.INTERRUPTED]: {
+    "Stopped by the application.": { by: "application" },
+    "The conversation request exceeded its time limit.": { by: "timeLimit" }
+  },
+  [CODEX_TURN_OUTCOME.SERVICE_RESTART]: { "Stopped when the application shut down.": { by: "shutdown" } }
+});
+
+/**
+ * The stop a turn's outcome and detail say, with when the notice records it, or null when the turn ended otherwise.
+ * @param {string} outcome
+ * @param {string} detail
+ * @param {string} at
+ * @returns {{ by: string, name?: string, at: string } | null}
+ */
+function codexTurnStop(outcome = "", detail = "", at = new Date().toISOString()) {
+  const sentence = normalizeText(detail);
+  const known = STOP_SENTENCES[normalizeText(outcome)]?.[sentence];
+  if (known) return { ...known, at };
+  const named = normalizeText(outcome) === CODEX_TURN_OUTCOME.USER_CANCELLED ? /^Stopped by (.+)\.$/u.exec(sentence) : null;
+  return named && !named[1].includes("@") ? { by: "person", name: named[1], at } : null;
+}
+
 function codexTurnOutcomeNoticeMessage(outcome = "", detail = "", options = {}) {
   const {
     usageLimitExceeded = false
   } = options;
+  const stop = codexTurnStop(outcome, detail, options.at);
+  if (stop) return turnStopNoticeText(stop, utcClock);
   const normalizedOutcome = normalizeText(outcome);
   const message = CODEX_TURN_OUTCOME_MESSAGES[normalizedOutcome] ||
     "Codex could not finish. Saved file changes remain; send a message to continue.";
@@ -94,9 +125,13 @@ async function writeCodexTurnOutcomeNotice({
       written: false
     };
   }
+  // A stop's notice keeps who and when as its fields, which the chat words again on the viewer's own clock.
+  const at = new Date().toISOString();
+  const stop = codexTurnStop(outcome, detail, at);
   const turn = await store.writeConversationSystemMessage(normalizedSessionId, {
     messageId,
-    text: codexTurnOutcomeNoticeMessage(outcome, detail, { usageLimitExceeded })
+    text: codexTurnOutcomeNoticeMessage(outcome, detail, { usageLimitExceeded, at }),
+    ...(stop ? { data: { vibe64TurnStop: stop } } : {})
   });
   if (!turn) {
     return {
@@ -122,7 +157,7 @@ async function writeCodexTurnOutcomeNotice({
   };
 }
 
-const __testables = Object.freeze({ codexTurnOutcomeNoticeMessage, codexTurnOutcomeNoticeMessageId });
+const __testables = Object.freeze({ codexTurnOutcomeNoticeMessage, codexTurnOutcomeNoticeMessageId, codexTurnStop });
 
 export {
   codexAppServerResultDeliveryFailureMessage,

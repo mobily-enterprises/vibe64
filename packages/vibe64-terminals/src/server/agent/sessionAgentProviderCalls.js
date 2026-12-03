@@ -219,6 +219,9 @@ function createSessionAgentProviderCalls({
       runtime: operationOptions.runtime || null,
       ...(method === "sendMessage" && operationOptions.browserAuthority
         ? { browserAuthority: operationOptions.browserAuthority } : {}),
+      // The stop JSKIT gave a host command's cancel, which the stop relays as it is (conversationStop.js).
+      ...(method === "stopConversation" && operationOptions.conversationStop
+        ? { conversationStop: operationOptions.conversationStop } : {}),
       routingConversationId: operationOptions.routingConversationId || "",
       session: operationOptions.session || null,
       sessionId: toText(sessionId),

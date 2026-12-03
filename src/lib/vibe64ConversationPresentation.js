@@ -3,6 +3,7 @@ import { parseIntegrationSetupRequest, vibe64AssistantSelectionLabel } from "@lo
 import { learningGuidancePresentation } from "@local/vibe64-training/shared/learning-guidance";
 import { conversationAttribution } from "@/lib/vibe64ConversationAttribution.js";
 import { thinkingMessagesPresentation } from "@/lib/vibe64ThinkingPresentation.js";
+import { turnStopFields, turnStopNoticeText } from "@local/vibe64-terminals/shared/turnStopText";
 
 // How the main chat shows one conversation turn: who answered and through which
 // mode, project, Learning and Vibe64's own notes (a turn interruption's among them) as system rows, goal commands
@@ -36,6 +37,23 @@ function turnInterruptionPresentation(turn) {
     : {};
 }
 
+// A time on the viewer's own clock.
+const localClock = at => {
+  const date = new Date(at);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+};
+
+/**
+ * A stopped turn's note (a Codex turn's outcome notice), from its fields, on the viewer's own clock: who or what
+ * stopped it and when, as the server wrote it in UTC.
+ * @param {{ system?: object, metadata?: { vibe64TurnStop?: object } }} turn
+ * @param {(at: string) => string} [clock]
+ */
+function turnStopPresentation(turn, clock = localClock) {
+  const stop = turnStopFields(turn.metadata?.vibe64TurnStop);
+  return stop && turn.system ? { system: { ...turn.system, text: turnStopNoticeText(stop, clock) } } : {};
+}
+
 function conversationTurnPresentation(turn) {
   const selection = turn.metadata?.assistantSelection;
   return {
@@ -48,6 +66,7 @@ function conversationTurnPresentation(turn) {
       system: { ...(turn.system || turn.user), role: "system", projectMessage: turn.metadata.projectMessage }
     } : {}),
     ...turnInterruptionPresentation(turn),
+    ...turnStopPresentation(turn),
     // A note Vibe64 steered into a working turn, after Save or Update changed the session, and the plan check it sends
     // after a turn that changed the source but not the plan, are Vibe64's own.
     ...(turn.metadata?.vibe64Note === true && turn.user ? { user: null, system: { ...turn.user, role: "system" } } : {}),
@@ -65,5 +84,6 @@ function conversationTurnPresentation(turn) {
 
 export {
   conversationTurnPresentation,
-  turnInterruptionPresentation
+  turnInterruptionPresentation,
+  turnStopPresentation
 };

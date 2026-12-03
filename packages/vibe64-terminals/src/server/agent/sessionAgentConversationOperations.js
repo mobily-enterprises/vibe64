@@ -1,4 +1,5 @@
 import { openMainConversation } from "../mainConversationBinding.js";
+import { conversationStopContext } from "../conversationStop.js";
 
 /** @typedef {import("../types.js").ConversationRuntime} ConversationRuntime */
 /** @typedef {import("../types.js").SessionAgentProvider} SessionAgentProvider */
@@ -8,13 +9,14 @@ const CONVERSATION_COMMANDS = Object.freeze({
   sendMessage: (conversation, request) => conversation.send(request.input),
   sessionState: conversation => conversation.read(),
   inspectMessageAdmission: (conversation, request) => conversation.inspectDelivery(request.input),
-  interruptTurn: (conversation, request) => Object.hasOwn(request, "input") ? conversation.cancel(request.input) : conversation.cancel(),
+  interruptTurn: (conversation, request, stop) => conversation.cancel(Object.hasOwn(request, "input") ? request.input : undefined,
+    stop.cancelOptions),
   readGoal: conversation => conversation.readGoal(),
   updateGoal: (conversation, request) => conversation.updateGoal(request.input),
   readConversation: (conversation, request) => conversation.read(request.input),
   startConversationTurn: (conversation, request) => conversation.send(request.input),
   waitForConversationTurn: (conversation, request) => conversation.wait(request.input),
-  stopConversation: (conversation, request) => conversation.cancel(request.input),
+  stopConversation: (conversation, request, stop) => conversation.cancel(request.input, stop.cancelOptions),
   deleteConversation: (conversation, request) => conversation.dispose(request.input)
 });
 // Operations served directly by the shared conversation runtime: whether the
@@ -75,6 +77,10 @@ const RUNTIME_CONVERSATION_OPERATIONS = Object.freeze({
   }
 });
 
+// A Stop names who or what stopped the turn: the person's own Stop (interruptTurn) names its signed-in user, and a stop
+// JSKIT gave (a host command's cancel) is relayed as it is (conversationStop.js).
+const STOP_METHODS = Object.freeze({ interruptTurn: { personStop: true }, stopConversation: { personStop: false } });
+
 const SCOPED_CONVERSATION_METHODS = new Set([
   "readConversation",
   "startConversationTurn",
@@ -128,7 +134,9 @@ function createSessionAgentConversationOperations({ conversationRuntime }) {
       throw new TypeError("Conversation operations require their request and result adapters.");
     }
     const scoped = SCOPED_CONVERSATION_METHODS.has(method);
-    return (context, input) => {
+    return (callContext, input) => {
+      const stop = STOP_METHODS[method] ? conversationStopContext(callContext, STOP_METHODS[method]) : null;
+      const context = stop ? stop.context : callContext;
       if (!scoped && context.assistantScope) {
         throw new TypeError("Conversation operations require the shared runtime and their original session or scope.");
       }
@@ -145,7 +153,7 @@ function createSessionAgentConversationOperations({ conversationRuntime }) {
             id: context.sessionId,
             representation: "native",
             context: { ...context, scopedConversationId: request.scopedConversationId }
-          }).then(conversation => command(conversation, request));
+          }).then(conversation => command(conversation, request, stop));
         }
         if (Object.hasOwn(request, "value")) return request.value;
         return provider.projectConversationResult(method, async () => {
@@ -157,7 +165,7 @@ function createSessionAgentConversationOperations({ conversationRuntime }) {
             request.prepareInput,
             context.canonicalGoal && goalOperation ? "canonical" : "native"
           );
-          return command(conversation, request);
+          return command(conversation, request, stop);
         });
       };
       return prepared instanceof Promise ? prepared.then(dispatch) : dispatch(prepared);

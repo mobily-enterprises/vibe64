@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { createConversationRuntime } from "@jskit-ai/assistant-core/server/conversation";
 import { authenticatedVibe64User } from "@local/vibe64-core/server/actionContext";
+import { conversationStopActor } from "@local/vibe64-terminals/server/conversationStop";
 import { COLLEAGUE_TOOL_LIMITS, COLLEAGUE_TOOL_PAYLOAD_LIMIT, instructions, learnInstructions } from "./protocol.js";
 import { COLLEAGUE_MODEL_UNAVAILABLE, failure, requireResult } from "./colleagueFailure.js";
 import { colleagueBrowserStream, releaseObserver, trimIncompleteSurrogate } from "./colleaguePresentation.js";
@@ -290,11 +291,27 @@ function createColleagueConversations({
     return conversation;
   }
 
+  /**
+   * Stops the conversation's turn as the Stop's signed-in person, whom its stopped turn names: through a handle opened
+   * for this Stop, never the context the conversation opened with.
+   * @param {object} state the person's Colleague state
+   * @param {object} context the conversation's action context for this Stop
+   * @param {object | null} vibe64User the Stop request's signed-in user
+   */
+  async function stopConversation(state, context, vibe64User) {
+    if (!state.conversation) return undefined;
+    const actor = conversationStopActor(vibe64User);
+    if (!actor || !state.runtimeOwner) return state.conversation.cancel();
+    const handle = await state.runtimeOwner.open({ id: state.record.runtimeId, context: { ...context, actor }, host: state.host });
+    return handle.cancel();
+  }
+
   return Object.freeze({
     runtime,
     nativeRuntime,
     attachBrowserObserver,
     openConversation,
+    stopConversation,
     transferConversation,
     promptFor,
     prepare,

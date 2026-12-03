@@ -132,6 +132,14 @@ checked before more work is submitted.
 unavailable while Stop is being confirmed. Already dispatched requests retain
 their delivery status; inspect them before deciding whether to send again.
 
+A stopped turn says who or what stopped it, and when, for everyone who reads the
+chat: **Stopped by Ana at 14:03.** names the person who pressed **Stop** by their
+display name (never an email; **Stopped by someone** when they have none), with
+the time on your own clock. A stop no person made says so instead: **Stopped by
+the application**, **Stopped when the application shut down**, or **The
+conversation request exceeded its time limit**. A Codex turn adds **Saved file
+changes remain; send a message to continue.**
+
 A message you send while the agent works (**Steer**) joins its running turn,
 such as a question about where the work has got to. Claude Code and Codex read
 it at their next step, once the command they are running returns, answer it and

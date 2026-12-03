@@ -101,6 +101,7 @@ import { configureVibe64SessionDebugLog } from "../../packages/vibe64-runtime/sr
 import process from "node:process";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
+import { assistantNextStep } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
 
 // The server configures the Studio project context before any feature reads it.
 configureStudioProjectContext({ env: process.env });
@@ -3835,6 +3836,35 @@ for (const work of ["Save", "Update"]) {
     }, { throughTerminalService: true });
   });
 }
+
+// A person's Stop in a session names that person, from their signed-in user, on the records the stop leaves: JSKIT's
+// stopped run and the saved request, whose card says it on the viewer's clock (the Codex notice: codexTurnOutcomeNotice).
+// A second person who stops a turn another person started is the one named, never the turn's sender; never an email.
+test("a person's Stop of a Codex Main turn names that person, not the one who sent it, and never says you", async () => {
+  await withAgentMessageController(async (harness) => {
+    const { captures, runtime, sessionId, store, terminals } = harness;
+    const sender = { username: "ana@example.test", preferredName: "Ana", role: "owner" };
+    const stopper = { username: "ben@example.test", preferredName: "Ben", role: "owner" };
+    captures.onProviderCreated = (provider) => {
+      provider.interruptTurn = async () => {
+        provider.status = "interrupted";
+        return { status: "interrupted" };
+      };
+    };
+    await sendCustomRequest(harness, { runtime, vibe64User: sender }, { messageId: "sent-by-ana" });
+    const stopped = await terminals.interruptAgentTurn(sessionId, {}, { runtime, vibe64User: stopper });
+    assert.equal(stopped.ok, true, JSON.stringify(stopped));
+    // JSKIT's record of the stopped run: the shared sentence, and who and when as its fields.
+    const run = await store.readAgentRun(sessionId, "codex_app_server");
+    assert.equal(run.error, "Stopped by Ben.");
+    assert.deepEqual({ ...run.stopped, at: "" }, { by: "person", name: "Ben", at: "" });
+    // The saved request's card names the same person, and when, on the viewer's clock.
+    const request = await routedRequest(store, sessionId);
+    assert.deepEqual({ ...request.stoppedBy, at: "" }, { by: "person", name: "Ben", at: "" });
+    assert.match(assistantNextStep({ request, clock: () => "09:03" }).supporting, /^Stopped by Ben at 09:03\. Continue carries it on/u);
+    assert.doesNotMatch(JSON.stringify([run.error, run.stopped, request.stoppedBy]), /Ana|example\.test|You stopped/u);
+  }, { throughTerminalService: true });
+});
 
 test("A Stop recorded as Save ends keeps the request stopped, so the finished turn neither completes nor saves the work", async () => {
   await withAgentMessageController(async (harness) => {

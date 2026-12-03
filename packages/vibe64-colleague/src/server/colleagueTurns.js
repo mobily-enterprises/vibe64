@@ -276,19 +276,12 @@ function createColleagueTurns({
     }
     threads.rememberRequest(state, context);
     try {
+      const stopContext = threads.actionContext(state, { clientId: "", focus: null });
       if (!state.conversation && state.record.conversationMetadata?.runtime) {
-        await conversations.openConversation(
-          state,
-          threads.actionContext(
-            state,
-            {
-              clientId: "",
-              focus: null
-            }
-          )
-        );
+        await conversations.openConversation(state, stopContext);
       }
-      await state.conversation?.cancel();
+      // The stopped turn names this Stop's person, whatever request opened the conversation.
+      await conversations.stopConversation(state, stopContext, authenticatedVibe64User(context));
       await state.running;
       await state.summaryRunning;
       // The stop is saved before the summary Helper's cleanup, which keeps

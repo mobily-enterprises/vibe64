@@ -32,6 +32,7 @@ import { VIBE64_ASSISTANT_ENGINE_IDS, vibe64AssistantSelectionFromMetadata } fro
 import { realtimeDebugEnabled } from "./serviceMainConversationHost.js";
 import { AGENT_WRITE_WAIT_MS } from "./serviceSessionAccess.js";
 import { sessionHasActiveAgentRun } from "./serviceSessionRecords.js";
+import { conversationStopActor } from "./conversationStop.js";
 
 /** @typedef {import("./types.js").ServiceState} ServiceState */
 /** @typedef {import("./types.js").ServiceSessionAccess} ServiceSessionAccess */
@@ -674,10 +675,14 @@ function createServiceAssistant({
       });
     }
     const context = await assistantContext.assistantSessionOptions(sessionId, options);
+    const actor = conversationStopActor(options.vibe64User);
     return mainConversations.open({
       id: sessionId,
       context: {
         ...context,
+        // The browser's signed-in person, whom JSKIT's stop of this chat names (its commands act through their own
+        // request's authority, never this).
+        ...(actor ? { actor } : {}),
         sessionId,
         temporaryConversationId: conversationId,
         browserProjectContext: captureProjectRequestContext()

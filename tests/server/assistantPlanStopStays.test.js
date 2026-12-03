@@ -150,8 +150,9 @@ for (const mode of ["senior", "auto"]) {
   test(`${mode}: while an ordinary message sent after Stop at a plan's item runs, the bar says the item is paused, with the plan's Continue`, async (t) => {
     const { f } = await messageAfterStop(t, mode, atItem);
     const running = await bar(f, { running: true });
-    assert.deepEqual([running.state, running.headline, running.supporting],
-      ["paused", "Item 1 of 2, Required-name validation paused", "You stopped it. Continue carries it on."]);
+    assert.deepEqual([running.state, running.headline], ["paused", "Item 1 of 2, Required-name validation paused"]);
+    // The card names who pressed Stop, and when on the viewer's clock.
+    assert.match(running.supporting, /^Stopped by owner at \d\d:\d\d\. Continue carries it on\.$/u);
     assert.deepEqual([running.primary?.kind, running.primary?.label, running.primary?.enabled], ["passes", "Continue", false]);
     assert.equal(running.secondary?.kind, "stop", "the running answer keeps its Stop");
   });

@@ -4011,7 +4011,8 @@ for (const mode of ["error-only-active", "error-only-completed"]) {
       assert.notEqual(carrier.system.messageId, "user-1");
       assert.equal(canonical.length, 1);
       assert.equal(carrier.metadata.runtime.nativeTurnId, authored.id);
-      assert.equal(carrier.metadata.runtime.status, recovered ? "complete" : "interrupted");
+      // The provider's error failed the turn: its cleanup's interrupt is no one's stop, so JSKIT records the failure.
+      assert.equal(carrier.metadata.runtime.status, recovered ? "complete" : "failed");
       if (recovered) {
         assert.equal(authored.status, "completed");
         assert.equal(authored.items.find(item => item.type === "agentMessage").text, reply(answer));

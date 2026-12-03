@@ -2,6 +2,7 @@ import { assistantRoutingRequestCanBeReplaced, assistantRoutingStatusLabel } fro
 import { WHOLE_CHECKS_QUESTION, assistantAsksWholeChecks, assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { workPlanPausedAt, workPlanPausedWork, workPlanStatusLine, workPlanTitleInText, workPlanWork } from "./assistantWorkPlan.js";
 import { TURN_INTERRUPTION_CAUSES, turnInterruptionNamesDay } from "./turnInterruptionText.js";
+import { turnStopSentence } from "./turnStopText.js";
 
 // When an action held by other work becomes available: during the assistant's turn, while the person's message is
 // sent, or while their spoken message is taken.
@@ -264,7 +265,9 @@ function assistantNextStep({
         return { ...quit, next: [left ? `${passes.done} of ${passes.total} done` : "", nextLine("", passes, freshness)].filter(Boolean).join(" · ") };
       }
       if (request.stopped) {
-        const paused = "You stopped it. Continue carries it on, or send a message to do something else.";
+        // Who or what stopped it, and when on the viewer's clock, for everyone who reads the chat: never "you".
+        const who = turnStopSentence(request.stoppedBy, clock) || "It was stopped.";
+        const paused = `${who} Continue carries it on, or send a message to do something else.`;
         return card("paused", "$pending", `${Work} paused`, paused, own.action);
       }
       if (Number.isFinite(resumeAt) && interruption?.cause === TURN_INTERRUPTION_CAUSES.USAGE_LIMIT) {
@@ -289,7 +292,8 @@ function assistantNextStep({
     const primary = hold("passes", "Continue", options);
     const stop = running ? STOP : null;
     if (request.planPaused.stage !== "pass") {
-      return { ...facts("paused", "$pending", `${sentence(at)} paused`, "You stopped it. Continue carries it on."), primary, secondary: stop };
+      const who = turnStopSentence(request.planPaused.stoppedBy, clock) || "It was stopped.";
+      return { ...facts("paused", "$pending", `${sentence(at)} paused`, `${who} Continue carries it on.`), primary, secondary: stop };
     }
     const left = passes?.total ? passes.total - passes.done : 0;
     const count = left ? `${left} ${left === 1 ? "pass" : "passes"} left. ` : "";

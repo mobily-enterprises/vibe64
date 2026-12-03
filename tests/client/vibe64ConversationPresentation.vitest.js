@@ -34,4 +34,35 @@ describe("main chat turn presentation", () => {
     // Any other system row is Vibe64's ordinary status.
     expect(conversationTurnPresentation({ ...turn, metadata: {} }).system).toEqual(system);
   });
+
+  // A stopped Codex turn's notice keeps who and when as its fields; every chat says them on the viewer's own clock,
+  // whoever reads it: never "You stopped", never the UTC time the server wrote.
+  it("says who or what stopped a turn, at the stop's time on the viewer's own clock", () => {
+    const zone = process.env.TZ;
+    process.env.TZ = "Asia/Tokyo";
+    try {
+      const at = "2026-12-03T14:03:00.000Z";
+      const viewerTime = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const remains = " Saved file changes remain; send a message to continue.";
+      const system = { role: "system", text: `Stopped by Ana at 14:03 UTC.${remains}`, messageId: "codex-turn-outcome-1" };
+      const turn = stop => ({ turnId: "000010", metadata: { vibe64TurnStop: stop }, system, messages: [system] });
+      expect(conversationTurnPresentation(turn({ by: "person", name: "Ana", at })).system.text)
+        .toBe(`Stopped by Ana at ${viewerTime}.${remains}`);
+      expect(viewerTime).not.toMatch(/14:03|UTC/u);
+      expect(conversationTurnPresentation(turn({ by: "person", at })).system.text).toBe(`Stopped by someone at ${viewerTime}.${remains}`);
+      expect(conversationTurnPresentation(turn({ by: "shutdown", at })).system.text)
+        .toBe(`Stopped when the application shut down, at ${viewerTime}.${remains}`);
+      expect(conversationTurnPresentation(turn({ by: "timeLimit", at })).system.text)
+        .toBe(`The conversation request exceeded its time limit (at ${viewerTime}).${remains}`);
+      for (const stop of [{ by: "application", at }, { by: "timeLimit", at }, { by: "shutdown", at }]) {
+        expect(conversationTurnPresentation(turn(stop)).system.text).not.toMatch(/You stopped|Ana/u);
+      }
+      const adapter = { conversation: { turns: [turn({ by: "person", name: "Ben", at })] }, delivery: null, actions: {} };
+      const options = { routingRequest: null, working: false, scrollKey: "x", actions: {} };
+      expect(temporaryAiTranscript(adapter, options).conversation.turns[0].system.text).toBe(`Stopped by Ben at ${viewerTime}.${remains}`);
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
 });

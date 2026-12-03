@@ -309,7 +309,7 @@ passes", "then 1 more pass", "the plan's last pass").
 | Waiting for an AI account | Review (deep) waits for Claude | It continues by itself once Claude is signed in. Next: … | Stop, **Open AI Accounts** |
 | Account refused (not one the person can use) | Review (deep) waits for an AI account you can use | <the refusal>. It continues by itself once one is set in AI Accounts. | Stop, **Open AI Accounts** |
 | Account usable again, still waiting | Review (deep) stopped at 13:32 | Claude is signed in again. Next: … | Stop, **Continue** |
-| Stopped by the person | Review (deep) paused | You stopped it. Next: Review (deep), then 8 more passes, or send a message to do something else. | **Continue** |
+| Stopped by the person | Review (deep) paused | Stopped by Ana at 14:03. Next: Review (deep), then 8 more passes, or send a message to do something else. | **Continue** |
 | Owed after another turn | Next: Review (deep), when this answer ends | It starts by itself. Then 8 more passes. | Don't start it |
 | Plan has passes left, nothing waits | Plan: 0 of 9 passes done | Next: Review (deep), then 8 more passes. | **Continue** |
 | A plan finished | Plan finished | 9 of 9 passes done. | none |

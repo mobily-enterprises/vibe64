@@ -82,7 +82,8 @@ function createTemporaryConversationInteraction({
     const record = await chatRecords.recordFor(openingContext, conversationId);
     const scope = { sessionId, conversationId };
     const { runtime } = openingContext;
-    async function execute(actionId, input, context) {
+    // A Stop's action carries the stop JSKIT gave this command (who or what stopped it, and when), never input.
+    async function execute(actionId, input, context, conversationStop = null) {
       const authority = context?.browserAuthority;
       if (!authority || authority.sessionId !== sessionId || authority.conversationId !== conversationId) {
         throw new AppError(403, "Temporary commands require their original action authority.", {
@@ -93,7 +94,7 @@ function createTemporaryConversationInteraction({
       return actions.execute({
         actionId,
         input: { ...input, sessionId, conversationId, projectSlug: authority.projectSlug },
-        context: authority.requestContext
+        context: conversationStop ? { ...authority.requestContext, conversationStop } : authority.requestContext
       });
     }
     return {
@@ -163,7 +164,8 @@ function createTemporaryConversationInteraction({
             ...(Object.hasOwn(input, "attachmentIds") ? { attachmentIds: input.attachmentIds } : {})
           }, context);
         },
-        cancel: (_input, context) => execute(ACTION_STOP_TEMPORARY_CONVERSATION, {}, context),
+        // JSKIT gives the stop: its person (this command's signed-in user), or its time limit, never the opener's.
+        cancel: (_input, context, { stop } = {}) => execute(ACTION_STOP_TEMPORARY_CONVERSATION, {}, context, stop || null),
         select(input, context) {
           if (!input || Object.keys(input).some(key => !["agentSettings", "assistantRouting"].includes(key))) {
             throw new AppError(400, "Choose this conversation's declared mode or model.", { code: "conversation_input_invalid" });

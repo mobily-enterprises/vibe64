@@ -293,7 +293,7 @@ test("Senior's review as the plan's next step, with nothing running or waiting, 
   assert.equal(next({ request: { status: "working", stage: "review" }, step: withPass, passes }).primary, null);
   const stopped = next({ request: request("review", "accepted", { followup: null, stopped: true, error: "Paused at your request." }), step: withPass, passes });
   assert.deepEqual([stopped.state, stopped.headline, stopped.supporting, stopped.primary],
-    ["paused", "Senior review and Review pass paused", "You stopped it. Continue carries it on, or send a message to do something else.", continueAction()]);
+    ["paused", "Senior review and Review pass paused", "It was stopped. Continue carries it on, or send a message to do something else.", continueAction()]);
 });
 
 // The owner, 1 Dec 2026: "if I STOP a pass, it should only be started if I PRESS a button." After Stop at a pass, the
@@ -316,7 +316,7 @@ test("a plan the person stopped stays paused through a message they send, while 
   // Senior's review of the plan the person stopped: paused until the plan's Continue too.
   const review = next({ request: { ...message, status: "complete", planPaused: { stage: "review" } }, step: { step: "review" }, passes });
   assert.deepEqual([review.state, review.headline, review.supporting, review.primary], ["paused", "Senior review paused",
-    "You stopped it. Continue carries it on.", plansContinue()]);
+    "It was stopped. Continue carries it on.", plansContinue()]);
   // The message's own waiting state and decisions come first; a goal that waits holds the plan's passes.
   assert.equal(next({ request: { ...message, status: "waiting", delivery: "pending", followup: { messageId: "f" } }, step: security, passes }).state, "waiting");
   assert.equal(next({ request: { ...message, status: "complete" }, step: security, passes, goal: { status: "paused", objective: "Ship" } }).state, "goal");
@@ -325,6 +325,28 @@ test("a plan the person stopped stays paused through a message they send, while 
   // An item the person stopped: paused until the plan's Continue, while the message's answer runs too.
   const item = next({ request: { ...message, planPaused: { stage: "implementation" } }, step: implementing, running: true, busy: "turn" });
   assert.deepEqual([item.state, item.headline, item.supporting, item.primary, item.secondary], ["paused",
-    "Item 2 of 3, Replies join their thread paused", "You stopped it. Continue carries it on.",
+    "Item 2 of 3, Replies join their thread paused", "It was stopped. Continue carries it on.",
     plansContinue({ enabled: false, waits: "available when this answer ends" }), { kind: "stop", label: "Stop" }]);
+});
+
+// A stopped request's card says who or what stopped it and when, on the viewer's clock, for everyone who reads the
+// chat: the person who pressed Stop by name, never "you"; a stop no person made says what made it.
+test("a stopped request's card names who or what stopped it, and when, never you", () => {
+  const at = "2026-12-03T14:03:00.000Z";
+  const stopped = stoppedBy => next({ request: request("implementation", "accepted", { followup: null, stopped: true, stoppedBy }) });
+  const continues = " Continue carries it on, or send a message to do something else.";
+  assert.equal(stopped({ by: "person", name: "Ana", at }).supporting, `Stopped by Ana at 13:32.${continues}`);
+  assert.equal(stopped({ by: "person", at }).supporting, `Stopped by someone at 13:32.${continues}`);
+  assert.equal(stopped({ by: "application", at }).supporting, `Stopped by the application at 13:32.${continues}`);
+  assert.equal(stopped({ by: "shutdown", at }).supporting, `Stopped when the application shut down, at 13:32.${continues}`);
+  assert.equal(stopped({ by: "timeLimit", at }).supporting, `The conversation request exceeded its time limit (at 13:32).${continues}`);
+  for (const by of ["application", "shutdown", "timeLimit"]) assert.doesNotMatch(stopped({ by, at }).supporting, /You stopped|Stopped by Ana/u);
+  // The viewer's own clock reads the stop's moment.
+  const viewer = assistantNextStep({ clock: value => value === at ? "09:03" : "?",
+    request: request("implementation", "accepted", { followup: null, stopped: true, stoppedBy: { by: "person", name: "Ana", at } }) });
+  assert.equal(viewer.supporting, `Stopped by Ana at 09:03.${continues}`);
+  // A plan's pause keeps who stopped it, through the message that replaced the stopped step.
+  const item = next({ request: { messageId: "m", status: "working", stage: "implementation", workflow: true, delivery: "accepted", turnId: "t",
+    planPaused: { stage: "implementation", stoppedBy: { by: "person", name: "Ben", at } } }, step: implementing, running: true, busy: "turn" });
+  assert.equal(item.supporting, "Stopped by Ben at 13:32. Continue carries it on.");
 });

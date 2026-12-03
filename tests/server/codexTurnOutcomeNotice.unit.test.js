@@ -10,9 +10,9 @@ import {
 const { codexTurnOutcomeNoticeMessage, codexTurnOutcomeNoticeMessageId } = __testables;
 
 test("Codex turn outcome notices distinguish terminal outcomes", () => {
-  assert.match(
+  assert.equal(
     codexTurnOutcomeNoticeMessage(CODEX_TURN_OUTCOME.USER_CANCELLED),
-    /^You stopped Codex/u
+    "Codex was stopped before it finished. Saved file changes remain; send a message to continue."
   );
   assert.match(
     codexTurnOutcomeNoticeMessage(CODEX_TURN_OUTCOME.SERVICE_RESTART),
@@ -113,7 +113,42 @@ test("known control recovery and unknown interruptions never claim a provider fa
   assert.match(codexTurnOutcomeNoticeMessage(CODEX_TURN_OUTCOME.CONTROL_RECONFIGURATION, "Managed controls changed."),
     /restored its controls.*Details: Managed controls changed\./u);
   assert.match(codexTurnOutcomeNoticeMessage(CODEX_TURN_OUTCOME.PROVIDER_FAILURE), /provider failed/u);
-  assert.match(codexTurnOutcomeNoticeMessage(CODEX_TURN_OUTCOME.USER_CANCELLED), /^You stopped/u);
+  assert.doesNotMatch(codexTurnOutcomeNoticeMessage(CODEX_TURN_OUTCOME.USER_CANCELLED), /You stopped/u);
   assert.match(codexTurnOutcomeNoticeMessage(CODEX_TURN_OUTCOME.SERVICE_RESTART), /Vibe64 restart/u);
   assert.match(codexTurnOutcomeNoticeMessage(CODEX_TURN_OUTCOME.RESPONSE_DELIVERY_FAILURE), /could not recover its final response/u);
+});
+
+// JSKIT gives a Codex turn a Stop ended the outcome of the stop's kind (a person's user_cancelled, the application's or
+// its time limit's interrupted, the shutdown's service_restart) and the stop's sentence as its detail. The notice says
+// that stop, with who and when as fields the chat words again on the viewer's clock: never "You stopped".
+test("a stopped Codex turn's notice names who or what stopped it and when, never you", async () => {
+  const at = "2026-12-03T14:03:00.000Z";
+  const cases = [
+    [CODEX_TURN_OUTCOME.USER_CANCELLED, "Stopped by Ana.", { by: "person", name: "Ana", at },
+      "Stopped by Ana at 14:03 UTC. Saved file changes remain; send a message to continue."],
+    [CODEX_TURN_OUTCOME.USER_CANCELLED, "Stopped by someone.", { by: "person", at },
+      "Stopped by someone at 14:03 UTC. Saved file changes remain; send a message to continue."],
+    [CODEX_TURN_OUTCOME.INTERRUPTED, "Stopped by the application.", { by: "application", at },
+      "Stopped by the application at 14:03 UTC. Saved file changes remain; send a message to continue."],
+    [CODEX_TURN_OUTCOME.INTERRUPTED, "The conversation request exceeded its time limit.", { by: "timeLimit", at },
+      "The conversation request exceeded its time limit (at 14:03 UTC). Saved file changes remain; send a message to continue."],
+    [CODEX_TURN_OUTCOME.SERVICE_RESTART, "Stopped when the application shut down.", { by: "shutdown", at },
+      "Stopped when the application shut down, at 14:03 UTC. Saved file changes remain; send a message to continue."]
+  ];
+  for (const [outcome, detail, stopped, text] of cases) {
+    assert.equal(codexTurnOutcomeNoticeMessage(outcome, detail, { at }), text);
+    const writes = [];
+    const store = { async writeConversationSystemMessage(sessionId, message) { writes.push(message); return { turnId: "000009" }; } };
+    await writeCodexTurnOutcomeNotice({ outcome, detail, store, sessionId: "session-1", threadId: "thread-1", turnId: "turn-1",
+      publishSessionChanged: async () => {} });
+    const recorded = writes[0].data.vibe64TurnStop;
+    assert.deepEqual({ ...recorded, at }, stopped, outcome);
+    assert.ok(!Number.isNaN(Date.parse(recorded.at)));
+    assert.doesNotMatch(writes[0].text, /You stopped|Details:/u);
+  }
+  // A time limit or a shutdown is never worded as a person's Stop, nor a person's Stop as an interruption.
+  assert.equal(__testables.codexTurnStop(CODEX_TURN_OUTCOME.INTERRUPTED, "Stopped by Ana."), null);
+  assert.equal(__testables.codexTurnStop(CODEX_TURN_OUTCOME.USER_CANCELLED, "Stopped when the application shut down."), null);
+  // An email is never a name.
+  assert.equal(__testables.codexTurnStop(CODEX_TURN_OUTCOME.USER_CANCELLED, "Stopped by ana@example.test."), null);
 });
