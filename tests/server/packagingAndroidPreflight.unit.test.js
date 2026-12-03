@@ -48,7 +48,7 @@ test("a ready Android app passes every Block and shows the developer-verificatio
   assert.deepEqual(result.warnings, ["android-developer-verification"]);
   assert.equal(result.blocked, false);
   assert.equal(preflightAllowsRelease(result), true);
-  assert.match(result.checks.find(({ id }) => id === "android-target-sdk").message, /API 36/u);
+  assert.match(result.checks.find(({ id }) => id === "android-target-sdk").message, /API 37/u);
   assert.match(result.checks.find(({ id }) => id === "android-developer-verification").message, /Brazil, Indonesia, Singapore and Thailand/u);
   const registered = runPreflight(VIBE64_ANDROID_PREFLIGHT_CHECKS, context(packaging, { ...android, developerVerification: "registered" }));
   assert.deepEqual(failed(registered), []);
@@ -73,11 +73,39 @@ test("bad icons, unknown permissions, stale lockfiles, old Capacitor and missing
   assert.match(message("android-permissions"), /teleport is not one Vibe64 knows/u);
   assert.match(message("android-permissions"), /needs a reason a person would understand/u);
   assert.match(message("android-plugins"), /8\.0\.3 in package\.json but 8\.0\.2 in package-lock\.json/u);
-  assert.match(message("android-plugins"), /@capacitor\/core 7\.4\.0; Vibe64 builds with Capacitor 8\.5\.3/u);
+  assert.match(
+    message("android-plugins"),
+    new RegExp([
+      "@capacitor/core 7\\.4\\.0; Vibe64 builds apps with Capacitor 9\\.0\\.0\\. Move the app to Capacitor 9 with Capacitor's migration",
+      " \\(https://capacitorjs\\.com/docs/updating/9-0\\), with Node\\.js 24 or newer, where its package\\.json is:",
+      " 1\\. npm install --save-dev @capacitor/cli@\\^8\\.0\\.0 2\\. npx cap migrate",
+      " 3\\. npm install --save-dev @capacitor/cli@\\^9\\.0\\.0 4\\. npx cap migrate",
+      " 5\\. change by hand what npx cap migrate says it could not 6\\. save, so Vibe64 builds from the new package-lock\\.json\\."
+    ].join(""), "u")
+  );
   assert.match(message("android-toolchain"), /No Java home given/u);
 
   const lowTarget = { ...android, packages: android.packages.map((entry) => ({ ...entry, targetSdk: 35, icon: [], permissions: [], plugins: [] })) };
   assert.ok(failed(runPreflight(VIBE64_ANDROID_PREFLIGHT_CHECKS, context(packaging, lowTarget))).includes("android-target-sdk"));
+});
+
+test("an app on another Capacitor major is refused with the steps that move it, JSKIT's for a JSKIT app", async (t) => {
+  const packaging = packagingFor();
+  const pluginsOf = async (dependencies) => {
+    const sourceRoot = await sourceWith(t, canaryFiles({ dependencies }));
+    const android = await gatherAndroidFacts({ baseEnvironment: process.env, sourceRoot, packaging, packageIds: ["app"], toolchains: {} });
+    return android.packages[0].plugins.join(" ");
+  };
+  assert.equal(await pluginsOf({ "@capacitor/core": "9.0.0", "@capacitor/haptics": "9.0.0" }), "");
+  const plain = await pluginsOf({ "@capacitor/core": "8.5.3", "@capacitor/haptics": "8.0.2" });
+  assert.match(plain, /^The app uses @capacitor\/core 8\.5\.3; Vibe64 builds apps with Capacitor 9\.0\.0\./u);
+  assert.match(plain, / 1\. npm install --save-dev @capacitor\/cli@\^9\.0\.0 2\. npx cap migrate 3\. change by hand/u);
+  assert.doesNotMatch(plain, /cli@\^8|jskit/u);
+  const jskit = await pluginsOf({ "@capacitor/core": "8.5.3", "@jskit-ai/mobile-capacitor": "0.2.0" });
+  assert.match(jskit, /The app uses JSKIT's @jskit-ai\/mobile-capacitor, whose update moves it: run npm run jskit:update where its package\.json is/u);
+  assert.match(jskit, /it refuses the app and lists each step that moves it to Capacitor 9, starting with npx cap migrate; follow them, then save\./u);
+  const newer = await pluginsOf({ "@capacitor/core": "10.0.0" });
+  assert.match(newer, /Vibe64 builds apps with Capacitor 9\.0\.0 and cannot build a Capacitor 10 app yet: keep the app on Capacitor 9\./u);
 });
 
 test("Android checks do not apply to releases without an app package", async (t) => {

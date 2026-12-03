@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -12,10 +13,11 @@ import { promisify } from "node:util";
 import { __testables as generateShellTestables, generateShell, nativePlugins, nextVersionCode } from "../../packages/vibe64-packaging/src/server/packers/capacitor/generateShell.js";
 import { __testables as iconsTestables, iconProblems } from "../../packages/vibe64-packaging/src/server/packers/capacitor/icons.js";
 import { __testables as shellPatchTestables } from "../../packages/vibe64-packaging/src/server/packers/capacitor/shellPatch.js";
-import { CAPACITOR_SHELL_TEMPLATE } from "../../packages/vibe64-packaging/src/server/packers/capacitor/shellTemplate/index.js";
+import { CAPACITOR_SHELL_TEMPLATE, shellTemplateRecord } from "../../packages/vibe64-packaging/src/server/packers/capacitor/shellTemplate/index.js";
 import { capacitorRecipe } from "../../packages/vibe64-packaging/src/server/packers/capacitor/buildApk.js";
 import { buildPackage } from "../../packages/vibe64-packaging/src/server/release/buildPackage.js";
 import { canaryFiles, fakeToolchains, lockfile, packagingFor, pngBytes } from "./packagingAndroidTestTools.js";
+import { CAPACITOR_9_ANDROID_PROJECT } from "./packagingCapacitorTemplate.js";
 import { gitProject, temporaryFolder } from "./packagingRegistryTestTools.js";
 
 const { shellFiles } = generateShellTestables;
@@ -29,6 +31,8 @@ const {
 } = shellPatchTestables;
 
 const run = promisify(execFile);
+const SHELL_PATCH = fileURLToPath(new URL("../../packages/vibe64-packaging/src/server/packers/capacitor/shellPatch.js", import.meta.url));
+const PUBLIC_PACKAGE = fileURLToPath(new URL("../../package.json", import.meta.url));
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 
 async function writeTree(root, files) {
@@ -57,18 +61,18 @@ function appEntries(packaging) {
 
 test("the shell holds exactly the lockfile's native plugins and the pinned Capacitor", async (t) => {
   const source = await temporaryFolder(t, "vibe64-shell-source-");
-  await writeTree(source, canaryFiles({ dependencies: { "@capacitor/core": "8.5.3", "@capacitor/haptics": "^8.0.0", "left-pad": "1.3.0" }, locked: { "@capacitor/haptics": "8.0.2" } }));
+  await writeTree(source, canaryFiles({ dependencies: { "@capacitor/core": "9.0.0", "@capacitor/haptics": "^9.0.0", "left-pad": "1.3.0" }, locked: { "@capacitor/haptics": "9.0.0" } }));
   const { app, web } = appEntries(packagingFor());
   const first = await generateShell({ sourceRoot: source, entry: app, content: web, version: "1.4.2", versionCode: 7 });
   const second = await generateShell({ sourceRoot: source, entry: app, content: web, version: "1.4.2", versionCode: 7 });
   assert.deepEqual(first.files, second.files);
-  assert.deepEqual(first.plugins, [{ name: "@capacitor/haptics", version: "8.0.2" }]);
-  assert.equal(first.core, "8.5.3");
+  assert.deepEqual(first.plugins, [{ name: "@capacitor/haptics", version: "9.0.0" }]);
+  assert.equal(first.core, "9.0.0");
   const manifest = JSON.parse(first.files["package.json"]);
   assert.deepEqual(manifest.dependencies, {
     "@capacitor/android": CAPACITOR_SHELL_TEMPLATE.capacitor,
     "@capacitor/core": CAPACITOR_SHELL_TEMPLATE.capacitor,
-    "@capacitor/haptics": "8.0.2"
+    "@capacitor/haptics": "9.0.0"
   });
   assert.deepEqual(manifest.devDependencies, { "@capacitor/cli": CAPACITOR_SHELL_TEMPLATE.capacitor });
   assert.deepEqual(JSON.parse(first.files["capacitor.config.json"]), {
@@ -97,7 +101,11 @@ test("a lockfile that disagrees with package.json, or none at all, blocks the sh
       pattern.source
     );
   };
-  await refuses(canaryFiles({ dependencies: { "@capacitor/core": "8.5.3", "@capacitor/haptics": "8.0.3" }, locked: { "@capacitor/haptics": "8.0.2" } }), /8\.0\.3 in package\.json but 8\.0\.2 in package-lock\.json/u);
+  await refuses(canaryFiles({ dependencies: { "@capacitor/core": "9.0.0", "@capacitor/haptics": "9.0.1" }, locked: { "@capacitor/haptics": "9.0.0" } }), /9\.0\.1 in package\.json but 9\.0\.0 in package-lock\.json/u);
+  await refuses(
+    canaryFiles({ dependencies: { "@capacitor/core": "8.5.3", "@capacitor/haptics": "8.0.2" } }),
+    /@capacitor\/core 8\.5\.3; Vibe64 builds apps with Capacitor 9\.0\.0\..*npm install --save-dev @capacitor\/cli@\^9\.0\.0/u
+  );
   const stale = lockfile();
   delete stale.packages["node_modules/@capacitor/preferences"];
   await refuses(canaryFiles({ lock: stale }), /@capacitor\/preferences is in package\.json but not in package-lock\.json/u);
@@ -122,8 +130,10 @@ test("the Android project patch sets the app's facts and fails loudly on templat
     deepLinkScheme: "notes",
     appLinkDomains: ["notes.example.com"]
   };
-  const gradle = patchAppBuildGradle("defaultConfig {\n        versionCode 1\n        versionName \"1.0\"\n    }\n    release {\n            minifyEnabled false\n", spec);
+  const gradle = patchAppBuildGradle("defaultConfig {\n        versionCode 1\n        versionName \"1.0\"\n    }\n    release {\n            minifyEnabled true\n", spec);
   assert.match(gradle, /versionCode 12\n/u);
+  assert.match(gradle, /minifyEnabled false\n/u);
+  assert.doesNotMatch(gradle, /minifyEnabled true/u);
   assert.match(gradle, /versionName "1\.4\.2"/u);
   const strings = patchStrings([
     "<resources>",
@@ -154,9 +164,92 @@ test("the Android project patch sets the app's facts and fails loudly on templat
   assert.match(manifest, /<intent-filter android:autoVerify="true">[\s\S]*<data android:host="notes\.example\.com" \/>/u);
   const wrapper = patchWrapperProperties("distributionBase=GRADLE_USER_HOME\ndistributionUrl=https\\://example.invalid/gradle.zip\n");
   assert.match(wrapper, new RegExp(`distributionSha256Sum=${CAPACITOR_SHELL_TEMPLATE.gradle.distributionSha256Sum}\\n$`, "u"));
-  assert.match(variablesGradle(), /targetSdkVersion = 36\n/u);
+  assert.match(variablesGradle(), /targetSdkVersion = 37\n/u);
   assert.throws(() => patchAppBuildGradle("android {}", spec), /template changed: app\/build\.gradle has no versionCode/u);
+  assert.throws(
+    () => patchAppBuildGradle("versionCode 1\nversionName \"1.0\"\nminifyEnabled false\n", spec),
+    /template changed: app\/build\.gradle has no release minifyEnabled true/u
+  );
   assert.throws(() => patchManifest("<manifest></manifest>", spec), /template changed/u);
+});
+
+test("the shell pins Capacitor 9.0.0's Android template, the SDK parts AGP 9.4.1 needs and Node.js 24 for its CLI", async () => {
+  const { compileSdk, targetSdk, minSdk, platform, buildTools, java, node } = CAPACITOR_SHELL_TEMPLATE;
+  assert.equal(CAPACITOR_SHELL_TEMPLATE.id, "vibe64.capacitor-android.v2");
+  assert.equal(CAPACITOR_SHELL_TEMPLATE.capacitor, "9.0.0");
+  assert.deepEqual(
+    { compileSdk, targetSdk, minSdk, platform, buildTools, java, node },
+    { compileSdk: 37, targetSdk: 37, minSdk: 26, platform: "android-37.0", buildTools: "36.0.0", java: 21, node: 24 }
+  );
+  // Capacitor 9's app/build.gradle names no targetSdkVersion: AGP 9 targets compileSdk, so the two are one level.
+  assert.doesNotMatch(CAPACITOR_9_ANDROID_PROJECT["app/build.gradle"], /targetSdk/u);
+  assert.deepEqual(CAPACITOR_SHELL_TEMPLATE.gradle, {
+    version: "9.8.2",
+    distributionUrl: "https\\://services.gradle.org/distributions/gradle-9.8.2-all.zip",
+    distributionSha256Sum: "a1bb7e9651ef09e4cd9a62d471564e0ee23b5757e5f21fd7358d7cfc21018fdf"
+  });
+  assert.equal(
+    variablesGradle(),
+    `// Generated by Vibe64 (vibe64.capacitor-android.v2).\n${CAPACITOR_9_ANDROID_PROJECT["variables.gradle"]}\n`,
+    "the shell's variables.gradle holds the template's own levels, in its order"
+  );
+  assert.deepEqual(shellTemplateRecord(), {
+    "capacitor-android-shell": "vibe64.capacitor-android.v2",
+    capacitor: "9.0.0",
+    "android-target-sdk": "37",
+    "android-build-tools": "36.0.0",
+    gradle: "9.8.2"
+  });
+  // The Capacitor CLI runs on the editor's own Node.js (buildApk.js), whose major the package declares.
+  const { engines } = JSON.parse(await readFile(PUBLIC_PACKAGE, "utf8"));
+  assert.ok(Number.parseInt(engines.node, 10) >= node, `Node.js ${engines.node} runs the Capacitor ${CAPACITOR_SHELL_TEMPLATE.capacitor} CLI`);
+});
+
+test("Capacitor 9's own Android project takes every patch: release builds without R8, the app's facts, the pinned Gradle", async (t) => {
+  const shellRoot = await temporaryFolder(t, "vibe64-shell-patch-");
+  const spec = {
+    template: CAPACITOR_SHELL_TEMPLATE.id,
+    package: "app",
+    applicationId: "dev.vibe64.canary.notes",
+    name: "Notes",
+    version: "1.4.2",
+    versionCode: 12,
+    permissions: ["android.permission.CAMERA", "android.permission.INTERNET"],
+    deepLinkScheme: "notes",
+    appLinkDomains: [],
+    icon: "icon.png",
+    output: "app-1.4.2-unsigned.apk"
+  };
+  await writeTree(shellRoot, {
+    "vibe64-shell.json": JSON.stringify(spec),
+    ...Object.fromEntries(Object.entries(CAPACITOR_9_ANDROID_PROJECT).map(([name, text]) => [`android/${name}`, text]))
+  });
+  await run(process.execPath, [SHELL_PATCH, "apply", shellRoot]);
+  const read = (name) => readFile(path.join(shellRoot, "android", name), "utf8");
+  const template = CAPACITOR_9_ANDROID_PROJECT;
+
+  assert.equal(await read("variables.gradle"), variablesGradle());
+  assert.equal(
+    await read("app/build.gradle"),
+    template["app/build.gradle"]
+      .replace("versionCode 1\n", "versionCode 12\n")
+      .replace("versionName \"1.0\"", "versionName \"1.4.2\"")
+      .replace("minifyEnabled true", "minifyEnabled false"),
+    "only the build number, the version and R8 change"
+  );
+  assert.equal(await read("app/capacitor.build.gradle"), template["app/capacitor.build.gradle"]);
+  const strings = await read("app/src/main/res/values/strings.xml");
+  assert.match(strings, /<string name="app_name">Notes<\/string>/u);
+  assert.match(strings, /<string name="custom_url_scheme">notes<\/string>/u);
+  const manifest = await read("app/src/main/AndroidManifest.xml");
+  assert.match(manifest, /<uses-permission android:name="android\.permission\.CAMERA" \/>/u);
+  assert.match(manifest, /<data android:scheme="notes" \/>/u);
+  assert.match(manifest, /android:configChanges="[^"]*\|density"/u);
+  assert.equal(
+    await read("gradle/wrapper/gradle-wrapper.properties"),
+    `${template["gradle/wrapper/gradle-wrapper.properties"].trimEnd()}\ndistributionSha256Sum=${CAPACITOR_SHELL_TEMPLATE.gradle.distributionSha256Sum}\n`,
+    "the template's own Gradle 9.8.2 URL, pinned by its checksum"
+  );
 });
 
 test("icons must be 1024x1024 PNGs without transparency", () => {

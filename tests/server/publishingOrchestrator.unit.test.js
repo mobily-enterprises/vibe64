@@ -85,7 +85,7 @@ async function fixture(t, { failing = new Set(), failingBuilds = new Set(), veri
     safeOutcome: ({ status, version, checksum, alreadyPublished, proof }) => ({ status, version, checksum, alreadyPublished, proof: { integrity: proof.integrity } })
   };
   const packaging = {
-    androidTemplate: { id: "vibe64.capacitor-android.v1", capacitor: "8.5.3", buildTools: "35.0.0" },
+    androidTemplate: { id: "vibe64.capacitor-android.v2", capacitor: "9.0.0", buildTools: "36.0.0" },
     gatherAndroidFacts: async () => null,
     buildPackage: async ({ packageId, version, planHash, versionCode }) => {
       calls.builds.push(packageId);

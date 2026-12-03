@@ -74,9 +74,9 @@ function packagingFor(lines = PACKAGING_LINES, environmentDefaults = []) {
 }
 
 const CANARY_DEPENDENCIES = Object.freeze({
-  "@capacitor/core": "8.5.3",
-  "@capacitor/haptics": "8.0.2",
-  "@capacitor/preferences": "8.0.1"
+  "@capacitor/core": "9.0.0",
+  "@capacitor/haptics": "9.0.0",
+  "@capacitor/preferences": "9.0.2"
 });
 
 function lockfile({ dependencies = CANARY_DEPENDENCIES, locked = {} } = {}) {
@@ -85,7 +85,7 @@ function lockfile({ dependencies = CANARY_DEPENDENCIES, locked = {} } = {}) {
   };
   for (const [name, version] of Object.entries({ ...dependencies, ...locked })) {
     const entry = { version: locked[name] || version, license: "MIT" };
-    if (name !== "@capacitor/core" && name.startsWith("@capacitor/")) entry.peerDependencies = { "@capacitor/core": ">=8.0.0" };
+    if (name !== "@capacitor/core" && name.startsWith("@capacitor/")) entry.peerDependencies = { "@capacitor/core": ">=9.0.0" };
     packages[`node_modules/${name}`] = entry;
   }
   return { name: "notes-canary", version: "1.4.2", lockfileVersion: 3, requires: true, packages };
@@ -118,11 +118,16 @@ async function fakeToolchains(root) {
   await mkdir(path.join(javaHome, "bin"), { recursive: true });
   await writeFile(path.join(javaHome, "bin", "java"), "#!/bin/sh\necho 'openjdk version \"21.0.9\" 2026-10-21' >&2\n");
   await chmod(path.join(javaHome, "bin", "java"), 0o755);
-  await mkdir(path.join(androidHome, "platforms", "android-36"), { recursive: true });
-  await writeFile(path.join(androidHome, "platforms", "android-36", "android.jar"), "");
-  await mkdir(path.join(androidHome, "build-tools", "35.0.0"), { recursive: true });
-  for (const tool of ["zipalign", "apksigner", "aapt2"]) await writeFile(path.join(androidHome, "build-tools", "35.0.0", tool), "");
+  await fakeAndroidSdk(androidHome);
   return { javaHome, androidHome };
 }
 
-export { CANARY_DEPENDENCIES, PACKAGING_LINES, canaryFiles, fakeToolchains, lockfile, packagingFor, pngBytes, stackMarkdown };
+// The folders sdkmanager makes for platforms;<platform> and build-tools;<buildTools>.
+async function fakeAndroidSdk(androidHome, { platform = "android-37.0", buildTools = "36.0.0" } = {}) {
+  await mkdir(path.join(androidHome, "platforms", platform), { recursive: true });
+  await writeFile(path.join(androidHome, "platforms", platform, "android.jar"), "");
+  await mkdir(path.join(androidHome, "build-tools", buildTools), { recursive: true });
+  for (const tool of ["zipalign", "apksigner", "aapt2"]) await writeFile(path.join(androidHome, "build-tools", buildTools, tool), "");
+}
+
+export { CANARY_DEPENDENCIES, PACKAGING_LINES, canaryFiles, fakeAndroidSdk, fakeToolchains, lockfile, packagingFor, pngBytes, stackMarkdown };

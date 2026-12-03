@@ -70,7 +70,7 @@ appendFileSync(${JSON.stringify(folders.log)}, JSON.stringify({
 if (name === "zipalign") copyFileSync(args.at(-2), args.at(-1));
 if (name === "java" && args.includes("sign")) copyFileSync(args.at(-1), after("--out"));
 if (name === "java" && args.includes("verify")) console.log("Signer #1 certificate SHA-256 digest: " + "ab".repeat(32));
-if (name === "aapt2") console.log("package: name='com.example.shop' versionCode='1' versionName='1.0.0'\\ntargetSdkVersion:'36'");
+if (name === "aapt2") console.log("package: name='com.example.shop' versionCode='1' versionName='1.0.0'\\ntargetSdkVersion:'37'");
 if (name === "keytool") writeFileSync(after("-file"), "certificate");
 if (!["java", "aapt2"].includes(name)) console.log("ok");
 `);
@@ -207,7 +207,7 @@ test("gh keeps its configuration and the release notes in the caller's folder", 
 test("the phone install signs, verifies and checks its key with every tool's home in the caller's folder", async (t) => {
   const folders = await managedHost(t);
   const toolchains = await fakeToolchains(folders.work);
-  const buildTools = path.join(toolchains.androidHome, "build-tools", "35.0.0");
+  const buildTools = path.join(toolchains.androidHome, "build-tools", "36.0.0");
   await executable(path.join(toolchains.javaHome, "bin", "java"), folders, "java");
   await executable(path.join(toolchains.javaHome, "bin", "keytool"), folders, "keytool");
   await executable(path.join(buildTools, "zipalign"), folders, "zipalign");

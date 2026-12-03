@@ -6,7 +6,7 @@
 // it downloads Gradle dependencies and runs two Android builds:
 //   VIBE64_TEST_ANDROID=1
 //   VIBE64_TEST_ANDROID_TOOLCHAINS=<folder for the pinned JDK> (default ~/.cache/vibe64-publish-spike/toolchains)
-//   VIBE64_TEST_ANDROID_HOME=<an installed SDK with platform 36 and build-tools 35>
+//   VIBE64_TEST_ANDROID_HOME=<an installed SDK with platform 37.0 and build-tools 36.0.0>
 //   VIBE64_TEST_ANDROID_CACHE=<Gradle and npm cache> (default ~/.cache/vibe64-publish-spike/cache)
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -19,6 +19,7 @@ import { promisify } from "node:util";
 
 import { androidSideloadDestination, generateSideloadKey } from "../../packages/vibe64-packaging/src/server/destinations/androidSideload/index.js";
 import { buildPackage } from "../../packages/vibe64-packaging/src/server/release/buildPackage.js";
+import { CAPACITOR_SHELL_TEMPLATE } from "../../packages/vibe64-packaging/src/server/packers/capacitor/shellTemplate/index.js";
 import { publishTarget, runPackagingTool } from "../../packages/vibe64-packaging/src/server/stages.js";
 import { findAndroidSdk } from "../../packages/vibe64-packaging/src/server/toolchains/androidSdk.js";
 import { installJdk } from "../../packages/vibe64-packaging/src/server/toolchains/jdk.js";
@@ -125,10 +126,11 @@ test("an APK is built without credentials, signed with the sideload key, verifie
   assert.equal(published.proof.versionName, "1.4.2");
   assert.equal(published.proof.versionCode, 1);
   assert.ok((await stat(published.proof.file)).size > 1_000_000);
-  const aapt2 = path.join(sdk.androidHome, "build-tools", "35.0.0", "aapt2");
+  const aapt2 = path.join(sdk.androidHome, "build-tools", CAPACITOR_SHELL_TEMPLATE.buildTools, "aapt2");
   const { stdout: badging } = await run(aapt2, ["dump", "badging", published.proof.file]);
   assert.match(badging, /uses-permission: name='android.permission.CAMERA'/u);
-  assert.match(badging, /targetSdkVersion:'36'/u);
+  assert.match(badging, /^sdkVersion:'26'$/mu);
+  assert.match(badging, /^targetSdkVersion:'37'$/mu);
   assert.match(badging, /application-label:'Notes'/u);
   t.diagnostic(`signed APK ${published.proof.fileName}: ${published.proof.size} bytes, ${published.proof.sha256}`);
 

@@ -16,7 +16,7 @@ import {
 } from "../../packages/vibe64-packaging/src/server/toolchains/androidSdk.js";
 import { downloadVerified, unpackInto } from "../../packages/vibe64-packaging/src/server/toolchains/download.js";
 import { describeJdk, findJdk } from "../../packages/vibe64-packaging/src/server/toolchains/jdk.js";
-import { fakeToolchains } from "./packagingAndroidTestTools.js";
+import { fakeAndroidSdk, fakeToolchains } from "./packagingAndroidTestTools.js";
 import { temporaryFolder } from "./packagingRegistryTestTools.js";
 
 const { licenceFromRepository } = __testables;
@@ -39,7 +39,7 @@ test("the SDK licence is the repository's exact text with a stable hash", async 
   assert.equal(licence.id, "android-sdk-license");
   assert.equal(licence.text, "Terms & Conditions\n\n1. You <must> read this.");
   assert.equal(licence.hash, `sha256:${createHash("sha256").update(licence.text).digest("hex")}`);
-  assert.deepEqual(licence.packages, ["platforms;android-36", "build-tools;35.0.0"]);
+  assert.deepEqual(licence.packages, ["platforms;android-37.0", "build-tools;36.0.0"]);
   assert.equal(licence.termsUrl, "https://developer.android.com/studio/terms");
   const fetched = await androidSdkLicence({ fetchImpl: fetchStub({ "https://repo.invalid/r.xml": REPOSITORY }), repositoryUrl: "https://repo.invalid/r.xml" });
   assert.deepEqual(fetched, licence);
@@ -111,7 +111,20 @@ test("toolchain descriptions say what is missing", async (t) => {
   assert.equal((await findJdk({ directory: null, baseEnvironment: { JAVA_HOME: javaHome, PATH: "/nonexistent" } })).javaHome, javaHome);
   assert.equal((await describeAndroidSdk({ androidHome })).ok, true);
   const empty = await describeAndroidSdk({ androidHome: path.join(androidHome, "none") });
-  assert.deepEqual(empty.missing, ["platforms;android-36", "build-tools;35.0.0"]);
+  assert.deepEqual(empty.missing, ["platforms;android-37.0", "build-tools;36.0.0"]);
+});
+
+test("an SDK set up for Capacitor 8 lacks Capacitor 9's platform and build-tools until they are downloaded beside it", async (t) => {
+  const androidHome = path.join(await temporaryFolder(t, "vibe64-old-sdk-"), "android-sdk");
+  await fakeAndroidSdk(androidHome, { platform: "android-36", buildTools: "35.0.0" });
+  const before = await describeAndroidSdk({ androidHome });
+  assert.equal(before.ok, false);
+  assert.deepEqual(before.missing, ["platforms;android-37.0", "build-tools;36.0.0"]);
+  assert.equal(before.message, `The Android SDK at ${androidHome} lacks platforms;android-37.0, build-tools;36.0.0.`);
+  await fakeAndroidSdk(androidHome);
+  const after = await describeAndroidSdk({ androidHome });
+  assert.equal(after.ok, true);
+  assert.equal(after.buildTools.apksigner, path.join(androidHome, "build-tools", "36.0.0", "apksigner"));
 });
 
 // A minimal zip writer: [{ name, data, mode }] with deflate, as Google's archives use.
