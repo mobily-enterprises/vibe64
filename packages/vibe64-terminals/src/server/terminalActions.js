@@ -537,8 +537,11 @@ function createTerminalActions({ terminals }) {
         vibe64: PROJECT_OPERATION
       },
       // A Stop a temporary chat's command relays carries the stop JSKIT gave it (who or what, and when).
-      execute: (input, context) => terminals.stopTemporaryConversation(input.sessionId, input,
-        context?.conversationStop ? { conversationStop: context.conversationStop } : {})
+      execute: (input, context) => terminals.stopTemporaryConversation(
+        input.sessionId,
+        input,
+        context?.conversationStop ? { conversationStop: context.conversationStop } : {}
+      )
     }),
     Object.freeze({
       ...VIBE64_COMMAND,

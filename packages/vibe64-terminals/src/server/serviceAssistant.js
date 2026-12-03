@@ -103,6 +103,13 @@ async function stopRequestAndTurn({ assistantRouting, sessionAgent }, sessionId,
   return { ...await sessionAgent.interruptTurn(sessionId, input, options), routingCancelled: true };
 }
 
+// The browser's signed-in person, whom JSKIT's stop of a temporary chat names (its commands act through their own
+// request's authority, never this).
+function stopActorContext(vibe64User) {
+  const actor = conversationStopActor(vibe64User);
+  return actor ? { actor } : {};
+}
+
 /**
  * A session's assistant: its access, selection and configuration, the conversation host it opens, and
  * the messages, cancels, interrupts and browser conversations of its turns.
@@ -675,14 +682,11 @@ function createServiceAssistant({
       });
     }
     const context = await assistantContext.assistantSessionOptions(sessionId, options);
-    const actor = conversationStopActor(options.vibe64User);
     return mainConversations.open({
       id: sessionId,
       context: {
         ...context,
-        // The browser's signed-in person, whom JSKIT's stop of this chat names (its commands act through their own
-        // request's authority, never this).
-        ...(actor ? { actor } : {}),
+        ...stopActorContext(options.vibe64User),
         sessionId,
         temporaryConversationId: conversationId,
         browserProjectContext: captureProjectRequestContext()

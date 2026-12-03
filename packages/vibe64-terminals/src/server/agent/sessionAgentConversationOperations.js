@@ -9,8 +9,10 @@ const CONVERSATION_COMMANDS = Object.freeze({
   sendMessage: (conversation, request) => conversation.send(request.input),
   sessionState: conversation => conversation.read(),
   inspectMessageAdmission: (conversation, request) => conversation.inspectDelivery(request.input),
-  interruptTurn: (conversation, request, stop) => conversation.cancel(Object.hasOwn(request, "input") ? request.input : undefined,
-    stop.cancelOptions),
+  interruptTurn: (conversation, request, stop) => conversation.cancel(
+    Object.hasOwn(request, "input") ? request.input : undefined,
+    stop.cancelOptions
+  ),
   readGoal: conversation => conversation.readGoal(),
   updateGoal: (conversation, request) => conversation.updateGoal(request.input),
   readConversation: (conversation, request) => conversation.read(request.input),
