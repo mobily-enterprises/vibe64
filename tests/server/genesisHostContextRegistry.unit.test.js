@@ -33,7 +33,7 @@ test("installed host guidance reaches native instructions and stays absent on ot
   // squeezing it, and its rules back took 1,538 of 1700. 1700 until 1 Dec 2026, when held mn keys' rules (a wait for
   // the owner's approval, its refusals, the keys a session refuses) took it to 1,692: the owner's standing rule is to
   // raise the bound rather than trim a host's detail. 2400 until 3 Dec 2026, when a session's log reader and the owner's
-  // temporary root took Online's past it.
+  // temporary root took the only host's past it.
   assert.equal(vibe64Driver({ ...hosted, hostGuidance: "x".repeat(2800) }).includes("x".repeat(2800)), true);
   assert.throws(() => vibe64Driver({ ...hosted, hostGuidance: "x".repeat(2801) }), /bounded text/);
 });

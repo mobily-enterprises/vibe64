@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DAEMON_USERNAME_PREFIX } from "../../packages/vibe64-execution/src/host/hostAccounts.js";
 import {
   executionJournalEntries,
   executionJournalQueries,
   handleExecutionJournalOperation
 } from "../../packages/vibe64-execution/src/host/executionJournal.js";
 
-const OWNER = Object.freeze({ username: "v64d_acme" });
-const SETTINGS = Object.freeze({ VIBE64_EDITOR_UNIT: "mobilynet-app-vibe64-online.vibe64.service" });
+const OWNER = Object.freeze({ username: `${DAEMON_USERNAME_PREFIX}acme` });
+const SETTINGS = Object.freeze({ VIBE64_EDITOR_UNIT: "shop-editor.service" });
 const NOW = Date.parse("2026-12-03T12:00:00Z");
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const OTHER_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";

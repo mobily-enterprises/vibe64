@@ -1371,7 +1371,7 @@ test("no unit sees the workspace's Staging area, and of its services each sees o
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedServicesLines\(owner, \{ serviceFolder, sessionFolders \}\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 
-// The host may name folders of the workspace's own folder that the editor alone writes (on Online, the execution
+// The host may name folders of the workspace's own folder that the editor alone writes (on one host, the execution
 // controller's records of which session ran which execution, which decide whose journal a session's log reader reads):
 // every unit for the daemon or a person, and every managed service's, has each hidden. tests/server/sessionEscapesHost
 // .unit.test.js makes the read and the rewrite on a real systemd.

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import path from "node:path";
 import test from "node:test";
 
 const GUARD = new URL("../../tooling/test-host-path-guard.mjs", import.meta.url).href;
@@ -81,8 +82,9 @@ catch (error) { console.log(error.message.includes("system location") ? "refused
   const run = (tmpdir) => spawnSync(process.execPath, [`--import=${GUARD}`, "--input-type=module", "--eval", probe], {
     encoding: "utf8", env: { ...process.env, TMPDIR: tmpdir }
   });
-  // A Vibe64 session's TMPDIR is below /var/lib/vibe64: a folder there that does not exist fails with ENOENT, not the guard.
-  const below = run("/var/lib/vibe64-guard-proof-missing/tmp");
+  // A host may keep a session's TMPDIR in a system location: a folder there that does not exist fails with ENOENT, not
+  // the guard.
+  const below = run(path.join("/var/lib", "guard-proof-missing", "tmp"));
   assert.equal(below.stdout.trim(), "allowed", below.stderr);
   // A system root itself is never the tests' own.
   const root = run("/var/lib");

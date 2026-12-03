@@ -317,7 +317,7 @@ test("a session reads no managed service's folder, nor moves the services folder
   assert.deepEqual(reached, [], `${read.stderr}\n${move.stderr}`);
 });
 
-// The execution controller's records (Online's resource-state) say which session ran which execution, which decides whose
+// The execution controller's records (a host's resource-state folder) say which session ran which execution, which decides whose
 // journal a session's log reader reads: they are the daemon's, as every session is, so a session could rewrite them.
 test("a session neither reads nor rewrites the workspace's private folders, nor moves one out of view", { skip }, () => {
   const workspace = owner.slice(owner.indexOf("_") + 1);

@@ -16,8 +16,8 @@ const SYSTEM_ROOTS = Object.freeze(["/var/lib", "/var/cache", "/opt", "/etc", "/
 // The person's own runtime folder is theirs to use.
 // readable-check: allow optional-call - platform object: process.getuid() and process.getgid() exist only on POSIX
 const OWN_RUNTIME_ROOT = `/run/user/${process.getuid?.() ?? os.userInfo().uid}`;
-// So is the temporary folder the tests were given, wherever the host keeps it (a Vibe64 session's TMPDIR is below
-// /var/lib/vibe64), unless it is a system root itself.
+// So is the temporary folder the tests were given (TMPDIR), wherever the host keeps it, even in a system location
+// (a host may keep a session's TMPDIR below /var/lib), unless it is a system root itself.
 const OWN_TEMP_ROOT = path.resolve(os.tmpdir());
 // The Node running the tests, and the npm and npx beside it, are the tests'
 // own runtime wherever it is installed: CI keeps it under /opt.

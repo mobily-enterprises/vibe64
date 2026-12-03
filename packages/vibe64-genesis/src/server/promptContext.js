@@ -156,7 +156,7 @@ function exactFields(value, fields, label) {
 // every session combination with guidance this long 2 KiB under Genesis's bound. 1280 until 30 Nov 2026, when the owner
 // chose richer guidance over squeezing a host's rules to fit it; 1700 until 1 Dec 2026, when held mn keys' rules took
 // the only host's guidance to its end, and the owner's standing rule is to raise the bound rather than trim a host's detail.
-// 2400 until 3 Dec 2026, when a session's log reader and the owner's temporary root took Online's guidance past it.
+// 2400 until 3 Dec 2026, when a session's log reader and the owner's temporary root took the only host's guidance past it.
 const VIBE64_HOST_GUIDANCE_MAX_BYTES = 2800;
 
 function normalizedSessionInput(input) {
