@@ -7,8 +7,9 @@
 // and its summary, and still counted the file as passed. Blocking writes finish
 // before the process can exit. Only the test file's own process blocks: the
 // servers and commands its tests start inherit this preload too.
-import process from "node:process";
-
-const handle = process.stdout._handle;
+// It uses the global process and opens process.stdout only in that process: importing node:process reads every
+// property of it, which opens process.stdin, and opening a pipe makes it non-blocking for every process sharing it (a
+// command whose program replaces itself, as the AI's Git does, would leave it so).
 const reportsToRunner = process.env.NODE_TEST_CONTEXT === "child-v8" && /\.test\.m?js$/u.test(process.argv[1] || "");
-if (reportsToRunner && typeof handle?.setBlocking === "function") handle.setBlocking(true);
+const handle = reportsToRunner ? process.stdout._handle : null;
+if (typeof handle?.setBlocking === "function") handle.setBlocking(true);
