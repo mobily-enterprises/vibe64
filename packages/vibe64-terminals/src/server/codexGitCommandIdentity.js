@@ -11,7 +11,8 @@
 // named (gitPushCheck.js).
 //
 // What the check takes from the session is one record, kept in one place here (readPeople, addPeople): everyone the
-// session's commits named. A commit from before the check is judged like any other: the AI's named the person who
+// session's commits named, a trusted record the store keeps in the editor's private state (Core's
+// trustedSessionRecords.js), where the session's AI can neither read nor change it. A commit from before the check is judged like any other: the AI's named the person who
 // spoke, as now, and the first command of theirs records them before any push reads the record.
 
 import { normalizeText } from "@local/vibe64-execution/server/normalize";

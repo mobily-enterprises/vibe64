@@ -12,7 +12,9 @@ import { moveTrustedRecords } from "../privateStores.js";
 //   (publishing/releases), which only shows what was released; and each page's refresh, which the editor shows paused
 //   until a person resumes it, as themselves (Pages' pageRefreshRecords.js).
 // - left, unread: the GitHub actor (session_git_command_actor_*), recorded again when a person next speaks, and until
-//   then a GitHub command is refused, naming why; the routed request, the pinned goal and a held goal
+//   then a GitHub command is refused, naming why; the people the session's commits may name (session_git_identities),
+//   whose commits its push with the token may publish, recorded again by the next speaker's first Git command; the
+//   routed request, the pinned goal and a held goal
 //   (assistant_routing_request, assistant_routing_goal, assistant_goal_intent), which name the person they act as, so a
 //   person sends or sets them again; who made the session (created_by), so preparing connected copies waits for a
 //   person; the owner's approval queue (main_chat_approvals), whose sender and text a person sends again; a host's

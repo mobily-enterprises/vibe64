@@ -378,7 +378,8 @@ repository's config or the editor account's, which the AI can write; a read
 that fails stops the command. On a single account (one person, the AI running
 as them) it is that account's own Git config as Git reads it in the
 repository, as Save's is, and the stand-in only where it names nobody. One answer serves 30 seconds, and every identity
-handed out is remembered in the session's `session_git_identities` metadata,
+handed out is remembered in the session's `session_git_identities` record, which
+the store keeps in the editor's private state (`trustedSessionRecords.js`),
 before the command runs. The wrapper then replaces itself with Git
 (`process.execve`; where Node lacks it, a child with the same stdio whose exit
 code or signal it mirrors), with `GIT_EDITOR=:` when stdin is no terminal

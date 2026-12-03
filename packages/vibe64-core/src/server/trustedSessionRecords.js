@@ -59,7 +59,9 @@ const SESSION_GIT_COMMAND_ACTOR_RECORDS = Object.freeze([
  *   a turn restored after a restart acts as (Terminals' openCodeTurnPeople.js);
  * - main_chat_approvals: a team member's main-chat messages waiting for the owner, each with its sender and the text
  *   the owner approves, which is then sent as the owner's;
- * - problem_consents: a host's questions about a reported problem, each of which the person's allow grants the host.
+ * - problem_consents: a host's questions about a reported problem, each of which the person's allow grants the host;
+ * - session_git_identities: everyone the session's commits named (Terminals' codexGitCommandIdentity.js), whose commits
+ *   its pushes with the session's GitHub token may publish.
  */
 const TRUSTED_SESSION_RECORDS = Object.freeze([
   ...SESSION_GIT_COMMAND_ACTOR_RECORDS,
@@ -72,7 +74,8 @@ const TRUSTED_SESSION_RECORDS = Object.freeze([
   "git_identity",
   "main_chat_approvals",
   "opencode_turn_people",
-  "problem_consents"
+  "problem_consents",
+  "session_git_identities"
 ]);
 
 const TRUSTED_NAMES = new Set(TRUSTED_SESSION_RECORDS);

@@ -3036,7 +3036,9 @@ This release keeps them in the editor's private state, which every unit has
 hidden (Core's `trustedSessionRecords.js`):
 
 - in `editor-private/projects/<key>/sessions/<id>/`, one file each, the session
-  metadata values `session_git_command_actor_*`, `assistant_routing_request`,
+  metadata values `session_git_command_actor_*`, `session_git_identities` (the
+  people the session's commits may name, which its push check lets publish),
+  `assistant_routing_request`,
   `assistant_routing_goal`, `assistant_goal_intent`, `assistant_selection`,
   `codex_routing_home_provider`, `created_by`, `main_chat_approvals` and
   `problem_consents`, and each temporary chat's and AI task's record (its
@@ -3080,7 +3082,8 @@ where it was, unread (`moveTrustedRecords`, `privateStores.js`):
   until a person resumes it, which runs it as them;
 - left, unread: the GitHub actor (recorded again when a person next speaks; a
   GitHub command before that is refused, saying to send the session a message),
-  the routed request, the pinned goal and a held goal (a person sends or sets
+  `session_git_identities` (the next speaker's first Git command records them
+  again), the routed request, the pinned goal and a held goal (a person sends or sets
   them again), `created_by` (preparing connected copies waits for a person),
   `main_chat_approvals` (team members send waiting messages again),
   `problem_consents` (the host asks again), each temporary chat's and AI task's
