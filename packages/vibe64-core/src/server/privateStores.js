@@ -57,6 +57,7 @@ import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, rmd
 import path from "node:path";
 import { EDITOR_PRIVATE_STATE_FOLDER } from "@local/vibe64-execution/server/editorPrivateState";
 import { syncDirectory, writeJsonFileAtomic } from "./atomicFile.js";
+import { entryAt, fileProblem, folderTree, kindProblem, sameTree } from "./privateStoreEntries.js";
 
 const MOVE_RECORD_FILE = "converted-stores.json";
 const PROJECTS_FOLDER = "projects";
@@ -110,19 +111,6 @@ function privateProjectRoot(projectRuntimeRoot) {
   return privateStatePath(path.dirname(projects), PROJECTS_FOLDER, path.basename(root));
 }
 
-/** The entry at file, or null when it, or a folder on its way, is missing. */
-function entryAt(file) {
-  return lstat(file).catch(error => {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-    throw error;
-  });
-}
-
-/** What an entry that is not a plain folder or file is, in a refusal. */
-function kindProblem(info) {
-  return info.isSymbolicLink() ? "a link" : "not a plain file or folder";
-}
-
 // Why an entry on another filesystem, or another mount of it, is refused: a rename cannot take it there, and nothing is
 // copied.
 const OTHER_FILESYSTEM = "on another filesystem than the editor's private state, or another mount of it, so it is never " +
@@ -166,12 +154,6 @@ async function elsewhereThanPrivate(systemRoot, privateInfo) {
   };
   const privateMount = mountOf(EDITOR_PRIVATE_STATE_FOLDER);
   return (relative, dev) => dev !== privateInfo.dev || mountOf(relative) !== privateMount;
-}
-
-/** What may make a plain file unfit to move: a second name. */
-function fileProblem(info) {
-  if (!info.isFile()) return kindProblem(info);
-  return info.nlink === 1 ? "" : `has another name (${info.nlink} links), which a session could still reach it by`;
 }
 
 /** An entry's identity and last change, which a reused plan compares. */
@@ -1069,38 +1051,6 @@ async function trustedRecordFiles(ctx, names) {
     }
   }
   return { files, folders, skipped };
-}
-
-/**
- * Every folder and file in the folder at relative (below the state root), and what makes any entry unfit to move whole
- * (a link, a special file, a second name), each named.
- * @returns {Promise<{ folders: string[], files: Array<{ name: string, dev: number, ino: number }>, problems: string[] }>}
- */
-async function folderTree(systemRoot, relative) {
-  const tree = { folders: [], files: [], problems: [] };
-  const walk = async (inside) => {
-    for (const name of (await readdir(path.join(systemRoot, relative, inside))).sort()) {
-      const child = path.join(inside, name);
-      const info = await lstat(path.join(systemRoot, relative, child));
-      if (info.isDirectory()) {
-        tree.folders.push(child);
-        await walk(child);
-        continue;
-      }
-      const problem = fileProblem(info);
-      if (problem) tree.problems.push(`${path.join(relative, child)}: ${problem}`);
-      else tree.files.push({ name: child, dev: info.dev, ino: info.ino });
-    }
-  };
-  await walk("");
-  return tree;
-}
-
-/** Whether the folder walked again now holds exactly what its check found, every file still of one name. */
-async function sameTree(systemRoot, folder) {
-  const now = await folderTree(systemRoot, folder.relative);
-  const key = (tree) => JSON.stringify([tree.folders, tree.files.map(({ name, dev, ino }) => [name, dev, ino])]);
-  return !now.problems.length && key(now) === key(folder.tree);
 }
 
 /**
