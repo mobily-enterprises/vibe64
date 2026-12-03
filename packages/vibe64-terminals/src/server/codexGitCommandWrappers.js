@@ -89,7 +89,7 @@ import { spawn } from "node:child_process";
 import { fstatSync, readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import process from "node:process";
+import tty from "node:tty";
 
 const allowedCommands = new Set(${JSON.stringify(CODEX_GIT_COMMAND_WRAPPER_NAMES)});
 const command = path.basename(process.argv[1] || "");
@@ -212,8 +212,11 @@ function runRealGit(plan, input) {
     }
     env.GIT_CONFIG_COUNT = String(count);
   }
-  // A commit, merge or rebase that would open an editor with no terminal to answer it ends at once, as before.
-  if (!process.stdin.isTTY && !env.GIT_EDITOR) env.GIT_EDITOR = ":";
+  // A commit, merge or rebase that would open an editor with no terminal to answer it ends at once, as before. Asked
+  // of the descriptor, never of process.stdin: opening that makes a shared pipe non-blocking, and Git, which replaces
+  // this process, would leave it so for the shell's next command. (So this script uses the global process: importing
+  // node:process reads every property of it, process.stdin too.)
+  if (!tty.isatty(0) && !env.GIT_EDITOR) env.GIT_EDITOR = ":";
   if (input === undefined && typeof process.execve === "function") {
     try {
       process.execve(gitPath, ["git", ...args], env);
