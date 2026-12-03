@@ -145,12 +145,15 @@ async function findAndroidSdk({ directory = null, baseEnvironment }) {
 
 /**
  * sdkmanager installs SDK_PACKAGES with a private HOME, which also holds its Java temporary files, and no stdin: it can
- * never be answered "yes" on the person's behalf, and leaves nothing in their home folder or the shared /tmp.
+ * never be answered "yes" on the person's behalf, and leaves nothing in their home folder or the shared /tmp. Command-line
+ * tools 23.0's sdkmanager hands over to Google's Android CLI, which shows where the SDK terms are and installs licensed
+ * packages without asking (seen on a test host, 3 Dec 2026): the person's recorded acceptance, checked before this
+ * runs, is the only acceptance. Returns its result, so a run that leaves a package out can say what it printed.
  */
 async function runSdkManager({ baseEnvironment, commandLineTools, directory, javaHome, runCommand, tempRoot = os.tmpdir() }) {
   const home = await mkdtemp(path.join(tempRoot, "vibe64-sdkmanager-"));
   try {
-    await runOrFail([
+    return await runOrFail([
       path.join(commandLineTools, "bin", "sdkmanager"),
       `--sdk_root=${directory}`,
       ...SDK_PACKAGES
@@ -214,9 +217,15 @@ async function installAndroidSdk({
     acceptedBy: acceptance.acceptedBy,
     acceptedAt: acceptance.acceptedAt
   }, null, 2)}\n`, { mode: 0o644 });
-  await runSdkManager({ baseEnvironment, commandLineTools, directory, javaHome, runCommand, tempRoot });
+  const result = await runSdkManager({ baseEnvironment, commandLineTools, directory, javaHome, runCommand, tempRoot });
   const description = await describeAndroidSdk({ androidHome: directory });
-  if (!description.ok) throw publishError("VIBE64_PUBLISH_SDK_INSTALL_INCOMPLETE", description.message);
+  if (!description.ok) {
+    throw publishError(
+      "VIBE64_PUBLISH_SDK_INSTALL_INCOMPLETE",
+      `sdkmanager finished without installing ${description.missing.join(", ")} into ${directory}.`,
+      { output: `${result?.stdout || ""}${result?.stderr || ""}`.slice(-8000) }
+    );
+  }
   return { ...description, licence: { id: licence.id, hash: licence.hash }, commandLineTools: tools.version };
 }
 

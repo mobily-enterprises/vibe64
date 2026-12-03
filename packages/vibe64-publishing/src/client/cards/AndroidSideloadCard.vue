@@ -16,6 +16,8 @@ const keyExists = computed(() => Boolean(props.target.installKey?.exists));
 const kitCovers = computed(() => Boolean(props.target.installKey?.coveredByRecoveryKit));
 const installing = computed(() => props.toolchains.install?.status === "running");
 const toolsReady = computed(() => Boolean(props.toolchains.java?.ready && props.toolchains.androidSdk?.ready));
+// A download that ended with a part missing says what the server found; the tools stay not ready.
+const toolsFailed = computed(() => !toolsReady.value && props.toolchains.install?.status === "failed");
 const tasks = computed(() => [
   {
     id: "tools",
@@ -24,7 +26,9 @@ const tasks = computed(() => [
     title: "Android build tools",
     detail: installing.value
       ? (props.toolchains.install?.message || "Downloading Java and the Android SDK…")
-      : toolsReady.value ? "Java and the Android SDK are ready." : "A one-time 1.9 GB download after you accept Google's licence.",
+      : toolsReady.value ? "Java and the Android SDK are ready."
+        : toolsFailed.value ? `The download did not finish: ${props.toolchains.install?.message || "try Set up again."}`
+          : "A one-time 1.9 GB download after you accept Google's licence.",
     action: "Set up", event: "setup-tools"
   },
   {

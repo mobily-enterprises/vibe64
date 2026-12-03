@@ -180,8 +180,11 @@ Package registries Vibe64 releases to:
   (`npm install --save-dev @capacitor/cli@^9.0.0`, then `npx cap migrate`,
   one major at a time from Capacitor 7), or, for an app that uses JSKIT's
   `@jskit-ai/mobile-capacitor`, `npm run jskit:update`, which refuses the
-  app and lists each step that moves it. Save afterwards: Vibe64 builds from
-  the saved `package-lock.json`.
+  app and lists each step that moves it. So is an app on Capacitor 9 that
+  still installs a plugin built for an earlier one (its `@capacitor/core`
+  peer starts below 9.0.0, such as `>=8.0.0`) or `@capacitor/cli`, `android`
+  or `ios` of another major, with the `npm install` that moves each. Save
+  afterwards: Vibe64 builds from the saved `package-lock.json`.
 - The build needs Java 21 and the Android SDK (platform 37.0 and build-tools
   36.0.0). Vibe64 shows the Android SDK licence; only after **you** accept it
   does it download the SDK into Vibe64's private folder in your home folder.
@@ -200,7 +203,9 @@ Package registries Vibe64 releases to:
   as your debug build.
 - The card lists three one-time tasks in order. **Android build tools → Set
   up** shows Google's licence in full; **Accept and download** records your
-  acceptance and downloads Java and the SDK into Vibe64's private folder.
+  acceptance and downloads Java and the SDK into Vibe64's private folder; it
+  never runs Google's installer before you accept. If a part is still missing
+  afterwards, the card says which; it never shows the tools as ready.
   **Install key → Create** makes the app's **install key** in your publishing
   keys. **Recovery kit → Save kit** downloads a kit that includes it. Preflight
   stops a phone release until all three are done.

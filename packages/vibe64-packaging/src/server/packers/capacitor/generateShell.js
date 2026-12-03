@@ -19,6 +19,8 @@ const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 // Capacitor's own platform and tool packages are the shell's, never plugins.
 const CAPACITOR_PLATFORM_PACKAGES = new Set(["@capacitor/android", "@capacitor/ios", "@capacitor/cli", "@capacitor/core"]);
 const MAX_VERSION_CODE = 2_100_000_000;
+// Capacitor's own libraries besides @capacitor/core, versioned with Capacitor's major.
+const CAPACITOR_LIBRARIES = Object.freeze(["@capacitor/android", "@capacitor/cli", "@capacitor/ios"]);
 // JSKIT's Capacitor package: its update moves an app to the Capacitor major JSKIT needs and lists the steps.
 const JSKIT_CAPACITOR = "@jskit-ai/mobile-capacitor";
 
@@ -62,9 +64,12 @@ function lockEntry(lockfile, workspaceKey, name) {
 
 /**
  * The native plugins the app really installed: its direct dependencies whose
- * lockfile entry is a Capacitor plugin (it peers on @capacitor/core), and an
- * @capacitor/core on another major than the shell's. Problems are reported, not
- * repaired; preflight shows them and the packer refuses them.
+ * lockfile entry is a Capacitor plugin (it peers on @capacitor/core). An
+ * @capacitor/core on another major than the shell's, or, with it on the shell's,
+ * a Capacitor library or plugin built for another major, is a problem with the
+ * steps that move the app. Problems are reported, not repaired; preflight shows
+ * them (a release stops there) and the packer refuses them before the shell
+ * installs anything.
  */
 function nativePlugins({ manifest, lockfile, workspaceKey = "" }) {
   const problems = [];
@@ -117,8 +122,90 @@ function nativePlugins({ manifest, lockfile, workspaceKey = "" }) {
     plugins.push({ name, version: entry.version });
   }
   const moving = core ? capacitorMajorProblem(core, manifest) : null;
-  if (moving) problems.push({ code: "capacitor-major", package: "@capacitor/core", message: moving });
+  if (moving) {
+    problems.push({ code: "capacitor-major", package: "@capacitor/core", message: moving });
+  } else if (core) {
+    const off = offMajorPackages({ manifest, lockfile, workspaceKey, plugins });
+    if (off.length) problems.push({ code: "capacitor-package-major", packages: off.map(({ name }) => name), message: offMajorProblem(off) });
+  }
   return { plugins, core, problems };
+}
+
+/**
+ * The Capacitor major a plugin is built for, from its @capacitor/core peer range, or null when the range does not
+ * say. An open-ended part (">=8.0.0", what Capacitor's plugin template writes) names the major it was built for; a
+ * bounded part that admits the shell's major (^9.0.0, ">=8.0.0 <10.0.0", "^8.0.0 || ^9.0.0") claims it.
+ */
+function builtForMajor(range, target) {
+  const parts = String(range || "").split("||").map(peerPart);
+  if (!parts.length || parts.some((part) => part === null || part.any)) return null;
+  const admitting = parts.filter(({ lower, upper }) => lower <= target && (upper === null || upper > target));
+  if (!admitting.length) return Math.min(...parts.map(({ lower }) => lower));
+  if (admitting.some(({ lower, upper }) => lower === target || upper !== null)) return target;
+  return Math.min(...admitting.map(({ lower }) => lower));
+}
+
+// One part of a peer range as the majors it admits, { lower, upper } (upper exclusive, null when open), { any } for a
+// wildcard, or null when it is not a plain comparator list.
+function peerPart(text) {
+  let lower = 0;
+  let upper = null;
+  const tokens = text.trim().split(/\s+/u).filter(Boolean);
+  if (!tokens.length) return null;
+  for (const token of tokens) {
+    const match = /^(>=|<=|>|<|=|\^|~)?v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-[0-9A-Za-z.-]+)?$/u.exec(token);
+    if (!match) return null;
+    const [, operator = "", majorText, minor = "0", patch = "0"] = match;
+    if (!/^\d+$/u.test(majorText)) {
+      if (operator || tokens.length > 1) return null;
+      return { any: true };
+    }
+    const major = Number(majorText);
+    if (operator === ">=" || operator === ">") {
+      lower = Math.max(lower, major);
+    } else if (operator === "<") {
+      upper = Math.min(upper ?? Infinity, Number(minor) || Number(patch) ? major + 1 : major);
+    } else if (operator === "<=") {
+      upper = Math.min(upper ?? Infinity, major + 1);
+    } else {
+      lower = Math.max(lower, major);
+      upper = Math.min(upper ?? Infinity, major + 1);
+    }
+  }
+  return { lower, upper };
+}
+
+// The app's Capacitor libraries and native plugins that are not on the shell's major, in package.json's order.
+function offMajorPackages({ manifest, lockfile, workspaceKey, plugins }) {
+  const target = majorOf(CAPACITOR_SHELL_TEMPLATE.capacitor);
+  const off = [];
+  for (const { name, version } of plugins) {
+    const builtFor = builtForMajor(lockEntry(lockfile, workspaceKey, name)?.peerDependencies?.["@capacitor/core"], target);
+    if (builtFor === null || builtFor === target) continue;
+    // A plugin versioned with Capacitor's major moves to the shell's; any other to its latest release.
+    off.push({ name, version, note: `built for Capacitor ${builtFor}`, spec: majorOf(version) === builtFor ? `^${target}.0.0` : "latest" });
+  }
+  for (const [field, dev] of [["dependencies", false], ["devDependencies", true]]) {
+    for (const name of Object.keys(manifest[field] || {}).filter((candidate) => CAPACITOR_LIBRARIES.includes(candidate)).sort()) {
+      const version = lockEntry(lockfile, workspaceKey, name)?.version;
+      if (!version || majorOf(version) === target) continue;
+      off.push({ name, version, note: `Capacitor ${majorOf(version)}`, spec: `^${target}.0.0`, dev });
+    }
+  }
+  return off;
+}
+
+function offMajorProblem(off) {
+  const pinned = CAPACITOR_SHELL_TEMPLATE.capacitor;
+  const target = majorOf(pinned);
+  const install = (entries, flag) => entries.length
+    ? [`npm install ${flag}${entries.map(({ name, spec }) => `${name}@${spec}`).join(" ")}`]
+    : [];
+  const commands = [...install(off.filter(({ dev }) => !dev), ""), ...install(off.filter(({ dev }) => dev), "--save-dev ")];
+  return `Capacitor packages the app installs are not on Capacitor ${target}, which Vibe64 builds apps with (${pinned}): ` +
+    `${off.map(({ name, version, note }) => `${name} ${version} (${note})`).join(", ")}. Where its package.json is, run ` +
+    `${commands.join(", then ")}, then save. Preflight checks again that each plugin is built for Capacitor ${target}: ` +
+    `its @capacitor/core peer starts at ${target}.0.0.`;
 }
 
 function majorOf(version) {
