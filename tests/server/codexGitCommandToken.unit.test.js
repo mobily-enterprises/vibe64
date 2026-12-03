@@ -10,6 +10,7 @@ import { currentOsUser } from "@local/vibe64-core/server/osUserIdentity";
 import { VIBE64_RUNTIME_NAMESPACE_ENV } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
 import { SESSION_SOURCE_PATH_AUTHORITY_MANAGED } from "@local/vibe64-core/server/sessionSourcePath";
 import { createCodexGitCommandService, prepareCodexGitCommand } from "@local/vibe64-terminals/server/codexGitCommand";
+import { PUSH_CHECK_ENV, PUSH_CHECK_HOOKS_DIR, PUSH_CHECK_SCRIPT } from "../../packages/vibe64-terminals/src/server/gitPushCheck.js";
 import { withTemporaryRoot } from "./vibe64TestHelpers.js";
 import { githubTokenTransportFixture, runProcess } from "./githubTokenTransportFixture.js";
 
@@ -163,7 +164,10 @@ test("a command with the session's GitHub token refuses an option, a shell varia
       const result = await run(command, args, env);
       assert.equal(result.ok, true, result.error);
       const ran = calls.at(-1);
-      assert.deepEqual(ran.args, args);
+      // A push names Vibe64's check as its only hooks, after every option of the AI's (gitPushCheck.js).
+      const at = args.indexOf("push");
+      assert.deepEqual(ran.args, at < 0 ? args : [...args.slice(0, at), "-c", `core.hooksPath=${PUSH_CHECK_HOOKS_DIR}`, ...args.slice(at)]);
+      if (at >= 0) assert.equal(ran.env[PUSH_CHECK_ENV.script], PUSH_CHECK_SCRIPT);
       assert.equal(ran.env.GIT_ALLOW_PROTOCOL, "https");
       assert.match(ran.env.GIT_CONFIG_PARAMETERS || "", /'core\.hooksPath'='\/dev\/null'/u);
       assert.equal(ran.env.GIT_EDITOR, ":");
@@ -336,16 +340,18 @@ test("a push with the token checks every commit it sends, past ten thousand", { 
   });
 });
 
-test("a push with the token lets through the session's work from before the check, and only that", async () => {
+// Decided: work from before the check is judged like any other. The AI's commits then named the person who spoke,
+// as now, and that person's first command records them before any push of theirs reads the record.
+test("a push with the token judges the session's commits from before the check like any other", async () => {
   await withTemporaryRoot(async (root) => {
     const fixture = await tokenTransportFixture(root);
-    const { source } = fixture;
-    // Made before Vibe64 recorded anyone for this session, by someone who never spoke here.
-    await gitAs(fixture, source, ["commit", "--quiet", "--allow-empty", "-m", "older work"], "Oldtimer");
-    const older = await fixture.run(["push", "origin", "HEAD:refs/heads/older"]);
-    assert.equal(older.ok, true, pushText(older));
-    await gitAs(fixture, source, ["commit", "--quiet", "--allow-empty", "-m", "newer"], "Oldtimer");
-    assert.match(pushText(await fixture.run(["push", "origin", "HEAD:refs/heads/newer"])), /push_identity_refused/u);
+    const { session, source } = fixture;
+    assert.equal(session.metadata.session_git_identities, undefined, "nobody recorded yet");
+    await gitAs(fixture, source, ["commit", "--quiet", "--allow-empty", "-m", "the speaker's, from before"]);
+    const own = await fixture.run(["push", "origin", "HEAD:refs/heads/older"]);
+    assert.equal(own.ok, true, pushText(own));
+    await gitAs(fixture, source, ["commit", "--quiet", "--allow-empty", "-m", "someone else's, from before"], "Oldtimer");
+    assert.match(pushText(await fixture.run(["push", "origin", "HEAD:refs/heads/newer"])), /push_identity_refused.*Oldtimer/su);
   });
 });
 

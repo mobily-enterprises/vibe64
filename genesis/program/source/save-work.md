@@ -369,22 +369,37 @@ the agent's, whose guard may refuse Git), the place's environment with
 and its copies the identity of the person who last spoke, as `user.*`,
 `author.*` and `committer.*`, with the shell's GIT_AUTHOR_* and GIT_COMMITTER_*
 unset. That identity (`createSessionGitIdentities` in
-`codexGitCommandIdentity.js`) is the session's recorded Git actor's, with
-Save's own read of the person's Git name and email (`commitAuthorOptions`), as
-`git var -l` answers it through the gateway; one answer serves 30 seconds, and
-every identity handed out is remembered in the session's
-`session_git_identities` metadata. The wrapper then replaces itself with Git
+`codexGitCommandIdentity.js`) is the session's recorded Git actor's: their own
+Git name and email, read as them in their own account as Save reads it
+(`commitAuthorOptions`), or else a stand-in from their Vibe64 account
+(`fallbackGitIdentity`: `<user> via Vibe64`, committed by `Vibe64`), never the
+repository's config or the editor account's, which the AI can write; a read
+that fails stops the command. One answer serves 30 seconds, and every identity
+handed out is remembered in the session's `session_git_identities` metadata,
+before the command runs. The wrapper then replaces itself with Git
 (`process.execve`; where Node lacks it, a child with the same stdio whose exit
-code or signal it mirrors), with `GIT_EDITOR=:` when stdin is no terminal. An
+code or signal it mirrors), with `GIT_EDITOR=:` when stdin is no terminal
+(asked with `tty.isatty(0)`: opening `process.stdin` would leave a pipe it
+shares with the shell non-blocking). An
 earlier wrapper, which sends the command to run in the editor, is refused with
 `vibe64_agent_control_unavailable`, saying to reconnect the assistant. Before,
 the editor ran every command and the wrapper read all of stdin first, so a
 program running Git with stdin an open pipe (Node's async `execFile`) hung for
-ever. A push that carries the token first runs itself with `--dry-run
---porcelain` and refuses (`vibe64_codex_git_command_push_identity_refused`)
-commits on none of the repository's remote branches whose author or committer
-is not among the remembered people, naming them and the
-`git commit --amend --no-edit --reset-author` rewrite (`pushIdentityRefusal`).
+ever. A push that carries the token refuses `--no-verify` and runs with
+`-c core.hooksPath=` Vibe64's own hook folder after every option of the AI's
+(`gitPushCheckHooks/pre-push`, which runs `gitPushCheck.js` with the editor's
+Node): Git runs it on exactly what it is about to send, after every refspec and
+option is resolved. It refuses (`vibe64_codex_git_command_push_identity_refused`)
+a line it cannot read, and every commit it would send, however many, whose
+author or committer is not among the remembered people, unless the remote
+already has it (as the remote itself lists its branches and tags with the
+push's credential, fetching any it lists that the repository lacks, never the
+repository's own remote-tracking refs) or it is the session's base or
+canonical commit or their history (what the editor made or took: the session's
+start, Save, Update). Commits from before the check are judged the same way.
+Git lists them with no replacement object or graft in effect. The refusal names
+them and the `git commit --amend --no-edit --reset-author` rewrite. A hook that
+cannot run stops the push before it starts.
 Sources: `tests/server/codexGitCommand.unit.test.js` and
 `tests/server/codexGitCommandToken.unit.test.js`.
 

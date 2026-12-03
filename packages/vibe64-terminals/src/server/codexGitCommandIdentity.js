@@ -1,51 +1,59 @@
-// Who the AI's commits name, and which commits a push of the AI's may publish.
+// Who the AI's commits name, and what a push of the AI's may publish besides.
 //
 // The AI's commits in the source and its connected copies name the person who last spoke in the session: the
-// session's recorded Git actor, as Save names them (commitAuthorOptions reads their own Git name and email where each
-// person has their own account), resolved by the gateway as one of that person's commands would be. Real Git in the
-// session takes it at command scope (codexGitCommandLocal.js), and every identity handed out is remembered in the
-// session's metadata. The session runs as the editor's own account, so nothing stops it naming someone else: a push
-// that carries the session's GitHub token refuses commits whose author or committer is not one of those people.
+// session's recorded Git actor. Their name and email are the person's own Git config, read as that person in their
+// own account (commitAuthorOptions, as Save reads it), or else a stand-in made from their Vibe64 account, never config
+// the AI can write (the repository's, or its own account's). Real Git in the session takes it at command scope
+// (codexGitCommandLocal.js). The session runs as the editor's own account, so nothing stops it naming someone else:
+// a push that carries the session's GitHub token publishes only commits that name people the session's commits have
+// named (gitPushCheck.js).
+//
+// What the check takes from the session is one record, kept in one place here (readPeople, addPeople): everyone the
+// session's commits named. A commit from before the check is judged like any other: the AI's named the person who
+// spoke, as now, and the first command of theirs records them before any push reads the record.
 
-import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { normalizeText } from "@local/vibe64-execution/server/normalize";
-import { resolveGithubHomeForStoredActor } from "@local/vibe64-execution/server";
-import { commandFailure } from "./commandFailure.js";
+import { fallbackGitIdentity, resolveGithubHomeForStoredActor } from "@local/vibe64-execution/server";
+import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { commitAuthorOptions, gatewayGitIdentityUserKey } from "./codexGitCommandOperations.js";
+import { identityKey } from "./gitPushCheck.js";
 
-// One answer serves the session's commands this long, as the gateway's own Git config read does: a name saved in
-// Account reaches the AI's next commits within it.
+// One answer serves the session's commands this long, as Save's own read of the person's Git config does: a name
+// saved in their Git config reaches the AI's next commits within it.
 const SESSION_GIT_IDENTITY_TTL_MS = 30_000;
 const SESSION_GIT_IDENTITIES_METADATA_NAME = "session_git_identities";
 // The most people one session remembers; the oldest go first.
 const SESSION_GIT_IDENTITIES_MAX = 100;
-// The most commits one push is checked for.
-const PUSH_CHECK_MAX_COMMITS = 10_000;
-const PUSH_IDENTITY_REFUSED_CODE = "vibe64_codex_git_command_push_identity_refused";
+const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 
-/** `Name <email> 1700000000 +0000` as Git prints an identity. */
-function parseGitIdent(value = "") {
-  const match = /^(.*?) <([^<>]*)> \d+ [+-]\d{4}$/u.exec(String(value).trim());
-  return match ? { email: match[2], name: match[1] } : null;
+function person(name = "", email = "") {
+  return { email: normalizeText(email), name: normalizeText(name) };
 }
 
-function identityKey(person = {}) {
-  return `${normalizeText(person.name)}\u0000${normalizeText(person.email).toLowerCase()}`;
-}
-
-function personText(person = {}) {
-  return `${person.name} <${person.email}>`;
-}
-
-function rememberedPeople(value = "") {
+function parsePeople(value = "") {
   try {
     const parsed = JSON.parse(String(value || "[]"));
-    return Array.isArray(parsed)
-      ? parsed.filter((entry) => entry && typeof entry.name === "string" && typeof entry.email === "string")
-      : [];
+    return Array.isArray(parsed) ? parsed.filter((entry) => typeof entry?.name === "string" && typeof entry?.email === "string") : [];
   } catch {
     return [];
   }
+}
+
+async function readPeople(project, sessionId) {
+  const store = await project.createSessionStore({ sessionId });
+  return parsePeople(await store.readMetadataValue(sessionId, SESSION_GIT_IDENTITIES_METADATA_NAME));
+}
+
+async function addPeople(project, sessionId, people) {
+  const store = await project.createSessionStore({ sessionId });
+  await store.mutateSession(sessionId, async () => {
+    const stored = parsePeople(await store.readMetadataValue(sessionId, SESSION_GIT_IDENTITIES_METADATA_NAME));
+    const keys = new Set(stored.map(identityKey));
+    const added = people.filter((entry) => !keys.has(identityKey(entry)) && keys.add(identityKey(entry)));
+    if (!added.length) return;
+    const next = [...stored, ...added.map(({ email, name }) => ({ email, name }))].slice(-SESSION_GIT_IDENTITIES_MAX);
+    await store.writeMetadataValue(sessionId, SESSION_GIT_IDENTITIES_METADATA_NAME, JSON.stringify(next));
+  });
 }
 
 /**
@@ -61,8 +69,8 @@ function createSessionGitIdentities({ answeredAuthors, env, logger, now = Date.n
   const remembered = new Set();
 
   /**
-   * The options a command of the session's person takes: Save's (commitAuthorOptions), or none where Vibe64 runs as
-   * the person or the session records nobody. A read that fails leaves none, which names the person's stand-in.
+   * The options a command of the session's person takes: Save's (commitAuthorOptions), with their own Git name and
+   * email where they have their own account, or none.
    */
   async function personOptions({ actor, runCommand, session }) {
     if (actor.githubRequired === false || !actor.actorUserKey) return {};
@@ -79,72 +87,42 @@ function createSessionGitIdentities({ answeredAuthors, env, logger, now = Date.n
       return {};
     }
     if (toolHome.ok === false) return {};
+    // A read that fails (not one that finds no name) stops the command, as it stops Save.
     const author = await commitAuthorOptions({ actor, answeredAuthors, gatewayCommandRunner: runCommand, logger, session, toolHome });
-    return author.ok === false ? {} : author.options;
+    return author.ok === false ? { failure: author } : author.options;
   }
 
-  async function resolve({ actor, projectSlug, runCommand, session, sourceRoot }) {
+  async function resolve({ actor, runCommand, session }) {
     const options = await personOptions({ actor, runCommand, session });
-    const result = await runCommand({
-      actor: "app",
-      allowedRoots: [sourceRoot],
-      args: ["var", "-l"],
-      command: "git",
-      cwd: sourceRoot,
-      envPolicy: "auth",
-      execution: { label: "Reading who the AI's commits name", operationId: "agent-git-identity", projectSlug },
-      gitSafeDirectories: [sourceRoot],
-      gitTransport: "none",
-      mode: "capture",
-      project: {
-        ownerUserKey: actor.githubRequired === false ? "" : actor.actorUserKey,
-        workspace: env.VIBE64_WORKSPACE || env.VIBE64_RUNTIME_NAMESPACE || ""
-      },
-      purpose: "codex",
-      runtimes: ["git"],
-      session: { metadata: session.metadata || {}, sessionId: session.sessionId, sourcePath: sourceRoot },
-      userKey: gatewayGitIdentityUserKey(session, actor, {}),
-      ...options
-    });
-    const lines = String(result?.stdout || "").split("\n");
-    const ident = (name) => parseGitIdent((lines.find((line) => line.startsWith(`${name}=`)) || "").slice(name.length + 1));
-    const author = ident("GIT_AUTHOR_IDENT");
-    const committer = ident("GIT_COMMITTER_IDENT");
-    if (result?.ok !== true || !author || !committer) {
-      return commandFailure(
-        "Vibe64 could not work out whose name the AI's commits take just now, so the command was not run. Try again.",
-        result?.timedOut ? "vibe64_codex_git_command_timed_out" : "vibe64_codex_git_identity_unavailable",
-        { exitCode: 1, executionId: normalizeText(result?.execution?.id) || undefined, timedOut: result?.timedOut === true }
-      );
+    if (options.failure) return options.failure;
+    const own = options.personGitIdentity;
+    if (own?.name && own?.email) {
+      const named = person(own.name, own.email);
+      return { author: named, committer: named, ok: true, options };
     }
-    return { author, committer, ok: true, options };
+    const stand = fallbackGitIdentity({
+      userKey: gatewayGitIdentityUserKey(session, actor, {}),
+      workspace: env.VIBE64_WORKSPACE || env.VIBE64_RUNTIME_NAMESPACE || ""
+    });
+    return {
+      author: person(stand.authorName, stand.authorEmail),
+      committer: person(stand.committerName, stand.committerEmail),
+      ok: true,
+      options
+    };
   }
 
   async function remember(sessionId, identity) {
-    const people = [identity.author, identity.committer].filter((person) => !remembered.has(`${sessionId}\u0000${identityKey(person)}`));
+    const people = [identity.author, identity.committer].filter((entry) => !remembered.has(`${sessionId}\u0000${identityKey(entry)}`));
     if (!people.length) return;
-    const store = await project.createSessionStore({ sessionId });
-    await store.mutateSession(sessionId, async () => {
-      const known = rememberedPeople(await store.readMetadataValue(sessionId, SESSION_GIT_IDENTITIES_METADATA_NAME));
-      const keys = new Set(known.map(identityKey));
-      const added = [];
-      for (const person of people) {
-        if (keys.has(identityKey(person))) continue;
-        keys.add(identityKey(person));
-        added.push(person);
-      }
-      if (added.length) {
-        const next = [...known, ...added.map(({ email, name }) => ({ email, name }))].slice(-SESSION_GIT_IDENTITIES_MAX);
-        await store.writeMetadataValue(sessionId, SESSION_GIT_IDENTITIES_METADATA_NAME, JSON.stringify(next));
-      }
-    });
-    for (const person of people) remembered.add(`${sessionId}\u0000${identityKey(person)}`);
+    await addPeople(project, sessionId, people);
+    for (const entry of people) remembered.add(`${sessionId}\u0000${identityKey(entry)}`);
   }
 
   /**
    * Who the session's commits name now: `{ author, committer, options }`, options being what a gateway command of
-   * that person's takes, or a failure.
-   * @param {{ actor: object, projectSlug?: string, runCommand: Function, session: object, sourceRoot: string }} request
+   * that person's takes.
+   * @param {{ actor: object, projectSlug?: string, runCommand: Function, session: object }} request
    */
   async function current(request) {
     const { actor, session } = request;
@@ -157,85 +135,31 @@ function createSessionGitIdentities({ answeredAuthors, env, logger, now = Date.n
     if (cached) return cached.value;
     const value = await resolve(request);
     if (value.ok === false) return value;
-    answers.set(key, { expiresAt: now() + SESSION_GIT_IDENTITY_TTL_MS, value });
+    // Recorded before the command runs, so a push reads it with its own.
     await remember(session.sessionId, value);
+    answers.set(key, { expiresAt: now() + SESSION_GIT_IDENTITY_TTL_MS, value });
     return value;
   }
 
-  /** Everyone the session's commits have named. */
-  async function people(sessionId) {
-    const store = await project.createSessionStore({ sessionId });
-    return rememberedPeople(await store.readMetadataValue(sessionId, SESSION_GIT_IDENTITIES_METADATA_NAME));
+  /**
+   * What a push of the session's may publish besides commits the remote has: commits naming `people`, and the
+   * `known` commits with their history: what the editor itself made or took, the session's base and canonical commits
+   * (its start, and its last Save or Update).
+   */
+  async function pushRecords(session) {
+    const metadata = session.metadata || {};
+    const known = [normalizeText(metadata.canonical_commit), normalizeText(metadata.base_commit)]
+      .filter((object) => OBJECT_ID.test(object));
+    return { known: [...new Set(known)], people: await readPeople(project, session.sessionId) };
   }
 
   return Object.freeze({
     current,
-    people
+    pushRecords
   });
-}
-
-/** The pushes a `git push --dry-run --porcelain` lists: each local source and the remote's old commit, where known. */
-function porcelainPushes(stdout = "") {
-  const pushes = [];
-  for (const line of String(stdout).split("\n")) {
-    const match = /^([ +*])\t([^\t:]*):[^\t]*\t(.*)$/u.exec(line);
-    if (!match || !match[2]) continue;
-    const old = /^([0-9a-f]{4,})\.\.\.?[0-9a-f]{4,}/u.exec(match[3])?.[1] || "";
-    pushes.push({ old, source: match[2] });
-  }
-  return pushes;
-}
-
-/**
- * Why a push that carries the session's GitHub token may not publish what it would, or null: a commit it would add to
- * the remote (on none of this repository's remote branches yet) whose author or committer is not someone the
- * session's commits have named.
- * @param {object} request
- * @param {string[]} request.args the push's arguments
- * @param {number} request.operationIndex where `push` is in them
- * @param {Array<{ name: string, email: string }>} request.people who may be named
- * @param {(args: string[]) => Promise<object>} request.runDryRun runs Git as the push would run, with the token
- * @param {(args: string[]) => Promise<object>} request.runLocal runs plain local Git in the push's repository
- */
-async function pushIdentityRefusal({ args, operationIndex, people, runDryRun, runLocal }) {
-  const options = args.slice(operationIndex + 1);
-  if (options.some((arg) => arg === "--dry-run" || arg === "-n")) return null;
-  const dryRun = await runDryRun([...args.slice(0, operationIndex + 1), "--dry-run", "--porcelain", ...options]);
-  const pushes = porcelainPushes(dryRun?.stdout ? Buffer.from(dryRun.stdout, dryRun.outputEncoding === "base64" ? "base64" : "utf8").toString("utf8") : "");
-  if (!pushes.length) return dryRun?.ok === true ? null : { result: dryRun };
-  const log = await runLocal(["log", `--max-count=${PUSH_CHECK_MAX_COMMITS}`, "--ignore-missing",
-    "--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce", ...pushes.map((push) => push.source), "--not",
-    ...pushes.map((push) => push.old).filter(Boolean), "--remotes", "--"]);
-  if (log?.ok !== true) return { result: log };
-  const text = Buffer.from(String(log.stdout || ""), log.outputEncoding === "base64" ? "base64" : "utf8").toString("utf8");
-  const known = new Set(people.map(identityKey));
-  const strangers = text.split("\n").filter(Boolean).map((line) => {
-    const [commit, authorName, authorEmail, committerName, committerEmail] = line.split("\u001f");
-    return { author: { email: authorEmail, name: authorName }, commit, committer: { email: committerEmail, name: committerName } };
-  }).filter((entry) => !known.has(identityKey(entry.author)) || !known.has(identityKey(entry.committer)));
-  if (!strangers.length) return null;
-  const shown = strangers.slice(0, 5).map((entry) => `${entry.commit.slice(0, 12)} by ${personText(entry.author)}, ` +
-    `committed by ${personText(entry.committer)}`);
-  const more = strangers.length > shown.length ? ` and ${strangers.length - shown.length} more` : "";
-  const named = people.length ? people.map(personText).join(", ") : "nobody yet";
-  return {
-    failure: commandFailure(
-      `This push would publish ${strangers.length === 1 ? "a commit" : `${strangers.length} commits`} whose author or ` +
-        `committer is not a person who spoke in this session: ${shown.join("; ")}${more}. The AI's commits here name the ` +
-        `person who last spoke (this session has named ${named}). Rewrite them under that name and push again: for the ` +
-        "last commit, git commit --amend --no-edit --reset-author; for several, git rebase --exec " +
-        "'git commit --amend --no-edit --reset-author' <the commit before them>.",
-      PUSH_IDENTITY_REFUSED_CODE,
-      { exitCode: 1, statusCode: 403 }
-    )
-  };
 }
 
 export {
   createSessionGitIdentities,
-  parseGitIdent,
-  porcelainPushes,
-  PUSH_IDENTITY_REFUSED_CODE,
-  pushIdentityRefusal,
   SESSION_GIT_IDENTITIES_METADATA_NAME
 };

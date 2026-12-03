@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises";
+import { access, constants as fsConstants, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { isVibe64DebugLoggingEnabled } from "@local/vibe64-core/shared";
@@ -41,12 +41,13 @@ import {
   readGithubToken
 } from "./codexGitCommandOperations.js";
 import { commandFailure } from "./commandFailure.js";
-import { createSessionGitIdentities, pushIdentityRefusal } from "./codexGitCommandIdentity.js";
+import { createSessionGitIdentities } from "./codexGitCommandIdentity.js";
 import { localGitPlan } from "./codexGitCommandLocal.js";
 import { createSessionGitPlaces, forwardedGitEnv, placeGitCommand, placeGithubCommand } from "./codexGitCommandPlaces.js";
 import { commandRequiresGithubToken, githubTokenCommandRefusal } from "./codexGitCommandToken.js";
 import { GITHUB_TOKEN_COMMAND_ENV, githubTokenConfigRefusal } from "./githubTokenGit.js";
 import { parseGitInvocation } from "./gitInvocation.js";
+import { PUSH_CHECK_ENV, PUSH_CHECK_HOOKS_DIR, PUSH_CHECK_SCRIPT, PUSH_IDENTITY_REFUSED_CODE } from "./gitPushCheck.js";
 
 // The Git writes a planned restart pauses: what it would cut halfway.
 const PLANNED_RESTART_GIT_WRITES = new Set(["commit", "push", "rebase"]);
@@ -601,7 +602,7 @@ function createCodexGitCommandService({
     stage = "identity";
     const speaker = command === "git" && operation && !GIT_READ_ONLY_OPERATIONS.has(operation) &&
       (!requiresGithubToken || ["pull", "push"].includes(operation))
-      ? await identities.current({ actor, projectSlug, runCommand: runWithinBudget, session, sourceRoot: commandRoot })
+      ? await identities.current({ actor, runCommand: runWithinBudget, session })
       : null;
     if (speaker?.ok === false) return finish(speaker, { ...actor, cwd: commandCwd });
     if (command === "git" && !requiresGithubToken) return runLocally(speaker);
@@ -646,13 +647,13 @@ function createCodexGitCommandService({
     if (configRefusal?.timedOut) return finish(commandResultPayload(configRefusal, { commandSubmitted }), { ...actor, cwd: commandCwd });
     if (configRefusal) return finish(configRefusal, { ...actor, cwd: commandCwd });
     const commandEnv = command === "gh" && githubToken.token ? { GH_TOKEN: githubToken.token } : placed.env;
-    const tokenRequest = (commandArgs) => ({
+    const tokenRequest = (commandArgs, checkEnv = {}) => ({
       actor: "app",
       allowedRoots: commandRoots,
       args: commandArgs,
       command,
       cwd: commandCwd,
-      env: requiresGithubToken ? { ...commandEnv, ...GITHUB_TOKEN_COMMAND_ENV } : commandEnv,
+      env: requiresGithubToken ? { ...commandEnv, ...GITHUB_TOKEN_COMMAND_ENV, ...checkEnv } : commandEnv,
       envPolicy: "auth",
       execution: command === "gh"
         ? { label: "Running GitHub CLI for the AI", operationId: "agent-gh", projectSlug }
@@ -682,26 +683,34 @@ function createCodexGitCommandService({
       userKey: gatewayUserKey,
       ...speaker?.options
     });
+    let commandArgs = args;
+    let checkEnv = {};
     if (operation === "push" && requiresGithubToken) {
-      // A dry run is no command of the AI's: until the push itself starts, nothing was submitted.
+      // Git runs the push check as its pre-push hook, on exactly what it is about to send (gitPushCheck.js). The
+      // hook's folder is named after every option of the AI's, so it outranks theirs, and the repository's hooks
+      // stay off. Git skips a hook it cannot run, so a check that cannot run stops the push here.
       stage = "push-check";
-      const check = await pushIdentityRefusal({
-        args,
-        operationIndex: parseGitInvocation(args).operationIndex,
-        people: await identities.people(sessionId),
-        runDryRun: async (dryRunArgs) => {
-          const dryRun = await runWithinBudget({ ...tokenRequest(dryRunArgs), input: undefined });
-          if (githubToken.token) dropRejectedCredentials(credentialKey, dryRun);
-          return dryRun;
-        },
-        runLocal: (logArgs) => readConfig(logArgs)
-      });
-      if (check?.failure) return finish(check.failure, { ...actor, cwd: commandCwd });
-      if (check?.result) return finish(commandResultPayload(check.result, { commandSubmitted }), { ...actor, cwd: commandCwd });
+      const hookRuns = await access(path.join(PUSH_CHECK_HOOKS_DIR, "pre-push"), fsConstants.X_OK).then(() => true, () => false);
+      if (!hookRuns) {
+        return finish(commandFailure(
+          "Vibe64's check of whose commits this push would publish cannot run here, so nothing was pushed.",
+          PUSH_IDENTITY_REFUSED_CODE,
+          { exitCode: 1 }
+        ), { ...actor, cwd: commandCwd });
+      }
+      const records = await identities.pushRecords(session);
+      const operationIndex = parseGitInvocation(args).operationIndex;
+      commandArgs = [...args.slice(0, operationIndex), "-c", `core.hooksPath=${PUSH_CHECK_HOOKS_DIR}`, ...args.slice(operationIndex)];
+      checkEnv = {
+        [PUSH_CHECK_ENV.known]: records.known.join(" "),
+        [PUSH_CHECK_ENV.node]: process.execPath,
+        [PUSH_CHECK_ENV.people]: JSON.stringify(records.people),
+        [PUSH_CHECK_ENV.script]: PUSH_CHECK_SCRIPT
+      };
       stage = "command";
     }
     if (phaseElapsedMs) phaseElapsedMs.commandStarted = Math.round(performance.now() - startedAt);
-    const result = await runWithinBudget(tokenRequest(args));
+    const result = await runWithinBudget(tokenRequest(commandArgs, checkEnv));
     if (githubToken.token) dropRejectedCredentials(credentialKey, result);
     if (phaseElapsedMs) phaseElapsedMs.commandFinished = Math.round(performance.now() - startedAt);
     return finish(commandResultPayload(result, { commandSubmitted }), { ...actor, cwd: commandCwd });

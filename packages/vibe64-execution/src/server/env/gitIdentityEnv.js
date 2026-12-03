@@ -456,6 +456,7 @@ function gitIdentityEnvSync(options) {
 }
 
 export {
+  fallbackGitIdentity,
   GIT_IDENTITY_COMMANDS,
   GIT_AUTHOR_EMAIL_ENV,
   GIT_AUTHOR_NAME_ENV,

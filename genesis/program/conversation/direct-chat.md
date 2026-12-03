@@ -1855,6 +1855,8 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/codexGitCommandToken.js`
 - `packages/vibe64-terminals/src/server/codexGitCommandLocal.js`
 - `packages/vibe64-terminals/src/server/codexGitCommandIdentity.js`
+- `packages/vibe64-terminals/src/server/gitPushCheck.js`
+- `packages/vibe64-terminals/src/server/gitPushCheckHooks/pre-push`
 - `packages/vibe64-terminals/src/server/codexGitCommandWrappers.js`
 - `packages/vibe64-terminals/src/server/githubTokenGit.js`
 - `packages/vibe64-terminals/src/server/unixJsonCommand.js`

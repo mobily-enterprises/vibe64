@@ -33,10 +33,7 @@ import {
   createCodexGitCommandService,
   prepareCodexGitCommand
 } from "@local/vibe64-terminals/server/codexGitCommand";
-import {
-  PUSH_IDENTITY_REFUSED_CODE,
-  pushIdentityRefusal
-} from "../../packages/vibe64-terminals/src/server/codexGitCommandIdentity.js";
+import { PUSH_CHECK_ENV, PUSH_CHECK_HOOKS_DIR, PUSH_CHECK_SCRIPT } from "../../packages/vibe64-terminals/src/server/gitPushCheck.js";
 import {
   withTemporaryRoot,
   projectServiceCollaborators
@@ -954,17 +951,12 @@ test("Codex rejects gh for a non-GitHub session", async () => {
   });
 });
 
-// Who last spoke is the session's Git actor; the gateway resolves their identity as one of their commands, which reads
-// their own Git name and email where each person has their own account (as Save does).
+// Who last spoke is the session's Git actor; their identity is their own Git name and email, read as one of their
+// commands where each person has their own account (as Save reads it).
 function identityGateway(calls, { unset = false } = {}) {
   return async (request) => {
     calls.push(request);
     if (request.actor === "owner-user") return unset ? { ok: false, exitCode: 1, stdout: "" } : { ok: true, exitCode: 0, stdout: "user.name Ana Diaz\nuser.email ana@example.test\n" };
-    if (request.args[0] === "var") {
-      const name = request.personGitIdentity?.name || `${request.userKey} Person`;
-      const email = request.personGitIdentity?.email || `${request.userKey}@example.test`;
-      return { ok: true, exitCode: 0, stdout: `GIT_AUTHOR_IDENT=${name} <${email}> 1700000000 +0000\nGIT_COMMITTER_IDENT=${name} <${email}> 1700000000 +0000\nuser.name=ignored\n` };
-    }
     return { ok: true, exitCode: 0, stdout: "" };
   };
 }
@@ -982,12 +974,10 @@ test("local Git in a GitHub session runs in the session with no token, its commi
     const result = await run(["commit", "-m", "x"]);
     assert.equal(result.ok, true, result.error);
     assert.equal(gatewayCalls.some((request) => request.command === "gh"), false, "no token is read");
-    const read = gatewayCalls.find((request) => request.args[0] === "var");
-    assert.equal(read.actor, "app");
-    assert.equal(read.cwd, session.metadata.source_path);
+    const read = gatewayCalls.find((request) => request.actor === "owner-user");
+    assert.deepEqual(read.args, ["config", "--get-regexp", "^user\\.(name|email)$"]);
+    assert.equal(read.cwd, user.home);
     assert.equal(read.userKey, user.username);
-    assert.equal(read.project.ownerUserKey, user.username);
-    assert.deepEqual(read.personGitIdentity, { email: "ana@example.test", name: "Ana Diaz" });
     const config = Object.fromEntries(result.local.config.filter(([key]) => key !== "safe.directory"));
     assert.deepEqual(config, {
       "author.email": "ana@example.test", "author.name": "Ana Diaz", "committer.email": "ana@example.test",
@@ -1002,15 +992,16 @@ test("local Git in a GitHub session runs in the session with no token, its commi
     assert.equal((await run(["log", "-1"])).local.config.some(([key]) => key === "author.name"), false);
     assert.equal(gatewayCalls.length, asked);
 
-    // Another person speaks: their own identity, remembered beside the first.
+    // Another person speaks, with no account here to read: a stand-in from their Vibe64 account, remembered beside
+    // the first.
     session.metadata.session_git_command_actor_user_key = "someone-else";
     const next = await run(["commit", "-m", "y"]);
-    assert.equal(Object.fromEntries(next.local.config)["author.name"], "someone-else Person");
-    assert.deepEqual(JSON.parse(session.metadata.session_git_identities).map((person) => person.name), ["Ana Diaz", "someone-else Person"]);
+    assert.equal(Object.fromEntries(next.local.config)["author.name"], "someone-else via Vibe64");
+    assert.deepEqual(JSON.parse(session.metadata.session_git_identities).map((person) => person.name), ["Ana Diaz", "someone-else via Vibe64", "Vibe64"]);
     now += 31_000;
     session.metadata.session_git_command_actor_user_key = user.username;
     assert.equal(Object.fromEntries((await run(["commit", "-m", "z"])).local.config)["author.name"], "Ana Diaz");
-    assert.equal(gatewayCalls.length > asked + 1, true, "an answer older than 30 seconds is read again");
+    assert.equal(gatewayCalls.length > asked, true, "an answer older than 30 seconds is read again");
   });
 });
 
@@ -1495,16 +1486,17 @@ test("the Git the editor names as real Git is never a session's wrapper, even li
 // config and the names the shell had from when its assistant started.
 test("the AI's commit through the wrapper names the person who last spoke, whatever the repository or the shell says", async () => {
   await withTemporaryRoot(async (root) => {
-    const session = sessionSource(root, "speaker-commit");
+    const session = githubSession(root, "speaker-commit");
     const cwd = session.metadata.source_path;
     await mkdir(cwd, { recursive: true });
     const plain = agentShellEnv();
     for (const args of [["init", "--quiet"], ["config", "user.name", "Repo Config"], ["config", "user.email", "repo@example.test"]]) {
       assert.equal((await runProcessWithInput("git", args, { cwd, env: plain })).exitCode, 0);
     }
+    // The person's own Git config, read as them.
     const service = serviceForSession(session, {
-      runGatewayCommand: (request) => request.args[0] === "var"
-        ? { exitCode: 0, ok: true, stdout: "GIT_AUTHOR_IDENT=Ana Diaz <ana@example.test> 1700000000 +0000\nGIT_COMMITTER_IDENT=Ana Diaz <ana@example.test> 1700000000 +0000\n" }
+      runGatewayCommand: (request) => request.actor === "owner-user"
+        ? { exitCode: 0, ok: true, stdout: "user.name Ana Diaz\nuser.email ana@example.test\n" }
         : runVibe64Command(request)
     });
     const prepared = await prepareCodexGitCommand({
@@ -1523,9 +1515,9 @@ test("the AI's commit through the wrapper names the person who last spoke, whate
   });
 });
 
-// The exit check, against what real Git would push: commits the remote has not got whose author or committer is not
+// The exit check as Git runs it, its pre-push hook: commits the remote has not got whose author or committer is not
 // someone the session's commits named.
-test("a push of the AI's that carries the token refuses commits naming someone who never spoke in the session", async () => {
+test("the push check refuses commits naming someone who never spoke, and nothing the remote has or nobody sends", async () => {
   await withTemporaryRoot(async (root) => {
     const plain = agentShellEnv();
     const as = (name) => ({ ...plain, GIT_AUTHOR_EMAIL: `${name.toLowerCase()}@example.test`, GIT_AUTHOR_NAME: name,
@@ -1541,39 +1533,35 @@ test("a push of the AI's that carries the token refuses commits naming someone w
     assert.equal((await run(["push", "--quiet", "origin", "HEAD:main", "HEAD:refs/heads/doomed"])).ok, true);
     await run(["commit", "--quiet", "--allow-empty", "-m", "ana"]);
     await run(["commit", "--quiet", "--allow-empty", "-m", "mallory"], { env: as("Mallory") });
-    const dryRuns = [];
-    const check = (args, people) => pushIdentityRefusal({
-      args,
-      operationIndex: 0,
-      people,
-      runDryRun: (dryRunArgs) => {
-        dryRuns.push(dryRunArgs);
-        return run(dryRunArgs);
-      },
-      runLocal: (logArgs) => run(logArgs)
-    });
     const ana = { email: "ana@example.test", name: "Ana" };
     const mallory = { email: "MALLORY@example.test", name: "Mallory" };
+    const checked = (args, people) => run(["-c", `core.hooksPath=${PUSH_CHECK_HOOKS_DIR}`, ...args], {
+      env: {
+        ...as("Ana"),
+        [PUSH_CHECK_ENV.node]: process.execPath,
+        [PUSH_CHECK_ENV.people]: JSON.stringify(people),
+        [PUSH_CHECK_ENV.script]: PUSH_CHECK_SCRIPT
+      }
+    });
 
     for (const target of ["HEAD:main", "HEAD:refs/heads/new-branch"]) {
-      const refused = await check(["push", "origin", target], [ana]);
-      assert.equal(refused.failure.code, PUSH_IDENTITY_REFUSED_CODE, target);
-      assert.match(refused.failure.error, /^This push would publish a commit whose author or committer is not a person who spoke in this session: [0-9a-f]{12} by Mallory <mallory@example\.test>/u);
-      assert.match(refused.failure.error, /this session has named Ana <ana@example\.test>.*git commit --amend --no-edit --reset-author/u);
+      const refused = await checked(["push", "origin", target], [ana]);
+      assert.equal(refused.ok, false, target);
+      assert.match(refused.stderr, /vibe64_codex_git_command_push_identity_refused: This push would publish a commit whose author or committer is not a person who spoke in this session: [0-9a-f]{12} by Mallory <mallory@example\.test>/u);
+      assert.match(refused.stderr, /this session has named Ana <ana@example\.test>.*git commit --amend --no-edit --reset-author/u);
     }
-    assert.deepEqual(dryRuns[0], ["push", "--dry-run", "--porcelain", "origin", "HEAD:main"]);
-    // Everyone named, an email in other case, a deletion, a push already a dry run: nothing refused.
-    assert.equal(await check(["push", "origin", "HEAD:main"], [ana, mallory]), null);
-    assert.equal(await check(["push", "origin", ":refs/heads/doomed"], []), null);
-    const before = dryRuns.length;
-    assert.equal(await check(["push", "--dry-run", "origin", "HEAD:main"], []), null);
-    assert.equal(dryRuns.length, before);
-    // Nothing the remote lacks: the published commit alone.
-    assert.equal(await check(["push", "origin", "HEAD~2:refs/heads/old"], []), null);
-    // A dry run Git refuses is the push's own answer.
-    const failed = await check(["push", "nowhere", "HEAD:main"], [ana]);
-    assert.equal(failed.result.ok, false);
-    assert.match(failed.result.stderr, /nowhere/u);
+    // Everyone named (an email in other case), a deletion, nothing the remote lacks: nothing refused.
+    assert.equal((await checked(["push", "--dry-run", "origin", "HEAD:main"], [ana, mallory])).ok, true);
+    assert.equal((await checked(["push", "origin", ":refs/heads/doomed"], [])).ok, true);
+    assert.equal((await checked(["push", "origin", "HEAD~2:refs/heads/old"], [])).ok, true);
+    // Without the people it may name, or Node to run it, the check stops the push.
+    const unnamed = await run(["-c", `core.hooksPath=${PUSH_CHECK_HOOKS_DIR}`, "push", "origin", "HEAD:main"], {
+      env: { ...as("Ana"), [PUSH_CHECK_ENV.node]: process.execPath, [PUSH_CHECK_ENV.script]: PUSH_CHECK_SCRIPT }
+    });
+    assert.equal(unnamed.ok, false);
+    assert.match(unnamed.stderr, /did not say who this session's commits may name/u);
+    const nodeless = await run(["-c", `core.hooksPath=${PUSH_CHECK_HOOKS_DIR}`, "push", "origin", "HEAD:main"]);
+    assert.equal(nodeless.ok, false);
     assert.equal((await run(["--git-dir", path.join(root, "remote.git"), "log", "--format=%s", "main"])).stdout, "published\n");
   });
 });

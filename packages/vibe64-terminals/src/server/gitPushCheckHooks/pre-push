@@ -1,0 +1,4 @@
+#!/bin/sh
+# Git's pre-push hook on a push of the AI's that carries the session's GitHub token (gitPushCheck.js). The editor
+# names Node and the check in the push's environment; without either, the push stops here.
+exec "${VIBE64_PUSH_CHECK_NODE:?}" "${VIBE64_PUSH_CHECK_SCRIPT:?}" "$@"

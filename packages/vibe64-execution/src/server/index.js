@@ -88,6 +88,7 @@ export {
   loginToolEnv
 } from "./env/loginToolEnv.js";
 export {
+  fallbackGitIdentity,
   GIT_IDENTITY_COMMANDS,
   globalGitConfigPaths,
   isFallbackGitIdentityEmail

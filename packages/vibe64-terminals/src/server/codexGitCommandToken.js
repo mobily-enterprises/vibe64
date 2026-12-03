@@ -67,11 +67,13 @@ const REFUSED_OPTIONS = Object.freeze({
     short: "Ss",
     values: "jXos"
   },
-  push: { long: ["exec", "receive-pack", "recurse-submodules", "signed"], short: "", values: "o" }
+  push: { long: ["exec", "no-verify", "receive-pack", "recurse-submodules", "signed"], short: "", values: "o" }
 });
 const OPTION_HINTS = Object.freeze({
   exec: "names the program run at the other end; leave it out",
   "gpg-sign": "runs a signing program; leave it out",
+  "no-verify": "would skip Vibe64's check of whose commits the push publishes (the repository's own hooks never run " +
+    "with the token anyway); leave it out",
   "receive-pack": "names the program run at the other end; leave it out",
   "recurse-submodules": "would run Git in submodules, whose own config is not checked; leave it out " +
     "(or give --no-recurse-submodules) and run the command in the submodule (git -C <submodule> ...)",

@@ -956,8 +956,9 @@ Git binary, the place's environment, and Git config at command scope
 (`GIT_CONFIG_COUNT`, after the shell's own entries): `safe.directory`, in the
 temporary folder an empty `credential.helper`, and in the source and its copies
 the identity of the person who last spoke in the session
-(`codexGitCommandIdentity.js`), read through the gateway as Save reads it and
-remembered in the session's metadata. The wrapper then becomes Git
+(`codexGitCommandIdentity.js`): their own Git name and email, read as them as
+Save reads it, else a stand-in from their Vibe64 account, never config the AI
+can write; it is remembered in the session's metadata. The wrapper then becomes Git
 (`process.execve`), so the command keeps the session's stdin, terminal, signals
 and exit code; it runs as the account the agent's own shell runs as, and no
 credential of the session's reaches it.
@@ -987,9 +988,11 @@ await runVibe64Command({
 
 The wrapper sends such a command's stdin only when the command takes input (a
 `-` argument, `gh secret set` with no value, `git fetch --stdin`, ...), so a
-program that leaves stdin open never hangs it. Before a push it dry-runs the
-push and refuses commits it would publish whose author or committer is not
-someone the session's commits have named, naming the fix.
+program that leaves stdin open never hangs it. A push runs Vibe64's pre-push
+hook (`gitPushCheck.js`, named with `-c core.hooksPath` after the AI's own
+options; `--no-verify` is refused), which refuses commits Git is about to send
+that the remote does not list and whose author or committer is not someone the
+session's commits have named, naming the fix.
 
 ## What New Code Should Do
 
