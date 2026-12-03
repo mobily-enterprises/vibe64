@@ -2,6 +2,7 @@ import { createSchema } from "@jskit-ai/kernel/shared/validators";
 import { guideReceipt, presentationClientId } from "@local/vibe64-training/shared/presentation-schemas";
 import { TRAINING_GUIDE_CAPTION_LIMIT } from "@local/vibe64-training/shared/learning-vocabulary";
 import { maxGuideCharacters } from "./usageKnowledge.js";
+import { COLLEAGUE_MEMORY_MAX_CHARS } from "./colleagueMemory.js";
 
 // The schemas of Colleague's actions: their field builders, inputs and the outputs the assistant reads.
 
@@ -243,6 +244,34 @@ const conversationHistoryPageReadInput = createSchema({
   beforeTurnId: { ...clientId, required: false },
   limit: { type: "integer", min: 1, max: 100, required: false }
 });
+const conversationSelectInput = createSchema({
+  conversationId: clientId
+});
+const memoryRequestId = { type: "string", required: true, noTrim: true, minLength: 1, maxLength: 64, pattern: "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$" };
+const memoryRevision = { type: "integer", required: true, min: 0, max: Number.MAX_SAFE_INTEGER };
+const memoryUpdateInput = createSchema({
+  requestId: memoryRequestId,
+  expectedRevision: memoryRevision,
+  text: { type: "string", required: true, noTrim: true, minLength: 0, maxLength: COLLEAGUE_MEMORY_MAX_CHARS }
+});
+const memoryOutput = {
+  mode: "replace",
+  schema: createSchema({
+    ok: { type: "boolean", required: true },
+    memory: {
+      type: "object",
+      required: true,
+      schema: createSchema({
+        text: { type: "string", required: true, noTrim: true, minLength: 0, maxLength: COLLEAGUE_MEMORY_MAX_CHARS },
+        revision: memoryRevision,
+        updatedAt: { ...text, required: true, nullable: true, maxLength: 40 },
+        updatedBy: { ...text, required: true, nullable: true }
+      })
+    },
+    replayed: { type: "boolean", required: false },
+    changed: { type: "boolean", required: false }
+  })
+};
 const messageSendInput = createSchema({
   clientId,
   focus: focusField,
@@ -388,6 +417,7 @@ export {
   contextReadOutput,
   conversationHistoryPageReadInput,
   conversationHistoryReadInput,
+  conversationSelectInput,
   conversationStartFreshInput,
   conversationSummaryReadInput,
   conversationSummaryReadOutput,
@@ -398,6 +428,8 @@ export {
   integrationEnvironment,
   integrationId,
   learningPanel,
+  memoryOutput,
+  memoryUpdateInput,
   messageSendInput,
   modelSelectionFields,
   navigationAcknowledgeInput,

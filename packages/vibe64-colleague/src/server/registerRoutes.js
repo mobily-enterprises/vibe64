@@ -3,8 +3,11 @@ import { requestBody, requestQuery, vibe64RouteHandler, vibe64RouteHttp } from "
 import {
   ACTION_COLLEAGUE_CONVERSATION_HISTORY_PAGE_READ,
   ACTION_COLLEAGUE_CONVERSATION_HISTORY_READ,
+  ACTION_COLLEAGUE_CONVERSATION_SELECT,
   ACTION_COLLEAGUE_CONVERSATION_START_FRESH,
   ACTION_COLLEAGUE_FOCUS_UPDATE,
+  ACTION_COLLEAGUE_MEMORY_READ,
+  ACTION_COLLEAGUE_MEMORY_UPDATE,
   ACTION_COLLEAGUE_MESSAGE_SEND,
   ACTION_COLLEAGUE_NAVIGATION_ACKNOWLEDGE,
   ACTION_COLLEAGUE_STATE_READ,
@@ -46,12 +49,27 @@ function registerRoutes(http, { localhostCheckBypassed }) {
   routes.actionRoute("GET", "/conversations/history", {
     actionId: ACTION_COLLEAGUE_CONVERSATION_HISTORY_READ,
     buildInput: requestQuery,
-    summary: "List your previous Colleague conversations."
+    summary: "List the workspace's shared Colleague conversations (Learn: your previous ones)."
   });
   routes.actionRoute("GET", "/conversations/history/page", {
     actionId: ACTION_COLLEAGUE_CONVERSATION_HISTORY_PAGE_READ,
     buildInput: requestQuery,
     summary: "Read a page of your retained Colleague history without opening an assistant."
+  });
+  routes.actionRoute("POST", "/conversations/select", {
+    actionId: ACTION_COLLEAGUE_CONVERSATION_SELECT,
+    buildInput: requestBody,
+    summary: "Open a shared Colleague conversation to continue it."
+  });
+  routes.actionRoute("GET", "/memory", {
+    actionId: ACTION_COLLEAGUE_MEMORY_READ,
+    buildInput: requestQuery,
+    summary: "Read the workspace's shared Colleague memory."
+  });
+  routes.actionRoute("PUT", "/memory", {
+    actionId: ACTION_COLLEAGUE_MEMORY_UPDATE,
+    buildInput: requestBody,
+    summary: "Replace the workspace's shared Colleague memory."
   });
   routes.actionRoute("GET", "/models", {
     actionId: ACTION_ASSISTANT_CAPABILITIES_LIST,
