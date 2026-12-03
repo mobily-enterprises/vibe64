@@ -19,8 +19,9 @@ const OWN_RUNTIME_ROOT = `/run/user/${process.getuid?.() ?? os.userInfo().uid}`;
 // So is the temporary folder the tests were given (TMPDIR), wherever the host keeps it, even in a system location
 // (a host may keep a session's TMPDIR below /var/lib), unless it is a system root itself.
 const OWN_TEMP_ROOT = path.resolve(os.tmpdir());
-// And the checkout whose tests these are, wherever it is kept: a host may keep a session's checkout below /var/lib,
-// and its tests start the tools its own node_modules holds (esbuild).
+// And the checkout whose tests these are, wherever it is kept: a host may keep a session's checkout below /var/lib.
+// Its tests start the tools its own node_modules holds (esbuild) and change files below it, as they may wherever a
+// checkout lives; everything else in a system location stays refused.
 const OWN_CHECKOUT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 // The Node running the tests, and the npm and npx beside it, are the tests'
 // own runtime wherever it is installed: CI keeps it under /opt.
@@ -50,8 +51,19 @@ function systemPathOf(value) {
   return SYSTEM_ROOTS.some(inside) && !inside(OWN_RUNTIME_ROOT) && !own(OWN_TEMP_ROOT) && !own(OWN_CHECKOUT) ? resolved : "";
 }
 
-function refuse(systemPath, operation) {
-  throw new Error(`test changed a system location: ${systemPath} (${operation})`);
+// Each refusal says what the test did in the system location and where tests may do it instead.
+const REFUSALS = Object.freeze({
+  change: ["changed a system location", "Tests change files only below their TMPDIR or their own checkout."],
+  start: ["started a program from a system location",
+    "Tests start only the Node running them and programs below their TMPDIR or their own checkout."],
+  cwd: ["ran a command inside a system location", "Tests run commands only below their TMPDIR or their own checkout."],
+  env: ["loaded an env file from a system location",
+    "It would configure the test as that machine: give the test its own file below TMPDIR."]
+});
+
+function refuse(systemPath, operation, kind) {
+  const [what, instead] = REFUSALS[kind];
+  throw new Error(`test ${what}: ${systemPath} (${operation}). ${instead}`);
 }
 
 function guardFunction(original, operation, check) {
@@ -72,7 +84,7 @@ function guardFunction(original, operation, check) {
 function checkWrite(args, operation) {
   for (const index of WRITES[operation.replace(/Sync$/u, "")]) {
     const systemPath = systemPathOf(args[index]);
-    if (systemPath) refuse(systemPath, operation);
+    if (systemPath) refuse(systemPath, operation, "change");
   }
 }
 
@@ -83,7 +95,7 @@ function opensForWriting(flags) {
 
 function checkOpen(args, operation) {
   const systemPath = opensForWriting(args[1]) && systemPathOf(args[0]);
-  if (systemPath) refuse(systemPath, operation);
+  if (systemPath) refuse(systemPath, operation, "change");
 }
 
 function checkChildProcess(args, operation) {
@@ -94,9 +106,9 @@ function checkChildProcess(args, operation) {
     ? String(command || "").trim().split(/\s+/u)[0]
     : pathText(command);
   const systemPath = program.startsWith("/") && path.dirname(program) !== OWN_NODE_FOLDER && systemPathOf(program);
-  if (systemPath) refuse(systemPath, operation);
+  if (systemPath) refuse(systemPath, operation, "start");
   const cwd = options && typeof options === "object" ? systemPathOf(options.cwd) : "";
-  if (cwd) refuse(cwd, `${operation} cwd`);
+  if (cwd) refuse(cwd, `${operation} cwd`, "cwd");
 }
 
 function guardFs(target) {
@@ -119,7 +131,7 @@ if (!globalThis[GUARDED]) {
   // An env file from a system location would configure tests as that machine.
   process.loadEnvFile = guardFunction(process.loadEnvFile, "loadEnvFile", (args, operation) => {
     const systemPath = systemPathOf(args[0] ?? ".env");
-    if (systemPath) refuse(systemPath, operation);
+    if (systemPath) refuse(systemPath, operation, "env");
   });
   syncBuiltinESMExports();
   // Nor the person's own live session state: a test that names no session

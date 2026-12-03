@@ -29,14 +29,15 @@ console.log(JSON.stringify({
 fs.rmSync(path.dirname(scratch), { recursive: true });
 `;
 
+// Each refusal says what the test did there and where tests may do it instead.
 test("the test host path guard refuses changes to system locations and keeps everything else as it was", () => {
   const result = spawnSync(process.execPath, [`--import=${GUARD}`, "--input-type=module", "--eval", PROBE], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), {
-    loadEnvFile: "test changed a system location: /etc/codex/vibe64-guard-proof.env (loadEnvFile)",
-    writeFileSync: "test changed a system location: /etc/codex/vibe64-guard-proof-missing/file (writeFileSync)",
-    writeFile: "test changed a system location: /opt/homebrew/vibe64-guard-proof-missing/file (writeFile)",
-    openForWriting: "test changed a system location: /var/lib/mysql/vibe64-guard-proof-missing/file (openSync)",
+    loadEnvFile: "test loaded an env file from a system location: /etc/codex/vibe64-guard-proof.env (loadEnvFile). It would configure the test as that machine: give the test its own file below TMPDIR.",
+    writeFileSync: "test changed a system location: /etc/codex/vibe64-guard-proof-missing/file (writeFileSync). Tests change files only below their TMPDIR or their own checkout.",
+    writeFile: "test changed a system location: /opt/homebrew/vibe64-guard-proof-missing/file (writeFile). Tests change files only below their TMPDIR or their own checkout.",
+    openForWriting: "test changed a system location: /var/lib/mysql/vibe64-guard-proof-missing/file (openSync). Tests change files only below their TMPDIR or their own checkout.",
     ownRuntime: "allowed",
     scratch: "ran",
     names: ["writeFileSync", "writeFile", "loadEnvFile"],
@@ -69,7 +70,7 @@ test("the guard lets a test start the Node that runs it, and the npm beside it, 
   assert.deepEqual(JSON.parse(result.stdout), {
     node: "ENOENT",
     npm: "ENOENT",
-    other: "test changed a system location: /opt/hostedtoolcache/vibe64-guard-proof-tool/bin/tool (spawnSync)"
+    other: "test started a program from a system location: /opt/hostedtoolcache/vibe64-guard-proof-tool/bin/tool (spawnSync). Tests start only the Node running them and programs below their TMPDIR or their own checkout."
   });
 });
 
@@ -91,10 +92,10 @@ catch (error) { console.log(error.message.includes("system location") ? "refused
   assert.equal(root.stdout.trim(), "refused", root.stderr);
 });
 
-// A host may keep a session's checkout below a system location; its tests still start the tools its own
-// node_modules holds. The probe starts a missing program inside the guard's own checkout: ENOENT, never a refusal.
-test("the test host path guard lets a test start a program inside its own checkout, wherever the checkout is kept", () => {
-  const program = path.join(path.dirname(path.dirname(new URL(GUARD).pathname)), "node_modules", ".vibe64-guard-proof-missing", "tool");
+// The checkout the guard belongs to, and what a guarded process says when it starts a program: the program's start
+// error code, or the guard's refusal.
+const CHECKOUT = path.dirname(path.dirname(new URL(GUARD).pathname));
+const startUnderGuard = (program) => {
   const probe = `
 import childProcess from "node:child_process";
 try { console.log(childProcess.spawnSync(${JSON.stringify(program)}, ["--version"]).error?.code || "ran"); }
@@ -102,5 +103,21 @@ catch (error) { console.log(error.message); }
 `;
   const result = spawnSync(process.execPath, [`--import=${GUARD}`, "--input-type=module", "--eval", probe], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim(), "ENOENT");
+  return result.stdout.trim();
+};
+
+// A host may keep a session's checkout below a system location; its tests still start the tools its own
+// node_modules holds. The probe starts a missing program inside the guard's own checkout: ENOENT, never a refusal.
+test("the test host path guard lets a test start a program inside its own checkout, wherever the checkout is kept", () => {
+  assert.equal(startUnderGuard(path.join(CHECKOUT, "node_modules", ".vibe64-guard-proof-missing", "tool")), "ENOENT");
+});
+
+// The checkout's exemption ends at its own folder: a program in a sibling folder whose name merely starts with the
+// checkout's is refused wherever a system location holds it (and, elsewhere, simply not found).
+test("the test host path guard's checkout exemption does not reach a sibling folder that shares the checkout's name", () => {
+  const program = path.join(`${CHECKOUT}-vibe64-guard-proof-sibling`, "tool");
+  const systemLocation = ["/var/lib", "/var/cache", "/opt", "/etc", "/usr/lib", "/run"].some(root => program.startsWith(`${root}/`));
+  const outcome = startUnderGuard(program);
+  if (systemLocation) assert.match(outcome, /^test started a program from a system location: /u);
+  else assert.equal(outcome, "ENOENT");
 });

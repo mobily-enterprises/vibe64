@@ -674,7 +674,7 @@ test("the test host's path guard reaches the spawner: no command runs in a syste
   const refused = spawnCommand("pwd", [], { cwd: "/etc", env });
   const error = await within(new Promise((resolve) => refused.once("error", resolve)), 5_000);
   assert.deepEqual({ message: error?.message, pid: await within(refused.spawned, 1_000, "rejected or pending") }, {
-    message: "test changed a system location: /etc (spawn cwd)",
+    message: "test ran a command inside a system location: /etc (spawn cwd). Tests run commands only below their TMPDIR or their own checkout.",
     pid: undefined
   });
 });
