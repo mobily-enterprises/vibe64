@@ -19,6 +19,9 @@ const OWN_RUNTIME_ROOT = `/run/user/${process.getuid?.() ?? os.userInfo().uid}`;
 // So is the temporary folder the tests were given (TMPDIR), wherever the host keeps it, even in a system location
 // (a host may keep a session's TMPDIR below /var/lib), unless it is a system root itself.
 const OWN_TEMP_ROOT = path.resolve(os.tmpdir());
+// And the checkout whose tests these are, wherever it is kept: a host may keep a session's checkout below /var/lib,
+// and its tests start the tools its own node_modules holds (esbuild).
+const OWN_CHECKOUT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 // The Node running the tests, and the npm and npx beside it, are the tests'
 // own runtime wherever it is installed: CI keeps it under /opt.
 const OWN_NODE_FOLDER = path.dirname(process.execPath);
@@ -43,8 +46,8 @@ function systemPathOf(value) {
   if (!text || text.includes("\0")) return "";
   const resolved = path.resolve(text);
   const inside = (root) => resolved === root || resolved.startsWith(`${root}/`);
-  const ownTemp = !SYSTEM_ROOTS.includes(OWN_TEMP_ROOT) && OWN_TEMP_ROOT !== "/" && inside(OWN_TEMP_ROOT);
-  return SYSTEM_ROOTS.some(inside) && !inside(OWN_RUNTIME_ROOT) && !ownTemp ? resolved : "";
+  const own = root => !SYSTEM_ROOTS.includes(root) && root !== "/" && inside(root);
+  return SYSTEM_ROOTS.some(inside) && !inside(OWN_RUNTIME_ROOT) && !own(OWN_TEMP_ROOT) && !own(OWN_CHECKOUT) ? resolved : "";
 }
 
 function refuse(systemPath, operation) {

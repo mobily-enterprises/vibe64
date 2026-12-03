@@ -90,3 +90,17 @@ catch (error) { console.log(error.message.includes("system location") ? "refused
   const root = run("/var/lib");
   assert.equal(root.stdout.trim(), "refused", root.stderr);
 });
+
+// A host may keep a session's checkout below a system location; its tests still start the tools its own
+// node_modules holds. The probe starts a missing program inside the guard's own checkout: ENOENT, never a refusal.
+test("the test host path guard lets a test start a program inside its own checkout, wherever the checkout is kept", () => {
+  const program = path.join(path.dirname(path.dirname(new URL(GUARD).pathname)), "node_modules", ".vibe64-guard-proof-missing", "tool");
+  const probe = `
+import childProcess from "node:child_process";
+try { console.log(childProcess.spawnSync(${JSON.stringify(program)}, ["--version"]).error?.code || "ran"); }
+catch (error) { console.log(error.message); }
+`;
+  const result = spawnSync(process.execPath, [`--import=${GUARD}`, "--input-type=module", "--eval", probe], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), "ENOENT");
+});
