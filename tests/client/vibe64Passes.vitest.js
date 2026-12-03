@@ -219,7 +219,10 @@ it("Several passes leaves out the UI masterclass pass, which runs only when a pe
   mocks.resource.data.value.passes = [...listed(), { ...GENESIS_UI_MASTERCLASS_PASS, commitsSince: 12, snoozedUntil: "", dismissed: false }];
   const { state } = passes();
   const menu = mount(Vibe64PassesMenu, { passes: state, session: mainChat() });
-  expect(menu.list.find(({ id }) => id === "ui-masterclass-pass").runs.map(({ id }) => id), "its own row runs it").toEqual(["whole", "deep"]);
+  const row = menu.list.find(({ id }) => id === "ui-masterclass-pass");
+  expect(row.runs.map(({ id }) => id), "its own row runs it").toEqual(["whole", "deep"]);
+  expect(menu.afterPlanTick(row), "it has no After a plan tick").toBe(false);
+  expect(menu.onlyWhenNamedShown(row), "its row says it runs only when named instead").toBe(true);
   expect(state.order.value, "several passes run in Genesis's Master pass order, which leaves it out").toEqual(GENESIS_MASTER_PASS.passes);
   expect(menu.runnable).toEqual(GENESIS_MASTER_PASS.passes);
 });

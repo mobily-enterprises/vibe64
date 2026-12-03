@@ -18,7 +18,7 @@ import {
 import {
   routeApiEndpoint
 } from "./support/base-shell/http";
-import { GENESIS_PASSES } from "../fixtures/genesisPasses.js";
+import { GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS } from "../fixtures/genesisPasses.js";
 import { suppressAiOnboarding } from "./support/suppressAiOnboarding";
 import { touchTarget } from "./support/touch-target";
 import { atOtherWidths, expectUsable } from "./support/other-widths";
@@ -3227,6 +3227,12 @@ for (const width of [390, 1280]) {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
     const { server, session, saves } = await uiPassWorld(page, { width, preferences: { mode: "auto", ...AFTER_PLAN_DEFAULTS } });
+    // Genesis's list with the UI masterclass pass, which runs only when a person names it, as the Visual identity does.
+    const listed = GENESIS_PASSES.map((pass) => ({ ...pass, commitsSince: 3, snoozedUntil: "", dismissed: false,
+      ...(pass.id === "speed-pass" ? { sinceBase: { ...pass.sinceBase, deep: null } } : {}) }));
+    const passes = [...listed, { ...GENESIS_UI_MASTERCLASS_PASS, commitsSince: 3, snoozedUntil: "", dismissed: false }];
+    await routeApiEndpoint(page, `/vibe64/sessions/${session.sessionId}/passes`, route =>
+      fulfillJson(route, { ok: true, sessionId: session.sessionId, unavailable: null, passes, recommendation: "" }));
     try {
       await page.goto(`${server.url}${DEVELOPMENT_PATH}`);
       await expect(page.getByLabel("Message AI assistant")).toBeVisible();
@@ -3248,11 +3254,14 @@ for (const width of [390, 1280]) {
       await expect(deeply("Data pass")).toBeEnabled();
       await expect(deeply("User experience pass"), "Deeply needs After a plan").toBeDisabled();
       await expect(deeply("Speed pass"), "no deep run, no Deeply").toHaveCount(0);
-      // The Visual identity runs only when a person names it: no tick, and its row says so.
-      await expect(tick("Visual identity")).toHaveCount(0);
-      await expect(deeply("Visual identity")).toHaveCount(0);
-      await expect(list.getByText("Runs only when you ask for it by name: never after a plan or in Several passes.", { exact: true }))
-        .toHaveCount(1);
+      // The Visual identity and the UI masterclass pass run only when a person names them: no tick, and each row says so.
+      const note = page.getByText("Runs only when you ask for it by name: never after a plan or in Several passes.", { exact: true });
+      await expect(list.locator(note)).toHaveCount(2);
+      for (const title of ["Visual identity", "UI masterclass pass"]) {
+        await expect(tick(title)).toHaveCount(0);
+        await expect(deeply(title)).toHaveCount(0);
+        await expect(list.locator(".vibe64-passes__row").filter({ hasText: title }).filter({ has: note })).toHaveCount(1);
+      }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath(`after-plan-${width}.png`), animations: "disabled" });
 
