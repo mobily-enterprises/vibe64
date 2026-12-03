@@ -20,6 +20,7 @@ import {
   resolveOwnerUser,
   safeUsername
 } from "./hostAccounts.js";
+import { handleExecutionJournalOperation } from "./executionJournal.js";
 import { handleManagedExecutionOperation, runManagedExecutionPayload } from "./managedExecution.js";
 import {
   addPerson,
@@ -43,6 +44,7 @@ const ALLOWED_OPERATIONS = new Set([
   "staging-account",
   "account-status",
   "codex-app-server",
+  "execution-journal",
   "staging-unit",
   "github-api-command",
   "github-toolchain",
@@ -151,6 +153,11 @@ async function main() {
   }
   if (operation === "managed-execution") {
     handleManagedExecutionOperation(payload);
+    return;
+  }
+  // Read-only: systemd's records of this workspace's managed executions, or the editor's events for one session.
+  if (operation === "execution-journal") {
+    handleExecutionJournalOperation(payload);
     return;
   }
   if (operation === "staging-account") {

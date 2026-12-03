@@ -71,6 +71,7 @@ import {
   hostHasStagingArea,
   managedServiceFolders,
   managedServicesLines,
+  privateWorkspaceFolderLines,
   sessionServiceFolders,
   stagingAreaRoot,
   stagingWorkspaceAreaLines
@@ -286,6 +287,9 @@ function handleManagedExecutionOperation(payload = {}) {
     // Nor its services folder, but for the folders sessions use and the one the editor named for its own operation for
     // a managed service (managedServicesLines).
     ...(stagingAccount ? [] : managedServicesLines(owner, { serviceFolder, sessionFolders })).map((line) => `--property=${line}`),
+    // Nor the workspace's private folders the host names, such as the records of which session ran which execution
+    // (privateWorkspaceFolderLines).
+    ...(stagingAccount ? [] : privateWorkspaceFolderLines(owner, settings)).map((line) => `--property=${line}`),
     // Nor any other execution's receipt, its command and environment, or a service's private folder there
     // (executionReceiptLines); a staging account's receipts are its own, in root's folder.
     ...(stagingAccount ? [] : executionReceiptLines(owner, receiptRoot)).map((line) => `--property=${line}`),

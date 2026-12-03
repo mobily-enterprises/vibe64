@@ -48,6 +48,7 @@ import {
   assertManagedServiceFolder,
   managedServiceFolders,
   managedServicesLines,
+  privateWorkspaceFolderLines,
   sessionServiceFolders,
   stagingWorkspaceAreaLines
 } from "../../packages/vibe64-execution/src/host/workspaceHiddenFolders.js";
@@ -1368,6 +1369,26 @@ test("no unit sees the workspace's Staging area, and of its services each sees o
   const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : stagingWorkspaceAreaLines\(owner, settings\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
   assert.match(args, /\.\.\.\(stagingAccount \? \[\] : managedServicesLines\(owner, \{ serviceFolder, sessionFolders \}\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
+});
+
+// The host may name folders of the workspace's own folder that the editor alone writes (on Online, the execution
+// controller's records of which session ran which execution, which decide whose journal a session's log reader reads):
+// every unit for the daemon or a person, and every managed service's, has each hidden. tests/server/sessionEscapesHost
+// .unit.test.js makes the read and the rewrite on a real systemd.
+test("no unit sees the workspace's private folders the host's settings name", async () => {
+  const owner = { home: `/home/${daemonUser("acme")}`, username: daemonUser("acme") };
+  const settings = { VIBE64_PRIVATE_WORKSPACE_FOLDERS: "resource-state services", VIBE64_STAGING_AREA_ROOT: "/staging-area" };
+  assert.deepEqual(privateWorkspaceFolderLines(owner, settings), [`InaccessiblePaths=-${MANAGED_ROOT}/acme/resource-state`]);
+  assert.deepEqual(privateWorkspaceFolderLines(owner, {}), []);
+  assert.throws(() => privateWorkspaceFolderLines(owner, { VIBE64_PRIVATE_WORKSPACE_FOLDERS: "../x" }), /unsafe/u);
+  const services = path.join(MANAGED_ROOT, "acme", "services");
+  const unit = managedServiceUnit({ owner, serviceFolder: "postgresql", servicePath: "/usr/bin", settings,
+    startScript: `${services}/postgresql/start`, unitName: "vibe64-managed-acme-postgresql.service",
+    workingDirectory: `${services}/postgresql` }).split("\n");
+  assert.ok(unit.includes(`InaccessiblePaths=-${MANAGED_ROOT}/acme/resource-state`));
+  const source = await helperSource();
+  const args = source.slice(source.indexOf("const systemdArgs = ["), source.indexOf('const started = spawnSync("systemd-run"'));
+  assert.match(args, /\.\.\.\(stagingAccount \? \[\] : privateWorkspaceFolderLines\(owner, settings\)\)\.map\(\(line\) => `--property=\$\{line\}`\),/u);
 });
 
 // Each execution's receipt (its command and whole environment, until its runner takes it, and a service's private

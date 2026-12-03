@@ -71,3 +71,20 @@ test("the guard lets a test start the Node that runs it, and the npm beside it, 
     other: "test changed a system location: /opt/hostedtoolcache/vibe64-guard-proof-tool/bin/tool (spawnSync)"
   });
 });
+
+test("the test host path guard lets tests change their own temporary folder wherever the host keeps it", () => {
+  const probe = `
+import fs from "node:fs";
+try { fs.writeFileSync(process.env.TMPDIR + "/vibe64-guard-proof-missing/file", ""); console.log("ran"); }
+catch (error) { console.log(error.message.includes("system location") ? "refused" : "allowed"); }
+`;
+  const run = (tmpdir) => spawnSync(process.execPath, [`--import=${GUARD}`, "--input-type=module", "--eval", probe], {
+    encoding: "utf8", env: { ...process.env, TMPDIR: tmpdir }
+  });
+  // A Vibe64 session's TMPDIR is below /var/lib/vibe64: a folder there that does not exist fails with ENOENT, not the guard.
+  const below = run("/var/lib/vibe64-guard-proof-missing/tmp");
+  assert.equal(below.stdout.trim(), "allowed", below.stderr);
+  // A system root itself is never the tests' own.
+  const root = run("/var/lib");
+  assert.equal(root.stdout.trim(), "refused", root.stderr);
+});

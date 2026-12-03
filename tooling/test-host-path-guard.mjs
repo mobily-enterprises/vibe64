@@ -16,6 +16,9 @@ const SYSTEM_ROOTS = Object.freeze(["/var/lib", "/var/cache", "/opt", "/etc", "/
 // The person's own runtime folder is theirs to use.
 // readable-check: allow optional-call - platform object: process.getuid() and process.getgid() exist only on POSIX
 const OWN_RUNTIME_ROOT = `/run/user/${process.getuid?.() ?? os.userInfo().uid}`;
+// So is the temporary folder the tests were given, wherever the host keeps it (a Vibe64 session's TMPDIR is below
+// /var/lib/vibe64), unless it is a system root itself.
+const OWN_TEMP_ROOT = path.resolve(os.tmpdir());
 // The Node running the tests, and the npm and npx beside it, are the tests'
 // own runtime wherever it is installed: CI keeps it under /opt.
 const OWN_NODE_FOLDER = path.dirname(process.execPath);
@@ -40,7 +43,8 @@ function systemPathOf(value) {
   if (!text || text.includes("\0")) return "";
   const resolved = path.resolve(text);
   const inside = (root) => resolved === root || resolved.startsWith(`${root}/`);
-  return SYSTEM_ROOTS.some(inside) && !inside(OWN_RUNTIME_ROOT) ? resolved : "";
+  const ownTemp = !SYSTEM_ROOTS.includes(OWN_TEMP_ROOT) && OWN_TEMP_ROOT !== "/" && inside(OWN_TEMP_ROOT);
+  return SYSTEM_ROOTS.some(inside) && !inside(OWN_RUNTIME_ROOT) && !ownTemp ? resolved : "";
 }
 
 function refuse(systemPath, operation) {

@@ -16,7 +16,7 @@ import { editorPrivateStateLines } from "./editorPrivateState.js";
 import { managedExecutionPayloadFolderLines } from "./helperPayload.js";
 import { canonicalPath, relativePathParts } from "./hostFiles.js";
 import { helperSystemdUnitRoot, RUNTIME_PACK_ROOT_ENV } from "./hostSettings.js";
-import { managedServicesLines, stagingWorkspaceAreaLines } from "./workspaceHiddenFolders.js";
+import { managedServicesLines, privateWorkspaceFolderLines, stagingWorkspaceAreaLines } from "./workspaceHiddenFolders.js";
 import { sessionSecretsLines } from "./sessionSecrets.js";
 
 // The host provider's runtime folder: where the agent of the provider that made the machine hands the editor's own
@@ -258,6 +258,7 @@ function serviceAccountUnitLines(owner = {}, { serviceFolder = "", settings = {}
     ...managedExecutionPayloadFolderLines(owner),
     ...stagingWorkspaceAreaLines(owner, settings),
     ...managedServicesLines(owner, { serviceFolder }),
+    ...privateWorkspaceFolderLines(owner, settings),
     ...sessionSecretsLines(owner),
     HOST_PROVIDER_RUNTIME_LINE,
     NO_CORE_DUMP_LINE

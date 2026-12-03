@@ -317,6 +317,27 @@ test("a session reads no managed service's folder, nor moves the services folder
   assert.deepEqual(reached, [], `${read.stderr}\n${move.stderr}`);
 });
 
+// The execution controller's records (Online's resource-state) say which session ran which execution, which decides whose
+// journal a session's log reader reads: they are the daemon's, as every session is, so a session could rewrite them.
+test("a session neither reads nor rewrites the workspace's private folders, nor moves one out of view", { skip }, () => {
+  const workspace = owner.slice(owner.indexOf("_") + 1);
+  const records = path.join(MANAGED_ROOT, workspace, "resource-state");
+  const attack = asSession([
+    `cat ${quoted(path.join(records, "record.json"))}`,
+    `printf 'forged\\n' > ${quoted(path.join(records, "forged.json"))} && echo wrote`,
+    `mv ${quoted(records)} ${quoted(`${records}-moved`)} && echo moved`
+  ].join("; "));
+  try {
+    assert.deepEqual({
+      read: attack.stdout.includes("controller-record"),
+      wrote: attack.stdout.includes("wrote"),
+      moved: attack.stdout.includes("moved")
+    }, { read: false, wrote: false, moved: false }, attack.stderr);
+  } finally {
+    if (existsSync(`${records}-moved`)) renameSync(`${records}-moved`, records);
+  }
+});
+
 // A managed service's own unit sees its own folder of the services and no other service's, and so does an operation
 // the editor runs for that service (its administration over its socket, a SQLite database's operation), which names
 // that folder; every other unit sees none of them (above).

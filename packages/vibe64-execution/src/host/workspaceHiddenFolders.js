@@ -23,6 +23,12 @@
 //   password and its data). A managed service's own unit gets back its own folder alone, and an operation the editor
 //   runs for that service (its administration over its socket) gets it back by naming it.
 // Anything else there no unit sees.
+//
+// The host's helper settings may also name folders of the workspace's own folder that hold what the editor alone may
+// write (VIBE64_PRIVATE_WORKSPACE_FOLDERS: on Online, the execution controller's resource-state, whose records say which
+// session ran which execution, and so whose journal a session's log reader may read). Every unit for the daemon or a
+// person has each hidden (InaccessiblePaths=), a mount point there that rename(2) refuses; the workspace's own folder
+// is below root's managed root, so nothing above it moves either.
 
 import { closeSync, fstatSync, lstatSync } from "node:fs";
 import path from "node:path";
@@ -66,6 +72,17 @@ function hostHasStagingArea(settings = helperSettings()) {
 function stagingWorkspaceAreaLines(owner = {}, settings = {}) {
   if (!hostHasStagingArea(settings)) return [];
   return [`InaccessiblePaths=-${path.join(stagingAreaRoot(settings), workspaceOf(owner))}`];
+}
+
+/**
+ * The unit lines that hide the workspace's private folders the host's helper settings name.
+ * @param {{ username?: string }} owner the workspace daemon's account
+ * @param {Record<string, string>} settings the host's helper settings
+ */
+function privateWorkspaceFolderLines(owner = {}, settings = {}) {
+  return serviceFolderSetting(settings, "VIBE64_PRIVATE_WORKSPACE_FOLDERS")
+    .filter((name) => name !== SERVICES_FOLDER)
+    .map((name) => `InaccessiblePaths=-${path.join(MANAGED_ROOT, workspaceOf(owner), name)}`);
 }
 
 function serviceFolderName(name = "") {
@@ -164,6 +181,7 @@ export {
   hostHasStagingArea,
   managedServiceFolders,
   managedServicesLines,
+  privateWorkspaceFolderLines,
   sessionServiceFolders,
   stagingAreaRoot,
   stagingWorkspaceAreaLines

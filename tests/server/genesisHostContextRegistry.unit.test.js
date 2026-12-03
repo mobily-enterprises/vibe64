@@ -28,13 +28,14 @@ test("installed host guidance reaches native instructions and stays absent on ot
   const resolved = await vibe64DriverInputFromRegistry({ data: { registryPath: registry.registryPath }, providerSessionId: "hosted", scope: "session" });
   assert.equal(vibe64Driver(resolved).includes(guidance), true);
   assert.equal(vibe64Driver(context("main")).includes("vibe64-local"), false);
-  // A host keeps one guidance text, its own commands' lines among them, of at most 2400 bytes: 1280 until 30 Nov 2026,
+  // A host keeps one guidance text, its own commands' lines among them, of at most 2800 bytes: 1280 until 30 Nov 2026,
   // when the only host's guidance had been squeezed to 1,274 bytes to fit; the owner chose richer guidance over
   // squeezing it, and its rules back took 1,538 of 1700. 1700 until 1 Dec 2026, when held mn keys' rules (a wait for
   // the owner's approval, its refusals, the keys a session refuses) took it to 1,692: the owner's standing rule is to
-  // raise the bound rather than trim a host's detail.
-  assert.equal(vibe64Driver({ ...hosted, hostGuidance: "x".repeat(2400) }).includes("x".repeat(2400)), true);
-  assert.throws(() => vibe64Driver({ ...hosted, hostGuidance: "x".repeat(2401) }), /bounded text/);
+  // raise the bound rather than trim a host's detail. 2400 until 3 Dec 2026, when a session's log reader and the owner's
+  // temporary root took Online's past it.
+  assert.equal(vibe64Driver({ ...hosted, hostGuidance: "x".repeat(2800) }).includes("x".repeat(2800)), true);
+  assert.throws(() => vibe64Driver({ ...hosted, hostGuidance: "x".repeat(2801) }), /bounded text/);
 });
 
 test("a chat agent answers a message sent while it works in visible text, not only in its thinking", () => {
@@ -66,7 +67,7 @@ test("every session capability combination stays 2 KiB under Genesis's host cont
   const bound = GENESIS_SESSION_BOUND;
   const SPARE = 2 * 1024;
   const ROOM = 4 * 1024;
-  const hostGuidance = "é".repeat(1200); // 2400 UTF-8 bytes, not characters.
+  const hostGuidance = "é".repeat(1400); // 2800 UTF-8 bytes, not characters.
   const capabilities = [...VIBE64_SESSION_CAPABILITIES, ...VIBE64_OPTIONAL_SESSION_CAPABILITIES];
   for (const conversationKind of ["main", "temporary"]) {
     for (let mask = 0; mask < 2 ** capabilities.length; mask++) {

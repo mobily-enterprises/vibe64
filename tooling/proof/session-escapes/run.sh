@@ -87,6 +87,9 @@ I exec "$vm" -- bash -euo pipefail -c "
   for folder in services services/postgresql services/postgresql/data services/mariadb services/sqlite; do
     install -d -o '$owner' -g vibe64 -m 0700 \"/var/lib/vibe64/$workspace/\$folder\"
   done
+  # The execution controller's records, which say which session ran which execution (Online's resource-state).
+  install -d -o '$owner' -g vibe64 -m 2750 '/var/lib/vibe64/$workspace/resource-state'
+  echo controller-record > '/var/lib/vibe64/$workspace/resource-state/record.json'
   install -o '$owner' -g vibe64 -m 0600 /dev/null '/var/lib/vibe64/$workspace/services/sqlite/shop.sqlite'
   echo project-database > '/var/lib/vibe64/$workspace/services/sqlite/shop.sqlite'
   install -o '$owner' -g vibe64 -m 0600 /dev/null '/var/lib/vibe64/$workspace/services/postgresql/admin-password'
@@ -97,7 +100,8 @@ I exec "$vm" -- bash -euo pipefail -c "
   # The helper's settings, which root alone writes: the Staging area, and which folders of a workspace's services its
   # sessions use and which its managed services own.
   printf '%s\\n' VIBE64_STAGING_AREA_ROOT=/srv/vibe64-staging VIBE64_SESSION_SERVICE_FOLDERS=sqlite \\
-    'VIBE64_MANAGED_SERVICE_FOLDERS=mariadb postgresql' > /etc/vibe64/exec-helper.env
+    'VIBE64_MANAGED_SERVICE_FOLDERS=mariadb postgresql' VIBE64_PRIVATE_WORKSPACE_FOLDERS=resource-state \\
+    > /etc/vibe64/exec-helper.env
   # A Staging application's area, as the helper makes it: root's folders down to the project's, and the daemon's
   # handover folder there, holding the application's environment and start script.
   for folder in /srv/vibe64-staging /srv/vibe64-staging/$workspace /srv/vibe64-staging/$workspace/shop; do
