@@ -1451,9 +1451,11 @@ test("on a single account the AI's commits name the person's own Git name and em
   });
 });
 
-// Node's process.stdin makes a pipe non-blocking, for every process sharing it; Git that replaced the wrapper would
-// leave it so, and the shell's next command would find its input "temporarily unavailable".
-test("real Git leaves a stdin it shares with the shell's next command as it found it", async () => {
+// Node's process.stdin makes a pipe non-blocking, for every process sharing it, and so does any Node preload the shell
+// names that opens it (NODE_OPTIONS --import of node:process, as a test run's own preloads once did). Node puts the
+// flag back when it exits, but Git replaces the wrapper instead (execve), so it would leave stdin non-blocking and the
+// shell's next command would find its input "temporarily unavailable". The flag is read directly, so no timing decides.
+test("real Git leaves a stdin it shares with the shell's next command blocking, whatever a Node preload opened", async () => {
   await withTemporaryRoot(async (root) => {
     const session = sessionSource(root, "shared-stdin");
     const cwd = session.metadata.source_path;
@@ -1465,8 +1467,13 @@ test("real Git leaves a stdin it shares with the shell's next command as it foun
       sessionId: session.sessionId,
       stateRoot: root
     });
-    const child = spawn("/bin/sh", ["-c", '"$0" rev-parse --is-inside-work-tree >/dev/null && cat', path.join(prepared.hostWrapperDir, "git")], {
-      cwd, env: { ...agentShellEnv(), ...prepared.env }, stdio: ["pipe", "pipe", "pipe"]
+    const preload = path.join(root, "opens-stdin.mjs");
+    await writeFile(preload, "import process from \"node:process\";\nvoid process;\n");
+    const shell = agentShellEnv();
+    const nodeOptions = `${shell.NODE_OPTIONS || ""} --import=${pathToFileURL(preload).href}`.trim();
+    const script = '"$0" rev-parse --is-inside-work-tree >/dev/null && sed -n "s/^flags:[[:space:]]*//p" /proc/self/fdinfo/0 && cat';
+    const child = spawn("/bin/sh", ["-c", script, path.join(prepared.hostWrapperDir, "git")], {
+      cwd, env: { ...shell, ...prepared.env, NODE_OPTIONS: nodeOptions }, stdio: ["pipe", "pipe", "pipe"]
     });
     let stdout = "";
     let stderr = "";
@@ -1476,9 +1483,11 @@ test("real Git leaves a stdin it shares with the shell's next command as it foun
     const late = setTimeout(() => child.stdin.end("late input"), 1000);
     const [exitCode] = await once(child, "close");
     clearTimeout(late);
+    const [flags, ...rest] = stdout.split("\n");
+    assert.equal(Number.parseInt(flags, 8) & 0o4000, 0, `stdin is non-blocking (flags ${flags}): ${stderr}`);
     assert.equal(stderr, "");
     assert.equal(exitCode, 0);
-    assert.equal(stdout, "late input");
+    assert.equal(rest.join("\n"), "late input");
   });
 });
 
