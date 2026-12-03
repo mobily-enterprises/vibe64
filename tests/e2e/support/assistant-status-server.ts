@@ -651,7 +651,8 @@ export async function assistantStatusServer({ temporaryEngineId = null, colleagu
 // server serves Temporary AI, and Colleague's own reads when it serves Colleague:
 // Colleague names its conversation there, which the page then reads and
 // subscribes to here. Studio sockets must come from the server's own origin, so
-// they are relayed from Node.
+// they are relayed from Node, letting a page's clock run ahead of real time when
+// a test moves it (allowClockAhead, below).
 export async function relayConversation(page: Page, server: { url: string; temporary?: unknown; colleague?: unknown }) {
   const relay = (url: string | RegExp) => page.route(url, async (route) => {
     const { pathname, search } = new URL(route.request().url());
@@ -663,12 +664,23 @@ export async function relayConversation(page: Page, server: { url: string; tempo
   await relay("**/api/assistant/**");
   if (server.temporary) await relay(/\/(?:temporary-conversations|ai-tasks)(?:[/?]|$)/u);
   if (server.colleague) await relay(/\/api\/vibe64\/colleague(?:[/?]|$)/u);
+  // How far a page's clock may run ahead of real time on the connections it opens from now on (allowClockAhead).
+  let clockAhead = 0;
   await page.routeWebSocket(/\/socket\.io\//u, (route) => {
     const url = new URL(route.url());
     const upstream = new WebSocket(`${server.url.replace("http", "ws")}${url.pathname}${url.search}`, { origin: server.url });
     const pending: string[] = [];
     upstream.on("open", () => { for (const message of pending.splice(0)) upstream.send(message); });
-    upstream.on("message", (data, isBinary) => route.send(isBinary ? data as Buffer : data.toString()));
+    upstream.on("message", (data, isBinary) => {
+      const text = isBinary ? "" : data.toString();
+      // Engine.io's open packet ("0{...}") tells the page how long it waits for the server's next ping.
+      if (clockAhead && text.startsWith("0{")) {
+        const open = JSON.parse(text.slice(1));
+        route.send(`0${JSON.stringify({ ...open, pingTimeout: open.pingTimeout + clockAhead })}`);
+        return;
+      }
+      route.send(isBinary ? data as Buffer : text);
+    });
     upstream.on("close", () => route.close().catch(() => {}));
     // A reconnect after the test closed its server finds nothing listening.
     upstream.on("error", () => route.close().catch(() => {}));
@@ -678,6 +690,17 @@ export async function relayConversation(page: Page, server: { url: string; tempo
     });
     route.onClose(() => upstream.close());
   });
+  return {
+    /**
+     * Lets the page's clock run up to `milliseconds` ahead of real time on the connections it opens from now on. The
+     * server pings on real time, every pingInterval (25 s), and the page gives it up as gone once a ping is
+     * pingInterval + pingTimeout (45 s) overdue by its own clock: a test that jumps that clock 30 s would see the page
+     * drop its connection soon after and show it as lost while it reconnects. The open packet the page receives carries
+     * the server's pingTimeout plus this allowance instead.
+     * @param {number} milliseconds
+     */
+    allowClockAhead: (milliseconds: number) => { clockAhead = milliseconds; }
+  };
 }
 
 // The original durable-conversation unit fixture supplies this same store,

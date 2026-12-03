@@ -49,10 +49,11 @@ const SCROLL_TEST_COPY = "A deliberately detailed update keeps the conversation 
 // Colleague's conversation through the relay and subscribes to it over the
 // shared realtime socket, as a composed host serves it. Its model is a fixed
 // reply in this process.
+type HintRealtime = Awaited<ReturnType<typeof assistantStatusServer>> & Awaited<ReturnType<typeof relayConversation>>;
 const hintTest = test.extend<{
   temporaryEngineId: "codex" | null;
   colleagueHost: boolean;
-  hintRealtime: Awaited<ReturnType<typeof assistantStatusServer>>;
+  hintRealtime: HintRealtime;
 }>({
   temporaryEngineId: [null, { option: true }],
   colleagueHost: [false, { option: true }],
@@ -60,8 +61,8 @@ const hintTest = test.extend<{
     const realtime = await assistantStatusServer({ session: directSession(), temporaryEngineId, colleague: colleagueHost });
     const restoreModel = colleagueHost ? answerColleagueModel() : () => {};
     try {
-      await relayConversation(page, realtime);
-      await use(realtime);
+      const relay = await relayConversation(page, realtime);
+      await use(Object.assign(realtime, relay));
     } finally {
       restoreModel();
       await realtime.close();
@@ -841,7 +842,9 @@ test.describe("direct chat", () => {
     // scroll position, the same as that width's own empty (or grown) composer.
     const width = 390;
     const otherWidths = [widthOf(960, 900), widthOf(1600, 900)];
-    hintTest("keeps hint space stable and follows the growing composer", async ({ page, hintRealtime }, testInfo) => {
+    // The chat at 390px with five turns of history and hints that wait for the test: their policy until enableHints,
+    // the suggestions until showSuggestions, which fail from failHints on.
+    async function hintSpaceChat(page: Page, hintRealtime: HintRealtime) {
       await page.setViewportSize({ height: 900, width });
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
@@ -866,10 +869,10 @@ test.describe("direct chat", () => {
       }));
       let showSuggestions!: () => void;
       const suggestionsReady = new Promise<void>((resolve) => { showSuggestions = resolve; });
-      let failHints = false;
+      let failing = false;
       await routeApiEndpoint(page, `/vibe64/sessions/${SESSION_ID}/prompt-hints`, async (route) => {
         await suggestionsReady;
-        if (failHints) {
+        if (failing) {
           await route.fulfill({ status: 503, json: { error: "Suggestions unavailable" } });
           return;
         }
@@ -879,9 +882,14 @@ test.describe("direct chat", () => {
           { label: "Decide next steps", prompt: "Help me decide the next steps" }
         ] });
       });
-      // Hint requests are at least 30 s apart; the test moves the page's clock
+      // Hint requests are at least 30 s apart; a test moves the page's clock
       // past that wait instead of sleeping through it, once the page shows it
-      // is waiting (--loading), so the wait exists before the clock moves.
+      // is waiting (--loading), so the wait exists before the clock moves. Its
+      // live connection lets that clock run 90 s ahead (three such jumps): by
+      // the moved clock alone its server's ping would be overdue, and the page
+      // would drop the connection and show the row that says so above the
+      // conversation while it reconnects, at whatever moment the drop came.
+      hintRealtime.allowClockAhead(90_000);
       await page.clock.install();
       await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
       const hints = sessionChat(page).locator("[data-assistant-composer-support]");
@@ -916,27 +924,45 @@ test.describe("direct chat", () => {
         await expectUsable(page, `${CHAT_PANEL} .studio-autopilot__composer`, other.name);
         await expectUsable(page, `${CHAT_PANEL} [data-assistant-composer-support]`, other.name);
       };
-      // Each other width's own empty and grown geometry, measured there.
-      const emptyAt: Record<string, Geometry> = {};
-      const grownAt: Record<string, Geometry> = {};
+      // The page's one live connection, the conversation at its end and then read a little above it, and the empty
+      // composer's geometry here and at each other width, measured there.
+      const emptyAtEachWidth = async () => {
+        await expect(composer).toBeVisible();
+        await expect(hints).toHaveClass(/--hidden/);
+        // A lost connection shows its own row above the conversation, which moves it.
+        await expect.poll(() => hintRealtime.state.connectionAttempts).toBe(1);
+        const conversation = sessionChat(page).locator(".assistant-transcript__body");
+        await expect.poll(() => conversationDistanceFromBottom(conversation)).toBeLessThanOrEqual(48);
+        await detachConversation(conversation, 600, "touch");
+        const empty = await geometry();
+        expect(empty.hints.height).toBe(36);
+        expect(empty.hints.bottom).toBe(empty.composer.top);
+        const emptyAt: Record<string, Geometry> = {};
+        await atOtherWidths(page, otherWidths, async (other) => {
+          await expect(composer).toBeVisible();
+          const measured = emptyAt[other.name] = await steadyGeometry();
+          expect(measured.hints.height, other.name).toBe(36);
+          expect(measured.hints.bottom, other.name).toBe(measured.composer.top);
+          await usableAt(other);
+        });
+        return { empty, emptyAt };
+      };
+      // The page never lost its live connection, and never showed it as lost.
+      const keptConnection = async () => {
+        expect(hintRealtime.state.connectionAttempts, "the page never lost its live connection").toBe(1);
+        await expect(page.locator("[data-vibe64-connection-recovery]")).toHaveCount(0);
+      };
+      return { errors, agentTurn, enableHints, showSuggestions, failHints: () => { failing = true; }, hints, composer, geometry,
+        steadyGeometry, usableAt, emptyAtEachWidth, keptConnection };
+    }
+    hintTest("keeps hint space stable while the hint row loads, shows suggestions and hides them", async ({ page, hintRealtime }) => {
+      const { errors, enableHints, showSuggestions, hints, geometry, usableAt, emptyAtEachWidth, keptConnection } =
+        await hintSpaceChat(page, hintRealtime);
+      type Geometry = Awaited<ReturnType<typeof geometry>>;
       const holdsAtOtherWidths = (expected: Record<string, Geometry>) => atOtherWidths(page, otherWidths, async (other) => {
         await expect.poll(geometry, { message: `the geometry at ${other.name}` }).toEqual(expected[other.name]);
       });
-      await expect(composer).toBeVisible();
-      await expect(hints).toHaveClass(/--hidden/);
-      const conversation = sessionChat(page).locator(".assistant-transcript__body");
-      await expect.poll(() => conversationDistanceFromBottom(conversation)).toBeLessThanOrEqual(48);
-      await detachConversation(conversation, 600, "touch");
-      const empty = await geometry();
-      expect(empty.hints.height).toBe(36);
-      expect(empty.hints.bottom).toBe(empty.composer.top);
-      await atOtherWidths(page, otherWidths, async (other) => {
-        await expect(composer).toBeVisible();
-        const measured = emptyAt[other.name] = await steadyGeometry();
-        expect(measured.hints.height, other.name).toBe(36);
-        expect(measured.hints.bottom, other.name).toBe(measured.composer.top);
-        await usableAt(other);
-      });
+      const { empty, emptyAt } = await emptyAtEachWidth();
 
       enableHints();
       await expect(hints).toHaveClass(/--loading/);
@@ -957,7 +983,26 @@ test.describe("direct chat", () => {
       await expect(hints).toHaveClass(/--hidden/);
       await expect.poll(geometry).toEqual(empty);
       await holdsAtOtherWidths(emptyAt);
+      await keptConnection();
+      expect(errors).toEqual([]);
+    });
 
+    hintTest("follows the growing composer at each width", async ({ page, hintRealtime }, testInfo) => {
+      const { errors, enableHints, showSuggestions, hints, composer, geometry, steadyGeometry, usableAt, emptyAtEachWidth,
+        keptConnection } = await hintSpaceChat(page, hintRealtime);
+      type Geometry = Awaited<ReturnType<typeof geometry>>;
+      const { empty, emptyAt } = await emptyAtEachWidth();
+      // Each other width's own grown geometry, measured there.
+      const grownAt: Record<string, Geometry> = {};
+      // The hint row's states before a draft, the first test checks at each width: here they lead to the draft.
+      enableHints();
+      await expect(hints).toHaveClass(/--loading/);
+      showSuggestions();
+      await expect(hints).toHaveClass(/--ready/);
+      const suggestion = hints.getByRole("button").first();
+      await suggestion.focus();
+      await suggestion.press("Escape");
+      await expect(hints).toHaveClass(/--hidden/);
       await composer.fill(Array.from({ length: 35 }, (_, index) => `Line ${index + 1}: keep this draft visible.`).join("\n"));
       await expect(hints).toHaveClass(/--loading/);
       await page.clock.fastForward(30_000);
@@ -992,8 +1037,36 @@ test.describe("direct chat", () => {
         await expect.poll(geometry, { message: `the geometry at ${other.name}` }).toEqual(grownAt[other.name]);
         await page.screenshot({ path: testInfo.outputPath(`growing-composer-${other.name}.png`) });
       });
+      await keptConnection();
+      expect(errors).toEqual([]);
+    });
 
-      failHints = true;
+    hintTest("keeps hint space stable when hints fail and while the assistant works", async ({ page, hintRealtime }) => {
+      const { errors, agentTurn, enableHints, showSuggestions, failHints, hints, composer, geometry, emptyAtEachWidth,
+        keptConnection } = await hintSpaceChat(page, hintRealtime);
+      type Geometry = Awaited<ReturnType<typeof geometry>>;
+      const holdsAtOtherWidths = (expected: Record<string, Geometry>) => atOtherWidths(page, otherWidths, async (other) => {
+        await expect.poll(geometry, { message: `the geometry at ${other.name}` }).toEqual(expected[other.name]);
+      });
+      const { empty, emptyAt } = await emptyAtEachWidth();
+      // The hint row's states before a draft, the first test checks at each width: here they lead to the draft.
+      enableHints();
+      await expect(hints).toHaveClass(/--loading/);
+      showSuggestions();
+      await expect(hints).toHaveClass(/--ready/);
+      const suggestion = hints.getByRole("button").first();
+      await suggestion.focus();
+      await suggestion.press("Escape");
+      await expect(hints).toHaveClass(/--hidden/);
+      await composer.fill(Array.from({ length: 35 }, (_, index) => `Line ${index + 1}: keep this draft visible.`).join("\n"));
+      await expect(hints).toHaveClass(/--loading/);
+      await page.clock.fastForward(30_000);
+      await expect(hints).toHaveClass(/--ready/);
+      await suggestion.focus();
+      await suggestion.press("Escape");
+      await expect(hints).toHaveClass(/--hidden/);
+
+      failHints();
       await composer.fill("");
       await expect(hints).toHaveClass(/--loading/);
       await expect.poll(geometry).toEqual(empty);
@@ -1017,6 +1090,18 @@ test.describe("direct chat", () => {
       await expect(hints).toHaveClass(/--hidden/);
       await expect.poll(geometry).toEqual(empty);
       await holdsAtOtherWidths(emptyAt);
+      await keptConnection();
+      expect(errors).toEqual([]);
+    });
+
+    hintTest("opens at each width with the conversation at its end and the hint row its height above the composer", async ({
+      page, hintRealtime
+    }) => {
+      const { errors, enableHints, showSuggestions, failHints, composer, steadyGeometry, usableAt } = await hintSpaceChat(page, hintRealtime);
+      enableHints();
+      showSuggestions();
+      failHints();
+      const conversation = sessionChat(page).locator(".assistant-transcript__body");
       // Each other width's own first load: the conversation opens at its end, and the hint row its height above the
       // composer.
       for (const other of otherWidths) {
