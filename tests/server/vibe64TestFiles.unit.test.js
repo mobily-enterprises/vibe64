@@ -20,6 +20,9 @@ test("Test files declares, per Verification label, the runner's own command that
     { label: "unit", argv: ["node", "--test", "--test-concurrency=2"] },
     { label: "python tests", argv: ["python3", "-m", "pytest"] }
   ]);
+  assert.deepEqual(parseVibe64TestFilesLines(["- Files of `application`, listed with `--list`: `npm` `run` `test:full`"]),
+    [{ label: "application", argv: ["npm", "run", "test:full"], listWith: ["--list"] }]);
+  assert.throws(() => parseVibe64TestFilesLines(["- Files of `unit`, listed with `list`: `node` `run.mjs`"]), /each starting with -/u);
   assert.deepEqual(parseVibe64TestFilesLines(["- Nothing."]), []);
   for (const [lines, message] of [
     [["- Files of `unit`: node --test"], /separate non-empty backticked value|backticked/u],
@@ -116,15 +119,15 @@ test("an npm script's runner lists through the script, after its --, so npm neve
   const verify = plan(["npm", "run", "verify"], ["tests/a.test.js"], scripts);
   assert.deepEqual(verify.runArgv, ["npm", "run", "verify", "--", "tests/a.test.js"]);
   // Not `npm run verify --list`, whose --list npm keeps; nor the pre and post scripts around it.
-  assert.deepEqual(verify.listArgv, ["npm", "run", "--ignore-scripts", "verify", "--", "--list", "tests/a.test.js"]);
+  assert.deepEqual(verify.listArgv, ["npm", "run", "--silent", "--ignore-scripts", "verify", "--", "--list", "tests/a.test.js"]);
   // A command that already hands its script arguments after -- gets the files after them, not after a second --.
   const py = plan(["npm", "run", "test:py", "--", "-x"], ["t/test_a.py"], scripts);
   assert.deepEqual(py.runArgv, ["npm", "run", "test:py", "--", "-x", "t/test_a.py"]);
-  assert.deepEqual(py.listArgv, ["npm", "run", "--ignore-scripts", "test:py", "--", "-x", "--collect-only", "-q", "t/test_a.py"]);
+  assert.deepEqual(py.listArgv, ["npm", "run", "--silent", "--ignore-scripts", "test:py", "--", "-x", "--collect-only", "-q", "t/test_a.py"]);
   // A script that calls another lists through the last, which runs the runner, so no npm between takes the options.
   const chained = plan(["pnpm", "run", "chained"], ["t/test_a.py"], scripts);
   assert.deepEqual(chained.runArgv, ["pnpm", "run", "chained", "t/test_a.py"]);
-  assert.deepEqual(chained.listArgv, ["npm", "run", "--ignore-scripts", "test:py", "--", "--collect-only", "-q", "t/test_a.py"]);
+  assert.deepEqual(chained.listArgv, ["npm", "run", "--silent", "--ignore-scripts", "test:py", "--", "--collect-only", "-q", "t/test_a.py"]);
   // vitest lists with a command of its own, run outside the script, which a glob in the script would make another.
   assert.deepEqual(plan(["npm", "run", "vt"], ["tests/a.test.js"], scripts).listArgv,
     ["npm", "exec", "--no", "--", "vitest", "list", "--filesOnly", "tests/a.test.js"]);
@@ -135,4 +138,15 @@ test("an npm script's runner lists through the script, after its --, so npm neve
     assert.match(refusal.reason, /npm run/u, name);
     assert.match(refusal.fix, /## Test files/u, name);
   }
+});
+
+test("a runner of the project's own lists as its entry says, through its script, with jskit test --list's Total line", () => {
+  const own = namedFilesPlan({ argv: ["npm", "run", "test:full"], files: ["tests/server/a.test.js"], listWith: ["--list"],
+    scripts: { "test:full": "node tooling/run-server-tests.mjs" } });
+  assert.deepEqual(own.runArgv, ["npm", "run", "test:full", "--", "tests/server/a.test.js"]);
+  assert.deepEqual(own.listArgv, ["npm", "run", "--silent", "--ignore-scripts", "test:full", "--", "--list", "tests/server/a.test.js"]);
+  assert.deepEqual(read(own, "tests/server/a.test.js\nTotal: 1 file\n"), { total: 1 });
+  assert.equal(read(own, "ran 1 test\n"), null);
+  const direct = namedFilesPlan({ argv: ["node", "scripts/test-packages.mjs"], files: ["packages/a/test/x.test.js"], listWith: ["--list"] });
+  assert.deepEqual(direct.listArgv, ["node", "scripts/test-packages.mjs", "--list", "packages/a/test/x.test.js"]);
 });

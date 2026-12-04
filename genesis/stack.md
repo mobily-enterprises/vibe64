@@ -17,6 +17,10 @@
 
 - Verify `application`: `npm` `run` `verify`
 
+## Test files
+
+- Files of `application`, listed with `--list`: `npm` `run` `test:full`
+
 ## Deployment
 
 - Runtimes: `nodejs` `cpp` `python`

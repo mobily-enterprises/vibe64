@@ -154,7 +154,7 @@ function findRunner(tokens) {
 // and whether its script's arguments follow a `--` (npm keeps the options before one for itself: `npm run verify
 // --list` hands the script no --list).
 const MANAGERS = Object.freeze({
-  npm: { run: (name) => ["npm", "run", "--ignore-scripts", name, "--"], exec: ["npm", "exec", "--no", "--"], dashes: true },
+  npm: { run: (name) => ["npm", "run", "--silent", "--ignore-scripts", name, "--"], exec: ["npm", "exec", "--no", "--"], dashes: true },
   pnpm: { run: (name) => ["pnpm", "run", name], exec: ["pnpm", "exec"], dashes: false },
   yarn: { run: (name) => ["yarn", "run", name], exec: ["yarn", "run"], dashes: false }
 });
@@ -224,18 +224,36 @@ function listingArgv(runner, { tokens, script }, at, take) {
 }
 
 /**
+ * A runner of the project's own, whose Test files entry says how it lists (`listed with`): given those options and the
+ * files, it prints the files it would run, one per line, then `Total: N file(s)`, running no test, as `jskit test
+ * --list` does. A script lists through itself, its options after its `--`, so npm never takes them.
+ */
+function declaredPlan(command, named, listWith) {
+  const call = scriptCall(command);
+  const listCommand = call ? [...call.manager.run(call.name), ...call.args] : command;
+  return {
+    runner: "the project's own runner",
+    runArgv: [...command, ...(call?.dashes ? ["--"] : []), ...named],
+    listArgv: [...listCommand, ...listWith, ...named],
+    read: (output) => totalLine(output)
+  };
+}
+
+/**
  * How a check runs the named files, and how its runner lists them first.
- * @param {{ argv: string[], files: string[], scripts?: Record<string, string> }} input argv: the command that runs the
- *   check's files (its Test files entry, else its Verification command); files: the names, relative to the check's
- *   folder; scripts: package.json's, where the command is a package manager's script
+ * @param {{ argv: string[], files: string[], scripts?: Record<string, string>, listWith?: string[] }} input argv: the
+ *   command that runs the check's files (its Test files entry, else its Verification command); files: the names,
+ *   relative to the check's folder; scripts: package.json's, where the command is a package manager's script;
+ *   listWith: the entry's `listed with` options, for a runner of the project's own
  * @returns {{ runner: string, runArgv: string[], listArgv: string[] | null,
  *   read: (output: string, context: { cwd: string }) => { files: string[] } | { total: number } | null }
  *   | { refusal: { reason: string, fix: string } }} listArgv null: the runner runs exactly the files it is given, so
  *   they are its listing; read gives null for output that is no listing of the runner's
  */
-function namedFilesPlan({ argv, files, scripts = {} }) {
+function namedFilesPlan({ argv, files, scripts = {}, listWith = null }) {
   const command = (Array.isArray(argv) ? argv : []).map(String);
   const named = (Array.isArray(files) ? files : []).map(String);
+  if (Array.isArray(listWith) && listWith.length > 0) return declaredPlan(command, named, listWith.map(String));
   const resolved = resolveCommand(command, scripts);
   if (resolved.problem) return { refusal: { reason: resolved.problem, fix: FIX } };
   const where = resolved.text ? `${resolved.shown} runs \`${resolved.text}\`: ` : "";

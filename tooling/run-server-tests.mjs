@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { globSync, statSync } from "node:fs";
+import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
@@ -10,6 +12,8 @@ import { testConcurrency } from "@jskit-ai/jskit-catalog/test-budget";
 // running before its whole process group is killed.
 const DEADLINE_GRACE_MS = 10_000;
 const REPORT_BLOCKING_STDOUT = new URL("./test-report-blocking-stdout.mjs", import.meta.url).href;
+const SERVER_TEST_FILES = "tests/server/*.test.js";
+const SERVER_TEST_FILE = /^tests\/server\/[^/]+\.test\.js$/u;
 
 // npm run test:full: every server test file, as many at once as the machine's
 // test budget allows (JSKIT's testConcurrency()), with the time budgets of
@@ -29,7 +33,13 @@ const REPORT_BLOCKING_STDOUT = new URL("./test-report-blocking-stdout.mjs", impo
 // CI runs the suite in parallel jobs, one part each: with `shard` "I/N"
 // (npm run test:full -- --shard=I/N), Node's --test-shard runs every Nth
 // file from the Ith, so the N parts together run every file once.
-export function serverTestRun(env = process.env, budgets = loadTimeBudgets("server"), { shard = "" } = {}) {
+//
+// With `files` (npm run test:full -- <file>...), it runs only those server
+// test files, with the same setup: a check of named files (the Stack's
+// `## Test files` entry). `npm run test:full -- --list [<file>...]` prints
+// the files such a run would take, one per line, then `Total: N file(s)`,
+// running nothing, as `jskit test --list` does.
+export function serverTestRun(env = process.env, budgets = loadTimeBudgets("server"), { shard = "", files = [] } = {}) {
   return {
     args: [
       "--test",
@@ -41,19 +51,35 @@ export function serverTestRun(env = process.env, budgets = loadTimeBudgets("serv
       "--test-reporter-destination=stdout",
       "--test-reporter=./tooling/test-time-budget-reporter.mjs",
       "--test-reporter-destination=stderr",
-      "tests/server/*.test.js"
+      ...(files.length ? files : [SERVER_TEST_FILES])
     ],
     deadlineMs: budgets.wallMs,
     env: withPreload(withSkippedDiskFlush(withHostPathGuard(withTestAppEnvironment(env))), REPORT_BLOCKING_STDOUT)
   };
 }
 
-// The command line takes nothing, or one --shard=I/N with 1 <= I <= N;
-// anything else answers null.
+// The command line takes nothing, one --shard=I/N with 1 <= I <= N, server
+// test files, or --list and any files; anything else answers null.
 export function serverTestOptions(argv = []) {
   if (argv.length === 0) return {};
-  const match = argv.length === 1 ? /^--shard=([1-9]\d*)\/([1-9]\d*)$/u.exec(argv[0]) : null;
-  return match && Number(match[1]) <= Number(match[2]) ? { shard: `${match[1]}/${match[2]}` } : null;
+  const shard = argv.length === 1 ? /^--shard=([1-9]\d*)\/([1-9]\d*)$/u.exec(argv[0]) : null;
+  if (shard) return Number(shard[1]) <= Number(shard[2]) ? { shard: `${shard[1]}/${shard[2]}` } : null;
+  const list = argv[0] === "--list";
+  const files = list ? argv.slice(1) : argv;
+  if (files.some((word) => word.startsWith("-"))) return null;
+  return list ? { list, files } : { files };
+}
+
+// A file as the project names it: `./tests/server/a.test.js` is `tests/server/a.test.js`.
+const plainFile = (file) => path.posix.normalize(file.replaceAll("\\", "/")).replace(/^\.\//u, "");
+
+// The files a run of these names would take: each one that is a server test
+// file (tests/server/*.test.js) of `cwd`, or every server test file when none
+// is named.
+export function serverTestFiles(files = [], { cwd = process.cwd() } = {}) {
+  if (files.length === 0) return globSync(SERVER_TEST_FILES, { cwd }).map((file) => file.split(path.sep).join("/")).sort();
+  return [...new Set(files.map(plainFile))]
+    .filter((file) => SERVER_TEST_FILE.test(file) && statSync(path.join(cwd, file), { throwIfNoEntry: false })?.isFile());
 }
 
 // Runs the suite in its own process group, so that its deadline stops the
@@ -105,10 +131,16 @@ export function runServerTests({ args, deadlineMs, env }, { graceMs = DEADLINE_G
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const options = serverTestOptions(process.argv.slice(2));
-  if (options) {
+  const taken = options?.files ? serverTestFiles(options.files) : [];
+  const untaken = (options?.files || []).filter((file) => !taken.includes(plainFile(file)));
+  if (options?.list) {
+    process.stdout.write(`${[...taken, `Total: ${taken.length} ${taken.length === 1 ? "file" : "files"}`].join("\n")}\n`);
+  } else if (options && untaken.length === 0) {
     process.exitCode = await runServerTests(serverTestRun(process.env, loadTimeBudgets("server"), options));
   } else {
-    console.error("npm run test:full runs every server test file, or one part of them: npm run test:full -- --shard=2/4");
+    console.error(untaken.length ? `npm run test:full runs server test files (tests/server/*.test.js): ${untaken.join(", ")} is none.`
+      : "npm run test:full runs every server test file, one part of them (npm run test:full -- --shard=2/4), or the server "
+        + "test files named after it (npm run test:full -- tests/server/<name>.test.js); --list first lists them, running nothing.");
     process.exitCode = 1;
   }
 }

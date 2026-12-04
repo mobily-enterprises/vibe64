@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { runServerTests, serverTestOptions, serverTestRun } from "../../tooling/run-server-tests.mjs";
+import { runServerTests, serverTestFiles, serverTestOptions, serverTestRun } from "../../tooling/run-server-tests.mjs";
 import { targetedTestArguments, withTestAppEnvironment } from "../../tooling/run-targeted-tests.mjs";
 import { loadTimeBudgets } from "../../tooling/test-time-budgets.mjs";
 import { BUDGET_VARIABLE, testConcurrency } from "@jskit-ai/jskit-catalog/test-budget";
@@ -148,10 +148,34 @@ test("the full server suite gives every test a hard deadline and stops at its wa
   assert.equal(deadlineMs, budgets.wallMs);
 });
 
+// 4 Dec: a check of named files (the Stack's ## Test files entry) runs them as npm run test:full does, and lists them
+// first with --list, as jskit test --list prints them, running nothing.
+test("npm run test:full runs named server test files with the suite's setup, and --list lists them, running nothing", () => {
+  assert.deepEqual(serverTestOptions(["tests/server/a.test.js", "./tests/server/b.test.js"]),
+    { files: ["tests/server/a.test.js", "./tests/server/b.test.js"] });
+  assert.deepEqual(serverTestOptions(["--list"]), { list: true, files: [] });
+  assert.deepEqual(serverTestOptions(["--list", "tests/server/a.test.js"]), { list: true, files: ["tests/server/a.test.js"] });
+  assert.equal(serverTestOptions(["--list", "--shard=1/2"]), null);
+  const named = "tests/server/testCommand.unit.test.js";
+  const run = serverTestRun({}, loadTimeBudgets("server"), { files: [named] });
+  assert.deepEqual(run.args.slice(-1), [named], "the named file in the pattern's place");
+  assert.ok(run.args.includes("--test-force-exit") && /test-host-path-guard/u.test(run.env.NODE_OPTIONS), "with the suite's setup");
+  assert.deepEqual(serverTestFiles([`./${named}`, named, "tests/client/x.test.js", "tests/server/missing.test.js", "package.json"]), [named]);
+  assert.ok(serverTestFiles().includes(named), "no names: every server test file");
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const listed = spawnSync(process.execPath, ["tooling/run-server-tests.mjs", "--list", named, "tests/client/x.test.js"], { encoding: "utf8", env });
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.equal(listed.stdout, `${named}\nTotal: 1 file\n`);
+  const refused = spawnSync(process.execPath, ["tooling/run-server-tests.mjs", "package.json"], { encoding: "utf8", env });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /package\.json is none/u);
+});
+
 test("CI runs the server suite in shards that together run every file once", async (t) => {
   assert.deepEqual(serverTestOptions([]), {});
   assert.deepEqual(serverTestOptions(["--shard=2/4"]), { shard: "2/4" });
-  for (const argv of [["--shard=0/4"], ["--shard=5/4"], ["--shard=1"], ["--shard=1/4", "--shard=2/4"], ["tests/server/one.unit.test.js"]]) {
+  for (const argv of [["--shard=0/4"], ["--shard=5/4"], ["--shard=1"], ["--shard=1/4", "--shard=2/4"], ["tests/server/one.unit.test.js", "--shard=1/2"]]) {
     assert.equal(serverTestOptions(argv), null, argv.join(" "));
   }
   const { args } = serverTestRun({}, loadTimeBudgets("server"), { shard: "2/4" });
