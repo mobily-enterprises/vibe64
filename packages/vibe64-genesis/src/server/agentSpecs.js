@@ -13,6 +13,12 @@ import {
   VIBE64_APPLICATION_DEPLOYMENT_SECTION
 } from "./applicationDeployment.js";
 import {
+  BROWSER_SUITES_ENTRY_FORMS,
+  BROWSER_SUITES_HEADING_FORM,
+  VIBE64_BROWSER_SUITES_CONTRACT,
+  VIBE64_BROWSER_SUITES_SECTION
+} from "./browserSuites.js";
+import {
   PACKAGING_ENTRY_FORMS,
   PACKAGING_HEADING_FORM,
   VIBE64_PACKAGING_CONTRACT,
@@ -475,6 +481,40 @@ ${list([PROJECT_SERVICE_ENTRY_FORM])}
     example: `
 - Start \`worker\` with \`nodejs\` in \`tools\`: \`npm\` \`run\` \`worker\`
 - Start \`reference\` per session with \`nodejs\`: \`npm\` \`run\` \`reference:service\`
+`
+  }),
+  sectionSpec({
+    name: "browser-suites",
+    title: "Browser suites",
+    section: VIBE64_BROWSER_SUITES_SECTION,
+    contract: VIBE64_BROWSER_SUITES_CONTRACT,
+    summary: "The project's own browser test commands, in any language, and where each tests: on a declared test target or on servers it starts itself. `vibe64-helper playwright suite <id>` runs one; `vibe64-helper spec browser-tests` says what it gets.",
+    body: `
+Each suite is a heading followed by its entries:
+${list([BROWSER_SUITES_HEADING_FORM])}
+${list(BROWSER_SUITES_ENTRY_FORMS)}
+
+- Ids use lowercase letters, digits and single hyphens and are unique. Run is required; Workdir defaults to \`.\`; Runtimes are the Stack technologies the command needs on PATH, such as \`python\`, \`php\`, \`ruby\`, \`java\` or \`nodejs\`.
+- Run is the project's own command, the one a laptop or CI runs (\`pytest\` \`tests/e2e\`, \`php\` \`artisan\` \`dusk\`, \`vendor/bin/pest\` \`--browser\`, \`bundle\` \`exec\` \`rspec\` \`spec/system\`, \`mvn\` \`verify\` \`-Pe2e\`, \`npx\` \`playwright\` \`test\`), with no placeholders. It must pass with no Vibe64 present: it starts its own server, or reads the base URL its own config sets, and needs no Vibe64 variable. What Vibe64 supplies around it is an optional override the suite may read.
+- Exactly one of:
+  - \`- Target:\` a web output target with \`- Data: test\` (\`vibe64-helper spec outputs\`). Vibe64 starts that target from the project's own Run command, on its own data, and gives the suite its address (\`VIBE64_TEST_BASE_URL\`, \`PLAYWRIGHT_BASE_URL\`, \`PYTEST_BASE_URL\`) and, when the target declares a Preview identity, the signed-in state; a suite that reads neither starts its own server, as without Vibe64. Never the person's development target.
+  - \`- Serves itself.\`: the suite always starts its own app server (Dusk's \`artisan serve\`, Django's live server). Vibe64 starts no target and gives no base URL; the suite and every server it starts run in the run's unit, and every database name the Stack binds names its browser-test database (\`BROWSER_TEST_DB_NAME\`), never the development one: with none declared, they refuse to connect.
+- \`- Driver: \`chromedriver\`\` declares that the suite drives Chromium through chromedriver (Selenium, Dusk, Capybara with Selenium). Vibe64 downloads no browser or driver: a run on a host whose browser runtime has no chromedriver is refused before anything starts, naming what is missing.
+- Declare the same command under \`## Verification\` too, so a whole run covers it.
+`,
+    example: `
+### Suite \`e2e\`: End-to-end tests
+
+- Runtimes: \`python\`
+- Run: \`pytest\` \`tests/e2e\`
+- Target: \`test-app\`
+
+### Suite \`dusk\`: Laravel Dusk
+
+- Runtimes: \`php\`
+- Run: \`php\` \`artisan\` \`dusk\`
+- Serves itself.
+- Driver: \`chromedriver\`
 `
   }),
   sectionSpec({

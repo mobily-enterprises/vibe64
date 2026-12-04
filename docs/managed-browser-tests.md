@@ -63,6 +63,108 @@ Batch related tests into one invocation: the entire suite gets one target startu
 and one restoration. Separate invocations each switch and restore Preview. Vibe64
 does not switch targets between individual tests or add background retry loops.
 
+## Browser suites in any language
+
+A project declares each browser suite's own command in `genesis/stack.md`, under
+`## Browser suites` (`vibe64-helper spec browser-suites` prints the grammar),
+whatever its language:
+
+```md
+## Browser suites
+
+### Suite `e2e`: End-to-end tests
+
+- Runtimes: `python`
+- Run: `pytest` `tests/e2e`
+- Target: `test-app`
+
+### Suite `dusk`: Laravel Dusk
+
+- Runtimes: `php`
+- Run: `php` `artisan` `dusk`
+- Serves itself.
+- Driver: `chromedriver`
+```
+
+Run is the command a laptop or CI runs: `pytest tests/e2e` (pytest-playwright),
+`php artisan dusk`, `vendor/bin/pest --browser`, `bundle exec rspec spec/system`,
+`mvn verify -Pe2e`, `npx playwright test`. It must pass with no Vibe64 present,
+starting its own server or reading the base URL its own configuration sets; it
+never needs a Vibe64 variable. Every Vibe64 variable below is an override the
+suite may read. Declare the same command under `## Verification` so a whole run
+covers it.
+
+```sh
+vibe64-helper playwright suite e2e
+vibe64-helper playwright suite e2e -k checkout   # arguments are appended
+```
+
+Vibe64 reads the suite from the Stack on every run, so the agent names only its
+id, and runs its command unchanged in its Workdir with its Runtimes on PATH, in
+the same unit as any managed suite: the browser task budget, and every process it
+starts (browsers, drivers, servers) ended when it ends, is cancelled, times out
+or is refused.
+
+- **`- Target:`** names a web output target with `- Data: test`, never the
+  person's development target; the Stack check refuses any other. Vibe64 starts
+  it from the project's Run command, as for `--target`, one app server unless
+  `--workers <n>` asks for more (`--target` may only repeat the declared one),
+  and restores Preview as above. The suite's process gets the target's address
+  in `VIBE64_TEST_BASE_URL`, `PLAYWRIGHT_BASE_URL` and `PYTEST_BASE_URL`
+  (pytest-playwright reads it as `--base-url`), its test database as a test
+  target's suite does, and, when the target declares a Preview identity, the
+  signed-in state in `VIBE64_TEST_STORAGE_STATE` (the same file as
+  `PLAYWRIGHT_STORAGE_STATE`). With several app servers,
+  `VIBE64_TEST_WORKER_TARGETS` repeats `PLAYWRIGHT_WORKER_TARGETS`.
+- **`- Serves itself.`** is a suite that always starts its own app server, such
+  as Dusk's `artisan serve` or Django's live server, the way a
+  `test:playwright:<name>` script launches Playwright itself. Vibe64 starts no
+  target and gives no base URL or login. The suite and every server it starts run
+  in the run's unit, and every database name the Stack binds names the
+  browser-test database (`BROWSER_TEST_DB_NAME`), never the development one;
+  without one declared, those names refuse to connect, as on development data.
+  So a suite that writes still writes only to a test database.
+- **Browsers.** The suite gets the host's runtime: `PLAYWRIGHT_BROWSERS_PATH`,
+  its Chromium in `CHROME_BIN` and `CHROME_PATH`, `CHROMEDRIVER_PATH` when the
+  runtime has a chromedriver, `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` and
+  `SE_OFFLINE=true` (Selenium Manager downloads nothing). Playwright in any
+  language (`playwright` on PyPI, Java, .NET) is pinned to the
+  `platformVersion` that `vibe64-helper playwright readiness` reports, whose
+  browsers the runtime holds. `- Driver: chromedriver` declares that the suite
+  drives Chromium through chromedriver (Selenium, Dusk, Capybara's Selenium
+  driver); on a host whose runtime has none, the run is refused before anything
+  starts, naming the runtime's folder and Chromium, and nothing is downloaded.
+
+The login state is a Playwright storage-state file, readable in any language:
+
+```json
+{"cookies":[{"name":"app_session","value":"…","domain":"127.0.0.1","path":"/",
+  "expires":-1,"httpOnly":true,"secure":false,"sameSite":"Lax"}],
+ "origins":[{"origin":"http://127.0.0.1:4104","localStorage":[{"name":"…","value":"…"}]}]}
+```
+
+Playwright in any language takes it as its storage state
+(`browser_context_args` in pytest-playwright); another driver opens the base
+URL and adds each cookie. Its cookies are already fitted to the base URL: pass
+them on unchanged.
+
+A pytest-playwright suite that runs both ways needs only its own fallback:
+
+```python
+@pytest.fixture(scope="session")
+def base_url(pytestconfig):
+    configured = pytestconfig.getoption("base_url")  # --base-url or PYTEST_BASE_URL
+    if configured:
+        yield configured
+        return
+    ...  # start the app on a free port, yield its URL, stop it
+
+@pytest.fixture(scope="session")
+def browser_context_args(browser_context_args):
+    state = os.environ.get("VIBE64_TEST_STORAGE_STATE")
+    return {**browser_context_args, **({"storage_state": state} if state else {})}
+```
+
 ## Parallel test targets
 
 A test target whose Run step takes `{workers}` runs a suite in parallel: it
@@ -254,21 +356,21 @@ processes; it cannot invent a safe testing contract for an arbitrary application
 ## What a session's browser run covers
 
 A session runs its own source's browser suite against a declared Data `test`
-target, as above. It does not run, and is not meant to run:
+target, as above, or a declared suite that serves itself (above). It does not
+run, and is not meant to run:
 
 - a suite in a connected copy, which is the connected project's to run in its
   own session; and
-- a suite in its self-starting mode, whose own harness builds the app and
-  starts its servers and databases (a Playwright `globalSetup` or `webServer`).
-  Under `vibe64-helper playwright` the suite gets `PLAYWRIGHT_BASE_URL`, so a
-  configuration that follows `browserTestConfig()` runs managed against the
-  target instead; a harness that ignores it is not supported in a session,
-  since its own servers are not the host's to admit, isolate or restore.
+- a suite in its self-starting mode run through `test` or `npm-run`, whose own
+  harness builds the app and starts its servers and databases (a Playwright
+  `globalSetup` or `webServer`). Under `vibe64-helper playwright` the suite gets
+  `PLAYWRIGHT_BASE_URL`, so a configuration that follows `browserTestConfig()`
+  runs managed against the target instead. A harness that must start its own
+  servers is declared under `## Browser suites` with `- Serves itself.`, which
+  runs its servers in the run's unit on the browser-test database.
 
 New projects follow JSKIT's managed-runner guidance (`browserTestConfig()`,
-with its managed target), so neither case arises for them. Only a few existing
-repositories use self-starting harnesses; their own CI and test machines run
-those suites.
+with its managed target), so neither case arises for them.
 
 The shared assistant session instructions include this workflow. New or refreshed
 provider contexts receive updated instructions through their normal lifecycle;

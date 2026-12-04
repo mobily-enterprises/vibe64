@@ -2,7 +2,7 @@
 // groups, and running the project's Playwright tests through it.
 
 import crypto from "node:crypto";
-import { readFile, rm } from "node:fs/promises";
+import { access, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -20,6 +20,8 @@ import { isRecord, normalizeText } from "@jskit-ai/kernel/shared/support/normali
 import { commandFailure } from "./commandFailure.js";
 import { drainRegisteredProcessGroup } from "./agentPreviewBrowserProcessGroups.js";
 import { playwrightWorkerTargets } from "./browserTestWorkers.js";
+import { inspectVibe64BrowserSuites } from "@local/vibe64-genesis/server";
+import { vibe64RuntimePacks } from "./vibe64OutputTargets.js";
 
 const PROJECT_PLAYWRIGHT_MISSING_MESSAGE =
   "Browser checks need Playwright, and neither this project nor this computer has it. Report this and ask the person to install it on this computer (npm install -g playwright, then playwright install chromium). Do not add Playwright to a project that is not already a Node.js project just for these checks.";
@@ -272,6 +274,92 @@ function registeredBrowserWorkerForInput(sessionId = "", input = {}, browserWork
   return { cwd, descriptor };
 }
 
+// The session source's Stack-declared browser suites (vibe64-genesis browserSuites.js), read as Genesis reads a session's
+// own clone.
+const readStackBrowserSuites = (projectRoot) => inspectVibe64BrowserSuites({ projectRoot, rootMode: "directory" });
+
+async function executableFile(filePath = "") {
+  try {
+    await access(filePath, 1);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The Chromium revision the runtime's own Playwright drives, from its playwright-core's browsers.json (beside or inside
+// the runtime's playwright package, as npm installed it), or "" when that cannot be read.
+async function runtimeChromiumRevision(runtimePath = "") {
+  const playwrightRoot = await realpath(path.join(runtimePath, "runtime", "lib", "node_modules", "playwright")).catch(() => "");
+  for (const manifest of playwrightRoot ? [
+    path.join(playwrightRoot, "node_modules", "playwright-core", "browsers.json"),
+    path.join(path.dirname(playwrightRoot), "playwright-core", "browsers.json")
+  ] : []) {
+    const browsers = await readFile(manifest, "utf8").then((text) => JSON.parse(text).browsers, () => null);
+    const chromium = Array.isArray(browsers) ? browsers.find((browser) => browser?.name === "chromium") : null;
+    if (chromium?.revision) return String(chromium.revision);
+  }
+  return "";
+}
+
+/**
+ * The browser files a suite in any language finds through its own ecosystem's variables: the Chromium the runtime's
+ * Playwright drives (Playwright's `chromium-<revision>/chrome-linux64/chrome`, or `chrome-linux/chrome` before; the
+ * newest there when its revision cannot be read), for CHROME_BIN and CHROME_PATH, and the chromedriver the runtime ships
+ * beside its `playwright` command, if it has one. Vibe64 downloads neither.
+ * @param {string} browsersPath the runtime's `browsers` folder (PLAYWRIGHT_BROWSERS_PATH)
+ */
+async function runtimeBrowserFiles(browsersPath = "") {
+  const runtimePath = path.dirname(browsersPath);
+  const own = await runtimeChromiumRevision(runtimePath);
+  const revisions = (await readdir(browsersPath).catch(() => []))
+    .map((name) => String(name).match(/^chromium-([0-9]+)$/u))
+    .filter(Boolean)
+    .map(([name, revision]) => ({ name, revision: Number(revision), own: revision === own }))
+    .sort((left, right) => Number(right.own) - Number(left.own) || right.revision - left.revision);
+  let chromium = "";
+  for (const { name } of revisions) {
+    for (const folder of ["chrome-linux64", "chrome-linux"]) {
+      const candidate = path.join(browsersPath, name, folder, "chrome");
+      if (!chromium && await executableFile(candidate)) chromium = candidate;
+    }
+  }
+  const driver = path.join(runtimePath, "bin", "chromedriver");
+  return { chromium, chromedriver: await executableFile(driver) ? driver : "", driverPath: driver };
+}
+
+/**
+ * The Stack's suite a `suite <id>` command names, as the host reads it now: never what the agent's side says it is.
+ * @param {object} descriptor the session's registered browser worker
+ * @param {string} suiteId
+ * @param {(projectRoot: string) => Promise<{ status: string, suites: object[] }>} readBrowserSuites
+ */
+async function declaredBrowserSuite(descriptor, suiteId, readBrowserSuites) {
+  const refused = (message, code = "vibe64_browser_suite_invalid") => ({ error: commandFailure(message, code) });
+  let inspection;
+  try {
+    inspection = await readBrowserSuites(descriptor.worktreePath);
+  } catch (error) {
+    return refused(`genesis/stack.md's ## Browser suites does not read: ${error.message}`);
+  }
+  const suites = Array.isArray(inspection?.suites) ? inspection.suites : [];
+  const suite = suites.find(({ id }) => id === suiteId);
+  if (!suite) {
+    const declared = suites.map(({ id }) => id).join(", ") || "none";
+    return refused(`genesis/stack.md declares no Browser suite ${suiteId || "(none named)"} (declared: ${declared}). ` +
+      "Declare it under ## Browser suites (vibe64-helper spec browser-suites).", "vibe64_browser_suite_undeclared");
+  }
+  const cwd = path.resolve(descriptor.worktreePath, suite.workdir || ".");
+  if (!pathInsideOrEqual(descriptor.worktreePath, cwd)) {
+    return refused(`Browser suite ${suite.id}'s Workdir is outside this session source.`);
+  }
+  const packs = vibe64RuntimePacks(suite.runtimeRequirements);
+  if (!packs.available) {
+    return refused(`Browser suite ${suite.id}: ${packs.disabledReason}`, "vibe64_browser_suite_runtime_unavailable");
+  }
+  return { suite, cwd, runtimes: [...new Set([...packs.runtimes, "playwright", "git"])] };
+}
+
 /**
  * Runs a browser test command through the session's registered browser worker.
  * @param {string} sessionId
@@ -280,12 +368,15 @@ function registeredBrowserWorkerForInput(sessionId = "", input = {}, browserWork
  * @param {Map<string, object>} options.browserWorkers
  * @param {(chunk: string) => void} [options.onOutput] optional operation: output streams only when the caller follows it
  * @param {AbortSignal} options.signal
- * @param {typeof runVibe64Command} options.runCommand
- * @param {(targetId: string, operation: (testRunToken: string) => Promise<object>, validate: () => Promise<unknown>) => Promise<object>} options.withTarget
+ * @param {(request: object, options?: { servesItself?: boolean }) => Promise<object>} options.runCommand runs a request;
+ *   servesItself: a Stack-declared suite that serves itself, whose process opens the browser-test database
+ * @param {(targetId: string, operation: (testRunToken: string) => Promise<object>, validate: () => Promise<unknown>,
+ *   overrides?: { workers?: number }) => Promise<object>} options.withTarget overrides: a declared suite's own worker count
  * @param {string} [options.stateDirectory] the run's own directory, which the daemon removes when the run ends: a run
  *   with a target makes its sign-in states there, and its suite may name only states there in PLAYWRIGHT_WORKER_TARGETS
  * @param {number} [options.appPort] for the own suite of a run on a test-data target, the port of the target's first
  *   app server ({port}); 0 for any other command
+ * @param {(projectRoot: string) => Promise<object>} [options.readBrowserSuites] the session source's Browser suites
  */
 async function runRegisteredPlaywrightCommand(sessionId, input, {
   browserWorkers,
@@ -294,13 +385,15 @@ async function runRegisteredPlaywrightCommand(sessionId, input, {
   runCommand,
   withTarget,
   stateDirectory = "",
-  appPort = 0
+  appPort = 0,
+  readBrowserSuites = readStackBrowserSuites
 }) {
   const registered = registeredBrowserWorkerForInput(sessionId, input, browserWorkers);
   if (registered.error) {
     return registered.error;
   }
-  const { cwd, descriptor } = registered;
+  const { descriptor } = registered;
+  let { cwd } = registered;
   if (!descriptor.runtimeRoot) {
     return commandFailure(LOCAL_PLAYWRIGHT_MESSAGE, "vibe64_preview_playwright_local");
   }
@@ -317,7 +410,17 @@ async function runRegisteredPlaywrightCommand(sessionId, input, {
     : [];
   let command = "";
   let scriptText = "";
-  if (runner === "node") {
+  let commandArgs = args;
+  // A Stack-declared suite: its own command in its Workdir, with its Runtimes, where its Stack entry says it tests.
+  let declared = null;
+  if (runner === "suite") {
+    declared = await declaredBrowserSuite(descriptor, normalizeText(args[0]), readBrowserSuites);
+    if (declared.error) return declared.error;
+    cwd = declared.cwd;
+    command = declared.suite.argv[0];
+    commandArgs = [...declared.suite.argv.slice(1), ...args.slice(1)];
+    scriptText = JSON.stringify(declared.suite);
+  } else if (runner === "node") {
     const cliPath = path.resolve(normalizeText(args[0]));
     const relativeCliPath = path.relative(path.resolve(descriptor.worktreePath), cliPath);
     if (
@@ -356,20 +459,38 @@ async function runRegisteredPlaywrightCommand(sessionId, input, {
     scriptText = packageRecord.scripts[scriptName];
   } else {
     return commandFailure(
-      "Browser testing requires the registered managed node or npm runner.",
+      "Browser testing requires the registered managed node or npm runner, or a Stack-declared suite.",
       "vibe64_managed_playwright_runner_invalid"
     );
   }
 
   const requestedEnv = isRecord(input.playwrightEnv) ? input.playwrightEnv : {};
-  const targetId = normalizeText(input.targetId);
-  const scopedPreview = Boolean(targetId || input.restorePreview === true);
+  const requestedTarget = normalizeText(input.targetId);
+  const suite = declared?.suite || null;
+  // The suite's own run (its wrapper's, with the run's token) tests where its setup started; the agent's run tests where
+  // the Stack says: on its declared test target, or on no target at all when it serves itself.
+  const suiteRun = suite && !input.testRunToken;
+  if (suiteRun && suite.servesItself && requestedTarget) {
+    return commandFailure(`Browser suite ${suite.id} serves itself: it runs on no target. Run it without --target, or ` +
+      "declare its Target in genesis/stack.md.", "vibe64_browser_suite_target_invalid");
+  }
+  if (suiteRun && suite.target && requestedTarget && requestedTarget !== suite.target) {
+    return commandFailure(`Browser suite ${suite.id} runs on its declared test target ${suite.target}, not ` +
+      `${requestedTarget}. Change its Target in genesis/stack.md to test elsewhere.`, "vibe64_browser_suite_target_invalid");
+  }
+  const servesItself = Boolean(suite?.servesItself);
+  const targetId = suiteRun ? suite.target : requestedTarget;
+  const scopedPreview = suiteRun ? Boolean(suite.target) : Boolean(targetId || input.restorePreview === true);
   if (targetId && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(targetId)) {
     return commandFailure("Choose an exact declared Preview target id.", "vibe64_preview_target_invalid");
   }
+  if (servesItself && (normalizeText(requestedEnv.PLAYWRIGHT_BASE_URL) || normalizeText(requestedEnv.PLAYWRIGHT_STORAGE_STATE))) {
+    return commandFailure(`Browser suite ${suite.id} serves itself, so it takes no base URL or signed-in state. ` +
+      "Remove PLAYWRIGHT_BASE_URL and PLAYWRIGHT_STORAGE_STATE.", "vibe64_browser_suite_target_invalid");
+  }
   let baseUrl = "";
   try {
-    if (!scopedPreview) {
+    if (!scopedPreview && !servesItself) {
       const parsed = new URL(normalizeText(requestedEnv.PLAYWRIGHT_BASE_URL));
       if (!["http:", "https:"].includes(parsed.protocol)) {
         throw new Error("Unsupported preview protocol.");
@@ -394,6 +515,14 @@ async function runRegisteredPlaywrightCommand(sessionId, input, {
       "vibe64_managed_playwright_runtime_invalid"
     );
   }
+  const browserFiles = await runtimeBrowserFiles(browsersPath);
+  if (suite?.driver === "chromedriver" && !browserFiles.chromedriver) {
+    return commandFailure(`Browser suite ${suite.id} declares \`- Driver: chromedriver\`, but this computer's browser ` +
+      `runtime (${path.dirname(browsersPath)}) has no chromedriver (${browserFiles.driverPath}) for its Chromium ` +
+      `(${browserFiles.chromium || "none found"}). Vibe64 downloads no browser or driver while a suite runs, so the suite ` +
+      "was not started. Report this to whoever runs this Vibe64 installation: its browser runtime needs a chromedriver " +
+      "matching that Chromium.", "vibe64_browser_suite_driver_missing");
+  }
   const storageStatePath = normalizeText(requestedEnv.PLAYWRIGHT_STORAGE_STATE);
   if (storageStatePath && !path.isAbsolute(storageStatePath)) {
     return commandFailure(
@@ -410,7 +539,7 @@ async function runRegisteredPlaywrightCommand(sessionId, input, {
   const request = {
     actor: "daemon",
     allowedRoots: [descriptor.worktreePath],
-    args,
+    args: commandArgs,
     command,
     cwd,
     env: {
@@ -418,10 +547,18 @@ async function runRegisteredPlaywrightCommand(sessionId, input, {
       PLAYWRIGHT_BROWSERS_PATH: browsersPath,
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
       VIBE64_MANAGED_PLAYWRIGHT_TEST: "1",
+      // What a suite in any language reads, each optional: the address under test by a neutral name and by pytest's
+      // (pytest-base-url), the signed-in state, the browsers by the names Selenium, Puppeteer and Karma read, and no
+      // driver or browser download by Selenium Manager.
+      ...(baseUrl ? { VIBE64_TEST_BASE_URL: baseUrl, PYTEST_BASE_URL: baseUrl } : {}),
+      ...(browserFiles.chromium ? { CHROME_BIN: browserFiles.chromium, CHROME_PATH: browserFiles.chromium } : {}),
+      ...(browserFiles.chromedriver ? { CHROMEDRIVER_PATH: browserFiles.chromedriver } : {}),
+      SE_OFFLINE: "true",
       ...(storageStatePath ? {
-        PLAYWRIGHT_STORAGE_STATE: storageStatePath
+        PLAYWRIGHT_STORAGE_STATE: storageStatePath,
+        VIBE64_TEST_STORAGE_STATE: storageStatePath
       } : {}),
-      ...(workerTargetList ? { PLAYWRIGHT_WORKER_TARGETS: workerTargets } : {}),
+      ...(workerTargetList ? { PLAYWRIGHT_WORKER_TARGETS: workerTargets, VIBE64_TEST_WORKER_TARGETS: workerTargets } : {}),
       // The target's {port}: JSKIT finds worker i's own environment (its database copy) by it, in the file its
       // browser-test server writes for the servers on {port}+i.
       ...(appPort > 0 ? { PLAYWRIGHT_PORT: String(appPort) } : {})
@@ -440,7 +577,7 @@ async function runRegisteredPlaywrightCommand(sessionId, input, {
       // of workers; a run of a test target tests on the target's test database.
       resourceProfile: {
         key: "browser-test",
-        environment: input.testRunToken ? "test" : "development",
+        environment: input.testRunToken || servesItself ? "test" : "development",
         compatibilityKey: crypto.createHash("sha256").update(JSON.stringify({
           runner,
           args,
@@ -457,12 +594,14 @@ async function runRegisteredPlaywrightCommand(sessionId, input, {
     signal,
     project: descriptor.project,
     purpose: "preview",
-    runtimes: ["node26", "playwright", "git"],
+    runtimes: declared ? declared.runtimes : ["node26", "playwright", "git"],
     session: {
       sessionId: descriptor.sessionId
     },
     timeout: DEFAULT_PLAYWRIGHT_RUN_TIMEOUT_MS
   };
+  // A suite that serves itself starts its own app servers in this unit, on the browser-test database.
+  if (servesItself) return runCommand(request, { servesItself: true });
   if (!scopedPreview) return runCommand(request);
   if (requestedEnv.PLAYWRIGHT_BASE_URL || storageStatePath) {
     return commandFailure(
@@ -488,18 +627,31 @@ async function runRegisteredPlaywrightCommand(sessionId, input, {
         );
       }
     }
+    if (suite) {
+      const latest = await declaredBrowserSuite(descriptor, suite.id, readBrowserSuites);
+      if (latest.error || JSON.stringify(latest.suite) !== scriptText) {
+        throw vibe64Error(
+          "The Browser suite's Stack entry changed while awaiting approval. Run the new command explicitly.",
+          "vibe64_test_script_changed"
+        );
+      }
+    }
     return current;
   }
   // The setup is the wrapper that signs the suite in and starts it, not the suite: it has no suite's resource profile.
   const { resourceProfile: _suiteProfile, ...setupExecution } = request.execution;
+  const setupArgs = runner === "suite" ? ["suite", ...args]
+    : runner === "node" ? ["test", ...args.slice(2)] : ["npm-run", ...args.slice(1)];
   return withTarget(targetId, (testRunToken) => runCommand({
     ...request,
     execution: { ...setupExecution, kind: "control", label: "Browser test setup" },
     command: descriptor.managedNodePath,
+    // The setup is a Node wrapper whatever the suite's language.
+    runtimes: [...new Set(["node26", ...request.runtimes])],
     args: [
       descriptor.playwrightWrapperPath,
       ...(input.identity ? ["--identity", String(input.identity)] : []),
-      ...(runner === "node" ? ["test", ...args.slice(2)] : ["npm-run", ...args.slice(1)])
+      ...setupArgs
     ],
     env: {
       ...request.env,
@@ -510,7 +662,7 @@ async function runRegisteredPlaywrightCommand(sessionId, input, {
       PLAYWRIGHT_STORAGE_STATE: "",
       PLAYWRIGHT_WORKER_TARGETS: ""
     }
-  }), validate);
+  }), validate, suite ? { workers: Number.isSafeInteger(input.workers) && input.workers > 0 ? input.workers : 1 } : {});
 }
 
 function projectHasPlaywright(worktreePath = "") {

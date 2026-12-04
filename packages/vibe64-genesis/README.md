@@ -63,6 +63,17 @@ mode `empty`; a refusal throws `VIBE64_STAGING_DATA_INVALID` at its line. The
 grammar is `vibe64 spec staging-data`; the Program page is
 `genesis/program/projects/staging-data.md`.
 
+## Browser suites
+
+`inspectVibe64BrowserSuites()` reads the optional project-owned `Browser suites`
+section as `vibe64.browser-suites.v1`: each suite's own test command in any
+language, its Workdir and Runtimes, and where it tests, on a web Outputs target
+with `- Data: test` (checked against the Stack's Outputs) or `- Serves itself.`,
+with an optional `- Driver: chromedriver`. A refusal throws
+`VIBE64_BROWSER_SUITES_INVALID` at its line. The grammar is
+`vibe64 spec browser-suites`; `vibe64-helper playwright suite <id>` runs one
+(`docs/managed-browser-tests.md`).
+
 ## Agent specs
 
 `./server/agentSpecs` holds the agent-readable spec of every Vibe64 Stack

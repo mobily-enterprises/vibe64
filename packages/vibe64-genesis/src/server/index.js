@@ -41,6 +41,7 @@ import {
   vibe64OutputsInspection
 } from "./outputs.js";
 import { VIBE64_PROJECT_SERVICES_SECTION, parseVibe64ProjectServicesLines, vibe64ProjectServicesInspection } from "./projectServices.js";
+import { VIBE64_BROWSER_SUITES_SECTION, vibe64BrowserSuitesInspection } from "./browserSuites.js";
 import { VIBE64_STAGING_DATA_SECTION, vibe64StagingDataInspection } from "./stagingData.js";
 import { VIBE64_WORKSPACE_SETUP_SECTION, parseVibe64WorkspaceSetupLines, vibe64WorkspaceSetupInspection } from "./workspaceSetup.js";
 import { vibe64Driver } from "./promptContext.js";
@@ -559,6 +560,17 @@ async function inspectVibe64ConnectedDevelopment(options = {}) {
   return vibe64ConnectedDevelopmentInspection(await inspectGenesisStackSection(VIBE64_CONNECTED_DEVELOPMENT_SECTION, options));
 }
 
+/**
+ * The Stack's browser suites (browserSuites.js), each Target read against its Outputs.
+ * @param {{ projectRoot: string }} options
+ */
+async function inspectVibe64BrowserSuites(options = {}) {
+  const [section, outputsSection] = await inspectGenesisStackSections([
+    VIBE64_BROWSER_SUITES_SECTION, VIBE64_OUTPUTS_SECTION
+  ], options);
+  return vibe64BrowserSuitesInspection({ section, outputsSection });
+}
+
 async function inspectVibe64ProjectServices(options = {}) {
   return vibe64ProjectServicesInspection(await inspectGenesisStackSection(VIBE64_PROJECT_SERVICES_SECTION, options));
 }
@@ -693,6 +705,7 @@ export {
   genesisProjectFileDiagnostic,
   genesisProjectFileUnreadable,
   inspectVibe64ConnectedDevelopment,
+  inspectVibe64BrowserSuites,
   inspectVibe64ProjectServices,
   parseVibe64ProjectServicesLines,
   inspectVibe64IntegrationSetup,
@@ -775,3 +788,7 @@ export {
 export { STAGING_DATA_ENTRY_FORMS, STAGING_DATA_MODES, VIBE64_STAGING_DATA_CONTRACT, VIBE64_STAGING_DATA_SECTION } from "./stagingData.js";
 export { parseVibe64StagingDataLines, vibe64StagingDataInspection } from "./stagingData.js";
 export { genesisSymbolRange } from "./genesisSymbolRange.js";
+export {
+  BROWSER_SUITE_DRIVERS, BROWSER_SUITES_ENTRY_FORMS, VIBE64_BROWSER_SUITES_CONTRACT, VIBE64_BROWSER_SUITES_SECTION,
+  parseVibe64BrowserSuitesLines, vibe64BrowserSuitesInspection
+} from "./browserSuites.js";

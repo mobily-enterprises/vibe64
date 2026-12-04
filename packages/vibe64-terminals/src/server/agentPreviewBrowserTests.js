@@ -36,6 +36,8 @@ const PREVIEW_RESTORE_PENDING_NOTE = "\nVibe64 keeps the test target in Preview 
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
  * @param {Vibe64ManagedExecutionProvider} dependencies.resourceProvider
  * @param {StopVibe64Execution} dependencies.stopManagedExecution
+ * @param {(projectRoot: string) => Promise<object>} [dependencies.readBrowserSuites] the session source's Stack-declared
+ *   browser suites; Genesis's inspection of them when absent
  */
 function createAgentPreviewBrowserTests({
   state,
@@ -43,7 +45,8 @@ function createAgentPreviewBrowserTests({
   launchTarget,
   publishSessionChanged,
   resourceProvider,
-  stopManagedExecution
+  stopManagedExecution,
+  readBrowserSuites
 }) {
   function testApprovalStatus(sessionId) {
     const pending = state.browserTestRuns.get(sessionId);
@@ -129,6 +132,8 @@ function createAgentPreviewBrowserTests({
     const run = (startTarget) => launchTarget.withPreviewTarget(sessionId, targetId, async (token, { testData = false } = {}) => {
       const pending = state.browserTestRuns.get(sessionId);
       if (pending) {
+        // A Stack-declared suite's target is the Stack's, which status shows as any run's.
+        pending.targetId ||= targetId;
         // What the run's suite, started by its wrapper with the run's token, may open: its target's test database or
         // none; and on a test-data target the port of its first app server ({port}, worker i's being {port}+i).
         pending.testData = testData;
@@ -287,10 +292,12 @@ function createAgentPreviewBrowserTests({
         signal: options.signal,
         stateDirectory: pending?.stateDirectory || parent?.stateDirectory || "",
         appPort: input.testRunToken ? parent?.appPort || 0 : 0,
-        runCommand: async (request) => {
+        ...(readBrowserSuites ? { readBrowserSuites } : {}),
+        // A suite that serves itself opens the browser-test database, as a test target's suite does.
+        runCommand: async (request, { servesItself = false } = {}) => {
           if (pending && !input.targetId) pending.state = "running";
           const commandResult = await workerRegistry.runBrowserCommand(request, {
-            testData: Boolean(input.testRunToken) && parent?.testData === true
+            testData: servesItself || (Boolean(input.testRunToken) && parent?.testData === true)
           });
           // The scoped wrapper may exit before its independently managed child.
           // Restoration must wait for every registered child to finish draining.
@@ -301,7 +308,11 @@ function createAgentPreviewBrowserTests({
             cleanupExecutionIds: [...new Set(incomplete.flatMap(entry => entry.cleanupExecutionIds || [entry.execution?.id]))]
           } : commandResult;
         },
-        withTarget: (targetId, operation, validate) => withTestApproval(sessionId, input, options, targetId, operation, validate)
+        // A declared suite's run asks for its own worker count: one app server unless --workers asks for more.
+        withTarget: (targetId, operation, validate, overrides = {}) => {
+          const runInput = { ...input, ...overrides };
+          return withTestApproval(sessionId, runInput, options, targetId, operation, validate);
+        }
       });
       if (browserTestNeedsCleanup(result)) {
         result = { ...result, previewRecoveryRequired: true };

@@ -25,6 +25,7 @@ const AGENT_PREVIEW_USAGE = [
   "  vibe64-helper preview restart [--wait] [--json] [--timeout-ms <ms>]",
   "  vibe64-helper playwright [--target <target-id> [--workers <n>]] [--identity <default|guest|configured-name>] test [playwright test arguments]",
   "  vibe64-helper playwright [--target <target-id> [--workers <n>]] [--identity <default|guest|configured-name>] npm-run <package-script> [-- script arguments]",
+  "  vibe64-helper playwright [--workers <n>] [--identity <default|guest|configured-name>] suite <suite-id> [suite arguments]",
   "",
   "JSON output:",
   "  status/ensure/restart/stop --json: ready, stoppedIntent, stale, outputTargetId, endpoints.browser {url, hostname, port}, currentPage {url, route, title, observedAt}, terminal {id, status, running, exitCode, command, createdAt}, defaultIdentity, identities [{name, type}], identityTypes, diagnostics {latest, log, directApplicationEndpoint, testWorkers [{index, url}] while a browser-test run's target serves several app servers}.",
@@ -500,8 +501,8 @@ try {
   }
   if (args[0] === "playwright-run") {
     const runner = String(args[1] || "").trim();
-    if (!["node", "npm"].includes(runner)) {
-      fail("Vibe64 browser-test execution requires a managed node or npm runner.", 64);
+    if (!["node", "npm", "suite"].includes(runner)) {
+      fail("Vibe64 browser-test execution requires a managed node or npm runner, or a Stack-declared suite.", 64);
     }
     const exitCode = await streamingControlRequest("/agent-preview-command/playwright-run", {
       args: args.slice(2),

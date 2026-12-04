@@ -206,7 +206,9 @@ async function prepareFixture(root, projectVersion, runtimeVersion = projectVers
   launchStatus,
   resourceProvider,
   publishSessionChanged = async () => null,
-  browserFailure
+  browserFailure,
+  readBrowserSuites,
+  projectInspectionEnvironment = async () => ({})
 } = {}) {
   const runtimeRoot = path.join(root, "runtime-packs");
   const projectRoot = path.join(root, "project");
@@ -246,8 +248,9 @@ async function prepareFixture(root, projectVersion, runtimeVersion = projectVers
   const commandService = createAgentPreviewCommandService({ logger: silentLogger,
     project: {
       runInProjectContext: (_slug, operation) => operation(),
-      projectInspectionEnvironment: async () => ({})
+      projectInspectionEnvironment
     },
+    readBrowserSuites,
     resourceProvider,
     publishSessionChanged,
     launchTarget: {
@@ -419,6 +422,110 @@ test("the Playwright settings this test process carries, a test host lane's or a
   })).stdout);
   assert.equal(result.managed, "1");
   assert.deepEqual(result.settings.filter((name) => Object.hasOwn(outer, name)), []);
+});
+
+// A Stack-declared suite in another language: its own command, run unchanged in its workdir with its runtimes, on the
+// test target its Stack entry names, or serving itself on the browser-test database, never the person's Preview.
+test("a Stack-declared browser suite runs its own command in any language on its declared test target, or serving itself", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-playwright-suite-"));
+  const selected = [];
+  const suiteData = [];
+  const suites = [
+    { id: "e2e", label: "E2E", workdir: "py", runtimeRequirements: ["python"], argv: ["tools/pytest", "tests/e2e"],
+      target: "test-app", servesItself: false, driver: "" },
+    { id: "dusk", label: "Dusk", workdir: "py", runtimeRequirements: ["php"], argv: ["tools/pytest", "dusk"],
+      target: "", servesItself: true, driver: "" },
+    { id: "selenium", label: "Selenium", workdir: "py", runtimeRequirements: ["java"], argv: ["tools/pytest"],
+      target: "test-app", servesItself: false, driver: "chromedriver" }
+  ];
+  const fixture = await prepareFixture(root, "1.61.1", "1.61.1", {
+    readBrowserSuites: async (projectRoot) => {
+      assert.equal(projectRoot, path.join(root, "project"));
+      return { status: "ready", suites };
+    },
+    projectInspectionEnvironment: async (input) => {
+      suiteData.push(input.browserSuiteData);
+      return {};
+    },
+    async withPreviewTarget(_sessionId, targetId, operation, { waitUntilReady, workers }) {
+      selected.push({ targetId, workers });
+      await waitUntilReady({ id: "managed-preview-terminal" });
+      return operation("fixture-target-run", { testData: true });
+    }
+  });
+  t.after(async () => {
+    await fixture.commandService.closeAllForSession("playwright-1.61.1");
+    await rm(root, { recursive: true, force: true });
+  });
+  // A Python project: no package.json, no Node Playwright; the suite's command prints what it got.
+  await rm(path.join(fixture.projectRoot, "package.json"));
+  await rm(path.join(fixture.projectRoot, "node_modules"), { recursive: true });
+  const chromium = path.join(fixture.runtimeRoot, "playwright", "browsers", "chromium-1255", "chrome-linux64", "chrome");
+  await writeExecutable(chromium, "#!/bin/sh\nexit 0\n");
+  await writeExecutable(path.join(fixture.projectRoot, "py", "tools", "pytest"), [
+    "#!/usr/bin/env node",
+    "const names = [\"PLAYWRIGHT_BASE_URL\", \"VIBE64_TEST_BASE_URL\", \"PYTEST_BASE_URL\", \"PLAYWRIGHT_BROWSERS_PATH\",",
+    "  \"CHROME_BIN\", \"CHROME_PATH\", \"SE_OFFLINE\", \"PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD\", \"VIBE64_TEST_STORAGE_STATE\"];",
+    "process.stdout.write(JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(),",
+    "  env: Object.fromEntries(names.map((name) => [name, process.env[name] ?? null])) }));"
+  ].join("\n") + "\n");
+  const options = { cwd: fixture.projectRoot, env: playwrightChildEnvironment(fixture.prepared.env) };
+  const run = async (args) => JSON.parse((await execFileAsync(fixture.prepared.hostPlaywrightWrapperPath, args, options)).stdout);
+
+  const onTarget = await run(["suite", "e2e", "-k", "checkout"]);
+  assert.deepEqual(onTarget.args, ["tests/e2e", "-k", "checkout"]);
+  assert.equal(onTarget.cwd, path.join(fixture.projectRoot, "py"));
+  assert.deepEqual(onTarget.env, {
+    PLAYWRIGHT_BASE_URL: "http://127.0.0.1:4104",
+    VIBE64_TEST_BASE_URL: "http://127.0.0.1:4104",
+    PYTEST_BASE_URL: "http://127.0.0.1:4104",
+    PLAYWRIGHT_BROWSERS_PATH: path.join(fixture.runtimeRoot, "playwright", "browsers"),
+    CHROME_BIN: chromium,
+    CHROME_PATH: chromium,
+    SE_OFFLINE: "true",
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
+    VIBE64_TEST_STORAGE_STATE: null
+  });
+  assert.deepEqual(selected, [{ targetId: "test-app", workers: 1 }], "the Stack's target, one app server unless asked");
+  const [setup, suite] = fixture.managedCommands;
+  assert.equal(setup.execution.kind, "control");
+  assert.deepEqual(setup.runtimes, ["node26", "python", "playwright", "git"]);
+  assert.equal(suite.execution.kind, "browser");
+  assert.equal(suite.command, "tools/pytest");
+  assert.deepEqual(suite.runtimes, ["python", "playwright", "git"]);
+  assert.deepEqual(suiteData, ["development", "test"], "the setup opens no database; the suite its target's test one");
+
+  // --workers asks the declared target for more app servers; --target may only repeat the declared one.
+  await run(["--workers", "2", "--target", "test-app", "suite", "e2e"]);
+  assert.deepEqual(selected.at(-1), { targetId: "test-app", workers: 2 });
+
+  // A suite that serves itself starts no target, gets no base URL, and opens only the browser-test database.
+  const selfServing = await run(["suite", "dusk"]);
+  assert.deepEqual(selfServing.args, ["dusk"]);
+  assert.equal(selfServing.env.VIBE64_TEST_BASE_URL, null);
+  assert.equal(selfServing.env.PYTEST_BASE_URL, null);
+  assert.equal(selfServing.env.PLAYWRIGHT_BASE_URL, "");
+  assert.equal(selfServing.env.CHROME_BIN, chromium);
+  assert.equal(selected.length, 2, "no target for a suite that serves itself");
+  assert.equal(fixture.managedCommands.at(-1).execution.kind, "browser");
+  assert.deepEqual(fixture.managedCommands.at(-1).runtimes, ["php", "playwright", "git"]);
+  assert.equal(suiteData.at(-1), "test");
+
+  const commands = fixture.managedCommands.length;
+  for (const [args, message] of [
+    [["--target", "app", "suite", "e2e"], /Browser suite e2e runs on its declared test target test-app, not app/u],
+    [["suite", "missing"], /genesis\/stack\.md declares no Browser suite missing \(declared: e2e, dusk, selenium\)/u],
+    [["suite", "selenium"], /declares `- Driver: chromedriver`, but this computer's browser runtime .* has no chromedriver/u],
+    [["--target", "test-app", "suite", "dusk"], /Browser suite dusk serves itself: it runs on no target/u],
+    [["suite"], /A Browser suite id is required/u]
+  ]) {
+    await assert.rejects(execFileAsync(fixture.prepared.hostPlaywrightWrapperPath, args, options), (error) => {
+      assert.match(error.stderr, message, args.join(" "));
+      return true;
+    });
+  }
+  assert.equal(fixture.managedCommands.length, commands, "a refused suite starts nothing");
+  assert.equal(selected.length, 2, "a refused suite selects no target");
 });
 
 test("managed Playwright target selection crosses the real wrapper/socket boundary before test preparation", async (t) => {

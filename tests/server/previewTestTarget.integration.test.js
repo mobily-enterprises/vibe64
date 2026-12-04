@@ -65,9 +65,11 @@ const parallelTarget = (previewPort) => `### Target \`parallel\`: parallel
 
 /**
  * @param {object} [workflowHooks] the controller's options to replace (a test budget, the free memory, a workflow)
- * @param {{ extraOutputs?: (previewPort: number) => string }} [options] more targets for the Stack's Outputs
+ * @param {{ extraOutputs?: (previewPort: number) => string, extraStack?: string, commandPath?: string }} [options] more
+ *   targets for the Stack's Outputs, more Stack sections after them, and a folder first on every command's PATH (a
+ *   suite's language, as a host's runtime gives it)
  */
-async function fixture(t, name, workflowHooks = {}, { extraOutputs = () => "" } = {}) {
+async function fixture(t, name, workflowHooks = {}, { extraOutputs = () => "", extraStack = "", commandPath = "" } = {}) {
   // Managed Git needs a permitted checkout path; control sockets still use the
   // ordinary short OS temp directory, independently of this fixture location.
   const root = await mkdtemp(path.join(process.env.VIBE64_TEST_FIXTURE_ROOT || os.tmpdir(), `vibe64-test-target-${name}-`));
@@ -120,7 +122,7 @@ ${extraOutputs(previewPort)}
 - Run \`Start\`: \`node\` \`server.mjs\` \`app\`
 #### Presentation
 - Kind: \`terminal\`
-`);
+${extraStack}`);
   await writeFile(path.join(sourceRoot, "package.json"), JSON.stringify({
     type: "module",
     scripts: {
@@ -248,7 +250,8 @@ process.stdout.write(JSON.stringify({
     TMPDIR: socketRoot,
     NPM_CONFIG_PREFIX: path.join(root, "tools"),
     VIBE64_SHARED_CACHE_ROOT: path.join(root, "cache"),
-    PLAYWRIGHT_BROWSERS_PATH: browsersPath
+    PLAYWRIGHT_BROWSERS_PATH: browsersPath,
+    ...(commandPath ? { PATH: [commandPath, process.env.PATH].join(path.delimiter) } : {})
   });
   const runCommand = async (input) => {
     if (input.mode === "detached") {
@@ -1383,5 +1386,208 @@ for (const n of [0, 1]) {
     assert.match(written.stdout, /2 passed/u);
     const writes = await Promise.all([0, 1].map(async n => JSON.parse(await readFile(path.join(f.sourceRoot, `copy-written-${n}.json`), "utf8"))));
     assert.equal(writes[0].port, writes[1].port, "one PLAYWRIGHT_PORT for the run: its first server's");
+  });
+});
+
+// Stack-declared suites in any language. Each one's own command passes with no Vibe64 present (it starts its own
+// server, as on a laptop or in CI), and Vibe64 runs it unchanged: on its declared test target, which it starts from the
+// project's Run command and whose address and login it hands over as optional overrides, or serving itself in the run's
+// unit on the browser-test database. The Python suite needs pytest-playwright pinned to this Playwright's version:
+// VIBE64_TEST_PYTEST_PLAYWRIGHT_BIN names the folder of such a pytest (a venv's bin); without it that suite is skipped.
+const pytestBin = String(process.env.VIBE64_TEST_PYTEST_PLAYWRIGHT_BIN || "").trim();
+const declaredSuites = `
+## Browser suites
+### Suite \`node-target\`: Node on the test target
+- Runtimes: \`nodejs\`
+- Run: \`node\` \`suite-node.mjs\` \`node-target.json\`
+- Target: \`test-app\`
+### Suite \`node-self\`: Node serving itself
+- Runtimes: \`nodejs\`
+- Run: \`node\` \`suite-node.mjs\` \`node-self.json\`
+- Serves itself.
+### Suite \`py-target\`: pytest-playwright on the signed-in test target
+- Runtimes: \`python\`
+- Run: \`pytest\` \`-q\` \`-p\` \`no:cacheprovider\` \`e2e_py\`
+- Target: \`authenticated-test\`
+### Suite \`selenium\`: Selenium
+- Runtimes: \`java\`
+- Run: \`mvn\` \`verify\` \`-Pe2e\`
+- Target: \`test-app\`
+- Driver: \`chromedriver\`
+`;
+const suiteNode = `
+import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { chromium } from 'playwright';
+const [resultFile, leave] = process.argv.slice(2);
+const freePort = () => new Promise((resolve) => {
+  const server = createServer();
+  server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); });
+});
+// The address under test: the test target's when Vibe64 runs this suite on one, else a server this suite starts itself.
+let base = process.env.VIBE64_TEST_BASE_URL || '';
+const children = [];
+if (!base) {
+  const port = await freePort();
+  children.push(spawn(process.execPath, ['server.mjs', 'test-app'], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' }, stdio: 'ignore' }));
+  base = 'http://127.0.0.1:' + port;
+  for (let tries = 0; tries < 200; tries++) {
+    if (await fetch(base + '/api/health').then((response) => response.ok, () => false)) break;
+    // jskit-test: fixed-wait - polls the server this suite starts itself until it answers, as a suite's own harness does
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+// With "leave", a process this suite never ends, which the run's unit must end with it.
+if (leave) children.push(spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }));
+const browser = await chromium.launch({ headless: true });
+try {
+  const page = await browser.newPage();
+  await page.goto(base + '/');
+  const heading = await page.locator('h1').textContent();
+  await page.getByRole('button').click();
+  await page.getByText('Count: 1', { exact: true }).waitFor();
+  writeFileSync(resultFile, JSON.stringify({ base, heading, own: children.length > (leave ? 1 : 0),
+    pids: children.map((child) => child.pid), database: process.env.DB_NAME ?? null }));
+} finally {
+  await browser.close();
+  for (const child of children) leave ? child.unref() : child.kill();
+}
+`;
+const conftest = `
+import os, socket, subprocess, time, urllib.request
+from pathlib import Path
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+
+@pytest.fixture(scope="session")
+def base_url(pytestconfig):
+    # The address under test: --base-url or PYTEST_BASE_URL (Vibe64's test target), else a server this suite starts.
+    configured = pytestconfig.getoption("base_url")
+    if configured:
+        yield configured
+        return
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = subprocess.Popen(["node", "server.mjs", "test-app"], cwd=ROOT,
+                              env={**os.environ, "PORT": str(port), "HOST": "127.0.0.1"})
+    url = "http://127.0.0.1:%d" % port
+    for _ in range(200):
+        try:
+            urllib.request.urlopen(url + "/api/health")
+            break
+        except OSError:
+            time.sleep(0.05)
+    os.environ["SUITE_OWN_SERVER"] = "1"
+    yield url
+    server.terminate()
+    server.wait()
+
+@pytest.fixture(scope="session")
+def browser_context_args(browser_context_args):
+    # The signed-in state Vibe64 hands over on a target with a Preview identity, passed on unchanged.
+    state = os.environ.get("VIBE64_TEST_STORAGE_STATE")
+    return {**browser_context_args, **({"storage_state": state} if state else {})}
+`;
+const pytestSuite = `
+import json, os
+from pathlib import Path
+from playwright.sync_api import Page, expect
+
+def test_round_trip(page: Page, base_url):
+    page.goto("/")
+    expect(page.locator("h1")).to_have_text("test-app")
+    login = page.request.get("/test-login").text()
+    page.get_by_role("button").click()
+    expect(page.get_by_text("Count: 1", exact=True)).to_be_visible()
+    result = {"base": base_url, "login": login, "own": os.environ.get("SUITE_OWN_SERVER") == "1"}
+    (Path(__file__).resolve().parent.parent / "py-suite.json").write_text(json.dumps(result))
+`;
+
+const processAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test("a Stack-declared suite in any language runs unchanged with no Vibe64, on its declared test target, or serving itself in the run's unit", async t => {
+  await runWithProjectRequestContext({ slug: "test-target" }, async () => {
+    const f = await fixture(t, "suites", {}, { extraStack: declaredSuites });
+    const commands = await browserCommands(f);
+    await writeFile(path.join(f.sourceRoot, "suite-node.mjs"), suiteNode);
+    // The session's development database and its browser-test copy, as the DB isolation test gives them.
+    const development = { DB_HOST: "127.0.0.1", DB_NAME: "session_dev", BROWSER_TEST_DB_NAME: "session_browser" };
+    const resources = [{ component: "app", resource: { id: "database", kind: "mysql", environmentAlternatives: [{ preferred: true,
+      bindings: { database: "DB_NAME", host: "DB_HOST" } }], optionalBindings: { browserTestDatabase: "BROWSER_TEST_DB_NAME" } } }];
+    f.project.projectInspectionEnvironment = async (input) => input.browserSuiteData
+      ? { ...development, ...browserSuiteDatabaseEnvironment(resources, development, { testData: input.browserSuiteData === "test" }) }
+      : development;
+    const read = async (file) => JSON.parse(await readFile(path.join(f.sourceRoot, file), "utf8"));
+    // No Vibe64 at all: none of its variables, and the suite starts its own server.
+    const plainEnv = Object.fromEntries(Object.entries(playwrightChildEnvironment({})).filter(([name]) => !name.startsWith("VIBE64_")));
+
+    await execFileAsync(process.execPath, ["suite-node.mjs", "plain-node.json"], { cwd: f.sourceRoot, env: plainEnv });
+    const plain = await read("plain-node.json");
+    assert.equal(plain.own, true, "without Vibe64 the suite serves itself");
+    assert.equal(plain.heading, "test-app");
+    assert.equal(plain.database, process.env.DB_NAME ?? null);
+
+    // On its declared test target: the target Vibe64 starts, its address, its test database; the person's data untouched.
+    const starts = f.previewStarts.length;
+    await commands.execute(["suite", "node-target"]);
+    const onTarget = await read("node-target.json");
+    assert.equal(onTarget.own, false, "on the target the suite reads its address instead of serving itself");
+    assert.equal(onTarget.heading, "test-app");
+    assert.equal(onTarget.database, "session_browser");
+    assert.deepEqual(f.previewStarts.slice(starts, starts + 1), ["test-app"]);
+    assert.deepEqual(JSON.parse(await readFile(path.join(f.sourceRoot, "working.json"), "utf8")), { count: 42 });
+
+    // Serving itself: no target starts, its database is the browser-test one, and every process it leaves ends with it.
+    const before = f.previewStarts.length;
+    await commands.execute(["suite", "node-self", "leave"]);
+    const selfServing = await read("node-self.json");
+    assert.equal(selfServing.own, true);
+    assert.equal(selfServing.database, "session_browser");
+    assert.equal(f.previewStarts.length, before, "a suite that serves itself starts no target");
+    assert.equal(selfServing.pids.length, 2);
+    for (const pid of selfServing.pids) assert.equal(processAlive(pid), false, `pid ${pid} outlived its run`);
+
+    // A driver the host's runtime lacks is refused before anything starts, naming what is missing; nothing downloads.
+    await assert.rejects(commands.execute(["suite", "selenium"]), (error) => {
+      assert.match(error.stderr, /declares `- Driver: chromedriver`, but this computer's browser runtime .* has no chromedriver/u);
+      return true;
+    });
+    assert.equal(f.previewStarts.length, before, "a refused suite starts no target");
+  });
+});
+
+test("a pytest-playwright suite runs unchanged with no Vibe64, and through the runner on its signed-in test target", {
+  skip: !pytestBin && "VIBE64_TEST_PYTEST_PLAYWRIGHT_BIN names no pytest with pytest-playwright"
+}, async t => {
+  await runWithProjectRequestContext({ slug: "test-target" }, async () => {
+    const f = await fixture(t, "pytest", {}, { extraStack: declaredSuites, commandPath: pytestBin });
+    const commands = await browserCommands(f);
+    await mkdir(path.join(f.sourceRoot, "e2e_py"));
+    await writeFile(path.join(f.sourceRoot, "e2e_py", "conftest.py"), conftest);
+    await writeFile(path.join(f.sourceRoot, "e2e_py", "test_suite.py"), pytestSuite);
+    const read = async () => JSON.parse(await readFile(path.join(f.sourceRoot, "py-suite.json"), "utf8"));
+    const plainEnv = Object.fromEntries(Object.entries(playwrightChildEnvironment({})).filter(([name]) => !name.startsWith("VIBE64_")));
+
+    await execFileAsync(path.join(pytestBin, "pytest"), ["-q", "-p", "no:cacheprovider", "e2e_py"], { cwd: f.sourceRoot, env: plainEnv });
+    const plain = await read();
+    assert.equal(plain.own, true, "without Vibe64 the suite serves itself");
+    assert.equal(plain.login, "");
+
+    const run = await commands.execute(["--identity", "tester", "suite", "py-target"]);
+    assert.match(run.stdout, /1 passed/u);
+    const managed = await read();
+    assert.equal(managed.own, false, "on the target the suite reads PYTEST_BASE_URL");
+    assert.notEqual(managed.base, plain.base);
+    assert.match(managed.login, /test_login=test-app-0/u, "the signed-in state reached the Python suite");
   });
 });

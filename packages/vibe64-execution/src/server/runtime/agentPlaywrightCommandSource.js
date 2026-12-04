@@ -5,6 +5,10 @@ import { CONFIG_WARNINGS_SOURCE } from "./agentPlaywrightConfigWarningsSource.js
 const LOCAL_PLAYWRIGHT_MESSAGE =
   "This computer has no managed browser runtime for vibe64-playwright. Run the project's own Playwright instead: " +
   "npx playwright test. If its browser is missing, report that and ask the person before running npx playwright install chromium.";
+// Shown where no managed browser runtime exists for a Stack-declared suite: its own command is the way to run it.
+const LOCAL_SUITE_MESSAGE =
+  "This computer has no managed browser runtime for vibe64-playwright. Run the suite's own command, its Run entry under " +
+  "genesis/stack.md's ## Browser suites, yourself. If its browser is missing, report that and ask the person before installing one.";
 // Shown when a project's Playwright config reads or edits the login state the runner supplies; JSKIT's
 // playwright-login-unchanged lint rule gives the same three sentences.
 const LOGIN_STATE_OWNERSHIP_MESSAGE =
@@ -119,6 +123,32 @@ function refuseConfigTamperingWithLogin(applicationRoot = "") {
 }
 `;
 
+// The wrapper's suite <id> command, as script source for agentPlaywrightCommandSource: a Stack-declared suite in any
+// language, whose command and target the host reads from the Stack, on the host's one current browser runtime.
+const SUITE_COMMAND_SOURCE = `// The host's one current browser runtime, which a Stack-declared suite in any language uses: it pins Playwright (a
+// Python or Java binding included) to its version, or drives its Chromium through CHROME_BIN.
+function platformRuntime() {
+  if (!runtimeRoot) return null;
+  const manifest = runtimeManifest(path.join(runtimeRoot, "playwright"));
+  return manifest.version && existsSync(manifest.browsersPath) && existsSync(manifest.cliPath) ? manifest : null;
+}
+if (command === "suite") {
+  // A suite's command and where it runs are the Stack's, which the host reads: this side only signs it in.
+  const suiteId = String(args.shift() || "").trim();
+  if (!suiteId) fail("A Browser suite id is required: vibe64-helper playwright suite <suite-id>.", 64);
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(suiteId)) fail("Use a Browser suite id that genesis/stack.md declares.", 64);
+  const suiteRuntime = platformRuntime();
+  if (!suiteRuntime && !runtimeRoot) fail(LOCAL_SUITE_MESSAGE);
+  if (!suiteRuntime) fail("This host has no current managed browser runtime; report that to the platform operator. Browser tests were not started.");
+  if (targetId && (String(process.env.PLAYWRIGHT_BASE_URL || "").trim() || String(process.env.PLAYWRIGHT_STORAGE_STATE || "").trim())) {
+    fail("--target uses its own managed Preview URL and identity. Remove PLAYWRIGHT_BASE_URL and PLAYWRIGHT_STORAGE_STATE.", 64);
+  }
+  const suiteRoot = process.cwd();
+  const suiteExecution = await managedExecution(suiteRuntime, suiteRoot, { identity, identityExplicit, targetId, workers });
+  runManaged("suite", [suiteId, ...args], { cwd: suiteRoot, env: suiteExecution.env });
+}
+`;
+
 function agentPlaywrightCommandSource({
   managedNodePath = "",
   managedPreviewPath = "",
@@ -135,6 +165,7 @@ const managedPreviewPath = ${JSON.stringify(String(managedPreviewPath || ""))};
 const runtimeRoot = ${JSON.stringify(String(runtimeRoot || ""))};
 // Without managed browser runtimes the project runs its own Playwright.
 const LOCAL_PLAYWRIGHT_MESSAGE = ${JSON.stringify(LOCAL_PLAYWRIGHT_MESSAGE)};
+const LOCAL_SUITE_MESSAGE = ${JSON.stringify(LOCAL_SUITE_MESSAGE)};
 const LOGIN_STATE_OWNERSHIP_MESSAGE = ${JSON.stringify(LOGIN_STATE_OWNERSHIP_MESSAGE)};
 
 function fail(message, code = 1) {
@@ -231,6 +262,7 @@ function platformVersion() {
   const manifest = runtimeManifest(path.join(runtimeRoot, "playwright"));
   return existsSync(manifest.browsersPath) && existsSync(manifest.cliPath) ? manifest.version : "";
 }
+
 
 function unsupportedRecovery() {
   const version = platformVersion();
@@ -591,9 +623,9 @@ const {
   workers
 } = invocation;
 if (!command && (identityExplicit || targetId || workers)) {
-  fail("Specify test or npm-run after --target, --identity and --workers options.", 64);
+  fail("Specify test, npm-run or suite after --target, --identity and --workers options.", 64);
 }
-if (workers && !targetId) {
+if (workers && !targetId && command !== "suite") {
   fail("--workers needs --target: only a test target with {workers} in its Run step serves several app servers.", 64);
 }
 // Vibe64 decides a target run's workers and gives each its own app server: Playwright's own count would share them.
@@ -606,6 +638,7 @@ if (!command || command === "help" || command === "--help" || command === "-h") 
     "Usage:",
     "  vibe64-helper playwright [--target <target-id> [--workers <n>]] [--identity <default|guest|configured-name>] test [playwright test arguments]",
     "  vibe64-helper playwright [--target <target-id> [--workers <n>]] [--identity <default|guest|configured-name>] npm-run <package-script> [-- script arguments]",
+    "  vibe64-helper playwright [--workers <n>] [--identity <default|guest|configured-name>] suite <suite-id> [suite arguments]",
     "  vibe64-helper playwright status",
     "  vibe64-helper playwright readiness",
     "  vibe64-helper playwright cancel <run-id>",
@@ -613,6 +646,7 @@ if (!command || command === "help" || command === "--help" || command === "-h") 
     "The project keeps ordinary portable Playwright tests. Vibe64 ensures the managed preview, supplies PLAYWRIGHT_BASE_URL, selects the matching managed browser runtime, and uses the project's default managed app identity. Use --identity to select another configured name or guest.",
     "The signed-in state arrives in PLAYWRIGHT_STORAGE_STATE. " + LOGIN_STATE_OWNERSHIP_MESSAGE + " A playwright config that reads that file or works on its cookies or origins is refused.",
     "Use --target for tests that write: each target is a test server the project's genesis/stack.md Outputs declare. Vibe64 starts it with the project's own Run command and its own disposable data, and PLAYWRIGHT_BASE_URL points the specs at it, so the project's own harness is what runs, not a bypass of it. A spec that needs data creates it in its fixtures. Tests that write never use the person's own development target (often app). Vibe64 waits for the target, tests with its identity, and restores the previous Preview when the turn ends or Preview is next ensured, restarted or stopped, so repeated runs in one turn skip the restore in between. The project owns disabling external side effects. List targets with vibe64-helper preview targets --json.",
+    "suite runs a browser suite genesis/stack.md declares under ## Browser suites, in any language (pytest, php artisan dusk, bundle exec rspec, mvn, npx playwright): its own Run command, unchanged, in its Workdir with its Runtimes, on the test target its Stack entry names, or serving itself on the browser-test database. It gets VIBE64_TEST_BASE_URL (also PLAYWRIGHT_BASE_URL and PYTEST_BASE_URL) on a target, the signed-in state in VIBE64_TEST_STORAGE_STATE, and the host's browsers (PLAYWRIGHT_BROWSERS_PATH, CHROME_BIN); all are optional overrides, since the command passes without Vibe64. vibe64-helper spec browser-suites gives the grammar.",
     "A target whose Run step takes {workers} runs the suite in parallel: one app server per Playwright worker, each with its own copy of the test database, as many as the machine's test budget and free memory allow (--workers <n> asks for fewer or more, up to the budget). The run closes that target as it ends. vibe64-helper spec browser-tests explains it.",
     "Do not overlap a suite with live preview browser actions or Preview ensure/restart/target changes. Wait on the original command through cleanup, then confirm playwright status has no active run; preview ensure restores the previous Preview before it reports ready. Read-only status and logs are safe during a suite.",
     "For a background command, use its existing execution/session wait with about a 30-second window where supported: set yield_time_ms: 30000 for an empty command poll. Reserve shorter waits for interactive input or a specific immediate check. Do not repeatedly reread empty or unchanged logs between brief waits; inspect new output, changed state or a specific blocker."
@@ -641,9 +675,6 @@ if (command === "readiness") {
   }) + "\\n");
   process.exit(0);
 }
-if (!applicationRoot) {
-  fail("No package.json was found for this Playwright test command.");
-}
 if (command === "status" || command === "cancel") {
   if (identityExplicit || targetId || workers) {
     fail("--identity, --target and --workers apply only to test and npm-run commands.", 64);
@@ -652,9 +683,12 @@ if (command === "status" || command === "cancel") {
     fail("Use status, or cancel <run-id> with the ID from status.", 64);
   }
   const result = spawnSync(managedNodePath, [managedPreviewPath, "playwright-" + command, ...args], {
-    cwd: applicationRoot, env: process.env, stdio: "inherit"
+    cwd: applicationRoot || process.cwd(), env: process.env, stdio: "inherit"
   });
   process.exit(Number.isInteger(result.status) ? result.status : 1);
+}
+${SUITE_COMMAND_SOURCE}if (!applicationRoot) {
+  fail("No package.json was found for this Playwright test command.");
 }
 const project = projectPlaywright(applicationRoot);
 if (!project || !existsSync(project.cliPath)) {
@@ -698,5 +732,6 @@ runManaged(runner, runnerArgs, {
 
 export {
   LOCAL_PLAYWRIGHT_MESSAGE,
+  LOCAL_SUITE_MESSAGE,
   agentPlaywrightCommandSource
 };

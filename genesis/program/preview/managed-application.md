@@ -132,6 +132,9 @@ test targets. External URLs do not acquire this managed Preview transaction.
 - `tests/client/vibe64ProjectScope.vitest.js`
 - `tests/server/vibe64TrainingVisualPlayer.browser.test.js`
 
+- `packages/vibe64-genesis/src/server/browserSuites.js`
+- `tests/server/vibe64BrowserSuites.unit.test.js`
+
 - `packages/vibe64-genesis/src/server/projectServices.js`
 - `packages/vibe64-terminals/src/server/projectServices.js`
 - `tests/server/projectServices.unit.test.js`
@@ -440,6 +443,19 @@ use the same admitted browser execution. Preview command preparation resolves
 both sockets from its supplied environment, retaining those exact paths across
 the listener, browser worker and command wrappers. Fixture source paths can
 therefore remain separate from the short private socket directory.
+A project in any language declares its suites under the Stack's `## Browser
+suites` (`browserSuites.js`): each suite's own command, Workdir, Runtimes and
+either a web test-data Target or `- Serves itself.`. `vibe64-helper playwright
+suite <id>` sends only the id; the server reads the suite from the session's
+Stack on every run and runs its command unchanged in the same admitted browser
+execution, on its Target through the same output controller (one app server
+unless `--workers` asks for more), or, serving itself, with no target and every
+database name on the browser-test database. The suite's process gets the
+address and login also as `VIBE64_TEST_BASE_URL`, `PYTEST_BASE_URL` and
+`VIBE64_TEST_STORAGE_STATE`, and the runtime's Chromium as `CHROME_BIN`; a suite
+declaring `- Driver: chromedriver` on a runtime without one is refused before
+anything starts. The command passes without Vibe64, so every such variable is
+an optional override.
 `vibe64-helper playwright --target <id> test ...` and `npm-run <script>` temporarily
 select an available web target through the same output controller. Each such
 target is a test server the project's Stack declares, started by the project's

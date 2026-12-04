@@ -110,7 +110,7 @@ const MANAGED_PREVIEW_INSTRUCTIONS = Object.freeze([
   VIBE64_BROWSER_SUITE_RULES.newTestTarget.join(" "),
   VIBE64_BROWSER_SUITE_RULES.reporting.join(" "),
   VIBE64_BROWSER_SUITE_RULES.oneSuiteAtATime.join(" "),
-  "Before you write, change or run a browser suite, read `vibe64-helper spec browser-tests`: the Playwright pin, the host's login state, declared test targets (`vibe64-helper playwright --target <id>`), their parallel workers and isolation, one suite at a time, cancelling, and what to report. Tests that write never use the person's development target.",
+  "Before you write, change or run a browser suite, read `vibe64-helper spec browser-tests`: Stack-declared suites in any language (`vibe64-helper playwright suite <id>`), the Playwright pin, the host's login state, declared test targets (`vibe64-helper playwright --target <id>`), their parallel workers and isolation, one suite at a time, cancelling, and what to report. Tests that write never use the person's development target.",
   "Before you change the Stack's Verification or how tests are set up, read `vibe64-helper spec checks`. A helper agent's worktree goes inside the source, in a folder Git ignores (`.worktrees/<name>`), not in TMPDIR, so the host runs its checks as the source's (same spec).",
   "If a managed command reports kernel task denials or a resource incident, report the blocker with its diagnostic and incident ID and ask the platform operator to inspect that evidence before retrying; never raise test timeouts or weaken assertions to work around a process/thread limit. A generic browser timeout without resource evidence does not establish a platform cause."
 ]);

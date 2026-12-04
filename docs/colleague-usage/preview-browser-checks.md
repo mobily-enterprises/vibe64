@@ -78,6 +78,21 @@ run before any test starts; ask the coding agent to run `npm run jskit:update`,
 or to run with `--workers 1`. Colleague can explain this and offer coding-agent
 help; it cannot change the computer's test budget.
 
+A project in any language (Python, PHP, Ruby, Java and others) declares its
+browser suites in `genesis/stack.md` under `## Browser suites`: each one's own
+test command, such as `pytest tests/e2e` or `php artisan dusk`, and whether it
+runs on a declared test target or starts its own server. The coding agent runs
+one with `vibe64-helper playwright suite <id>`, never the command directly, so
+it gets the same safety as any managed suite: it runs with the browser limits,
+everything it starts is stopped when it ends, and a suite that writes only ever
+writes to test data, never your development database. The command still passes
+on your own computer or in CI without Vibe64; ask the coding agent to keep it
+that way. If a suite needs chromedriver and this computer's browser runtime has
+none, the agent's command stops before any test starts and names what is
+missing; nothing is downloaded, and whoever runs this Vibe64 installation adds
+it. Colleague can explain this and offer coding-agent help; it cannot run
+suites itself.
+
 Ask the coding agent to run browser-owning Node integration tests through
 `vibe64-helper playwright npm-run` as well. The project can declare these as
 `test:playwright:<name>` npm scripts. They use the host's browser task budget,

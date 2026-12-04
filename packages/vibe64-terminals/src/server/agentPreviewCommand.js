@@ -166,6 +166,8 @@ async function writeWrapper({
  * @param {typeof vibe64ManagedExecutionProvider} [dependencies.resourceProvider]
  * @param {PublishSessionChanged} dependencies.publishSessionChanged
  * @param {number} [dependencies.previewOpenTimeoutMs] How long `preview open` waits for the first editor's answer.
+ * @param {(projectRoot: string) => Promise<object>} [dependencies.readBrowserSuites] the session source's Stack-declared
+ *   browser suites; Genesis's inspection of them when absent
  */
 function createAgentPreviewCommandService({
   launchTarget,
@@ -177,7 +179,8 @@ function createAgentPreviewCommandService({
   stopManagedExecution = stopVibe64Execution,
   stopOwnedExecutions = stopVibe64OwnedExecutions,
   resourceProvider = vibe64ManagedExecutionProvider,
-  publishSessionChanged
+  publishSessionChanged,
+  readBrowserSuites
 }) {
   const state = createAgentPreviewCommandState();
   const workerRegistry = createAgentPreviewWorkerRegistry({
@@ -194,7 +197,8 @@ function createAgentPreviewCommandService({
     launchTarget,
     publishSessionChanged,
     resourceProvider,
-    stopManagedExecution
+    stopManagedExecution,
+    readBrowserSuites
   });
   const commandLine = createAgentPreviewCommandLine({
     workerRegistry,

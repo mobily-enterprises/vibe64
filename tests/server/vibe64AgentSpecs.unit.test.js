@@ -11,6 +11,10 @@ import {
   vibe64ConnectedDevelopmentInspection
 } from "../../packages/vibe64-genesis/src/server/connectedDevelopment.js";
 import { parseVibe64IntegrationSetupLines } from "../../packages/vibe64-genesis/src/server/integrationSetup.js";
+import {
+  BROWSER_SUITES_ENTRY_FORMS,
+  parseVibe64BrowserSuitesLines
+} from "../../packages/vibe64-genesis/src/server/browserSuites.js";
 import { OUTPUTS_ENTRY_FORMS, parseVibe64OutputsLines } from "../../packages/vibe64-genesis/src/server/outputs.js";
 import { PACKAGING_ENTRY_FORMS, parseVibe64PackagingLines } from "../../packages/vibe64-genesis/src/server/packaging.js";
 import { parseVibe64ProjectServicesLines } from "../../packages/vibe64-genesis/src/server/projectServices.js";
@@ -55,7 +59,8 @@ const SECTION_PARSERS = {
   "integration-setup": (lines) => parseVibe64IntegrationSetupLines(lines),
   "staging-data": (lines) => parseVibe64StagingDataLines(lines),
   "architecture-inspection": (lines) => parseVibe64ArchitectureInspectionLines(lines),
-  "architecture-layout": (lines) => parseVibe64ArchitectureLayoutLines(lines)
+  "architecture-layout": (lines) => parseVibe64ArchitectureLayoutLines(lines),
+  "browser-suites": (lines) => parseVibe64BrowserSuitesLines(lines)
 };
 
 async function cli(args) {
@@ -129,6 +134,12 @@ test("printed entry forms are the parsers' own tables, and unknown entries list 
   assert.throws(
     () => parseVibe64StagingDataLines(["- Database: `database`", "- Mode: own copy, empty", "- Owner: `x`"]),
     (error) => STAGING_DATA_ENTRY_FORMS.section.every((form) => error.message.includes(form))
+  );
+  const suites = (await cli(["browser-suites"])).stdout;
+  for (const form of BROWSER_SUITES_ENTRY_FORMS) assert.ok(suites.includes(form), form);
+  assert.throws(
+    () => parseVibe64BrowserSuitesLines(["### Suite `e2e`: E2E", "- Owner: `x`"]),
+    (error) => BROWSER_SUITES_ENTRY_FORMS.every((form) => error.message.includes(form))
   );
   const connected = (await cli(["connected-development"])).stdout;
   for (const form of CONNECTED_DEVELOPMENT_ENTRY_FORMS) assert.ok(connected.includes(form), form);
@@ -359,7 +370,8 @@ test("every Vibe64 section error points to its listed spec, including wrapped er
     "integration-setup": () => parseVibe64IntegrationSetupLines(["- Run `x`"]),
     "staging-data": () => parseVibe64StagingDataLines(["- Run `x`"]),
     "architecture-inspection": () => parseVibe64ArchitectureInspectionLines(["- Runtime: `nodejs`"]),
-    "architecture-layout": () => parseVibe64ArchitectureLayoutLines(["- Kind: `layer`"])
+    "architecture-layout": () => parseVibe64ArchitectureLayoutLines(["- Kind: `layer`"]),
+    "browser-suites": () => parseVibe64BrowserSuitesLines(["- Run: `pytest`"])
   };
   for (const [name, parse] of Object.entries(invalid)) {
     assert.throws(parse, (error) => error.message.endsWith(` Exact grammar: vibe64-helper spec ${name}.`)

@@ -6,6 +6,7 @@
 import { VIBE64_APPLICATION_DEPLOYMENT_SECTION, vibe64DeploymentInspection } from "./applicationDeployment.js";
 import { VIBE64_ARCHITECTURE_INSPECTION_SECTION, vibe64ArchitectureInspection } from "./architectureInspection.js";
 import { VIBE64_ARCHITECTURE_LAYOUT_SECTION, vibe64ArchitectureLayout } from "./architectureLayout.js";
+import { VIBE64_BROWSER_SUITES_SECTION, vibe64BrowserSuitesInspection } from "./browserSuites.js";
 import { VIBE64_CONNECTED_DEVELOPMENT_SECTION, vibe64ConnectedDevelopmentInspection } from "./connectedDevelopment.js";
 import { VIBE64_INTEGRATION_SETUP_SECTION, vibe64IntegrationSetupInspection } from "./integrationSetup.js";
 import { VIBE64_OUTPUTS_SECTION, vibe64OutputsInspection } from "./outputs.js";
@@ -22,6 +23,10 @@ import { VIBE64_WORKSPACE_SETUP_SECTION, parseVibe64WorkspaceSetupLines } from "
 const VIBE64_STACK_SECTION_READERS = Object.freeze({
   [VIBE64_ARCHITECTURE_INSPECTION_SECTION]: ({ section }) => vibe64ArchitectureInspection(section),
   [VIBE64_ARCHITECTURE_LAYOUT_SECTION]: ({ section }) => vibe64ArchitectureLayout(section),
+  [VIBE64_BROWSER_SUITES_SECTION]: ({ section, byName }) => vibe64BrowserSuitesInspection({
+    section,
+    outputsSection: byName.get(VIBE64_OUTPUTS_SECTION)
+  }),
   [VIBE64_CONNECTED_DEVELOPMENT_SECTION]: ({ section }) => vibe64ConnectedDevelopmentInspection(section),
   [VIBE64_APPLICATION_DEPLOYMENT_SECTION]: ({ section, environment }) => vibe64DeploymentInspection({ environment, section }),
   [VIBE64_INTEGRATION_SETUP_SECTION]: ({ section }) => vibe64IntegrationSetupInspection({ section }),
