@@ -2,6 +2,7 @@
 // managed bare repository or the local project folder.
 import { PROJECT_REPOSITORY_MODE_LOCAL_SOURCE } from "@local/vibe64-core/server/projectRepository";
 import { githubHttpsRemote } from "./githubRemoteHeads.js";
+import { outsideRepository } from "./githubTokenGit.js";
 import {
   deleteOperationRef,
   git,
@@ -92,9 +93,10 @@ async function assertLocalAuthority(runCommand, context, options) {
  */
 async function readAuthorityBranchHeads(runCommand, context, branches, options, readRemoteHeads) {
   const refs = [...new Set(branches.map(normalizeText).filter(Boolean))].map((branch) => `refs/heads/${branch}`);
+  const listArgs = ["ls-remote", "--heads", context.remoteUrl, ...refs];
   const listing = readRemoteHeads && githubHttpsRemote(context.remoteUrl)
     ? await readRemoteHeads(context.remoteUrl, refs, { timeoutMs: options?.commandOptions?.timeout })
-    : (await gitOutput(runCommand, context, ["ls-remote", "--heads", context.remoteUrl, ...refs], options))
+    : (await gitOutput(runCommand, context, listArgs, outsideRepository(options)))
         .split("\n").filter(Boolean).map((line) => {
           const [head, ref] = line.split(/\s+/u);
           return { head, ref };

@@ -16,6 +16,7 @@ import {
   saveCommand,
   saveError
 } from "./sessionWorkGit.js";
+import { outsideRepository } from "./githubTokenGit.js";
 import { newerSavedRefusal } from "./sessionNewerSaved.js";
 import { switchSessionKeepingWrites } from "./sessionWorktreeSwitch.js";
 import { assertLocalAuthority } from "./sessionWorkAuthority.js";
@@ -91,7 +92,10 @@ async function publishSaveCommit(runCommand, context, { canonicalCommit, saveCom
   }
   let verified;
   try {
-    const remote = await gitOutput(runCommand, context, ["ls-remote", "--heads", "origin", `refs/heads/${context.branch}`], options);
+    // The repository's recorded URL, read as outside the session's repository: no origin URL, push URL or insteadOf
+    // the session's AI wrote there, which can send the push elsewhere, makes it read as published.
+    const listArgs = ["ls-remote", "--heads", context.remoteUrl, `refs/heads/${context.branch}`];
+    const remote = await gitOutput(runCommand, context, listArgs, outsideRepository(options));
     verified = remote.split(/\s+/u)[0] || "";
   } catch (error) {
     throw saveError(

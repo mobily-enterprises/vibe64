@@ -22,6 +22,7 @@ import {
   runGit
 } from "./sessionSource.js";
 import { newerSavedFromCheck, newerSavedRefusal } from "./sessionNewerSaved.js";
+import { outsideRepository } from "./githubTokenGit.js";
 import { saveError } from "./sessionWorkCommands.js";
 import {
   inspectSessionWork,
@@ -124,8 +125,11 @@ function connectedCopyError(name, error) {
   });
 }
 
+// Read with the person's GitHub credential in the folder the session's copies go in, which the session's AI can make a
+// repository of its own: as outside any repository, its config steers nothing.
 async function readDefaultBranch(remoteUrl, cwd, commandOptions) {
-  const listing = await runGit(cwd, ["ls-remote", "--symref", remoteUrl, "HEAD"], [cwd], commandOptions);
+  const args = ["ls-remote", "--symref", remoteUrl, "HEAD"];
+  const listing = await runGit(cwd, args, [cwd], outsideRepository(commandOptions));
   const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/mu.exec(listing)?.[1];
   if (!branch) {
     throw saveError("Its repository has no default branch to copy.", "vibe64_connected_copy_branch_missing");
