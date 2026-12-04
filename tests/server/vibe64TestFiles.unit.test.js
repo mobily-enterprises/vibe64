@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  parseVibe64TestFilesLines,
+  vibe64TestFilesInspection
+} from "../../packages/vibe64-genesis/src/server/testFiles.js";
+import { namedFilesPlan } from "../../packages/vibe64-genesis/src/server/testFileRunners.js";
+
+const CWD = "/work/app";
+const plan = (argv, files, scripts) => namedFilesPlan({ argv, files, scripts });
+const read = (planned, output, files) => planned.read(output, { cwd: CWD, files });
+
+test("Test files declares, per Verification label, the runner's own command that takes named files", () => {
+  assert.deepEqual(parseVibe64TestFilesLines([
+    "- Files of `unit`: `node` `--test` `--test-concurrency=2`",
+    "",
+    "- Files of `python tests`: `python3` `-m` `pytest`"
+  ]), [
+    { label: "unit", argv: ["node", "--test", "--test-concurrency=2"] },
+    { label: "python tests", argv: ["python3", "-m", "pytest"] }
+  ]);
+  assert.deepEqual(parseVibe64TestFilesLines(["- Nothing."]), []);
+  for (const [lines, message] of [
+    [["- Files of `unit`: node --test"], /separate non-empty backticked value|backticked/u],
+    [["- Run `unit`: `node` `--test`"], /Use: - Files of `verification-label`: `command` `argument`\.\.\./u],
+    [["- Files of `unit`: `node`", "- Files of `unit`: `pytest`"], /Duplicate Verification label/u],
+    [["- Files of `unit`: `../bin/run`"], /safe executable/u]
+  ]) {
+    assert.throws(() => parseVibe64TestFilesLines(lines), (error) => message.test(error.message)
+      && error.message.endsWith(" Exact grammar: vibe64-helper spec test-files."), lines.join(" | "));
+  }
+  assert.deepEqual(vibe64TestFilesInspection({ status: "missing" }).entries, []);
+  assert.equal(vibe64TestFilesInspection({ status: "ready", lines: ["- Files of `unit`: `pytest`"] }).status, "ready");
+});
+
+test("pytest takes the files after its own options and lists them with --collect-only -q", () => {
+  const planned = plan(["python3", "-m", "pytest", "-x"], ["tests/test_a.py", "tests/test_b.py"]);
+  assert.deepEqual(planned.runArgv, ["python3", "-m", "pytest", "-x", "tests/test_a.py", "tests/test_b.py"]);
+  assert.deepEqual(planned.listArgv, ["python3", "-m", "pytest", "-x", "--collect-only", "-q", "tests/test_a.py", "tests/test_b.py"]);
+  // pytest 9's own listing (the test host's), and -qq's when the project's addopts already hold -q.
+  assert.deepEqual(read(planned, "tests/test_a.py::test_one\ntests/test_a.py::test_two\ntests/test_b.py::test_b\n\n"
+    + "3 tests collected in 0.00s\n"), { files: ["tests/test_a.py", "tests/test_b.py"] });
+  assert.deepEqual(read(planned, "tests/test_a.py: 2\n\n"), { files: ["tests/test_a.py"] });
+  assert.deepEqual(read(planned, "\nno tests collected in 0.00s\n"), { files: [] });
+});
+
+test("PHPUnit and Pest list with --list-test-files, absolute paths made the check's own", () => {
+  const planned = plan(["php", "vendor/bin/phpunit"], ["tests/ATest.php"]);
+  assert.deepEqual(planned.listArgv, ["php", "vendor/bin/phpunit", "--list-test-files", "tests/ATest.php"]);
+  assert.deepEqual(read(planned, "PHPUnit 12.5.45 by Sebastian Bergmann and contributors.\n\nAvailable test files:\n"
+    + ` - ${CWD}/tests/ATest.php\n - ${CWD}/tests/BTest.php\n`), { files: ["tests/ATest.php", "tests/BTest.php"] });
+  assert.deepEqual(plan(["./vendor/bin/pest", "--parallel"], ["tests/A.php"]).listArgv,
+    ["./vendor/bin/pest", "--parallel", "--list-test-files", "tests/A.php"]);
+});
+
+test("vitest lists with its list command, jest with --listTests, rspec with a JSON dry run", () => {
+  const vitest = plan(["npx", "vitest", "run", "--coverage.enabled=false"], ["tests/a.test.js"]);
+  assert.deepEqual(vitest.runArgv, ["npx", "vitest", "run", "--coverage.enabled=false", "tests/a.test.js"]);
+  assert.deepEqual(vitest.listArgv, ["npx", "vitest", "list", "--coverage.enabled=false", "--filesOnly", "tests/a.test.js"]);
+  // vitest 3's own: a name is a filter, so tests/a also lists tests/aa.test.js, which the host then refuses.
+  assert.deepEqual(read(vitest, "tests/a.test.js\ntests/aa.test.js\n"), { files: ["tests/a.test.js", "tests/aa.test.js"] });
+  const jest = plan(["jest", "--runTestsByPath"], ["src/a.test.js"]);
+  assert.deepEqual(jest.listArgv, ["jest", "--runTestsByPath", "--listTests", "src/a.test.js"]);
+  assert.deepEqual(read(jest, `${CWD}/src/a.test.js\n`), { files: ["src/a.test.js"] });
+  const rspec = plan(["bundle", "exec", "rspec"], ["spec/a_spec.rb"]);
+  assert.deepEqual(rspec.listArgv, ["bundle", "exec", "rspec", "--dry-run", "--format", "json", "spec/a_spec.rb"]);
+  assert.deepEqual(read(rspec, 'warning: x\n{"version":"3.13.0","examples":[{"file_path":"./spec/a_spec.rb"},'
+    + '{"file_path":"./spec/a_spec.rb"}],"summary":{}}\n'), { files: ["spec/a_spec.rb"] });
+});
+
+test("JSKIT and Playwright keep their --list and Total line", () => {
+  const jskit = plan(["jskit", "test"], ["tests/a.test.js"]);
+  assert.deepEqual(jskit.listArgv, ["jskit", "test", "--list", "tests/a.test.js"]);
+  assert.deepEqual(read(jskit, "tests/a.test.js\nTotal: 1 file\n"), { total: 1 });
+  assert.equal(read(jskit, "tests/a.test.js\n"), null, "no Total line: no listing");
+});
+
+test("node --test and go test run exactly the operands they are given; their options must say so", () => {
+  const node = plan(["node", "--test", "--test-concurrency=2"], ["tests/a.test.js"]);
+  assert.deepEqual(node.runArgv, ["node", "--test", "--test-concurrency=2", "tests/a.test.js"]);
+  assert.equal(node.listArgv, null, "nothing to run: node takes exactly the files it is given");
+  assert.deepEqual(read(node, "", ["tests/a.test.js"]), { files: ["tests/a.test.js"] });
+  for (const argv of [["node", "--test", "tests/**/*.test.js"], ["node", "--test", "--test-reporter", "dot"]]) {
+    assert.match(plan(argv, ["tests/a.test.js"]).refusal.reason, /node --test runs every path it is given/u, argv.join(" "));
+  }
+
+  const go = plan(["go", "test", "-race", "-tags=integration"], ["pkg/a/a_test.go", "pkg/a/b_test.go", "c_test.go"]);
+  assert.deepEqual(go.runArgv, ["go", "test", "-race", "-tags=integration", "./pkg/a", "."]);
+  assert.deepEqual(go.listArgv.slice(0, 3), ["go", "list", "-tags=integration"]);
+  assert.deepEqual(go.listArgv.slice(-2), ["./pkg/a", "."]);
+  assert.deepEqual(read(go, `${CWD}/pkg/a/a_test.go\n${CWD}/pkg/a/b_test.go\n${CWD}/pkg/a/x_test.go\n${CWD}/c_test.go\n`),
+    { files: ["c_test.go", "pkg/a/a_test.go", "pkg/a/b_test.go", "pkg/a/x_test.go"] }, "a package's every test file runs");
+  assert.match(plan(["go", "test", "./..."], ["a_test.go"]).refusal.reason, /go test runs every package it is given/u);
+  assert.match(plan(["go", "test"], ["a.go"]).refusal.reason, /_test\.go/u);
+});
+
+test("cargo test runs the integration test targets the files are, listed by cargo metadata", () => {
+  const cargo = plan(["cargo", "test", "--release"], ["tests/api.rs"]);
+  assert.deepEqual(cargo.runArgv, ["cargo", "test", "--release", "--test", "api"]);
+  assert.deepEqual(cargo.listArgv, ["cargo", "metadata", "--no-deps", "--format-version", "1"]);
+  const metadata = (targets) => JSON.stringify({ packages: [{ targets }] });
+  assert.deepEqual(read(cargo, metadata([
+    { kind: ["lib"], name: "app", src_path: `${CWD}/src/lib.rs` },
+    { kind: ["test"], name: "api", src_path: `${CWD}/tests/api.rs` },
+    { kind: ["test"], name: "other", src_path: `${CWD}/tests/other.rs` }
+  ]), ["tests/api.rs"]), { files: ["tests/api.rs"] });
+  assert.match(plan(["cargo", "test", "--lib"], ["tests/api.rs"]).refusal.reason, /--lib/u);
+  assert.match(plan(["cargo", "test"], ["src/lib.rs"]).refusal.reason, /tests\/<name>\.rs/u);
+});
+
+test("an npm script's runner lists through the script, after its --, so npm never takes the listing's options", () => {
+  const scripts = { verify: "jskit verify", "test:py": "pytest -q", glob: "node --test tests/*.test.js",
+    custom: "node tooling/run-tests.mjs", chained: "npm run test:py", shell: "pytest && echo done",
+    vt: "vitest run", "vt:glob": "vitest run tests/*.test.js" };
+  const verify = plan(["npm", "run", "verify"], ["tests/a.test.js"], scripts);
+  assert.deepEqual(verify.runArgv, ["npm", "run", "verify", "--", "tests/a.test.js"]);
+  // Not `npm run verify --list`, whose --list npm keeps; nor the pre and post scripts around it.
+  assert.deepEqual(verify.listArgv, ["npm", "run", "--ignore-scripts", "verify", "--", "--list", "tests/a.test.js"]);
+  // A command that already hands its script arguments after -- gets the files after them, not after a second --.
+  const py = plan(["npm", "run", "test:py", "--", "-x"], ["t/test_a.py"], scripts);
+  assert.deepEqual(py.runArgv, ["npm", "run", "test:py", "--", "-x", "t/test_a.py"]);
+  assert.deepEqual(py.listArgv, ["npm", "run", "--ignore-scripts", "test:py", "--", "-x", "--collect-only", "-q", "t/test_a.py"]);
+  // A script that calls another lists through the last, which runs the runner, so no npm between takes the options.
+  const chained = plan(["pnpm", "run", "chained"], ["t/test_a.py"], scripts);
+  assert.deepEqual(chained.runArgv, ["pnpm", "run", "chained", "t/test_a.py"]);
+  assert.deepEqual(chained.listArgv, ["npm", "run", "--ignore-scripts", "test:py", "--", "--collect-only", "-q", "t/test_a.py"]);
+  // vitest lists with a command of its own, run outside the script, which a glob in the script would make another.
+  assert.deepEqual(plan(["npm", "run", "vt"], ["tests/a.test.js"], scripts).listArgv,
+    ["npm", "exec", "--no", "--", "vitest", "list", "--filesOnly", "tests/a.test.js"]);
+  assert.match(plan(["npm", "run", "vt:glob"], ["tests/a.test.js"], scripts).refusal.reason, /has a glob/u);
+  assert.match(plan(["npm", "run", "glob"], ["tests/a.test.js"], scripts).refusal.reason, /tests\/\*\.test\.js/u);
+  for (const name of ["custom", "shell", "missing"]) {
+    const { refusal } = plan(["npm", "run", name], ["tests/a.test.js"], scripts);
+    assert.match(refusal.reason, /npm run/u, name);
+    assert.match(refusal.fix, /## Test files/u, name);
+  }
+});

@@ -24,6 +24,7 @@ import {
 } from "../../packages/vibe64-genesis/src/server/resourceEstimates.js";
 import { __testables as stackOperationTestables } from "../../packages/vibe64-genesis/src/server/stackOperation.js";
 import { STAGING_DATA_ENTRY_FORMS, parseVibe64StagingDataLines } from "../../packages/vibe64-genesis/src/server/stagingData.js";
+import { parseVibe64TestFilesLines } from "../../packages/vibe64-genesis/src/server/testFiles.js";
 import { parseVibe64WorkspaceSetupLines } from "../../packages/vibe64-genesis/src/server/workspaceSetup.js";
 import { PREVIEW_APPLICATION_IDENTITY_LIMIT } from "../../packages/vibe64-core/src/server/previewAuth.js";
 import {
@@ -58,6 +59,7 @@ const SECTION_PARSERS = {
   "project-services": (lines) => parseVibe64ProjectServicesLines(lines),
   "integration-setup": (lines) => parseVibe64IntegrationSetupLines(lines),
   "staging-data": (lines) => parseVibe64StagingDataLines(lines),
+  "test-files": (lines) => parseVibe64TestFilesLines(lines),
   "architecture-inspection": (lines) => parseVibe64ArchitectureInspectionLines(lines),
   "architecture-layout": (lines) => parseVibe64ArchitectureLayoutLines(lines),
   "browser-suites": (lines) => parseVibe64BrowserSuitesLines(lines)
@@ -312,7 +314,7 @@ test("the checks spec says what a check gets and that the declared Verification 
   const everything = vibe64Driver({ conversationKind: "main", scope: "session", session: {
     managedDatabaseRefresh: true, managedEnvironment: true, managedGit: true, managedPreview: true, managedPages: true
   } });
-  assert.match(everything, /Before you change the Stack's Verification or how tests are set up, read `vibe64-helper spec checks`/u);
+  assert.match(everything, /Before you change the Stack's Verification or Test files, or how tests are set up, read `vibe64-helper spec checks`/u);
   assert.match(everything,
     /A helper agent's worktree goes inside the source, in a folder Git ignores \(`\.worktrees\/<name>`\), not in TMPDIR, so the host runs its checks as the source's \(same spec\)\./u);
   const { code, stdout: checks } = await cli(["checks"]);
@@ -331,7 +333,9 @@ test("the checks spec says what a check gets and that the declared Verification 
     "sends one there only from the source or a worktree inside it", "which every such run shares",
     "`git worktree add .worktrees/<name>` after adding `/.worktrees/` to the source's `.git/info/exclude`",
     "Save records a worktree Git doesn't ignore as an embedded repository", "never from a worktree in `TMPDIR`",
-    "so helpers' database tests run side by side"
+    "so helpers' database tests run side by side",
+    "only once the check's runner has listed exactly them without running a test", "`## Test files` entry",
+    "never make a test command need Vibe64"
   ]) assert.ok(checks.includes(required), required);
   assert.doesNotMatch(checks, /hosted|O[n]line|\/vibe64\/trees/u, "the public spec describes no hosting service");
 });
@@ -369,6 +373,7 @@ test("every Vibe64 section error points to its listed spec, including wrapped er
     "project-services": () => parseVibe64ProjectServicesLines(["- Run `x`"]),
     "integration-setup": () => parseVibe64IntegrationSetupLines(["- Run `x`"]),
     "staging-data": () => parseVibe64StagingDataLines(["- Run `x`"]),
+    "test-files": () => parseVibe64TestFilesLines(["- Run `x`"]),
     "architecture-inspection": () => parseVibe64ArchitectureInspectionLines(["- Runtime: `nodejs`"]),
     "architecture-layout": () => parseVibe64ArchitectureLayoutLines(["- Kind: `layer`"]),
     "browser-suites": () => parseVibe64BrowserSuitesLines(["- Run: `pytest`"])

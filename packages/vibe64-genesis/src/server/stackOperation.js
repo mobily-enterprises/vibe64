@@ -23,7 +23,8 @@ const SPEC_BY_ERROR_CODE = Object.freeze({
   VIBE64_ARCHITECTURE_INSPECTION_INVALID: "architecture-inspection",
   VIBE64_ARCHITECTURE_LAYOUT_INVALID: "architecture-layout",
   VIBE64_STAGING_DATA_INVALID: "staging-data",
-  VIBE64_BROWSER_SUITES_INVALID: "browser-suites"
+  VIBE64_BROWSER_SUITES_INVALID: "browser-suites",
+  VIBE64_TEST_FILES_INVALID: "test-files"
 });
 const SPEC_POINTER = / Exact grammar: vibe64-helper spec [a-z-]+\.$/u;
 

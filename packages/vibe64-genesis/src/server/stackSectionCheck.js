@@ -15,6 +15,7 @@ import { GENESIS_STACK_PATH } from "./projectContractAttention.js";
 import { VIBE64_PROJECT_SERVICES_SECTION, vibe64ProjectServicesInspection } from "./projectServices.js";
 import { VIBE64_RESOURCE_ESTIMATES_SECTION, vibe64ResourceEstimatesInspection } from "./resourceEstimates.js";
 import { VIBE64_STAGING_DATA_SECTION, vibe64StagingDataInspection } from "./stagingData.js";
+import { VIBE64_TEST_FILES_SECTION, vibe64TestFilesInspection } from "./testFiles.js";
 import { VIBE64_WORKSPACE_SETUP_SECTION, parseVibe64WorkspaceSetupLines } from "./workspaceSetup.js";
 
 // Each section's strict reader, given its Genesis section, the Stack's environment and every checked section by name.
@@ -39,6 +40,7 @@ const VIBE64_STACK_SECTION_READERS = Object.freeze({
     workspaceSetupSection: byName.get(VIBE64_WORKSPACE_SETUP_SECTION)
   }),
   [VIBE64_STAGING_DATA_SECTION]: ({ section, environment }) => vibe64StagingDataInspection({ environment, section }),
+  [VIBE64_TEST_FILES_SECTION]: ({ section }) => vibe64TestFilesInspection(section),
   [VIBE64_WORKSPACE_SETUP_SECTION]: ({ section }) => {
     if (section.status === "ready") parseVibe64WorkspaceSetupLines(section.lines);
     return {};

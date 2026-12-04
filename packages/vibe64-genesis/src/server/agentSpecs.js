@@ -74,6 +74,8 @@ import {
   VIBE64_STAGING_DATA_CONTRACT,
   VIBE64_STAGING_DATA_SECTION
 } from "./stagingData.js";
+import { RUNNER_NAMES } from "./testFileRunners.js";
+import { TEST_FILES_ENTRY_FORM, VIBE64_TEST_FILES_CONTRACT, VIBE64_TEST_FILES_SECTION } from "./testFiles.js";
 import {
   VIBE64_WORKSPACE_SETUP_CONTRACT,
   VIBE64_WORKSPACE_SETUP_SECTION,
@@ -301,6 +303,27 @@ ${list(DEPLOYMENT_RESOURCE_ENTRY_FORMS)}
 - Migrate \`Migrate\`: \`npm\` \`run\` \`db:migrate\`
 - Serve \`Serve\`: \`env\` \`NODE_ENV=production\` \`node\` \`server.js\`
 - Ready when: \`GET\` \`/health\` returns \`200\`
+`
+  }),
+  sectionSpec({
+    name: "test-files",
+    title: "Test files",
+    section: VIBE64_TEST_FILES_SECTION,
+    contract: VIBE64_TEST_FILES_CONTRACT,
+    summary: "For a check the Stack's Verification declares, the test runner's own command that runs only the files it is given, where the Verification command can't take files itself. A host runs a check of named files with it, after the runner has listed exactly those files.",
+    body: `
+Entries, each Verification label at most once, or exactly \`- Nothing.\`:
+${list([TEST_FILES_ENTRY_FORM])}
+
+- A check of named files (\`vibe64-helper check -- <Verification command> -- <file>...\` where the host has test machines) runs only those files: the label's command here, else the Verification command itself (an npm script's files after its \`--\`), with the files after it. Declare an entry when that command can't take files: its script names files of its own (\`node --test tests/*.test.js\`), it is a script of the project's own (\`node tooling/run-tests.mjs\`, \`make test\`), or it runs several parts.
+- The command is the runner's own normal command line with the check's setup (\`node\` \`--test\`, \`python3\` \`-m\` \`pytest\`, \`vendor/bin/phpunit\`, \`npm\` \`exec\` \`--no\` \`--\` \`jskit\` \`test\` and its options), never a script that needs Vibe64: it works the same on a laptop and in CI.
+- First the host asks the runner which files it would run, with the runner's own listing, running no test; it runs the files only when that lists exactly them: ${RUNNER_NAMES}. pytest lists with \`--collect-only -q\`, PHPUnit and Pest with \`--list-test-files\` (PHPUnit 11 or later), vitest with \`vitest list --filesOnly\`, jest with \`--listTests\`, rspec with \`--dry-run --format json\`, JSKIT and Playwright with \`--list\`, go test and cargo test through \`go list\` and \`cargo metadata\`. An npm, pnpm or yarn script is read as its one command (no \`&&\`, pipes, quotes or variables) and lists through itself, its options after its \`--\` (\`npm run --ignore-scripts <script> -- --collect-only -q <files>\`), so npm never takes them; a listing command of the runner's own (vitest, go, cargo) runs through \`npm exec\`, \`pnpm exec\` or \`yarn run\`, and is refused for a script with a glob, which only the script's shell expands.
+- \`node --test\` and \`go test\` run exactly the operands they are given, so their options must be written whole (\`--test-concurrency=2\`, \`-run=TestX\`): a word that is no option would be a file or package of its own. go test runs a package's every test file, so name all of them; cargo test runs integration test targets, \`tests/<name>.rs\`.
+- A runner the host doesn't know, a listing of more or fewer files than were named, or one that fails is refused with the reason and nothing runs: a named-file check never runs the whole suite instead.
+`,
+    example: `
+- Files of \`application\`: \`node\` \`--test\` \`--test-concurrency=2\`
+- Files of \`python\`: \`python3\` \`-m\` \`pytest\`
 `
   }),
   sectionSpec({

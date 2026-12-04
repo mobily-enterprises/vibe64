@@ -27,6 +27,20 @@ just a list of them. The coding agent sets each part up to report how long it
 took and its 10 slowest test files, and to take the number of tests run at once
 from the computer that runs them, never a fixed number in the project.
 
+For one change, the coding agent may run only some test files of a part where
+the host can (a test machine check that names the files, where the host has
+test machines).
+Those files go after the part's Verification command, or after its entry under
+**Test files** in the Stack: the test runner's own command for named files,
+such as `node --test` or `python3 -m pytest`, which the coding agent declares
+when the part's command can't take files (its script names files of its own,
+or is the project's own script). First the test runner lists the files it would
+run without running a test (pytest, PHPUnit, Pest, rspec, jest, vitest,
+node --test, JSKIT, Playwright, go test and cargo test can), and only when that
+is exactly the named files do they run; otherwise nothing runs and the coding
+agent says why. Your tests keep working the same without Vibe64: the entry is
+the runner's ordinary command.
+
 Genesis records a pass as completed only after its whole run passed, or after
 you said to finish without it. So a plan's passes that Genesis records (run
 over the **Whole app**, **Since last completed** or **Deep**; see [Run a pass on

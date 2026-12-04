@@ -1,0 +1,265 @@
+import path from "node:path";
+
+/**
+ * How a check's runner takes named files and says which files it would run without running a test: what a host runs for
+ * a check of named files (`vibe64-helper check -- <check> -- <files>` on Vibe64 Online), and the listing it asks first,
+ * so that such a check runs exactly the named files, never the whole suite. Every command here is the runner's own
+ * normal command line, as on a laptop or in CI; none of it needs Vibe64. A runner it doesn't know, or a command it can't
+ * read as one runner, is refused with the reason and the fix (a `## Test files` entry, testFiles.js), never guessed at.
+ */
+
+const base = (word) => path.posix.basename(String(word)).replace(/\.(?:phar|[cm]?js|cmd|exe)$/u, "");
+const option = (word) => String(word).startsWith("-");
+// Words a runner may stand behind: package runners, environment managers and interpreters (`python3 -m`, `php`, `node`).
+const WRAPPER = /^(?:npx|npm|pnpm|yarn|bunx|exec|run|dlx|uv|poetry|pipenv|pdm|hatch|bundle|php|node|python(?:\d+(?:\.\d+)?)?)$/u;
+
+/** A listed path as the check's own: relative to its folder, POSIX, without `./` or `:line:col`. */
+function own(file, cwd) {
+  const plain = String(file).trim().replaceAll("\\", "/").replace(/(?::\d+){1,2}$/u, "");
+  const relative = path.posix.isAbsolute(plain) && cwd ? path.posix.relative(String(cwd).replaceAll("\\", "/"), plain) : plain;
+  return path.posix.normalize(relative).replace(/^\.\//u, "");
+}
+const filesOf = (paths, cwd) => ({ files: [...new Set(paths.map((file) => own(file, cwd)).filter(Boolean))].sort() });
+// A listing of one path per line, the first group of `pattern`.
+const lines = (pattern) => (output, { cwd }) => filesOf(String(output).split("\n")
+  .map((line) => line.trimEnd().match(pattern)?.[1]).filter(Boolean), cwd);
+// The last line `jskit test --list`, `jskit verify --list` and `playwright test --list` print: `Total: 2 files`,
+// `Total: 3 tests in 2 files`. Playwright's lines name tests, so only the count and the names in them are known.
+function totalLine(output) {
+  const match = (String(output).trimEnd().split("\n").at(-1) || "").match(/^Total: (?:.* )?(\d+) files?$/u);
+  return match ? { total: Number(match[1]) } : null;
+}
+// The last line holding a JSON object, for a listing that may print warnings before its report.
+function lastJson(output, start) {
+  const text = String(output);
+  const at = text.lastIndexOf(start);
+  if (at < 0) return null;
+  try {
+    return JSON.parse(text.slice(at, text.lastIndexOf("}") + 1));
+  } catch {
+    return null;
+  }
+}
+function rspecFiles(output, { cwd }) {
+  const report = lastJson(output, '{"version"');
+  return report ? filesOf((report.examples || []).map((example) => example.file_path), cwd) : null;
+}
+const stem = (file) => path.posix.basename(own(file, ""), ".rs");
+function cargoFiles(output, { cwd, files }) {
+  const metadata = lastJson(output, '{"packages"');
+  if (!metadata) return null;
+  const names = new Set(files.map(stem));
+  const targets = (metadata.packages || []).flatMap((pkg) => pkg.targets || []);
+  return filesOf(targets.filter((target) => target.kind?.includes("test") && names.has(target.name)).map((target) => target.src_path), cwd);
+}
+
+/** The runner's words after it, all options written whole (`--name=value`): then the only operands are the files. */
+function operandsProblem(command, unit, words, fix) {
+  const operand = words.find((word) => !option(word));
+  return operand === undefined ? null : {
+    reason: `${command} runs every ${unit} it is given, and \`${operand}\` would be one (a ${unit} of the command's own, or an `
+      + "option's value written apart)",
+    fix
+  };
+}
+
+const VITEST_RUN = new Set(["run", "watch", "dev"]);
+const GO_TEST_FILES = '{{range .TestGoFiles}}{{$.Dir}}/{{.}}{{"\\n"}}{{end}}{{range .XTestGoFiles}}{{$.Dir}}/{{.}}{{"\\n"}}{{end}}';
+const CARGO_TARGETS = /^--(?:lib|bins?|tests?|examples?|benches|bench|all-targets|doc)(?:=|$)/u;
+
+// Each runner Vibe64 knows: where it stands in a command (`at`), what it refuses (`check`), how it takes the files
+// (`take`, the files themselves unless said), how it lists what it would run, running no test, and how that listing
+// reads (`read`). A runner lists either with options added before the files (`options`), so its listing is its command
+// with them, a script's included, or with a command of its own (`list`); one with neither runs exactly the operands it
+// is given, so they are its listing. One without `check` refuses nothing; without `take` it takes the files as they are.
+const RUNNERS = Object.freeze([
+  { name: "jskit test", at: (t, i) => base(t[i]) === "jskit" && ["test", "verify"].includes(t[i + 1]), options: ["--list"], read: totalLine },
+  { name: "playwright test", at: (t, i) => base(t[i]) === "playwright" && t[i + 1] === "test", options: ["--list"], read: totalLine },
+  {
+    name: "pytest",
+    at: (t, i) => ["pytest", "py.test"].includes(base(t[i])),
+    options: ["--collect-only", "-q"],
+    // `tests/test_a.py::test_one`, or `tests/test_a.py: 2` under -qq.
+    read: lines(/^([^\s:]+?)(?:::|: \d+$)/u)
+  },
+  { name: "phpunit", at: (t, i) => ["phpunit", "pest"].includes(base(t[i])), options: ["--list-test-files"], read: lines(/^ - (\S.*)$/u) },
+  { name: "rspec", at: (t, i) => base(t[i]) === "rspec", options: ["--dry-run", "--format", "json"], read: rspecFiles },
+  { name: "jest", at: (t, i) => base(t[i]) === "jest", options: ["--listTests"], read: lines(/^(\/\S.*)$/u) },
+  {
+    name: "vitest",
+    at: (t, i) => base(t[i]) === "vitest" && (t[i + 1] === undefined || option(t[i + 1]) || VITEST_RUN.has(t[i + 1])),
+    list: (prefix, [vitest, ...rest], take) => [...prefix, vitest, "list", ...(VITEST_RUN.has(rest[0]) ? rest.slice(1) : rest),
+      "--filesOnly", ...take],
+    read: lines(/^(\S+)$/u)
+  },
+  {
+    name: "node --test",
+    at: (t, i) => base(t[i]) === "node" && t.slice(i + 1).includes("--test"),
+    check: (words) => operandsProblem(
+      "node --test",
+      "path",
+      words.slice(1).filter((word) => word !== "--test"),
+      "write node's options as --option=value, and leave the test files to the check: under `## Test files`, declare "
+        + "`node` `--test` and its options alone"
+    )
+  },
+  {
+    name: "go test",
+    at: (t, i) => base(t[i]) === "go" && t[i + 1] === "test",
+    check: (words, files) => {
+      const other = files.find((file) => !file.endsWith("_test.go"));
+      if (other !== undefined) return { reason: `go test runs packages, and ${other} is no _test.go file of one`, fix: "name the packages' _test.go files" };
+      return operandsProblem("go test", "package", words.slice(2), "write go test's flags as -flag=value, and leave the packages to "
+        + "the check: under `## Test files`, declare `go` `test` and its flags alone");
+    },
+    // A package runs every test file it holds: its folder, once.
+    take: (files) => [...new Set(files.map((file) => path.posix.dirname(own(file, ""))))].map((dir) => (dir === "." ? "." : `./${dir}`)),
+    list: (prefix, words, take) => [...prefix, "go", "list", ...words.filter((word) => /^-tags=/u.test(word)), "-f", GO_TEST_FILES, ...take],
+    read: lines(/^(\/\S.*\.go)$/u)
+  },
+  {
+    name: "cargo test",
+    at: (t, i) => base(t[i]) === "cargo" && t[i + 1] === "test",
+    check: (words, files) => {
+      const selects = words.slice(2).find((word) => CARGO_TARGETS.test(word));
+      if (selects) return { reason: `cargo test runs only the integration test targets the files are, and ${selects} selects others`, fix: "" };
+      const other = files.find((file) => !/(?:^|\/)tests\/[^/]+\.rs$/u.test(own(file, "")));
+      return other === undefined ? null : {
+        reason: `cargo test runs integration test targets, tests/<name>.rs files, and ${other} is none`,
+        fix: "name integration test files, or run the part whole"
+      };
+    },
+    take: (files) => files.flatMap((file) => ["--test", stem(file)]),
+    list: (prefix, words) => [...prefix, "cargo", "metadata", "--no-deps", "--format-version", "1",
+      ...words.filter((word) => /^--manifest-path=/u.test(word))],
+    read: cargoFiles
+  }
+].map((runner) => Object.freeze({ check: () => null, take: (files) => files, ...runner })));
+const RUNNER_NAMES = RUNNERS.map(({ name }) => name).join(", ");
+const FIX = "under the Stack's ## Test files, declare the runner's own command for the check's files (- Files of `<label>`: "
+  + `\`pytest\`, say; vibe64-helper spec test-files), one of these runners: ${RUNNER_NAMES}`;
+
+/** The runner a command runs, behind its wrappers (`npx`, `uv run`, `python3 -m`, `bundle exec`), or null. */
+function findRunner(tokens) {
+  for (let at = 0; at < tokens.length; at += 1) {
+    const runner = RUNNERS.find((candidate) => candidate.at(tokens, at));
+    if (runner) return { runner, at };
+    if (!option(tokens[at]) && !WRAPPER.test(base(tokens[at]))) return null;
+  }
+  return null;
+}
+
+// The package managers whose scripts a check may name: how each runs its script for a listing, without the pre and post
+// scripts around it, how it runs an installed command without a script (for a listing that is a command of its own),
+// and whether its script's arguments follow a `--` (npm keeps the options before one for itself: `npm run verify
+// --list` hands the script no --list).
+const MANAGERS = Object.freeze({
+  npm: { run: (name) => ["npm", "run", "--ignore-scripts", name, "--"], exec: ["npm", "exec", "--no", "--"], dashes: true },
+  pnpm: { run: (name) => ["pnpm", "run", name], exec: ["pnpm", "exec"], dashes: false },
+  yarn: { run: (name) => ["yarn", "run", name], exec: ["yarn", "run"], dashes: false }
+});
+// A script Vibe64 reads as one command: words and globs, no shell of its own.
+const PLAIN_SCRIPT = /^[^;&|<>$`'"\\(){}\n]+$/u;
+const GLOB = /[*?[]/u;
+
+/** A package manager's call of a package.json script: its name, the arguments it hands on, its manager. */
+function scriptCall(argv) {
+  const manager = MANAGERS[argv[0]];
+  if (!manager) return null;
+  let index = 2;
+  let name = "test";
+  if (["run", "run-script"].includes(argv[1])) {
+    while (option(argv[index])) index += 1;
+    name = argv[index];
+    index += 1;
+  } else if (!["test", "t"].includes(argv[1])) {
+    return null;
+  }
+  if (!name) return null;
+  const rest = argv.slice(index);
+  const dash = rest.indexOf("--");
+  const before = dash < 0 ? rest : rest.slice(0, dash);
+  const after = dash < 0 ? [] : rest.slice(dash + 1);
+  return {
+    name,
+    manager,
+    args: manager.dashes ? [...before.filter((word) => !option(word)), ...after] : rest.filter((word) => word !== "--"),
+    // The files go after a `--` of their own unless the command already has one.
+    dashes: manager.dashes && dash < 0
+  };
+}
+
+/**
+ * What a command runs: its own words, or a script's, read through each script it calls in turn. `script` is the last
+ * script in that chain, the one that runs the runner, with every argument the calls hand on: a listing runs it, so the
+ * shell expands its globs as in the run, and no npm between takes the listing's options.
+ */
+function resolveCommand(argv, scripts, depth = 0) {
+  const call = scriptCall(argv);
+  if (!call) return { tokens: argv };
+  const shown = argv.join(" ");
+  const text = scripts?.[call.name];
+  if (typeof text !== "string") return { problem: `${shown} names no script ${call.name} in package.json` };
+  if (!PLAIN_SCRIPT.test(text) || depth >= 4 || /^[A-Za-z_]\w*=/u.test(text.trim())) {
+    return { problem: `${shown} runs \`${text}\`, which is more than one plain command (a shell's own words or variables)` };
+  }
+  const inner = resolveCommand(text.trim().split(/\s+/u), scripts, depth + 1);
+  if (inner.problem) return inner;
+  const script = inner.script ? { ...inner.script, args: [...inner.script.args, ...call.args] }
+    : { manager: call.manager, name: call.name, text: text.trim(), args: call.args };
+  return { tokens: [...inner.tokens, ...call.args], script, dashes: call.dashes, shown, text: text.trim() };
+}
+
+/** The command that lists what the runner would run: its own with options added, or its listing command. */
+function listingArgv(runner, { tokens, script }, at, take) {
+  if (runner.options) {
+    const command = script ? [...script.manager.run(script.name), ...script.args] : tokens;
+    return [...command, ...runner.options, ...take];
+  }
+  if (!runner.list) return null;
+  const listed = runner.list(tokens.slice(0, at), tokens.slice(at), take);
+  // Run outside the script, its words get no shell: a glob in them would list other files than the run takes.
+  if (script && GLOB.test(script.text)) return { problem: `its script \`${script.text}\` has a glob, which ${runner.name}'s listing can't expand as the script does` };
+  return script ? [...script.manager.exec, ...listed] : listed;
+}
+
+/**
+ * How a check runs the named files, and how its runner lists them first.
+ * @param {{ argv: string[], files: string[], scripts?: Record<string, string> }} input argv: the command that runs the
+ *   check's files (its Test files entry, else its Verification command); files: the names, relative to the check's
+ *   folder; scripts: package.json's, where the command is a package manager's script
+ * @returns {{ runner: string, runArgv: string[], listArgv: string[] | null,
+ *   read: (output: string, context: { cwd: string }) => { files: string[] } | { total: number } | null }
+ *   | { refusal: { reason: string, fix: string } }} listArgv null: the runner runs exactly the files it is given, so
+ *   they are its listing; read gives null for output that is no listing of the runner's
+ */
+function namedFilesPlan({ argv, files, scripts = {} }) {
+  const command = (Array.isArray(argv) ? argv : []).map(String);
+  const named = (Array.isArray(files) ? files : []).map(String);
+  const resolved = resolveCommand(command, scripts);
+  if (resolved.problem) return { refusal: { reason: resolved.problem, fix: FIX } };
+  const where = resolved.text ? `${resolved.shown} runs \`${resolved.text}\`: ` : "";
+  const found = findRunner(resolved.tokens);
+  if (!found) {
+    return {
+      refusal: {
+        reason: `${where || `${command.join(" ")}: `}no test runner Vibe64 can ask which files it would run without running them`,
+        fix: FIX
+      }
+    };
+  }
+  const { runner, at } = found;
+  const problem = runner.check(resolved.tokens.slice(at), named);
+  if (problem) return { refusal: { reason: `${where}${problem.reason}`, fix: problem.fix } };
+  const take = runner.take(named);
+  const listArgv = listingArgv(runner, resolved, at, take);
+  if (listArgv?.problem) return { refusal: { reason: `${where}${listArgv.problem}`, fix: FIX } };
+  return {
+    runner: runner.name,
+    runArgv: [...command, ...(resolved.dashes ? ["--"] : []), ...take],
+    listArgv,
+    read: (output, { cwd = "" } = {}) => (runner.read ? runner.read(output, { cwd, files: named }) : filesOf(named, ""))
+  };
+}
+
+export { RUNNER_NAMES, namedFilesPlan };

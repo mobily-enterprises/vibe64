@@ -195,6 +195,11 @@ Wherever it runs, a check gets this and nothing more, so write checks that need 
 - Each part owns its databases, ports and output folder (\`test-results/<part>\`, say), so parts run side by side and identical runs agree.
 - Budgets come from the machine (\`V64_TEST_CONCURRENCY\`, \`PLAYWRIGHT_WORKERS\`, JSKIT's \`testConcurrency()\`): never pin a worker or concurrency count, to make a run pass or otherwise.
 - A run reports each part's wall time and its 10 slowest files, so a slow part shows, and its cause is measured before anything waits longer.
+
+## A check of named files
+
+- A host that runs a check of named files (\`vibe64-helper check -- <Verification command> -- <file>...\`, where a host offers it) runs only those files, and only once the check's runner has listed exactly them without running a test; otherwise it refuses, saying why, and runs nothing. Any runner whose listing Vibe64 knows can: pytest, PHPUnit, Pest, rspec, jest, vitest, node --test, jskit test, Playwright, go test and cargo test (\`vibe64-helper spec test-files\`).
+- The files go after the Verification command (an npm script's after its \`--\`), or after the check's \`## Test files\` entry: declare one when the Verification command can't take files, because its script names files of its own (\`node --test tests/*.test.js\`), is a script of the project's own, or runs several parts. The entry is the runner's normal command line (\`node\` \`--test\`, \`python3\` \`-m\` \`pytest\`), which works the same on a laptop and in CI: never make a test command need Vibe64.
 `
   },
   {

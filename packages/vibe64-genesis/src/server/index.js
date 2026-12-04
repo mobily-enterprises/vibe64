@@ -43,6 +43,8 @@ import {
 import { VIBE64_PROJECT_SERVICES_SECTION, parseVibe64ProjectServicesLines, vibe64ProjectServicesInspection } from "./projectServices.js";
 import { VIBE64_BROWSER_SUITES_SECTION, vibe64BrowserSuitesInspection } from "./browserSuites.js";
 import { VIBE64_STAGING_DATA_SECTION, vibe64StagingDataInspection } from "./stagingData.js";
+import { namedFilesPlan } from "./testFileRunners.js";
+import { VIBE64_TEST_FILES_SECTION, parseVibe64TestFilesLines, vibe64TestFilesInspection } from "./testFiles.js";
 import { VIBE64_WORKSPACE_SETUP_SECTION, parseVibe64WorkspaceSetupLines, vibe64WorkspaceSetupInspection } from "./workspaceSetup.js";
 import { vibe64Driver } from "./promptContext.js";
 import {
@@ -575,6 +577,14 @@ async function inspectVibe64ProjectServices(options = {}) {
   return vibe64ProjectServicesInspection(await inspectGenesisStackSection(VIBE64_PROJECT_SERVICES_SECTION, options));
 }
 
+/**
+ * The Stack's `## Test files` entries: for a Verification label, the runner's own command that runs named files.
+ * @param {{ projectRoot: string }} options
+ */
+async function inspectVibe64TestFiles(options = {}) {
+  return vibe64TestFilesInspection(await inspectGenesisStackSection(VIBE64_TEST_FILES_SECTION, options));
+}
+
 async function inspectVibe64WorkspaceSetup(options = {}) {
   const [section, resourceSection, outputsSection] = await inspectGenesisStackSections([
     VIBE64_WORKSPACE_SETUP_SECTION, VIBE64_RESOURCE_ESTIMATES_SECTION, VIBE64_OUTPUTS_SECTION
@@ -708,6 +718,9 @@ export {
   inspectVibe64BrowserSuites,
   inspectVibe64ProjectServices,
   parseVibe64ProjectServicesLines,
+  inspectVibe64TestFiles,
+  namedFilesPlan,
+  parseVibe64TestFilesLines,
   inspectVibe64IntegrationSetup,
   parseVibe64IntegrationSetupLines,
   genesisParserEnvironment,
