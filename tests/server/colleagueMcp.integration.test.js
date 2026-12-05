@@ -382,7 +382,7 @@ test("an MCP client signs in by OAuth, lists sessions, sends a message and gets 
   assert.deepEqual(later.messages, []);
 });
 
-// Release 24 (mercmobily): every MCP send failed. Idle, a step of the send lost the person ("Log in to Vibe64."); while
+// Release 24: every MCP send failed. Idle, a step of the send lost the person ("Log in to Vibe64."); while
 // the AI worked, it was refused ("The assistant started another turn").
 test("send_message reaches the session's AI as the person alone, with no browser request: idle it starts a turn, while the AI works it joins the running turn, and an unsigned call is refused", { timeout: 30000 }, async t => {
   const { client } = await signIn("Orchestrator", "ada");
