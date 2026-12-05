@@ -115,6 +115,35 @@ function sessionPasses(sessionAccess) {
 }
 
 /**
+ * The host slots the service hands out as they are: the assistant runtime's configuration, the host's person lookups,
+ * and the setter seams that break module cycles.
+ * @param {ReturnType<typeof createServiceHostSlots>} hostSlots
+ */
+function hostSlotSurface(hostSlots) {
+  return {
+    configureAssistantRuntime: hostSlots.configureAssistantRuntime,
+    personActionContext: hostSlots.personActionContext,
+    resolvePerson: hostSlots.resolvePerson,
+    // readable-check: allow setter-seam - cycle: vibe64.source-editor requires vibe64.terminals
+    setSourceEditorProvider: hostSlots.setSourceEditorProvider,
+    // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
+    setPlanCompleted: hostSlots.setPlanCompleted,
+    // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
+    setSessionSave: hostSlots.setSessionSave,
+    // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
+    setSessionUpdate: hostSlots.setSessionUpdate,
+    // readable-check: allow setter-seam - cycle: vibe64.database-tools requires vibe64.terminals
+    setDatabaseToolsProvider: hostSlots.setDatabaseToolsProvider,
+    // readable-check: allow setter-seam - cycle: vibe64.problem-reports requires vibe64.terminals
+    setProblemReports: hostSlots.setProblemReports,
+    // readable-check: allow setter-seam - cycle: vibe64.secret-questions requires vibe64.terminals
+    setSecretQuestions: hostSlots.setSecretQuestions,
+    // readable-check: allow setter-seam - cycle: vibe64.pages requires vibe64.terminals
+    setPagesProvider: hostSlots.setPagesProvider,
+  };
+}
+
+/**
  * @param {object} dependencies
  * @param {ActionCatalogue} dependencies.actions
  * @param {object} [dependencies.codexTerminalController] a host's Codex terminal settings
@@ -558,26 +587,8 @@ function createService({
     startTemporaryConversationTurn: assistant.startTemporaryConversationTurn,
     readClaudeAccountStatus,
     recordPreviewDiagnostic: terminals.recordPreviewDiagnostic,
-    configureAssistantRuntime: hostSlots.configureAssistantRuntime,
-    personActionContext: hostSlots.personActionContext,
-    resolvePerson: hostSlots.resolvePerson,
+    ...hostSlotSurface(hostSlots),
     createSessionSource: sessionWork.createSessionSource,
-    // readable-check: allow setter-seam - cycle: vibe64.source-editor requires vibe64.terminals
-    setSourceEditorProvider: hostSlots.setSourceEditorProvider,
-    // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
-    setPlanCompleted: hostSlots.setPlanCompleted,
-    // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
-    setSessionSave: hostSlots.setSessionSave,
-    // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
-    setSessionUpdate: hostSlots.setSessionUpdate,
-    // readable-check: allow setter-seam - cycle: vibe64.database-tools requires vibe64.terminals
-    setDatabaseToolsProvider: hostSlots.setDatabaseToolsProvider,
-    // readable-check: allow setter-seam - cycle: vibe64.problem-reports requires vibe64.terminals
-    setProblemReports: hostSlots.setProblemReports,
-    // readable-check: allow setter-seam - cycle: vibe64.secret-questions requires vibe64.terminals
-    setSecretQuestions: hostSlots.setSecretQuestions,
-    // readable-check: allow setter-seam - cycle: vibe64.pages requires vibe64.terminals
-    setPagesProvider: hostSlots.setPagesProvider,
     prepareWorkspaceSetup: workspacePreparation.prepareWorkspaceSetup,
     prepareRenewalWorkspaceSetup: workspacePreparation.prepareRenewalWorkspaceSetup,
     workspaceSetupIsRunning: workspacePreparation.workspaceSetupIsRunning,
