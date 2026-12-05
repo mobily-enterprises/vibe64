@@ -119,13 +119,24 @@ test("settings distinguish option eligibility from live scope mutability", () =>
 });
 
 
+test("a shared database switches to one per session while sessions are open; the reverse needs them closed", () => {
+  const shared = developmentDatabasePolicy({ managed: true, scope: "project", openSessions: sessions(2),
+    allowSharedDatabaseSessions: true }).developmentDatabase;
+  assert.equal(shared.canChange, true);
+  assert.equal(shared.disabledReason, undefined);
+  assert.equal(shared.options.session.available, true);
+  const perSession = developmentDatabasePolicy({ managed: true, scope: "session", openSessions: sessions(2) }).developmentDatabase;
+  assert.equal(perSession.canChange, false);
+  assert.match(perSession.disabledReason, /Close all 2 open sessions \(Task 1, Task 2\) before changing the development database\./u);
+});
+
 test("the explicit shared-database override uses the ordinary cap without removing sessions", () => {
   const openSessions = sessions(2);
   const enabled = developmentDatabasePolicy({ managed: true, scope: "project", openSessions,
     allowSharedDatabaseSessions: true });
   assert.equal(enabled.creation.canCreate, true);
   assert.equal(enabled.limits.maxOpenSessions, DEFAULT_MAX_OPEN_SESSIONS);
-  assert.equal(enabled.developmentDatabase.canChange, false, "scope remains locked");
+  assert.equal(enabled.developmentDatabase.canChange, true, "a shared database may switch to one per session");
   assert.equal(enabled.developmentDatabase.options.project.available, true);
   const full = developmentDatabasePolicy({ managed: true, scope: "project", openSessions: sessions(3),
     allowSharedDatabaseSessions: true });

@@ -63,6 +63,9 @@ function useVibe64DevelopmentDatabaseSettings({ resource }) {
   ));
   const databaseSaveAllowed = computed(() => scopeDraft.value === developmentDatabase.value.scope ||
     canChange.value && scopeDraftAvailable.value);
+  // Leaving a shared database while sessions are open: each gets its own database at its next setup.
+  const leavingSharedDatabase = computed(() => developmentDatabase.value.scope === "project" &&
+    scopeDraft.value === "session" && Number(developmentDatabase.value.openSessionCount) > 0);
   watch(() => developmentDatabase.value.allowSharedDatabaseSessions, value => {
     sharedSessionsDraft.value = value === true;
   }, { immediate: true });
@@ -94,6 +97,7 @@ function useVibe64DevelopmentDatabaseSettings({ resource }) {
     databaseSaveAllowed,
     databaseSaving,
     disabledReason,
+    leavingSharedDatabase,
     managed,
     projectScopeAvailable,
     projectScopeReason,

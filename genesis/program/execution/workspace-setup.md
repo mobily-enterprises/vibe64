@@ -148,7 +148,14 @@ existing terminal summary shows the declared setup diagnostic once and keeps
 Prepare workspace available without error styling or a duplicate error panel.
 Earlier setup output remains in the expandable log, not the required notice's summary.
 Failed/ambiguous preparation and failures to start it retain error diagnostics,
-retry and repair controls. Running output and terminal expansion are unchanged.
+retry and repair controls. A step the migration tool refused because the
+database records migrations this tree lacks ("The migration directory is
+corrupt, the following files are missing: …") reads, when the project's sessions
+share one development database (`developmentDatabasePolicy` scope `project`), as
+that plain cause: another session sharing it applied those files from unsaved
+work, with the two ways out (save that work and update this session, or switch
+to a database per session), `sharedDatabaseMigrationsDiagnostic` in
+`workspaceSetupRules.js`; with a database of its own the tool's words stay. Running output and terminal expansion are unchanged.
 The session header and compact Session actions menu retain Prepare workspace
 after success or notice dismissal. An explicit request reruns the complete current
 recipe through the same managed runner and admission, including an unchanged

@@ -1511,7 +1511,10 @@ describe("ProjectSettingsPanel AI behaviour", () => {
       const checkbox = findField(container, "Allow multiple sessions with this shared database");
       expect(checkbox.props.modelValue).toBe(true);
       expect(checkbox.props.disabled).toBe(false);
-      expect(nodeText(container)).toContain("All sessions will share the same database.");
+      // The setting says the real risk of sharing.
+      expect(nodeText(container)).toContain("All sessions share one database and its schema, whatever code each has");
+      expect(nodeText(container)).toContain("unsaved");
+      expect(nodeText(container)).toContain("migrations stop the other sessions' setup until that work is saved.");
       checkbox.props["onUpdate:modelValue"](false);
       await nextTick();
       const save = findButton(container, "Save database choice");
@@ -1523,8 +1526,28 @@ describe("ProjectSettingsPanel AI behaviour", () => {
       findRadioGroup(container).props["onUpdate:modelValue"]("session");
       await nextTick();
       expect(findField(container, "Allow multiple sessions with this shared database")).toBeNull();
-      expect(nodeText(container)).not.toContain("All sessions will share the same database.");
+      expect(nodeText(container)).not.toContain("All sessions share one database");
       expect(findButton(container, "Save database choice").props.disabled).toBe(true);
+    } finally { app.unmount(); }
+  });
+
+  it("switches a shared database to one per session while sessions are open, saying what each session gets", async () => {
+    projectSettingsMocks.resource = createResource({ developmentDatabase: {
+      scope: "project", canChange: true, openSessionCount: 2, allowSharedDatabaseSessions: true,
+      options: { project: { available: true }, session: { available: true } }
+    } });
+    const { app, container } = mountPanel();
+    try {
+      const note = "Each open session gets its own database at its next workspace setup, prepared from its own code.";
+      expect(nodeText(container)).not.toContain(note);
+      findRadioGroup(container).props["onUpdate:modelValue"]("session");
+      await nextTick();
+      expect(nodeText(container)).toContain(note);
+      expect(nodeText(container)).toContain("The shared database stays as it is.");
+      const save = findButton(container, "Save database choice");
+      expect(save.props.disabled).toBe(false);
+      await save.props.onClick();
+      expect(projectSettingsMocks.commands[0].run).toHaveBeenCalledWith({ scope: "session", allowSharedDatabaseSessions: true });
     } finally { app.unmount(); }
   });
 

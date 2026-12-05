@@ -138,11 +138,18 @@
               :disabled="databaseSaving"
               hide-details
             />
-            <p>All sessions will share the same database.</p>
+            <p>
+              All sessions share one database and its schema, whatever code each has: one session's unsaved
+              migrations stop the other sessions' setup until that work is saved.
+            </p>
           </div>
 
           <div class="project-settings__action text-body-small">
             <p v-if="disabledReason">{{ disabledReason }}</p>
+            <p v-else-if="leavingSharedDatabase">
+              Each open session gets its own database at its next workspace setup, prepared from its own code.
+              The shared database stays as it is.
+            </p>
             <p v-else-if="scopeDraft === 'project'">
               Data and schema changes will be visible to every project session and remain
               after a session is archived.
@@ -397,6 +404,7 @@ const {
   databaseSaveAllowed,
   databaseSaving,
   disabledReason,
+  leavingSharedDatabase,
   managed,
   projectScopeAvailable,
   projectScopeReason,

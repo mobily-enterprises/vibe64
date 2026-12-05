@@ -85,12 +85,15 @@ function developmentDatabasePolicy({
       limits
     };
   }
+  // A shared database switches to one per session while sessions are open: each gets its own database at its next
+  // setup, and the shared one stays as it is. Switching to a shared database needs every session closed.
+  const canChange = openSessionCount === 0 || shared;
   return {
     creation,
     developmentDatabase: {
       allowSharedDatabaseSessions: allowSharedDatabaseSessions === true,
-      canChange: openSessionCount === 0,
-      ...(openSessionCount > 0
+      canChange,
+      ...(!canChange
         ? {
             disabledReason: `Close ${blockingSessionsDescription(normalizedSessions)} before changing the development database.`
           }

@@ -64,7 +64,11 @@ async function workspaceSession(targetRoot, sessionId = "workspace-session", { s
 }
 
 function readyProject() {
-  return { async projectEnvironmentStatus() { return { status: "ready" }; } };
+  return {
+    async projectEnvironmentStatus() { return { status: "ready" }; },
+    // A database of each session's own: a failed step keeps its own words.
+    async developmentDatabasePolicy() { return { developmentDatabase: { managed: true, scope: "session" } }; }
+  };
 }
 
 function readySetup(overrides = {}) {
@@ -1384,6 +1388,39 @@ test("a program that isn't installed reads as one plain sentence", async () => {
     assert.equal(finished.status, "failed");
     assert.equal(finished.diagnostic, "Vibe64 couldn't find npm on this computer, so this step couldn't run.");
   });
+});
+
+// Release 25: the database a project's sessions shared had six migrations another session applied from unsaved work,
+// and a session's Prepare database failed with the migration tool's "directory is corrupt".
+test("Prepare database refused for migrations another session applied to the shared database says so, with the two ways out", async () => {
+  const knex = "Error: The migration directory is corrupt, the following files are missing: 20261205200000_site_contact_senders.cjs, "
+    + "20261205190000_visitor_sign_in_attempts_long_address.cjs\n    at validateMigrationList (Migrator.js:733:11)";
+  const prepare = async (scope) => withTemporaryRoot(async (targetRoot) => {
+    const { runtime, session } = await workspaceSession(targetRoot);
+    const runner = createWorkspaceSetupRunner({
+      async startWorkflow() { return { ok: true, workflow: { id: "setup-workflow" } }; },
+      async finishWorkflow() {},
+      project: {
+        inspectWorkspaceSetup: () => readySetup(),
+        ...readyProject(),
+        async projectExecutionEnvironment() {
+          return { environment: {}, resourceConfigurationFingerprint: "d".repeat(64) };
+        },
+        async developmentDatabasePolicy() { return { developmentDatabase: { managed: true, scope } }; }
+      },
+      async runCommand() { return { exitCode: 1, ok: false, stderr: knex }; }
+    });
+    return (await runner.start({ runtime, session })).completion;
+  });
+  const shared = await prepare("project");
+  assert.equal(shared.status, "failed");
+  assert.equal(shared.diagnostic, "This project's sessions share one development database, and it has migrations this "
+    + "session's code doesn't have: 20261205200000_site_contact_senders.cjs, 20261205190000_visitor_sign_in_attempts_long_address.cjs. "
+    + "Another session sharing this database applied them from work that isn't saved yet. Save that session's work, then "
+    + "update this session and retry; or switch the project to a separate database for each session in Project settings, then retry.");
+  // A session's own database: the tool's own words stay.
+  const own = await prepare("session");
+  assert.match(own.diagnostic, /^Error: The migration directory is corrupt/u);
 });
 
 test("a step whose tool hid the runtime guard's refusal still ends with the blocked tool and its fix", async (t) => {

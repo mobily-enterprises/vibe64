@@ -605,12 +605,13 @@ test("managed development database scope is project state and changes only witho
       runtimeKind: "genesis",
       sessionId: "open-session"
     });
+    // A shared database can switch to one per session while sessions are open.
     const oneOpen = (await service.readSettings({})).developmentDatabase;
-    assert.equal(oneOpen.canChange, false);
+    assert.equal(oneOpen.canChange, true);
     assert.equal(oneOpen.openSessionCount, 1);
     assert.equal(oneOpen.options.project.available, true);
     assert.equal(oneOpen.options.session.available, true);
-    assert.match(oneOpen.disabledReason, /open-session/u);
+    assert.equal(oneOpen.disabledReason, undefined);
 
     const secondSessionSource = path.join(
       temporaryRoot,
@@ -632,17 +633,11 @@ test("managed development database scope is project state and changes only witho
       sessionId: "second-open-session"
     });
     const twoOpen = (await service.readSettings({})).developmentDatabase;
-    assert.equal(twoOpen.canChange, false);
+    assert.equal(twoOpen.canChange, true);
     assert.equal(twoOpen.openSessionCount, 2);
     assert.equal(twoOpen.options.project.available, false);
     assert.equal(twoOpen.options.session.available, true);
     assert.match(twoOpen.options.project.disabledReason, /open-session, Second task/u);
-
-    const blocked = await service.saveDevelopmentDatabaseScope({
-      scope: "session"
-    });
-    assert.equal(blocked.ok, false);
-    assert.equal(blocked.errors[0].code, "vibe64_development_database_scope_busy");
 
     const enabled = await service.saveDevelopmentDatabaseScope({
       scope: "project", allowSharedDatabaseSessions: true
@@ -660,6 +655,19 @@ test("managed development database scope is project state and changes only witho
     assert.equal(disabled.openSessionCount, 2, "disabling the override preserves both open sessions");
     assert.equal((await service.developmentDatabasePolicy()).creation.canCreate, false);
 
+    // With both sessions open, the shared database switches to one per session; the shared one's name is kept, so
+    // the shared database stays as it is. Switching back to a shared database needs both sessions closed.
+    const perSession = await service.saveDevelopmentDatabaseScope({ scope: "session" });
+    assert.equal(perSession.ok, true);
+    assert.equal(perSession.scope, "session");
+    assert.equal(perSession.openSessionCount, 2);
+    assert.equal(perSession.canChange, false);
+    assert.match(perSession.disabledReason, /open-session, Second task/u);
+    assert.equal((await service.listProjects()).currentProject.developmentDatabaseName, "merc_shared_catalogue");
+    const blocked = await service.saveDevelopmentDatabaseScope({ scope: "project" });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.errors[0].code, "vibe64_development_database_scope_busy");
+
     await store.writeStatus("open-session", "archived");
     await store.publishSessionArchive("open-session");
     await store.writeStatus("second-open-session", "archived");
@@ -673,13 +681,13 @@ test("managed development database scope is project state and changes only witho
         project: { available: true },
         session: { available: true }
       },
-      scope: "project"
+      scope: "session"
     });
     const savedAgain = await service.saveDevelopmentDatabaseScope({
       scope: "project"
     });
     assert.equal(savedAgain.ok, true);
-    assert.equal(nameRequests, 1);
+    assert.equal(nameRequests, 1, "the shared database's kept name is used again");
   });
 });
 

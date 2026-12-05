@@ -18,9 +18,11 @@ import {
   capturedCommandOutput,
   commandDiagnostic,
   inProjectContext,
+  missingMigrations,
   operationRedactionSecrets,
   safeSetupLabel,
   setupStep,
+  sharedDatabaseMigrationsDiagnostic,
   stepRecordValue,
   stepStatus
 } from "./workspaceSetupRules.js";
@@ -75,6 +77,18 @@ function createWorkspaceSetupExecution({
   runnerState,
   startWorkflow
 }) {
+  /**
+   * A failed step's diagnostic, said plainly when the database this project's sessions share has migrations this
+   * session's code lacks: another session applied them. A policy that can't be read leaves the step's own words.
+   * @param {string} diagnostic
+   */
+  async function databaseAwareDiagnostic(diagnostic) {
+    const files = missingMigrations(diagnostic);
+    if (files.length === 0) return diagnostic;
+    const policy = await project.developmentDatabasePolicy().catch(() => null);
+    return policy?.developmentDatabase?.scope === "project" ? sharedDatabaseMigrationsDiagnostic(files) : diagnostic;
+  }
+
   /**
    * One line of a preparation's progress in the server's log. A preparation can run for minutes after a restart
    * while a message or a Preview waits for it, so each run and step says when it started and how long it took.
@@ -390,7 +404,7 @@ function createWorkspaceSetupExecution({
         if (result?.ok !== true) {
           return failed(runtime, session.sessionId, {
             currentLabel,
-            diagnostic: commandDiagnostic(result, currentLabel, redactionSecrets),
+            diagnostic: await databaseAwareDiagnostic(commandDiagnostic(result, currentLabel, redactionSecrets)),
             preparedSteps: recorded(index),
             recipeHash: recipe.recipeHash,
             redactionSecrets,

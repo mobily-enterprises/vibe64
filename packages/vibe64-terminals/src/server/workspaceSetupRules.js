@@ -146,6 +146,30 @@ function boundedDiagnostic(output = "", maxLength = WORKSPACE_SETUP_DIAGNOSTIC_L
     lineStart >= 0 && lineStart < tail.length - 1 ? tail.slice(lineStart + 1) : tail}`;
 }
 
+// The migration tool's refusal (knex) when the database records migrations the session's code doesn't have.
+const MISSING_MIGRATIONS = /The migration directory is corrupt, the following files are missing: ([^\n]+)/u;
+
+/**
+ * The migrations a step's diagnostic says the database has and the code lacks, or none.
+ * @param {string} diagnostic
+ */
+function missingMigrations(diagnostic = "") {
+  const listed = MISSING_MIGRATIONS.exec(String(diagnostic))?.[1] || "";
+  return listed.split(",").map((name) => name.trim()).filter(Boolean);
+}
+
+/**
+ * What a session reads when the database its project's sessions share has migrations its code lacks: another
+ * session applied them, and the two ways out.
+ * @param {string[]} files
+ */
+function sharedDatabaseMigrationsDiagnostic(files) {
+  return `This project's sessions share one development database, and it has migrations this session's code doesn't `
+    + `have: ${files.join(", ")}. Another session sharing this database applied them from work that isn't saved yet. `
+    + "Save that session's work, then update this session and retry; or switch the project to a separate database "
+    + "for each session in Project settings, then retry.";
+}
+
 function commandDiagnostic(result = {}, label = "", secrets = []) {
   const output = toText(sanitizeOperationText(
     result.stderr || result.error || result.output,
@@ -193,6 +217,8 @@ export {
   capturedCommandOutput,
   commandDiagnostic,
   diagnosticText,
+  missingMigrations,
+  sharedDatabaseMigrationsDiagnostic,
   diagnosticsInclude,
   inProjectContext,
   operationRedactionSecrets,

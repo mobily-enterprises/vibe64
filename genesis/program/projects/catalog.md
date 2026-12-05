@@ -165,7 +165,10 @@ Colleague; bounded assistant contracts are separate.
 Colleague can read the current Project settings and change the requested GitHub
 pull-request requirement or managed development database scope through the same
 canonical actions. The workflow setting remains owner-only and GitHub-specific.
-Database scope retains the existing installation and open-session guards; a
+Database scope retains the existing installation and open-session guards (a
+shared database switches to one per session while sessions are open, each session
+getting its own at its next setup and the shared one kept; switching to a shared
+database needs every session closed: `developmentDatabasePolicy` `canChange`); a
 refusal never authorizes archiving a session to make the change possible. Its
 bounded result reports the saved policy or the actual blocker, without credentials.
 Changing policy does not migrate application data or change unsaved session source.
@@ -546,4 +549,6 @@ may change this override with open sessions while retaining the scope-change gua
 The shared session-admission policy uses the normal three-session limit when it
 is enabled; disabling preserves sessions and blocks additional creation under
 project scope. Settings shows the checkbox and shared-data warning only for
-project scope. Colleague uses the same action and reports the saved override.
+project scope; the warning says sessions with different code share one schema,
+so one session's unsaved migrations stop the others' setup until that work is
+saved. Colleague uses the same action and reports the saved override.

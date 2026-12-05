@@ -30,24 +30,32 @@ that source edit. See **Configure connected repositories** for access and recove
 
 Repository settings can also specify whether GitHub Save permits direct
 commits/pushes or requires pull requests. GitHub still enforces your repository
-permissions and branch rules. A development database scope change requires
-the owner and no open sessions; it does not merge or restore database contents.
+permissions and branch rules. Only the owner changes the development database.
+Switching to **One database shared by this project** needs every session closed.
+Switching from it to **A separate database for each session** works while
+sessions are open: the settings say **Each open session gets its own database at
+its next workspace setup, prepared from its own code. The shared database stays
+as it is.** Neither switch merges or restores database contents.
 
 With **One database shared by this project** selected, you can check **Allow
 multiple sessions with this shared database**, then choose **Save database choice**.
-The warning reads **All sessions will share the same database.** The checkbox and
+The warning reads **All sessions share one database and its schema, whatever code
+each has: one session's unsaved migrations stop the other sessions' setup until
+that work is saved.** The checkbox and
 warning appear only for that choice, on desktop and mobile. The override permits
 the normal maximum of three open sessions. You can change it while sessions are
 open. Turning it off preserves every existing session and its data; it blocks
 additional sessions while one or more remain open. The New session control
-updates after saving without reloading the page. Changing the database scope
-itself still requires closed sessions. Colleague can explain or, when requested,
+updates after saving without reloading the page. Colleague can explain or, when requested,
 save this override through the same authorized settings action.
 
-Sessions sharing the database also share its migrations. A session whose branch
-is older than migrations another session applied can fail Workspace setup with
-the migration tool's "files are missing" message; update that session's branch,
-then retry setup (see **Prepare a session after updating its source**).
+Sessions sharing the database also share its migrations. When another session
+applied migrations this session's code doesn't have, Workspace setup stops at
+its database step and says so: **This project's sessions share one development
+database, and it has migrations this session's code doesn't have:** with the
+files, then the two ways out: save that session's work, then update this
+session and retry; or switch the project to a separate database for each
+session, then retry (see **Prepare a session after updating its source**).
 
 If a load or save fails, read its error, retry the read and inspect the saved state
 before sending the change again. Disabled controls may reflect missing authority
