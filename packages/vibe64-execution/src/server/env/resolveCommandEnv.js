@@ -173,10 +173,13 @@ function withoutManagedEditorEnv(baseEnv = {}, request = {}) {
 
 // Everything a session runs (its commands, terminals, agents and Preview) is
 // Development, whatever the project's own Env says, so nothing it starts acts
-// for real; only a host's staging Env names Staging or Production.
+// for real; only a host's staging Env names Staging or Production. It runs on
+// the workspace's development profile, prepared by the Stack's Workspace setup,
+// which V64_MACHINE_PROFILE says, as a host's Staging does; a host that builds
+// the app's machine from its Machine setup and Packages (Production) sets none.
 function sessionAppEnv(request = {}) {
   const staging = request.envPolicy === "staging" || request.purpose === "staging" || request.stagingAccount;
-  return staging ? {} : { APP_ENV: "development" };
+  return staging ? {} : { APP_ENV: "development", V64_MACHINE_PROFILE: "development" };
 }
 
 // Preview runs the application as a developer does. NODE_ENV only picks

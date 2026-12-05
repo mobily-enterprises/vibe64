@@ -298,6 +298,12 @@ test("mobilynet's count is the names a service's instances get for its release, 
     return Object.keys(values.settings).length + Object.keys(values.secrets).length;
   };
   assert.equal(sent(entries()), 37);
+  // Production builds the machine from the Deployment's Machine setup and Packages, so it never gives
+  // V64_MACHINE_PROFILE, which says an app runs on a workspace's development profile (Staging and Preview), even from
+  // its Env.
+  const production = settingValues({ declared: settingsPerService(NEEDS, entries()).web, env: { V64_MACHINE_PROFILE: "development" },
+    domain: "app.example.com", port: 3000, reached: { MEMOBOT_COMPUTERS_URL: "http://computers:3000" } });
+  assert.equal(Object.hasOwn({ ...production.settings, ...production.secrets }, "V64_MACHINE_PROFILE"), false);
   assert.equal(Object.keys(settingsPerService(NEEDS, entries()).web).length, 37, "each generated secret and the setup code once, though the Env holds them too");
   assert.equal(problemOf(DEPLOYMENT, settingsPerService(NEEDS, entries()), { settingsMax: 53 }), null, "53 is taken");
   assert.equal(problemOf(DEPLOYMENT, settingsPerService(NEEDS, entries()), { settingsMax: 52 }).message,

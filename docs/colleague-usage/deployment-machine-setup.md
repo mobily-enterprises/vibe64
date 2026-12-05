@@ -76,8 +76,17 @@ by its path from the project's root:
 | --- | --- |
 | Production on mobilynet | Each build runs the script once on its own setup layer, before Prepare. Services built from one source share one build, so the script runs once for them; a build whose packages change gets a new layer. |
 | Production on a container provider | The image's build runs it as root, after its packages and before the app's release. The image's system is Nix's, so `apt-get` isn't there. |
-| A host's staging | It doesn't run there. A host's staging runs the app on the host's own machine, which nothing builds for the app, and runs none of the app's code as root, so publishing to staging is refused before anything starts and the release on staging keeps serving. A project with a machine setup script is deployed to production only. |
+| A host's staging | It never runs, and neither are the Deployment's Packages installed. A host's staging runs the app on the workspace's development profile, as Preview does: it runs the Stack's Workspace setup steps first, as the app's own account, and the publish log says "Machine setup (…) and Packages: Production installs these; Staging uses this workspace's development profile." |
 | Development and Preview | It never runs. Workspace setup or Prepare provides the same tools in development, in the session's own folder. |
+
+## Which machine the app runs on
+
+Production runs on a machine built from your Machine setup and Packages. Staging and Preview run on the workspace's development profile, prepared by your Workspace setup. If your Serve depends on machine-built tools, read `V64_MACHINE_PROFILE` and use what your Workspace setup installed.
+
+`V64_MACHINE_PROFILE` is `development` on a host's staging and in everything a
+session runs (Preview included), and unset on Production. `APP_ENV` is a
+different question (whose data, and whether the app acts for real); decide
+where tools are from `V64_MACHINE_PROFILE`, never from `APP_ENV`.
 
 ## When a deploy refuses it
 

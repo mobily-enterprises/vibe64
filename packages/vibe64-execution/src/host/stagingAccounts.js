@@ -596,6 +596,11 @@ function resolveStagingAccountCwd(cwd = "", identity = {}) {
   throw new Error("Vibe64 exec helper rejected an application command path outside its area.");
 }
 
+// The Env file of a release's services in its handover directory: `environment`, the public service's and its
+// commands', and `environment-<service>`, each other service's (a Deployment with services runs each as its own unit),
+// its start script beside it `start.sh` or `start-<service>.sh`.
+const STAGING_ENVIRONMENT_NAME = /^environment(?:-([a-z][a-z0-9-]{0,15}))?$/u;
+
 // An application's staging environment is the daemon's file in that release's
 // handover directory, readable by the application's group alone, and the
 // command runs in that release's build or workspace. Root never reads it.
@@ -607,7 +612,7 @@ function checkedStagingEnvironmentFile(candidate = "", identity = {}, { cwd = ""
     path.join(identity.appRoot, "sources", releaseId),
     path.join(identity.appRoot, "releases", releaseId, "workspace")
   ];
-  if (!releaseId || name !== "environment" || rest.length > 0 || canonicalPath(file) !== file || !stats.isFile() ||
+  if (!releaseId || !STAGING_ENVIRONMENT_NAME.test(name) || rest.length > 0 || canonicalPath(file) !== file || !stats.isFile() ||
       stats.uid !== daemonUid || stats.gid !== gid || (stats.mode & 0o027) !== 0 ||
       !releaseRoots.some((root) => cwd === root || relativePathParts(root, cwd).length > 0)) {
     throw new Error("Staging environment must belong to the application's selected release.");
@@ -617,7 +622,7 @@ function checkedStagingEnvironmentFile(candidate = "", identity = {}, { cwd = ""
 
 // A staging service's files: its workspace in the application's area, or the
 // folder inside it its release names (its Workdir), and the daemon's
-// environment file and start script for that same release in its handover
+// environment file and start script for that same release and service in its handover
 // directory, which the application's group may read but not change. The
 // folder is reached through real directories, never a link the application
 // planted in its own area.
@@ -629,9 +634,10 @@ function stagingUnitFiles(payload = {}, identity = {}, { daemonUid = -1, gid = -
   const workspace = path.join(identity.appRoot, "releases", releaseId, "workspace");
   const inside = relativePathParts(workspace, workingDirectory);
   const startScript = String(payload.startScript || "");
+  const service = STAGING_ENVIRONMENT_NAME.exec(path.basename(environmentFile))[1];
   const stats = lstatSync(startScript);
   if (path.resolve(workingDirectory) !== workingDirectory || (workingDirectory !== workspace && inside.length === 0) ||
-      startScript !== path.join(path.dirname(environmentFile), "start.sh") || !stats.isFile() ||
+      startScript !== path.join(path.dirname(environmentFile), service ? `start-${service}.sh` : "start.sh") || !stats.isFile() ||
       stats.uid !== daemonUid || stats.gid !== gid || (stats.mode & 0o022) !== 0 || (stats.mode & 0o010) === 0) {
     throw new Error("A staging service must run its own release's workspace and start script.");
   }
