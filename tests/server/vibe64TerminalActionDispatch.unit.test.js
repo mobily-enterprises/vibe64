@@ -97,7 +97,7 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       "global-terminal.control.snapshot", "global-terminal.control.text", "global-terminal.read", "global-terminal.start",
       "global-terminal.status", "main-goal.block", "main-goal.pause", "main-goal.resume", "output-result.read",
       "output-target.open", "output-target.start", "output-target.stop", "output-terminal.close",
-      "output-terminal.read", "outputs.read", "pass-recommendation.change", "passes.read", "preview-diagnostics.record", "preview-identity.select",
+      "output-terminal.read", "outputs.read", "pass-recommendation.change", "passes.mark-done", "passes.read", "preview-diagnostics.record", "preview-identity.select",
       "project-runtime.close", "project-runtime.open", "prompt-hints.cancel", "prompt-hints.generate",
       "temporary-conversation.create", "temporary-conversation.delete", "temporary-conversation.list", "temporary-conversation.read",
       "temporary-conversation.stop", "temporary-conversation.turn.start", "temporary-conversation.update", "work-plan.archive",
