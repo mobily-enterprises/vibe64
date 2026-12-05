@@ -1,7 +1,7 @@
 # Fix a problem with AI in the AI task window
 
 When Vibe64 offers **Fix it with AI** on an Update, Save, workspace preparation,
-preview sign-in or project setup problem, the whole fix happens in
+preview sign-in, project setup or stopped archive problem, the whole fix happens in
 one window: the problem, the conversation with the AI, what Vibe64 is doing, and the
 result. Starting, adopting or inspecting a project from its setup screen, and
 creating or reviewing the Database's Data overview, and connecting the app to a
@@ -20,7 +20,8 @@ temporary chat tabs.
 
 Choose **Fix it with AI** on the Update, Save or workspace preparation notice, on the
 Update error in Repository, under a failed identity in Preview's identity menu, or on
-**Project setup needs attention**. On the setup
+**Project setup needs attention**, or on **Archiving this session stopped**
+([When archiving stops](session-archive.md#when-archiving-stops)). On the setup
 screen, **Start through conversation**, **Set up project** and **Inspect it for me**
 open it too, and so do **Create with AI**, **Review with AI** and **Review N ungrouped
 tables** in the Database's Overview ([Browse a project's Database](database.md)).
@@ -52,6 +53,7 @@ Two views sit under the problem, and only one shows at a time:
   | Workspace preparation | **The AI repairs the workspace** | **Vibe64 prepares the workspace** |
   | Preview sign-in | **The AI repairs the app's seed** | **Vibe64 signs in as this identity** |
   | Project setup | **The AI sets up the project** | **Vibe64 inspects the project** |
+  | Stopped archive | **The AI resolves what stops the archive** | **Vibe64 checks the archive can go on** |
   | Data overview | **The AI groups the tables** | **Vibe64 reads the overview back** |
   | Add a service | **The AI connects the app to the service** | **Vibe64 prepares the workspace and restarts Preview** |
   | Colleague's tasks and reviews | **The AI works on the request** | **You finish the task** |

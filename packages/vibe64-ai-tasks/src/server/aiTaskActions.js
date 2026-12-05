@@ -84,6 +84,8 @@ const TOOLS = Object.freeze({
       "conversation: input.message is the request, input.title names it, input.includeRecentChatContext=true gives it recent Main messages, and " +
       "input.assistantRouting picks its chat mode as temporary-conversation update describes. kind project-setup runs the setup screen's request: " +
       "input.mode is create, inspect, adopt (with the user's input.purpose) or repair; Vibe64 inspects the project itself when the AI finishes. " +
+      "kind session-archive resolves what stopped the session's archive, which it reads itself; Vibe64 then checks nothing still refuses it, " +
+      "and archiving the session again (the person's Retry archive) finishes it. " +
       "Supply a stable taskId so a retry returns the same task. " + SESSION_RUNS_ONE +
       " Another open task refuses this with vibe64_ai_task_open: tell the user and offer to wait. Send follow-ups with the temporary-conversation turn " +
       "tool and the task id as conversationId. A colleague task ends only when it is finished."

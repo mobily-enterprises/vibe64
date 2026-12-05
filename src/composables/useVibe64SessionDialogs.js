@@ -122,6 +122,16 @@ function useVibe64SessionDialogs({
     }
   }
 
+  /**
+   * Retry archive, on a session whose archive stopped: the person confirmed it before, so it runs again at once.
+   * @param {string} sessionId
+   */
+  function retryArchiveSession(sessionId) {
+    if (!sessionId || archivingSessionId.value || archiveCommand.isRunning) return false;
+    archiveDialogSessionId.value = sessionId;
+    return confirmArchiveSession();
+  }
+
   return {
     archiving: computed(() => Boolean(archivingSessionId.value)),
     archivingSessionId,
@@ -130,6 +140,7 @@ function useVibe64SessionDialogs({
     confirm: confirmArchiveSession,
     open: archiveDialogOpen,
     request: requestArchiveSelectedSession,
+    retry: retryArchiveSession,
     sessionId: archiveDialogSessionId,
     sessionTitle: archiveDialogSessionTitle
   };

@@ -15,9 +15,9 @@ const SAVE_COMMAND = "vibe64-helper session save";
 const UPDATE_COMMAND = "vibe64-helper session update";
 // The saved turn statuses of a temporary chat whose AI is working.
 const TURN_RUNNING_STATUSES = new Set(["starting", "inProgress"]);
-// The AI tasks a Fix it with AI button opens: on the Update, Save, workspace preparation, Preview sign-in and project
-// setup problems.
-const FIX_IT_KINDS = new Set(["update", "save", "workspace-setup", "preview-identity", "project-setup"]);
+// The AI tasks a Fix it with AI button opens: on the Update, Save, workspace preparation, Preview sign-in, project
+// setup and stopped archive problems.
+const FIX_IT_KINDS = new Set(["update", "save", "workspace-setup", "preview-identity", "project-setup", "session-archive"]);
 const MAIN_CHAT_ONLY = "Only the main chat saves with it, while its Automatically save changes is on: " +
   "temporary chats, AI tasks, Fix it with AI and lessons never save by themselves.";
 const LEAVE_TO_PERSON = "Don't run it again here. When the work is ready, tell the person it is ready to save: they choose Save.";

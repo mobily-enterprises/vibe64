@@ -180,9 +180,16 @@
       data-vibe64-guide-pane="preview"
       role="tabpanel"
     >
+      <!-- A stopped archive that keeps the session closed: Preview says so, not that setup can't be read. -->
+      <Vibe64SessionArchiveProblem
+        v-if="archiveHalted"
+        :archive="props.sessionArchive"
+        :fix-allowed="assistantFixAllowed"
+        :session="props.session"
+      />
       <Vibe64ProjectOnboarding
         :active="props.active && props.projectPane === 'preview'"
-        :archived="props.sessionSelectionArchived"
+        :archived="props.sessionSelectionArchived || archiveHalted"
         :busy="sourceOperationsSuspended || agentActive || Boolean(props.page?.busy || props.page?.launchBusy)"
         :can-ask="assistantFixAllowed"
         :session-id="selectedAssistantSessionId"
@@ -190,7 +197,7 @@
         <Vibe64OutputControls
           :preview-identity-fix-allowed="assistantFixAllowed"
           :prepare-preview-file="attachPreviewFileProducer"
-          :auto-start-managed-preview="!props.sessionSelectionArchived"
+          :auto-start-managed-preview="!props.sessionSelectionArchived && !archiveHalted"
           button-label="Run"
           button-size="small"
           button-variant="tonal"
@@ -213,13 +220,15 @@
 
 <script setup>
 import Vibe64DestinationButton from "../Vibe64DestinationButton.vue";
-import { defineAsyncComponent, inject, ref, watch } from "vue";
+import { computed, defineAsyncComponent, inject, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { LongTextPreviewBlocks } from "@jskit-ai/assistant-core/client/conversation";
 import { VIBE64_AI_TASKS_KEY } from "@local/vibe64-ai-tasks/client";
 import { AI_TASK_PHASES } from "@local/vibe64-ai-tasks/shared";
 import Vibe64AsyncModuleState from "@/components/common/Vibe64AsyncModuleState.vue";
 import Vibe64ProjectOnboarding from "@/components/studio/vibe64-session/Vibe64ProjectOnboarding.vue";
+import Vibe64SessionArchiveProblem from "@/components/studio/vibe64-session/Vibe64SessionArchiveProblem.vue";
+import { sessionArchiveState } from "@/lib/vibe64SessionArchiveState.js";
 import Vibe64DashboardShell from "@/components/studio/Vibe64DashboardShell.vue";
 import Vibe64LessonSheet from "@/components/learning/Vibe64LessonSheet.vue";
 import { vibe64SessionToolGuideId } from "@/lib/vibe64SessionToolDefinitions.js";
@@ -253,6 +262,8 @@ const {
 } = view;
 /** @type {import("@local/vibe64-ai-tasks/client/types").AiTaskHost} */
 const aiTasks = inject(VIBE64_AI_TASKS_KEY);
+// An archive that stopped past saving the session's recovery keeps the session closed: Preview shows that instead.
+const archiveHalted = computed(() => sessionArchiveState(props.session).archiveHalted);
 // Creating or reviewing the Data overview is an AI task; a person who may not use the fix assistant gets the
 // request as a main chat draft instead.
 function requestOverviewAssistant({ input, message }) {

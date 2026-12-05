@@ -29,7 +29,8 @@
             class="studio-ai-sessions__status-dot"
             :class="`studio-ai-sessions__status-dot--${sessionItem.status}`"
           />
-          <span class="studio-ai-sessions__tab-label">{{ sessionItem.archiving ? `${sessionTabLabel(sessionItem)} · Archiving…` : sessionTabLabel(sessionItem) }}</span>
+          <span class="studio-ai-sessions__tab-label">{{ sessionItem.archiving ? `${sessionTabLabel(sessionItem)} · Archiving…`
+            : sessionItem.archiveError ? `${sessionTabLabel(sessionItem)} · Archive stopped` : sessionTabLabel(sessionItem) }}</span>
           <!-- The work-state icon is the tab's info button on every device: a click, tap, Enter or Space opens
                the session info without selecting the tab, whose own Enter and Space would select it instead. -->
           <v-btn

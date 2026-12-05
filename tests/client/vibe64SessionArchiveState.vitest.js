@@ -10,7 +10,7 @@ describe("sessionArchiveState", () => {
     const operation = { status: "running", startedAt: "2026-10-25T10:00:00.000Z" };
     expect(sessionArchiveState(session({
       session_archive_operation: JSON.stringify(operation)
-    }))).toEqual({ archiveError: "", archiving: true, operation });
+    }))).toEqual({ archiveError: "", archiveHalted: false, archiveSourceRemoved: false, archiving: true, operation });
   });
 
   it("reports an archived close as archiving unless the operation failed", () => {
@@ -21,18 +21,25 @@ describe("sessionArchiveState", () => {
     }));
     expect(failed.archiving).toBe(false);
     expect(failed.archiveError).toBe("Disk full.");
+    // Still closing: the archive saved the session's recovery, so only Retry archive finishes it.
+    expect(failed.archiveHalted).toBe(true);
+    expect(failed.archiveSourceRemoved).toBe(false);
   });
 
   it("treats unreadable archive metadata as a failed operation", () => {
     expect(sessionArchiveState(session({ session_archive_operation: "{" }))).toEqual({
       archiveError: "Session archive state could not be read.",
+      archiveHalted: false,
+      archiveSourceRemoved: false,
       archiving: false,
       operation: { status: "failed", error: "Session archive state could not be read." }
     });
   });
 
   it("reports an ordinary or missing session as not archiving", () => {
-    expect(sessionArchiveState(session())).toEqual({ archiveError: "", archiving: false, operation: null });
+    expect(sessionArchiveState(session())).toEqual({
+      archiveError: "", archiveHalted: false, archiveSourceRemoved: false, archiving: false, operation: null
+    });
     expect(sessionArchiveState(undefined).archiving).toBe(false);
   });
 });

@@ -205,6 +205,8 @@ function createService({
     archiveSession: archive.archiveSession,
     startSessionArchive: archive.startSessionArchive,
     resumeSessionArchives: archive.resumeSessionArchives,
+    sessionArchiveObstacle: archive.sessionArchiveObstacle,
+    sessionArchiveProblem: archive.sessionArchiveProblem,
 
     resumeInterruptedWork: startupRecovery.start,
     stopResumingInterruptedWork: startupRecovery.stop,

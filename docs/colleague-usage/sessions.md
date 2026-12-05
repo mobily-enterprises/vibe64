@@ -227,6 +227,9 @@ the Unix sockets that tests and tools such as mobilynet's make below it fit the
 107 characters a socket's path can hold. Vibe64 makes it on the AI's first
 command, only for its own account and group, and empties it when the session is
 archived or renewed; nothing in it is saved or kept in the session's archive.
+Read-only folders that tools leave there do not stop that, and what Vibe64
+cannot remove never stops an archive or a renewal: it is left for the computer's
+temporary-folder cleanup ([When archiving stops](session-archive.md#when-archiving-stops)).
 
 When Vibe64 itself runs with a temporary folder so long that the session's
 would leave no room for a socket, the AI does not start and each command

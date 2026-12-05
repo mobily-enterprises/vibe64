@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createSessionsService as createService } from "./vibe64SessionsTestHelpers.js";
+import { createSessionArchiveKind } from "../../packages/vibe64-ai-tasks/src/server/kinds/sessionArchive.js";
 
 function fixture(operation = null) {
   const events = [];
@@ -51,6 +52,18 @@ function fixture(operation = null) {
   return { calls, events, project, runtime, service, session, terminals };
 }
 
+/** The refusal saved as the session's failed archive, from its first step, and announced to the page. */
+function assertSavedRefusal(f, code, error) {
+  const operation = JSON.parse(f.session.metadata.session_archive_operation);
+  assert.equal(operation.status, "failed");
+  assert.equal(operation.phase, "stopping");
+  assert.equal(operation.code, code);
+  assert.equal(operation.error, error);
+  const announced = f.events.at(-1);
+  assert.equal(announced.reason, "session-archive-failed");
+  assert.equal(announced.payload.archiveError, error);
+}
+
 test("ordinary archive preserves the visible predecessor of a failed renewal", async () => {
   const f = fixture();
   const successor = {
@@ -64,9 +77,10 @@ test("ordinary archive preserves the visible predecessor of a failed renewal", a
   assert.match(blocked.error, /Retry/u);
   assert.match(blocked.error, /Cancel renewal/u);
   assert.deepEqual(f.calls, []);
-  assert.deepEqual(f.events, []);
   assert.equal(f.session.status, "active");
-  assert.deepEqual(f.session.metadata, {});
+  assert.equal(f.session.metadata.session_closing_reason, undefined);
+  // The refusal is saved with the session, so it shows with Retry archive and Fix it with AI.
+  assertSavedRefusal(f, "vibe64_session_renewal_blocks_archive", blocked.error);
   assert.equal(successor.status, "renewal_pending");
 
   // Cancelling the renewal discards its private successor.
@@ -268,9 +282,8 @@ test("a Close that cannot finish keeps the session open and unmarked for Archive
   assert.match(failed.error, /Codex is not signed in/u);
   assert.deepEqual(f.calls, ["finish-closes"]);
   assert.equal(f.session.status, "active");
-  assert.equal(f.session.metadata.session_archive_operation, undefined);
+  assertSavedRefusal(f, "vibe64_conversation_close_unfinished", failed.error);
   assert.equal(f.session.metadata.session_closing_reason, undefined);
-  assert.deepEqual(f.events, []);
 
   // A chat that is closing again after its Close finished is never packed into the archive either.
   f.terminals.finishInterruptedClosesBeforeArchive = async () => { f.calls.push("finish-closes"); return { finished: 1, ok: true }; };
@@ -279,5 +292,90 @@ test("a Close that cannot finish keeps the session open and unmarked for Archive
   assert.equal(raced.code, "vibe64_conversation_close_unfinished");
   assert.match(raced.error, /Retry Archive session/u);
   assert.equal(f.session.status, "active");
-  assert.equal(f.session.metadata.session_archive_operation, undefined);
+  assertSavedRefusal(f, "vibe64_conversation_close_unfinished", raced.error);
+});
+
+// Every refusal a person can hit, and a failure while the archive ran: each is saved in plain words, Fix it with AI
+// is given it with the session's state, its check says what would still refuse, and Retry archive finishes.
+for (const [name, block, unblock] of [
+  ["an unfinished renewal", (f) => {
+    const successor = { sessionId: "renewal-successor", status: "renewal_pending", metadata: { renewed_from: "session-a" } };
+    f.runtime.store.listSessionsForRenewal = async () => [f.session, successor];
+  }, (f) => { f.runtime.store.listSessionsForRenewal = async () => [f.session]; }],
+  ["workspace preparation running", (f) => { f.terminals.workspaceSetupIsRunning = () => true; },
+    (f) => { f.terminals.workspaceSetupIsRunning = () => false; }],
+  ["a pin", (f) => {
+    f.runtime.store.assertSessionNotPinned = async () => {
+      throw Object.assign(new Error("Unpin this session before archiving it."), { code: "vibe64_session_pinned" });
+    };
+  }, (f) => { f.runtime.store.assertSessionNotPinned = async () => {}; }],
+  ["a chat that cannot finish closing", (f) => {
+    withClosingChat(f);
+    f.terminals.finishInterruptedClosesBeforeArchive = async () => {
+      throw Object.assign(new Error("A chat in this session could not finish closing: Codex is not signed in."),
+        { code: "vibe64_conversation_close_unfinished" });
+    };
+  }, (f) => {
+    f.runtime.store.listSessionConversations = async () => [];
+    f.terminals.finishInterruptedClosesBeforeArchive = async () => ({ finished: 1, ok: true });
+  }],
+  ["the session's assistant writing", (f) => {
+    f.runtime.store.runSessionExclusive = async () => ({ acquired: false, blockingOperation: "agent-turn" });
+  }, (f) => { delete f.runtime.store.runSessionExclusive; }],
+  ["a failure while releasing resources", (f) => {
+    f.project.releaseSessionResources = async () => { throw new Error("Database dump failed: disk full"); };
+  }, (f) => { f.project.releaseSessionResources = async () => { f.calls.push("resources"); return { ok: true }; }; }]
+]) {
+  test(`an archive stopped by ${name} shows its reason, Fix it with AI gets it, and Retry archive finishes`, async () => {
+    const f = fixture();
+    const exclusive = f.runtime.store.runSessionExclusive;
+    block(f);
+    const service = f.service();
+    const stopped = await service.archiveSession("session-a", {});
+    assert.equal(stopped.ok, false);
+    assert.ok(stopped.error);
+    const operation = JSON.parse(f.session.metadata.session_archive_operation);
+    assert.equal(operation.status, "failed");
+    assert.equal(operation.error, stopped.error);
+    assert.equal(f.events.at(-1).reason, "session-archive-failed");
+    assert.equal(f.session.metadata.session_closing_reason, undefined, "the session goes back to work");
+
+    const kind = createSessionArchiveKind({ sessions: service });
+    const problem = await kind.problem({ sessionId: "session-a" }, {});
+    assert.equal(problem.summary, stopped.error.split("\n")[0]);
+    const brief = kind.brief(problem);
+    assert.ok(brief.includes(`Error: ${stopped.error}`), "the AI gets the saved error");
+    assert.match(brief, /Archive stopped while /u);
+    assert.match(brief, /Session source \(.*\): /u);
+    assert.match(brief, /Workspace preparation running: (yes|no)/u);
+
+    unblock(f);
+    if (!f.runtime.store.runSessionExclusive) f.runtime.store.runSessionExclusive = exclusive;
+    assert.deepEqual(await kind.check.run({ sessionId: "session-a" }), {
+      passed: true, message: "Nothing stops the archive now. Choose Retry archive to finish it."
+    });
+    const retried = await service.archiveSession("session-a", {});
+    assert.equal(retried.ok, true);
+    assert.equal(f.session.status, "archived");
+  });
+}
+
+test("Fix it with AI's check names what would still refuse the archive, and a closed session sends the person to Retry", async () => {
+  const f = fixture();
+  f.terminals.workspaceSetupIsRunning = () => true;
+  const service = f.service();
+  await service.archiveSession("session-a", {});
+  const kind = createSessionArchiveKind({ sessions: service });
+  const check = await kind.check.run({ sessionId: "session-a" });
+  assert.equal(check.passed, false);
+  assert.match(check.diagnostic, /Workspace preparation is still running/u);
+
+  // Past its recovery an archive keeps the session closed, where no AI works.
+  f.session.metadata.session_archive_operation = JSON.stringify({ status: "failed", phase: "source", error: "EACCES: permission denied" });
+  f.session.metadata.session_closing_reason = "archived";
+  await assert.rejects(kind.problem({ sessionId: "session-a" }, {}), (error) => {
+    assert.equal(error.code, "vibe64_ai_task_archive_session_closed");
+    assert.match(error.message, /Retry archive/u);
+    return true;
+  });
 });

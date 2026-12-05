@@ -1,5 +1,11 @@
 <template>
   <div class="studio-autopilot__activity" aria-label="Session activity">
+    <Vibe64SessionArchiveProblem
+      :archive="props.sessionArchive"
+      :fix-allowed="assistantFixAllowed"
+      :fix-restriction="assistantFixRestrictionMessage"
+      :session="props.session"
+    />
     <v-sheet v-if="githubProject && sessionPullRequest" color="surface-light" rounded="lg" class="pa-2 text-body-small" style="overflow-wrap: anywhere">
       <strong>{{ sessionPullRequest.number ? `PR #${sessionPullRequest.number}` : 'Pull request branch' }}</strong>
       · Commit &amp; push to {{ sessionPullRequest.headRepository }}:{{ sessionPullRequest.headBranch }}
@@ -211,11 +217,12 @@ import { requestVibe64AccountConnectionsDialog } from "@/lib/vibe64AccountConnec
 import GitStandInIdentityNotice from "@/components/studio/repository/GitStandInIdentityNotice.vue";
 import WorkspaceSetupToolRows from "@/components/studio/vibe64-session/WorkspaceSetupToolRows.vue";
 import Vibe64TemporaryActionTerminal from "@/components/studio/Vibe64TemporaryActionTerminal.vue";
+import Vibe64SessionArchiveProblem from "@/components/studio/vibe64-session/Vibe64SessionArchiveProblem.vue";
 import { writeClipboardText } from "@/lib/clipboard.js";
 import { saveWorkNoticeHeldReason } from "@/lib/vibe64SaveWorkButton.js";
 
-// Session activity above the chat: connection recovery, the recovery
-// snapshot warning, Save and Update output and workspace preparation.
+// Session activity above the chat: a stopped archive, connection recovery, the
+// recovery snapshot warning, Save and Update output and workspace preparation.
 const { view } = defineProps({
   // The Autopilot view's state and actions. It is never replaced, so its
   // members are read once.

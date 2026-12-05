@@ -38,7 +38,8 @@ Archiving also cancels pending Main, temporary-chat and AI task routing, waits f
 owned helpers to stop, then closes native work through the normal cleanup path.
 You do not need to send the pending request or change AI accounts to close it.
 If routing cleanup takes longer than 30 seconds, the session stays available
-with a retryable cleanup error; choose **Archive session** again. A new request
+with a retryable cleanup error; choose **Retry archive**
+([When archiving stops](#when-archiving-stops)). A new request
 arriving during cancellation can also require another Close attempt. Pinning,
 renewal and active workspace preparation still prevent archival. While a
 renewal is unfinished, Archive says so and names both ways out: open the renewal
@@ -63,7 +64,7 @@ are still finished. If the server is too busy to open an archived session, for
 example under memory pressure, the error says so and you can try again later;
 the archive itself is not damaged.
 If history preservation fails, the operation reports the error and keeps the
-workspace for retry. Resolve the reported problem, then retry **Archive session**.
+workspace for retry. Resolve the reported problem, then choose **Retry archive**.
 When a helper such as a Database copilot, a source explanation or a naming helper
 cannot be closed, archiving still stops every other part of the session first.
 The error then names each part that could not stop, such as
@@ -93,6 +94,44 @@ tells you how many, offers **Save**, and archives only after you confirm
 archiving without saving. It archives through the same action; the same pin,
 renewal and preparation guards apply, and it reports a failed cleanup for retry.
 Stopping an agent or ending Colleague is never an archive request.
+
+## When archiving stops
+
+Every archive that fails, and every archive Vibe64 refuses before it begins
+(workspace preparation running, an unfinished renewal, a chat still closing,
+chat routing that changed, a planned restart, a pin, the session's assistant
+writing), is saved with the session until the next attempt. Its tab reads
+**<name> · Archive stopped**, and the session shows **Archiving this session
+stopped** above its chat, with the reason in plain words and two actions,
+on desktop and mobile alike:
+
+- **Retry archive** archives the session again at once, without the
+  confirmation dialog.
+- **Fix it with AI** opens an [AI task](ai-tasks.md) that is given the saved
+  reason, the step the archive stopped at and the session's state: whether its
+  files are there, its temporary folder, workspace preparation, an unfinished
+  renewal and chats still closing. The AI resolves what it can without touching
+  the session's work, such as a folder in the temporary folder that cannot be
+  removed, and says exactly what is left to you, such as finishing or
+  cancelling a renewal. Vibe64 then checks what would still refuse the archive,
+  finishing a chat whose Close was interrupted, and ends with **Nothing stops
+  the archive now. Choose Retry archive to finish it.** Choose **Retry
+  archive**.
+
+Before it removes the session's files, the archive empties the session's
+temporary folder. A folder a tool left read-only there (Go's module cache, a
+test run's fixtures) gets its owner's write permission back first, as
+`go clean -modcache` does, everywhere Vibe64 removes a folder of its own.
+Throwaway files never stop an archive or a renewal: what Vibe64 cannot remove
+there, such as a folder another account made, is left for the computer's
+temporary-folder cleanup (on a hosted workspace, within seven days of its last
+change), named in the server log and recorded with the session. Everything else
+that can stop an archive, the connected copies included, runs while the
+session's files are still there. Once an archive has saved the session's
+recovery, a session whose archive stopped stays closed: Preview shows the same
+notice in place of project setup, **Fix it with AI** says an AI can't work in a
+closed session, and **Retry archive** goes on from the saved recovery, also when
+the archive had already removed the session's files (the notice then says so).
 
 ## Find an archived session
 

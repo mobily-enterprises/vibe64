@@ -5,6 +5,7 @@ import { createPreviewIdentityKind } from "./kinds/previewIdentity.js";
 import { createProjectSetupKind } from "./kinds/projectSetup.js";
 import { createRequestKinds } from "./kinds/request.js";
 import { createSaveKind } from "./kinds/save.js";
+import { createSessionArchiveKind } from "./kinds/sessionArchive.js";
 import { createUpdateKind } from "./kinds/update.js";
 import { createWorkspaceSetupKind } from "./kinds/workspaceSetup.js";
 
@@ -32,6 +33,7 @@ function createAiTaskKinds({ databaseTools, hostKinds, pages, project, sessions,
     createUpdateKind({ sessions }),
     createSaveKind({ sessions, terminals }),
     createWorkspaceSetupKind({ sessions }),
+    createSessionArchiveKind({ sessions }),
     createPreviewIdentityKind({ terminals }),
     createProjectSetupKind({ project }),
     createDatabaseOverviewKind({ databaseTools }),
