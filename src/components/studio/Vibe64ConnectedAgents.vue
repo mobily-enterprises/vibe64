@@ -215,9 +215,4 @@ watch(requestId, () => void loadRequest());
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 600px), (pointer: coarse) {
-  .vibe64-connected-agents__actions :deep(.v-btn) {
-    min-height: 3rem;
-  }
-}
 </style>

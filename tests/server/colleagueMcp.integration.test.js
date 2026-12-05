@@ -294,6 +294,7 @@ test("an MCP client signs in by OAuth, lists sessions, sends a message and gets 
   assert.equal(replies[0].reply, "Done: add a cart");
   // Nothing polls: with no change event, no reading happens.
   const reads = logReads;
+  // jskit-test: fixed-wait - a window with no change event proves no timer reads the chat (a poll would)
   await new Promise(resolve => setTimeout(resolve, 400));
   assert.equal(logReads, reads);
   // The watch was for the next reply only.

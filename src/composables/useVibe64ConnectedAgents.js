@@ -1,5 +1,6 @@
 import { computed, ref } from "vue";
 import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
+import { leaveApp } from "@jskit-ai/shell-web/client/navigation/documentNavigation";
 import { CONNECTED_AGENTS_API_PATH } from "@local/vibe64-colleague/shared/connected-agents";
 
 /**
@@ -53,7 +54,8 @@ function useVibe64ConnectedAgents({ requestId = () => "" } = {}) {
         body: { requestId: pending.value.requestId, approve }
       });
       pending.value = null;
-      window.location.assign(result.redirectTo);
+      // The agent's own callback: Back from it must not answer the request again.
+      leaveApp(result.redirectTo, { replace: true });
     } catch (error) {
       pendingError.value = messageOf(error, "Your answer was not recorded. Start the agent's sign-in again.");
     } finally {
