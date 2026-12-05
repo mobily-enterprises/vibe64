@@ -2307,8 +2307,10 @@ A pass Genesis runs only when a person names it (`passRunsOnlyWhenNamed` in
 `assistantFinishing.js`: its listing recommends it `on-request`, as it does the
 Visual identity and the UI masterclass pass, or `first-version`, as a Genesis up
 to 1.10.41 does the Visual identity) says **Runs only when you ask for it by
-name: never in Run several.** behind its info button. It is never suggested, Run
-several leaves it out, and named without a run it reads the whole app. A role resolves to a live, available
+name, on its own: never with other passes.** behind its info button. It is never
+suggested, Select all leaves it out, selected with other passes the bar says it
+runs only on its own and Run is unavailable, and named without a run it reads
+the whole app. A role resolves to a live, available
 selection through the owner's setup, independently of the last native engine;
 main chat runs in the Senior's tool.
 The mode menu consumes the session's access decisions, including their loading,
@@ -3039,7 +3041,7 @@ to the person.
 A pass the person starts is an ordinary request of its own and never joins a
 plan: Run in Passes sends its `genesisTask` with its run (`explicitPass`,
 refused unsent with `vibe64_assistant_routing_pass_unknown` or
-`vibe64_assistant_routing_pass_unavailable`), Run several sends `passes` with
+`vibe64_assistant_routing_pass_unavailable`), Run for several sends `passes` with
 one `passRun` (`passesRunRequest` in `planPasses.js`: Genesis's request for each
 pass's run, in its Master pass order, one after another in one request), and
 both run in their own Senior turn (a Custom chat's on its own model). A pass
@@ -6379,11 +6381,18 @@ shows that error with Retry instead of an empty list.
 Each run is Genesis's: an `id`, a `label` such as `Whole app` or `Since last
 completed (abc1234, 42 commits)`, and the `request` it sends. Genesis decides
 which runs a pass has, what each covers and that only those requests record the
-pass. The list (`Vibe64PassesMenu`) is compact: one line per pass with its
-title, when it last completed, an info button that opens its description (and
-why it can't run, or that it runs only when named), and one small button per
-run, labelled Whole, Since last or Deep, whose tooltip is Genesis's label;
-nothing on the line wraps. The Genesis serving the project decides which passes it can run: Vibe64's
+pass. The list (`Vibe64PassesMenu`) is compact: one line per pass with a tick, its
+title, when it last completed and an info button that opens its description (and
+why it can't run, or that it runs only when named); nothing on the line wraps.
+Passes are selected as emails are: the tick or the line (`toggle`); a pass with no
+run can't be. The bar above the list keeps one line: its tick selects every pass
+of Genesis's order when none is selected and clears the selection otherwise
+(`toggleAll`), then `N selected` and Run. Run opens a dialog with two choices:
+**Since it last ran**, the default, and **The full codebase**. One pass sends its
+`since-last` run, or its `whole` run when it has none (it never completed) or the
+full codebase is chosen; the dialog says a pass that never ran covers the full
+codebase, and with several names those that never ran. The list never offers a
+`deep` run. The Genesis serving the project decides which passes it can run: Vibe64's
 own for every project, whatever `genesis-compiler` its source declares, which
 runs every pass, and only for Genesis's own source repository that source. When
 it cannot run one, that pass's `unavailable` says why and its `runs` are empty,
@@ -6393,16 +6402,12 @@ suggested, and admission refuses a run of it sent with `genesisTask` with
 Genesis's reason (`vibe64_assistant_routing_pass_unavailable`). A typed bare
 Deslop or UI pass is Genesis's task over the agent's own changes and is not
 refused this way.
-A `deep` run also carries `files` and `lines`, the project's own source it
-reads, which its tooltip shows; one note under the list says Deep reads every
-file, much slower and with far more of the AI's allowance. The list's `master`
-carries only Genesis's pass order (`master.passes`). Run several…, a closed
-section after the list, has a tick box for each pass in that order, none ticked
-when it opens, and Whole app, Since last (only when every ticked pass offers it)
-and Deep; a run sends `passes` (the ticked ids, in order) and `passRun` with a
-message such as **Run Security pass, Data pass and Deslop deeply.**
-(`seriesMessage` in `useVibe64Passes.js`), one request of its own that never
-joins a plan. Review and Deslop show **Mark done** when the read's `markDone`
+The list's `master` carries only Genesis's pass order (`master.passes`). Run
+with several selected sends `passes` (the selected ids, in that order) and
+`passRun` (`since-last` or `whole`) with a message such as **Run Security pass,
+Data pass and Deslop since their last completed run.** (`seriesMessage` in
+`useVibe64Passes.js`), one request of its own that never joins a plan; a pass
+that never completed reads the whole app for `since-last` (`passesRunRequest`). Review and Deslop show **Mark done** when the read's `markDone`
 says a finished plan's Review and Deslop covered them exactly
 (`planReviewCoverage`); it posts their ids to `POST
 /sessions/:sessionId/passes/done` (`markPassesDone` in `projectPasses.js`, through
@@ -6419,7 +6424,7 @@ goal. Continue it above the message box, or cancel it in Goal, first.** A
 the plan's Review and Deslop waits continues that request as its own Continue
 does (`continueRequest` in `assistantRoutingContinue.js`, which both take): the
 same messageId, its account wait and its review message kept, rather than
-saving it stopped and starting a new request. Run several is never suggested.
+saving it stopped and starting a new request. Several passes are never suggested.
 The session's `passes` read adds the commits on the session's source since each
 `lastRun` (`git rev-list --count`), and the list shows `Last: <date> · <n>
 commits since` (`lastRunLabel`) or `Never completed`. A run's button sends that run's
@@ -6439,12 +6444,12 @@ its `lastRun` and its commits since then reach the interval's commits; a pass
 that never completed needs only the commits, counted over the whole history. Of the passes
 due, one that never completed comes first, then the most overdue for its interval,
 with Genesis's order breaking ties; it heads the list with Run (its run since
-its last completion when it has one, otherwise the whole app), Later and
-Dismiss, and is suggested above the composer too (`Vibe64PassSuggestion`) while the
+its last completion when it has one, otherwise the full codebase: `scopeRun`), Later and
+Dismiss, and is suggested above the composer too (`Vibe64PassSuggestion`), with the same Run, while the
 chat is idle, has no draft and no goal. The project's `settings/pass-suggestions.json`
 holds only the suggestion's state: Later snoozes it for seven days, and Dismiss
-hides it until a `lastRun` later than the dismissal. The suggestion offers the
-pass's runs but Deep and never starts one itself. No pass ever runs
+hides it until a `lastRun` later than the dismissal. The suggestion never
+starts a pass itself. No pass ever runs
 by itself: only a run's button and a typed request start one. A finished plan's
 Review and Deslop sends Genesis's `sinceBase` requests for those two passes (the
 changes since the after-plan base), recorded only as the coverage proof above

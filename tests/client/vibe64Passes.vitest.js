@@ -170,48 +170,102 @@ it("nothing runs a pass by itself: a suggestion, a finished turn and an opened l
   expect(send).not.toHaveBeenCalled();
 });
 
-it("each pass offers Genesis's Deep run with its size, sends it verbatim and says what it costs", async () => {
+it("Passes never offers Genesis's deep run: Run covers each pass's changes since it last ran, or the full codebase", async () => {
   const { state, send } = passes();
   const menu = mount(Vibe64PassesMenu, { passes: state });
-  for (const pass of menu.list) {
-    const deep = pass.runs.find(({ id }) => id === "deep");
-    expect(deep.label).toBe("Deep (212 files, 18,450 lines)");
-    await menu.start(pass, deep);
-    expect(send).toHaveBeenLastCalledWith({ message: deep.request, genesisTask: pass.id, passRun: "deep", submissionKind: "send" });
+  expect(menu.DEEP_NOTE, "no word about deep").toBeUndefined();
+  for (const scope of ["since-last", "whole"]) {
+    menu.selected = ["security-pass"];
+    menu.openRun();
+    menu.scope = scope;
+    await menu.runChosen();
   }
-  expect(send.mock.calls.find(([input]) => input.genesisTask === "security-pass")[0].message).toBe("Security pass the whole app deeply.");
-  expect(menu.DEEP_NOTE).toBe("Deep reads every file: much slower, and it uses far more of your AI's allowance.");
-  expect(menu.runHint(menu.list[0].runs.find(({ id }) => id === "deep"))).toBe(`Deep (212 files, 18,450 lines). ${menu.DEEP_NOTE}`);
+  expect(send.mock.calls.map(([input]) => input.passRun), "a pass that never ran covers the whole app either way").toEqual(["whole", "whole"]);
+  expect(send.mock.calls.some(([input]) => input.passRun === "deep")).toBe(false);
 });
 
-it("Several passes runs the ticked passes in Genesis's order, with one run all of them offer; nothing ticked sends nothing", async () => {
+it("passes are selected as emails are: a line or its tick selects it, Select all selects every pass that runs with others", () => {
+  const { state } = passes();
+  const menu = mount(Vibe64PassesMenu, { passes: state });
+  expect(menu.selected, "none until the person selects them").toEqual([]);
+  const review = menu.list.find(({ id }) => id === "review");
+  menu.toggle(review);
+  expect(menu.selected).toEqual(["review"]);
+  menu.toggle(review);
+  expect(menu.selected).toEqual([]);
+  menu.toggleAll();
+  expect(menu.selected).toEqual(menu.runnable);
+  expect(menu.allSelected).toBe(true);
+  expect(menu.runnable, "Select all leaves out the passes that run only on their own").toEqual(GENESIS_MASTER_PASS.passes);
+  menu.toggleAll();
+  expect(menu.selected, "with all selected, the bar's tick clears them").toEqual([]);
+  menu.toggle(review);
+  menu.toggleAll();
+  expect(menu.selected, "with some selected, as in a mail list, it clears them too").toEqual([]);
+  expect(menu.allSelected).toBe(false);
+});
+
+it("Run asks what one pass covers: since it last ran by default, else the full codebase; never ran says it covers everything", async () => {
   const quality = GENESIS_PASSES.find(({ id }) => id === "quality-pass");
   const since = { id: "since-last", label: "Since last completed (abc1234, 3 commits)", request: "Quality pass: the changes since commit abc1234, judged against the whole app." };
-  mocks.resource.data.value.passes = listed({ "quality-pass": { lastRun: new Date().toISOString(), runs: [...quality.runs, since] } });
+  const lastRun = new Date().toISOString();
+  mocks.resource.data.value.passes = listed({ "quality-pass": { lastRun, commitsSince: 3, runs: [...quality.runs, since] } });
   const { state, send } = passes();
   const menu = mount(Vibe64PassesMenu, { passes: state });
-  expect(menu.ticked, "none until the person ticks them").toEqual([]);
-  expect(menu.SERIES_NOTE).toBe("Tick passes, then choose one run for all of them. They run one after another in one request.");
-  expect(state.order.value).toEqual(GENESIS_MASTER_PASS.passes);
-  menu.ticked = ["quality-pass"];
-  expect(menu.seriesRuns.map(({ id }) => id)).toEqual(["whole", "since-last", "deep"]);
-  menu.ticked = ["deslop", "ux-pass", "quality-pass"];
-  expect(menu.seriesRuns.map(({ id }) => id), "Since last completed only when every ticked pass offers it").toEqual(["whole", "deep"]);
+  menu.toggle(menu.list.find(({ id }) => id === "quality-pass"));
   menu.opened = true;
-  await menu.startSeries("deep");
-  expect(send).toHaveBeenLastCalledWith({ message: "Run Quality pass, User experience pass and Deslop deeply.",
-    passes: ["quality-pass", "ux-pass", "deslop"], passRun: "deep", submissionKind: "send" });
-  expect(menu.opened).toBe(false);
+  menu.openRun();
+  expect([menu.choosing, menu.scope, menu.runTitle, menu.runSubtitle]).toEqual([true, "since-last", "Run Quality pass", ""]);
+  const date = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(new Date(lastRun));
+  expect(menu.sinceLastNote).toBe(`Its changes since ${date} · 3 commits since.`);
+  await menu.runChosen();
+  expect(send).toHaveBeenLastCalledWith({ message: since.request, genesisTask: "quality-pass", passRun: "since-last", submissionKind: "send" });
+  expect([menu.opened, menu.choosing, menu.selected], "the dialog and the list close, the selection clears").toEqual([false, false, []]);
+
+  menu.toggle(menu.list.find(({ id }) => id === "quality-pass"));
+  menu.openRun();
+  menu.scope = "whole";
+  await menu.runChosen();
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ genesisTask: "quality-pass", passRun: "whole" }));
+
+  menu.toggle(menu.list.find(({ id }) => id === "deslop"));
+  menu.openRun();
+  expect(menu.sinceLastNote).toBe("It has never run here, so this covers the full codebase.");
+  await menu.runChosen();
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ genesisTask: "deslop", passRun: "whole" }));
+});
+
+it("several selected passes run one after another in Genesis's order; the dialog names those that never ran", async () => {
+  mocks.resource.data.value.passes = listed({ "quality-pass": { lastRun: new Date().toISOString() }, "ux-pass": { lastRun: new Date().toISOString() } });
+  const { state, send } = passes();
+  const menu = mount(Vibe64PassesMenu, { passes: state });
+  expect(state.order.value).toEqual(GENESIS_MASTER_PASS.passes);
+  menu.selected = ["deslop", "ux-pass", "quality-pass"];
+  menu.opened = true;
+  menu.openRun();
+  expect(menu.runTitle).toBe("Run 3 passes");
+  expect(menu.runSubtitle).toBe("Quality pass, User experience pass and Deslop, one after another.");
+  expect(menu.sinceLastNote).toBe("Each pass covers its changes since it last ran; Deslop never ran, so it covers the full codebase.");
+  await menu.runChosen();
+  expect(send).toHaveBeenLastCalledWith({ message: "Run Quality pass, User experience pass and Deslop since their last completed run.",
+    passes: ["quality-pass", "ux-pass", "deslop"], passRun: "since-last", submissionKind: "send" });
+  expect([menu.opened, menu.choosing, menu.selected]).toEqual([false, false, []]);
+  menu.selected = ["deslop", "review", "quality-pass"];
+  menu.openRun();
+  expect(menu.sinceLastNote).toBe("Each pass covers its changes since it last ran; Review and Deslop never ran, so they cover the full codebase.");
+  menu.selected = ["review", "data-pass"];
+  menu.openRun();
+  expect(menu.sinceLastNote).toBe("None of them has run here yet, so they cover the full codebase.");
+  menu.scope = "whole";
+  await menu.runChosen();
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ message: "Run Review and Data pass on the whole app.", passRun: "whole" }));
   expect(seriesMessage(["Review"], "since-last")).toBe("Run Review since their last completed run.");
-  expect(seriesMessage(["Review", "Data pass"], "whole")).toBe("Run Review and Data pass on the whole app.");
   send.mockClear();
-  menu.ticked = [];
-  await menu.startSeries("whole");
   expect(await state.runSeries([], "whole")).toBe(false);
   expect(send).not.toHaveBeenCalled();
 });
 
-it("the UI masterclass pass and the Visual identity run only when a person names them: from their own row, never in Run several", () => {
+it("the UI masterclass pass and the Visual identity run only when a person names them: alone, never with others", () => {
   for (const identity of [GENESIS_PASSES.find(({ id }) => id === "identity-pass"), EARLIER_GENESIS_IDENTITY_PASS]) {
     const master = identity.recommend.when === "on-request" ? GENESIS_MASTER_PASS : EARLIER_GENESIS_MASTER_PASS;
     mocks.resource.data.value = { ok: true, master: { passes: master.passes }, markDone: {}, recommendation: "",
@@ -219,11 +273,14 @@ it("the UI masterclass pass and the Visual identity run only when a person names
     const { state } = passes();
     const menu = mount(Vibe64PassesMenu, { passes: state });
     expect(menu.list.filter(menu.onlyWhenNamed).map(({ id }) => id)).toEqual(["identity-pass", "ui-masterclass-pass"]);
-    expect(menu.ONLY_WHEN_NAMED_NOTE).toBe("Runs only when you ask for it by name: never in Run several.");
+    expect(menu.ONLY_WHEN_NAMED_NOTE).toBe("Runs only when you ask for it by name, on its own: never with other passes.");
     for (const id of ["identity-pass", "ui-masterclass-pass"]) {
-      expect(menu.list.find((pass) => pass.id === id).runs.map((passRun) => passRun.id), "its own row runs it").toEqual(["whole", "deep"]);
+      menu.selected = [id];
+      expect(menu.soloNote, "alone it runs").toBe("");
     }
-    expect(menu.runnable, "Run several runs Genesis's Master pass order, which leaves them out").toEqual(GENESIS_MASTER_PASS.passes);
+    menu.selected = ["review", "ui-masterclass-pass"];
+    expect(menu.soloNote).toBe("UI masterclass pass runs only on its own: select it alone to run it.");
+    expect(menu.runnable, "Select all runs Genesis's Master pass order, which leaves them out").toEqual(GENESIS_MASTER_PASS.passes);
   }
 });
 
@@ -261,13 +318,15 @@ it("Mark done shows only on the passes the server proved covered, records them t
   expect(send).not.toHaveBeenCalled();
 });
 
-it("a suggestion offers the pass's ordinary runs; its deep run stays in Passes beside its cost", () => {
+it("a suggestion offers one Run, since the pass last completed or the full codebase, never its deep run", () => {
   mocks.resource.data.value = { ok: true, recommendation: "quality-pass", master: null,
     passes: listed({ "quality-pass": { lastRun: new Date(Date.now() - 18 * 24 * 60 * 60 * 1000).toISOString(), commitsSince: 42 } }) };
   const { state } = passes();
   const suggestion = mount(Vibe64PassSuggestion, { passes: state, pass: state.recommendation.value });
   expect(state.recommendation.value.runs.map(({ id }) => id)).toEqual(["whole", "deep"]);
-  expect(suggestion.runs.map(({ id }) => id)).toEqual(["whole"]);
+  expect(suggestion.usualRun.id, "this listing offers no since-last run, so Run covers the full codebase").toBe("whole");
+  const since = { ...state.recommendation.value, runs: [...state.recommendation.value.runs, { id: "since-last", label: "Since", request: "Since." }] };
+  expect(mount(Vibe64PassSuggestion, { passes: state, pass: since }).usualRun.id).toBe("since-last");
   expect(state.order.value, "a read without Genesis's order keeps its list order, without the Visual identity, run only when named")
     .toEqual(GENESIS_PASSES.filter(({ id }) => id !== "identity-pass").map(({ id }) => id));
 });

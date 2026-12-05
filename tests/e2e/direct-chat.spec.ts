@@ -669,25 +669,23 @@ test.describe("direct chat", () => {
           await page.goto(`${BASE_URL}${DASHBOARD_PATH}/env`);
           const suggestion = page.getByRole("status").filter({ hasText: "Your app has changed a lot since Quality pass was last completed. Run it again?" });
           await expect(suggestion).toContainText("42 commits in 25 days.");
-          for (const label of ["Whole app", "Since last completed (abc1234, 42 commits)"]) {
-            await expect(suggestion.getByRole("button", { name: `Run Quality pass: ${label}`, exact: true })).toHaveText(label);
-          }
+          // One Run, since the pass last completed: no Whole app or Deep beside it.
+          await expect(suggestion.getByRole("button")).toHaveText(["Run", "Later", "Dismiss"]);
+          await expect(suggestion.getByRole("button", { name: "Run Quality pass", exact: true })).toBeEnabled();
           const row = page.locator(".studio-autopilot__composer-actions:visible");
           expect(await row.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
           await page.screenshot({ path: testInfo.outputPath(`passes-suggestion-${viewport.width}-${theme}.png`), animations: "disabled" });
 
           await page.getByRole("button", { name: "Passes", exact: true }).click();
           const list = page.getByRole("dialog", { name: "Passes" });
-          for (const pass of passes) {
-            for (const passRun of pass.runs) {
-              await expect(list.getByRole("button", { name: `Run ${pass.title}: ${passRun.label}`, exact: true })).toBeEnabled();
-            }
-          }
-          await expect(list.getByRole("button", { name: /^Run Data pass: Since/u })).toHaveCount(0);
+          // A tick per pass and no run on its line: Whole and Deep are gone, and Run is one button for those selected.
+          await expect(list.locator(".vibe64-passes__list").getByRole("button", { name: /^Run /u })).toHaveCount(0);
+          for (const pass of passes) await expect(list.getByRole("checkbox", { name: `Select ${pass.title}`, exact: true })).toBeEnabled();
+          await expect(list.getByText(/\bDeep\b|Run several/u)).toHaveCount(0);
           await expect(list).toContainText("Never completed");
-          const date = await page.evaluate((iso) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(iso)),
+          const date = await page.evaluate((iso) => new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(new Date(iso)),
             String(passes.find(({ id }) => id === "quality-pass")?.lastRun));
-          await expect(list).toContainText(`Last completed: ${date} · 42 commits since`);
+          await expect(list).toContainText(`Last: ${date} · 42 commits since`);
           await expect(list).toBeInViewport();
           await page.screenshot({ path: testInfo.outputPath(`passes-list-${viewport.width}-${theme}.png`), animations: "disabled" });
           if (viewport.phone) {
@@ -703,7 +701,16 @@ test.describe("direct chat", () => {
           expect(hintRealtime.state.messages).toHaveLength(0);
 
           await page.getByRole("button", { name: "Passes", exact: true }).click();
-          await list.getByRole("button", { name: "Run Quality pass: Since last completed (abc1234, 42 commits)", exact: true }).click();
+          // Select a pass as an email is selected, then Run: the dialog's default is since it last ran.
+          await list.getByText("Quality pass", { exact: true }).click();
+          const bar = list.locator(".vibe64-passes__bar");
+          await expect(bar).toContainText("1 selected");
+          await bar.getByRole("button", { name: "Run", exact: true }).click();
+          const choose = page.getByRole("dialog", { name: "Run Quality pass" });
+          await expect(choose.getByRole("radio", { name: /Since it last ran/u })).toBeChecked();
+          await expect(choose.getByRole("radio", { name: /The full codebase/u })).not.toBeChecked();
+          await page.screenshot({ path: testInfo.outputPath(`passes-run-${viewport.width}-${theme}.png`), animations: "disabled" });
+          await choose.getByRole("button", { name: "Run", exact: true }).click();
           await expect.poll(() => hintRealtime.state.messages.length).toBe(1);
           const request = "Quality pass: the changes since commit abc1234, judged against the whole app.";
           expect(hintRealtime.state.messages[0]).toEqual(expect.objectContaining({ message: request, genesisTask: "quality-pass" }));
@@ -3130,7 +3137,7 @@ for (const width of [390, 1280]) {
   });
 
   // The owner's Passes list was "intollerable" (5 Dec 2026): a block of ticks and notes per pass. Now each pass is one
-  // line with its runs; its description waits behind its info button; Run several is closed until opened.
+  // line with a tick; its description waits behind its info button; the selected passes run from the bar's Run.
   test(`@passes-menu Passes is one line per pass, with no pass after a plan, and Mark done for what a plan's review covered, at ${width}px`, async ({ page }, info) => {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -3154,31 +3161,41 @@ for (const width of [390, 1280]) {
       const list = page.getByRole("dialog", { name: "Passes" });
       const rows = list.locator(".vibe64-passes__row");
       await expect(rows).toHaveCount(passes.length);
-      // One line each, every run a button on it, and nothing to tick for a plan.
+      // One line each, with a tick to select it and no run on the line; nothing for a plan.
       for (const row of await rows.all()) {
         expect((await row.boundingBox())!.height, await row.innerText()).toBeLessThanOrEqual(56);
         expect(await row.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       }
-      await expect(list.getByRole("checkbox")).toHaveCount(0);
-      await expect(list.getByText(/After a plan|Deeply/u)).toHaveCount(0);
-      await expect(list.getByRole("button", { name: /^Run Security pass: /u })).toHaveCount(GENESIS_PASSES.find(({ id }) => id === "security-pass")!.runs.length);
+      await expect(list.getByRole("checkbox")).toHaveCount(passes.length + 1);
+      await expect(list.getByText(/After a plan|Deeply|\bDeep\b|Run several/u)).toHaveCount(0);
+      await expect(list.locator(".vibe64-passes__list").getByRole("button", { name: /^Run /u })).toHaveCount(0);
       // The suggestion heads the list, with Later and Dismiss.
       const suggestion = list.locator(".vibe64-passes__suggestion");
       await expect(suggestion).toContainText("Quality pass is due");
       await expect(suggestion.getByRole("button", { name: "Later", exact: true })).toBeVisible();
       await expect(suggestion.getByRole("button", { name: "Dismiss", exact: true })).toBeVisible();
       // A pass's description, and that it runs only when named, are behind its info button.
-      const named = "Runs only when you ask for it by name: never in Run several.";
+      const named = "Runs only when you ask for it by name, on its own: never with other passes.";
       await expect(list.getByText(named, { exact: true })).toHaveCount(0);
       await list.getByRole("button", { name: "About UI masterclass pass", exact: true }).click();
       await expect(list.getByText(named, { exact: true })).toBeVisible();
       await list.getByRole("button", { name: "About UI masterclass pass", exact: true }).click();
       await expect(list.getByText(named, { exact: true })).toHaveCount(0);
-      // Run several is closed: its ticks show only once it is opened.
-      await list.getByText("Run several…", { exact: true }).click();
-      await expect(list.getByRole("checkbox").first()).toBeVisible();
-      await list.getByText("Run several…", { exact: true }).click();
-      await expect(list.getByRole("checkbox").first()).toBeHidden();
+      // Passes are selected as emails are; the bar's tick selects them all, or clears what is selected.
+      const bar = list.locator(".vibe64-passes__bar");
+      await expect(bar).toContainText("Select passes to run");
+      await list.getByText("Review", { exact: true }).click();
+      await list.getByRole("checkbox", { name: "Select Data pass", exact: true }).check();
+      await expect(bar).toContainText("2 selected");
+      await expect(bar.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+      await list.getByText("UI masterclass pass", { exact: true }).click();
+      await expect(list.getByText("UI masterclass pass runs only on its own: select it alone to run it.", { exact: true })).toBeVisible();
+      await expect(bar.getByRole("button", { name: "Run", exact: true })).toBeDisabled();
+      await list.getByRole("checkbox", { name: "Select all passes", exact: true }).click();
+      await expect(bar).toContainText("Select passes to run");
+      await list.getByRole("checkbox", { name: "Select all passes", exact: true }).click();
+      await expect(bar).toContainText(`${GENESIS_PASSES.filter(({ id }) => id !== "identity-pass").length} selected`);
+      await list.getByRole("checkbox", { name: "Select all passes", exact: true }).click();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath(`passes-menu-${width}.png`), animations: "disabled" });
       // Mark done: only Review and Deslop, which the plan's review covered; it records Review and the list reads again.
@@ -3367,7 +3384,7 @@ for (const width of [390, 1280]) {
       await page.getByRole("button", { name: "Passes", exact: true }).click();
       const list = page.getByRole("dialog", { name: "Passes" });
       // No pass runs after a plan: Passes has nothing to tick for it.
-      await expect(list.getByRole("button", { name: /^Run UI pass: /u }).first()).toBeVisible();
+      await expect(list.getByRole("checkbox", { name: "Select UI pass", exact: true })).toBeVisible();
       await expect(list.getByText(/After a plan/u)).toHaveCount(0);
       await page.getByRole("button", { name: "Close passes", exact: true }).click();
 

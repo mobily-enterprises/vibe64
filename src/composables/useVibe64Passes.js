@@ -28,6 +28,16 @@ import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
  */
 const runKey = (pass, passRun) => `${pass.id}:${passRun.id}`;
 
+/**
+ * The run a person's choice starts: since its last completed run when it has one, otherwise (and for "whole") the
+ * full codebase.
+ * @param {Vibe64Pass} pass
+ * @param {"since-last" | "whole"} scope
+ * @returns {Vibe64PassRun | null}
+ */
+const scopeRun = (pass, scope) => (scope === "since-last" && pass.runs.find(({ id }) => id === "since-last"))
+  || pass.runs.find(({ id }) => id === "whole") || null;
+
 const SERIES_WORDS = Object.freeze({ whole: "on the whole app", "since-last": "since their last completed run", deep: "deeply" });
 const titleList = (titles) => titles.length < 2 ? titles.join("") : `${titles.slice(0, -1).join(", ")} and ${titles.at(-1)}`;
 
@@ -204,4 +214,4 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
   };
 }
 
-export { runKey, seriesMessage, useVibe64Passes };
+export { runKey, scopeRun, seriesMessage, titleList, useVibe64Passes };

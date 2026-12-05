@@ -29,46 +29,59 @@ Select the checklist button (**Passes**) in the row under the main chat's
 message box. On a phone the list opens as a sheet from the bottom of the
 screen; on a wider screen it opens above the button.
 
-The list is compact: one line per pass, with its name and when it was last
-completed in this project, with the number of commits since then (**Last: 10
-Nov · 12 commits since**), or **Never completed**, then its info button and its
-run buttons. The info button (**About Deslop**, say) opens the pass's
-description, and why it can't run when it can't. Genesis keeps the date: it
-records it when the pass completes, in the project's own files, so it travels
-with the project and counts passes completed in any session.
+The list is compact: one line per pass, with a tick, its name and when it was
+last completed in this project, with the number of commits since then (**Last:
+10 Nov · 12 commits since**), or **Never completed**, then its info button. The
+info button (**About Deslop**, say) opens the pass's description, and why it
+can't run when it can't. Genesis keeps the date: it records it when the pass
+completes, in the project's own files, so it travels with the project and
+counts passes completed in any session.
 
-## Run a pass
+## Run passes
 
-Each line has a small button for each run Genesis offers for the pass; its
-tooltip gives Genesis's whole label:
+Select passes as you select emails: tick a pass, or click anywhere on its line.
+The selected lines are tinted, and the bar above the list says how many are
+selected (**3 selected**) with **Run**. The bar's own tick works as a mail
+list's: with nothing selected it selects every pass that can run with others
+(**Review**, **Test pass**, **Security pass**, **Data pass**, **Quality pass**,
+**Speed pass**, **User experience pass**, **UI pass** and **Deslop**); with
+any selected it clears the selection.
 
-- **Whole** runs the pass over the whole app: the project's own code and
-  screens in every part of it, never generated, vendored or dependency files.
-- **Since last** (**Since last completed (abc1234, 42 commits)**) appears once
-  the pass has completed and the commit that recorded it is still in the
-  project's history. It starts from the changes since that commit and judges
-  them against the whole app.
-- **Deep** (**Deep (212 files, 18,450 lines)**) runs the pass over the whole
-  app item by item: the AI writes a checklist of every file of the project's
-  own code and everything the pass adds, reads each one in full and ticks it
-  only with evidence you can check. One note under the list says **Deep reads
-  every file: much slower, and it uses far more of your AI's allowance.**
+Select **Run**. A small dialog asks what the run covers:
+
+- **Since it last ran**, chosen already: each pass covers the changes since it
+  last completed in this project, judged against the whole app. A pass that has
+  never completed here covers the full codebase, and the dialog says so: **It
+  has never run here, so this covers the full codebase.** for one pass, or names
+  the ones that never ran when you selected several (**None of them has run
+  here yet, so they cover the full codebase.** when none has).
+- **The full codebase**: every file of the app, as it is now: the project's own
+  code and screens in every part of it, never generated, vendored or dependency
+  files.
+
+Select **Run** in the dialog, or **Cancel**. The dialog and the list close and
+main chat sends the request as your message. One selected pass sends the
+request Genesis writes for it, such as **Deslop the whole app.** Several
+selected send a message such as **Run Security pass, Data pass and Deslop since
+their last completed run.**, and the passes run one after another, in Genesis's
+order, each to the end before the next, in one request of their own.
+
+**Visual identity** and the **UI masterclass pass** run only on their own: select
+one alone and **Run** it. Selected with other passes, the bar says **UI
+masterclass pass runs only on its own: select it alone to run it.**, and Run is
+unavailable (their info says **Runs only when you ask for it by name, on its
+own: never with other passes.**).
 
 When the project has connected repositories (**Project settings → Connected
 repositories**), every run covers this session's own copies of them too, at
-`../connected/<name>`: a whole-app or section run reads and fixes the code
-there that the app is built from, a run over changes reads the changes made
-there as well, and the pass's final reply says which repositories it covered.
-A Deep run's file and line count, and its checklist, take in those copies'
-files too, once the project's Genesis is one that counts them.
+`../connected/<name>`: a full-codebase or section run reads and fixes the code
+there that the app is built from, a run since the last one reads the changes
+made there as well, and the pass's final reply says which repositories it
+covered.
 
-Select a run. The list closes and main chat sends that run's own request,
-which Genesis writes, as your message, such as **Deslop the whole app.** It
-runs as a request of its own on your **Senior** model (a **Custom** chat's on
-its Custom model); it doesn't change your chat mode, and it never touches an
-open plan. A **Whole** or **Since last** run never commits, pushes or
-publishes; a **Deep** run commits its own work in small commits and never
-pushes or publishes. Save its work as usual, or let **Automatically save
+A pass runs as a request of its own on your **Senior** model (a **Custom**
+chat's on its Custom model); it doesn't change your chat mode, and it never
+touches an open plan. Save its work as usual, or let **Automatically save
 changes** save it once the work is finished.
 
 You can also type a pass in main chat: **Deslop**, or **UI pass: the bookings
@@ -81,11 +94,11 @@ into a running turn is a steer, never a pass.
 In a lesson or **Fix it with AI**, typing **Deslop** or **UI pass** works on
 your own changes for the current task, in its own turn.
 
-Genesis records a pass as completed only after a **Whole**, **Since last** or
-**Deep** run of it finishes; a pass over a section of the app is not recorded
-as the pass.
+Genesis records a pass as completed only after a run of it over the full
+codebase or since its last run finishes; a pass over a section of the app is
+not recorded as the pass.
 
-The run buttons are unavailable while:
+**Run** is unavailable while:
 
 - the AI is working: the list says **A pass starts when the AI is idle.
   Wait for the current turn to finish, or stop it.**
@@ -93,26 +106,8 @@ The run buttons are unavailable while:
   Continue it above the message box, or cancel it in Goal, first.**
 
 If a pass is refused anyway, for example because a turn started at the same
-moment, the list shows the reason. Nothing starts; select the run again once
+moment, the dialog shows the reason. Nothing starts; select **Run** again once
 the chat is free.
-
-## Run several passes
-
-**Run several…**, under the list, is closed until you open it. It holds a tick
-for each pass, in Genesis's order: **Review**, **Test pass**, **Security
-pass**, **Data pass**, **Quality pass**, **Speed pass**, **User experience
-pass**, **UI pass** and **Deslop**, none ticked when the list opens. **Visual
-identity** and the **UI masterclass pass** are not among them: they run only
-when you name them, from their own lines or in a message (their info says
-**Runs only when you ask for it by name: never in Run several.**). Its buttons
-are **Whole app**, **Since last** (only when every ticked pass offers it) and
-**Deep**, and it says **Tick passes, then choose one run for all of them. They
-run one after another in one request.**
-
-Select a run. Main chat sends a message such as **Run Security pass, Data pass
-and Deslop deeply.**, and the passes run one after another, each to the end
-before the next, in one request of their own. A pass that never completed
-takes the whole app for **Since last**.
 
 ## Mark Review and Deslop done after a plan
 
@@ -158,8 +153,8 @@ again? 42 commits in 25 days.**, or **Data pass has never been completed on
 this app. Run it? 64 commits so far.** It appears only while the chat is
 idle: no turn running, no goal, and nothing typed in the message box. One
 pass is suggested at a time, and the same pass heads the Passes list in a
-suggestion row, **Quality pass is due**, with **Run** (its **Since last** run
-when it has one, otherwise **Whole**), **Later** and **Dismiss**.
+suggestion row, **Quality pass is due**, with **Run** (since its last run when
+it has one, otherwise the full codebase), **Later** and **Dismiss**.
 
 Each pass has an interval, from Genesis's advice on when to run it:
 
@@ -175,9 +170,9 @@ first; otherwise the one most overdue for its interval is suggested.
 **Visual identity** and the **UI masterclass pass**, which Genesis runs only
 when you ask for them by name, are never suggested.
 
-- Each run button, such as **Whole app**, starts the pass exactly as that
-  run does in the list. A suggestion never offers the **Deep** run: open the
-  Passes list for it, where its cost is shown.
+- **Run** starts the pass since its last completed run, or over the full
+  codebase when it has never completed, as the Passes list's **Since it last
+  ran** does.
 - **Later** hides the suggestion for a week.
 - **Dismiss** hides it until that pass runs and completes again.
 
@@ -192,7 +187,7 @@ any other message.
 
 ## Ask Colleague
 
-Colleague can explain the passes, their runs (Deep included), Run several, a
+Colleague can explain the passes, selecting and running them, a
 plan's steps and its Review and Deslop, Mark done and how suggestions work. It
 can start passes for you by sending them to main chat, one or several with a
 run, each as a request of its own, and it can press the plan's **Continue** at

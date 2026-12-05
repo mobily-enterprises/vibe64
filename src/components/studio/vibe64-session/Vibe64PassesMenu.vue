@@ -34,10 +34,10 @@
           <span class="text-body-small vibe64-passes__name">{{ suggested.title }} is due</span>
           <v-btn
             v-if="suggestedRun"
+            v-pending="passes.starting.value === runKey(suggested, suggestedRun)"
             :aria-label="`Run ${suggested.title}: ${suggestedRun.label}`"
             color="primary"
-            :disabled="runBlocked"
-            :loading="passes.starting.value === runKey(suggested, suggestedRun)"
+            :disabled="runBlocked && passes.starting.value !== runKey(suggested, suggestedRun)"
             size="x-small"
             variant="tonal"
             @click="start(suggested, suggestedRun)"
@@ -52,124 +52,131 @@
           <v-btn size="small" variant="text" @click="passes.reload()">Retry</v-btn>
         </v-alert>
         <v-skeleton-loader v-else-if="!list.length" type="list-item@6" />
-        <ul v-else class="vibe64-passes__list">
-          <li v-for="pass in list" :key="pass.id" class="vibe64-passes__row">
-            <div class="vibe64-passes__line">
-              <div class="vibe64-passes__text">
-                <span class="text-body-medium vibe64-passes__name">{{ pass.title }}</span>
-                <span class="text-label-small vibe64-passes__muted">{{ lastRunLabel(pass) }}</span>
-              </div>
-              <v-btn
-                :aria-controls="`vibe64-pass-about-${pass.id}`"
-                :aria-expanded="String(about === pass.id)"
-                :aria-label="`About ${pass.title}`"
-                :icon="about === pass.id ? '$collapse' : '$info'"
-                size="x-small"
-                variant="text"
-                @click="about = about === pass.id ? '' : pass.id"
-              />
-              <div class="vibe64-passes__runs">
+        <template v-else>
+          <!-- Select passes as you select emails, then run them: one selected runs as itself, several one after another. -->
+          <div class="vibe64-passes__bar" :class="{ 'vibe64-passes__bar--selecting': selected.length > 0 }">
+            <v-checkbox-btn
+              aria-label="Select all passes"
+              class="vibe64-passes__check"
+              density="compact"
+              :disabled="!runnable.length"
+              :indeterminate="selected.length > 0 && !allSelected"
+              :model-value="allSelected"
+              @update:model-value="toggleAll()"
+            />
+            <span class="text-label-large vibe64-passes__count" role="status">
+              {{ selected.length ? `${selected.length} selected` : "Select passes to run" }}
+            </span>
+            <template v-if="selected.length">
+              <v-btn color="primary" :disabled="runBlocked || Boolean(soloNote)" size="small" variant="flat" @click="openRun()">Run</v-btn>
+            </template>
+          </div>
+          <p v-if="soloNote" class="text-body-small vibe64-passes__muted vibe64-passes__note" role="status">{{ soloNote }}</p>
+          <ul class="vibe64-passes__list" aria-label="Passes to run">
+            <li
+              v-for="pass in list"
+              :key="pass.id"
+              class="vibe64-passes__row"
+              :class="{ 'vibe64-passes__row--selected': selected.includes(pass.id), 'vibe64-passes__row--off': !pass.runs.length }"
+            >
+              <div class="vibe64-passes__line" @click="toggle(pass)">
+                <v-checkbox-btn
+                  v-model="selected"
+                  :aria-label="`Select ${pass.title}`"
+                  class="vibe64-passes__check"
+                  density="compact"
+                  :disabled="!pass.runs.length"
+                  :value="pass.id"
+                  @click.stop
+                />
+                <div class="vibe64-passes__text">
+                  <span class="text-body-medium vibe64-passes__name">{{ pass.title }}</span>
+                  <span class="text-label-small vibe64-passes__muted">{{ lastRunLabel(pass) }}</span>
+                </div>
                 <v-btn
                   v-if="markDone(pass)"
+                  v-pending="marking(pass)"
                   :aria-label="`Mark ${pass.title} done`"
-                  :disabled="markBlocked"
-                  :loading="marking(pass)"
-                  size="x-small"
+                  :disabled="markBlocked && !marking(pass)"
+                  size="small"
                   variant="text"
-                  @click="passes.markPassesDone([pass.id])"
+                  @click.stop="passes.markPassesDone([pass.id])"
                 >
                   Mark done
                 </v-btn>
-                <v-tooltip v-for="passRun in pass.runs" :key="passRun.id" :text="runHint(passRun)" location="top" max-width="320">
-                  <template #activator="{ props: tooltip }">
-                    <v-btn
-                      v-bind="tooltip"
-                      :aria-label="`Run ${pass.title}: ${passRun.label}`"
-                      color="primary"
-                      :disabled="runBlocked"
-                      :loading="passes.starting.value === runKey(pass, passRun)"
-                      size="x-small"
-                      variant="tonal"
-                      @click="start(pass, passRun)"
-                    >
-                      {{ RUN_LABELS[passRun.id] || passRun.label }}
-                    </v-btn>
-                  </template>
-                </v-tooltip>
+                <v-btn
+                  :aria-controls="`vibe64-pass-about-${pass.id}`"
+                  :aria-expanded="String(about === pass.id)"
+                  :aria-label="`About ${pass.title}`"
+                  :icon="about === pass.id ? '$collapse' : '$info'"
+                  size="x-small"
+                  variant="text"
+                  @click.stop="about = about === pass.id ? '' : pass.id"
+                />
               </div>
-            </div>
-            <div v-if="about === pass.id" :id="`vibe64-pass-about-${pass.id}`" class="text-body-small vibe64-passes__muted vibe64-passes__about">
-              <p>{{ pass.description }}</p>
-              <p v-if="pass.unavailable && !passes.unavailable.value">{{ pass.unavailable }}</p>
-              <p v-if="onlyWhenNamed(pass)">{{ ONLY_WHEN_NAMED_NOTE }}</p>
-            </div>
-          </li>
-        </ul>
-        <!-- Several passes, one run for all of them: closed until opened. -->
-        <details v-if="runnable.length > 1" class="vibe64-passes__series">
-          <summary class="text-body-medium">Run several…</summary>
-          <fieldset class="vibe64-passes__ticks">
-            <legend class="text-label-small vibe64-passes__muted">{{ SERIES_NOTE }}</legend>
-            <v-checkbox
-              v-for="id in runnable"
-              :key="id"
-              v-model="ticked"
-              class="vibe64-passes__tick"
-              density="compact"
-              hide-details
-              :label="titleOf(id)"
-              :value="id"
-            />
-          </fieldset>
-          <div class="vibe64-passes__runs">
-            <v-btn
-              v-for="seriesRun in seriesRuns"
-              :key="seriesRun.id"
-              :aria-label="`Run the ticked passes: ${seriesRun.label}`"
-              color="primary"
-              :disabled="runBlocked || !ticked.length"
-              :loading="passes.starting.value === `series:${seriesRun.id}`"
-              size="x-small"
-              variant="tonal"
-              @click="startSeries(seriesRun.id)"
-            >
-              {{ seriesRun.label }}
-            </v-btn>
-          </div>
-        </details>
-        <p v-if="list.some((pass) => pass.runs.some(({ id }) => id === 'deep'))" class="text-label-small vibe64-passes__muted vibe64-passes__note">
-          {{ DEEP_NOTE }}
-        </p>
+              <div v-if="about === pass.id" :id="`vibe64-pass-about-${pass.id}`" class="text-body-small vibe64-passes__muted vibe64-passes__about">
+                <p>{{ pass.description }}</p>
+                <p v-if="pass.unavailable && !passes.unavailable.value">{{ pass.unavailable }}</p>
+                <p v-if="onlyWhenNamed(pass)">{{ ONLY_WHEN_NAMED_NOTE }}</p>
+              </div>
+            </li>
+          </ul>
+        </template>
       </div>
     </v-card>
+    <!-- Run asks one thing: since each pass last ran (the default), or the full codebase. -->
+    <v-dialog v-model="choosing" max-width="400">
+      <v-card :title="runTitle" :subtitle="runSubtitle" rounded="lg">
+        <v-card-text class="pt-2">
+          <v-radio-group v-model="scope" class="vibe64-passes__scope" density="compact" hide-details>
+            <v-radio value="since-last">
+              <template #label>
+                <span class="vibe64-passes__option">
+                  <span class="text-body-large">Since it last ran</span>
+                  <span class="text-body-small vibe64-passes__muted">{{ sinceLastNote }}</span>
+                </span>
+              </template>
+            </v-radio>
+            <v-radio value="whole">
+              <template #label>
+                <span class="vibe64-passes__option">
+                  <span class="text-body-large">The full codebase</span>
+                  <span class="text-body-small vibe64-passes__muted">Every file of the app, as it is now.</span>
+                </span>
+              </template>
+            </v-radio>
+          </v-radio-group>
+          <v-alert v-if="passes.error.value" class="mt-2" density="compact" type="error" variant="tonal">{{ passes.error.value }}</v-alert>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="choosing = false">Cancel</v-btn>
+          <v-btn v-pending="Boolean(passes.starting.value)" color="primary" :disabled="Boolean(blockedReason)" variant="flat" @click="runChosen()">
+            Run
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </component>
 </template>
 
 <script setup>
-// The chat's Passes: one line per pass Genesis offers, with when it last completed in this project and a small button
-// for each run Genesis offers (Whole, Since last, Deep); its description, and why it can't run, behind its info button.
-// The one pass suggested now heads the list with Run, Later and Dismiss. Review and Deslop show Mark done when a
-// finished plan's Review and Deslop covered exactly their changes since their last recorded run. Run several… holds a
-// tick for each pass and one run for all of them. Every run is a request of its own: a pass never joins a plan.
+// The chat's Passes: one line per pass Genesis offers, with when it last completed in this project, a tick to select
+// it and an info button for its description and why it can't run. Selected passes, as emails are selected, run from
+// the bar above the list: its Run asks whether they cover their changes since each last ran (the default; a pass that
+// never ran covers the full codebase) or the full codebase. One selected runs as itself, several one after another in
+// one request. Genesis's deep run is never offered here. The one pass
+// suggested now heads the list with Run, Later and Dismiss. Review and Deslop show Mark done when a finished plan's
+// Review and Deslop covered exactly their changes since their last recorded run. Every run is a request of its own: a
+// pass never joins a plan.
 import { computed, ref, watch } from "vue";
 import { useDisplay } from "vuetify";
 import { VBottomSheet, VMenu } from "vuetify/components";
 import { passRunsOnlyWhenNamed } from "@local/vibe64-runtime/shared/assistantFinishing";
-import { runKey } from "@/composables/useVibe64Passes.js";
+import { runKey, scopeRun, titleList } from "@/composables/useVibe64Passes.js";
 
 const runDate = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
-// A deep run reads every file: said once, under the list.
-const DEEP_NOTE = "Deep reads every file: much slower, and it uses far more of your AI's allowance.";
-const SERIES_NOTE = "Tick passes, then choose one run for all of them. They run one after another in one request.";
-const ONLY_WHEN_NAMED_NOTE = "Runs only when you ask for it by name: never in Run several.";
-// Genesis's labels carry their size and commit; the buttons keep a word each, and their tooltips the rest.
-const RUN_LABELS = Object.freeze({ whole: "Whole", "since-last": "Since last", deep: "Deep" });
-// The runs several passes can share, in the order the list offers them.
-const SERIES_RUNS = Object.freeze([
-  { id: "whole", label: "Whole app" },
-  { id: "since-last", label: "Since last" },
-  { id: "deep", label: "Deep" }
-]);
+const ONLY_WHEN_NAMED_NOTE = "Runs only when you ask for it by name, on its own: never with other passes.";
 
 const props = defineProps({
   passes: { type: /** @type {import("vue").PropType<import("@/types.js").Vibe64Passes>} */ (Object), required: true },
@@ -182,9 +189,8 @@ const opened = ref(false);
 const about = ref("");
 const list = computed(() => props.passes.passes.value);
 const suggested = computed(() => props.passes.recommendation.value);
-// The suggested pass's usual run: since its last completed run when it has one, otherwise the whole app.
-const suggestedRun = computed(() => suggested.value?.runs.find(({ id }) => id === "since-last") ||
-  suggested.value?.runs.find(({ id }) => id === "whole") || null);
+// The suggested pass's usual run: since its last completed run when it has one, otherwise the full codebase.
+const suggestedRun = computed(() => suggested.value && scopeRun(suggested.value, "since-last"));
 // Run waits while the AI works and while another run is being sent.
 const runBlocked = computed(() => Boolean(props.blockedReason) || Boolean(props.passes.starting.value));
 const onlyWhenNamed = (pass) => passRunsOnlyWhenNamed(pass);
@@ -192,18 +198,71 @@ const markDone = (pass) => Boolean(props.passes.markDone.value?.[pass.id]);
 // Mark done waits while the AI works, as the server refuses it then, and while another change to the list is pending.
 const markBlocked = computed(() => Boolean(props.blockedReason) || Boolean(props.passes.changing.value));
 const marking = (pass) => props.passes.changing.value === `done:${pass.id}`;
-// The passes Run several can run, in Genesis's order: none until the person ticks them.
+// The passes that run together, in Genesis's order: Select all selects these.
 const runnable = computed(() => props.passes.order.value.filter((id) => list.value.some((pass) => pass.id === id && pass.runs.length)));
-const ticked = ref(/** @type {string[]} */ ([]));
-watch(() => runnable.value.join(","), () => {
-  ticked.value = ticked.value.filter((id) => runnable.value.includes(id));
+// The selected passes' ids, none until the person selects them.
+const selected = ref(/** @type {string[]} */ ([]));
+watch(() => list.value.map((pass) => `${pass.id}:${pass.runs.length}`).join(","), () => {
+  selected.value = selected.value.filter((id) => list.value.some((pass) => pass.id === id && pass.runs.length));
 });
-// Whole app always; Since last and Deep when every ticked pass offers them.
-const seriesRuns = computed(() => SERIES_RUNS.filter(({ id }) => id === "whole" ||
-  ticked.value.every((ticks) => list.value.find((pass) => pass.id === ticks)?.runs.some((passRun) => passRun.id === id))));
+const allSelected = computed(() => runnable.value.length > 0 && runnable.value.every((id) => selected.value.includes(id)));
+const selectedPasses = computed(() => list.value.filter((pass) => selected.value.includes(pass.id)));
+// A pass that runs only when named runs on its own: with others selected, the bar says so and runs nothing.
+const soloNote = computed(() => {
+  const solo = selectedPasses.value.length > 1 && selectedPasses.value.find(onlyWhenNamed);
+  return solo ? `${solo.title} runs only on its own: select it alone to run it.` : "";
+});
+// Run's dialog: open, and what the run covers, since each pass last ran unless the person picks the full codebase.
+const choosing = ref(false);
+const scope = ref(/** @type {"since-last" | "whole"} */ ("since-last"));
+const neverRun = computed(() => ordered(selectedPasses.value).filter((pass) => !pass.lastRun));
+const runTitle = computed(() => (selectedPasses.value.length === 1 ? `Run ${selectedPasses.value[0].title}` : `Run ${selectedPasses.value.length} passes`));
+const runSubtitle = computed(() => (selectedPasses.value.length > 1
+  ? `${titleList(ordered(selectedPasses.value).map(({ title }) => title))}, one after another.` : ""));
+// What Since it last ran covers: a pass that never ran covers the full codebase, and says so.
+const sinceLastNote = computed(() => {
+  if (selectedPasses.value.length === 1) {
+    const [pass] = selectedPasses.value;
+    return pass.lastRun ? `Its changes since ${lastRunLabel(pass).replace(/^Last: /u, "")}.` : `It has never run here, so this covers the full codebase.`;
+  }
+  if (!neverRun.value.length) return "Each pass covers its changes since it last ran.";
+  if (neverRun.value.length === selectedPasses.value.length) return "None of them has run here yet, so they cover the full codebase.";
+  return `Each pass covers its changes since it last ran; ${titleList(neverRun.value.map(({ title }) => title))} never ran, `
+    + `so ${neverRun.value.length === 1 ? "it covers" : "they cover"} the full codebase.`;
+});
 
-/** @param {string} id */
-const titleOf = (id) => list.value.find((pass) => pass.id === id)?.title || id;
+/** Passes in Genesis's order, as several run. */
+function ordered(passList) {
+  const order = props.passes.order.value;
+  return [...passList].sort((a, b) => (order.indexOf(a.id) + 1 || Infinity) - (order.indexOf(b.id) + 1 || Infinity));
+}
+
+function openRun() {
+  scope.value = "since-last";
+  choosing.value = true;
+}
+
+/**
+ * Runs the selected passes over what the dialog chose. One pass runs Genesis's own request for it: since its last run, or
+ * the whole app when it never ran or the full codebase is chosen. Several run one after another in one request.
+ */
+async function runChosen() {
+  if (selectedPasses.value.length > 1) return startSeries(scope.value);
+  const [pass] = selectedPasses.value;
+  const passRun = scopeRun(pass, scope.value);
+  if (passRun) await start(pass, passRun);
+}
+
+/** The bar's tick, as a mail list's: with anything selected it clears the selection, otherwise it selects every pass. */
+function toggleAll() {
+  selected.value = selected.value.length ? [] : [...runnable.value];
+}
+
+/** A pass's line selects it, as its tick does; a pass with no run can't be selected. */
+function toggle(pass) {
+  if (!pass.runs.length) return;
+  selected.value = selected.value.includes(pass.id) ? selected.value.filter((id) => id !== pass.id) : [...selected.value, pass.id];
+}
 
 /** @param {import("@/composables/useVibe64Passes.js").Vibe64Pass} pass */
 function lastRunLabel(pass) {
@@ -212,22 +271,23 @@ function lastRunLabel(pass) {
   return `Last: ${runDate.format(new Date(pass.lastRun))}${since}`;
 }
 
-/** What a run's button stands for: Genesis's whole label, and the deep run's cost. */
-function runHint(passRun) {
-  return passRun.id === "deep" ? `${passRun.label}. ${DEEP_NOTE}` : passRun.label;
-}
-
 function onOpenChange(value) {
   if (value) void props.passes.reload();
   else about.value = "";
 }
 
 async function start(pass, passRun) {
-  if (await props.passes.run(pass, passRun)) opened.value = false;
+  if (!await props.passes.run(pass, passRun)) return;
+  selected.value = [];
+  choosing.value = false;
+  opened.value = false;
 }
 
 async function startSeries(runId) {
-  if (await props.passes.runSeries(ticked.value, runId)) opened.value = false;
+  if (!await props.passes.runSeries(selected.value, runId)) return;
+  selected.value = [];
+  choosing.value = false;
+  opened.value = false;
 }
 </script>
 
@@ -274,9 +334,51 @@ async function startSeries(runId) {
   padding: 0;
 }
 
+/* The selection bar: always one line, so selecting never moves the list; tinted while passes are selected. */
+.vibe64-passes__bar {
+  align-items: center;
+  background: rgb(var(--v-theme-surface-container-high));
+  border-radius: 0.5rem;
+  display: flex;
+  gap: 0.25rem;
+  margin-bottom: 0.25rem;
+  min-height: 2.75rem;
+  padding: 0 0.25rem 0 0;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.vibe64-passes__bar--selecting {
+  background: rgb(var(--v-theme-secondary-container));
+  color: rgb(var(--v-theme-on-secondary-container));
+}
+
+.vibe64-passes__count {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vibe64-passes__check {
+  flex: 0 0 auto;
+}
+
 .vibe64-passes__row {
+  border-radius: 0.5rem;
   border-top: 1px solid rgb(var(--v-theme-outline-variant));
-  padding: 0.25rem 0;
+}
+
+.vibe64-passes__row--selected {
+  background: rgb(var(--v-theme-secondary-container));
+  border-top-color: transparent;
+  color: rgb(var(--v-theme-on-secondary-container));
+}
+
+.vibe64-passes__row--selected + .vibe64-passes__row {
+  border-top-color: transparent;
 }
 
 .vibe64-passes__row:first-child {
@@ -286,9 +388,20 @@ async function startSeries(runId) {
 /* One line per pass: its name and last run, its info button, then its runs; nothing wraps. */
 .vibe64-passes__line {
   align-items: center;
+  cursor: pointer;
   display: flex;
   gap: 0.25rem;
-  min-height: 2.25rem;
+  min-height: 2.75rem;
+  padding-right: 0.25rem;
+}
+
+.vibe64-passes__row--off .vibe64-passes__line {
+  cursor: default;
+}
+
+.vibe64-passes__line:hover {
+  background: rgba(var(--v-theme-on-surface), 0.04);
+  border-radius: 0.5rem;
 }
 
 .vibe64-passes__text {
@@ -306,48 +419,19 @@ async function startSeries(runId) {
   white-space: nowrap;
 }
 
-.vibe64-passes__runs {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 0.25rem;
-}
-
 .vibe64-passes__about {
-  padding: 0 0 0.25rem;
+  padding: 0 0.5rem 0.375rem 2.5rem;
 }
 
 .vibe64-passes__about p {
   margin: 0.125rem 0;
 }
 
-.vibe64-passes__series {
-  border-top: 1px solid rgb(var(--v-theme-outline-variant));
-  padding-top: 0.375rem;
-}
-
-.vibe64-passes__series summary {
-  cursor: pointer;
-  padding: 0.25rem 0;
-}
-
-.vibe64-passes__ticks {
-  border: 0;
+.vibe64-passes__option {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.75rem;
-  margin: 0 0 0.375rem;
-  min-width: 0;
-  padding: 0;
-}
-
-.vibe64-passes__ticks legend {
-  margin-bottom: 0.125rem;
-  padding: 0;
-  width: 100%;
-}
-
-.vibe64-passes__tick {
-  flex: 0 1 auto;
+  flex-direction: column;
+  line-height: 1.3;
+  padding: 0.25rem 0;
 }
 
 .vibe64-passes__muted {

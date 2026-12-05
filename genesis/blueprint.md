@@ -1740,23 +1740,22 @@ them: no pass ever runs by itself, after a plan, at a turn's end or on Save. A
 finished plan's Review and Deslop (see Plans) is the plan's own step, not a run
 from this list. Main chat's Passes list is compact: one line per pass Genesis
 offers (Deslop, the UI pass, Review, and others such as visual identity, quality
-and data) with when it was last completed in the project and a small button for
-each run Genesis offers: Whole (the whole app), Since last (the changes since
-its last completed run, judged against the whole app) and Deep (the whole app,
-item by item), each button's tooltip giving its size in files and lines. An info
-button opens the pass's description and why it can't run. One note under the
-list says that Deep reads every file, much slower and with far more of the AI's
-allowance. A closed Run several… section holds a tick for each pass and one run
-for all of them, in Genesis's order. A run's button sends that run's request from
-Genesis as the person's message, an ordinary request of its own that never joins
+and data) with when it was last completed in the project, a tick and an info
+button that opens the pass's description and why it can't run. People select
+passes as they select emails, a line or its tick, with one tick that selects or
+clears them all, and one Run for those selected. Run asks one thing: since each
+pass last ran, chosen by default, where a pass that never ran covers the full
+codebase and says so, or the full codebase. One pass sends Genesis's own request
+for it as the person's message; several run one after another, in Genesis's
+order, in one request. Either is an ordinary request of its own that never joins
 a plan, on Senior (a Custom chat's on its Custom model, Fix it with AI's on its
-own); it does not change the selected chat mode.
+own); it does not change the selected chat mode. The list offers no Deep run.
 Genesis records each pass's last completed run in the project, and only its own
 runs count. A project whose own Genesis is too old to run a pass sees why and
 the update that fixes it, instead of that pass's runs. A pass Genesis runs only
 when a person names it, the Visual identity (which decides the app's look once)
-and the UI masterclass pass, is never suggested and is left out of Run several;
-it runs from its own line or a message that names it.
+and the UI masterclass pass, is never suggested and never runs with other
+passes; it runs selected alone or from a message that names it.
 
 Review and Deslop show Mark done only when the server proves that a finished
 plan's Review and Deslop covered exactly what Genesis's own run since their last
@@ -1768,7 +1767,7 @@ Save commits the record.
 Now and then a gentle, dismissible suggestion heads the list, offering a pass
 that was never completed or is overdue: the interval Vibe64 picks from Genesis's
 advice for it has passed, and the app has changed enough since. Its row offers
-Run (since its last completed run when it has one, otherwise the whole app),
+Run (since its last completed run when it has one, otherwise the full codebase),
 Later, which hides it for a week, and Dismiss, until the pass completes again; a
 suggestion never starts a pass by itself.
 
