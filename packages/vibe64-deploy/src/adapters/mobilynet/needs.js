@@ -56,9 +56,14 @@ function declarationNeeds(needs) {
   return needs.resources.map((resource) => ({ interface: MOBILYNET_INTERFACES[resource.kind], as: needAs(resource.id), settings: needSettingsOf(resource) }));
 }
 
-/** The settings a release fixes for its resources: a bucket's driver. @param {{ resources: Array<{ kind: string, bindings: Record<string, string> }> }} needs */
+/**
+ * The settings a release fixes for its resources: a bucket's driver, for one mobilynet runs and one kept outside it
+ * (sources.js), whose other settings the person enters.
+ * @param {{ resources: Array<{ kind: string, bindings: Record<string, string> }>, supplied?: Array<{ kind: string, outside?: boolean, bindings?: Record<string, string> }> }} needs
+ */
 function resourceValues(needs) {
-  return Object.fromEntries(needs.resources.filter((resource) => resource.kind === "bucket" && resource.bindings.driver)
+  return Object.fromEntries([...needs.resources, ...(needs.supplied ?? []).filter((resource) => resource.outside === true)]
+    .filter((resource) => resource.kind === "bucket" && resource.bindings?.driver)
     .map((resource) => [resource.bindings.driver, { type: "string", value: BUCKET_DRIVER }]));
 }
 

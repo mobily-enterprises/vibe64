@@ -35,6 +35,7 @@ import { declaredNameProblem } from "./adapters/mobilynet/settingNames.js";
 import { deployError } from "./failures.js";
 import { HOST_SETTINGS } from "./needs.js";
 import { PRODUCTION_SETTINGS, envEntryProblem, stackSettingsPerService } from "./package.js";
+import { outsideResources } from "./sources.js";
 
 // A secret's name: an environment variable's, as every provider's environment takes one.
 const SECRET_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/u;
@@ -215,12 +216,14 @@ const madeNames = (needs) => new Set([...(needs.generatedSecrets ?? []), needs.s
  * to the public service alone, as a Production Env entry naming no service does (package.js settingsPerService). The
  * scope is a host's one say of the secrets the person keeps, and none of what the Stack makes itself (madeNames), which
  * goes where the Stack declares it alone: no scope gives the first account's setup code to an internal service. A
- * release's settings, which carry its Env entries too, are never read.
+ * release's settings, which carry its Env entries too, are never read. A setting of a resource kept outside the provider
+ * (sources.js) goes to every service, as every service uses every resource.
  * @param {string} name
  * @param {{ needs: any, scope?: Record<string, string[]> | null }} context
  * @returns {string[]}
  */
 function secretServices(name, { needs, scope = null }) {
+  if (outsideResources(needs).some((resource) => resource.settings.includes(name))) return needs.services.map((service) => service.id);
   const declared = stackSettingsPerService(needs);
   const named = scope && Object.hasOwn(scope, name) && !madeNames(needs).has(name) ? scope[name] : [];
   const services = needs.services.filter((service) => declared[service.id]?.[name]?.secret === true || named.includes(service.id));

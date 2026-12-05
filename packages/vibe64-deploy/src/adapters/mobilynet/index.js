@@ -40,6 +40,7 @@ import { LABEL } from "../../record.js";
 import { LINK_NEEDS_RELEASE } from "../../steps.js";
 import { MOBILYNET_INTERFACES, SERVICE_SETTINGS_FALLBACK, needAs, serviceUpload } from "./declaration.js";
 import { createPrebuiltCalls } from "./prebuilt.js";
+import { PROBE_LINE, probeLinesOf } from "./probeTask.js";
 import { mobilynetSecretsOf } from "./secrets.js";
 
 /** The app secrets' names a service takes (`appSecretNames`): its `secretRefs`' names, sorted. @param {ReadonlyArray<{ name: string }>} refs */
@@ -181,8 +182,8 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
    * @param {{ listHostedLinks: (hostedServiceId: string) => Promise<any[]> }} picture the moment of the project's picture
    *   it was listed in (client.js picture) @param {any} one the hosted service as mobilynet lists it
    */
-  async function linksHeld(picture, one) {
-    if (!one.tags?.[LABEL.deployment]) return null;
+  async function linksHeld(picture, one, also) {
+    if (!one.tags?.[LABEL.deployment] && !also.has(one.id)) return null;
     let listed;
     try {
       listed = await picture.listHostedLinks(one.id);
@@ -205,15 +206,17 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
    * reads with the same `signal`, or with none), mobilynet holding the read up to 20 seconds until it has, `signal`
    * ending it early (as no answer). Its lists are one moment of the project's picture (client.js picture), which
    * mobilynet's overview answers in one read.
-   * @param {{ fresh?: boolean, wait?: boolean, signal?: AbortSignal | null }} [asked]
+   * A hosted service a deployment connects to and didn't make has its links listed too when named in `linksOf`.
+   * @param {{ fresh?: boolean, wait?: boolean, signal?: AbortSignal | null, linksOf?: string[] }} [asked]
    */
-  async function inventory({ fresh = false, wait = false, signal } = {}) {
+  async function inventory({ fresh = false, wait = false, signal, linksOf = [] } = {}) {
     const picture = calls.picture({ fresh, wait, signal });
     // A read that waits for a change is answered first, on its own: the moment's other lists then take its answer.
     const waited = wait ? await picture.listServices() : null;
     const [services, listed] = await Promise.all([waited ?? picture.listServices(), picture.listHostedServices()]);
     const hosted = listed.filter((one) => one.state !== "deleted");
-    const links = await Promise.all(hosted.map((one) => linksHeld(picture, one)));
+    const also = new Set(linksOf);
+    const links = await Promise.all(hosted.map((one) => linksHeld(picture, one, also)));
     return [
       ...services.filter((one) => one.state !== "deleted").map((one) => ({
         id: one.id,
@@ -241,6 +244,8 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
         labels: one.tags ?? {},
         size: one.size,
         resourceKind: RESOURCE_KIND_OF[one.interface] ?? null,
+        app: one.app ?? null,
+        title: one.title ?? null,
         state: one.state,
         lastError: one.lastError ?? null,
         links: links[index]
@@ -335,6 +340,43 @@ function createMobilynetAdapter({ client, project, region = "us", leases = false
       };
     },
     unlinkResource: (id, linkId) => client.unlinkHostedService(id, linkId),
+    /**
+     * The answers of the check of the services kept outside mobilynet that a release task printed (probeTask.js
+     * probeLinesOf: `[{ resource, ok, reason, words }]`), from its instance's logs, or null while mobilynet is still
+     * gathering them. @param {string} serviceId @param {string} instanceId
+     */
+    taskOutput: async (serviceId, instanceId) => {
+      const page = await client.readServiceLogs(serviceId, { only: instanceId, text: PROBE_LINE.trim(), lines: 100 });
+      return Array.isArray(page?.lines) ? probeLinesOf(page.lines.map((line) => String(line.text ?? ""))) : null;
+    },
+    /**
+     * The hosted services other projects share with this project (mobilynet's Shared with: `hosted:read`), of the
+     * kinds Production runs: `{ id, name, kind, app, title, region, state, reachable, organisation }`, `reachable` when it
+     * has a public address, the only way an app of another project reaches it, through the same links call.
+     */
+    sharedResources: async () => (await calls.listSharedHostedServices().catch((error) => {
+      // A mobilynet before its shares answers 404: nothing is shared.
+      if (error?.status === 404) return [];
+      throw error;
+    }))
+      .map(({ hostedService: one }) => ({
+        id: one.id,
+        name: one.name,
+        kind: RESOURCE_KIND_OF[one.interface] ?? null,
+        app: one.app ?? null,
+        title: one.title ?? null,
+        region: one.region ?? null,
+        state: one.state ?? null,
+        reachable: Boolean(one.public),
+        organisation: one.owner?.organisation?.name ?? null
+      }))
+      .filter((one) => one.kind),
+    /**
+     * A hosted service the deployment made and lets go keeps its data and the tags given (its owner's own), losing
+     * Vibe64's labels, so it is the project's own from then on (steps.js letGo). @param {string} id
+     * @param {Record<string, string>} tags @param {{ idempotencyKey: string }} options
+     */
+    relabelResource: (id, tags, { idempotencyKey }) => client.changeHostedService(id, { tags }, { idempotencyKey }),
     /** Deletes a resource's hosted service and its data (deleteResource, never a Deploy), its links with it. */
     deleteResource: (id) => client.deleteHostedService(id, { revokeLinks: true }),
     /** A service's upload: the archive with its declaration at the root. */

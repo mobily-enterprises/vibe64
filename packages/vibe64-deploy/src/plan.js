@@ -21,11 +21,18 @@
 // new one is healthy and the services reaching it moved, then is deleted; it holds no data. Its quota counts both
 // while they run together. One made again whose old App Service still runs (a Deploy stopped in between) says so too.
 //
-// Nothing here calls a provider: the adapter's `offer()` and `inventory()` answer what the plan reads.
+// Each resource comes from the source the owner chose for it (sources.js, the loop below): made new and priced, connected
+// to a hosted service the provider lists now (`connected`, never priced, resized or deleted), or kept outside the
+// provider (`outside`). A change of source is a change the Plan shows (`changes`' `source`), with what is left: a hosted
+// service the Deploy made is disconnected and kept with its data, one it connected is let go.
+//
+// Nothing here calls a provider: the adapter's `offer()`, `inventory()` and `sharedResources()` answer what the plan reads.
 import { createHash } from "node:crypto";
 
 import { buildAppName } from "./builds.js";
+import { NEED_KINDS } from "./needs.js";
 import { LABEL, itemKey } from "./record.js";
+import { outsideResources, sourceOf, sourceProblem } from "./sources.js";
 
 /**
  * A refusal the Plan names, which stops a Deploy: `{ code, message, item? }`.
@@ -114,7 +121,9 @@ function quotaOf(offer, needs, effective, thingOf, problems) {
   for (const resource of needs.resources) {
     const sizes = offer.resources[resource.kind]?.sizes ?? [];
     const thing = thingOf("resource", resource.id);
-    const wanted = takenBy(sizes.find((size) => size.name === effective.resources[resource.id]?.size));
+    // One connected to a hosted service the provider runs already takes nothing more of the project's.
+    const choice = effective.resources[resource.id];
+    const wanted = choice && sourceOf(choice) === "new" ? takenBy(sizes.find((size) => size.name === choice.size)) : NOTHING;
     grow("resource", wanted, thing ? takenBy(sizes.find((size) => size.name === thing.size)) : NOTHING);
   }
   const lines = quotas.map(({ quota, unit, limit, used }) => ({ quota, unit, limit, used, adding: adding[quota] }));
@@ -142,13 +151,17 @@ function quotaOf(offer, needs, effective, thingOf, problems) {
  *   Plan's resource carries; `unsupported`, the provider's reason for each resource kind it runs none of, which the
  *   refusal carries; `quota`, the provider project's quotas (`quotas: [{ quota, unit, limit, used }]`, and `counts`:
  *   which of them a service's instance and a resource's machine count against), or `unchecked`, why it doesn't say
- * @param {{ services?: Record<string, { size?: string, instances?: number }>, resources?: Record<string, { size?: string }> }} [input.choices]
+ * @param {Array<{ id: string, name: string, kind: string, title?: string, app?: string, state?: string, reachable: boolean, organisation?: string | null }>} [input.shared]
+ *   the hosted services other projects share with the provider project, as the adapter lists them (`sharedResources`):
+ *   each its resource kind and whether an app of this project can reach it (`reachable`: it has a public address)
+ * @param {{ services?: Record<string, { size?: string, instances?: number }>, resources?: Record<string, { source?: "new" | "existing" | "outside", size?: string, hostedServiceId?: string }> }} [input.choices]
  *   the owner's choices now, over those the record keeps: a service's `instances` only for one the Deploy makes (a
- *   service the provider runs keeps its count, and another count for it is refused)
+ *   service the provider runs keeps its count, and another count for it is refused); a resource's source (sources.js),
+ *   a new one's size, an existing one's hosted service; one kept outside comes in the needs' supplied (needsWithSources)
  * @param {Record<string, "keep" | "putBack">} [input.decisions] for each drift (`<kind>.<name>.<field>`), keep the
  *   provider's value or put the recorded one back
  */
-function planOf({ needs, record, observed, offer, choices = {}, decisions = {} }) {
+function planOf({ needs, record, observed, offer, shared = [], choices = {}, decisions = {} }) {
   const problems = [];
   const recorded = record?.items ?? {};
   const deploymentId = record?.deploymentId ?? null;
@@ -251,46 +264,119 @@ function planOf({ needs, record, observed, offer, choices = {}, decisions = {} }
     if (service.exposure === "public" && offer.balancer) lines.push({ item: key, part: "load balancer", monthlyNano: String(offer.balancer.monthlyNano) });
   }
 
-  for (const resource of needs.resources) {
+  // Each resource from the source chosen for it (sources.js): made (`new`), connected to a hosted service the provider
+  // runs (`existing`: the provider project's own, or one another project shares with it), or outside the provider
+  // (the needs' supplied, marked `outside`). The hosted services it may connect to are those the provider lists now of
+  // its kind (`candidates`), never guessed: the project's own that this deployment didn't make, and those shared with
+  // it. With nothing chosen and nothing made or connected, exactly one candidate it can connect to is proposed, else a
+  // new one. A Deploy never deletes a hosted service it connected, nor anything outside the provider: one it leaves is
+  // disconnected, and one it made and leaves is disconnected and kept with its data.
+  const madeHere = new Set(Object.values(recorded).filter((item) => item.origin !== "referenced").map((item) => item.id).filter(Boolean));
+  const candidatesOf = (resourceKind) => [
+    ...observed.filter((thing) => thing.kind === "resource" && thing.resourceKind === resourceKind && thing.state !== "deleted" && !madeHere.has(thing.id)
+      && (!deploymentId || thing.labels?.[LABEL.deployment] !== deploymentId))
+      .map((thing) => ({ id: thing.id, name: thing.name, kind: resourceKind, title: thing.title ?? offer.resources[resourceKind]?.title ?? null, app: thing.app ?? null, state: thing.state ?? null, shared: null, reachable: true })),
+    ...shared.filter((one) => one.kind === resourceKind)
+      .map((one) => ({ id: one.id, name: one.name, kind: resourceKind, title: one.title ?? null, app: one.app ?? null, state: one.state ?? null, shared: { organisation: one.organisation ?? null }, reachable: one.reachable === true }))
+  ];
+  const pickable = [...needs.resources, ...outsideResources(needs)];
+  for (const resource of pickable) {
     const key = itemKey("resource", resource.id);
     const item = recorded[key];
     const thing = item?.id ? byId.get(item.id) : undefined;
     const kind = offer.resources[resource.kind];
-    if (!kind) {
+    const candidates = candidatesOf(resource.kind);
+    const asked = choices.resources?.[resource.id] ?? {};
+    const wrong = sourceProblem(resource.id, choices.resources?.[resource.id]);
+    if (wrong) problems.push(problem("production_choice_invalid", wrong, key));
+    const outside = resource.outside === true;
+    if (!outside && asked.source === "outside") {
+      problems.push(problem("production_choice_invalid", `${resource.id} is kept outside ${offer.title} only once its Production settings say so.`, key));
+    }
+    const was = item ? (item.origin === "referenced" ? "existing" : "new") : kept.resources?.[resource.id]?.source === "outside" ? "outside" : null;
+    const usable = candidates.filter((one) => one.reachable);
+    // A size chosen without a source is a new one's, as every choice was before sources.
+    const source = outside ? "outside" : ["new", "existing"].includes(asked.source) ? asked.source
+      : asked.size !== undefined ? "new" : was && was !== "outside" ? was : usable.length === 1 ? "existing" : "new";
+    if (!outside && source === "new" && !kind) {
       const why = offer.unsupported?.[resource.kind];
       problems.push(problem("production_resource_unsupported", `${offer.title} runs no ${resource.kind} for ${resource.id}.${why ? ` ${why}` : ""}`, key));
       continue;
     }
-    const drift = item && thing ? driftOf(item, thing, ["size"]) : [];
-    const before = kept.resources?.[resource.id] ?? {};
-    const choice = { size: choices.resources?.[resource.id]?.size ?? decided(drift, "size", before.size ?? kind.defaultSize) };
-    if (!kind.sizes.some((size) => size.name === choice.size)) {
-      problems.push(problem("production_choice_invalid", `choices.resources.${resource.id}.size is one of ${kind.sizes.map((size) => size.name).join(", ")}.`, key));
+    const changes = [];
+    let verb = "kept";
+    let note = null;
+    let drift = [];
+    let choice;
+    // What the Deploy leaves of what the record holds: a hosted service it made is kept with its data, one it connected
+    // is let go; neither is ever deleted.
+    const leaving = item && (source !== was || (source === "existing" && item.id !== asked.hostedServiceId && asked.hostedServiceId)) ? item : null;
+    const leftWords = leaving ? `${leaving.providerName ?? leaving.id} is disconnected from the app${leaving.origin === "referenced"
+      ? ", never deleted: Production didn't make it." : `, and kept running with its data at ${offer.title}, never deleted: delete it there once you no longer need it.`}` : "";
+    if (was && source !== was) changes.push({ field: "source", from: was, to: source });
+    if (source === "outside") {
+      choice = { source };
+      verb = was === "outside" ? "kept" : "outside";
+      note = [leftWords, `The app reaches it at the settings you enter for it, held as Production secrets; Vibe64 checks it from where the app runs before the app uses it.`]
+        .filter(Boolean).join(" ");
+    } else if (source === "existing") {
+      const id = asked.hostedServiceId ?? (item?.origin === "referenced" ? item.id : usable.length === 1 ? usable[0].id : null);
+      choice = { source, hostedServiceId: id };
+      const picked = candidates.find((one) => one.id === id);
+      const other = id ? byId.get(id) : undefined;
+      if (!id) {
+        problems.push(problem("production_source_unchosen", `${resource.id}: choose the hosted service it connects to, or a new one.`, key));
+      } else if (!picked && other?.kind === "resource") {
+        problems.push(problem("production_source_incompatible", `${resource.id} is a ${resource.kind} and ${other.name} is a ${other.resourceKind ?? "different kind"}: `
+          + `choose a ${NEED_KINDS[resource.kind]?.title ?? resource.kind} to connect it to, or a new one.`, key));
+      } else if (!picked) {
+        problems.push(problem("production_source_unknown", `${resource.id}: ${offer.title} lists no hosted service ${id} this project may connect to now.`, key));
+      } else if (!picked.reachable) {
+        problems.push(problem("production_source_unreachable", `${picked.name} is shared with this project, but it has no public address, the only way an `
+          + `app of another project reaches it at ${offer.title}: choose another, or a new one.`, key));
+      }
+      if (item?.origin === "referenced" && item.id === id) {
+        verb = thing ? "kept" : "missing";
+        if (!thing) problems.push(problem("production_source_gone", `${resource.id}: ${item.providerName ?? id}, which it connects to, is gone at ${offer.title}.`, key));
+      } else {
+        verb = "connected";
+        if (item?.origin === "referenced") changes.push({ field: "hostedService", from: item.providerName ?? item.id, to: picked?.name ?? id });
+        note = [leftWords, picked ? `It connects to ${picked.name}${picked.shared ? `, shared with this project${picked.shared.organisation ? ` by ${picked.shared.organisation}` : ""}` : ""}, `
+          + "which Production never resizes or deletes." : ""].filter(Boolean).join(" ");
+      }
+    } else {
+      drift = item?.origin === "made" && thing ? driftOf(item, thing, ["size"]) : [];
+      const before = kept.resources?.[resource.id] ?? {};
+      // A new one's choice is its size alone, as before sources: the record keeps it as it did.
+      choice = { size: asked.size ?? decided(drift, "size", before.size ?? kind.defaultSize) };
+      if (!kind.sizes.some((size) => size.name === choice.size)) {
+        problems.push(problem("production_choice_invalid", `choices.resources.${resource.id}.size is one of ${kind.sizes.map((size) => size.name).join(", ")}.`, key));
+      }
+      if (!item || leaving) {
+        verb = "new";
+        if (leftWords) note = leftWords;
+      } else if (!thing) {
+        verb = "missing";
+        problems.push(problem("production_resource_missing", `${resource.id}: gone at ${offer.title} (deleted outside Vibe64). A Deploy never makes `
+          + "a new one in its place by itself, since its data went with it.", key));
+      } else if (thing.resourceKind && thing.resourceKind !== resource.kind) {
+        problems.push(problem("production_resource_kind_changed", `${resource.id} is a ${thing.resourceKind} at ${offer.title} and genesis/stack.md now `
+          + `says ${resource.kind}. A Deploy never replaces what holds data: keep ${resource.id} as it was (it is then disconnected, its data `
+          + "kept) and declare the new one under a new name in genesis/stack.md (the coding agent can do this), Save, then deploy to production.", key));
+      } else if (thing.size !== choice.size) {
+        verb = "changed";
+        changes.push({ field: "size", from: thing.size, to: choice.size });
+      }
+      const price = kind.sizes.find((size) => size.name === choice.size);
+      if (price?.monthlyNano) lines.push({ item: key, part: resource.kind, size: choice.size, monthlyNano: String(price.monthlyNano) });
     }
     effective.resources[resource.id] = choice;
-    let verb = "kept";
-    const changes = [];
-    if (!item) verb = "new";
-    else if (!thing) {
-      verb = "missing";
-      problems.push(problem("production_resource_missing", `${resource.id}: gone at ${offer.title} (deleted outside Vibe64). A Deploy never makes `
-        + "a new one in its place by itself, since its data went with it.", key));
-    } else if (thing.resourceKind && thing.resourceKind !== resource.kind) {
-      problems.push(problem("production_resource_kind_changed", `${resource.id} is a ${thing.resourceKind} at ${offer.title} and genesis/stack.md now `
-        + `says ${resource.kind}. A Deploy never replaces what holds data: keep ${resource.id} as it was (it is then disconnected, its data `
-        + "kept) and declare the new one under a new name in genesis/stack.md (the coding agent can do this), Save, then deploy to production.", key));
-    } else if (thing.size !== choice.size) {
-      verb = "changed";
-      changes.push({ field: "size", from: thing.size, to: choice.size });
-    }
-    items.push({ kind: "resource", name: resource.id, verb, id: thing?.id ?? null, changes, drift });
-    const price = kind.sizes.find((size) => size.name === choice.size);
-    if (price?.monthlyNano) lines.push({ item: key, part: resource.kind, size: choice.size, monthlyNano: String(price.monthlyNano) });
+    items.push({ kind: "resource", name: resource.id, verb, id: ["kept", "changed", "missing"].includes(verb) ? thing?.id ?? null : null, source, changes, drift, ...(note ? { note } : {}) });
   }
 
   // What the record has and the Stack no longer does: a service goes (it holds no data); a resource is disconnected,
   // kept running with its data and still priced.
-  const named = new Set([...needs.services.map((one) => itemKey("service", one.id)), ...needs.resources.map((one) => itemKey("resource", one.id))]);
+  const named = new Set([...needs.services.map((one) => itemKey("service", one.id)), ...pickable.map((one) => itemKey("resource", one.id))]);
   for (const [key, item] of Object.entries(recorded)) {
     if (named.has(key)) continue;
     const thing = item.id ? byId.get(item.id) : undefined;
@@ -299,6 +385,8 @@ function planOf({ needs, record, observed, offer, choices = {}, decisions = {} }
       continue;
     }
     items.push({ kind: "resource", name: item.name, verb: thing ? "disconnected" : "missing", id: thing?.id ?? null, changes: [], drift: [] });
+    // One it connected is let go, never deleted or priced: it isn't Production's.
+    if (item.origin === "referenced") continue;
     const kind = offer.resources[thing?.resourceKind ?? item.resourceKind];
     const price = kind?.sizes.find((size) => size.name === (thing?.size ?? item.size));
     if (thing && price?.monthlyNano) lines.push({ item: key, part: thing.resourceKind ?? item.resourceKind, size: thing.size, monthlyNano: String(price.monthlyNano) });
@@ -327,18 +415,29 @@ function planOf({ needs, record, observed, offer, choices = {}, decisions = {} }
       balancer: service.exposure === "public" ? offer.balancer : null
     };
   });
-  const resources = needs.resources.filter((resource) => offer.resources[resource.kind]).map((resource) => ({
-    id: resource.id,
-    kind: resource.kind,
-    ...(offer.resources[resource.kind].title ? { title: offer.resources[resource.kind].title } : {}),
-    sizes: offer.resources[resource.kind].sizes,
-    defaultSize: effective.resources[resource.id]?.size ?? offer.resources[resource.kind].defaultSize
-  }));
+  // Each resource with its picker: the source in effect, the sizes a new one is offered (none where the provider runs
+  // none of its kind), the hosted services it may connect to, and, kept outside, the settings the person enters.
+  const resources = pickable.filter((resource) => offer.resources[resource.kind] || resource.outside).map((resource) => {
+    const kind = offer.resources[resource.kind];
+    const choice = effective.resources[resource.id] ?? {};
+    return {
+      id: resource.id,
+      kind: resource.kind,
+      ...(kind?.title ? { title: kind.title } : {}),
+      source: sourceOf(choice),
+      sizes: kind?.sizes ?? [],
+      defaultSize: choice.size ?? kind?.defaultSize ?? null,
+      ...(choice.hostedServiceId ? { hostedServiceId: choice.hostedServiceId } : {}),
+      candidates: candidatesOf(resource.kind),
+      ...(resource.outside ? { settings: [...resource.settings] } : {})
+    };
+  });
   const monthlyNano = lines.reduce((sum, line) => sum + BigInt(line.monthlyNano), 0n).toString();
   const relevant = observed.filter((thing) => ours.has(thing.id) || foreign.some((one) => one.id === thing.id)).map(digestOf)
     .sort((one, other) => (one.id < other.id ? -1 : 1));
   const hash = `sha256:${createHash("sha256").update(stableJson({
-    needs, choices: effective, decisions, items, lines, observed: relevant, currency: offer.currency
+    needs, choices: effective, decisions, items, lines, observed: relevant, currency: offer.currency,
+    shared: shared.map((one) => ({ id: one.id, kind: one.kind, reachable: one.reachable === true })).sort((one, other) => (one.id < other.id ? -1 : 1))
   })).digest("hex")}`;
   return { services, resources, items, foreign, choices: effective, lines, monthlyNano, currency: offer.currency, quota, problems, hash };
 }

@@ -4,6 +4,7 @@ export { HOST_SETTINGS, INSTANCES_LIMIT, NEED_KINDS, SERVICES_MAX, STACK_FIX, bo
 export { needsOfStack } from "./needsOfStack.js";
 export { archiveProblem, envEntryProblem, packArchive, settingValues, settingsPerService } from "./package.js";
 export { planOf } from "./plan.js";
+export { PROBE_KINDS, PROBE_REASONS, PROBE_RUNNER_FILES, probeResource } from "./probe.js";
 export { FORMAT as RECORD_FORMAT, createRecordStore, labelsFor, newRecord, rebuildFromLabels } from "./record.js";
 export { LEASE_SECONDS, deploy } from "./steps.js";
 export { deleteResource, takeOffline } from "./offline.js";

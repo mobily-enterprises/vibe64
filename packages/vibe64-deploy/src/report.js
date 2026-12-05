@@ -10,6 +10,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import { namesWords } from "./address.js";
 import { MIGRATING } from "./migrations.js";
+import { PROBE_TASK } from "./sources.js";
+
+// A hand-over whose release task checks the resources kept outside the provider (and runs no migrations).
+const PROBING = ", its release task first checking each service kept outside the provider from where the app runs";
 
 /** The run each call belongs to: what it tells of a wait. @type {AsyncLocalStorage<(wait: any) => void>} */
 const runsWaiting = new AsyncLocalStorage();
@@ -24,6 +28,9 @@ const tellingWaits = (tell, run) => runsWaiting.run(tell, run);
 function tellWait(wait) {
   runsWaiting.getStore()?.(wait);
 }
+
+/** What a hand-over's release task does, in a step's words. @param {string | undefined} task */
+const taskWords = (task) => (task === PROBE_TASK ? PROBING : task ? MIGRATING : "");
 
 /**
  * What a step does, in the words a person reads in a Deploy's log: the step and the service or resource it is for.
@@ -42,21 +49,26 @@ function stepWords(step, { needs, release } = {}) {
     case "uploadRelease": return `Uploading the release of ${step.service}`;
     case "shareRelease": return `${step.service} takes the release uploaded for ${step.from}: one build of one source, built once`;
     case "keepRelease": return `${step.service} keeps the release it runs: the same commit, Stack and engine`;
-    case "releaseService": return `Handing App Service ${step.service} the new release${step.task ? MIGRATING : ""}`;
+    case "releaseService": return `Handing App Service ${step.service} the new release${taskWords(step.task)}`;
     case "createService": return step.replaces
       ? `Making App Service ${step.service} again on its build's app, beside the one that runs now (${step.replaces.providerName}), which serves until it does`
-        + (step.task ? MIGRATING : "")
+        + taskWords(step.task)
       : (exposure !== "public"
       ? `Making App Service ${step.service}, internal: only the app's other services reach it`
       : step.withoutDomain
         ? `Making App Service ${step.service}, public behind the load balancer: it takes ${release?.domain ?? "its domain"} from ${step.withoutDomain} once healthy${others}`
-        : `Making App Service ${step.service}, public behind the load balancer at ${release?.domain ?? "its domain"}${others}`) + (step.task ? MIGRATING : "");
+        : `Making App Service ${step.service}, public behind the load balancer at ${release?.domain ?? "its domain"}${others}`) + taskWords(step.task);
     case "link": return `Linking ${step.service} to ${step.resource}`;
     case "startRefresh": return `Starting the update of ${step.service}, linked to every resource: its new instances start with them`;
     case "checkRefresh": return `Reading how the update of ${step.service} ended`;
     case "linkFailed": return `Ending the held update of ${step.service}: its link to ${step.resource} failed`;
     case "settleOpenRefresh": return `Reading the update of ${step.service} open before this Deploy`;
-    case "unlink": return `Unlinking ${step.resource}, no longer in genesis/stack.md, from ${step.service}`;
+    case "unlink": return step.moved
+      ? `Unlinking ${step.service} from the hosted service ${step.resource} used before: its source changed`
+      : `Unlinking ${step.resource}, no longer in genesis/stack.md, from ${step.service}`;
+    case "useResource": return `Connecting ${step.resource} to ${step.thing?.name ?? "the hosted service chosen"}, which the provider runs already`;
+    case "letGo": return `Letting go of the hosted service ${step.resource} used before, never deleting it`;
+    case "probeOutcome": return `Reading what the check of the services kept outside the provider said`;
     case "putSettings": return `Updating the settings of ${step.service}`;
     case "changeService": {
       const { change } = step;

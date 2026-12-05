@@ -875,6 +875,8 @@ function createMobilynetClient({
        * @param {{ idempotencyKey: string }} context
        */
       createHostedService: (spec, { idempotencyKey }) => call("POST", `${projectAt}/hosted-services`, { body: spec, idempotencyKey }),
+      /** The hosted services shared with this project (`hosted:read`): `[{ hostedService: { …, interface, public, owner }, share }]`. */
+      listSharedHostedServices: () => listAll("/v1/hosted-services/shared", { project: projectId }),
       /**
        * The mobilynet project's monthly spending cap and this month's spend (`usage:read`): `{ projectId, capNano,
        * month, spentNano, state, currency, meteredUntil, changedAt }`, amounts as whole nano-units in decimal text, `state`

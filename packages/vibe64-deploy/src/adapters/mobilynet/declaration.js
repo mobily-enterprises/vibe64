@@ -41,9 +41,11 @@
 
 import { SERVICE_SETTING, serviceAppName } from "../../builds.js";
 import { MACHINE_SETUP_FILE, stackSettingsPerService, withRootFile } from "../../package.js";
+import { outsideResources } from "../../sources.js";
 import {
   MOBILYNET_INTERFACES, declarationNeeds, needAs, needFieldOf, resourceValues, unnamedNeedProblem
 } from "./needs.js";
+import { withProbeTask } from "./probeTask.js";
 import { defaultSettings, factSettings, valueSettings } from "./releaseSettings.js";
 import { SETTING_NAME, runtimeSets, shellReadOnly } from "./settingNames.js";
 
@@ -631,6 +633,10 @@ function releasesOf(app, deployment, needs, defaults) {
         declaration = { ...declaration, tasks: { ...declaration.tasks, migrate: { command: `bash ${SHARED_MIGRATE_SCRIPT}` } } };
       }
     }
+    // The check of the services kept outside mobilynet, from where the app runs, as a release task (probeTask.js).
+    const checked = withProbeTask(declaration, outsideResources(needs), `${APP_SCRIPTS_FOLDER}/migrate-checked-${lead}.sh`);
+    Object.assign(scripts, checked.scripts);
+    declaration = checked.declaration;
     releases.push({ services, declaration, scripts });
   }
   return releases;

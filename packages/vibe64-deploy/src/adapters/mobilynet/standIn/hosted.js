@@ -3,6 +3,7 @@ import {
   tagsOf
 } from "./catalogue.js";
 import { linkKeys, linkValues } from "./environment.js";
+import { createStandInShares } from "./shares.js";
 
 // mobilynet's hosted services as its stand-in answers them (openApiHosted.js, and its machines package's
 // hostedServices.js, hostedLinks.js and hostedValues.js, with the catalogue's five apps): a catalogue app run on a
@@ -58,6 +59,7 @@ function createStandInHosted(world, { services, prices }) {
   const invalidState = (state) => failure(409, "invalid_state", `This can't be done while it is ${state}.`, { state });
   const hostOf = (one) => `${one.name}.${projectLabel(one.projectId)}.internal`;
   const linksOf = (hostedServiceId) => [...links.values()].filter((link) => link.hostedServiceId === hostedServiceId);
+  const shared = createStandInShares(world, { hostedOf: (id) => hosted.get(id), linksOf, held: HELD });
   const event = (one, type, details) => world.emitIn(one.projectId, type, { kind: "hosted", id: one.id }, details);
   /** What a machine of a size and data disk takes of its project's quotas. */
   const taking = (size, dataDiskGib) => ({ vcpus: MACHINE_SIZES[size].vcpus, memoryGib: MACHINE_SIZES[size].memoryGib, diskGib: dataDiskGib });
@@ -561,10 +563,18 @@ function createStandInHosted(world, { services, prices }) {
       }
       return null;
     }
-    const hostedPath = /^\/v1\/hosted-services\/([^/]+)(\/links(?:\/([^/]+))?|\/backups)?$/u.exec(path);
+    if (path === "/v1/hosted-services/shared") return method === "GET" ? shared.listed(params, caller) : null;
+    const hostedPath = /^\/v1\/hosted-services\/([^/]+)(\/links(?:\/([^/]+))?|\/backups|\/shares)?$/u.exec(path);
     if (!hostedPath) return null;
     const one = hosted.get(decodeURIComponent(hostedPath[1]));
+    // A project it is shared with links its consumers through its public route alone (hostedLinks.js make), which none
+    // of the stand-in's apps takes: refused no_public_route, as mobilynet refuses one without it. Its own read stays its
+    // owner's.
+    if (one && !one.deletedAt && !world.reaches(caller, one.projectId) && hostedPath[2] === "/links" && method === "POST" && shared.reachedBy(one, caller)) {
+      return shared.linkRefused(one);
+    }
     if (!one || one.deletedAt || !world.reaches(caller, one.projectId)) return notFound("hosted service");
+    if (hostedPath[2] === "/shares") return shared.request(one, { method, params, body, idempotencyKey });
     if (hostedPath[2] === "/backups") return method === "GET" ? answer(200, backupsView(one)) : null;
     if (!hostedPath[2]) {
       if (method === "GET") return answer(200, { hostedService: view(one) });

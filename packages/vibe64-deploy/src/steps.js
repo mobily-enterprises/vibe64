@@ -136,6 +136,7 @@ import { reporterOf, stepEvent, stepWords, tellingWaits } from "./report.js";
 import { requiredWithoutValue } from "./package.js";
 import { maskingReport } from "./secrets.js";
 import { broughtOf, connectionsAhead, connectionsOf, givenOf, unmadeReach, valuesDue, valuesOf } from "./serviceValues.js";
+import { PROBE_TASK, outsideResources, sourceOf } from "./sources.js";
 import { STOP_WORDS, stopAtBoundary } from "./stop.js";
 
 // An adapter's refusal of a link its provider takes only with the service's new release under way: the release the
@@ -194,6 +195,46 @@ function unlinkReplaced(record, service) {
   for (const item of Object.values(record.items)) if (item.kind === "resource") delete item.links?.[service];
 }
 
+// How many times a Deploy reads a failed check's output while mobilynet gathers it.
+const PROBE_READS = 10;
+
+/**
+ * Notes in the record's run that this hand-over's release task checks the resources kept outside the provider (its
+ * probe task, or its migrate task, which runs the check first), once per Deploy.
+ * @param {any} record @param {any} needs @param {{ service: string, task?: string }} step @param {string} serviceId
+ */
+function noteProbe(record, needs, step, serviceId) {
+  if (!step.task || record.run.probe || outsideResources(needs).length === 0) return;
+  record.run.probe = { service: step.service, serviceId, state: "asked" };
+}
+
+/**
+ * How the check of the outside resources went, once the refresh whose task ran it is read: passed with the task, or
+ * failed with it (its instance named, whose output the next step reads). Answers the report's words, or null.
+ * @param {any} record @param {{ service: string }} step @param {any} refresh
+ */
+function probeTaskEnded(record, step, refresh) {
+  const probe = record.run.probe;
+  if (probe?.service !== step.service || probe.state !== "asked" || !refresh?.task) return null;
+  const task = refresh.task;
+  if (task.state === "succeeded") {
+    probe.state = "passed";
+    return "Each service kept outside the provider answered from where the app runs.";
+  }
+  if (task.state === "failed" || refresh.state === "failed" || refresh.state === "aborted") {
+    Object.assign(probe, { state: "failed", instanceId: task.instanceId ?? null });
+    return null;
+  }
+  return null;
+}
+
+/**
+ * The hosted services the record connects to and didn't make (`referenced`), whose links the adapter lists too (it lists
+ * those of what the deployment made by its labels).
+ * @param {any} record
+ */
+const connectedIds = (record) => Object.values(record?.items ?? {}).filter((item) => item.origin === "referenced" && item.id).map((item) => item.id);
+
 /** The thing of the provider labelled as this deployment's item, made by a Deploy cut short before its record kept it. */
 function labelledAs(observed, record, kind, name) {
   return observed.find((thing) => thing.kind === kind && thing.state !== "deleting" && thing.labels?.[LABEL.deployment] === record.deploymentId
@@ -214,12 +255,22 @@ function labelledAs(observed, record, kind, name) {
  */
 function nextStep({ plan, needs, record, observed, release }) {
   const run = record.run;
+  // A release task whose check of the services kept outside the provider failed: what the check said is read from
+  // the task's output first, so the Deploy fails with its words.
+  if (run.probe?.state === "failed" && !run.probe.read) {
+    return { kind: "probeOutcome", service: run.probe.service, id: run.probe.serviceId, instanceId: run.probe.instanceId };
+  }
   if (run.failure) return { kind: "failed", message: run.failure };
   const byId = new Map(observed.map((thing) => [thing.id, thing]));
   const itemOf = (kind, name) => record.items[`${kind}.${name}`];
   const thingOf = (item) => (item?.id ? byId.get(item.id) : undefined);
-  // The migrations run once, with the first release this Deploy hands, when the database hasn't run this code's.
-  const migrateTask = (serviceId) => (migrationDue(release.migrations, record, serviceId) ? { task: "migrate" } : {});
+  // The migrations run once, with the first release this Deploy hands, when the database hasn't run this code's. While
+  // a resource is kept outside the provider, that first release's task checks it from where the app runs (the
+  // adapter's probe task, which its migrate task runs first): the release task alone runs with the settings the app
+  // will have, so the first service runs its release again for it when nothing else changed.
+  const probeDue = outsideResources(needs).length > 0 && !run.probe;
+  const migrateTask = (serviceId) => (migrationDue(release.migrations, record, serviceId) ? { task: "migrate" }
+    : probeDue && release.declarations?.[serviceId]?.tasks?.[PROBE_TASK] ? { task: PROBE_TASK } : {});
   // A service is linked to a resource while the provider holds the link the record names: where the adapter lists the
   // links a resource's thing holds (`links`), one it ended counts as none, so it is made again whichever run made it.
   const linked = (resourceId, serviceId) => {
@@ -247,7 +298,7 @@ function nextStep({ plan, needs, record, observed, release }) {
 
   // A service keeps its release only while the provider runs it with no error: one that failed since is handed it again.
   const keeps = (service, item, thing) => Boolean(thing) && item?.release?.digest === release.digests[service.id]
-    && thing.version === item.release.version && !thing.lastError;
+    && thing.version === item.release.version && !thing.lastError && !(probeDue && release.declarations?.[service.id]?.tasks?.[PROBE_TASK]);
 
   // A setting a service requires that neither the Production Env nor its own of the provider's secrets give (a generated
   // secret it doesn't hold) would fail the release or the App Service requiring it, so the Deploy says so before it
@@ -269,10 +320,36 @@ function nextStep({ plan, needs, record, observed, release }) {
     if (thing && thing.exposure !== service.exposure) return { kind: "deleteService", service: service.id, id: thing.id, replaced: true };
   }
 
-  // 2. The resources' hosted services: made, resized, running; a disconnected one unlinked and kept.
+  // 2. The resources' hosted services, each from its source (sources.js). First, what the record holds of a resource
+  // whose source changed: unlinked from every service, then let go, never deleted (one it made is kept with its data,
+  // no longer labelled as this deployment's; one it connected was never its own). Then each made one made, resized and
+  // running, and each it connects to recorded as it is (`referenced`), running; one kept outside has none.
+  const choiceOf = (resource) => plan.choices.resources[resource.id] ?? {};
+  for (const resource of [...needs.resources, ...outsideResources(needs)]) {
+    const item = itemOf("resource", resource.id);
+    const choice = choiceOf(resource);
+    const source = sourceOf(choice);
+    if (!item?.id || (source === "existing" ? item.origin === "referenced" && item.id === choice.hostedServiceId
+      : source === "new" && item.origin !== "referenced")) continue;
+    const [service, linkId] = Object.entries(item.links ?? {})[0] ?? [];
+    if (linkId) return { kind: "unlink", resource: resource.id, id: item.id, service, linkId, moved: true };
+    return { kind: "letGo", resource: resource.id, id: item.id, labels: thingOf(item)?.labels ?? null };
+  }
   let starting = null;
   for (const resource of needs.resources) {
     const item = itemOf("resource", resource.id);
+    const choice = choiceOf(resource);
+    if (sourceOf(choice) === "existing") {
+      const chosen = byId.get(choice.hostedServiceId);
+      if (!chosen && !item) {
+        return { kind: "failed", message: `${resource.id}: the hosted service it connects to, ${choice.hostedServiceId}, is gone at its provider; nothing was connected.` };
+      }
+      if (!item) return { kind: "useResource", resource: resource.id, thing: chosen };
+      const thing = thingOf(item);
+      if (!thing) return { kind: "failed", message: `${resource.id}: ${item.providerName}, which it connects to, is gone at its provider.` };
+      if (thing.state !== "running") starting ??= resource.id;
+      continue;
+    }
     if (!item?.id) {
       const made = labelledAs(observed, record, "resource", resource.id);
       return made ? { kind: "adopt", item: "resource", name: resource.id, thing: made } : { kind: "createResource", resource: resource.id };
@@ -280,7 +357,7 @@ function nextStep({ plan, needs, record, observed, release }) {
     const thing = thingOf(item);
     if (!thing) return { kind: "failed", message: `${resource.id} is gone at its provider (deleted outside Vibe64); nothing was made in its place.` };
     if (thing.state === "failed") return { kind: "failed", message: `${resource.id} did not start: ${thing.lastError?.message ?? "its provider gave no reason"}` };
-    const size = plan.choices.resources[resource.id].size;
+    const size = choice.size;
     if (thing.state === "running" && thing.size !== size) return { kind: "resizeResource", resource: resource.id, id: thing.id, size };
     if (thing.state !== "running") starting ??= resource.id;
   }
@@ -403,11 +480,13 @@ function nextStep({ plan, needs, record, observed, release }) {
     }
   }
 
-  // 5. A resource the Stack no longer names: unlinked from the services that stay, kept with its data.
+  // 5. A resource the Stack no longer names: unlinked from the services that stay, kept with its data; one it connected
+  // to (`referenced`), once unlinked, let go: never deleted, it isn't this deployment's.
   for (const [key, item] of Object.entries(record.items)) {
     if (item.kind !== "resource" || needs.resources.some((one) => `resource.${one.id}` === key)) continue;
     const [service, linkId] = Object.entries(item.links ?? {}).find(([name]) => needs.services.some((one) => one.id === name)) ?? [];
     if (linkId) return { kind: "unlink", resource: item.name, id: item.id, service, linkId };
+    if (item.origin === "referenced" && !outsideResources(needs).some((one) => `resource.${one.id}` === key)) return { kind: "letGo", resource: item.name, id: item.id, labels: null };
   }
 
   // 6. Settings, the services each reaches, then size, as chosen: a connection the settings need first.
@@ -496,10 +575,48 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
       await adapter.resizeResource(step.id, step.size, { idempotencyKey: keyOf(record, "resize", step.resource, step.size) });
       record.items[`resource.${step.resource}`].size = step.size;
       break;
+    case "probeOutcome": {
+      // What the check said, from its task's output; mobilynet may still be gathering it, in which case the step is
+      // asked again after a pause, at most PROBE_READS times, then the Deploy fails with the task's own words.
+      const answers = typeof adapter.taskOutput === "function" && step.instanceId ? await adapter.taskOutput(step.id, step.instanceId) : [];
+      run.probe.reads = (run.probe.reads ?? 0) + 1;
+      if (answers === null && run.probe.reads < PROBE_READS) break;
+      run.probe.read = true;
+      const failed = (answers ?? []).filter((answer) => !answer.ok);
+      if (failed.length > 0) {
+        run.probe.failed = failed.map(({ resource, reason }) => ({ resource, reason }));
+        run.failure = `Vibe64 checked the services kept outside ${adapter.title} from where the app runs, before the app used them: `
+          + `${failed.map((answer) => `${answer.resource}: ${answer.words}`).join(" ")} Nothing of this release went live; the version before `
+          + "still serves. Fix the service or its settings (the Production secrets it was given), then deploy to production.";
+      }
+      break;
+    }
     case "unlink":
       await adapter.unlinkResource(step.id, step.linkId);
       delete record.items[`resource.${step.resource}`].links[step.service];
       break;
+    case "useResource": {
+      // A hosted service the provider runs already, connected as it is: never labelled, resized or deleted by a Deploy.
+      const { thing } = step;
+      record.items[`resource.${step.resource}`] = {
+        kind: "resource", name: step.resource, id: thing.id, providerName: thing.name, origin: "referenced", size: thing.size ?? null, resourceKind: thing.resourceKind, links: {}
+      };
+      message = `It connects to ${thing.name}, which the provider runs already.`;
+      break;
+    }
+    case "letGo": {
+      const item = record.items[`resource.${step.resource}`];
+      // One it made keeps its data and no longer carries this deployment's labels, so it is the provider project's own,
+      // which a Plan lists and may connect again.
+      if (item.origin !== "referenced" && step.labels && typeof adapter.relabelResource === "function") {
+        const own = Object.fromEntries(Object.entries(step.labels).filter(([name]) => !Object.values(LABEL).includes(name)));
+        await adapter.relabelResource(step.id, own, { idempotencyKey: keyOf(record, "let-go", step.resource, step.id) });
+      }
+      delete record.items[`resource.${step.resource}`];
+      message = item.origin === "referenced" ? `${item.providerName} was disconnected, never deleted.`
+        : `${item.providerName} was disconnected and kept with its data, never deleted.`;
+      break;
+    }
     case "ensureDomain":
       await adapter.ensureDomain(step.domain, { idempotencyKey: keyOf(record, "domain", "public", step.domain) });
       if (step.alias) run.aliases = [...(run.aliases ?? []), step.domain];
@@ -529,6 +646,7 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
       Object.assign(stateOf(step.service), { version: answer.version, refreshId: answer.refreshId, handed: true, bringing: brought?.given ?? null }, secretsGiven(step.values), heldOf(step));
       item.release = { digest: release.digests[step.service], version: answer.version };
       message = noteHandOver(record, release.migrations, step);
+      noteProbe(record, needs, step, step.id);
       break;
     }
     case "createService": {
@@ -553,6 +671,7 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
       if (step.replaces) unlinkReplaced(record, service.id);
       Object.assign(state, { refreshId: made.refreshId, handed: true }, secretsGiven(values), heldOf(step));
       message = noteHandOver(record, release.migrations, step);
+      noteProbe(record, needs, step, made.id);
       break;
     }
     case "link": {
@@ -626,6 +745,8 @@ async function applyStep(adapter, step, { record: given, needs, plan, release })
       const state = stateOf(step.service);
       const { task, message: said } = noteTask(record, state, refresh);
       if (task) message = said;
+      const checked = probeTaskEnded(record, step, refresh);
+      if (checked) message = message ? `${message} ${checked}` : checked;
       if (refresh && (refresh.state === "failed" || refresh.state === "aborted")) {
         // The links made against it ended with it, and the release it moved to may not run: the next Deploy makes them
         // and hands it that release again.
@@ -747,8 +868,10 @@ async function deploySteps({
       `${adapter.title} can't answer at other names than the domain (${aliases.join(", ")}): remove them, then deploy to production.`, 409);
   }
   const reading = { tell, pause };
-  const [offer, observed] = await firstRead(adapter, () => Promise.all([adapter.offer(), adapter.inventory()]), reading);
-  const plan = planOf({ needs, record: start, observed, offer, choices, decisions });
+  // The hosted services other projects share with the provider project, which a resource may connect to (plan.js).
+  const sharedRead = () => (typeof adapter.sharedResources === "function" ? adapter.sharedResources() : []);
+  const [offer, observed, shared] = await firstRead(adapter, () => Promise.all([adapter.offer(), adapter.inventory({ linksOf: connectedIds(start) }), sharedRead()]), reading);
+  const plan = planOf({ needs, record: start, observed, offer, shared, choices, decisions });
   if (plan.hash !== planHash) throw deployError("production_deploy_plan_stale", "What this Deploy would do changed since the plan was read: read the plan again, then deploy to production.");
   if (plan.problems.length > 0) throw deployError("production_deploy_plan_refused", plan.problems[0].message, 422, { problems: plan.problems });
   const digests = Object.fromEntries(needs.services.map((service) => {
@@ -802,7 +925,7 @@ async function deploySteps({
       const waits = waiting !== null && !signal?.aborted;
       try {
         // mobilynet's picture as it is now, never one kept for a page: each step goes on from what the last one made.
-        observed = await adapter.inventory({ fresh: true, wait: waits, signal });
+        observed = await adapter.inventory({ fresh: true, wait: waits, signal, linksOf: connectedIds(record) });
         failedReads = 0;
       } catch (error) {
         if (waits && signal?.aborted) continue;

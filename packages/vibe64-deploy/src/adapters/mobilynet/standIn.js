@@ -14,7 +14,7 @@ import { createStandInSignRequests } from "./standIn/signRequests.js";
 // mobilynet main c6af5ca3), for a mobilynet organisation's projects: App Services made from a project's releases of an
 // app, public or internal, with their connections, refreshes and instances, each instance with its `_mobilynet`
 // (standIn/services.js, serviceEngine.js, releases.js); hosted services of the catalogue's four apps with several links
-// each (standIn/hosted.js); regions, domains and routes (standIn/network.js); prices
+// each, and their shares with other projects (standIn/hosted.js, standIn/shares.js); regions, domains and routes (standIn/network.js); prices
 // (standIn/prices.js); and the parts mobilynet is building for the engine (its docs/stages/engine-support.md at
 // 7d775240): App Service instances in the project's vCPU and memory quotas beside its hosted services' machines (M12),
 // read with their use as mobilynet's readQuotas answers them, and a monthly spending cap that refuses new creates and
@@ -135,7 +135,9 @@ const ROUTES = Object.freeze([
   [`^/v1/builds/${ID}/log$`, { GET: "vps:read" }],
   [`^/v1/builds/${ID}$`, { GET: "services:read" }],
   [`^/v1/builds/${ID}/actions/end$`, { POST: "services:deploy" }],
+  ["^/v1/hosted-services/shared$", { GET: "hosted:read" }],
   [`^/v1/hosted-services/${ID}$`, { GET: "hosted:read", PATCH: "hosted:manage", DELETE: "hosted:manage" }],
+  [`^/v1/hosted-services/${ID}/shares(/${ID})?$`, { GET: "hosted:read", POST: "hosted:manage", DELETE: "hosted:manage" }],
   [`^/v1/hosted-services/${ID}/links(/${ID})?$`, { GET: "hosted:read", POST: "hosted:manage", DELETE: "hosted:manage" }],
   [`^/v1/hosted-services/${ID}/backups$`, { GET: "hosted:read" }],
   [`^/v1/projects/${ID}/(vps|vps-apps|release-keys)$`, { GET: "vps:read" }],
@@ -234,6 +236,10 @@ function createMobilynetStandIn({
     unknownEndpoint: (method, path) => failure(404, "not_found", `No such endpoint: ${method} ${path}.`, {}),
     /** Whether a caller's key reaches a mobilynet project: its own, or any with an organisation key. */
     reaches: (caller, projectId) => projects.has(projectId) && (caller.projectId === null || caller.projectId === projectId),
+    /** A project of the organisation, or null: `{ id, name }`. @param {string} projectId */
+    projectNamed: (projectId) => (projects.has(projectId) ? { id: projectId, name: projects.get(projectId).name } : null),
+    /** The organisation's name, as whoami names it. */
+    organisationName: "Stand-in organisation",
     /** mobilynet's refusal of a key without a scope, or null when it holds it. */
     scopeRefusal: (caller, scope) => (caller.scopes.has(scope) ? null : failure(403, "scope_missing", `This needs the ${scope} scope.`, { scope })),
     /** An event of a mobilynet project. */
@@ -460,7 +466,7 @@ function createMobilynetStandIn({
     return {
       key: { id: caller.id, name: caller.name, scopes: [...caller.scopes].sort(), expiresAt: caller.expiresAt, provider: null },
       project: project ? { id: project.id, name: project.name, sandbox: false } : null,
-      organisation: { id: "org_standin", name: "Stand-in organisation" }
+      organisation: { id: "org_standin", name: world.organisationName }
     };
   }
 

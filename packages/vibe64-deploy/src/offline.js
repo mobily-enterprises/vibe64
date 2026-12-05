@@ -85,6 +85,9 @@ async function takeOffline(adapter, record, {
 async function deleteResource(adapter, record, needs, { name, typed }) {
   const item = record.items[`resource.${name}`];
   if (!item) throw deployError("production_deploy_item_unknown", `${name} isn't a resource this deployment made.`, 404);
+  if (item.origin === "referenced") {
+    throw deployError("production_deploy_resource_not_made", `${name} is connected to ${item.providerName}, which this deployment didn't make: Vibe64 never deletes it.`, 409);
+  }
   if (needs.resources.some((one) => one.id === name)) throw deployError("production_deploy_resource_in_use", `genesis/stack.md still names ${name}: remove it there first.`);
   if (typed !== name) throw deployError("production_deploy_confirmation_wrong", `Type ${name} to delete it and its data.`, 422);
   await adapter.deleteResource(item.id);
