@@ -61,7 +61,8 @@ function needSetting(as, field) {
 const FIELD_OF = Object.freeze({
   database: Object.freeze({ host: "host", port: "port", database: "database", username: "user", password: "password" }),
   redis: Object.freeze({}),
-  bucket: Object.freeze({ bucket: "bucket", region: "region", endpoint: "endpoint", accessKeyId: "accessKeyId", secretAccessKey: "secretAccessKey" })
+  bucket: Object.freeze({ bucket: "bucket", region: "region", endpoint: "endpoint", accessKeyId: "accessKeyId", secretAccessKey: "secretAccessKey" }),
+  secrets: Object.freeze({ url: "url", mount: "mount", path: "path", roleId: "roleId", secretId: "secretId" })
 });
 
 /**

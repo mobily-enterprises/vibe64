@@ -5,7 +5,7 @@ import {
 import { linkKeys, linkValues } from "./environment.js";
 
 // mobilynet's hosted services as its stand-in answers them (openApiHosted.js, and its machines package's
-// hostedServices.js, hostedLinks.js and hostedValues.js, with the catalogue's four apps): a catalogue app run on a
+// hostedServices.js, hostedLinks.js and hostedValues.js, with the catalogue's five apps): a catalogue app run on a
 // machine of its own in a mobilynet project, its connection the interface it provides, reached by links. A create (an
 // Idempotency-Key required) answers `202 { hostedService, links, operation }`, `creating`, each link's secret fields
 // shown this once; the hosted service runs (health `healthy`) when the stand-in moves on, and a link is `issuing` until

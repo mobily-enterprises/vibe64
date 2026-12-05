@@ -36,7 +36,9 @@ const QUOTA_UNCHECKED = "AWS's quotas aren't checked before a Deploy: AWS says i
   + "stops at the step that needs more, with AWS's reason, and what it made is kept for the next.";
 
 const UNSUPPORTED = Object.freeze({
-  redis: "Vibe64 doesn't make Valkey (ElastiCache) at AWS yet: remove the resource from genesis/stack.md, or deploy this environment elsewhere."
+  redis: "Vibe64 doesn't make Valkey (ElastiCache) at AWS yet: remove the resource from genesis/stack.md, or deploy this environment elsewhere.",
+  secrets: "Vibe64 doesn't make an OpenBao secrets store at AWS (AWS Secrets Manager speaks another API): remove the resource from genesis/stack.md, "
+    + "or deploy this environment at a provider that runs one, such as mobilynet."
 });
 
 /** A Fargate size's name. @param {number} vcpus @param {number} memoryGib */

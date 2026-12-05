@@ -932,12 +932,14 @@ test("prices list instances, the load balancer and the disk, and the catalogue p
 
   const catalogue = await client.readHostedCatalogue();
   assert.deepEqual(catalogue.items.map((item) => [item.app, item.interface.id, item.port]), [
-    ["postgresql-18", "postgresql", 5432], ["mariadb-11-4", "mysql", 3306], ["valkey-9", "redis", 6379], ["garage-2", "s3", 3900]
+    ["postgresql-18", "postgresql", 5432], ["mariadb-11-4", "mysql", 3306], ["valkey-9", "redis", 6379], ["garage-2", "s3", 3900], ["openbao-2", "secrets", 8200]
   ]);
-  const [postgresql, , , garage] = catalogue.items;
+  const [postgresql, , , garage, openbao] = catalogue.items;
   assert.deepEqual(postgresql.sizes[0], { name: "small", size: "m-1", vcpus: 1, memoryGib: 2, dataDiskGib: 10, monthlyNano: "10000000000" });
   assert.deepEqual(postgresql.sizes.map((size) => size.monthlyNano), ["10000000000", "20000000000", "44000000000", "93000000000"]);
   assert.equal(garage.sizes[0].monthlyNano, "13000000000");
+  assert.deepEqual(openbao.sizes.map((size) => [size.name, size.size, size.dataDiskGib, size.monthlyNano]),
+    [["small", "m-1", 10, "10000000000"], ["medium", "m-2", 20, "20000000000"], ["large", "m-4", 40, "40000000000"]], "a secrets store's sizes, priced");
   assert.deepEqual(postgresql.settings, [{ name: "database", title: "Database name", type: "string", required: false, default: "app" }]);
   const regions = await client.listRegions();
   assert.deepEqual(regions.map((region) => [region.id, region.edge.addresses.length]), [["us", 2], ["eu", 0]]);
@@ -1152,7 +1154,7 @@ test("keys: a project's key reaches its project alone, a revoked or expired key 
   assert.deepEqual(cap.details, { scope: "usage:read" });
   const hosted = await refused(deployOnly.project(projectId).createHostedService({ app: "valkey-9" }, { idempotencyKey: "hosted" }));
   assert.deepEqual(hosted.details, { scope: "hosted:manage" });
-  assert.equal((await deployOnly.readHostedCatalogue()).items.length, 4, "any key reads the catalogue");
+  assert.equal((await deployOnly.readHostedCatalogue()).items.length, 5, "any key reads the catalogue");
 
   // whoami names any key, as mobilynet does: its id, name and scopes, its project (null for the organisation's), never its secret.
   const named = await deployOnly.whoami();

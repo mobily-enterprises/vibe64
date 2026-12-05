@@ -1,6 +1,6 @@
 // The mobilynet adapter: what the engine's plan and steps ask of a provider, in mobilynet's calls (client.js), for one
 // mobilynet project and region. Each service is an App Service and each resource a hosted service of mobilynet's
-// catalogue (its interface the resource's kind: mysql, postgresql, redis, s3 for a bucket), linked to every service
+// catalogue (its interface the resource's kind: mysql, postgresql, redis, s3 for a bucket, secrets), linked to every service
 // under the resource's need (V64_<ID>). Its offer is mobilynet's App Service instance sizes with their list prices, the
 // load balancer's and each hosted app's sizes, and the project's quotas with their use; its inventory every App Service
 // and hosted service of the project with its mobilynet tags as the engine's labels (what the steps make carries the

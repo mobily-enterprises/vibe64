@@ -4,7 +4,7 @@ import { randomInt } from "node:crypto";
 // interfaces its hosted services provide and its apps need, and the catalogue of apps that run as hosted services, as
 // mobilynet main c6af5ca3 has them (its machines package's shared/sizes.js and validation.js, its apps package's
 // shared/interfaces, catalogue/packages/*.mobilynet.json; their summaries shortened).
-// STAND-IN ONLY: the registry holds the four interfaces of the catalogue's four apps; a need of another of mobilynet's
+// STAND-IN ONLY: the registry holds the five interfaces of the catalogue's five apps; a need of another of mobilynet's
 // interfaces is refused as unknown.
 
 /** mobilynet machine sizes: a hosted service's machine is one. */
@@ -182,6 +182,21 @@ const INTERFACES = Object.freeze([
       field("accessKeyId", "Access key ID", "string", false, "credential", { make: Object.freeze({ prefix: "GK", alphabet: "hex", length: 24 }) }),
       field("secretAccessKey", "Secret access key", "string", true, "credential", { make: Object.freeze({ alphabet: "hex", length: 64 }) })
     ])
+  }),
+  // A secrets store (mobilynet's apps package, shared/interfaces/secrets.js): a link keeps its app's secrets in the KV
+  // version 2 engine at `mount`, under its own path (its role id), and signs in by AppRole.
+  Object.freeze({
+    id: "secrets",
+    title: "Secrets store",
+    like: "AWS Secrets Manager",
+    icon: "key",
+    fields: Object.freeze([
+      field("url", "URL", "string", false, "mobilynet", { value: "url" }),
+      field("mount", "Secrets engine", "string", false, "provider"),
+      field("path", "Path", "string", false, "derived", { template: "${roleId}" }),
+      field("roleId", "Role ID", "string", false, "credential", { make: "link" }),
+      field("secretId", "Secret ID", "string", true, "credential", { make: PASSWORD })
+    ])
   })
 ]);
 
@@ -283,6 +298,33 @@ const CATALOGUE = Object.freeze([
         dataBytes: { label: "Data disk used", unit: "bytes", limit: "dataDiskBytes", warn: 0.8, fail: 0.95 },
         bucketBytes: { label: "Files stored", unit: "bytes", limit: "bucketQuotaBytes", warn: 0.85, fail: 0.97 },
         bucketQuotaBytes: { label: "Bucket quota", unit: "bytes" }
+      }
+    }
+  },
+  {
+    app: "openbao-2",
+    title: "OpenBao 2",
+    summary: "OpenBao 2, a secrets store, run as an app: one node, each link's secrets under a path of its own in one KV version 2 engine, which it signs in to by AppRole.",
+    settings: {
+      unsealKey: { type: "string", secret: true, required: true, description: "The static seal's key, 32 bytes as 64 hex digits, by which every start unseals the server; a restore takes the same." },
+      adminSecretId: { type: "string", secret: true, required: true, description: "The secret ID of mn-admin, MobilyNet's own AppRole role, which every credential sync and backup signs in as." }
+    },
+    provides: {
+      interface: "secrets",
+      version: "2",
+      port: 8200,
+      defaultSize: "small",
+      sizes: Object.freeze({
+        small: Object.freeze({ size: "m-1", dataDisk: 10 }),
+        medium: Object.freeze({ size: "m-2", dataDisk: 20 }),
+        large: Object.freeze({ size: "m-4", dataDisk: 40 })
+      }),
+      settings: { unsealKey: { generate: "unsealKey", alphabet: "hex", length: 64 }, adminSecretId: { generate: "adminSecretId", alphabet: "base64url", length: 43 } },
+      connection: { mount: { literal: "secret" } },
+      metrics: {
+        notReady: { label: "Not ready (sealed, uninitialised or not answering)", unit: "count", fail: 1 },
+        dataBytes: { label: "Data disk used", unit: "bytes", limit: "dataDiskBytes", warn: 0.8, fail: 0.95 },
+        secrets: { label: "Secrets stored", unit: "count" }
       }
     }
   }

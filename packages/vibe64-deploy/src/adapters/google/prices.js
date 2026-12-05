@@ -46,7 +46,9 @@ const QUOTA_UNCHECKED = "Google Cloud's quotas aren't checked before a Deploy: C
 /** Each resource kind Google Cloud runs none of yet, with the reason the Plan's refusal names. */
 const UNSUPPORTED = Object.freeze({
   redis: "Memorystore for Valkey comes later on Google Cloud: remove the resource from genesis/stack.md (the coding agent can do this), "
-    + "or deploy this app at a provider that runs it, such as mobilynet."
+    + "or deploy this app at a provider that runs it, such as mobilynet.",
+  secrets: "Google Cloud runs no OpenBao secrets store (Secret Manager speaks another API): remove the resource from genesis/stack.md (the coding "
+    + "agent can do this), or deploy this app at a provider that runs one, such as mobilynet."
 });
 
 /**

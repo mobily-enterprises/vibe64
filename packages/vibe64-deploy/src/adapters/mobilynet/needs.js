@@ -9,13 +9,16 @@
 // link: the release fixes it at s3 (resourceValues). The steps link each hosted service under the same `as`.
 
 /** mobilynet's interface for each resource kind Production runs. */
-const MOBILYNET_INTERFACES = Object.freeze({ mysql: "mysql", postgresql: "postgresql", redis: "redis", bucket: "s3" });
+const MOBILYNET_INTERFACES = Object.freeze({ mysql: "mysql", postgresql: "postgresql", redis: "redis", bucket: "s3", secrets: "secrets" });
 const AS_MAX = 24;
 // The field of mobilynet's interface each binding semantic (needs.js NEED_KINDS) is filled from.
 const NEED_FIELDS = Object.freeze({
   database: Object.freeze({ host: "host", port: "port", database: "database", username: "user", password: "password", url: "url" }),
   redis: Object.freeze({ url: "url" }),
-  bucket: Object.freeze({ bucket: "bucket", region: "region", endpoint: "endpoint", accessKeyId: "accessKeyId", secretAccessKey: "secretAccessKey" })
+  bucket: Object.freeze({ bucket: "bucket", region: "region", endpoint: "endpoint", accessKeyId: "accessKeyId", secretAccessKey: "secretAccessKey" }),
+  // mobilynet's secrets interface (an OpenBao, openbao-2): its address, the KV engine's mount, the link's own path in
+  // it, and the link's AppRole role id and secret id, each the field of the same name.
+  secrets: Object.freeze({ url: "url", mount: "mount", path: "path", roleId: "roleId", secretId: "secretId" })
 });
 // What a bucket's driver binding is: the release's value, as Production's buckets are S3's.
 const BUCKET_DRIVER = "s3";

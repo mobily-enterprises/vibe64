@@ -27,6 +27,11 @@ const DATABASE_TEST_BINDINGS = Object.freeze({ browserTestDatabase: "BROWSER_TES
 // Redis: what an application's servers share live updates and other short-lived
 // state through. A host may serve one.
 const REDIS_RESOURCE_KIND = "redis";
+// A secrets store: where an application keeps its secrets, an OpenBao (or
+// Vault) KV version 2 engine mounted at `mount`, under its own `path`, at `url`.
+// The application signs in by AppRole (`roleId` and `secretId`) for a token
+// that reaches its own path alone. A host may serve one.
+const SECRETS_RESOURCE_KIND = "secrets";
 // What a bucket's optional `driver` binding receives: the API every bucket speaks.
 const BUCKET_STORAGE_DRIVER = "s3";
 // The semantics a kind's preferred alternative binds: every required one, and
@@ -41,6 +46,11 @@ const RESOURCE_KIND_BINDINGS = Object.freeze({
     example: "`\"url\": \"REDIS_URL\"`",
     optional: Object.freeze([]),
     required: Object.freeze(["url"])
+  }),
+  [SECRETS_RESOURCE_KIND]: Object.freeze({
+    example: "`\"url\": \"SECRETS_URL\", \"mount\": \"SECRETS_MOUNT\", \"path\": \"SECRETS_PATH\", \"roleId\": \"SECRETS_ROLE_ID\", \"secretId\": \"SECRETS_SECRET_ID\"`",
+    optional: Object.freeze([]),
+    required: Object.freeze(["url", "mount", "path", "roleId", "secretId"])
   })
 });
 const DATABASE_CONNECTION_SEMANTICS = new Set([
@@ -51,7 +61,7 @@ const DATABASE_CONNECTION_SEMANTICS = new Set([
   "url",
   "username"
 ]);
-const SECRET_RESOURCE_SEMANTICS = new Set(["password", "url", "accessTokenFile"]);
+const SECRET_RESOURCE_SEMANTICS = new Set(["password", "url", "accessTokenFile", "secretId"]);
 const SECRET_RESOURCE_SEMANTIC_SUFFIX = /[a-z0-9](Secret|Token|Password|Key)$/;
 const FORBIDDEN_RESOURCE_ENVIRONMENT_NAMES = new Set(["NODE_OPTIONS"]);
 const RESOURCE_PROVIDER_RESULT_KEYS = new Set([
@@ -89,7 +99,7 @@ function assertResourceEnvironmentProvider(provider) {
 
 /**
  * Whether a resource semantic names a secret value: the fixed connection
- * secrets, and any camelCase semantic ending in Secret, Token, Password or Key
+ * secrets (a secrets store's `secretId` among them), and any camelCase semantic ending in Secret, Token, Password or Key
  * (clientSecret, registrationToken, refreshToken, apiKey).
  */
 function resourceSemanticIsSecret(semantic) {
@@ -167,8 +177,8 @@ function validateVoiceResource(resource, bindings, values) {
 }
 
 /**
- * A redis or bucket resource's preferred alternative binds exactly the
- * semantics its kind defines, and neither kind takes optional bindings; the
+ * A redis, bucket or secrets resource's preferred alternative binds exactly
+ * the semantics its kind defines, and none of them takes optional bindings; the
  * refusal names each missing and each unknown semantic.
  */
 function validateBindingKind(resource = {}, bindings = {}) {
@@ -728,6 +738,7 @@ export {
   LOCAL_PROJECT_RESOURCES,
   PROJECT_RESOURCE_ENVIRONMENT_TOKEN,
   REDIS_RESOURCE_KIND,
+  SECRETS_RESOURCE_KIND,
   RESOURCE_ENVIRONMENT_CONTRACT,
   applicationDatabaseToolEnvironment,
   assertResourceEnvironmentProvider,
