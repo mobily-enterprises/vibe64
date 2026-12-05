@@ -45,6 +45,13 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
+    '/app/connected-agents': RouteRecordInfo<
+      '/app/connected-agents',
+      '/app/connected-agents',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
     '/app/crashes': RouteRecordInfo<
       '/app/crashes',
       '/app/crashes',
@@ -249,6 +256,14 @@ declare module 'vue-router/auto-routes' {
     'src/pages/app/index.vue': {
       routes:
         | '/app/'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/app/connected-agents.vue': {
+      routes:
+        | '/app/connected-agents'
       views:
         | never
       pathParamNames:
