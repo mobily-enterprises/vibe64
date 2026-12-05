@@ -24,8 +24,8 @@ again.
   assistant can ask for it, never give it.
 - `genesis/stack.md` says what runs. The Production card shows it (each
   service and resource, its size, health and monthly cost), the Plan, and
-  only what differs per environment: sizes, a new service's count, the domain,
-  the sandbox approval. Nothing holding data is made again or deleted by a
+  only what differs per environment: sizes, a new service's count, each
+  resource's source, the domain, the sandbox approval. Nothing holding data is made again or deleted by a
   Deploy; deleting a disconnected resource is its own action.
 - Adapters are a closed set, each added with its implementation and its proof
   against the real provider. The engine names no provider.
@@ -96,11 +96,14 @@ again.
    gives them when entered. Left: Env and the session's environment follow it,
    and an optional `path` binding names a project folder that outlives
    sessions.
-7. **The record complete** (P14 to P16). **Use existing** on the Plan: adopt a
-   compatible thing no item records (managed from then on, never deleted by a
-   Deploy) or reference it (linked only, never resized or deleted); the
-   record's `origin` already takes `adopted` and `referenced`. **Make a new
-   one** for a resource gone at the provider (today `missing` stops the Deploy,
+7. **The record complete** (P14 to P16). Each resource's source is built
+   (the deploy-engine Program's Where each resource comes from): new, an
+   existing hosted service referenced (linked only, never resized or deleted),
+   or one outside the provider, checked from where the app runs. Left:
+   **adopt** a compatible thing no item records (managed from then on, never
+   deleted by a Deploy; the record's `origin` takes `adopted`), and Google
+   Cloud's and AWS's `sharedResources`. **Make a new one** for a resource gone
+   at the provider (today `missing` stops the Deploy,
    `production_resource_missing`). One thing never serves two environments; it
    may serve a second project only by reference, and Delete refuses while a
    reference remains.

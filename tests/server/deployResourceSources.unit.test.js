@@ -266,6 +266,20 @@ test("the release's own check refuses an outside database at an internal address
   assert.doesNotMatch(ran.stdout + ran.stderr, new RegExp(PASSWORD, "u"));
 });
 
+test("a release that can't check its outside service from where the app runs is refused before anything is asked of the provider", async () => {
+  const { adapter, planNow, record } = setup();
+  const outside = stackOf({ database: { source: "outside" } });
+  const release = releaseOf("c1", outside);
+  for (const declaration of Object.values(release.declarations)) delete declaration.tasks.probe;
+  const plan = await planNow(outside, record);
+  await assert.rejects(deploy({ adapter, needs: outside.needs, record, choices: {}, planHash: plan.hash, release, holder: HOLDER }), (error) => {
+    assert.equal(error.code, "production_outside_unchecked");
+    assert.equal(error.message, "mobilynet can't check a service kept outside it from where the app runs yet, so database can't be used there: "
+      + "choose a new or an existing one for it, then deploy to production.");
+    return true;
+  });
+});
+
 test("the check's lines are read back by resource, other lines left out", () => {
   assert.deepEqual(probeLinesOf([
     "starting",

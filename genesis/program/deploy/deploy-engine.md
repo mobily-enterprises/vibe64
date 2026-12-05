@@ -31,6 +31,11 @@ mobilynet, Google Cloud and AWS.
 - `packages/vibe64-deploy/src/migrations.js`
 - `packages/vibe64-deploy/src/record.js`
 - `packages/vibe64-deploy/src/signedRelease.js`
+- `packages/vibe64-deploy/src/sources.js`
+- `packages/vibe64-deploy/src/probe.js`
+- `packages/vibe64-deploy/src/probeRunner.js`
+- `packages/vibe64-deploy/src/adapters/mobilynet/probeTask.js`
+- `packages/vibe64-deploy/src/adapters/mobilynet/standIn/shares.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/declaration.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/index.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/client.js`
@@ -450,6 +455,73 @@ domain stay; in a two-service app only the internal service is made again.
 While the old one waits to go, the record names it (`replaces`), so the Plan
 counts it as this deployment's, Take offline deletes it too, and the Plan's
 note says it goes once the new one serves.
+
+## Where each resource comes from
+
+Each resource of the Stack has a source, which the person chooses per
+environment in the host's Production settings and never in the Stack, which
+stays portable (`sources.js`). A choice in `choices.resources.<id>` is `{
+source: "new", size }` (the default, and every choice from before sources),
+`{ source: "existing", hostedServiceId }` or `{ source: "outside" }`.
+
+- **New**: the Deploy makes `<app>-<resource>` at the provider, at the size
+  chosen, priced and counted against the quotas, as before.
+- **Existing**: it connects to a hosted service the provider lists now, of the
+  resource's kind: one of the provider project's own that this deployment
+  didn't make, or one another project shares with it (the adapter's
+  `sharedResources()`, `{ id, name, kind, title, app, state, reachable,
+  organisation }`). The Plan's resource lists them as `candidates`, by name and
+  what each is, read from the provider and never guessed. One another project
+  shares that has no public address is listed with `reachable: false`, and
+  choosing it is refused (`production_source_unreachable`), saying it has no
+  public address; a service of another kind is refused
+  (`production_source_incompatible`), one the provider no longer lists
+  (`production_source_unknown`). The Deploy records it as `referenced` (step
+  `useResource`) and links it like a made one; it is never resized, priced,
+  relabelled or deleted, and `deleteResource` refuses it
+  (`production_deploy_resource_not_made`).
+- **Outside**: the resource is no resource the provider makes or links:
+  `needsWithSources` moves it to the needs' `supplied`, marked `outside` with
+  its kind and bindings, so its settings are exactly the names
+  `genesis/stack.md` binds (a bucket's `driver` is fixed by the release, as for
+  one the provider runs). The person keeps their values as Production secrets
+  (the section below), never in the Stack and never shown back, and each goes
+  to every service, as every service uses every resource, so the app reads the
+  same names whichever source it has.
+
+With nothing chosen and nothing made or connected, a resource is proposed
+`existing` when exactly one candidate it can reach exists, else `new`. A change
+of source, or of the hosted service it connects to, is a change the Plan shows
+(`changes`' `source` or `hostedService`) with a note saying what is left: what
+the record holds of the resource is unlinked from every service and let go
+(step `letGo`), never deleted. A hosted service the deployment made keeps its
+data and loses Vibe64's labels, so it is the provider project's own from then on
+and the Plan offers it as a candidate; one it connected was never its own.
+Nothing outside the provider is ever deleted.
+
+Before a release uses an outside resource, it is checked from where the app
+runs: the release carries the engine's probe (`probe.js`, run from stdin by
+`probeRunner.js`) and a task that runs it with the app's own settings
+(`probeTask.js`; at mobilynet the release's `probe` task, its `migrate` task
+running the check first, so migrations never run against a service that
+fails). Each kind has its smallest proof: PostgreSQL and MySQL sign in and
+answer `SELECT 1`, Redis answers `PING`, a bucket answers a signed `HEAD`, a
+secrets store takes an AppRole sign-in and its token reads its own path, then
+gives the token back. TLS is required wherever the protocol has it (`rediss://`,
+`https://`, a database url that turns TLS off is refused). An internal address
+is refused before anything connects: loopback, private, shared (carrier-grade
+NAT), link-local (where clouds answer their metadata), unique-local,
+multicast, documentation, benchmarking, reserved and unspecified addresses, an
+IPv4 address inside IPv6, any address of a network the checking machine's
+interfaces are on, and names only a local network or a metadata service
+answers; a name is resolved by the connection itself, so a name resolving to
+such an address is refused as it connects. Each answer is `{ ok, reason, words
+}`, `reason` one of `unreachable`, `refused`, `no_tls`, `internal`,
+`not_found`, `timeout` and `invalid`, its words naming the host and never a
+credential. A failed check fails the refresh with nothing rolled out, and the
+Deploy reads the check's lines back from the task's logs and fails with them
+(`run.probe`). The Deploy hands the first service its release again on every
+Deploy while a resource is outside, so each Deploy checks it.
 
 ## The steps
 

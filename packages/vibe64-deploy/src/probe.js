@@ -58,7 +58,7 @@ class ProbeFailure extends Error {
 // on, which a person's settings could otherwise point the check, and the app, at. Refused: loopback, private, shared
 // (carrier-grade NAT, which hosts' own networks use), link-local (where clouds answer their metadata), unique-local,
 // multicast, documentation, benchmarking, reserved and unspecified addresses, an IPv4 one inside IPv6 (mapped, or
-// NAT64's), any address of a network one of this machine's interfaces is on (its fleet's), and a name only a local network
+// NAT64's), any address of a network one of this machine's interfaces is on (its host's other machines'), and a name only a local network
 // or a cloud's metadata answers (localhost, .local, .localdomain, .internal, .home.arpa, a name of one label). A name is
 // resolved by the connection itself (its `lookup`), so the address checked is the one connected to.
 const INTERNAL_V4 = Object.freeze([
@@ -346,7 +346,7 @@ function wireOf(socket) {
  * One probe's connections and deadline: everything it opens is closed when it ends, and all of it is stopped when the
  * time runs out or the caller's signal aborts.
  */
-function sessionOf({ requireTls, timeoutMs, signal, lookup = dns.lookup }) {
+function sessionOf({ requireTls, timeoutMs, signal, lookup = dns.lookup, allowInternal = false }) {
   const controller = new AbortController();
   const sockets = new Set();
   const state = { stoppedByCaller: false };
@@ -378,7 +378,7 @@ function sessionOf({ requireTls, timeoutMs, signal, lookup = dns.lookup }) {
   // A service that is not local is refused at an internal host before anything connects, and at a name that resolves
   // to an internal address as it connects.
   const reach = (host) => {
-    if (!requireTls) return {};
+    if (!requireTls || allowInternal) return {};
     const why = internalWhy(host);
     if (why) throw internalFailure(host, "", why);
     return { lookup: guardedLookup(lookup) };
@@ -948,9 +948,11 @@ function credentialsOf(values) {
  * @param {number} [request.timeoutMs]
  * @param {AbortSignal} [request.signal]
  * @param {typeof dns.lookup} [request.lookup] how names resolve, dns.lookup's shape (tests give their own)
+ * @param {boolean} [request.allowInternal] true only for a check of a service on this machine's own network that is
+ *   still checked as an outside one, over TLS (a proof against servers it started); never taken from a runner's request
  * @returns {Promise<{ ok: boolean, reason: string | null, words: string }>}
  */
-async function probeResource({ kind, values, requireTls = true, timeoutMs = PROBE_TIMEOUT_MS, signal, lookup } = {}) {
+async function probeResource({ kind, values, requireTls = true, timeoutMs = PROBE_TIMEOUT_MS, signal, lookup, allowInternal = false } = {}) {
   const fields = values && typeof values === "object" && !Array.isArray(values) ? values : {};
   const hide = (words) => credentialsOf(fields).reduce((said, secret) => said.split(secret).join("[hidden]"), words);
   const probe = Object.hasOwn(PROBES, String(kind)) ? PROBES[kind] : null;
@@ -961,6 +963,7 @@ async function probeResource({ kind, values, requireTls = true, timeoutMs = PROB
     requireTls: requireTls !== false,
     signal,
     ...(lookup ? { lookup } : {}),
+    allowInternal: allowInternal === true,
     timeoutMs: Number.isFinite(limit) && limit > 0 ? Math.min(limit, PROBE_TIMEOUT_MAX_MS) : PROBE_TIMEOUT_MS
   });
   try {

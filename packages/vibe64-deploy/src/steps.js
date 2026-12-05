@@ -867,6 +867,13 @@ async function deploySteps({
     throw deployError("production_deploy_aliases_unsupported",
       `${adapter.title} can't answer at other names than the domain (${aliases.join(", ")}): remove them, then deploy to production.`, 409);
   }
+  // A service kept outside the provider is used only once it is checked from where the app runs, which a release whose
+  // adapter declares no check task (PROBE_TASK) can't do: refused before the provider is asked anything.
+  const outside = outsideResources(needs);
+  if (outside.length > 0 && !needs.services.some((service) => release.declarations?.[service.id]?.tasks?.[PROBE_TASK])) {
+    throw deployError("production_outside_unchecked", `${adapter.title} can't check a service kept outside it from where the app runs yet, so `
+      + `${outside.map((one) => one.id).join(", ")} can't be used there: choose a new or an existing one for ${outside.length > 1 ? "them" : "it"}, then deploy to production.`, 409);
+  }
   const reading = { tell, pause };
   // The hosted services other projects share with the provider project, which a resource may connect to (plan.js).
   const sharedRead = () => (typeof adapter.sharedResources === "function" ? adapter.sharedResources() : []);

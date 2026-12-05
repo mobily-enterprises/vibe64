@@ -8,7 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { signRequest } from "../../packages/vibe64-deploy/src/adapters/aws/sigv4.js";
-import { PROBE_KINDS, PROBE_REASONS, PROBE_RUNNER_FILES, internalWhy, probeResource } from "../../packages/vibe64-deploy/src/probe.js";
+import { PROBE_KINDS, PROBE_REASONS, PROBE_RUNNER_FILES, internalWhy, probeRequestText, probeResource } from "../../packages/vibe64-deploy/src/probe.js";
 
 // The outside-service probe against small stand-ins that speak each protocol's part it uses (Redis's RESP, S3's signed
 // HEAD, OpenBao's AppRole sign-in and list), on this machine's loopback only. Real PostgreSQL, MariaDB, Valkey, OpenBao
@@ -110,7 +110,11 @@ test("an outside service at an internal address or name is refused as internal b
   const viaHttp = await probe({ kind: "secrets", lookup, values: { url: "https://bao.example.com", mount: "secret", path: "app", roleId: "role", secretId: SECRET_ID } });
   assert.equal(viaHttp.reason, "internal", viaHttp.words);
   assert.deepEqual(asked, ["db.example.com", "bao.example.com"]);
-  // Any address of a network this machine is on is the fleet's, refused like the ranges above.
+  // A runner's request can't let an internal address through: only a caller in this process can, for its own servers.
+  const asRunner = await probeRequestText(JSON.stringify({ ...dbAt("10.1.2.3"), allowInternal: true }));
+  assert.equal(asRunner.reason, "internal", asRunner.words);
+  answers.push(asRunner);
+  // Any address of a network this machine is on (its host's other machines) is refused like the ranges above.
   const own = Object.values(os.networkInterfaces()).flat().find((one) => one && !one.internal && one.family === "IPv4");
   if (own) assert.notEqual(internalWhy(own.address), "");
   // Public addresses and names pass; a host's own local service (requireTls false) is reached where it is.
