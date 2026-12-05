@@ -20,6 +20,22 @@ const label = { type: "string", noTrim: true, maxLength: SECRET_QUESTION_LIMITS.
 const value = { type: "string", noTrim: true, maxLength: SECRET_QUESTION_LIMITS.valueBytes * 2, required: true };
 
 const secretValueBodyValidator = deepFreeze({ schema: createSchema({ value }), mode: "create" });
+// What the ask answers Colleague, which its tool catalogue offers only with an output schema: the question, never a value.
+const shortText = (maxLength) => ({ type: "string", noTrim: true, maxLength, required: false });
+const secretAskOutput = deepFreeze({
+  mode: "replace",
+  schema: createSchema({
+    ok: { type: "boolean", required: true },
+    sessionId: shortText(256),
+    text: shortText(2048),
+    question: { type: "object", required: false, schema: createSchema({
+      name: shortText(256), label: shortText(SECRET_QUESTION_LIMITS.labelCharacters * 2), state: shortText(32),
+      askedAt: shortText(64), askedBy: shortText(32), answeredAt: shortText(64), answeredBy: shortText(256)
+    }) },
+    code: shortText(128),
+    error: shortText(2048)
+  })
+});
 const secretAskInputValidator = deepFreeze({ schema: createSchema({ sessionId, name, label }), mode: "create" });
 const secretGiveInputValidator = deepFreeze({ schema: createSchema({ sessionId, name, value }), mode: "create" });
 const secretDeclineInputValidator = deepFreeze({ schema: createSchema({ sessionId, name }), mode: "create" });
@@ -40,7 +56,8 @@ function createSecretQuestionsActions({ secretQuestions }) {
             + "work (a password, token or key): name (as Env names a value) and label (what it is and what the AI needs "
             + "it for). The person types it into a masked field or declines; the coding AI is told the private file that "
             + "holds it. You never see the value: never ask anyone to paste it into a chat. A value the app reads belongs "
-            + "in its Env, and Production values only in the Production Env form on the Deploy page."
+            + "in its Env, and Production values only in the Production Env form on the Deploy page.",
+          output: secretAskOutput
         },
         vibe64: PROJECT_OPERATION
       },

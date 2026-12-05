@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import Fastify from "fastify";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
+import { createServiceToolCatalog } from "@jskit-ai/assistant-core/server";
 import { createSchema } from "@jskit-ai/kernel/shared/validators";
 import { NOT_A_TOOL, PROJECT_OPERATION, createVibe64ActionPolicy, registerVibe64ActionContext } from "@local/vibe64-core/server/actionContext";
 import { runWithProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
@@ -361,6 +362,14 @@ test("Colleague has the two asking tools and reads outcomes; answering and listi
   assert.equal(tools["vibe64.secure-requests.answer"].exclude, true, "no assistant ever answers or handles a value");
   assert.equal(tools["vibe64.secure-requests.pending.list"].exclude, true);
   t.diagnostic(`${definitions.length} actions`);
+  // Colleague's catalogue offers a tool only with an output schema: the asks, the read and the session's own ask are offered.
+  const actions = createActionCatalogue({ policy: createVibe64ActionPolicy({ localhostCheckBypassed: true }) });
+  actions.register({ contributorId: "secure-requests", domain: "vibe64-secure-requests", actions: definitions });
+  actions.register({ contributorId: "secret-questions", domain: "vibe64-secret-questions", actions: createSecretQuestionsActions({ secretQuestions: {} }) });
+  const offered = createServiceToolCatalog(actions, { maxDirectTools: 100 }).resolveToolSet({ channel: "automation", surface: "app" })
+    .tools.map(({ actionId }) => actionId).filter(Boolean).sort();
+  assert.deepEqual(offered, ["vibe64.secure-requests.confirmation.request", "vibe64.secure-requests.read",
+    "vibe64.secure-requests.secret.request", "vibe64.sessions.secret.ask"]);
   // An MCP tool given a secret value as an argument refuses it by name, naming the request flow, never the value.
   const refusal = secretArgumentRefusal(["STRIPE_SECRET_KEY"]);
   assert.deepEqual(Object.keys(refusal), ["ok", "code", "error"]);

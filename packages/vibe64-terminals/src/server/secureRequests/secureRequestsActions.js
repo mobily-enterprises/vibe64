@@ -58,6 +58,33 @@ const answerBodyValidator = deepFreeze({ mode: "create", schema: createSchema({
 
 const projectSlugOf = () => String(currentProjectRequestContext()?.slug || "");
 
+// What a tool answers, which its catalogue offers only with an output schema: a request's view, never a value.
+const text = (maxLength) => ({ type: "string", noTrim: true, maxLength, required: false });
+const requestOutput = {
+  type: "object",
+  required: false,
+  schema: createSchema({
+    id: text(128), kind: text(32), projectSlug: text(128), purpose: text(SECURE_REQUEST_LIMITS.purposeCharacters * 2),
+    state: text(32), outcome: text(2048), createdAt: text(64), expiresAt: text(64), answeredAt: text(64),
+    asker: { type: "object", required: false, schema: createSchema({ kind: text(32), name: text(SECURE_REQUEST_LIMITS.askerNameCharacters * 2) }) },
+    secret: { type: "object", required: false, schema: createSchema({ name: text(256), destination: text(32), sessionId: text(256) }) },
+    confirmation: { type: "object", required: false,
+      schema: createSchema({ action: text(32), sessionId: text(256), destination: text(4096), changes: text(1024) }) }
+  })
+};
+const toolOutput = Object.freeze({
+  mode: "replace",
+  schema: createSchema({
+    ok: { type: "boolean", required: true },
+    requestId: text(128), path: text(512), text: text(4096), request: requestOutput, code: text(128), error: text(4096)
+  })
+});
+
+/** A view without its empty half (a secret's confirmation, a confirmation's secret), as a tool's output holds it. */
+function compactView(request) {
+  return Object.fromEntries(Object.entries(request).filter(([, value]) => value !== null));
+}
+
 const WATCH_HINT = "You are told only the outcome: start a watch (source secure-request, input { projectSlug, requestId }, "
   + "condition answered) to hear it, or read it with secure-requests.read.";
 
@@ -91,7 +118,8 @@ function createSecureRequestsActions({ secureRequests }) {
             + "the host's provider), or session (the private file of the exact session's coding AI; pass sessionId). The "
             + "value goes from the person's masked field straight to that store: you never see it, and you are told only "
             + "whether it was set or declined. Use this whenever a value is secret; never ask for one in the chat, and "
-            + "never take one pasted there: tell the person to use the card instead."
+            + "never take one pasted there: tell the person to use the card instead.",
+          output: toolOutput
         },
         vibe64: PROJECT_OPERATION
       },
@@ -103,7 +131,7 @@ function createSecureRequestsActions({ secureRequests }) {
           asker: { kind: "colleague" },
           secret: { name: input.name, destination: input.destination, sessionId: input.sessionId || "" }
         }, { actor: authenticatedVibe64User(context), context });
-        return { ok: true, requestId: created.request.id, path: created.path, request: created.request, text: askedText(created) };
+        return { ok: true, requestId: created.request.id, path: created.path, request: compactView(created.request), text: askedText(created) };
       }
     }),
     Object.freeze({
@@ -115,7 +143,8 @@ function createSecureRequestsActions({ secureRequests }) {
           description: "Ask the person to confirm a consequential action on a card in your chat (and its one-time page). "
             + "action save: Save the exact session's work (sessionId), to the destination the card shows. Nothing happens "
             + "until they press Confirm; Decline or expiry does nothing. purpose says why, in a line. You are told the "
-            + "outcome: saved (with Save's result), failed, declined or expired. This is the only way you save a session."
+            + "outcome: saved (with Save's result), failed, declined or expired. This is the only way you save a session.",
+          output: toolOutput
         },
         vibe64: PROJECT_OPERATION
       },
@@ -127,7 +156,7 @@ function createSecureRequestsActions({ secureRequests }) {
           asker: { kind: "colleague" },
           confirmation: { action: input.action, sessionId: input.sessionId }
         }, { actor: authenticatedVibe64User(context), context });
-        return { ok: true, requestId: created.request.id, path: created.path, request: created.request, text: askedText(created) };
+        return { ok: true, requestId: created.request.id, path: created.path, request: compactView(created.request), text: askedText(created) };
       }
     }),
     Object.freeze({
@@ -137,11 +166,15 @@ function createSecureRequestsActions({ secureRequests }) {
       extensions: {
         assistant: {
           description: "Read one secure request you made, by requestId: its state (pending, set, declined, confirmed, "
-            + "failed, refused or expired) and its outcome line. It never holds a value."
+            + "failed, refused or expired) and its outcome line. It never holds a value.",
+          output: toolOutput
         },
         vibe64: WORKSPACE_OPERATION
       },
-      execute: (input, context) => secureRequests.read(input.requestId, { actor: authenticatedVibe64User(context) })
+      async execute(input, context) {
+        const { request } = await secureRequests.read(input.requestId, { actor: authenticatedVibe64User(context) });
+        return { ok: true, requestId: request.id, request: compactView(request) };
+      }
     }),
     Object.freeze({
       ...VIBE64_QUERY,
