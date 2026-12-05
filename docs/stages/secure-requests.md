@@ -83,6 +83,22 @@ the ordinary Save, as the person, to that destination.
 
 ## Refusing a secret as a tool argument
 
-`refuseSecretArgument(name)` (`secureRequests/secureRequestText.js`) is the
-refusal an MCP tool or a Colleague tool gives when a secret value arrives as an
-argument: it names the request flow.
+`secretArgumentRefusal(names)` (`@local/vibe64-terminals/shared/secureRequests`)
+is the refusal an MCP tool gives when a secret value arrives as an argument:
+`{ ok: false, code: "vibe64_secret_argument_refused", error }`, naming the
+value's name, never the value, and the request flow. Colleague's Env tool
+(`vibe64.project.env.user-values.save`) refuses a secret value the same way
+(`vibe64_env_secret_by_request`), and Save is no assistant tool: an assistant
+asks for it with a `save` confirmation.
+
+## For the MCP server
+
+- Depend on the capability `vibe64.secure-requests`; call `create` with
+  `asker: { kind: "mcp", name: <the client's name> }` and the person the call
+  acts for as `actor`, and its action context as `context` (a `save`
+  confirmation inspects the session as that person).
+- Answer the tool call with a URL elicitation carrying the editor's origin plus
+  `path`; then `waitForOutcome(id, { actor, signal })` (no polling) and give the
+  client only `request.state` and `request.outcome`.
+- Expiry is the request's own (`expiresAt`); an aborted `signal` returns the
+  request as it is.

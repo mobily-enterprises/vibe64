@@ -41,6 +41,22 @@ function secureRequestDestinationLabel(destination) {
 }
 
 /**
+ * The refusal an assistant's tool gives when a secret value arrives as an argument: it names the value(s), never a
+ * value, and the request flow the person answers instead. Nothing is done with the call.
+ * @param {string[]} names
+ */
+function secretArgumentRefusal(names) {
+  const named = names.filter(Boolean).join(", ") || "a secret";
+  return {
+    ok: false,
+    code: "vibe64_secret_argument_refused",
+    error: `A secret value is never taken as a tool argument, so nothing was done with ${named}. Make a secure request `
+      + "for it instead (a secret request naming the value and its destination): the person types it into Vibe64's own "
+      + "card or the request's page, and you are told only whether it was set."
+  };
+}
+
+/**
  * @typedef {object} SecureRequestView what the person and the asker read of a request: never a value
  * @property {string} id
  * @property {"secret" | "confirmation"} kind
@@ -64,6 +80,7 @@ export {
   SECURE_REQUEST_KINDS,
   SECURE_REQUEST_LIMITS,
   SECURE_REQUEST_STATES,
+  secretArgumentRefusal,
   secureRequestDestinationLabel,
   secureRequestPath
 };

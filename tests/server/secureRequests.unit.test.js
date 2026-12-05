@@ -14,7 +14,7 @@ import { VIBE64_COMMAND, VIBE64_QUERY } from "@local/vibe64-core/shared/actionFi
 import { removeSessionTempFolder, sessionSecretsPath } from "@local/vibe64-runtime/server/sessionTempFolder";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { SECRET_QUESTIONS_METADATA, readSecretQuestions } from "@local/vibe64-terminals/shared/secretQuestions";
-import { SECURE_REQUEST_CHANGED_EVENT, SECURE_REQUEST_LIMITS } from "@local/vibe64-terminals/shared/secureRequests";
+import { SECURE_REQUEST_CHANGED_EVENT, SECURE_REQUEST_LIMITS, secretArgumentRefusal } from "@local/vibe64-terminals/shared/secureRequests";
 import { createEnvScopes } from "../../packages/vibe64-terminals/src/server/envScopes.js";
 import { NO_PRODUCTION_ENVIRONMENT } from "../../packages/vibe64-terminals/src/server/productionEnvironment.js";
 import { createSecretQuestionsService } from "../../packages/vibe64-terminals/src/server/secretQuestions/secretQuestionsService.js";
@@ -361,4 +361,9 @@ test("Colleague has the two asking tools and reads outcomes; answering and listi
   assert.equal(tools["vibe64.secure-requests.answer"].exclude, true, "no assistant ever answers or handles a value");
   assert.equal(tools["vibe64.secure-requests.pending.list"].exclude, true);
   t.diagnostic(`${definitions.length} actions`);
+  // An MCP tool given a secret value as an argument refuses it by name, naming the request flow, never the value.
+  const refusal = secretArgumentRefusal(["STRIPE_SECRET_KEY"]);
+  assert.deepEqual(Object.keys(refusal), ["ok", "code", "error"]);
+  assert.equal(refusal.code, "vibe64_secret_argument_refused");
+  assert.match(refusal.error, /^A secret value is never taken as a tool argument, so nothing was done with STRIPE_SECRET_KEY\. Make a secure request/u);
 });
