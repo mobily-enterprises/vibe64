@@ -49,7 +49,7 @@ Status: ${status}
     ["Progress and blockers", "Implementation has not started."]
   ].map(([heading, body]) => `## ${heading}
 ${body}
-`).join("\n");
+`).join("\n") + "\n## Checklist\n- [x] Required-name validation\n";
 }
 
 // A managed session source, as Vibe64 clones one: a Git repository at
@@ -123,8 +123,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
   await configuration.write({ owner: assignments, nonOwner: {} }, 0);
   const sourceRepository = withSource ? await managedSource(root, "session-1") : null;
   const metadata = { assistant_selection: JSON.stringify(assignments.senior), ...sourceRepository?.metadata, ...sourceMetadata,
-    // A saved chat mode carries its after-plan passes and save choice; unless a
-    // test says otherwise, they are a new chat's defaults.
+    // A saved chat mode carries its save choice; unless a test says otherwise, a new chat's default.
     ...(preferences ? { assistant_routing: JSON.stringify({ ...ASSISTANT_FINISHING_DEFAULTS, ...preferences }) } : {}) };
   const receipts = new Map();
   const notices = new Map();
@@ -235,6 +234,8 @@ async function fixture(t, preferences = { mode: "auto" }, {
   // make them fail.
   const genesis = { unavailable: null, passes: GENESIS_PASSES, master: GENESIS_MASTER_PASS };
   const passReads = { count: 0, failure: null, options: [] };
+  // The passes recorded as completed through Genesis, by id.
+  const recordedPasses = [];
   const routingOptions = { systemRoot: root, allowAuto, serverRun, agent, exclusive, logger: silentLogger, onPlanCompleted, prepareSelection: async () => {},
     writesWhileAssistantWorks: writes,
     listPasses: async (options) => {
@@ -243,6 +244,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
       if (passReads.failure) throw passReads.failure;
       return genesis;
     },
+    recordPass: async ({ pass }) => { recordedPasses.push(pass); },
     open: async (_id, options) => ({ ...context, ...options }),
     interrupt: async () => { interrupts.push(Date.now()); return { ok: true, interrupted: true }; },
     discardPending: async (_id, messageId) => { discards.push(messageId); },
@@ -262,7 +264,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
     } };
   const service = createAssistantRouting(routingOptions);
   return { service, context, metadata, agent, router, sends, events, notices, catalog, catalogs, connections, assignments, configuration,
-    interrupts, discards, receipts, genesis, passReads, listPasses: routingOptions.listPasses, source: sourceRepository,
+    interrupts, discards, receipts, genesis, passReads, recordedPasses, source: sourceRepository,
     // Another operation (such as a sibling chat's slow startup) holds the agent-write lock until released.
     // The next native dispatch waits, inside the write lock, until released.
     holdDispatch() {
@@ -303,9 +305,7 @@ async function planCommands(f) {
     runInProjectContext: async (_slug, operation) => operation()
   }, reportWorkflowOutcome: (id, input) => f.service.recordOutcome(id, input, f.context),
   handPlanToSenior: (id, input) => { handoffs.push(input); return f.service.handPlanToSenior(id, input, f.context); },
-  handActionOn: (id, input) => f.service.handActionOn(id, input, f.context),
-  // The session's Genesis pass list, as the routing service reads it.
-  listPasses: f.listPasses });
+  handActionOn: (id, input) => f.service.handActionOn(id, input, f.context) });
   await commands.bindSession("session-1", { wrapperHostDir: f.context.runtime.stateRoot });
   async function plan(input) {
     const readNative = f.agent.sessionState;

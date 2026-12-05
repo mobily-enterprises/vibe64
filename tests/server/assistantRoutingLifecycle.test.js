@@ -20,14 +20,12 @@ import { eventually } from "./eventually.js";
 import { recordCodexSignInKind } from "../../packages/vibe64-core/src/server/codexAuthState.js";
 
 const request = { messageId: "request-1", message: "Yes, implement it.", submissionKind: "send" };
-// Every pass ticked After a plan, with automatic save: none of it runs after a turn that completes no plan.
-const EVERY_PASS = { afterPlan: ["review", "security-pass", "data-pass", "quality-pass", "speed-pass", "ux-pass", "identity-pass", "ui-pass", "deslop"], autoSave: true };
+// Automatic save on: nothing runs after a turn that completes no plan, and no pass ever runs by itself.
+const AUTO_SAVE_ON = { autoSave: true };
 
 const completion = (turnId = "turn-1", state = "completed") => ({ payload: { agentRun: { active: false, state, providerTurnId: turnId } } });
 /**
- * A lesson's main chat: its plans run no passes, so a pass the person asks for runs as its own turn,
- * as it does in a temporary chat or Fix it with AI. Main chat's own passes join its plan
- * (assistantPlanPasses.test.js).
+ * A lesson's main chat: a pass the person asks for runs as its own turn, as it does in every chat.
  */
 async function lessonFixture(t, ...args) {
   const f = await fixture(t, ...args);
@@ -516,15 +514,15 @@ test("a Chat mode change never refuses steering: the message joins the running t
   // next message fail with "The running turn still uses Senior". Steering must
   // keep the running turn's model instead of refusing.
   const f = await fixture(t, { mode: "auto" });
-  f.metadata.assistant_routing = JSON.stringify({ mode: "custom", afterPlan: ["review", "security-pass", "deslop"], override: f.assignments.senior });
+  f.metadata.assistant_routing = JSON.stringify({ mode: "custom", override: f.assignments.senior });
   await f.service.send("session-1", { ...request, messageId: "custom-turn" }, f.context);
   assert.equal(f.state().mode, "custom");
   f.agent.sessionState = async () => ({ turn: { active: true, id: "turn-1" } });
   const { submissionKind: _kind, ...plain } = request;
-  f.metadata.assistant_routing = JSON.stringify({ mode: "auto", afterPlan: ["review", "security-pass", "deslop"] });
+  f.metadata.assistant_routing = JSON.stringify({ mode: "auto" });
   const steered = await f.service.send("session-1", { ...plain, messageId: "plan", message: "Create a plan" }, f.context);
   assert.equal(steered.delivered, true);
-  f.metadata.assistant_routing = JSON.stringify({ mode: "custom", afterPlan: ["review", "security-pass", "deslop"], override: f.assignments.junior });
+  f.metadata.assistant_routing = JSON.stringify({ mode: "custom", override: f.assignments.junior });
   await f.service.send("session-1", { ...plain, messageId: "other-model" }, f.context);
   assert.equal(f.sends.length, 3);
   assert.equal(f.sends[2].input.message, plain.message, "steering is delivered verbatim");
@@ -532,7 +530,7 @@ test("a Chat mode change never refuses steering: the message joins the running t
   assert.equal(f.state().mode, "custom", "the running request keeps its mode");
   // Once the turn ends, the next message is routed by the new Chat mode.
   f.agent.sessionState = async () => ({ turn: { active: false } });
-  f.metadata.assistant_routing = JSON.stringify({ mode: "auto", afterPlan: ["review", "security-pass", "deslop"] });
+  f.metadata.assistant_routing = JSON.stringify({ mode: "auto" });
   await f.service.send("session-1", { ...plain, messageId: "next", message: "Create a plan" }, f.context);
   assert.equal(f.sends.length, 4);
   assert.equal(f.state().mode, "auto");
@@ -813,46 +811,44 @@ test("Auto uses a foreign Router and does not require Helper", async (t) => {
   assert.equal(f.state().helper, null);
 });
 
-for (const afterPlan of [["review", "security-pass"], ["review", "security-pass", "ui-pass", "deslop"]]) {
-  test(`an OpenCode main AI keeps its pair through completion and restart with ${afterPlan.length} passes after a plan`, async (t) => {
-    const f = await fixture(t, { mode: "junior", afterPlan });
-    await f.configuration.write({ owner: { ...f.assignments, ...openCodePair(f) }, nonOwner: {} }, 1);
-    const configuration = await f.configuration.read();
-    await f.service.send("session-1", request, f.context);
-    assert.deepEqual([f.sends[0].selection.engineId, f.sends[0].selection.modelId], ["opencode", "deepseek-flash"]);
-    assert.equal(f.state().assignments.senior.engineId, "opencode");
-    await f.service.afterTurn("session-1", completion(), f.context);
-    assert.equal(f.state().review, false, "direct Junior ignores Auto review preferences");
-    assert.equal(f.sends.length, 1);
-    f.metadata.assistant_routing = JSON.stringify({ mode: "senior", afterPlan: ["review", "security-pass", "deslop"] });
-    await f.restart().send("session-1", { ...request, messageId: "next-plan" }, f.context);
-    assert.deepEqual([f.sends.at(-1).selection.engineId, f.sends.at(-1).selection.modelId], ["opencode", "gpt-6-astra"]);
-    assert.equal(f.state().workflowEngineId, "opencode", "the main AI's tool runs the workflow");
-    assert.equal(f.helperCalls(), 0);
-    assert.deepEqual(await f.configuration.read(), configuration);
-  });
+test("an OpenCode main AI keeps its pair through completion and restart", async (t) => {
+  const f = await fixture(t, { mode: "junior" });
+  await f.configuration.write({ owner: { ...f.assignments, ...openCodePair(f) }, nonOwner: {} }, 1);
+  const configuration = await f.configuration.read();
+  await f.service.send("session-1", request, f.context);
+  assert.deepEqual([f.sends[0].selection.engineId, f.sends[0].selection.modelId], ["opencode", "deepseek-flash"]);
+  assert.equal(f.state().assignments.senior.engineId, "opencode");
+  await f.service.afterTurn("session-1", completion(), f.context);
+  assert.equal(f.state().review, false, "direct Junior ignores Auto review preferences");
+  assert.equal(f.sends.length, 1);
+  f.metadata.assistant_routing = JSON.stringify({ mode: "senior" });
+  await f.restart().send("session-1", { ...request, messageId: "next-plan" }, f.context);
+  assert.deepEqual([f.sends.at(-1).selection.engineId, f.sends.at(-1).selection.modelId], ["opencode", "gpt-6-astra"]);
+  assert.equal(f.state().workflowEngineId, "opencode", "the main AI's tool runs the workflow");
+  assert.equal(f.helperCalls(), 0);
+  assert.deepEqual(await f.configuration.read(), configuration);
+});
 
-  test(`a saved Code override survives restart with ${afterPlan.length} passes after a plan`, async (t) => {
-    const f = await fixture(t, { mode: "junior", afterPlan });
-    const override = { ...f.assignments.junior, variantId: "low", selectionSource: "explicit" };
-    const preferences = JSON.stringify({ mode: "junior", afterPlan, afterPlanDeep: [], autoSave: true, override });
-    f.metadata.assistant_routing = preferences;
-    await f.service.send("session-1", request, f.context);
-    assert.deepEqual([f.sends[0].selection.engineId, f.sends[0].selection.modelId, f.sends[0].selection.variantId], ["codex", "deepseek-flash", "low"]);
-    const restarted = f.restart();
-    await restarted.afterTurn("session-1", completion(), f.context);
-    assert.equal(f.state().review, false, "direct Junior ignores Auto review preferences");
-    assert.equal(f.sends.length, 1);
-    assert.equal(f.metadata.assistant_routing, preferences);
-  });
-}
+test("a saved Code override survives restart", async (t) => {
+  const f = await fixture(t, { mode: "junior" });
+  const override = { ...f.assignments.junior, variantId: "low", selectionSource: "explicit" };
+  const preferences = JSON.stringify({ mode: "junior", autoSave: true, override });
+  f.metadata.assistant_routing = preferences;
+  await f.service.send("session-1", request, f.context);
+  assert.deepEqual([f.sends[0].selection.engineId, f.sends[0].selection.modelId, f.sends[0].selection.variantId], ["codex", "deepseek-flash", "low"]);
+  const restarted = f.restart();
+  await restarted.afterTurn("session-1", completion(), f.context);
+  assert.equal(f.state().review, false, "direct Junior ignores Auto review preferences");
+  assert.equal(f.sends.length, 1);
+  assert.equal(f.metadata.assistant_routing, preferences);
+});
 
 test("a main AI without tool calls refuses Senior and Junior before delivery", async (t) => {
   const f = await fixture(t);
   for (const provider of f.catalog.modelProviders) for (const model of provider.models) model.capabilities = { toolcall: false };
   const originalSelection = f.metadata.assistant_selection;
   for (const mode of ["senior", "junior"]) {
-    f.metadata.assistant_routing = JSON.stringify({ mode, afterPlan: ["review", "security-pass", "deslop"] });
+    f.metadata.assistant_routing = JSON.stringify({ mode });
     await assert.rejects(f.service.send("session-1", request, f.context), {
       code: "vibe64_assistant_capability_unavailable"
     });
@@ -957,7 +953,7 @@ test("a goal switching tools requires ordinary Send before native goal admission
 for (const [role, refusal] of [["owner", null], ["member", "vibe64_main_chat_approval_required"]]) {
   test(`a migrated unsent ${role} request goes through fresh admission as its original actor`, async (t) => {
     const f = await fixture(t, { mode: "junior" });
-    const original = JSON.stringify({ schemaVersion: 7, delivery: "failed", stage: null, workflow: false, admissionRequired: true, workflowEngineId: "codex",
+    const original = JSON.stringify({ schemaVersion: 8, delivery: "failed", stage: null, workflow: false, admissionRequired: true, workflowEngineId: "codex",
       messageId: request.messageId, input: { message: request.message }, mode: "junior", resolvedMode: "junior", status: "waiting", review: false,
       assignments: { junior: f.assignments.junior }, settingsRevision: 1, submittedBy: { role, username: `original-${role}` } });
     f.metadata.assistant_routing_request = original;
@@ -986,7 +982,7 @@ for (const actorFields of [{}, { submittedBy: null }]) {
         return actor;
       }
     });
-    const original = JSON.stringify({ schemaVersion: 7, delivery: "failed", stage: null, workflow: false, admissionRequired: true, workflowEngineId: "codex",
+    const original = JSON.stringify({ schemaVersion: 8, delivery: "failed", stage: null, workflow: false, admissionRequired: true, workflowEngineId: "codex",
       messageId: request.messageId, input: { message: request.message }, mode: "junior", resolvedMode: "junior", status: "waiting", review: false,
       assignments: { junior: f.assignments.junior }, settingsRevision: 1, ...actorFields });
     f.metadata.assistant_routing_request = original;
@@ -1007,7 +1003,7 @@ for (const actorFields of [{}, { submittedBy: null }]) {
 test("standalone admission can retry a migrated request without a signed-in actor", async (t) => {
   const f = await fixture(t, { mode: "junior" });
   f.context.vibe64User = null;
-  f.metadata.assistant_routing_request = JSON.stringify({ schemaVersion: 7, delivery: "failed", stage: null, workflow: false, admissionRequired: true, workflowEngineId: "codex",
+  f.metadata.assistant_routing_request = JSON.stringify({ schemaVersion: 8, delivery: "failed", stage: null, workflow: false, admissionRequired: true, workflowEngineId: "codex",
     messageId: request.messageId, input: { message: request.message }, mode: "junior", resolvedMode: "junior", status: "waiting", review: false,
     assignments: { junior: f.assignments.junior }, settingsRevision: 1, submittedBy: null });
   await f.service.send("session-1", request, f.context);
@@ -1018,7 +1014,7 @@ test("standalone admission can retry a migrated request without a signed-in acto
 
 test("a migrated uncertain request can inspect admission without authorizing fresh inference", async (t) => {
   const f = await fixture(t, { mode: "junior" });
-  f.metadata.assistant_routing_request = JSON.stringify({ schemaVersion: 7, delivery: "uncertain", stage: null, workflow: false, admissionRequired: true, workflowEngineId: "codex",
+  f.metadata.assistant_routing_request = JSON.stringify({ schemaVersion: 8, delivery: "uncertain", stage: null, workflow: false, admissionRequired: true, workflowEngineId: "codex",
     messageId: request.messageId, input: { message: request.message }, mode: "junior", resolvedMode: "junior", status: "waiting", review: false,
     assignments: { junior: f.assignments.junior }, attemptedMessageId: request.messageId, threadId: "retained-thread", settingsRevision: 1 });
   f.agent.resolveAssistantPurpose = async () => { throw new Error("No inference admission should run for receipt inspection"); };
@@ -1086,7 +1082,7 @@ test("the Deslop button uses the configured planner despite a conversation's Jun
   const f = await lessonFixture(t, { mode: "junior" });
   const saved = await f.configuration.read();
   await f.configuration.write({ ...saved, owner: { ...saved.owner, senior: { ...f.assignments.senior, modelId: "gpt-6-sol" } } }, saved.revision);
-  f.metadata.assistant_routing = JSON.stringify({ mode: "junior", afterPlan: ["review", "security-pass", "deslop"], override: f.assignments.junior });
+  f.metadata.assistant_routing = JSON.stringify({ mode: "junior", override: f.assignments.junior });
   await f.service.send("session-1", { ...request, genesisTask: "deslop", message: "Deslop commit abc123." }, f.context);
   assert.equal(f.sends[0].selection.modelId, "gpt-6-sol", "Deslop follows the saved Plan assignment, not a hard-coded model");
   assert.equal(f.helperCalls(), 0);
@@ -1150,9 +1146,9 @@ for (const [message, scope] of [
   ["UI pass: the whole app", "Run the UI pass on the whole app."]
 ]) {
   for (const mode of ["auto", "senior", "junior"]) {
-    test(`outside a chat whose plans run passes, "${message}" from ${mode} runs Genesis's ui-pass task on the configured Senior model with its scope as the request`, async (t) => {
-      // Every pass is ticked After a plan: an explicit UI pass still runs alone, with no pass after it.
-      const f = await lessonFixture(t, { mode, ...EVERY_PASS });
+    test(`in a lesson, "${message}" from ${mode} runs Genesis's ui-pass task on the configured Senior model with its scope as the request`, async (t) => {
+      // With automatic save on, an explicit UI pass still runs alone, with no pass after it.
+      const f = await lessonFixture(t, { mode, ...AUTO_SAVE_ON });
       const preferences = f.metadata.assistant_routing;
       await f.service.send("session-1", { ...request, message }, f.context);
       assert.equal(f.helperCalls(), 0);
@@ -1178,7 +1174,7 @@ for (const [message, scope] of [
 test("a UI pass from Custom runs Genesis's ui-pass task on the Custom model", async (t) => {
   const f = await lessonFixture(t, null);
   const selection = { ...f.assignments.senior, modelId: "gpt-6-sol", variantId: "low" };
-  f.metadata.assistant_routing = JSON.stringify({ mode: "custom", override: selection, ...EVERY_PASS });
+  f.metadata.assistant_routing = JSON.stringify({ mode: "custom", override: selection, ...AUTO_SAVE_ON });
   await f.service.send("session-1", { ...request, message: "UI pass: the bookings pages" }, f.context);
   assert.equal(f.helperCalls(), 0);
   assert.equal(f.state().task, "ui-pass");
@@ -1192,7 +1188,7 @@ test("a UI pass from Custom runs Genesis's ui-pass task on the Custom model", as
 });
 
 test("a UI pass refuses an unavailable or tool-less Senior model instead of falling back to Junior", async (t) => {
-  const f = await lessonFixture(t, { mode: "junior", ...EVERY_PASS });
+  const f = await lessonFixture(t, { mode: "junior", ...AUTO_SAVE_ON });
   f.connections.set("codex:openai", { available: false, current: null, history: [] });
   await assert.rejects(f.service.send("session-1", { ...request, message: "UI pass" }, f.context), /unavailable/);
   assert.equal(f.sends.length, 0);
@@ -1218,7 +1214,7 @@ test("a UI pass sent as genesisTask goes to Genesis verbatim with the configured
   const f = await lessonFixture(t, { mode: "junior" });
   const saved = await f.configuration.read();
   await f.configuration.write({ ...saved, owner: { ...saved.owner, senior: { ...f.assignments.senior, modelId: "gpt-6-sol" } } }, saved.revision);
-  f.metadata.assistant_routing = JSON.stringify({ mode: "junior", afterPlan: ["review", "security-pass", "deslop"], override: f.assignments.junior });
+  f.metadata.assistant_routing = JSON.stringify({ mode: "junior", override: f.assignments.junior });
   // Run in Passes sends the run's request as Genesis wrote it; Genesis recognises only its own requests as the pass.
   for (const message of ["UI pass the whole app.", "UI pass: the changes since commit abc1234, judged against the whole app."]) {
     await f.service.send("session-1", { ...request, messageId: `ui-${f.sends.length}`, genesisTask: "ui-pass", message }, f.context);
@@ -1250,8 +1246,8 @@ test("a UI pass is never steered into a running coder or an unfinished goal", as
 });
 
 test("in a lesson, Run in the Passes list sends Genesis's pass in its own Senior turn, as the person's message", async (t) => {
-  // Every pass is ticked After a plan: a pass still runs alone, with no pass after it.
-  const f = await lessonFixture(t, { mode: "junior", ...EVERY_PASS });
+  // With automatic save on, a pass still runs alone, with no pass after it.
+  const f = await lessonFixture(t, { mode: "junior", ...AUTO_SAVE_ON });
   const message = "Quality pass the whole app.";
   await f.service.send("session-1", { ...request, genesisTask: "quality-pass", message }, f.context);
   assert.equal(f.helperCalls(), 0);
@@ -1270,7 +1266,7 @@ test("in a lesson, Run in the Passes list sends Genesis's pass in its own Senior
 });
 
 test("in a lesson, Genesis's Master pass request runs in its own Senior turn, or Genesis's reason when it cannot run", async (t) => {
-  const f = await lessonFixture(t, { mode: "junior", ...EVERY_PASS });
+  const f = await lessonFixture(t, { mode: "junior", ...AUTO_SAVE_ON });
   const reason = "This Genesis source (genesis-compiler 1.10.21) has no Master pass.";
   const master = f.genesis.master;
   f.genesis.master = { ...master, unavailable: reason, passes: [], runs: [] };
@@ -1344,17 +1340,16 @@ test("Deslop with uncertain admission retains its task and checks the receipt wi
   assert.equal(f.state().status, "working");
 });
 
-test("a plan's pass with uncertain admission keeps its pass and checks the receipt without resending or adding it again", async (t) => {
-  const f = await fixture(t);
+test("Deslop with uncertain admission keeps its task, checks the receipt without resending, and makes no plan", async (t) => {
+  const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
   f.failAdmission();
   const input = { ...request, message: "Deslop" };
   await assert.rejects(f.service.send("session-1", input, f.context), /Lost admission/);
-  const plan = (await readWorkPlan(f.context)).text;
   f.agent.inspectMessageAdmission = async () => ({ admission: "accepted", turnId: "turn-1" });
   await f.restart().send("session-1", input, f.context);
   assert.equal(f.sends.length, 1);
-  assert.deepEqual([f.state().stage, f.state().pass.id, f.state().status], ["pass", "deslop", "working"]);
-  assert.equal((await readWorkPlan(f.context)).text, plan, "the retry adds nothing to the plan");
+  assert.deepEqual([f.state().task, f.state().status], ["deslop", "working"]);
+  assert.equal(await readWorkPlan(f.context), null, "a pass never makes a plan");
 });
 
 test("a finished turn identifies steering rejected before admission for same-message send recovery", async t => {
@@ -1433,7 +1428,7 @@ for (const message of ["Explain the current design.", "deslop", "UI pass"]) {
   test(`Custom keeps the exact selection without configured roles: ${message}`, async (t) => {
     const f = await fixture(t, null);
     const selection = { ...f.assignments.senior, modelId: "gpt-6-sol", variantId: "low" };
-    f.metadata.assistant_routing = JSON.stringify({ mode: "custom", afterPlan: ["review", "security-pass", "deslop"], override: selection });
+    f.metadata.assistant_routing = JSON.stringify({ mode: "custom", override: selection });
     await f.configuration.write({ owner: { senior: null, junior: null, router: null, quickHelper: null }, nonOwner: {} }, 1);
     const result = await f.service.send("session-1", { ...request, message }, f.context);
     assert.equal(result.delivered, true, JSON.stringify(result));
@@ -1449,7 +1444,7 @@ for (const message of ["Explain the current design.", "deslop", "UI pass"]) {
 
 test("a team member's main chat Custom model waits for the owner's approval", async (t) => {
   const f = await fixture(t, null);
-  f.metadata.assistant_routing = JSON.stringify({ mode: "custom", afterPlan: ["review", "security-pass", "deslop"], override: f.assignments.senior });
+  f.metadata.assistant_routing = JSON.stringify({ mode: "custom", override: f.assignments.senior });
   await assert.rejects(f.service.send("session-1", request, { ...f.context, vibe64User: { role: "member", username: "member" } }),
     { code: "vibe64_main_chat_approval_required" });
   assert.equal(f.sends.length, 0);
@@ -1522,7 +1517,7 @@ test("a cancelled uncertain request permits new work on a changed assistant with
   const next = { ...f.assignments.junior, modelProviderId: "openai", modelId: "gpt-6-astra", variantId: "high" };
   assert.notEqual(f.state().deliverySelection.modelProviderId, next.modelProviderId);
   f.metadata.assistant_selection = JSON.stringify(next);
-  f.metadata.assistant_routing = JSON.stringify({ mode: "custom", afterPlan: ["review", "security-pass", "deslop"], override: next });
+  f.metadata.assistant_routing = JSON.stringify({ mode: "custom", override: next });
   f.failAdmission(false);
   const result = await f.service.send("session-1", nextRequest, f.context);
   assert.equal(result.delivered, true);
@@ -1678,7 +1673,7 @@ test("delivery inspection exposes the original failed-before-admission receipt w
 
 test("routing retains the original definite native validation rejection without dispatch", async t => {
   const f = await fixture(t, { mode: "custom", override: null });
-  f.metadata.assistant_routing = JSON.stringify({ mode: "custom", afterPlan: ["review", "security-pass", "deslop"], override: f.assignments.senior });
+  f.metadata.assistant_routing = JSON.stringify({ mode: "custom", override: f.assignments.senior });
   f.rejectAdmission({ ok: false, delivered: false, code: "conversation_invalid_message",
     error: "Bounded text or attachment IDs and a stable messageId are required." });
   await assert.rejects(f.service.send("session-1", { ...request, message: "x".repeat(32_001) }, f.context), {

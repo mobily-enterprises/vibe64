@@ -9,7 +9,7 @@ import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/s
 import { promisify } from "node:util";
 import { __testables as assistantWorkPlanTestables, manageWorkPlan, readWorkPlan, readWorkPlanPage, planProgressUpgradeChanges } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
-import { parseWorkPlanLines, workPlanAtPasses, workPlanPassItems, workPlanScope, withWorkPlanPasses, withWorkPlanPassesUnticked } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
+import { parseWorkPlanLines, workPlanScope } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { createAgentSessionCommandService, prepareAgentSessionCommand } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
 import { upgradePlanProgress } from "../../packages/vibe64-terminals/src/server/assistantPlanProgressUpgrade.js";
 import { __testables as assistantPlanUpgradeTestables, upgradeAssistantPlans } from "../../packages/vibe64-terminals/src/server/assistantPlanUpgrade.js";
@@ -162,80 +162,60 @@ test("Senior completes a plan only when every checklist item is proven, and the 
   assert.doesNotMatch(refusal.message, /Save the supervisor|Example only/);
   assert.equal((await readWorkPlan(f.context)).status, "active");
   await f.change("write", "review", { text: text.replace("[ ] Report", "[x] Report") });
-  await assert.rejects(f.change("complete", "senior"), { code: "vibe64_work_plan_items_unproven", message: /“Prove access restrictions” \(built, not yet proven\)\. / },
+  await assert.rejects(f.change("complete", "review"), { code: "vibe64_work_plan_items_unproven", message: /“Prove access restrictions” \(built, not yet proven\)\. / },
     "one built item blocks completion");
   await f.change("write", "review", { text: text.replace("[ ] Report", "[x] Report").replace("[~] Prove", "[x] Prove") });
   assert.equal((await f.change("complete", "review")).status, "completed", "a fenced example is not a requirement");
   const many = Array.from({ length: 12 }, (_, index) => `- [~] Built item ${index + 1}`).join("\n");
   await f.change("new", "senior", { text: `# Many\n${many}\n`, archiveCurrent: true });
-  const long = await f.change("complete", "senior").then(() => assert.fail("completed with unproven items"), error => error);
+  const long = await f.change("complete", "review").then(() => assert.fail("completed with unproven items"), error => error);
+  // Outside the plan's Review and Deslop nobody completes a plan, Senior included.
+  await assert.rejects(f.change("complete", "senior"), { code: "vibe64_work_plan_review_completes" });
   assert.match(long.message, /“Built item 8” \(built, not yet proven\), and 4 more\./);
   assert.doesNotMatch(long.message, /Built item 9/);
 });
 
-test("a plan's Passes section is its last: its items are read in order, the plan reaches them once every other item is proven, and Vibe64 adds and unticks them", () => {
-  const text = "# Bookings\n\n- [x] Book a slot\n\n## Passes\n\n- [x] Review: the plan's changes\n- [ ] Data pass: the plan's changes, deeply\n- [ ] Deslop\n";
-  assert.deepEqual(workPlanPassItems(text), [
-    { line: 6, text: "Review: the plan's changes", title: "Review", scope: "the plan's changes", checked: true, built: true },
-    { line: 7, text: "Data pass: the plan's changes, deeply", title: "Data pass", scope: "the plan's changes, deeply", checked: false, built: false },
-    { line: 8, text: "Deslop", title: "Deslop", scope: "", checked: false, built: false }
-  ]);
-  assert.deepEqual(parseWorkPlanLines(text).map((line) => Boolean(line.passes)), [false, false, false, false, true, true, true, true, true, true]);
-  const fenced = "# P\n\n## Passes\n\n```markdown\n## Notes\n- [ ] Example only\n```\n- [ ] Review: whole app\n\n## Notes\n- [ ] Not a pass\n";
-  assert.deepEqual(workPlanPassItems(fenced).map(({ text }) => text), ["Review: whole app"], "a fence keeps its lines in Passes; the next heading ends it");
-  assert.equal(workPlanAtPasses({ status: "active", text }), true);
-  for (const plan of [{ status: "completed", text }, { status: "active", text: text.replace("- [x] Book", "- [~] Book") },
-    { status: "active", text: "# Bookings\n\n- [x] Book a slot\n" }, null]) assert.equal(workPlanAtPasses(plan), false, JSON.stringify(plan));
-  // The scope a plan agreed to build leaves its passes out only when asked.
-  assert.equal(workPlanScope(text, { passes: false }), "# Bookings\n\n- [ ] Book a slot\n");
-  assert.notEqual(workPlanScope(text), workPlanScope(withWorkPlanPasses(text, ["- [ ] Speed pass: whole app"])));
-  assert.equal(workPlanScope(text, { passes: false }), workPlanScope(withWorkPlanPasses(text, ["- [ ] Speed pass: whole app"]), { passes: false }));
-  assert.equal(withWorkPlanPasses(text, ["- [ ] Speed pass: whole app"]), text.replace("- [ ] Deslop\n", "- [ ] Deslop\n- [ ] Speed pass: whole app\n"));
-  assert.equal(withWorkPlanPasses("# Bookings\n\n- [x] Book a slot\n", ["- [ ] Review: whole app"]), "# Bookings\n\n- [x] Book a slot\n\n## Passes\n\n- [ ] Review: whole app\n");
-  assert.equal(withWorkPlanPasses("# Bookings\n\n- [x] Book a slot\n\n## Passes\n", ["- [ ] Review: whole app"]), "# Bookings\n\n- [x] Book a slot\n\n## Passes\n\n- [ ] Review: whole app\n");
-  assert.equal(withWorkPlanPasses(text, []), text);
-  assert.equal(withWorkPlanPassesUnticked(text, () => true), text.replace("- [x] Review", "- [ ] Review"), "only Passes items are unticked");
-  assert.equal(withWorkPlanPassesUnticked(text, ({ title }) => title === "Deslop"), text);
+test("a plan has no Passes section: a Passes heading is ordinary text, its items are the plan's items, and the scope covers them all", () => {
+  const text = "# Bookings\n\n- [x] Book a slot\n\n## Passes\n\n- [x] Review: the plan's changes\n- [ ] Deslop\n";
+  assert.deepEqual(parseWorkPlanLines(text).filter((line) => line.checked !== undefined).map(({ text: item }) => item),
+    ["Book a slot", "Review: the plan's changes", "Deslop"]);
+  assert.equal(parseWorkPlanLines(text).some((line) => "passes" in line), false);
+  assert.equal(workPlanScope(text), "# Bookings\n\n- [ ] Book a slot\n\n## Passes\n\n- [ ] Review: the plan's changes\n- [ ] Deslop\n");
 });
 
-test("a plan's pass changes only its own Passes item's tick, and Junior only the ticks outside Passes", async t => {
+test("Junior changes only the ticks, Passes heading or not; only the plan's Review and Deslop completes the plan", async t => {
   const f = await fixture(t);
-  const text = "# Bookings\n\n- [~] Book a slot\n\n## Passes\n\n- [ ] Review: the plan's changes\n- [ ] Deslop: whole app\n";
+  const text = "# Bookings\n\n- [~] Book a slot\n\n## Passes\n\n- [ ] Review: the plan's changes\n";
   await f.change("new", "senior", { text });
-  const pass = async (next, passItem = "Review: the plan's changes", operation = "write") => {
-    const current = await readWorkPlan(f.context);
-    return manageWorkPlan(f.context, { operation, [operation === "progress-write" ? "progressText" : "text"]: next, expectedRevision: current.revision,
-      expectedProgressRevision: current.progressRevision }, "pass", { passItem });
-  };
-  for (const next of [text.replace("- [ ] Deslop", "- [x] Deslop"), text.replace("- [~] Book", "- [x] Book"),
-    text.replace("- [ ] Review", "- [x] Review").replace("whole app", "the bookings pages"), text + "- [ ] Speed pass: whole app\n"]) {
-    await assert.rejects(pass(next), { code: "vibe64_work_plan_pass_item_only" }, next);
-  }
-  for (const operation of ["new", "complete", "archive", "reopen"]) await assert.rejects(pass(text, undefined, operation), /Only Senior/u, operation);
-  assert.equal((await pass("# Progress\nReview found nothing to fix.\n", undefined, "progress-write")).progressText, "# Progress\nReview found nothing to fix.\n");
-  assert.equal((await pass(text.replace("- [ ] Review", "- [x] Review"))).checked, 1);
-  await assert.rejects(f.change("write", "junior", { text: text.replace("- [ ] Review", "- [x] Review").replace("- [ ] Deslop", "- [x] Deslop") }),
-    { code: "vibe64_work_plan_pass_ticks_refused" });
-  await assert.rejects(f.change("write", "junior", { text }), { code: "vibe64_work_plan_pass_ticks_refused" }, "nor untick one");
   assert.equal((await f.change("write", "junior", { text: text.replace("- [~] Book", "- [x] Book").replace("- [ ] Review", "- [x] Review") })).checked, 2);
+  await assert.rejects(f.change("write", "junior", { text: `${text}- [ ] Speed pass: whole app\n` }), { code: "vibe64_work_plan_content_senior_only" });
+  await assert.rejects(f.change("complete", "junior"), { code: "vibe64_work_plan_senior_required", message: /^Only Senior can change the scope/u });
+  await assert.rejects(f.change("complete", "senior"), { code: "vibe64_work_plan_review_completes", message: /^Only the plan's Review and Deslop completes a plan\./u });
+  // plan checked answered Vibe64's plan check, which is gone: refused, whoever runs it, and the plan stays as it was.
+  for (const role of ["junior", "senior", "review"]) {
+    await assert.rejects(f.change("checked", role), { code: "vibe64_work_plan_checked_removed" }, role);
+  }
+  assert.equal((await f.change("complete", "review")).status, "completed");
 });
 
 test("plan guidance asks for a half tick once an item is built and a full tick once Senior's review proves it, and no item for the whole-project checks", () => {
   for (const role of ["senior", "junior", "review"]) {
     const guidance = workPlanInstructions(role);
-    assert.match(guidance, /- \[ \] not done yet, - \[~\] built \(implemented, and its own focused checks pass\) and - \[x\] proven by Senior's review/);
+    assert.match(guidance, /- \[ \] not done yet, - \[~\] built \(implemented, and its own focused checks pass\) and - \[x\] proven by the plan's Review and Deslop/);
     assert.match(guidance, /Half-tick each item \(- \[~\]\) as soon as it is implemented and its own focused checks pass/);
-    assert.match(guidance, /full-tick it \(- \[x\]\) once Senior's review proves it: its reading of the changes against the plan and the focused tests for what changed, or the proof the plan states/);
+    assert.match(guidance, /full-tick it \(- \[x\]\) once the plan's Review and Deslop proves it: its reading of the changes against the plan and the focused tests for what changed, or the proof the plan states/);
     assert.match(guidance, /Never write the whole-project checks \(such as one whole run of the test suite\) as a checklist item or a step: no step of a plan runs them, and once the plan is finished Vibe64 asks the person whether to run them/);
-    assert.match(guidance, /or whether to run the whole-project checks: the passes are the plan's next step/);
+    assert.match(guidance, /Never ask the person whether to run the Review and Deslop, Save or the whole-project checks: Vibe64 does each itself/);
+    assert.match(guidance, /a plan has no Passes section, so never write one/);
+    assert.match(guidance, /Nothing else starts at a turn's end: no pass, no check, no review/);
     assert.doesNotMatch(guidance, /final checks|final proof|the whole run, the review/);
     assert.match(guidance, /Never leave a built item empty/);
     assert.match(guidance, /moves back to - \[~\] or - \[ \]/);
     assert.doesNotMatch(guidance, /Leave partial or unverified items unchecked/);
   }
-  assert.match(workPlanInstructions("junior"), /change existing checklist marks among - \[ \], - \[~\] and - \[x\] outside the Passes section only/);
+  assert.match(workPlanInstructions("junior"), /change existing checklist marks among - \[ \], - \[~\] and - \[x\] only/);
   for (const role of ["senior", "review"]) {
-    assert.match(workPlanInstructions(role), /complete ONLY when every checklist item is - \[x\]/);
+    assert.match(workPlanInstructions(role), /Only the plan's Review and Deslop completes a plan, ONLY when every checklist item is - \[x\]/);
     assert.match(workPlanInstructions(role), /move unsupported or regressed claims back to - \[~\] or - \[ \]/);
   }
 });
@@ -264,7 +244,7 @@ test("new plans require acknowledged replacement and reopening moves the selecte
 test("Make current moves a completed archive to Active once, preserves evidence, and cannot replace a current plan", async t => {
   const f = await fixture(t);
   await f.change("new", "senior", { text: checkedText });
-  await f.change("complete");
+  await f.change("complete", "review");
   const completed = await readWorkPlan(f.context);
   await f.change("archive", "user");
   await assert.rejects(f.change("reopen", "junior", { archiveId: completed.artifactRevision }), /Only Senior/);
@@ -307,9 +287,9 @@ test("concurrent updates cannot overwrite newer evidence and invalid plan writes
 
 test("the installed plan command uses the admitted role, emits live changes and ignores a forged role", async t => {
   const f = await fixture(t);
-  let request = { schemaVersion: 7, status: "working", delivery: "accepted", resolvedMode: "senior" };
+  let request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "senior" };
   const events = [];
-  // The session source, whose HEAD a plan becoming current records as where its after-plan passes start.
+  // The session source, whose HEAD a plan becoming current records as where its changes start, which its Review and Deslop reads.
   const source = path.join(f.root, "sessions", "active", f.context.session.sessionId, "source");
   await mkdir(source, { recursive: true });
   const git = async (...args) => (await promisify(execFile)("git", ["-C", source, "-c", "user.name=Vibe64 Test",
@@ -339,9 +319,9 @@ test("the installed plan command uses the admitted role, emits live changes and 
     { env: { ...process.env, ...prepared.env }, timeout: 5000 }, (error, stdout) => error ? reject(error) : resolve(stdout)));
   assert.match(help, /progress-write requires progressText: the whole new Progress, under the name read returns it\./u);
   const first = await command("new", { text: openText });
-  assert.equal(metadata.get("after_plan_base"), startHead, "a new plan records where its after-plan passes start");
+  assert.equal(metadata.get("after_plan_base"), startHead, "a new plan records where its changes start, which its Review and Deslop reads");
   assert.equal(first.status, "active");
-  request = { schemaVersion: 7, status: "working", delivery: "accepted", resolvedMode: "junior" };
+  request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "junior" };
   await assert.rejects(command("complete", { role: "senior", expectedRevision: first.revision }), /Only Senior/);
   // A whole-document write carries the readThrough of what it was built from: here each answer, which fits one page.
   const ticked = await command("progress-write", { progressText: checkedText, expectedRevision: first.revision, expectedProgressRevision: first.progressRevision,
@@ -357,35 +337,35 @@ test("the installed plan command uses the admitted role, emits live changes and 
     expectedProgressRevision: proven.progressRevision }), /plan progress-write does not read text: nothing changed\. It takes progressText, expectedRevision, expectedProgressRevision, readThrough\./u);
   assert.equal((await command("read")).progressText, checkedText);
   // A Junior chat's own review (one upgraded in flight) records Progress but leaves the plan active for Senior.
-  request = { schemaVersion: 7, status: "working", delivery: "accepted", stage: "review", followup: {}, mode: "junior", resolvedMode: "junior" };
+  request = { schemaVersion: 8, status: "working", delivery: "accepted", stage: "review", followup: {}, mode: "junior", resolvedMode: "junior" };
   await assert.rejects(command("complete", { expectedRevision: proven.revision, expectedProgressRevision: proven.progressRevision }), /Only Senior/);
   const reviewed = await command("progress-write", { progressText: `${checkedText}Review found no gaps.\n`,
     expectedRevision: proven.revision, expectedProgressRevision: proven.progressRevision, readThrough: proven.readThrough });
   assert.equal((await command("read")).status, "active");
-  // In Auto, Senior's check of the plan completes it.
-  request = { schemaVersion: 7, status: "working", delivery: "accepted", stage: "review", followup: {}, mode: "auto", resolvedMode: "junior" };
+  // The plan's Review and Deslop completes it.
+  request = { schemaVersion: 8, status: "working", delivery: "accepted", stage: "review", planReview: true, followup: {}, mode: "auto", resolvedMode: "junior" };
   assert.equal((await command("complete", { expectedRevision: reviewed.revision, expectedProgressRevision: reviewed.progressRevision })).status, "completed");
   // A pass the person started on its own only reads the plan, and says so.
-  request = { schemaVersion: 7, status: "working", delivery: "accepted", resolvedMode: "senior", task: "deslop" };
+  request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "senior", task: "deslop" };
   await assert.rejects(command("reopen", { expectedRevision: (await command("read")).revision }),
     /This turn runs Deslop, which the person started on its own, outside the plan, so it can only read the plan/u);
   assert.equal(events.filter(event => event.reason === "work-plan-changed").length, 5);
   assert.deepEqual((await command("history")).history, [], "read-only commands finish even with stdin open");
   // Handoff takes no input either; a Junior chat has no Senior to hand the plan to.
-  request = { schemaVersion: 7, status: "working", delivery: "accepted", mode: "junior", resolvedMode: "junior" };
+  request = { schemaVersion: 8, status: "working", delivery: "accepted", mode: "junior", resolvedMode: "junior" };
   await assert.rejects(command("handoff"), /This is a Junior chat, with no Senior to hand the plan to/u);
   // Act takes no input either; a turn that may act does what the person asked itself.
   assert.match(help, /act \(no input\): a turn that may only answer \(one Router took for conversation\) or only plan, asked to act/u);
-  request = { schemaVersion: 7, status: "working", delivery: "accepted", mode: "auto", resolvedMode: "junior", reason: "implementation",
+  request = { schemaVersion: 8, status: "working", delivery: "accepted", mode: "auto", resolvedMode: "junior", reason: "implementation",
     stage: "implementation", messageId: "request-1", turnId: "turn-1" };
   await assert.rejects(command("act"), /Only a turn that may only answer or only plan hands its request on with plan act/u);
   const laterHead = await commit();
   metadata.delete("after_plan_base");
-  request = { schemaVersion: 7, status: "working", delivery: "accepted", resolvedMode: "senior" };
+  request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "senior" };
   const reopened = await command("reopen", { expectedRevision: (await command("read")).revision,
     expectedProgressRevision: (await command("read")).progressRevision });
   assert.equal(metadata.get("after_plan_base"), laterHead, "a plan reopened with no base recorded records one");
-  request = { schemaVersion: 7, status: "working", delivery: "accepted", resolvedMode: "junior" };
+  request = { schemaVersion: 8, status: "working", delivery: "accepted", resolvedMode: "junior" };
   const expectedProgress = "# Progress\n" + "native helper evidence 🙂\n".repeat(1200);
   await command("progress-write", { progressText: expectedProgress, expectedRevision: reopened.revision, expectedProgressRevision: reopened.progressRevision,
     readThrough: reopened.readThrough });
@@ -499,8 +479,7 @@ test("a plan write whose text is missing, empty or under a name the operation do
     ["progress-write", { progressText: ["# Progress"] }, /takes the whole new Progress as progressText/u],
     ["progress-write", { progressText: " \n" }, /takes the whole new Progress as progressText/u],
     ["write", { planText: provenText }, /^plan write does not read planText: nothing changed\. It takes text, expectedRevision, expectedProgressRevision, readThrough\.$/u],
-    ["write", { text: "" }, /^plan write takes the whole new Plan as text, a string that is not empty: nothing changed\.$/u],
-    ["checked", { messageId: "request-1" }, /^plan checked does not read messageId: nothing changed\. It takes expectedRevision, expectedProgressRevision\.$/u]
+    ["write", { text: "" }, /^plan write takes the whole new Plan as text, a string that is not empty: nothing changed\.$/u]
   ]) {
     await assert.rejects(f.change(operation, "junior", extra), (error) => {
       assert.match(error.message, refusal, `${operation} ${JSON.stringify(extra)}`);

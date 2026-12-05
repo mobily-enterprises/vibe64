@@ -297,12 +297,16 @@ function createSessionRecordFiles({ state, storePaths }) {
       : path.join(conversationRoot, "conversation.json");
   }
 
-  /** The ids of a session's conversations that have a record, from where their records are kept. */
-  async function conversationIdsFromPaths(sessionPaths) {
+  /**
+   * The ids of a session's conversations that have a record, from where their records are kept.
+   * @param {object} sessionPaths
+   * @param {(directoryPath: string) => Promise<import("node:fs").Dirent[]>} [readEntries] a state upgrade's checked reader
+   */
+  async function conversationIdsFromPaths(sessionPaths, readEntries = readDirectoryEntries) {
     if (!sessionPaths.trustedRecordsRoot) {
-      return (await readDirectoryEntries(sessionPaths.conversationsRoot)).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+      return (await readEntries(sessionPaths.conversationsRoot)).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
     }
-    return (await readDirectoryEntries(path.dirname(trustedConversationRecordPath(sessionPaths.trustedRecordsRoot, "x"))))
+    return (await readEntries(path.dirname(trustedConversationRecordPath(sessionPaths.trustedRecordsRoot, "x"))))
       .filter((entry) => entry.isFile() && /^[a-zA-Z0-9_-]{1,128}\.json$/u.test(entry.name))
       .map((entry) => entry.name.slice(0, -".json".length));
   }
@@ -422,6 +426,7 @@ function createSessionRecordFiles({ state, storePaths }) {
   return Object.freeze({
     assertSessionNotPinned,
     assertStoredLearningScope,
+    conversationIdsFromPaths,
     conversationPaths,
     conversationRecordPath,
     forgetAgentRunActivity,

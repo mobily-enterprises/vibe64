@@ -1,9 +1,9 @@
-import { AFTER_PLAN_PASS_TITLES } from "./assistantFinishing.js";
+import { PLAN_REVIEW_PASS_TITLES } from "./assistantFinishing.js";
 
 /**
  * The whole-project checks after a plan: the checks a project runs as a whole,
  * such as one whole run of the test suite. No step of a plan runs them, since
- * the plan's passes would leave a run before them behind. Once a plan is
+ * the plan's Review and Deslop would leave a run before it behind. Once a plan is
  * finished (completed, archived and, with Automatically save changes on,
  * saved), Vibe64 asks the person once whether to run them now: Yes starts one
  * Senior turn that runs them once and fixes what they find as new work; No runs
@@ -13,19 +13,17 @@ import { AFTER_PLAN_PASS_TITLES } from "./assistantFinishing.js";
  * message's request). Every value sits on a request at an existing stage, so a
  * release before this one reads it as an ordinary request.
  *
- * Genesis records a pass only after its whole-suite run passed with the
- * person's OK, so a plan's passes that Genesis records (run over the whole app,
- * since their last completion or deeply) are not recorded in their own turns:
- * the question holds their ids (`passes`), and the turn the Yes starts records
- * them once every check passes. After No, or another message, they stay unrecorded.
+ * The plan's Review and Deslop wait for this run too: once every check passes and the session's content is still
+ * exactly what that step left, Vibe64 records them as completed itself (planReviewCoverage.js). The question holds
+ * them (`passes`) while that proof may still hold; after No, or another message, they stay unrecorded.
  */
 
 // No step of a plan runs the whole-project checks; Vibe64 offers them to the person once the plan is finished.
-const PLAN_NO_WHOLE_CHECKS = "No step of a plan runs the whole-project checks (such as one whole run of the test suite): not an implementation turn, not Senior's review and not a pass. Once the plan is finished and saved, Vibe64 asks the person whether to run them once, so never ask about them yourself.";
+const PLAN_NO_WHOLE_CHECKS = "No step of a plan runs the whole-project checks (such as one whole run of the test suite): not an implementation turn and not the plan's Review and Deslop. Once the plan is finished and saved, Vibe64 asks the person whether to run them once, so never ask about them yourself.";
 
-// The plan's passes by title, in a sentence: "Deslop", or "Security pass and Deslop".
+// The plan's Review and Deslop by title, in a sentence: "Review and Deslop", or "Deslop" alone.
 function passTitles(passes) {
-  const titles = passes.map((id) => AFTER_PLAN_PASS_TITLES[id] || id);
+  const titles = passes.map((id) => PLAN_REVIEW_PASS_TITLES[id] || id);
   return titles.length < 2 ? titles.join("") : `${titles.slice(0, -1).join(", ")} and ${titles.at(-1)}`;
 }
 
@@ -73,17 +71,13 @@ const ASSISTANT_WHOLE_CHECKS_INSTRUCTION = [
 ].join(" ");
 
 /**
- * How that turn ends and what it reports, and the plan's passes it records once every check passes.
- * @param {{ autoSave: boolean, passes?: string[] }} options autoSave: the chat's Automatically save changes switch;
- *   passes: the ids of the plan's passes Genesis records, which waited for this run
+ * How that turn ends and what it reports. It records no pass: Vibe64 records the plan's Review and Deslop itself.
+ * @param {{ autoSave: boolean }} options autoSave: the chat's Automatically save changes switch
  */
-function assistantWholeChecksInstructions({ autoSave, passes = [] }) {
-  const record = passes.length
-    ? `Once every check passes, record the ${passes.length === 1 ? "pass" : "passes"} ${passTitles(passes)} as completed, which waited for this run: take the Genesis \`passes done\` operation for ${passes.map((id) => `\`${id}\``).join(", ")}, one pass each, invoked as each pass's skill says, and leave the records with your other changes. Record none while a check fails. `
-    : "";
+function assistantWholeChecksInstructions({ autoSave }) {
   return [
     "Use vibe64-helper plan read to obtain workflow.messageId, workflow.turnId and workflow.stage, then report one outcome before your final response through vibe64-helper plan outcome with JSON on stdin: {messageId, turnId, stage, decision, explanation, progress}.",
-    `${record}handoff: you fixed what the checks found${passes.length ? ` or recorded ${passes.length === 1 ? "that pass" : "those passes"}` : ""} (files changed); ${autoSave ? "Vibe64 then saves the fixes" : "the person saves the fixes with Save"}. complete: every check passed and you changed no files. continue: you ran out of room, and your next turn carries on without running the checks again. wait: a check can't run here or a failure needs the person: numbered questions, each with a recommended answer, in your final reply.`,
+    `Record no pass as completed: Vibe64 does that itself. handoff: you fixed what the checks found (files changed); ${autoSave ? "Vibe64 then saves the fixes" : "the person saves the fixes with Save"}. complete: every check passed and you changed no files. continue: you ran out of room, and your next turn carries on without running the checks again. wait: a check can't run here or a failure needs the person: numbered questions, each with a recommended answer, in your final reply.`,
     "Your final reply records the result: each check you ran, with its command, whether it passed and its counts, then what you fixed and the test that proves each fix."
   ].join(" ");
 }

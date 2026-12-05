@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { runSourceDevelopment, sourceDevelopmentSelected } from "./development/run.mjs";
-import { withHostPathGuard } from "./run-targeted-tests.mjs";
+import { withHostPathGuard, withoutHostSession } from "./run-targeted-tests.mjs";
 
 const [target, ...extra] = process.argv.slice(2);
 if (extra.length || !/^tests\/client\/[a-zA-Z0-9_-]+\.vitest\.js$/u.test(target || "") || !statSync(target).isFile()) {
@@ -12,7 +12,7 @@ if (extra.length || !/^tests\/client\/[a-zA-Z0-9_-]+\.vitest\.js$/u.test(target 
   process.exitCode = 1;
 } else {
   const require = createRequire(import.meta.url);
-  const env = withHostPathGuard();
+  const env = withHostPathGuard(withoutHostSession());
   if (sourceDevelopmentSelected()) {
     process.exitCode = await runSourceDevelopment({
       publicRoot: dirname(dirname(fileURLToPath(import.meta.url))),

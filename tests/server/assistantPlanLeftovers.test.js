@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { manageWorkPlan, readWorkPlan, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
-import { ASSISTANT_PLAN_COMPLETION_MESSAGE, assistantPassInstructions } from "@local/vibe64-runtime/shared/assistantFinishing";
+import { assistantPlanReviewMessage } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { assistantModePrompt } from "@local/vibe64-runtime/shared/assistantRouting";
 
 // Live, 12 Nov: a plan ended with Leftovers the session could have fixed (its own development data, a dark-mode
@@ -43,7 +43,7 @@ test("a failing or flaky test on the Leftovers list is refused, naming the fix, 
   const f = await fixture(t);
   const refused = { code: "vibe64_work_plan_leftover_fixable",
     message: /^Progress's Leftovers hold a failing or flaky test: “tests\/e2e\/contacts\.spec\.ts fails now and then on a busy machine \(passes 2 runs in 3\)\.”\. A failing or flaky test is a defect to fix in this session until it passes every run, never a Leftover; .*Fix it, then write Progress without it\. Nothing changed\.$/u };
-  for (const role of ["junior", "pass", "review"]) {
+  for (const role of ["junior", "review"]) {
     await assert.rejects(f.agent("progress-write", role, { progressText: LIVE_LEFTOVERS }), refused, `${role} records the live Leftovers`);
   }
   // The other spellings of the list: a Leftovers: line, bold, a numbered item.
@@ -61,28 +61,24 @@ test("a failing or flaky test on the Leftovers list is refused, naming the fix, 
   const current = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "progress-write", progressText: LIVE_LEFTOVERS, expectedRevision: current.revision,
     expectedProgressRevision: current.progressRevision }, "senior");
-  await assert.rejects(f.agent("complete", "senior"), { code: "vibe64_work_plan_leftover_fixable" });
+  await assert.rejects(f.agent("complete", "review"), { code: "vibe64_work_plan_leftover_fixable" });
   assert.equal((await readWorkPlan(f.context)).status, "active");
   await f.agent("progress-write", "senior", { progressText: LIVE_LEFTOVERS.replace(/- tests\/e2e[\s\S]*?3\)\.\n/u, "") });
-  assert.equal((await f.agent("complete", "senior")).status, "completed");
+  assert.equal((await f.agent("complete", "review")).status, "completed");
 });
 
 test("every role and step is told to fix what the session can and to leave only what needs the person, never offering a plan", () => {
   const rule = [/A failing or flaky test is a defect to fix until it passes every run, never a Leftover\./u,
     /The plan's one Leftovers list in Progress holds only what needs the person \(a choice, a real device, an account, a click\) or what this session can't reach/u,
     /a choice becomes a numbered question with a recommended answer\. Never offer to make a plan for what is left\./u];
-  const pass = { title: "Security pass", item: "Security pass: the plan's changes" };
-  const last = assistantPassInstructions(pass, { last: true });
-  for (const [name, text] of Object.entries({ junior: workPlanInstructions("junior"), senior: workPlanInstructions("senior"),
-    review: ASSISTANT_PLAN_COMPLETION_MESSAGE, pass: assistantPassInstructions(pass), last })) {
+  const review = assistantPlanReviewMessage();
+  for (const [name, text] of Object.entries({ junior: workPlanInstructions("junior"), senior: workPlanInstructions("senior"), review })) {
     for (const expected of rule) assert.match(text, expected, name);
     assert.doesNotMatch(text, /Make a plan for these/u, name);
   }
-  // The plan's last step is its finishing step, whether the last pass or a review without passes.
-  for (const text of [last, ASSISTANT_PLAN_COMPLETION_MESSAGE]) {
-    assert.match(text, /Before it ends Done, fix whatever Progress still holds that this session can fix: the plan's last step is its finishing step/u);
-    assert.match(text, /the Leftovers from Progress, each with its reason\. It asks no question about them/u);
-  }
+  // The plan's Review and Deslop is its last step, its finishing step.
+  assert.match(review, /fix whatever Progress still holds that this session can fix, complete the plan with the plan helper/u);
+  assert.match(review, /the Leftovers from Progress, each with its reason\. It asks no question about them/u);
   // The pass requests a plan runs send what is outside their scope to be fixed, not to the Leftovers list.
   for (const mode of ["deslop", "ui_pass", "pass"]) {
     assert.match(assistantModePrompt(mode, "Run it."),

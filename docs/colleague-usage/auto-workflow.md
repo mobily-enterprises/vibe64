@@ -70,37 +70,32 @@ At planning, implementation and review, the working agent reports one of four
 outcomes:
 
 - **Continue** keeps its stage and role while authorised work or checks remain.
-- **Handoff** reports finished implementation. Vibe64 refuses Junior's handoff
-  while an item of the plan is still not done (`- [ ]`), naming it: the plan
-  stays in Implementation until every item is built. When Junior implemented the
-  current plan, Senior then reviews the plan in a turn of its own (**Senior
-  reviews the plan.**): it reads every page of Plan and Progress, verifies every
-  item outside the plan's Passes section against the code as it is now, fixes
-  in-scope gaps, each with a test that failed first, and ticks each item the
-  proof covers, or asks you numbered questions and waits. If
-  Senior discovers substantial necessary rework, Senior updates the technical
-  plan and Progress within the agreed outcome and hands that work back to Junior.
-  Junior finishes it, then Senior reviews the plan again. Without a plan, or when
-  Senior implemented it in Auto, the work ends with that turn: no review, Deslop
-  or UI pass runs, and [Automatically save changes](chat-settings.md) saves it.
-  In a **Senior** chat, Senior's handoff of its own built plan goes on to
-  Senior's review of it by itself instead (see [Follow a plan's
-  steps](plan-steps.md#a-plans-steps)).
+- **Handoff** reports finished implementation. From an implementation turn on
+  the active plan (or Senior's **Complete** there), it reports the plan
+  finished, and Vibe64 refuses it while an item of the plan is still not built
+  (`- [ ]`), naming it: the plan stays in Implementation until every item is
+  built. Accepted, it starts the plan's **Review and Deslop**, one turn on
+  Senior: it reads every page of Plan and Progress, verifies every item against
+  the code as it is now, fixes in-scope gaps, each with a test that failed
+  first, deslops the plan's changes without changing what they do, and ticks
+  each item the proof covers, or asks you numbered questions and waits. If it
+  discovers substantial necessary rework, it updates the technical plan and
+  Progress within the agreed outcome and hands that work back to the
+  implementation, whose next finished report starts a fresh Review and Deslop.
+  Without a plan, the work ends with that turn: no review, Deslop or UI pass
+  runs, and [Automatically save changes](chat-settings.md) saves it (see
+  [Follow a plan's steps](plan-steps.md#a-plans-steps)).
 - **Wait** retains the stage for a real blocker, your required decision or an
   explicit pause. A status question or clarification is incorporated into the
   ongoing work; it does not abandon review.
-- **Complete** is available only to Senior. Senior's review is done once every
-  item outside the plan's Passes section is proven and, when the review ran the
-  plan's Review pass (it does while Review is the plan's next pass), the Review
-  item is ticked too: a plan with passes then moves on to the others, each in
-  its own Senior turn (see [A plan's passes](passes.md#a-plans-passes)), and
-  after the last one Vibe64 completes and archives the plan and saves the work;
-  Senior completes a plan without passes itself.
+- **Complete** is available only to Senior. The plan's Review and Deslop is
+  done once every item is proven and it has completed the plan; Vibe64 then
+  archives the plan and saves the work. No pass runs after it.
 
 Once you approve a plan, it runs to the end. Junior works its items in the
 plan's order, doing one earlier only when the plan says another depends on it,
 and recording why in Progress. It runs each item's own focused checks, never
-the full test suite: no step of a plan runs it, Senior's review and the passes
+the full test suite: no step of a plan runs it, its Review and Deslop
 included. Once the plan is finished and saved, Vibe64 asks you once whether to
 run it (see [Run the full test suite after a plan](full-test-suite.md)).
 When the plan changes during Implementation, because Junior hands an item to
@@ -117,15 +112,14 @@ item starts a fresh allowance of automatic steps. The next step above the
 message box says where the plan is; see [The next step above the message
 box](plan-steps.md#the-next-step-above-the-message-box).
 
-After implementation, Auto adds Senior's review only in one case: Junior
-implemented an involved plan and that plan is still active. That review runs
-the plan's Review pass in the same turn while Review is the plan's next pass,
-and no other pass; the plan's own Passes section holds its passes. Work done
-without a plan is not reviewed, deslopped or UI-passed automatically: it ends
-with its implementation, saved when Automatically save changes is on. Ask for
-those checks when you want them, from [Passes](passes.md) or by typing them in
-chat, such as **Deslop**, **UI pass** or **Run the Review pass**: they run in a
-small plan of their own.
+Nothing runs by itself at the end of a turn, and no pass ever does. The one
+exception is a finished plan: once its implementing turn reports every item
+built, Vibe64 starts its Review and Deslop. Work done without a plan is not
+reviewed, deslopped or UI-passed automatically: it ends with its
+implementation, saved when Automatically save changes is on. Ask for those
+checks when you want them, from [Passes](passes.md) or by typing them in chat,
+such as **Deslop**, **UI pass** or **Run the Review pass**: each runs as a
+request of its own.
 
 A turn that asks you a question (numbered questions or **Possible answers**
 choices, the replies for which the composer shows answer controls) always waits
@@ -133,17 +127,15 @@ for your answer, whatever outcome the agent reported, including when the agent
 adds a short message after the questions, such as "I'll continue once you've
 answered." The composer and this wait read the same questions: the newest among
 the agent's last ten messages since your latest message. Auto never
-moves to Senior's review of the plan, continues or completes past an open question. The next
-step above the message box says what needs you, such as **Item 2 of 6, Replies
-join their thread needs you** and **It asked you something. Reply below; your
+moves to the plan's Review and Deslop, continues or completes past an open question. The next
+step above the message box says what needs you, such as **Needs you: item 2 of 6,
+Replies join their thread** and **It asked you something. Reply below; your
 reply goes back to it.**, and offers no **Continue**; reopening the session or
 recovery after a restart sends nothing. Your reply is a new request that Router routes as usual, so answering
-"Yes, fix them" starts implementation, which, for a plan, Senior then reviews.
-A reply to a plan's pass that asked you questions goes straight back to that
-pass instead, on Senior, without Router. So does a reply to Senior's review of a
-plan that asked you questions or waited for you: the review goes on with your
-answer (and with the Review pass it runs), and once it finds every item done,
-the plan's other passes run. At Planning with an active saved plan,
+"Yes, fix them" starts implementation, which, for a plan, ends in its Review
+and Deslop. A reply to the plan's Review and Deslop that asked you questions or
+waited for you goes straight back to it instead, on Senior, without Router: the
+review goes on with your answer. At Planning with an active saved plan,
 **Implement plan** remains available.
 
 The agent's concrete explanation appears as an ordinary **Status** message in
@@ -152,8 +144,8 @@ Auto waits after two consecutive turns without reported progress or eight
 automatic steps. Inspect the reason and choose **Continue** above the message box to carry on the
 waiting stage with a fresh allowance. This does not grant permission to change the product scope.
 
-The steps Vibe64 sends by itself (the next **Continue implementation**, a review,
-a plan's pass, or a turn resumed after a server restart) run as you, the person
+The steps Vibe64 sends by itself (the next **Continue implementation**, a
+plan's Review and Deslop, or a turn resumed after a server restart) run as you, the person
 who sent the request, with your current access. Claude in Main chat can use the
 application's actions in them as in your own messages, for example to pause or
 resume its goal or to look up what it can do. If your access to the workspace or
@@ -170,8 +162,8 @@ Progress but cannot remove agreed requirements.
 Senior records the deferred requirement and its agreed timing under **Deferred
 work** in Progress before removing it from the current acceptance scope, keeping
 the completed implementation evidence. When every remaining item is checked and
-supported by evidence, Senior's review is done and the revised plan moves on to
-its passes. Missing resources for the explicitly
+supported by evidence, the plan's Review and Deslop completes the revised plan.
+Missing resources for the explicitly
 deferred work do not block that completion. Remaining implementation continues;
 a pause or missing evidence can still stop it. Ordinary draft-plan edits do not
 complete a plan just because all their items are checked.
@@ -194,25 +186,30 @@ A late successful result cannot undo Stop. Choose **Continue** above the message
 this starts a fresh turn at that stage. A failed or interrupted turn, or
 one ending without a confirmed outcome, leaves **Waiting** with a concrete reason.
 
-When a server restart cuts off the scheduling of the next step (the turn ended
-while the server was down), the restarted server decides that step as it starts
-up again, the same way as a step another turn came before (below): nothing of it
-was sent yet. Only a message that may already have reached the assistant waits:
-**Retry** checks its original receipt without sending a second copy. Within one
-server run, opening a session never sends another turn.
-
-Another turn can come before an automatic step, such as Senior's review of a
-built plan: a message from another session gets its answer, or a turn is still
+Automatic continuation of the same request stays: its own **Continue**, the
+plan and implementation handoffs, a planned restart and an AI account's
+resume. Another turn can come before such a step, such as the plan's Review and
+Deslop: a message from another session gets its answer, or a turn is still
 running, or a question or approval is pending when the step is ready. The step
-is then not dropped. The next step above the message box says, for example,
-**Next: Senior review, when this answer ends** and **It starts by itself.**
-(**Next: Senior review and Review pass, …** when the review runs the plan's
-Review), and its **Details** say **Senior's review starts by itself once the
-current turn ends**. When that turn ends, Vibe64 decides the
-step again from the conversation and plan as they are then and starts it, with
-no page open. If the server restarted first, it does so as it starts up again.
-The step waits for you instead when:
+is then not dropped, but it waits for your **Continue** above the message box;
+nothing decides it again at a later turn's end. A step is owed, and starts by
+itself later, only in two cases: a planned restart paused it, or its AI account
+refused it (below).
 
+When a planned restart pauses a step, or a server restart cuts off its
+scheduling (the turn ended while the server was down), the next step above the
+message box says, for example, **Next: the plan's Review and Deslop, after the
+restart** and **It starts by itself.**, with **Don't start it**. Once the
+restart window ends, or as the restarted server starts up again, Vibe64 decides
+the step again from the conversation and plan as they are then and starts it,
+once, with no page open. Only a message that may already have reached the
+assistant waits: **Retry** checks its original receipt without sending a second
+copy. Within one server run, opening a session never sends another turn. An owed
+step waits for you instead when:
+
+- something else holds the chat then, a turn, a question, an approval or a
+  goal (**Something else holds the chat now (a turn, a question, an approval or
+  a goal), so this step waits for you: Continue takes it**);
 - a message of your own came after Vibe64 decided the step (**A message came
   after Vibe64 decided this step, so it waits for you: Continue takes it**):
   your message is newer than the decision, so only your **Continue** starts it;
@@ -228,15 +225,11 @@ Accounts.** Once you set one there, Vibe64 decides the step again as above and
 starts it by itself, once; **Continue** still starts it at any time.
 
 Another session's messages and Vibe64's own notes are never your word on it.
-A message from another session that arrives just as the turn before the step
-ends gets its own answer first, and the step starts once that answer ends; it
-never replaces the step.
 When the step waits for you, **Continue** above the message box takes it from
 the conversation as it now is.
-An unsent handoff shows **Stop** beside **Continue**. A step that starts by
-itself once the running answer ends shows **Don't start it** instead, which
-keeps it from starting and leaves the answer running; the message box's
-**Stop** stops the running answer and that step with it. Either preserves
+An unsent handoff shows **Stop** beside **Continue**. An owed step that starts
+by itself shows **Don't start it** instead, which keeps it from starting.
+Either preserves
 history and file changes, and lets you send a new request; nothing starts by
 itself after it. A delivery check remains
 necessary for an uncertain attempt; stopping does not prove it was never delivered.
@@ -247,37 +240,22 @@ explain the retained stage and blocker and offer to stop work or send your reque
 continuation through its existing actions. An explanation or offer alone does not
 authorise another turn. Colleague's watches treat Waiting as needing attention.
 
-In Auto, only Senior reviews a plan, even when both roles use the same model.
-When Junior implemented it, Senior reviews it in a turn of its own, which also
-runs the plan's Review pass while Review is its next pass (**Senior reviews the
-plan and runs its Review pass.**), so the plan's changes are reviewed once, and
-runs no other pass. Junior's implementation turns before it end by saying what changed and
-what was checked, without asking you to try or publish the work; see [How each
-turn ends](chat-settings.md#how-each-turn-ends). Once Senior has reviewed the
-plan, each other item in its Passes section runs in its own Senior turn, over the
-plan's changes, with a notice such as **Security pass started: the plan's next
-pass (Security pass: the plan's changes)**; after the last one the plan is
-completed and archived and **Automatically save changes** runs **Save**. A new
-plan's Passes start with the ticks under **After a plan** in
-[Passes](passes.md#choose-the-passes-each-new-plan-starts-with): **Review** and
-**Security pass** always; **Data pass**, **Quality pass**, [UI
-pass](ui-pass.md) and **Deslop** for new chats. **Stop** during a pass pauses
-the plan at that pass; **Continue** above the message box runs it again. The
-step above the message box has its own **Stop** while a pass runs or waits for
-your answer: it quits the passes, none starts by itself, and the step says
-**Passes stopped at …** with how many are left; **Continue** restarts them from
-that pass. Work without a plan
-ends after its implementation, with no Senior turn, and goes straight to
-**Save**. Nothing runs when a turn ends. Senior, Junior and Custom work the
-same way, except that only a Senior chat reviews a plan and runs its passes by
-itself (in a Junior chat **Continue** above the message box starts them; a
-Custom chat's **Continue** runs a reviewed plan's passes);
-see [Choose what happens once work is finished](chat-settings.md). Colleague
-can explain automatic save and a plan's passes and, for the owner, change the
-**After a plan** ticks through the chat mode action.
+A plan's Review and Deslop always runs on Senior, even when both roles use the
+same model; you can't choose another role for it. Junior's implementation turns
+before it end by saying what changed and what was checked, without asking you
+to try or publish the work; see [How each turn ends](chat-settings.md#how-each-turn-ends).
+Once it completes the plan, the plan is archived, **Automatically save changes**
+runs **Save**, and Vibe64 asks whether to run the full test suite. **Stop**
+during it pauses the plan there; **Continue** above the message box starts it
+again. Work without a plan ends after its implementation, with no Senior turn,
+and goes straight to **Save**. Senior, Junior and Custom chats in Main chat
+work the same way: their implementing turn's report that the plan is finished
+starts the plan's Review and Deslop (a Custom chat runs it on its own Custom
+model); see [Choose what happens once work is finished](chat-settings.md).
+Colleague can explain automatic save and a plan's Review and Deslop.
 
-Unfinished checks continue in Senior's review of the plan; substantial necessary
-rework returns to Junior and comes back to Senior. A changed product requirement
+Unfinished checks continue in the plan's Review and Deslop; substantial necessary
+rework returns to the implementation and comes back to the review. A changed product requirement
 needs your decision. Planning-only work waits for your request to implement it.
 
 The next step above the composer shows only the actions available now.
@@ -308,15 +286,16 @@ specific alternatives, not a generic “resume” command. **View plan** opens t
 existing Current plan dialog without sending anything. To revise the saved plan,
 send the requested changes through the composer. **Implement plan** sends
 a new human request authorizing implementation within the saved plan's scope;
-it starts Junior implementation, followed by Senior's review of the plan. Your
+it starts Junior implementation, followed by the plan's Review and Deslop. Your
 composer draft and attachments remain untouched. The button cannot reinterpret
 the original planning request or become another automatic planning continuation.
 
-The next step is a compact card: an icon, its headline and lines, then its
-actions, which share a row when space permits and take their own row on narrow
-screens. The headline stays on one line, ending in "…" where it runs out of
-room; pointing at it, or pressing and holding it on a touch screen, shows the
-whole of it (see [The next step above the message box](plan-steps.md#the-next-step-above-the-message-box)). **Details** expands the full explanation; touch controls remain easy to tap.
+The next step is a card of one row: an icon, its headline, **More** and its
+actions. The headline ends in "…" where it runs out of room; pointing at it, or
+pressing and holding it on a touch screen, shows the whole of it. **More** opens
+the rest, and on a phone the secondary actions the row has no room for (**View
+plan**, **Don't start it**); **Stop** and **No** stay on the row (see [The next
+step above the message box](plan-steps.md#the-next-step-above-the-message-box)).
 
 Without an active saved plan, paused Planning, Implementation or Review offers
 **Continue**, which carries on that stage and no other. An
@@ -335,13 +314,14 @@ a plan completed.
 Executing the current plan requires it to be Active. A missing or Completed plan
 is explained without reviving an old task. Independent work does not need a plan.
 Junior updates Progress and existing checklist marks as work goes: a half tick once an item is built, a full tick once
-Senior's review proves it (see [Checklist marks](plans.md#checklist-marks)). Only Senior can manage the plan’s
-lifecycle and explicitly mark a plan without passes Completed after verifying the evidence, and only once every item is proven; Vibe64 completes a plan with passes after its last pass.
+the plan's Review and Deslop proves it (see [Checklist marks](plans.md#checklist-marks)). Only Senior can manage the plan’s
+lifecycle, and only the plan's Review and Deslop marks it Completed, after verifying the evidence, once every item is proven.
+
 
 If an automatic handoff failed before its message was sent, you can type a new
 request and use the ordinary **Send** button (or speak a new request). Sending
 replaces that failed, unsent handoff; it does not complete that work. So does a
-request you send while a step waits for another turn to end: your request
+request you send while a step waits for you: your request
 replaces the step, and nothing starts the step afterwards.
 The previous coding history, plan and file changes remain. **Continue** above the message box still
 continues the retained stage, and **Stop** cancels it without sending new work.

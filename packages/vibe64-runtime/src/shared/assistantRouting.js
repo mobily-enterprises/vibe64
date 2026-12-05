@@ -1,13 +1,7 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime/errors";
 import { defineVibe64AssistantSelection, sameVibe64AssistantSelection } from "./assistantSelection.js";
 import { vibe64AssistantSelectionLabel } from "./assistantLabels.js";
-import {
-  ASSISTANT_FINISHING_DEFAULTS,
-  ASSISTANT_NO_FINISHING,
-  afterPlanChoiceProblem,
-  assistantWorkflowEnding,
-  inAfterPlanOrder
-} from "./assistantFinishing.js";
+import { ASSISTANT_FINISHING_DEFAULTS, ASSISTANT_NO_FINISHING, assistantWorkflowEnding } from "./assistantFinishing.js";
 import { ASSISTANT_WHOLE_CHECKS_INSTRUCTION, PLAN_NO_WHOLE_CHECKS, WHOLE_CHECKS_LABEL, assistantRunsWholeChecks } from "./assistantWholeChecks.js";
 
 const ASSISTANT_MODES = Object.freeze([
@@ -126,11 +120,7 @@ const upgradeRequired = () => routingError(
 const choosesAutomation = (mode) => mode !== "fix";
 
 /**
- * A chat's routing preferences: its mode, the passes that run after a completed
- * plan (afterPlan, with afterPlanDeep for the deep ones), Automatically save
- * changes, and a Custom model. Review and Security pass are always ticked, so a
- * choice that leaves either out is refused, as is an unknown pass or Deeply on
- * an unticked one.
+ * A chat's routing preferences: its mode, Automatically save changes, and a Custom model.
  */
 function assistantRoutingPreferences(value = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
@@ -138,26 +128,25 @@ function assistantRoutingPreferences(value = {}) {
     throw routingError("Choose Custom, Senior, Junior, or Auto.", "vibe64_assistant_mode_invalid");
   }
   if (Object.hasOwn(value, "workflowEngineId")) throw upgradeRequired();
+  if (Object.hasOwn(value, "afterPlan") || Object.hasOwn(value, "afterPlanDeep")) {
+    throw routingError("Chats have no passes after a plan any more: a finished plan's one automatic step is its Review and Deslop. " +
+      "Send the chat mode without afterPlan or afterPlanDeep, and start other passes from Passes.", "vibe64_assistant_after_plan_retired");
+  }
   if (value.mode === "custom" && !value.override) throw routingError("Choose a custom model first.", "vibe64_assistant_custom_model_required");
   const automation = choosesAutomation(value.mode) ? assistantRoutingAutomation(value) : ASSISTANT_NO_FINISHING;
-  const problem = afterPlanChoiceProblem(automation.afterPlan, automation.afterPlanDeep);
-  if (problem) throw routingError(problem, "vibe64_assistant_after_plan_invalid");
   if (typeof automation.autoSave !== "boolean") {
     throw routingError("Automatically save changes is either on or off.", "vibe64_assistant_auto_save_invalid");
   }
   return {
     mode: value.mode,
-    afterPlan: inAfterPlanOrder(automation.afterPlan),
-    afterPlanDeep: inAfterPlanOrder(automation.afterPlanDeep),
     autoSave: automation.autoSave,
     ...(value.override && !["auto", "fix"].includes(value.mode) ? { override: defineVibe64AssistantSelection(value.override) } : {})
   };
 }
 
 /**
- * The finishing choices a chat's preferences make (afterPlan, afterPlanDeep and
- * autoSave): each saved choice, otherwise its default. Fix it with AI carries no
- * choice, so leaving it starts with the defaults.
+ * The finishing choice a chat's preferences make (autoSave): its saved choice, otherwise its default. Fix it with AI
+ * carries no choice, so leaving it starts with the default.
  */
 function assistantRoutingAutomation(value) {
   const chosen = value && choosesAutomation(value.mode) ? value : {};
@@ -165,14 +154,15 @@ function assistantRoutingAutomation(value) {
     [id, chosen[id] === undefined ? ASSISTANT_FINISHING_DEFAULTS[id] : chosen[id]]));
 }
 
+// The finishing choices earlier releases saved: the 20261107 switches and the 20261114 after-plan passes.
+const RETIRED_PREFERENCES = Object.freeze(["review", "deslop", "uiPass", "afterPlan", "afterPlanDeep"]);
 /**
- * A chat's saved preferences. Since the 20261114-after-plan-passes upgrade
- * every saved record holds its after-plan passes, so one without them missed
- * that upgrade: it is refused rather than read as the defaults, in session
- * metadata and in a renewal's successor alike.
+ * A chat's saved preferences. Since the 20261205-plan-review-only upgrade no saved record holds after-plan passes or an
+ * earlier release's finishing switches, so one that still does missed an upgrade: it is refused rather than read, in
+ * session metadata and in a renewal's successor alike.
  */
 function savedAssistantRouting(saved) {
-  if (saved && typeof saved === "object" && !Array.isArray(saved.afterPlan)) throw upgradeRequired();
+  if (saved && typeof saved === "object" && RETIRED_PREFERENCES.some((name) => Object.hasOwn(saved, name))) throw upgradeRequired();
   return assistantRoutingPreferences(saved);
 }
 
@@ -217,31 +207,20 @@ function assistantRoutingRequestForDisplay(metadata = {}) {
 const goalStatusIsComplete = (status) => status === "complete" || status === "completed";
 const assistantGoalIsActive = (goal) => Boolean(goal) && !goalStatusIsComplete(goal.status);
 
-// The saved workflow request's own states (schema version 7).
+// The saved workflow request's own states (schema version 8).
 const ASSISTANT_WORKFLOW_STATUSES = Object.freeze(["working", "waiting", "complete"]);
 const ASSISTANT_WORKFLOW_DELIVERIES = Object.freeze(["routing", "pending", "sending", "uncertain", "accepted", "failed"]);
 const assistantWorkflowStateIsSupported = (request) =>
   ASSISTANT_WORKFLOW_STATUSES.includes(request?.status) && ASSISTANT_WORKFLOW_DELIVERIES.includes(request?.delivery);
+/** Whether the request's turn is the plan's Review and Deslop: its review stage, marked `planReview`. */
+const assistantRunsPlanReview = (request) => request?.stage === "review" && request.planReview === true;
 /**
- * Senior runs every pass of a plan, except in a Custom chat, whose one model
- * runs them as it runs everything, and, in Auto, an automatic review follow-up
- * (Senior's review of a plan, or the check of a review explicitly chosen Junior
- * did); otherwise the routed role works, so a Senior, Junior or Custom chat's
- * agent does its own work.
+ * Senior runs the plan's Review and Deslop (assistantRunsPlanReview), except in a Custom chat, whose one model runs it as it runs
+ * everything, and, in Auto, an automatic review follow-up (the check of a review explicitly chosen Junior did);
+ * otherwise the routed role works, so a Senior, Junior or Custom chat's agent does its own work.
  */
-const assistantWorkflowRole = (request) => request.stage === "pass" && request.mode !== "custom" ||
+const assistantWorkflowRole = (request) => assistantRunsPlanReview(request) && request.mode !== "custom" ||
   request.stage === "review" && request.followup && request.mode === "auto" ? "senior" : request.resolvedMode;
-/**
- * The plan pass a request's current turn runs: its Genesis id and title, its Passes item and the request
- * Genesis recognises; null for any other turn. The plan holds the list; the request holds only this pass.
- */
-const assistantPlanPass = (request) => request?.stage === "pass" && request.pass || null;
-/**
- * The Review pass Senior's review of the plan runs in the same turn (stage review): its Genesis id and title, its
- * Passes item and Genesis's request for it, decided when the review is prepared (planReviewPass); null for a review
- * that runs alone, and for any other turn.
- */
-const assistantPlanReviewPass = (request) => request?.stage === "review" && request.reviewPass || null;
 /**
  * The routed message and its automatic follow-up, the turns this request sent.
  */
@@ -416,7 +395,7 @@ function connectedPassScope(names) {
  *   rework: where a review sends substantial rework. Auto's review hands it back to Junior,
  *   a direct chat's review (one upgraded in flight) returns to its own implementation, and a review outside
  *   a workflow reports it. connected: the names of the session's connected copies, which a pass's scope takes in.
- *   runsPass: a turn of another role that runs a pass too (Senior's review of a plan running its Review pass), whose
+ *   runsPass: a turn of another role that runs a pass too (the plan's Review and Deslop), whose
  *   scope takes them in as the pass's own turn's does.
  */
 function assistantModePrompt(mode, message, options = {}) {
@@ -472,7 +451,7 @@ function assistantModePrompt(mode, message, options = {}) {
   let instruction = instructions[intent] || instructions[mode];
   switch (intent) {
     case "conversation":
-      // Auto's conversation turns (Router's reason) and Vibe64's note on passes the person asked for get this intent.
+      // Auto's conversation turns (Router's reason) get this intent.
       // A turn that may only answer never refuses an action it is asked for: it hands the request on (plan act).
       instruction = "Answer or investigate the user's question. You may use vibe64-helper plan read or history to inspect a referenced plan. " +
         "Do not change a plan's status, edit application files, run state-changing operations, or delegate implementation yourself. " +
@@ -497,10 +476,8 @@ function assistantModePrompt(mode, message, options = {}) {
         "Stop for an unresolved architectural or product decision outside the agreed scope only where it blocks the remaining work; continue independent authorised work. " +
         "The latest execution request supersedes earlier planning-only wording, while explicit remaining approval boundaries still apply. " +
         "If work remains, lead with Implementation incomplete and name the exact blocker and unfinished scope; never open with Done for partial implementation. " +
-        (mode === "senior"
-          ? "When this request implements a plan, verify every item outside its Passes section and full-tick it; then, when the plan has Passes items, leave it active and report complete with the plan's revisions: Vibe64 then runs them; otherwise complete the plan yourself with the plan helper. Leave it active with the gaps in Progress while any remain. "
-          : "When this request implements a plan, leave the plan active: Senior reviews it in its own turn after yours, running the plan's Review pass in that turn when Review is its next pass; do not request permission for that turn. ") +
-        "The plan's Passes section lists the passes Vibe64 runs, each in its own turn after Senior's review (a Review first in the list runs in Senior's review turn); never start a pass on your own in this turn.";
+        "When this request implements a plan, leave the plan active and, once every item is built, report handoff with the plan's revisions: Vibe64 then runs the plan's Review and Deslop, one Senior turn that completes it; do not request permission for that turn. " +
+        "Never start a pass on your own in this turn: passes run when the person starts them.";
       break;
   }
   if ((PASS_TURNS.includes(intent || mode) || runsPass) && connected.length) instruction += ` ${connectedPassScope(connected)}`;
@@ -561,12 +538,12 @@ function assistantWorkflowInstructions(state, { autoSave = false } = {}) {
     `Auto workflow stage: ${state.stage}. The workflow remains Working until an explicit outcome is processed; a native turn ending does not finish the task.`,
     "Use vibe64-helper plan read to obtain workflow.messageId, workflow.turnId, workflow.stage and BOTH Plan and Progress. This read works even without a plan. Read all pages when a plan is involved.",
     "Before your final response, report one outcome through vibe64-helper plan outcome with JSON on stdin: {messageId, turnId, stage, decision, explanation, progress, expectedRevision, expectedProgressRevision}. Use the exact workflow identity from the read. decision is continue, handoff, wait, or complete; explanation names concrete evidence or the exact blocker; progress is true only for actual new work or verification. Supply paired revisions only for the plan involved in this task; leave unrelated plans unchanged. The outcome only informs Vibe64: the person sees your final response, never your reasoning or tool calls, so put your complete reply, including any question, in your final response.",
-    "continue keeps this stage and agent when authorised work remains. handoff from implementation reports the requested work finished: when Junior implemented an involved plan, Senior then reviews the plan in its own turn, which also runs the plan's Review pass when Review is its next pass; otherwise the work ends there. During Senior's review of a plan, handoff returns substantial necessary rework to Junior. If explicitly selected Junior is reviewing, handoff requests Senior verification. Senior must save the technical plan and evidence for rework before handoff, preserving the agreed outcome and completed work. A changed product requirement needs the person's decision.",
+    "continue keeps this stage and agent when authorised work remains. handoff from implementation reports the requested work finished: for an involved plan it reports the plan finished, which Vibe64 accepts only once every item is built, and then runs the plan's Review and Deslop, one Senior turn that completes the plan; otherwise the work ends there. During the plan's Review and Deslop, handoff returns substantial necessary rework to Junior. If explicitly selected Junior is reviewing, handoff requests Senior verification. Senior must save the technical plan and evidence for rework before handoff, preserving the agreed outcome and completed work. A changed product requirement needs the person's decision.",
     "wait retains this stage for a real blocker, a required user decision, or an explicit pause. A clarification or status question is not a stop: incorporate it and continue. An explicit Stop remains respected. A finished planning-only request waits for authorisation to execute; it must not start implementation itself. A final reply that asks the person a numbered question always waits for their answer, whatever outcome you report.",
-    "complete is Senior-only. When a plan is involved, first verify every item outside its Passes section and full-tick it, and, when your review runs the plan's Review pass, full-tick that Review item too; when the plan has Passes items, leave it active, otherwise explicitly complete it using the plan helper; then report complete with the returned revisions. Without a plan, complete finishes a review or work that changed no files; finished implementation that changed files reports handoff. Do not archive the plan: once your turn ends, Vibe64 runs the plan's Passes items, each in its own turn, then completes and archives the plan.",
-    "For incomplete implementation use continue, not handoff. Browser and visual checks assigned to Senior are an expected handoff. During Senior's check, unfinished checks use continue; necessary implementation rework uses handoff; genuine blockers use wait. Do not ask the person to request the next authorised stage. Never start Deslop, a UI pass or another pass on your own: Vibe64 runs the plan's Passes items, and the passes the person asks for join the plan's Passes.",
+    "complete is Senior-only. Only the plan's Review and Deslop completes a plan: it verifies and full-ticks every item, completes the plan with the plan helper, then reports complete with the returned revisions; Vibe64 archives it. An implementation turn that finished a plan reports handoff (complete counts as the same report). Without a plan, complete finishes a review or work that changed no files; finished implementation that changed files reports handoff. Never archive the plan yourself.",
+    "For incomplete implementation use continue, not handoff. Browser and visual checks assigned to Senior are an expected handoff. During Senior's check, unfinished checks use continue; necessary implementation rework uses handoff; genuine blockers use wait. Do not ask the person to request the next authorised stage. Never start a pass on your own: Vibe64 runs only the plan's Review and Deslop, and other passes run when the person starts them.",
     ...(state.stage === "implementation" ? [
-      "Implement a plan's items in the plan's order: do one earlier only when the plan says another item depends on it, and record why in Progress. The plan stays in Implementation until every item outside its Passes is built: report handoff only then, and Vibe64 refuses it before. " +
+      "Implement a plan's items in the plan's order: do one earlier only when the plan says another item depends on it, and record why in Progress. The plan stays in Implementation until every item is built: report handoff only then, and Vibe64 refuses it before. " +
         PLAN_NO_WHOLE_CHECKS + " Run each item's own focused checks instead."
     ] : []),
     ...(state.stage === "planning" && state.resumeImplementation ? [
@@ -576,10 +553,9 @@ function assistantWorkflowInstructions(state, { autoSave = false } = {}) {
 }
 
 /**
- * A Senior, Junior or Custom chat's agent reports Auto's outcomes, except that a request's first
- * turn may answer without one. Its work ends with its own last turn: a plan Senior has reviewed
- * runs its Passes items, and nothing else runs a pass. Only a Senior chat's turn in Main chat's own requests
- * (`afterPlan`) is told it starts them.
+ * A Senior, Junior or Custom chat's agent reports Auto's outcomes, except that a request's first turn may answer
+ * without one. Its work ends with its own last turn, except that a plan it reports finished goes on to the plan's
+ * Review and Deslop in Main chat's own requests (`reviewsPlan`).
  */
 function directWorkflowInstructions(state) {
   const answers = state.stage === "implementation" && !state.followup;
@@ -591,12 +567,11 @@ function directWorkflowInstructions(state) {
     "continue keeps this stage when authorised work remains. handoff reports the requested work finished and changed files; the work then ends.",
     "wait retains this stage for a real blocker, a required user decision, or an explicit pause. A clarification or status question is not a stop: incorporate it and continue. An explicit Stop remains respected. A final reply that asks the person a numbered question always waits for their answer, whatever outcome you report.",
     (answers ? "complete means you changed a plan without changing any files (a turn that changed neither reports nothing, as above)" : "complete means you answered or finished without changing any files") +
-      ", or, only when you are Senior and a plan is involved, that you verified every item outside its Passes section and full-ticked it, and, when the plan has no Passes items, explicitly completed it using the plan helper: then report complete with the returned revisions. Junior and Custom never complete a plan: leave it active and report handoff once its work is finished.",
-    // Only Senior's turns in Main chat's own requests start a plan's passes: a Junior or Custom chat's never do.
-    state.afterPlan && state.resolvedMode === "senior"
-      ? "Once your turn ends, having full-ticked every item outside a plan's Passes or reported complete on a plan already there, Vibe64 runs its Passes items, each in its own turn."
-      : "Your turns never start a plan's passes: they run in Main chat, once Senior has reviewed the plan in Auto or a Senior chat.",
-    "Never start Deslop, a UI pass or another pass on your own: the passes the person asks for join the plan's Passes.",
+      ", or, in the plan's Review and Deslop only, that you verified and full-ticked every item and completed the plan with the plan helper: then report complete with the returned revisions. Outside it nobody completes a plan: once every item is built, leave the plan active and report handoff with its revisions.",
+    state.reviewsPlan
+      ? "A plan you report finished (handoff with its revisions, every item built) goes on to the plan's Review and Deslop, one Senior turn that completes it; Vibe64 refuses the report while an item is still - [ ]."
+      : "Your turns never start the plan's Review and Deslop: the person's Continue starts it once the plan is finished.",
+    "Never start a pass on your own: passes run when the person starts them.",
     "For incomplete implementation use continue, not handoff. Do not ask the person to request the next step."
   ].join("\n");
 }
@@ -610,7 +585,7 @@ function assistantRoutingOutcomeNotice(request) {
   } else if (request.outcome.stage === "planning") {
     handoff = "Plan changed. Implementation continues.";
   } else if (request.stage === "review") {
-    handoff = !auto ? "Ready for review." : request.planInvolved ? "Ready for Senior to check the plan." : "Ready for Senior review.";
+    handoff = request.planReview ? "Plan finished: Review and Deslop." : !auto ? "Ready for review." : "Ready for Senior review.";
   }
   const headings = {
     continue: "Continuing work.",
@@ -628,20 +603,16 @@ function assistantRoutingStatusLabel(request) {
   if (!request) return "";
   const selection = request.assignments?.[assistantWorkflowRole(request)];
   const recipient = selection ? vibe64AssistantSelectionLabel(selection) : "";
-  const pass = assistantPlanPass(request);
-  const reviewPass = assistantPlanReviewPass(request);
   // A direct chat's turn may only answer, so it is named by its agent until it finishes.
-  const stage = pass ? pass.title : assistantRunsWholeChecks(request) ? WHOLE_CHECKS_LABEL : (request.mode === "auto" || request.stage === "review") && {
+  const stage = assistantRunsWholeChecks(request) ? WHOLE_CHECKS_LABEL : (request.mode === "auto" || request.stage === "review") && {
     planning: "Planning",
     implementation: "Implementing",
-    // Senior's review of the plan running its Review pass is one step, named as one.
-    review: reviewPass ? `Reviewing the plan and its ${reviewPass.title} pass` : "Reviewing"
+    review: request.planReview ? "Review and Deslop" : "Reviewing"
   }[request.stage] || assistantModeLabel(request.resolvedMode);
   if (request.delivery === "uncertain") return `Delivery unconfirmed · ${recipient}`;
   if (request.status === "waiting") return request.stopped ? "Paused at your request." : `${stage} waiting · ${recipient}`;
   if (request.status === "complete") {
     if (!request.workflow) return "Reply finished.";
-    if (request.stage === "pass") return "Work finished.";
     if (request.stage === "review") return "Review complete — read the findings above.";
     return request.outcome?.decision === "handoff" ? "Work finished." : "Reply finished.";
   }
@@ -694,8 +665,7 @@ export {
   assistantRoutingOutcomeNotice,
   assistantWorkflowStateIsSupported,
   assistantWorkflowRole,
-  assistantPlanPass,
-  assistantPlanReviewPass,
+  assistantRunsPlanReview,
   assistantWorkflowMessageIds,
   routingError,
   upgradeRequired,

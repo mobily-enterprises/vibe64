@@ -1,5 +1,6 @@
 // Where the next plan's changes start: one commit per session, which a plan's passes over "the
-// plan's changes" name in their requests so each judges only the changes since then.
+// plan's changes" name in their requests so each judges only the changes since then. Its Git reads of
+// the session source are also the ones the plan's review coverage makes (planReviewCoverage.js).
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { runSourceCommand } from "@local/vibe64-runtime/server/sourceCommand";
 
@@ -8,20 +9,26 @@ const AFTER_PLAN_BASE_METADATA = "after_plan_base";
 const COMMIT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;
 const GIT_TIMEOUT_MS = 15_000;
 
-/** The commit a Git command names in the session source, or "" when it names none. */
-async function sourceCommit(sourceRoot, args) {
-  if (!sourceRoot) return "";
-  const result = await runSourceCommand("git", ["-C", sourceRoot, ...args], {
+/** Runs a Git command in the session source; its result says whether it succeeded, and its output. */
+function sourceGit(sourceRoot, args) {
+  return runSourceCommand("git", ["-C", sourceRoot, ...args], {
     cwd: sourceRoot,
     gitSafeDirectories: [sourceRoot],
     runtimes: ["git"],
     timeout: GIT_TIMEOUT_MS
   });
+}
+
+/** The commit a Git command names in the session source, or "" when it names none. */
+async function sourceCommit(sourceRoot, args) {
+  if (!sourceRoot) return "";
+  const result = await sourceGit(sourceRoot, args);
   const commit = result.ok ? result.stdout.trim() : "";
   return COMMIT_ID.test(commit) ? commit : "";
 }
 
-const sessionHead = (session) => sourceCommit(sessionSourcePath(session), ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+/** The full commit a name or abbreviation (HEAD, say) names in the session source, or "". */
+const commitNamed = (sourceRoot, name) => sourceCommit(sourceRoot, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`]);
 
 /**
  * The commit the session's next plan's changes start from: the one it recorded, while it is
@@ -50,12 +57,15 @@ async function afterPlanBase(session) {
  */
 async function rememberAfterPlanBase(store, session, { onlyWhenUnset = false } = {}) {
   if (onlyWhenUnset && await store.readMetadataValue(session.sessionId, AFTER_PLAN_BASE_METADATA)) return;
-  const head = await sessionHead(session);
+  const head = await commitNamed(sessionSourcePath(session), "HEAD");
   if (head) await store.writeMetadataValue(session.sessionId, AFTER_PLAN_BASE_METADATA, head);
 }
 
 export {
   AFTER_PLAN_BASE_METADATA,
+  COMMIT_ID,
   afterPlanBase,
-  rememberAfterPlanBase
+  commitNamed,
+  rememberAfterPlanBase,
+  sourceGit
 };

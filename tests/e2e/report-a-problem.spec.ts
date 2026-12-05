@@ -163,14 +163,12 @@ test("with a host's delivery, Send carries the note and the consents as ticked a
 
 test("a failed AI request offers Report a problem, which reports it with its chat", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  const failed = { schemaVersion: 7, messageId: "handoff-request", mode: "auto", resolvedMode: "junior", status: "waiting",
+  const failed = { schemaVersion: 8, messageId: "handoff-request", mode: "auto", resolvedMode: "junior", status: "waiting",
     delivery: "failed", stage: "review", workflow: true, followup: { messageId: "review-followup", message: "Continue review." },
     input: { message: "Build the plan." }, error: "Scheduling disconnected before the handoff was sent." };
   const { collected } = await reportWorld(page, { metadata: {
-    // A chat's saved routing holds its after-plan passes (every saved record has since their state upgrade), with
-    // Review and Security pass, which always run.
-    assistant_routing: JSON.stringify({ mode: "auto", afterPlan: ["review", "security-pass", "data-pass", "quality-pass", "ui-pass", "deslop"],
-      afterPlanDeep: [], autoSave: true }),
+    // A chat's saved routing: its mode and automatic save.
+    assistant_routing: JSON.stringify({ mode: "auto", autoSave: true }),
     assistant_routing_request: JSON.stringify(failed)
   } });
   const notice = page.getByTestId("vibe64-next-step");

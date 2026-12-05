@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fixture, planCommands, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { ASSISTANT_PLAN_COMPLETION_MESSAGE } from "@local/vibe64-runtime/shared/assistantFinishing";
+import { assistantPlanReviewMessage } from "@local/vibe64-runtime/shared/assistantFinishing";
 
-// A plan runs to the end, in order: it stays in Implementation until every item outside its Passes is built,
+// A plan runs to the end, in order: it stays in Implementation until every item is built,
 // a plan change saved while it is being implemented lets the implementation go on, and only a question or Stop
 // pauses it.
 
@@ -127,27 +127,27 @@ test("the plan stays in Implementation until every item is built: Junior's hando
   await writePlan(f, (text) => text.replace("- [ ] Store threads", "- [~] Store threads"), "junior");
   await finish(f, "handoff");
   assert.deepEqual([f.state().stage, f.sends.length], ["review", 2]);
-  assert.equal(f.sends[1].input.displayMessage, "Senior reviews the plan.");
+  assert.equal(f.sends[1].input.displayMessage, "Senior reviews and deslops the plan's changes.");
 });
 
-test("Junior works the items in the plan's order; no step of the plan runs the whole-project checks, and Senior's review is a review", async (t) => {
+test("Junior works the items in the plan's order; no step of the plan runs the whole-project checks, and its Review and Deslop is a review", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await implement(f);
   const message = f.sends[0].input.message;
   assert.match(message, /Implement a plan's items in the plan's order: do one earlier only when the plan says another item depends on it, and record why in Progress\./u);
-  assert.match(message, /No step of a plan runs the whole-project checks \(such as one whole run of the test suite\): not an implementation turn, not Senior's review and not a pass\. Once the plan is finished and saved, Vibe64 asks the person whether to run them once/u);
+  assert.match(message, /No step of a plan runs the whole-project checks \(such as one whole run of the test suite\): not an implementation turn and not the plan's Review and Deslop\. Once the plan is finished and saved, Vibe64 asks the person whether to run them once/u);
   assert.doesNotMatch(message, /final checks/u);
-  // Senior's review, as its turn receives it, reads the changes and runs their focused tests, never the whole run.
+  // The plan's Review and Deslop, as its turn receives it, reads the changes and runs their focused tests, never the whole run.
   await writePlan(f, (text) => text.replaceAll("- [ ]", "- [~]"), "junior");
   await finish(f, "handoff");
   const review = f.sends.at(-1).input.message;
-  assert.match(review, /Senior review of the plan: /u);
-  assert.match(review, /Review the plan's changes against Plan and Progress: check that they make sense and do what each item says\. Verify EVERY checklist item outside the plan's Passes section against the code as it is now/u);
+  assert.match(review, /The plan's Review and Deslop: /u);
+  assert.match(review, /check the plan's changes against Plan and Progress: that they make sense and do what each item says\. Verify EVERY checklist item against the code as it is now/u);
   assert.match(review, /run the focused tests for what changed/u);
-  assert.match(review, /This review is a review: run no whole-project checks, such as one whole run of the test suite/u);
+  assert.match(review, /Run no whole-project checks, such as one whole run of the test suite/u);
   assert.match(review, /Full-tick \(- \[x\]\) each item your review proves/u);
   assert.doesNotMatch(review, /final checks|Run the plan's|whole run of the test suite\. No implementation turn/u);
-  assert.ok(review.includes(ASSISTANT_PLAN_COMPLETION_MESSAGE), "the review's own message");
+  assert.ok(review.includes(assistantPlanReviewMessage()), "the review's own message");
 });
 
 test("a turn that builds another of the plan's items gets a fresh allowance of automatic steps", async (t) => {

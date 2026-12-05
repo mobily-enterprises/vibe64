@@ -13,21 +13,19 @@ import { AUTO_SAVE_SETTING } from "@local/vibe64-runtime/shared/assistantFinishi
 
 const override = { schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex",
   modelProviderId: "deepseek", modelId: "deepseek-flash", variantId: "low", catalogRevision: `sha256:${"a".repeat(64)}` };
-// A chat's saved after-plan passes, which Chat mode leaves to Passes and never sends.
-const afterPlan = { afterPlan: ["review", "security-pass", "deslop"], afterPlanDeep: [] };
 let app;
 function mount(savePreferences, temporary = false, props = {}) {
   app = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} })
     .createApp({ ...Vibe64ChatModeControls, render: () => null }, {
       session: { sessionId: "session-1", metadata: { assistant_routing: JSON.stringify({
-        mode: "junior", ...afterPlan, autoSave: true, override
+        mode: "junior", autoSave: true, override
       }) } }, savePreferences, temporary, ...props
     });
   app.provide(ssrContextKey, { modules: new Set() });
   app.mount({});
   return app._instance.setupState;
 }
-const routing = (preferences) => ({ session: { sessionId: "session-1", metadata: { assistant_routing: JSON.stringify({ ...afterPlan, autoSave: true, ...preferences }) } } });
+const routing = (preferences) => ({ session: { sessionId: "session-1", metadata: { assistant_routing: JSON.stringify({ autoSave: true, ...preferences }) } } });
 beforeEach(() => { mocks.save.mockReset(); mocks.save.mockResolvedValue({ ok: true }); });
 afterEach(() => { app?.unmount(); });
 
@@ -129,7 +127,7 @@ it("a lesson shows no Chat settings, even with save saved on", () => {
 
 it("ends each sentence of the mode label with one period", () => {
   const state = mount(undefined, false, { canConfigure: true, ...routing({ mode: "auto" }) });
-  expect(state.triggerLabel).toBe("Chat mode: Auto. Senior for plans, reviews and passes; Junior otherwise · Router: " +
+  expect(state.triggerLabel).toBe("Chat mode: Auto. Senior for plans and reviews; Junior otherwise · Router: " +
     "Choose a model in Models. Automatic save on");
 });
 
@@ -143,7 +141,7 @@ it("does not save Helper as a chat mode", async () => {
 it("keeps a merge repair on Fix it with AI while exposing the custom model picker", async () => {
   const openPicker = vi.fn();
   const state = mount(mocks.save, true, { requiredMode: "fix", onCustom: openPicker, session: {
-    sessionId: "repair", metadata: { assistant_routing: JSON.stringify({ mode: "fix", afterPlan: ["review", "security-pass"], afterPlanDeep: [], autoSave: false }) }
+    sessionId: "repair", metadata: { assistant_routing: JSON.stringify({ mode: "fix", autoSave: false }) }
   } });
   expect(state.modeLabel).toBe("Fix it with AI");
   expect(state.modes.map(({ id }) => id)).toEqual(["custom", "fix"]);
@@ -223,7 +221,7 @@ for (const status of ["paused", "active"]) {
 it("uses the shared native goal rather than stale session and routing snapshots", async () => {
   const state = mount(undefined, false, { goal: { status: "paused", objective: "Native goal" },
     session: { sessionId: "session-1", agentSession: { goal: { status: "active" }, turn: { goalStatus: "active" } },
-      metadata: { assistant_routing: JSON.stringify({ mode: "senior", ...afterPlan, autoSave: true }),
+      metadata: { assistant_routing: JSON.stringify({ mode: "senior", autoSave: true }),
         assistant_routing_goal: JSON.stringify({ status: "active" }) } } });
   expect(state.hasGoal).toBe(true);
   await state.save("junior");

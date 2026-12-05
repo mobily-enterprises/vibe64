@@ -3,6 +3,24 @@
 Design for review, step 1 (29 Nov 2026). No product code yet: the mockups
 below wait for the person's decision before anything is built.
 
+Since 5 Dec 2026 (`20261205-plan-review-only`) plans have no passes: no pass
+runs by itself, a plan has no `## Passes` section, and the `pass` stage, the
+plan check, Run X again and Restart from the first pass are gone. A finished
+plan's one automatic step is its Review and Deslop, one Senior turn, which the
+plan's Continue at a built plan starts too; owed steps exist only for a planned
+restart, a restart that cut off a step's scheduling and an AI account's wait.
+The plan's Continue now sends "Continue the plan." (`passAction: "continue"`),
+and the component and function names in the inventory below are those of the
+screen this design fixed. The next-step card is one row (icon, headline
+cut with an ellipsis and its tooltip, More, actions); More opens the rest, Stop
+and No stay on the row, on a phone the other secondary actions move behind
+More, and it closes again when the step changes. The plan-pass examples below
+("Review (deep)", "9 passes left") record the screen this design fixed, not
+today's; the states and rows that named a plan's passes now name the plan's
+Review and Deslop. Today's headlines lead with their status ("Paused: item 3
+of 6, …", "Stopped at 13:32: …", "After the restart: Review and Deslop"), so
+the cut one-row card keeps it; the table's work-first headlines are the design's.
+
 ## The screen this fixes
 
 A session ran a Deep plan of 9 passes. Its first pass, Review (deep), stopped
@@ -158,8 +176,8 @@ time, with at most one filled button. **Continue** always does the same thing
 for the person: it carries on the work that waits.
 
 - A request waits: Continue resumes that request (`reviewAction: "retry"`).
-- Nothing waits and the plan has passes left: Continue starts the plan's next
-  pass (`passAction: "continue"`).
+- Nothing waits and the plan is built (every item built): Continue starts the
+  plan's Review and Deslop (`passAction: "continue"`).
 - A goal waits: Continue resumes the goal (`changeGoal("resume")`).
 - The turn's progress was lost: Continue sends "Continue.", as today.
 
@@ -310,9 +328,9 @@ passes", "then 1 more pass", "the plan's last pass").
 | Account refused (not one the person can use) | Review (deep) waits for an AI account you can use | <the refusal>. It continues by itself once one is set in AI Accounts. | Stop, **Open AI Accounts** |
 | Account usable again, still waiting | Review (deep) stopped at 13:32 | Claude is signed in again. Next: … | Stop, **Continue** |
 | Stopped by the person | Review (deep) paused | Stopped by Ana at 14:03. Next: Review (deep), then 8 more passes, or send a message to do something else. | **Continue** |
-| Owed after another turn | Next: Review (deep), when this answer ends | It starts by itself. Then 8 more passes. | Don't start it |
-| Plan has passes left, nothing waits | Plan: 0 of 9 passes done | Next: Review (deep), then 8 more passes. | **Continue** |
-| A plan finished | Plan finished | 9 of 9 passes done. | none |
+| Owed after a planned restart | Next: Review and Deslop, after the restart | It starts by itself. | Don't start it |
+| Plan built, nothing waits | Plan built: ready for Review and Deslop | Continue starts it. | **Continue** |
+| A plan finished | Plan finished | | none |
 | Goal paused | Goal paused | Next: the goal's next turn. <objective, one line> | **Continue** |
 | Goal waits for an account or a limit | Goal waits for Claude / for the usage limit | It continues by itself once Claude is signed in / at 15:00. | Stop, **Open AI Accounts** / **Continue now** |
 | Plain chat, interrupted | Your request stopped at 13:32 | The AI engine stopped. Next: your request, from where it stopped. | Stop, **Continue** |
@@ -329,15 +347,15 @@ has an error.
 Precedence, top wins: a decision (questions, Implement plan, the checks); a
 running turn (an owed step shows in place of plain Running); delivery
 unconfirmed; waiting for an account; the saved request interrupted, held or
-stopped; a waiting goal; the plan's passes left; progress lost; the plan
-finished.
+stopped; a waiting goal; a built plan's Review and Deslop; progress lost; the
+plan finished.
 
 ### Behaviours kept, and where they live
 
 | Behaviour today | After |
 |---|---|
 | Continue for planning, implementation, review, passes, the checks, a plain request | Card **Continue** (`reviewAction: "retry"`) |
-| Plan's Continue with no waiting request | Card **Continue** (`passAction: "continue"`) |
+| Plan's Continue with no waiting request | Card **Continue** (`passAction: "continue"`), at a built plan its Review and Deslop |
 | Check delivery | Card **Check delivery** |
 | Implement plan, View plan | Card |
 | Whole-project checks Yes and No | Card |
@@ -347,12 +365,13 @@ finished.
 | A refused action stays beside its control until the person acts again or the request moves on | Card, same rule (`routingFeedback`) |
 | Details (the request's error, the previous-attempt note), Report a problem | Card |
 | Plan step, progress, "N files changed since the plan's last update" | Card headline, "Next:" line, progress |
-| Restart from the first pass, Run X again, Run, Several passes, Deep runs, After a plan, suggestion Run, Later and Dismiss | Passes list and suggestion, unchanged |
+| Run, Several passes, Deep runs, suggestion Run, Later and Dismiss | Passes list and suggestion, unchanged (Restart from the first pass, Run X again and After a plan went with the plan's passes) |
 | Goal Start, Pause, Cancel goal, View full goal, status chip, running time | Goal chip and menu, unchanged |
 | Goal Resume | Card **Continue** |
 | Observation-lost Continue (sends "Continue.") | Card **Continue** in that state |
 | Bubble Retry, Cancel and Edit | Bubble, unchanged |
-| Automatic resume: backoff, owed steps, account set, planned restart | Server, unchanged; the card says when ("Vibe64 continues it at 13:35", "It continues by itself once…") |
+| Automatic resume: backoff, owed steps (a planned restart, an account's wait), account set, planned restart | Server, unchanged; the card says when ("Vibe64 continues it at 13:35", "It continues by itself once…") |
+
 | Planned restart banner, Reload and Dismiss; tests needing memory approval | Unchanged |
 
 Nothing is dropped. The words that change are listed under Dependencies.

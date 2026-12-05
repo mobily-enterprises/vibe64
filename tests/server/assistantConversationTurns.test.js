@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fixture, reportOutcome } from "../fixtures/assistantRouting.js";
+import { fixture, publishPlanFixture, reportOutcome } from "../fixtures/assistantRouting.js";
 import { assistantRoutingOutcomeNotice, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 
 // An Auto request Router classes as conversation is not a workflow: its turn is
@@ -239,7 +239,7 @@ for (const [label, setup, says] of [
   ["an Auto conversation turn for Senior", f => { f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"conversation"}' }); }, false],
   ["an Auto planning turn", f => { f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"planning"}' }); }, true],
   ["an Auto implementation turn by Senior", f => { f.router.respond = async () => ({ ok: true, text: '{"mode":"senior","reason":"implementation"}' }); }, true],
-  ["a Senior chat's turn", f => { f.metadata.assistant_routing = JSON.stringify({ mode: "senior", afterPlan: ["review", "security-pass"], afterPlanDeep: [], autoSave: true }); }, false]
+  ["a Senior chat's turn", f => { f.metadata.assistant_routing = JSON.stringify({ mode: "senior", autoSave: true }); }, false]
 ]) test(`${label} ${says ? "says" : "does not say"} that unfinished review reports continue through the workflow outcome command`, async t => {
   const f = await fixture(t, { mode: "auto", autoSave: true }, { readyPlan: false });
   setup(f);
@@ -248,12 +248,14 @@ for (const [label, setup, says] of [
   assert.match(f.sends[0].input.message, /You are Senior and own the plan's scope and lifecycle/u, "Senior's plan guidance is there");
 });
 
-test("Auto's Senior check of a plan says that an unfinished check reports continue through the workflow outcome command", async t => {
+test("the plan's Review and Deslop says that an unfinished check reports continue through the workflow outcome command", async t => {
   const f = await fixture(t, { mode: "auto", autoSave: true });
+  // A plan whose one item Junior has built: its finish report starts the Review and Deslop.
+  await publishPlanFixture(f.context, "Status: active\n# Required-field validation\n\nThe agreed required-field rule.\n\n- [~] Required-name validation\n");
   await f.service.send("session-1", { messageId: "request-1", message: "Execute the plan", submissionKind: "send" }, f.context);
   await reportOutcome(f, "handoff", { involved: true });
   replied(f, "Added the check.");
   await f.service.afterTurn("session-1", ended(f.state()), f.context);
-  assert.equal(f.state().stage, "review"); assert.match(f.sends[1].input.message, /Senior review of the plan:/u);
+  assert.equal(f.state().stage, "review"); assert.match(f.sends[1].input.message, /The plan's Review and Deslop:/u);
   assert.ok(f.sends[1].input.message.includes(AUTO_CONTINUE));
 });

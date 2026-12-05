@@ -1441,8 +1441,12 @@ function workSettlement(work) {
   return settlement;
 }
 
+// A wait that never comes true fails its test instead of keeping the file running after the test's own timeout.
+const SESSION_VALUE_DEADLINE_MS = 60_000;
+
 async function waitForSessionValue(readValue, predicate, description, work = null) {
   const settlement = workSettlement(work);
+  const deadline = Date.now() + SESSION_VALUE_DEADLINE_MS;
   for (;;) {
     // Noted before the read, so a value the work wrote as it ended still counts.
     const workEnded = settlement.settled;
@@ -1453,6 +1457,7 @@ async function waitForSessionValue(readValue, predicate, description, work = nul
     if (workEnded) {
       assert.fail(`The work ended before ${description}: ${JSON.stringify(settlement.outcome)}; last read ${JSON.stringify(value)}`);
     }
+    if (Date.now() > deadline) assert.fail(`Timed out waiting for ${description}; last read ${JSON.stringify(value)}`);
     await flushPromises();
   }
 }
@@ -3765,7 +3770,7 @@ test("The main chat's AI counts as working while a turn runs or a request it has
 async function sendCustomRequest({ controllerOptions, sessionId, store, terminals }, options, { messageId }) {
   await writeCodexAuthMarker(controllerOptions.env.VIBE64_SYSTEM_ROOT, { connected: true, loginId: randomUUID() });
   const selection = JSON.parse((await store.readSession(sessionId)).metadata.assistant_selection);
-  await store.writeMetadataValue(sessionId, "assistant_routing", JSON.stringify({ mode: "custom", afterPlan: ["review", "security-pass", "deslop"], override: selection }));
+  await store.writeMetadataValue(sessionId, "assistant_routing", JSON.stringify({ mode: "custom", override: selection }));
   const sent = await terminals.sendAgentMessage(sessionId, { message: "Build the form.", messageId }, options);
   assert.equal(sent.delivered, true, JSON.stringify(sent));
 }
@@ -12720,7 +12725,7 @@ test("Main browser facade uses the original native owner and action authority wi
       assert.equal(captures.turns.length, 0);
       await writeCodexAuthMarker(controllerOptions.env.VIBE64_SYSTEM_ROOT, { connected: true, loginId: randomUUID() });
       await store.writeMetadataValue(sessionId, "assistant_routing", JSON.stringify({
-        mode: "custom", afterPlan: ["review", "security-pass", "deslop"],
+        mode: "custom",
         override: JSON.parse(before.assistant_selection)
       }));
       const rejectedMessageId = "main-browser-oversized";
@@ -12866,8 +12871,14 @@ test("Main browser facade uses the original native owner and action authority wi
       assert.equal(subscribed.ok, true, JSON.stringify(subscribed));
       assert.equal(subscribed.state.id, id);
       const limitRequest = { messageId: "main-browser-limit", text: "Continue after the checkpoint" };
+      const previousTurnId = captures.provider.turnId;
       const limitSent = await request("POST", "/messages", limitRequest);
       assert.equal(limitSent.statusCode, 202, limitSent.body);
+      // The send may answer before its turn starts (a held answer): the limit ends the message's own turn, once the
+      // session's run has taken it on, never the last one.
+      await waitForSessionValue(() => store.readAgentRun(sessionId, "codex_app_server"), run => run?.state === VIBE64_AGENT_RUN_STATE.ACTIVE &&
+        Boolean(run.providerTurnId) && run.providerTurnId !== previousTurnId && run.providerTurnId === captures.provider.turnId,
+        "the limit message's own turn");
       captures.finalText = "The saved checkpoint is ready. The rest is unfinished.";
       captures.provider.status = "failed";
       const limitMessage = "You've hit your usage limit. Try again tomorrow.";
@@ -13017,7 +13028,7 @@ test("Main Codex canonical goals preserve original result policy, pinned targets
     await createAssistantRoutingStore({ systemRoot: controllerOptions.env.VIBE64_SYSTEM_ROOT }).write({
       owner: { senior: selection, junior: selection }, nonOwner: {}
     }, 0);
-    await store.writeMetadataValue(sessionId, "assistant_routing", JSON.stringify({ mode: "senior", afterPlan: ["review", "security-pass", "deslop"] }));
+    await store.writeMetadataValue(sessionId, "assistant_routing", JSON.stringify({ mode: "senior" }));
     registerVibe64ActionContext(actions, {
       projectContext: { currentPracticeProjectScope: () => null, projectsRoot: path.dirname(runtime.projectContextRoot), async readWorkspaceProject() {
         return { project: { projectRoot: runtime.projectContextRoot, projectRuntimeRoot: runtime.stateRoot } };

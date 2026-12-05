@@ -27,11 +27,10 @@ const QUESTION_CONTRACT = Object.freeze([
   "Example:\n[1] Which density?\nPossible answers:\n- Compact\n- Comfortable\n[2] Tell the main agent before changes?\nPossible answers:\n- Yes, tell main first\n- No, proceed independently"
 ]);
 // The plan commands' inputs. Every session conversation has the plan command, and each engine builds this guidance as
-// its process starts or resumes a conversation, so every turn after a release has the current inputs, a plan's pass
-// included, whose message carries only its pass instructions. A Senior or Junior turn's plan guidance repeats them.
+// its process starts or resumes a conversation, so every turn after a release has the current inputs. A Senior or
+// Junior turn's plan guidance repeats them.
 // Genesis keeps a pass's checklist in the plan its host keeps for the person, when it keeps one; this answers that
-// for Vibe64, in Progress because a pass turn may change only its own Passes item in Plan, and also for a Genesis that
-// still names a file for it.
+// for Vibe64, in Progress, and also for a Genesis that still names a file for it.
 const VIBE64_PLAN_COMMAND_INSTRUCTIONS = "Plans: each `vibe64-helper plan` operation takes a JSON object on stdin with only the fields `vibe64-helper plan --help` gives it. " +
   "Each document has one name both ways: a read returns the Plan as text and the Progress as progressText; new and write take the Plan as text, and progress-write takes the whole new Progress as progressText, the name a read returns it under; text is always the Plan. " +
   "Writes require expectedRevision and expectedProgressRevision from the latest paired read. write and progress-write replace the whole Plan or Progress, so build them from every page and pass readThrough: only the read's last page (hasMore false) returns it, and so does each write's answer. " +

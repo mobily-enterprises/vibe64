@@ -1,11 +1,12 @@
 import { readWorkPlan } from "./assistantWorkPlan.js";
 import { endWithPlan, failure, followupFitsPlan, planBound, usesWorkPlan } from "./assistantRoutingRequests.js";
-import { settled } from "./assistantRoutingPlanPasses.js";
 
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
 /** @typedef {import("./types.js").AssistantRoutingDecisions} AssistantRoutingDecisions */
 /** @typedef {import("./types.js").AssistantRoutingDelivery} AssistantRoutingDelivery */
-/** @typedef {import("./types.js").AssistantRoutingPlanPasses} AssistantRoutingPlanPasses */
+
+/** The answer to the person's Continue when it sends nothing: the request ended with its plan. */
+const settled = (state) => ({ ok: true, delivered: false, messageId: state.messageId, status: state.status });
 
 /** Continue's refusal of a step whose plan changed so that it no longer fits. */
 const retainedPlanChanged = () => failure(
@@ -22,11 +23,10 @@ const continuable = (state) => state?.status === "waiting" && (Boolean(state.fol
 
 /**
  * The person's Continue of a waiting request, which its own Continue (`reviewAction: "retry"`) and the plan's Continue
- * (`passAction: "continue"`, while one of the plan's steps waits) both take (assistantRoutingAdmission.js).
- * @param {{ records: AssistantRoutingRecords, decisions: AssistantRoutingDecisions, delivery: AssistantRoutingDelivery,
- *   planPasses: AssistantRoutingPlanPasses }} collaborators
+ * (`passAction: "continue"`, while the plan's Review and Deslop waits) both take (assistantRoutingAdmission.js).
+ * @param {{ records: AssistantRoutingRecords, decisions: AssistantRoutingDecisions, delivery: AssistantRoutingDelivery }} collaborators
  */
-function createAssistantRoutingContinue({ records, decisions, delivery, planPasses }) {
+function createAssistantRoutingContinue({ records, decisions, delivery }) {
   /** Sends the request's step as the person's, under their request; refused, it waits again with the reason. */
   async function sendAsPerson(sessionId, context, state) {
     try {
@@ -44,30 +44,17 @@ function createAssistantRoutingContinue({ records, decisions, delivery, planPass
 
   /**
    * The person's Continue of the saved request that waits for it (continuable): a delivery left unconfirmed is checked
-   * without sending it twice. A step of a plan that has ended ends with it, sending nothing. At the plan's passes, what
-   * goes on is decided as at the end of a pass's turn (continuePlanPasses): the plan's next pass, sent as theirs, the
-   * plan finished once none is left, or the reason a pass can't run, which refuses it. Any other step is prepared again
-   * and sent as theirs. Called under the session's lock.
-   * @returns {Promise<{ response: object, finished: object | null }>} Continue's answer, and a finished plan's work to
-   *   save once the lock is free (saveFinished)
+   * without sending it twice. A step of a plan that has ended ends with it, sending nothing. Any other step is prepared
+   * again and sent as theirs. Called under the session's lock.
+   * @returns {Promise<object>} Continue's answer
    */
   async function continueRequest(sessionId, context, state) {
-    if (state.delivery === "uncertain") return { response: await sendAsPerson(sessionId, context, state), finished: null };
+    if (state.delivery === "uncertain") return sendAsPerson(sessionId, context, state);
     const plan = usesWorkPlan(state) ? await readWorkPlan(context) : null;
     if (planBound(state) && !plan) {
       endWithPlan(state);
       await records.save(context, state);
-      return { response: settled(state), finished: null };
-    }
-    if (state.stage === "pass") {
-      // Continuing a plan's passes, after Stop too, goes on from the plan as it now says.
-      state.stopped = false;
-      const send = () => sendAsPerson(sessionId, context, state);
-      const { finished, sent, blocked } = await planPasses.continuePlanPasses(context, state, plan, send);
-      // The reason a pass can't run, or the plan could not be finished, refuses it, as the request now shows it.
-      if (blocked) throw failure(state.error, "vibe64_assistant_routing_plan_pass_blocked");
-      if (state.status === "waiting" && !sent) throw failure(state.error, "vibe64_assistant_routing_plan_not_finished");
-      return { response: sent || settled(state), finished };
+      return settled(state);
     }
     if (state.delivery === "accepted" || state.followup && !Array.isArray(state.followup.messages)) {
       // Continue resumes an implementation from the plan as it now is; another stage needs the plan it left.
@@ -80,7 +67,7 @@ function createAssistantRoutingContinue({ records, decisions, delivery, planPass
       await records.refreshFollowup(context, state, plan);
     }
     Object.assign(state, { stopped: false, status: "working", delivery: "pending", steps: 0, stalledTurns: 0 });
-    return { response: await sendAsPerson(sessionId, context, state), finished: null };
+    return sendAsPerson(sessionId, context, state);
   }
 
   return Object.freeze({ continueRequest });

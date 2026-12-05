@@ -22,6 +22,7 @@ import {
   workPlanArchiveInputValidator,
   workPlanRestoreInputValidator,
   passRecommendationInputValidator,
+  passesDoneInputValidator,
   outputStatusInputValidator,
   outputResultInputValidator,
   agentGoalInputValidator,
@@ -63,6 +64,7 @@ const ACTION_UPDATE_AGENT_GOAL = "vibe64.terminals.agent-goal.update";
 const ACTION_READ_AGENT_PLAN_USAGE = "vibe64.terminals.agent-plan-usage.read";
 const ACTION_READ_PASSES = "vibe64.terminals.passes.read";
 const ACTION_CHANGE_PASS_RECOMMENDATION = "vibe64.terminals.pass-recommendation.change";
+const ACTION_MARK_PASSES_DONE = "vibe64.terminals.passes.mark-done";
 const ACTION_READ_WORK_PLAN = "vibe64.terminals.work-plan.read";
 const ACTION_ARCHIVE_WORK_PLAN = "vibe64.terminals.work-plan.archive";
 const ACTION_RESTORE_WORK_PLAN = "vibe64.terminals.work-plan.restore";
@@ -259,6 +261,13 @@ function createTerminalActions({ terminals }) {
       input: passRecommendationInputValidator,
       extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
       execute: (input) => terminals.changePassRecommendation(input.sessionId, input)
+    }),
+    Object.freeze({
+      ...VIBE64_COMMAND,
+      id: ACTION_MARK_PASSES_DONE,
+      input: passesDoneInputValidator,
+      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
+      execute: (input) => terminals.markPassesDone(input.sessionId, input)
     }),
     Object.freeze({
       ...VIBE64_QUERY,
@@ -595,6 +604,7 @@ export {
   ACTION_READ_AGENT_PLAN_USAGE,
   ACTION_READ_PASSES,
   ACTION_CHANGE_PASS_RECOMMENDATION,
+  ACTION_MARK_PASSES_DONE,
   ACTION_READ_AGENT_TERMINAL,
   ACTION_READ_AGENT_TERMINAL_CONTROL,
   ACTION_READ_CANONICAL_AGENT_GOAL,

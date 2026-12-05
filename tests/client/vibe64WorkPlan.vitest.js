@@ -60,9 +60,9 @@ it("exposes the current plan's step from its summary read, for the chat's status
   const f = mount({ ...active, current: { status: "active", step: implementing } });
   expect(f.exposed().step).toEqual(implementing);
   expect(workPlanStatusLine(f.exposed().step)).toBe("Plan: implementing item 1 of 1, Prove privacy");
-  mocks.resource.data.value = { ...active, current: { status: "active", step: { step: "pass", item: 2, items: 3, title: "Security pass" } } };
+  mocks.resource.data.value = { ...active, current: { status: "active", step: { step: "review" } } };
   await nextTick();
-  expect(workPlanStatusLine(f.exposed().step)).toBe("Plan: pass Security (2 of 3)");
+  expect(workPlanStatusLine(f.exposed().step)).toBe("Plan: built, ready for Review and Deslop");
   mocks.resource.data.value = { available: false, current: null, history: [] };
   await nextTick();
   expect(f.exposed().step).toBe(null);
@@ -326,13 +326,12 @@ it("keeps the summary and checklist visible while retaining the complete technic
   expect(f.state().technicalPanel).toBe(null);
 });
 
-it("shows the plan's Passes section, which follows Technical details, with the summary rather than collapsed", () => {
+it("keeps an earlier plan's Passes section, after Technical details, collapsed with them: a plan has no passes now", () => {
   const text = "# Reporting\nShort user summary\n- [x] Prove privacy\n\n## Technical details\nUse the existing authorization owner.\n\n## Passes\n\n- [x] Review: the plan's changes\n- [ ] Deslop: whole app";
   const f = mount({ ...active, revision: "b".repeat(64), text });
-  expect(f.state().overviewSections.map(section => section.checked)).toEqual([undefined, true, undefined, undefined, true, false]);
-  expect(JSON.stringify(f.state().overviewSections)).toContain("Deslop: whole app");
-  expect(JSON.stringify(f.state().technicalSections)).toContain("authorization owner");
-  expect(JSON.stringify(f.state().technicalSections)).not.toContain("Review: the plan");
+  expect(f.state().overviewSections.map(section => section.checked)).toEqual([undefined, true, undefined]);
+  expect(JSON.stringify(f.state().overviewSections)).not.toContain("Deslop: whole app");
+  expect(JSON.stringify(f.state().technicalSections)).toContain("Deslop: whole app");
 });
 
 it("never mistakes a fenced heading for the technical boundary or hides unmarked legacy content", () => {

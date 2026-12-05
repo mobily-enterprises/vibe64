@@ -80,7 +80,7 @@ function createSessionAssistant({
   /**
    * Main chat starts on the owner's setup (a team member's lesson: the team
    * setup), in Auto unless `mode` says otherwise. A renewal keeps the chat mode
-   * and its after-plan passes and save choice, and a Custom chat its model; a chosen model that
+   * and its save choice, and a Custom chat its model; a chosen model that
    * isn't main chat's own makes the chat Custom.
    */
   async function resolveSessionStart(input = {}, options = {}) {
@@ -104,9 +104,7 @@ function createSessionAssistant({
       explicitSelection = await resolveAssistantSelection(chosen || current, vibe64User);
     }
     const startMode = previous && previous.mode !== "fix" ? previous.mode : mode;
-    // A new chat starts on the defaults (Review, Security, Data, Quality, UI
-    // pass and Deslop after a plan, none deeply, and automatic save on); a
-    // renewal keeps the chat's own.
+    // A new chat starts with automatic save on; a renewal keeps the chat's own choice.
     const preferences = assistantRoutingPreferences({
       ...assistantRoutingAutomation(previous),
       ...(explicitSelection ? { mode: "custom", override: explicitSelection } : { mode: startMode })
@@ -169,10 +167,10 @@ function createSessionAssistant({
   async function updateAssistantSelection(sessionId, input) {
     return sessionResult(async () => {
       const vibe64User = trustedAssistantUser(input);
-      // Main chat's mode, after-plan passes, settings and model are the owner's, with or without a
+      // Main chat's mode, settings and model are the owner's, with or without a
       // goal, except in a team member's own lesson.
       if (!isAssistantRoutingOwner(vibe64User) && !currentRequestIsPracticeProject()) {
-        throw new AppError(403, "Main chat runs on the workspace owner's AI. Only the owner can change its chat mode, passes after a plan, Chat settings or model.", {
+        throw new AppError(403, "Main chat runs on the workspace owner's AI. Only the owner can change its chat mode, Chat settings or model.", {
           code: "vibe64_main_chat_settings_owner_only"
         });
       }
@@ -208,7 +206,7 @@ function createSessionAssistant({
             await runtime.store.writeMetadataValue(sessionId, ASSISTANT_ROUTING_METADATA, JSON.stringify(switched));
             return { assistantSelection: current, session: await runtime.getSessionWithoutSource(sessionId) };
           }
-          // An omitted after-plan or automatic save choice keeps the chat's own.
+          // An omitted automatic save choice keeps the chat's own.
           const automation = assistantRoutingAutomation(saved);
           if (input.assistantRouting && input.assistantRouting.mode !== "custom") {
             preferences = assistantRoutingPreferences({
@@ -247,7 +245,7 @@ function createSessionAssistant({
           });
           const { turnActive, goalActive } = await readNativeState();
           const next = resolved;
-          // Custom keeps the chat's after-plan passes and save choice, as every main-chat mode does.
+          // Custom keeps the chat's save choice, as every main-chat mode does.
           const nextPreferences = preferences || {
             mode: "custom",
             ...assistantRoutingAutomation({ ...automation, ...input.assistantRouting, mode: "custom" }),

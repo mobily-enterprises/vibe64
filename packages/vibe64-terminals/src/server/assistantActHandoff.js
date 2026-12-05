@@ -1,8 +1,8 @@
-// The act handoff: a turn that may only answer (a turn Router took for conversation, or Vibe64's note on the passes the
-// person asked for) or only plan (Auto's planning), asked to act, never refuses the action and never tells the person
-// to do it themselves. It runs `vibe64-helper plan act`, doing nothing itself, and once the turn ends the same request
-// continues as an implementation turn that may act, without the person asking again, as the plan handoff
-// (assistantPlanHandoff.js) continues a plan request as Senior's planning turn.
+// The act handoff: a turn that may only answer (a turn Router took for conversation) or only plan (Auto's planning),
+// asked to act, never refuses the action and never tells the person to do it themselves. It runs
+// `vibe64-helper plan act`, doing nothing itself, and once the turn ends the same request continues as an
+// implementation turn that may act, without the person asking again, as the plan handoff (assistantPlanHandoff.js)
+// continues a plan request as Senior's planning turn.
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { assistantModeLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantActHandsOn } from "./assistantRoutingRequests.js";
@@ -41,13 +41,6 @@ async function handActionOver({ sessionId, request, handActionOn }) {
       handedTo: "implementation",
       message: "Vibe64 continues this request in a turn that may act as soon as yours ends. Do nothing yourself: end your turn now with one short line saying the work starts now."
     };
-  }
-  if (request?.followup?.planCheck === true) {
-    throw vibe64Error(
-      "This turn only brings the plan up to date with the turn before it, and hands nothing on: do what its note asks.",
-      "vibe64_work_act_handoff_unavailable",
-      { status: 409 }
-    );
   }
   throw vibe64Error(
     "Only a turn that may only answer or only plan hands its request on with plan act; this turn may act itself: do what the person asked here, within its instructions.",

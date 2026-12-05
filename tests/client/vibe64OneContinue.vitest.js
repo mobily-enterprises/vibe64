@@ -43,34 +43,28 @@ vi.doMock("../../src/components/studio/vibe64-session/Vibe64ComposerDelivery.vue
 } }));
 
 const feedback = { report: vi.fn(() => ({})), dismiss: vi.fn() };
-// The open plan as the owner's was on 29 Nov 2026: Senior had reviewed it, and none of its nine passes had run.
-const NINE = ["Review", "Security pass", "Data pass", "Quality pass", "UX pass", "Speed pass", "UI pass", "Identity pass", "Deslop"];
-const planAt = (done) => ({ title: "Threads report", atPasses: true,
-  passes: NINE.map((title, index) => ({ id: title, title, done: index < done, state: index < done ? "done" : "" })) });
-const REVIEW_STEP = { step: "pass", item: 1, items: 9, title: "Review", scope: "deep" };
-// The owner's request: its Review pass stopped when Claude signed out, and waits for Continue now Claude is back.
-const OWNER = { messageId: "plan-request", status: "waiting", stage: "pass", workflow: true, delivery: "pending",
-  resolvedMode: "senior", pass: { id: "review", title: "Review", scope: "deep" }, input: { message: "Run the plan's passes." },
-  followup: { messageId: "review-resume", message: "Continue the Review pass.", displayMessage: "Review" },
-  interruptions: [{ at: "2026-11-29T13:32:00.000Z", cause: "account", awaitsAccount: "review-resume" }],
+// A plan whose item 3 of 6 is next, and the same plan built, its Review and Deslop next.
+const BUILDING = { step: "implementation", item: 3, items: 6, title: "Threads report" };
+const BUILT = { step: "review" };
+// The owner's request: item 3 stopped when Claude signed out, and waits for Continue now Claude is back.
+const OWNER = { messageId: "plan-request", status: "waiting", stage: "implementation", workflow: true, delivery: "pending",
+  resolvedMode: "junior", planInvolved: true, input: { message: "Implement the plan." },
+  followup: { messageId: "item-resume", message: "Continue the plan.", displayMessage: "Continue" },
+  interruptions: [{ at: "2026-11-29T13:32:00.000Z", cause: "account", awaitsAccount: "item-resume" }],
   error: "The AI account needs signing in again: Claude isn't connected." };
-// A Senior review owed once the answer running now ends, which another session's message started.
+// The plan's Review and Deslop, owed once a planned restart's window ends.
 const OWED = { messageId: "plan-request", status: "waiting", stage: "review", workflow: true, delivery: "pending",
-  resolvedMode: "senior", input: { message: "Implement the plan." },
-  followup: { messageId: "senior-review", message: "Senior review of the plan: check every item.", displayMessage: "Senior review", owed: true } };
-const ROUTING = { mode: "senior", afterPlan: ["review", "security-pass"], afterPlanDeep: [], autoSave: false };
+  resolvedMode: "senior", planReview: true, planInvolved: true, input: { message: "Implement the plan." },
+  followup: { messageId: "plan-review", message: "Review and Deslop the plan.", displayMessage: "Review and Deslop", owed: true } };
+const ROUTING = { mode: "senior", autoSave: false };
 
 afterEach(() => { mocks.chat = null; feedback.report.mockClear(); });
 
 /** The chat in one state, rendered once; `chat` is its setup state, for pressing what it offers. */
-async function renderChat({ request = null, plan = planAt(0), step = REVIEW_STEP, running = false, goal = null, routing = ROUTING } = {}) {
+async function renderChat({ request = null, step = BUILDING, running = false, goal = null, routing = ROUTING } = {}) {
   const { default: Chat } = await import("../../src/components/studio/vibe64-session/Vibe64AutopilotChat.vue");
-  mocks.passes = { plan: ref(plan), planProgress: computed(() => {
-    const listed = plan?.passes || [];
-    const done = listed.filter((pass) => pass.done).length;
-    return { done, total: listed.length, left: listed.length - done };
-  }), recommendation: ref(null), starting: ref(""), error: ref(""), passes: ref([]), unavailable: ref(""),
-  planAction: vi.fn(async () => true) };
+  mocks.passes = { recommendation: ref(null), starting: ref(""), error: ref(""), passes: ref([]), unavailable: ref(""),
+    markDone: ref({}), planContinue: vi.fn(async () => true) };
   const props = reactive({
     active: true,
     session: { sessionId: "shop-session", metadata: { assistant_routing: JSON.stringify(routing),
@@ -103,43 +97,40 @@ async function renderChat({ request = null, plan = planAt(0), step = REVIEW_STEP
 
 const continues = (buttons) => buttons.filter((label) => /^Continue\b/u.test(label));
 
-it("shows one Continue for the owner's waiting Review pass, never the plan's passes beside it, and the hints wait", async () => {
-  // Seen on 29 Nov 2026: "Continue the passes" on the strip and "Continue (9 passes left)" on the bar under it, for
-  // the same waiting Review pass.
+it("shows one Continue for the owner's waiting plan item, and the hints wait", async () => {
+  // Seen on 29 Nov 2026: two Continues, on the strip and on the bar under it, for the same waiting step.
   const { html, buttons } = await renderChat({ request: OWNER });
   expect(continues(buttons)).toEqual(["Continue"]);
-  expect(html).not.toContain("passes left");
-  expect(html).toContain("Review (deep) stopped at");
-  expect(html).toContain("Next: Review (deep), then 8 more passes · 0 of 9 done");
+  expect(html).toMatch(/Stopped at \d\d:\d\d: item 3 of 6, Threads report/u);
   // Its secondary action stops it starting by itself; the message box offers Send, as nothing runs.
   expect(buttons.filter((label) => label === "Stop")).toHaveLength(1);
   // The prompt hints wait while the step asks for an action, so nothing sits between the conversation and it.
   expect(mocks.hints.held?.value).toBe(true);
 });
 
-it("continues the waiting request with that Continue, and never sends the plan's passes a new Continue", async () => {
+it("continues the waiting request with that Continue; with nothing waiting at a built plan, the same Continue starts its Review and Deslop", async () => {
   const { props, chat, passes } = await renderChat({ request: OWNER });
   expect(chat.nextStep.primary.kind).toBe("continue");
   await chat.sendRoutingAction(chat.nextStep.primary.kind);
   expect(props.conversationRuntime.continueWorkflow).toHaveBeenCalledOnce();
   expect(props.conversationRuntime.continueWorkflow.mock.calls[0][0].messageId).toBe("plan-request");
-  expect(passes.planAction).not.toHaveBeenCalled();
+  expect(passes.planContinue).not.toHaveBeenCalled();
   expect(props.sendAgentMessage).not.toHaveBeenCalled();
-  // With nothing waiting, the same one Continue starts the plan's next pass.
-  const idle = await renderChat();
+  const idle = await renderChat({ step: BUILT });
   expect(continues(idle.buttons)).toEqual(["Continue"]);
-  expect(idle.html).toContain("Plan: 0 of 9 passes done");
   await idle.chat.sendRoutingAction(idle.chat.nextStep.primary.kind);
-  expect(idle.passes.planAction).toHaveBeenCalledWith("continue");
+  expect(idle.passes.planContinue).toHaveBeenCalledOnce();
   expect(idle.props.conversationRuntime.continueWorkflow).not.toHaveBeenCalled();
+  // An unfinished plan with nothing waiting offers no Continue: nothing starts at a turn's end, and nothing here.
+  expect(continues((await renderChat()).buttons)).toEqual([]);
 });
 
-it("shows one Stop while a step is owed: the message box's, with Don't start it for the step", async () => {
-  const { html, buttons, props, chat } = await renderChat({ request: OWED, running: true, plan: planAt(0), step: { step: "review" } });
+it("shows one Stop while a step waits for a restart: the message box's, with Don't start it for the step", async () => {
+  const { html, buttons, props, chat } = await renderChat({ request: OWED, running: true, step: BUILT });
   expect(buttons.filter((label) => label === "Stop")).toHaveLength(1);
   expect(buttons).toContain("Don't start it");
   expect(continues(buttons)).toEqual([]);
-  expect(html).toContain("Next: Senior review, when this answer ends");
+  expect(html).toContain("After the restart: Review and Deslop");
   // Don't start it stops only the owed step; the message box's Stop stops the answer, and the step with it.
   await chat.pressNextStepSecondary("skip");
   expect(props.interruptAgentTurn).toHaveBeenCalledWith({ reason: "cancel-routing" });
@@ -154,37 +145,30 @@ it("offers a paused goal's Continue in the same place, once", async () => {
   expect(props.conversationRuntime.changeGoal).toHaveBeenCalledWith("resume");
 });
 
-it("offers the plan's Continue when Senior's review of it is next and nothing runs or waits, which starts that review; a review the person stopped keeps its own", async () => {
+it("offers the plan's Continue when its Review and Deslop is next and nothing runs or waits, which starts it; one the person stopped keeps its own", async () => {
   // The owner, 29 Nov 2026: "I realise that it should start automatically but I still think we need a 'start' button
   // there -- what if the user stops it?"
-  const ready = { step: "review", pass: { title: "Review", scope: "the plan's changes", item: 1, items: 9 } };
-  const built = { ...planAt(0), atPasses: false };
-  const { html, buttons, props, chat, passes } = await renderChat({ plan: built, step: ready });
+  const { html, buttons, props, chat, passes } = await renderChat({ step: BUILT });
   expect(continues(buttons)).toEqual(["Continue"]);
-  expect(html).toContain("Plan: ready for Senior review and Review pass");
-  expect(html).toContain("Continue starts it.");
+  expect(html).toContain("Plan built: ready for Review and Deslop");
   await chat.sendRoutingAction(chat.nextStep.primary.kind);
-  expect(passes.planAction).toHaveBeenCalledWith("continue");
+  expect(passes.planContinue).toHaveBeenCalledOnce();
   expect(props.conversationRuntime.continueWorkflow).not.toHaveBeenCalled();
-  // A plan without passes has no Passes view: its review alone is next, with the same Continue.
-  const alone = await renderChat({ plan: null, step: { step: "review" } });
-  expect(continues(alone.buttons)).toEqual(["Continue"]);
-  expect(alone.html).toContain("Plan: ready for Senior review");
-  expect(alone.html).toContain("Continue starts it.");
-  // The person's Stop of that review: the review's own Continue carries it on.
+  // The person's Stop of it: its own Continue carries it on.
   const stoppedReview = { messageId: "plan-request", status: "waiting", stage: "review", workflow: true, delivery: "accepted",
-    resolvedMode: "senior", planReview: true, stopped: true, error: "Paused at your request.", followup: null,
-    input: { message: "Continue the plan's passes." } };
-  const stopped = await renderChat({ request: stoppedReview, plan: built, step: ready });
+    resolvedMode: "senior", planReview: true, planInvolved: true, stopped: true, error: "Paused at your request.", followup: null,
+    input: { message: "Implement the plan." } };
+  const stopped = await renderChat({ request: stoppedReview, step: BUILT });
   expect(continues(stopped.buttons)).toEqual(["Continue"]);
-  expect(stopped.html).toContain("Senior review and Review pass paused");
+  expect(stopped.html).toContain("Paused: Review and Deslop");
   await stopped.chat.sendRoutingAction(stopped.chat.nextStep.primary.kind);
   expect(stopped.props.conversationRuntime.continueWorkflow).toHaveBeenCalledOnce();
-  expect(stopped.passes.planAction).not.toHaveBeenCalled();
-  // A Custom chat reviews no plan: its line asks for Senior's, with no Continue.
+  expect(stopped.passes.planContinue).not.toHaveBeenCalled();
+  // A Custom chat's Continue starts it too, on the chat's own model (the server resolves the mode); Fix it with AI never.
   const override = { schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex", modelProviderId: "openai",
     modelId: "gpt-6-astra", variantId: "high", catalogRevision: `sha256:${"a".repeat(64)}` };
-  const custom = await renderChat({ plan: built, step: ready, routing: { ...ROUTING, mode: "custom", override } });
-  expect(continues(custom.buttons)).toEqual([]);
-  expect(custom.html).toContain("Plan: ready for Senior review and Review pass, ask Senior to start it");
+  const custom = await renderChat({ step: BUILT, routing: { ...ROUTING, mode: "custom", override } });
+  expect(continues(custom.buttons)).toEqual(["Continue"]);
+  const fix = await renderChat({ step: BUILT, routing: { ...ROUTING, mode: "fix" } });
+  expect(continues(fix.buttons)).toEqual([]);
 });

@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
 import { goalHarness } from "./claudeGoalTestHelpers.js";
 
-// While another session's message has its own answer turn, the request's next step (here Senior's review of a built
-// plan) is owed: it starts by itself once that answer ends (assistantPlanReviewOvertaken.test.js). The next-step card
+// A request's next step a planned restart paused (here the plan's Review and Deslop) is owed: it starts by itself once
+// the restart window ends, while another session's message may have its own answer turn meanwhile. The next-step card
 // then offers "Don't start it", which stops only that step, and the composer's Stop is the one Stop on screen: it
 // stops the running answer, and the owed step with it, so nothing starts once the answer ends. The real terminals
 // service runs here (claudeGoalTestHelpers.js); only Claude is synthetic, and "Keep working" keeps its turn going.

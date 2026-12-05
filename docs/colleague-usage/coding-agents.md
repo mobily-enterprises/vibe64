@@ -111,7 +111,7 @@ send that request. Desktop and mobile behave the same.
 A coding agent learns what Vibe64's plan commands take, such as the name each
 of Plan and Progress is written under, from the guidance its engine gets each
 time it starts or resumes your conversation. After Vibe64 is updated, every
-later turn works from the updated commands, a plan's pass included, even in a
+later turn works from the updated commands, a plan's Review and Deslop included, even in a
 conversation that began on an older release and still shows older guidance
 earlier on. If the agent sends any `vibe64-helper` command a field it does not
 read, or leaves out one it needs (a plan write, a plan outcome, an ERD table
@@ -299,10 +299,10 @@ changes](coding-agent-goals.md) for automatic continuations and goals. If saving
 fails, the control reports the error; retry after resolving it. Colleague can
 explain or perform a supported selection change when you explicitly ask.
 The chat mode only chooses who works. Below the modes, **Chat settings** chooses
-whether finished work is saved automatically, in every mode, and the **After a
-plan** ticks in [Passes](passes.md#choose-the-passes-each-new-plan-starts-with)
-choose the passes each new plan's Passes section starts with; see [Choose what
-happens once work is finished](chat-settings.md).
+whether finished work is saved automatically, in every mode; passes run only
+when you start them from [Passes](passes.md); see [Choose what happens once
+work is finished](chat-settings.md).
+
 
 A message sent while a turn is still running joins that turn, with that turn's
 mode and model. This includes a Claude turn whose reply is ready while a

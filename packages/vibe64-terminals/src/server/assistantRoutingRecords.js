@@ -2,11 +2,10 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { createAssistantRoutingStore } from "@local/vibe64-core/server/assistantRoutingStore";
 import { readWorkPlan } from "./assistantWorkPlan.js";
-import { workPlanLastPass } from "../shared/assistantWorkPlan.js";
 import {
   assistantModeLabel,
-  assistantPlanPass,
   assistantRoutingGoalFromMetadata,
+  assistantRunsPlanReview,
   assistantWorkflowMessageIds
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
@@ -16,7 +15,7 @@ import {
 } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { STATE_KEY, failure, usesWorkPlan, followupConversation } from "./assistantRoutingRequests.js";
 import { ACCOUNT_REFUSALS } from "./turnInterruptions.js";
-import { planReviewPass } from "./planPasses.js";
+import { planReviewRequests } from "./planPasses.js";
 import { ASSISTANT_PLAN_CHANGE_MESSAGE, ASSISTANT_PLAN_HANDOFF_MESSAGE } from "./assistantPlanHandoff.js";
 import { ASSISTANT_ACT_HANDOFF_MESSAGE } from "./assistantActHandoff.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
@@ -33,7 +32,7 @@ import { removeTree } from "@local/vibe64-execution/server/removeTree";
  * @param {SessionAgentManager} dependencies.agent
  * @param {PublishSessionChanged} dependencies.publish
  * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} dependencies.listPasses The passes Genesis
- *   offers for the session's source, read when Senior's review of a plan is prepared, for the Review pass it runs.
+ *   offers for the session's source, read when the plan's Review and Deslop is prepared, for Genesis's two requests.
  */
 function createAssistantRoutingRecords({
   routingState,
@@ -155,34 +154,22 @@ function createAssistantRoutingRecords({
   }
 
   /**
-   * The request's next automatic turn: a plan's pass sends Genesis's request for its Passes item,
-   * word for word, so Genesis recognises it as that pass's run, and so does Senior's review of a plan
-   * for the Review pass it runs in the same turn (planReviewPass, decided again each time the review
-   * is prepared), as the message's last paragraph;
-   * Senior's planning turn after a plan handoff writes the plan from the request and the conversation;
-   * the acting turn after an act handoff does what the person asked, from the request and the conversation;
-   * every other stage continues the request's own work.
+   * The request's next automatic turn: the plan's Review and Deslop sends Genesis's requests for Review and Deslop over
+   * the plan's changes as the message's last paragraphs (planReviewMessage); Senior's planning turn after a plan
+   * handoff writes the plan from the request and the conversation; the acting turn after an act handoff does what the
+   * person asked, from the request and the conversation; every other stage continues the request's own work.
    */
   async function prepareFollowup(context, state, stage, { resumeNote = "" } = {}) {
     state.stage = stage;
     const plan = usesWorkPlan(state) ? await readWorkPlan(context) : null;
-    const pass = assistantPlanPass(state);
     const handoff = stage === "planning" ? state.planHandoff : null;
     const acting = stage === "implementation" ? state.actHandoff : null;
     const reviewer = state.mode === "auto" ? "Senior" : assistantModeLabel(state.resolvedMode);
-    // Auto's Senior reviews a plan Junior implemented, and a Senior chat's its own built plan; without one it verifies
-    // a review.
-    const checksPlan = stage === "review" && (state.mode === "auto" || state.planReview === true) && state.planInvolved;
-    const reviewPass = checksPlan ? await planReviewPass(context, plan, listPasses) : null;
-    if (reviewPass) state.reviewPass = reviewPass;
-    else delete state.reviewPass;
+    const planReview = assistantRunsPlanReview(state);
     let displayMessage = stage === "planning" ? "Continue planning." : "Continue implementation.";
     if (handoff) displayMessage = handoff.implementing ? "Senior changes the plan." : "Senior makes the plan.";
     if (acting) displayMessage = `${assistantModeLabel(state.resolvedMode)} does what you asked.`;
-    if (stage === "review") {
-      displayMessage = !checksPlan ? `Continue ${reviewer} review.`
-        : reviewPass ? `Senior reviews the plan and runs its ${reviewPass.title} pass.` : "Senior reviews the plan.";
-    }
+    if (stage === "review") displayMessage = planReview ? "Senior reviews and deslops the plan's changes." : `Continue ${reviewer} review.`;
     let lead = "Continue the authorised work from its current state; preserve completed work and do not reduce scope.";
     // Senior changed the plan being implemented: the implementation goes on from the plan as it now is.
     if (stage === "implementation" && state.resumeImplementation) {
@@ -195,23 +182,22 @@ function createAssistantRoutingRecords({
     }
     if (handoff) lead = handoff.implementing ? ASSISTANT_PLAN_CHANGE_MESSAGE : ASSISTANT_PLAN_HANDOFF_MESSAGE;
     if (acting) lead = ASSISTANT_ACT_HANDOFF_MESSAGE;
-    const last = Boolean(reviewPass) && workPlanLastPass(plan.text, reviewPass.item);
-    if (stage === "review") lead = checksPlan ? assistantPlanReviewMessage(reviewPass, { last }) : ASSISTANT_SENIOR_VERIFICATION_MESSAGE;
+    if (stage === "review" && !planReview) lead = ASSISTANT_SENIOR_VERIFICATION_MESSAGE;
     let previous = `Previous outcome: ${state.outcome?.explanation || "The previous turn was interrupted or ended without a valid outcome."}`;
     if (handoff) previous = `The previous turn (${assistantModeLabel(handoff.role)}) handed this request to Senior and wrote no plan.`;
     if (acting) {
       previous = `The previous turn (${assistantModeLabel(acting.role)}) could only ${acting.reason === "planning" ? "plan" : "answer"} ` +
         "and handed this request on without acting.";
     }
-    const message = pass ? pass.request : [lead, `Original request: ${state.input.message}`,
-      `Accepted steering: ${JSON.stringify(state.steering || [])}`, previous, ...(reviewPass ? [reviewPass.request] : [])].join("\n\n");
+    const told = [`Original request: ${state.input.message}`, `Accepted steering: ${JSON.stringify(state.steering || [])}`, previous];
+    // The plan's Review and Deslop ends with Genesis's two requests, where Genesis recognises each run.
+    const message = planReview ? [...told, await planReviewMessage(context)].join("\n\n") : [lead, ...told].join("\n\n");
     state.followup = {
       messageId: randomUUID(),
       planRevision: plan?.revision || null,
       ...await followupConversation(context.runtime.store, context.session.sessionId),
-      // A turn resumed after an interruption leads with Vibe64's note of what interrupted it; a pass's own
-      // request, the Review pass's in Senior's review too, stays the message's last paragraph.
-      displayMessage: pass ? pass.request : resumeNote ? "Continue after the interruption." : displayMessage,
+      // A turn resumed after an interruption leads with Vibe64's note of what interrupted it.
+      displayMessage: resumeNote ? "Continue after the interruption." : displayMessage,
       message: resumeNote ? `${resumeNote}\n\n${message}` : message,
       ...(resumeNote ? { resume: true } : {})
     };
@@ -220,25 +206,20 @@ function createAssistantRoutingRecords({
   }
 
   /**
-   * The plan check's turn, the request's next: Vibe64's note asking the AI to bring the plan up to date with the turn
-   * that just ended (state.planCheck names it), in the same stage. The chat shows it as Vibe64's note.
+   * The plan's Review and Deslop message: its instructions, then Genesis's requests for Review and Deslop over the
+   * plan's changes as its last paragraphs. A pass Genesis can't run here is named, and the turn does that part itself.
    * @param {object} context
-   * @param {object} state
-   * @param {{ message: string, displayMessage: string }} note
    */
-  async function preparePlanCheck(context, state, note) {
-    const plan = usesWorkPlan(state) ? await readWorkPlan(context) : null;
-    state.planCheck = { turnId: state.turnId };
-    state.followup = {
-      messageId: randomUUID(),
-      planRevision: plan?.revision || null,
-      ...await followupConversation(context.runtime.store, context.session.sessionId),
-      displayMessage: note.displayMessage,
-      message: note.message,
-      planCheck: true
-    };
-    state.delivery = "pending";
-    delete state.attemptedMessageId;
+  async function planReviewMessage(context) {
+    let requests;
+    try {
+      requests = await planReviewRequests(context.session, listPasses);
+    } catch (error) {
+      requests = { review: "", deslop: "", problems: [`Genesis's passes could not be read: ${error.message}`] };
+    }
+    const problems = requests.problems.length
+      ? `[Vibe64: ${requests.problems.join(" ")} Review and deslop the plan's changes yourself as this message says.]\n\n` : "";
+    return problems + assistantPlanReviewMessage(requests);
   }
 
   /**
@@ -268,7 +249,7 @@ function createAssistantRoutingRecords({
     releaseHelper,
     readRoutingSettings,
     prepareFollowup,
-    preparePlanCheck,
+    planReviewMessage,
     refreshFollowup
   });
 }

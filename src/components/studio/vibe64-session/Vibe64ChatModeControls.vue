@@ -30,13 +30,12 @@ const props = defineProps({
 const emit = defineEmits(["saved", "reload", "custom"]);
 const preferences = computed(() => assistantRoutingFromMetadata(props.session?.metadata));
 const mode = ref("");
-// Automatically save changes follows the shared default unless this chat changed it. The passes
-// each new plan's Passes section starts with are ticked in Passes (After a plan); this control leaves them as saved.
+// Automatically save changes follows the shared default unless this chat changed it.
 const autoSave = ref(ASSISTANT_FINISHING_DEFAULTS.autoSave);
 // What the switch's help line, mode label and off confirmation say.
 const autoSaveText = {
   on: "Automatic save on", offTitle: "Turn off automatic save?", offAction: "Turn off automatic save",
-  what: "Automatic save runs Save once a request's work is finished; for a plan, once its last pass is done.",
+  what: "Automatic save runs Save once a request's work is finished; for a plan, once its Review and Deslop completes it.",
   lost: "Without it, finished work stays only in this session until you choose Save.",
   after: "Archiving a session never saves its work."
 };
@@ -69,7 +68,7 @@ const ownerOnly = computed(() => !props.temporary && decisions.value.senior?.app
 const finishingShown = computed(() => !props.temporary && props.session?.purpose !== "learning" &&
   Boolean(mode.value) && mode.value !== "fix");
 const switchesAvailable = computed(() => finishingShown.value && !ownerOnly.value && !hasGoal.value);
-// The server keeps the chat's After a plan ticks; a temporary chat saves no finishing choice.
+// A temporary chat saves no finishing choice.
 const updatedPreferences = computed(() => ({ mode: mode.value,
   ...(props.temporary ? {} : { autoSave: autoSave.value }),
   ...(modelOverride.value ? { override: modelOverride.value } : {}) }));
@@ -90,7 +89,7 @@ function canConfigureMessage() {
 }
 
 const autoDescription = computed(() => decisions.value.auto?.available === false
-  ? decisions.value.auto.message : `Senior for plans, reviews and passes; Junior otherwise · Router: ${roleLabel("router")}`);
+  ? decisions.value.auto.message : `Senior for plans and reviews; Junior otherwise · Router: ${roleLabel("router")}`);
 const description = computed(() => {
   if (!mode.value) return props.session?.assistantSelection ? `Current model · ${vibe64AssistantSelectionLabel(props.session.assistantSelection)}` : "Choose an assistant";
   if (mode.value === "auto") return autoDescription.value;
@@ -228,7 +227,7 @@ function configure() {
                 :model-value="shownAutoSave" :disabled="disabled || saving || connecting || !switchesAvailable"
                 :label="AUTO_SAVE_SETTING" hide-details color="primary" density="compact" @update:model-value="changeAutoSave($event)"
               />
-              <p class="text-body-small">Saves once a request's work is finished. A plan's work is finished once its last pass is done: each new plan's Passes start with the passes ticked in Passes (After a plan), each run in its own turn; Review and Security pass always are.</p>
+              <p class="text-body-small">Saves once a request's work is finished. A plan's work is finished once its Review and Deslop completes it.</p>
               <p v-if="switchesDescription" class="text-body-small">{{ switchesDescription }}</p>
             </template>
           </div>

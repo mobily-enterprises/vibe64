@@ -3,7 +3,7 @@
 // anywhere else would size a deep run, and scope a run over the whole app, by the session's own source alone.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -18,9 +18,11 @@ const ALLOWED = new Map([
 ]);
 
 test("every listing of a session's passes is listSessionPasses and every prompt the runtime's, so each takes in the connected copies", () => {
-  // Git's pathspec packages/*/src names no file below src, so the packages are listed whole and filtered here.
-  const files = execFileSync("git", ["ls-files", "-z", "--", "packages"], { cwd: REPO_ROOT, encoding: "utf8" })
-    .split("\0").filter((file) => /^packages\/[^/]+\/src\/.+\.(?:c?js|mjs|vue)$/u.test(file));
+  // Git's pathspec packages/*/src names no file below src, so the packages are listed whole and filtered here. The
+  // working tree's own files: new ones not yet committed too, and none deleted but still in Git's index.
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "packages"],
+    { cwd: REPO_ROOT, encoding: "utf8" })
+    .split("\0").filter((file) => /^packages\/[^/]+\/src\/.+\.(?:c?js|mjs|vue)$/u.test(file) && existsSync(path.join(REPO_ROOT, file)));
   assert.ok(files.includes("packages/vibe64-terminals/src/server/planPasses.js"), "the guard reads the packages' sources");
   const found = [];
   for (const file of files) {

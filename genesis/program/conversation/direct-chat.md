@@ -138,17 +138,13 @@ then matches no request. A request the person stopped, one that finished, and
 one whose next step is being sent or was sent stay as they are.
 A steer the request's turn received makes the outcome that turn reported before
 it stale, whatever the step (`joinSteering` removes it), as the turn's answer to
-the steer may change the work. A turn that ends without reporting again,
-completed and not stopped, moves the plan on by itself when the plan shows its
-step done, as a reported completion would: one rule (`planStepDone` in
-`assistantRoutingOutcomes.js`) for a plan's pass, done once its own Passes item
-is ticked, and a direct chat's implementation or review of the plan, done once
-Senior brought the plan to its passes or completed it during the request
-(`planFinishedDuringRequest`). Otherwise it waits for the person's Continue
-(**The turn ended without a confirmed workflow outcome. Resume the retained
-stage to finish it.**), which goes on from the step: a plan's pass from the plan
-as it now says (`continuePlanPasses`, below), so a pass that ticked its item
-before the steer is never refused or run again.
+the steer may change the work. A workflow turn that ends without reporting
+again, completed and not stopped, waits for the person's Continue (**The turn
+ended without a confirmed workflow outcome. Resume the retained stage to finish
+it.**), which goes on from the retained stage with the plan as it now is; a
+direct chat's implementation turn that ends without reporting is an ordinary
+reply that nothing follows (`afterTurn` in `assistantRoutingOutcomes.js`).
+
 Claude reads a steer only when its running tool call returns, and the steer's
 label asks it to answer there and carry on. JSKIT's native Claude turn owes
 such a message a reply: when its replay arrives while an earlier input of the
@@ -202,8 +198,8 @@ implementer invites the person to try the feature while verification continues.
 When Auto's Junior implements an involved plan, it runs focused code and basic
 startup, route and API smoke checks, optionally checking that the changed page
 renders with its main control, and hands full browser end-to-end journeys and
-visual verification to Senior's following review of the plan
-(`assistantPlanCompletionFollows`). Otherwise (work without a plan, Senior's own
+visual verification to the plan's following Review and Deslop on Senior
+(`browserReview` in delivery). Otherwise (work without a plan, Senior's own
 implementation, or a direct chat) the selected agent owns those checks itself.
 The existing routing coordinator supplies this distinction only for requests
 whose plan Senior will check; interrupted or unavailable checks
@@ -1740,7 +1736,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/assistantRoutingRequests.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingAdmission.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingContinue.js`
-- `packages/vibe64-terminals/src/server/assistantRoutingPlanPasses.js`
+- `packages/vibe64-terminals/src/server/assistantRoutingPlanFinish.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingDecisions.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingDelivery.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingCancellation.js`
@@ -1750,8 +1746,10 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/assistantPlanHandoff.js`
 - `packages/vibe64-terminals/src/server/assistantActHandoff.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingHandoffs.js`
-- `packages/vibe64-terminals/src/server/assistantPlanCheck.js`
 - `packages/vibe64-terminals/src/server/planSourceChanges.js`
+- `packages/vibe64-terminals/src/server/planReviewCoverage.js`
+- `packages/vibe64-terminals/src/server/planReviewOnlyUpgrade.js`
+- `packages/vibe64-core/src/server/stateUpgrades/20261205-plan-review-only.js`
 - `packages/vibe64-terminals/src/server/afterPlanBase.js`
 - `packages/vibe64-terminals/src/server/afterPlanPassesUpgrade.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261114-after-plan-passes.js`
@@ -1778,8 +1776,10 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/passesInPlansUpgrade.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261123-passes-in-plans.js`
 - `tests/server/assistantPlanLifecycle.test.js`
-- `tests/server/assistantPlanPasses.test.js`
-- `tests/server/assistantPlanReviewStep.test.js`
+- `tests/server/assistantPlanReviewOnly.test.js`
+- `tests/server/planReviewCoverage.unit.test.js`
+- `tests/server/planReviewOnlyUpgrade.unit.test.js`
+
 - `tests/server/assistantPlanImplementation.test.js`
 - `tests/server/assistantPlanWholeChecks.test.js`
 - `packages/vibe64-terminals/src/server/assistantWholeChecks.js`
@@ -2270,64 +2270,45 @@ messages and receipts remain terminal and intact as role/Helper conversion
 advances the format. Ordinary native requests without configuration remain
 invalid; no current record is silently marked legacy.
 
-Main chat saves Custom, Senior, Junior or Auto plus the passes each new plan's
-Passes section starts with and its automatic save: `afterPlan` (the ticked pass
-ids), `afterPlanDeep` (those over the plan's changes deeply) and `autoSave`, in
-the existing conversation metadata, in every main-chat mode. The chat mode only
-chooses who works. `assistantFinishing.js` holds the pass order
-(`AFTER_PLAN_PASS_ORDER`, Genesis's pass order, which the Genesis passes
-integration test checks against Genesis's own listing: its Master pass's passes
-in order, and the Visual identity in its place, which Genesis's `onlyWhenNamed`
-lists from the Genesis after 1.10.41), the mandatory pair (`AFTER_PLAN_MANDATORY_PASSES`: review
-and security-pass), `ASSISTANT_FINISHING_DEFAULTS` (review, security-pass,
-data-pass, quality-pass, ui-pass and deslop, none deep, save on) and
-`afterPlanChoiceProblem`, with which `assistantRoutingPreferences` refuses a
-choice that leaves Review or Security pass out, names an unknown pass or makes an
-unticked pass deep; `assistantRoutingAutomation` reads each saved choice or its
-default. Fix it with AI, temporary chats and lessons save the mandatory pair with
-save off (`ASSISTANT_NO_FINISHING`) and run no pass: admission records no
-after-plan trigger for them, nor for a lesson's request (`runtime.learningScope`),
-because Deslop must never rewrite a learner's code and a lesson teaches Save. The
+Main chat saves Custom, Senior, Junior or Auto plus its automatic save
+(`autoSave`) in the existing conversation metadata, in every main-chat mode. The
+chat mode only chooses who works. `assistantFinishing.js` holds
+`ASSISTANT_FINISHING_DEFAULTS` (save on), `ASSISTANT_NO_FINISHING` (save off) and
+`PLAN_REVIEW_PASSES` (review, then deslop: the two passes a plan's Review and
+Deslop runs); `assistantRoutingAutomation` reads the saved choice or its
+default, and `assistantRoutingPreferences` refuses `afterPlan` or
+`afterPlanDeep` with `vibe64_assistant_after_plan_retired`: chats have no passes
+after a plan. `savedAssistantRouting` refuses a saved record that still holds
+them, or an earlier release's switches, with
+`vibe64_assistant_routing_upgrade_required`. Fix it with AI, temporary chats and
+lessons save with save off (`ASSISTANT_NO_FINISHING`), and none of them runs a
+plan's Review and Deslop: admission lets no request of theirs report a plan
+finished, nor a lesson's request (`runtime.learningScope`), because Deslop must
+never rewrite a learner's code and a lesson teaches Save. The
 menu shows a lesson no Chat settings. A mode change that omits a choice keeps
 the chat's own, and choosing a Custom model keeps them too. The numbered
 `20261107-chat-finishing-steps` upgrade converted the earliest shape, and
 `20261114-after-plan-passes` replaced its review, Deslop and UI pass switches
-with the after-plan ticks in main chat, temporary chat and renewal copies
-(Review, Security, Data and Quality pass ticked, Deslop and the UI pass as their
-switches were, the rest unticked, none deep, save kept) and made persisted
-routing requests schema six with no after-plan trigger, stopping a retired
-finishing turn in flight with a note, behind a read-only preflight and backups
-(`afterPlanPassesUpgrade.js`; never a lazy repair). `20261123-passes-in-plans`
-(`passesInPlansUpgrade.js`) made them schema seven: it drops a request's
-`passChain` and a plan handoff's `draft`, and finishes a request still at one of
-its after-plan passes, stopped, so nothing replays it; schema six is refused at
-runtime until it runs. The chat-mode menu
-shows only Automatically save changes under Chat settings; turning it off opens
-a confirmation naming what is lost, and Cancel keeps it on. The Passes list
-(`Vibe64PassesMenu`) shows each pass's After a plan tick and, where Genesis offers
-`sinceBase.deep`, its Deeply tick, saved through the same assistant-selection
-route; Review and Security pass show ticked and disabled, and the ticks are
-unavailable during a goal or before the chat has a mode. A pass Genesis runs
-only when a person names it (`passRunsOnlyWhenNamed` in `assistantFinishing.js`:
-its listing recommends it `on-request`, as it does the Visual identity and the
-UI masterclass pass, or `first-version`, as a Genesis up to 1.10.41 does the
-Visual identity) has no After a plan tick (`passRunsAfterPlan`); its row says
-**Runs only when you ask for it by name: never after a plan or in Several
-passes.** It is never suggested, Several passes, **Run every pass** and **Run
-the Master pass** leave it out, and named without a run it reads the whole app.
-A tick a chat saved for the Visual identity before it became one stays saved:
-the saved format did not change, so no state upgrade rewrites it, and
-`withAfterPlanPasses` leaves that pass out of a new plan's Passes, deciding from
-Genesis's listing. A tick the listing can't confirm, because it can't be read
-or doesn't list the pass, adds no item either, except Review and Security
-pass, which every plan runs; the plan's Passes then end with a line naming the
-ticks left out and how to add them. The plan command's check
-(`planPassItemsCheck`) refuses an added or changed Passes item over the plan's
-changes, or the changes since a commit, whose pass has no such run (no
-`sinceBase`, or no `sinceBase.deep` for a deep one), with
-`vibe64_work_plan_pass_run_unavailable`, naming the item to write instead:
-the whole app for a pass that runs only when named, the same changes without
-deeply otherwise. A role resolves to a live, available
+with after-plan ticks and made persisted routing requests schema six
+(`afterPlanPassesUpgrade.js`); `20261123-passes-in-plans`
+(`passesInPlansUpgrade.js`) made them schema seven. `20261205-plan-review-only`
+(`planReviewOnlyUpgrade.js`, behind the same read-only preflight and backups,
+never a lazy repair) removes `afterPlan` and `afterPlanDeep` from main chat,
+temporary chat and renewal preferences, moves routing requests to schema eight
+without their pass, Review pass, plan check or after-plan fields (a request that
+reviewed its plan becomes `reviewsPlan`, Senior's review of a plan the plan's
+Review and Deslop, `planReview`; a step that no longer exists is never sent: a
+pass ends and any other waits for the person's Continue), and strips the
+`## Passes` section from current active plans, leaving completed and archived
+plans as they are; schema seven is refused at runtime until it runs. The
+chat-mode menu shows only Automatically save changes under Chat settings;
+turning it off opens a confirmation naming what is lost, and Cancel keeps it on.
+A pass Genesis runs only when a person names it (`passRunsOnlyWhenNamed` in
+`assistantFinishing.js`: its listing recommends it `on-request`, as it does the
+Visual identity and the UI masterclass pass, or `first-version`, as a Genesis up
+to 1.10.41 does the Visual identity) says **Runs only when you ask for it by
+name: never in Run several.** behind its info button. It is never suggested, Run
+several leaves it out, and named without a run it reads the whole app. A role resolves to a live, available
 selection through the owner's setup, independently of the last native engine;
 main chat runs in the Senior's tool.
 The mode menu consumes the session's access decisions, including their loading,
@@ -2445,11 +2426,16 @@ that main chat runs on the owner's AI.
 Routing progress stays on the message bubble, without a duplicate composer banner.
 Main chat shows one next step above the composer (`Vibe64NextStep.vue`, built
 from the pure `assistantNextStep` in `packages/vibe64-terminals/src/shared/assistantNextStep.js`):
-a tonal card with an icon, a title-small headline, body-small supporting lines,
-a "Next: …" line at a plan's passes, a closed Details (the request's status
-label and error) and Report a problem when the request has an error, with small
-JSKIT buttons that take their own row on a phone and a 48px coarse-pointer
-summary. It has at most one filled action (Implement plan, Continue, Check
+a tonal card that is one row however it waits or runs: its icon, a title-small
+headline cut with an ellipsis whose tooltip shows the whole of it
+(`useTruncatedTooltip`; a headline leads with its status, "Paused: item 3 of 6,
+…", so the cut takes the work's title, never what waits or runs), More, and its small JSKIT action buttons; nothing on
+the row wraps, and an action's error stays in view as one cut line. More opens
+the rest: the supporting line, the plan's freshness line, why an action waits,
+a closed Details (the request's status label and error) with Report a problem
+when the request has an error, and, on a phone, the secondary actions the row
+has no room for (View plan, Don't start it); Stop and No stay on the row. It
+closes again whenever the step changes. It has at most one filled action (Implement plan, Continue, Check
 delivery, or the full test suite's Yes), which follows the shared
 disabled-says-why pattern: held by other chat work, it stays greyed out with
 its reason under it ("Continue is available when this answer ends.", tied by
@@ -2586,7 +2572,7 @@ must match the request's) and refuses any other field. The server derives Senior
 Junior or review authority from the admitted turn, never a caller's claimed role.
 Junior can write paired Progress and move existing checklist items among their
 three marks: `[ ]` not done yet, `[~]` built (implemented, and its own focused
-checks pass) and `[x]` proven by Senior's review. Junior Plan writes mask
+checks pass) and `[x]` proven by the plan's Review and Deslop. Junior Plan writes mask
 only that mark using the fence-aware parser (`workPlanScope`) and reject every
 other content change, including edits to fenced examples. Paired revision checks still
 apply. Senior owns agreed scope changes and lifecycle
@@ -2599,8 +2585,8 @@ archives that other plan first. Reopening the current plan creates no duplicate.
 Completion is an
 explicit admitted Senior/review operation at exact Plan and Progress revisions. A nonempty scope is required, and every checklist item must be proven (`[x]`): an item at `[ ]` or `[~]` refuses completion with `vibe64_work_plan_items_unproven`, whose message names up to eight such items with each one's mark. The marks gate completion but are not its proof: Senior must review actual evidence against every acceptance requirement. Ending a coding or
 review turn only ends execution and cannot promote a plan's status.
-After the turn in which Senior completed the plan (in Auto or a Senior chat) ends
-successfully and the passes ticked to run after a plan have ended, Routing archives an explicitly completed, unchanged scope
+After the plan's Review and Deslop in which Senior completed the plan ends
+successfully, Routing archives an explicitly completed, unchanged scope
 through this SAME revision-fenced plan owner. It compares the reviewed scope
 bytes with the current completed document before invoking archive; unrelated,
 replaced, active, stopped and failed scopes remain current. Progress is captured
@@ -2644,8 +2630,9 @@ remain fully visible. Plan/document/archive/session changes reset expansion;
 updating only Progress retains expansion of the same Plan.
 Progress shows actual work, evidence and blockers. Checklist marks update as the
 work goes: the guidance half-ticks an item (`[~]`) as soon as it is implemented
-and its own focused checks pass, full-ticks it (`[x]`) once Senior's review
-proves it, never writes the whole-project checks as an item, never leaves a built item empty, ticks each item the moment it is
+and its own focused checks pass, full-ticks it (`[x]`) once the plan's Review
+and Deslop proves it,
+ never writes the whole-project checks as an item, never leaves a built item empty, ticks each item the moment it is
 built rather than at the end of the turn, walks the whole checklist when work on
 one item builds parts of others, and moves unsupported or regressed
 claims back to `[~]` or `[ ]`. Senior writes a foundation item that others
@@ -2834,12 +2821,12 @@ implementation covers every authorised action, also one outside the
 application's files, and a reply that does not clearly accept stays
 conversation. A turn that may only answer or only plan never refuses an action
 it was asked for, nor tells the person to do it themselves: Auto's conversation
-intent (also Vibe64's note on passes the person asked for) and Auto's planning
+intent and Auto's planning
 intent tell it to run `vibe64-helper plan act`, which reads no input
 (`handActionOver` in `assistantActHandoff.js`; a planning turn saves the plan
 change first and reports no outcome). `assistantActHandsOn` admits a working,
 accepted turn whose reason is conversation, or Auto's planning stage, never a
-pass, a task or the plan check; any other turn hears
+pass or a task; any other turn hears
 `vibe64_work_act_handoff_unavailable`: it may act itself. Routing's
 `handActionOn` checks the request and its active native turn under the routing
 lock and records `actHandoff` (that turn, its role and reason). Both handoffs'
@@ -2858,14 +2845,21 @@ outcomes. A plan handoff of the same turn wins and drops the act handoff: the
 planning turn hands the action on itself once the plan is saved. A stopped or
 failed turn never uses it.
 
-A plan stays in Implementation until every item outside its Passes is built:
-Auto refuses Junior's implementation handoff of an involved active plan while
-`workPlanStep` finds an item still `- [ ]`
-(`vibe64_assistant_workflow_plan_items_open`, naming it). Auto's implementation
-turns are told to work the items in the plan's order, doing one earlier only when
-the plan says another depends on it and recording why in Progress, and that no
-step of a plan runs the whole-project checks (`PLAN_NO_WHOLE_CHECKS`): each item
-runs its own focused checks. An outcome whose plan has more items built
+A plan stays in Implementation until every item is built. Its implementing
+turn reports the plan finished: handoff, or Senior's own complete, from an
+implementation turn on the active involved plan in Auto or in a Main chat
+request that reviews its plan (`reviewsPlan`, set at admission for Senior, Junior
+and Custom chats outside a goal, a lesson, Fix it with AI and a temporary chat;
+`reportsPlanFinished` in `assistantRoutingOutcomes.js`). `recordOutcome` takes
+that complete as a handoff and refuses the report while `workPlanStep` finds an
+item still `- [ ]` (`vibe64_assistant_workflow_plan_items_open`, naming it);
+Auto's Junior never completes (`vibe64_assistant_workflow_completion_senior_only`),
+and a direct chat's complete of an involved plan outside its Review and Deslop
+is refused (`vibe64_assistant_workflow_plan_handoff_required`).
+Implementation turns are told to work the items in the plan's order, doing one
+earlier only when the plan says another depends on it and recording why in
+Progress, and that no step of a plan runs the whole-project checks
+(`PLAN_NO_WHOLE_CHECKS`): each item runs its own focused checks. An outcome whose plan has more items built
 than the request's previous plan resets the request's step allowance, so a plan
 that keeps building items is not stopped after eight automatic steps; turns that
 build nothing still are. Continue for a waiting implementation follows the plan
@@ -2882,158 +2876,98 @@ a steer of a stopped request (`isStoppedRequest`) is admitted as a new request
 rather than refused as the steer of a finished turn, since the composer still
 offers steering while the stopped turn ends.
 
-Each workflow request records, at admission, the plan current then
-(`afterPlan.planAtAdmission`); a request in a chat that runs no plan's passes
-(generated purposes, temporary chats, lessons, Fix it, an unfinished goal)
-records none. A handoff after implementation ends the work, unless Auto's Junior
-implemented an involved plan that is still active
-(`assistantPlanCompletionFollows`), or Vibe64 handed a built plan on itself
-(`reviewBuiltPlan`, below: a Senior chat's own handoff of its built plan among
-them): then Senior reviews the plan in its own turn,
-which reads the plan's changes against Plan and Progress, verifies every item
-outside Passes, runs the focused tests for what changed and no whole-project
-checks, and ends Done (every such item `- [x]`; it completes a plan without Passes items) or
-Needs you, or hands rework back to Junior. That turn is the plan's whole review
-step, and the plan's changes are reviewed once: when the plan's next unticked
-Passes item is its Review (`workPlanReviewPassItem`) and Genesis can run it,
-the review runs that pass in the same turn. One place decides it,
-`planReviewPass` (through `nextPlanPass`), each time the review's message is
-composed (`prepareFollowup`, and admission's `reviewReply`), and records it on
-the request (`reviewPass`, read through `assistantPlanReviewPass`, only at the
-review stage). Such a turn (`assistantPlanReviewMessage`, its display message
-"Senior reviews the plan and runs its Review pass.") renders Genesis's review
-task with Genesis's Review request word for word as its last paragraph, so
-Genesis's ledger and scope see that pass's run, covers the session's connected
-copies as a pass's turn does, and is told to full-tick the Review item too; its
-Done is refused until every item outside Passes and that Review item are
-`- [x]` (`refuseUnfinishedReview`: `vibe64_assistant_workflow_plan_incomplete`
-for open items, `vibe64_assistant_workflow_review_pass_unticked` for the Review
-item alone), and a turn that ends without reporting moves the plan on only on
-the same two ticks (`reviewPassTicked` in `planFinishedDuringRequest`). Every
-later pass then runs in its own turn. A plan with no Review next, or one Genesis
-can't run, keeps the review alone (`ASSISTANT_PLAN_COMPLETION_MESSAGE`, no
-Genesis task, no pass), and its Review, if any, runs later as its own pass. A
-request already in a Review pass goes on as that pass; one whose review was
-composed before this rule (no `reviewPass`) is validated as a review alone, so
-its plan's Review runs once more as its own pass. An item that names the whole run (a
-plan made before this rule) is never ticked on focused tests: the review
-rewrites it, as a plan change, into what it proves, records in Progress that the
-run is offered once the plan is finished, and reports continue, since the
-outcome check refuses a complete whose plan's scope differs from the one the
-request recorded; its next turn reviews and ticks the plan as it now stands. Each pass's
-instructions (`assistantPassInstructions`) also say to run no whole-project
-checks. Senior's complete is refused unless the
-plan is completed or at its Passes step (`workPlanAtPasses`: active, with Passes
-items, every other item proven; `vibe64_assistant_workflow_plan_incomplete`).
-The plan is the only list of passes: its last section, `## Passes`, one
-`- [ ] <title>` item per pass, optionally followed by `: <scope>` in any words
-(`parseWorkPlanLines` marks its lines; no scope is the plan's changes),
-which a new plan gets from the chat's After a plan ticks (`withAfterPlanPasses`,
-each over the plan's changes) unless Senior wrote its own. `<title>` is the
-pass's exact title in Genesis's list (`listGenesisPasses`, the one reader;
-case aside), one name per pass, with no aliases or short names:
-`withAfterPlanPasses` takes each title from that list (the chat setting's name
-only while the list can't be read), and every plan guidance that may write
-Passes (any role but Junior) lists Genesis's exact titles, read when the turn
-is delivered (`workPlanInstructions` with `passTitles`), never a list of
-Vibe64's own. The plan command (`managePlan`, through `manageWorkPlan`'s
-`checkPassItems`, `planPassItemsCheck`) refuses a `new` or `write` whose added
-or changed Passes items name a pass Genesis doesn't have
-(`vibe64_work_plan_pass_unknown`), naming each item and every title Genesis
-offers, so the AI renames it in the same turn. It reads Genesis's list only for
-such a write; an item the current plan already holds word for word is not
-checked again, so a write that only ticks never fails on a pass Genesis has
-since dropped, and while the list can't be read the write goes ahead. The pass
-turn checks the item again when it reaches it, as Genesis can change. When a
-turn ends with the plan at its Passes step or completed during the request
-(`planFinishedDuringRequest`, Senior's role only, so Junior's ticks leave it for
-the review), through a reported complete or handoff, a direct chat's plain
-reply or an Auto answer in which Senior reviewed it, routing starts the plan's
-next pass (`continuePlanPasses` in `assistantRoutingPlanPasses.js`, the one owner
-of what goes on from a plan, which the person's Continue takes too): `nextPlanPass` reads the plan's first
-unticked Passes item (`workPlanNextPass`, the one rule the plan's step line and
-its review step read too), lists the session source's passes through Genesis
-(`listPasses`) and resolves its scope to Genesis's request (`resolvePlanPass`):
-whole app, since last completed (whole app for a pass that never completed),
-deep, the changes since a commit (its hash alone), or the plan's changes, from the base
+Nothing runs by itself at a turn's end, and no pass ever does, with one
+exception: the plan's Review and Deslop. Once a reported finish is accepted, the
+turn's end (`afterTurn`) starts it, once (`startPlanReview`): the same request
+moves to the review stage with `planReview`, on Senior's review purpose (a
+Custom chat's on its own model; never configurable), its display message
+**Senior reviews and deslops the plan's changes.** Its message
+(`assistantPlanReviewMessage` in `assistantFinishing.js`, through
+`prepareFollowup`'s `planReviewMessage`) has it read every page of Plan and
+Progress, review the plan's changes against them and verify every item against
+the code as it is now, fix what it finds within the plan's scope, each fix
+proven by a test that failed first, then deslop the same changes without
+changing what they do, run the focused tests for what changed and no
+whole-project checks, and end Done (every item `- [x]`, the plan completed with
+the plan helper, its final reply the plan's one closing message), Needs you
+(numbered questions with recommended answers; wait), or with rework moved back
+and handed off, whose next finished report starts a fresh Review and Deslop.
+Genesis's requests for Review and Deslop over the plan's changes are the
+message's last paragraphs (`planReviewRequests` in `planPasses.js`: each pass's
+`sinceBase` request from the after-plan base, or its whole-app run when the
+session's history names no base), so Genesis recognises each run; a pass Genesis
+can't run here is named and the turn does that part itself. The turn never takes
+either pass's `PASS RECORD` step: Vibe64 records them (below). Its plan role is
+`review` (`assistantPlanRole`). Its complete is refused unless the plan is
+completed (`vibe64_assistant_workflow_plan_incomplete`) and its scope is the one
+the review found (`vibe64_assistant_workflow_plan_changed_in_review`), so an
+item that names the whole run (a plan made before this rule) is rewritten, as a
+plan change, into what the review proves, with continue, and ticked in the next
+turn. When the review can't start at that turn's end (a chat without automatic
+steps, a goal active), the request waits with **The plan is finished: Continue starts its
+Review and Deslop.**; a refused delivery waits the same way. It is never decided
+again at a later turn's end: only the person's Continue starts it. A Review and
+Deslop that waits for the person (a question or a reported wait) takes their
+next message straight back, on Senior, without Router (`waitingForReply` and
+`reviewReply` in admission).
+
+The plan's Continue (`passAction: "continue"`; any other `passAction` is refused
+with `vibe64_assistant_routing_pass_action_invalid`) goes on with the plan's
+next item at an implementation the person paused (`pausedImplementation`), and
+at a built plan (every item built, `workPlanStep`'s `review`) with nothing
+waiting starts its Review and Deslop (`reviewStart`), on Senior in a Senior,
+Junior or Auto chat and on a Custom chat's own model; a plan not yet built
+refuses it (`vibe64_assistant_routing_plan_not_finished`). Fix it with AI,
+lessons, temporary chats, generated work, explicit pass runs and a goal never
+run it (admission's `finishes`).
+
+`finishPlan` (`assistantRoutingPlanFinish.js`) is how a plan finishes: once the
+Review and Deslop reports complete with the plan completed, routing archives it,
+keeps where its changes started and, once the source is clean, the commit it
+left or, left unsaved, the tree of the files it left, written through an index of
+its own (`rememberCoverage` in `planReviewCoverage.js`), so the person's own Save
+of exactly those files proves it as the automatic save does, records the next plan's
+base (`rememberAfterPlanBase`) and, while `autoSave` is on, writes the save
+notice and calls the Sessions-owned completion handler after its lock
+(`saveFinished`), which runs the ordinary Save once, connected copies included;
+routing writes its short result note to chat and then keeps the commit the save
+left (`rememberCleanHead`). The plan's changes are the changes since the base
 (`afterPlanBase`): the `after_plan_base` metadata commit while HEAD's history
 still holds it, else the merge base of HEAD with the session's canonical
 commit. A Save that reconciles, or an Update, rebases the session's work and
 leaves a recorded commit outside that history, where a diff from it would hold
-others' changes too; after a Save the canonical commit is the save commit. A
-direct chat's routing reads the plan only to tell whether one completed during
-the request, so an unreadable plan counts as none there, as it did before passes
-ran after plans; Auto still refuses one. The base is recorded (`rememberAfterPlanBase`) when a plan
-becomes current with none recorded (`new` or `reopen`, through the plan command
-or Vibe64's own plan writes) and when a plan finishes. Any other scope is the
-plan's own words for what the pass checks (this section of the app: billing, the
-changes since commit abc1234 and the plan before it), which reach the pass as
-written, `Run the <title> on <scope>.`, so no wording holds the plan; the plan
-command checks titles, never scopes. A pass the Genesis serving
-the project can't run, or the plan's changes without a base, holds the request
-waiting at that pass with **<title> can't run: <reason> Change the plan's
-Passes, or put it right and choose Continue above the message box.** and a notice, skipping
-nothing; an item that names a pass Genesis doesn't have says what Genesis has
-and the fix instead (`resolvePlanPass`'s `fix`): **<title> can't run: the plan
-names “<title>”, a pass Genesis doesn't have. Genesis's passes are “Deslop”,
-“UI pass”, … and “Review”. Rename the plan's Passes item “<item>” to one of
-them, then choose Continue above the message box.**; a whole-app run is never the fallback.
-The request holds only the pass it runs (`state.pass`: id, title, item and Genesis's request; `assistantPlanPass`),
-never a list. Each pass is its own Senior turn (a Custom chat's on its own model)
-with `genesisTask` set to the pass id, announced by **<title> started: the plan's
-next pass (<item>)** (`planPassNotice`); `assistantPassInstructions` take the
-plan-instructions slot and its request stays the message's last paragraph, so
-Genesis renders that run. Every pass turn, a plan's or one the person starts
-(Deslop, the UI pass, any other), covers the connected repositories the app is
-built from: in a session with connected copies, delivery passes their names
-(`connectedCopyNames`, from `sessionConnectedCopies`) to `assistantModePrompt`,
-whose pass instructions (`connectedPassScope`) name each `../connected/<name>`,
-take them into the pass's scope as this repository (a whole-app or section run
-reads and fixes that code wherever it is; a run over changes reads the changes
-made in the copies too) and ask the final reply to say which repositories it
-covered. Genesis gets the copies too: every listing of a session's passes is
-`listSessionPasses` (`planPasses.js`), which gives `listGenesisPasses` the
-copies' roots (`sessionConnectedRoots`, none when their records are unreadable)
-beside the session's source, and the runtime's `renderPrompt` gives
-`renderGenesisPrompt` the same roots, so a Genesis that reads them sizes a Deep
-run and the Master pass over the copies' files and names the copies in a whole
-or deep run's PASS RUN scope, which its checklist follows; an older Genesis
-ignores them (`sessionPassListings.unit.test.js` refuses a listing or prompt
-made anywhere else). The pass fixes what it finds within its scope, writes
-one line in Progress, may change only its own Passes item's tick (plan role
-`pass`, `vibe64_work_plan_pass_item_only`), and reports continue, wait or
-complete; handoff is refused. Complete needs its item ticked
-(`vibe64_assistant_workflow_pass_unticked`) and starts the next pass. Wait (or a
-reply with questions) sets `awaitingAnswer`: **Waiting for your answer. Reply in
-chat to continue.**, and the person's next message goes straight back to that
-pass on Senior, without Router, while it is still the plan's next (`passReply`;
-the message comes before the pass's request). Stop pauses the plan at its pass,
-also while it waits for that answer: the stopped request no longer waits for it
-(`markStopped` clears `awaitingAnswer` and its error), so nothing is left to
-interrupt and Continue is not refused as an answer still owed. Continue (retry,
-or the plan's `passAction: "continue"`) at a pass decides through the same
-`continuePlanPasses` as a pass's turn end, from the plan as it now says: the
-paused pass again while its item is unticked, the plan's next pass once it is
-ticked, each start announced once per item in the request (`planPassNotice`
-keyed by the request's messageId and the item), the plan finished once every
-pass is ticked (nothing is sent; Continue answers `{ ok: true, delivered: false,
-status: "complete" }` and the finish's save and whole-checks question follow
-after the lock, `saveFinished`), or the reason a pass can't run, which it
-refuses (`vibe64_assistant_routing_plan_pass_blocked`), as it does a finish that
-failed (`vibe64_assistant_routing_plan_not_finished`), each saved on the
-request for the next Continue. After the last pass,
-routing completes the plan (`finishPlan`), archives it, records the base and,
-while `autoSave` is on, writes the save notice and calls the Sessions-owned
-completion handler after its lock, which runs the ordinary Save once, connected
-copies included; routing writes its short result note to chat. When that Save
-answers `vibe64_session_save_update_required` (newer saved work under the
-session or a connected copy), the handler (`saveAfterCompletedPlan`) runs the
-ordinary `updateSessionWork`, task and publications included, then Save again;
-it stops only when that Update fails, its note naming the conflict's repository
-and files (or the Update's own message) and the Update notice's Fix it with AI.
+others' changes too; after a Save the canonical commit is the save commit. The
+base is recorded when a plan becomes current with none recorded (`new` or
+`reopen`, through the plan command or Vibe64's own plan writes) and when a plan
+finishes. A direct chat's routing reads the plan only when the request may
+report it finished, so an unreadable plan counts as none there; Auto still
+refuses one. When that Save answers `vibe64_session_save_update_required`
+(newer saved work under the session or a connected copy), the handler
+(`saveAfterCompletedPlan`) runs the ordinary `updateSessionWork`, task and
+publications included, then Save again; it stops only when that Update fails,
+its note naming the conflict's repository and files (or the Update's own
+message) and the Update notice's Fix it with AI.
 
-A request whose step belongs to a plan (`planBound`: `planInvolved` at a pass,
-Senior's review of the plan, or an implementation from it) can't outlive that
+Every pass turn the person starts (Deslop, the UI pass, any other) covers the
+connected repositories the app is built from: in a session with connected
+copies, delivery passes their names (`connectedCopyNames`, from
+`sessionConnectedCopies`) to `assistantModePrompt`, whose pass instructions
+(`connectedPassScope`) name each `../connected/<name>`, take them into the
+pass's scope as this repository (a whole-app or section run reads and fixes that
+code wherever it is; a run over changes reads the changes made in the copies
+too) and ask the final reply to say which repositories it covered. Genesis gets
+the copies too: every listing of a session's passes is `listSessionPasses`
+(`planPasses.js`), which gives `listGenesisPasses` the copies' roots
+(`sessionConnectedRoots`, none when their records are unreadable) beside the
+session's source, and the runtime's `renderPrompt` gives `renderGenesisPrompt`
+the same roots, so a Genesis that reads them sizes a Deep run and the Master
+pass over the copies' files and names the copies in a whole or deep run's PASS
+RUN scope, which its checklist follows; an older Genesis ignores them
+(`sessionPassListings.unit.test.js` refuses a listing or prompt made anywhere
+else).
+
+A request whose step belongs to a plan (`planBound`: `planInvolved` at the
+plan's Review and Deslop or an implementation from it) can't outlive that
 plan, however it ends: `endWithPlan` completes it and clears its follow-up,
 outcome, error, answer wait and timed resume, so the next step, read from the
 request alone, offers no Continue for a step of a plan that is gone. `finishPlan`
@@ -3056,11 +2990,9 @@ person reads as the full test suite. The shared
 `assistantWholeChecks.js` holds the question's words, notes, turn instructions
 and predicates, and the server's `assistantWholeChecks.js` routing's side of it:
 `finishPlan` sets `state.wholeChecks` to `{ status: "asked", plan: <title> }` on
-the request that finished it (`askWholeChecks`), with `passes`, the ids of the
-plan's finished Passes items over the whole app, since last completed or deep
-(`planPassesToRecord`), when it has any: Genesis records a pass only after its
-whole-suite run passed with the person's OK, so a plan's pass turn never takes
-its `PASS RECORD` step and those passes wait for the answer. After the lock, once the
+the request that finished it (`askWholeChecks`), with `passes` (`review` and
+`deslop`, `PLAN_REVIEW_PASSES`) when the plan had a base, the passes its Review
+and Deslop may record once the run passes. After the lock, once the
 save notes are written, routing writes `assistantWholeChecksQuestionNotice` (**Run the full test suite?**).
 While `assistantAsksWholeChecks` holds (complete, asked, not
 stopped), `assistantNextStep` gives the next step the same headline
@@ -3069,137 +3001,111 @@ once.", the action kind `checks` (Yes), held while an answer runs, and the
 secondary No, greyed out while Yes is. Yes sends
 `WHOLE_CHECKS_YES_MESSAGE` (**Run the full test suite.**) as a new message with `wholeChecks: "run"`:
 admission makes it a direct implementation-stage request on Senior (a Custom
-chat's own agent) with no Router, review, plan or after-plan record, and
+chat's own agent) with no Router, review or plan, and
 `wholeChecks.status` `run`; delivery gives it the `checks` intent
 (`ASSISTANT_WHOLE_CHECKS_INSTRUCTION`: each entry of the project's Verification
 once, the results reported plainly without narrating the process) and
 `assistantWholeChecksInstructions` in place of the workflow's, labels its
 follow-ups **Full test suite**, and `prepareFollowup` continues it as **Continue
 the full test suite.** without running it again. The session has no current
-plan by then and the request carries none (`workPlan`, `afterPlan` null,
-`planInvolved` false), so nothing it is told mentions the finished plan. `answerWholeChecks` carries `passes` to the Yes's request
-only, and `assistantWholeChecksInstructions` then has the turn take Genesis's
-`passes done` for each once every check passes, never while one fails. The
-instruction runs them in the session, never detached, and has every failure
-explained, never called pre-existing or environmental. Its handoff ends the work and saves like any finished
-implementation; complete saves nothing. No is the Continue route's direct POST
+plan by then and the request carries none (`workPlan` null, `planInvolved`
+false), so nothing it is told mentions the finished plan. `answerWholeChecks`
+carries `passes` to the Yes's request only. When that run completes without
+changing a file, routing records them (`recordAfterChecks`, through
+`recordCoveredPasses` in `planReviewCoverage.js`, which calls Genesis's `passes
+done`) only when Git proves the plan's Review and Deslop covered exactly what
+Genesis's own Review and Deslop since their last recorded run would have: each
+pass's last recorded commit leads to the plan's base with only Genesis's record
+files (`genesis/passes.json`, `genesis/passes-added.json`) differing, the source
+holds no change but those files, and HEAD moved on from the commit the review
+left by nothing else (`planReviewCoverage`). A HEAD that advanced without a plan
+proves nothing. The chat then says **Review and Deslop recorded as completed:
+…** or **Review and Deslop stay unrecorded: <reason>**, and the record is saved
+like finished work; a run whose fixes changed files leaves them unrecorded, as
+what it fixed was never reviewed. The instruction runs the checks in the
+session, never detached, and has every failure explained, never called
+pre-existing or environmental. Its handoff ends the work and saves like any finished
+implementation. No is the Continue route's direct POST
 with `reviewAction: "skip-checks"` and the finished request's messageId: it sets
 `declined`, writes **Full test suite not run. Vibe64 won't ask again for
 this plan.**, naming any `passes` that stay unrecorded, and starts no turn. Any other new message ends the question as
 `offered`, with `WHOLE_CHECKS_OFFERED_NOTE` before the person's words, so a
 typed yes runs them. Admission reads the No through `declineWholeChecks` and a new message through
 `answerWholeChecks`; a Yes or No once nothing is asked is refused
-(`vibe64_assistant_routing_whole_checks_not_asked`). The field is optional and
-written only by new requests; an older release reading it ignores it and sees an
-ordinary completed or implementation request, so it needs no state upgrade.
-The Colleague guide `docs/colleague-usage/full-test-suite.md` explains the
-question and its answers to the person.
+(`vibe64_assistant_routing_whole_checks_not_asked`). The Colleague guide
+`docs/colleague-usage/full-test-suite.md` explains the question and its answers
+to the person.
 
-In plan-running chats (Main chat with a chat mode, not a lesson, Fix it or
-generated work), a pass the person asks for joins the plan: `planPassRequest`
-reads the Passes list's fields (`passAction` continue, again or restart with
-`passId`; `passes` with `passRun`; or a pass's own `genesisTask` and `passRun`)
-or typed words (`passesInMessage`; never a steer's). Admission reads Genesis's
-list only for a message that may ask for passes (`readPassRequest`: those
-fields, or words shaped like a typed request); typed words it can't check
-against an unreadable list go as an ordinary message, while the fields are
-refused. Delivery reads it again for the exact titles in the plan guidance of a
-turn that may write Passes; a list it can't read leaves the titles out, and the
-turn goes. `applyPlanPasses` appends the items to the open plan's Passes, or
-writes a small plan of its own, titled after the request, with the notice **New
-plan for the passes you asked for: <title>.** Once the plan is at its Passes
-step the message runs its next pass, read from the plan's one owner
-(`nextFromPlan` in `assistantRoutingPlanPasses.js`), and the plan's Continue
-(`passAction: "continue"`) with no request of the plan waiting, at a plan with
-every pass ticked, finishes it as its last pass's end would
-(`continuePlanPasses`): the message's request is completed at once with no AI
-turn and Continue answers `{ ok: true, delivered: false, status: "complete" }`;
-the save and the whole-checks question follow after the lock, their notices keyed
-by the request's messageId, as it has no turn (`noticeKey`). Before Senior's review, Run again and
-Restart are refused (`vibe64_assistant_routing_plan_passes_not_yet`), as is
-Continue while an item is not built, and an added pass gets a Senior turn that
-says so and runs nothing (`planPassNote`). Continue at the review step (every
-item outside Passes built, `workPlanStep`'s `review`) starts Senior's review of
-the plan instead (`reviewStart`): a review-stage request with `planReview` and
-the plan's Review pass while that is next (`planReviewPass`), on Senior in a
-Senior, Junior or Auto chat, whose message is the review's own, with no words
-of the person's added; Genesis renders the Review pass's task, or none without
-it, as for Vibe64's own review. A Custom chat's Continue stays refused there:
-its one model only reads a plan (`assistantPlanRole`), so its review could
-record nothing. `planPassesView` gives the
-Passes list the open plan's passes and the state of each. Work without a plan, or
-whose plan stays active without Senior's review (a Junior or Custom chat's, or a
-Senior chat's plan not yet built), completes after its handoff and is saved the
-same way.
-A direct implementation turn that reports complete changed only a plan, unless
-Senior completed it; one that ends without reporting is an ordinary reply. A
-direct request's first turn (`directWorkflowInstructions`, implementation
-without a follow-up) is told that an answer, or work that changed no files or
-plan with no decision waiting, reports no outcome and says nothing about saving:
-it skips the plan read and outcome calls, and routing records the ordinary reply
-complete with no Status message. Its follow-up turns always report. Only Senior
-completes an involved plan; Junior and Custom never do, and their handoff
-completes the request with the plan active.
+A pass the person starts is an ordinary request of its own and never joins a
+plan: Run in Passes sends its `genesisTask` with its run (`explicitPass`,
+refused unsent with `vibe64_assistant_routing_pass_unknown` or
+`vibe64_assistant_routing_pass_unavailable`), Run several sends `passes` with
+one `passRun` (`passesRunRequest` in `planPasses.js`: Genesis's request for each
+pass's run, in its Master pass order, one after another in one request), and
+both run in their own Senior turn (a Custom chat's on its own model). A pass
+started outside the plan may only read it. A direct implementation turn that
+reports complete changed only a plan; one that ends without reporting is an
+ordinary reply. A direct request's first turn (`directWorkflowInstructions`,
+implementation without a follow-up) is told that an answer, or work that changed
+no files or plan with no decision waiting, reports no outcome and says nothing
+about saving: it skips the plan read and outcome calls, and routing records the
+ordinary reply complete with no Status message. Its follow-up turns always
+report. Only the plan's Review and Deslop completes an involved plan; Junior and
+Custom never do otherwise.
 
 Work without a plan is not reviewed, deslopped or UI-passed automatically: the
-person asks for those checks from Passes or by typing the request, and they run
-in a small plan of their own. The one automatic turn after implementation is
-Senior's review of the plan, and only when an involved plan is still active
-after Auto's Junior implemented it, or a Senior chat's own plan is built
-(`reviewBuiltPlan`); it runs the plan's Review pass in the same turn while
-Review is the plan's next pass, and no other pass.
+person asks for those checks from Passes or by typing the request, and each
+runs as an ordinary request of its own. The one automatic turn after
+implementation is the plan's Review and Deslop.
 
 The next step above the composer (`assistantNextStep`) is the one place that
 decides whether something waits and what continues it, so the chat shows one
 Continue for one waiting thing, always that word, also when Vibe64 resumes the
 work by itself shortly. Precedence, top wins: a decision (the person's answer
-to the questions the chat shows or a request awaiting their answer, "… needs
-you", with Stop while a request waits for that reply or to go on; Implement plan, "Plan ready" with View plan; the full test
-suite's Yes and No); a step owed once the running answer ends ("Next: Senior
-review, when this answer ends", "It starts by itself.", with Don't start it); a
+to the questions the chat shows or a request awaiting their answer, "Needs
+you: …" ("The assistant needs you" without a stage), with Stop while a request waits for that reply or to go on; Implement plan, "Plan ready" with View plan; the full test
+suite's Yes and No); a step a planned restart owes ("After the restart: Review
+and Deslop", "It starts by itself.", with Don't start it); a
 delivery left unconfirmed ("Did the AI get …?", Check delivery); a request
-waiting for an AI account (`assistantAwaitsAccount`: "… waits for an AI
-account", "It continues by itself once an AI account you can use is set in AI
+waiting for an AI account (`assistantAwaitsAccount`: "Waits for an AI
+account: …", "It continues by itself once an AI account you can use is set in AI
 Accounts.", with Stop while the account can't be used, the chat's own Go to AI
-Accounts being the way there, and "… stopped at 13:32", "The AI account can be
+Accounts being the way there, and "Stopped at 13:32: …", "The AI account can be
 used again.", with Continue once it can); a request waiting to go on (the
-person's Stop: "… paused", "You stopped it. Continue carries it on, or send a
-message to do something else.", or at a plan's pass "Passes stopped at Review
-(deep)", "7 passes left. Continue restarts the passes from Review (deep).", "2 of
-9 done", and at Senior's review "Senior review and Review pass paused"; a `resumeAt`: "Vibe64 continues it at 13:35.";
-otherwise "… stopped at 13:32" with the interruption's reason, or "… waits for
-you"), with Stop while it is unsent; a goal waiting for Continue
+person's Stop: "Paused: …", "Stopped by Ann at 13:32. Continue carries it on, or
+send a message to do something else." (`turnStopSentence` names who stopped it,
+never "you"), at the plan's Review and Deslop "Paused: Review
+and Deslop"; a `resumeAt`: "Stopped: …", "Vibe64 continues it at 13:35.";
+otherwise "Stopped at 13:32: …" with the interruption's reason, or "Waits for
+you: …"), with Stop while it is unsent; a goal waiting for Continue
 (`assistantGoalWaits`: paused, blocked or `usageLimited`, the server's
 `RESUMABLE_GOAL_STATUSES`; in Auto "Choose Senior or Junior to continue it."
-and no action); what runs ("Running Review (deep)", "Pass 1 of 9, then 8 more
-passes." for the plan's pass, otherwise the plan's line), with Stop; the progress Vibe64
-lost track of ("Vibe64 lost track of the assistant"); the plan's passes left
-("Plan: 0 of 9 passes done", "Next: Review (deep), then 8 more passes."), or
-Senior's review of the plan ready with no request working or waiting ("Plan:
-ready for Senior review and Review pass", "Continue starts it.": the request
-that built the plan ended, after a Junior chat, or a new message replaced it;
-the owner, 29 Nov 2026: "I realise that it should start automatically but I
-still think we need a 'start' button there -- what if the user stops it?"); and
-the plan's line or "Plan finished". The work is named as the plan names it
-(`workPlanWork`: the item, Senior review, changing the plan, or the pass with
-its scope). Continue's kind says what it carries on: `continue`, the waiting
+and no action); what runs (the plan's line), with Stop; the progress Vibe64
+lost track of ("Vibe64 lost track of the assistant"); a built plan's Review and
+Deslop ready with no request working or waiting, when the plan's Continue can
+start it (`planContinues`: Main chat outside a lesson and Fix it with AI, no
+goal; "Plan built: ready for Review and Deslop", "Continue starts it.": the
+request that built the plan ended without reporting it finished, or a new
+message replaced it; the owner, 29 Nov 2026: "I realise that it should start
+automatically but I still think we need a 'start' button there -- what if the
+user stops it?"); and the plan's line or "Plan finished". The work is named as
+the plan names it (`workPlanWork`: the item, Review and Deslop, or changing the
+plan). Continue's kind says what it carries on: `continue`, the waiting
 request's own (`reviewAction: "retry"`); `goal` (`changeGoal("resume")`);
-`passes` (`planAction("continue")`, which starts Senior's review at the review
-step, in the routing workflow above, and which admission turns into a waiting
-pass request's own Continue when one waits, in Passes below); and `lost`
+`plan` (`planContinue` in `useVibe64Passes.js`, `passAction: "continue"`, which
+starts the plan's Review and Deslop at a built plan, or goes on with an
+implementation the person paused, in the routing workflow above); and `lost`
 (`continueConversation`, which sends "Continue." as the person's message, or
 keeps a draft or attachments for review instead). The
 secondary action stops the waiting work starting by itself: Stop
 (`skip-review`), or Don't start it (`cancel-routing`, which stops only the
-owed request) for a step owed once the answer ends. The composer's Stop stops
+owed request) for a step a planned restart owes. The composer's Stop stops
 that answer and the owed request with it (`interruptAgentTurn` in
 `serviceAssistant.js`). What runs, and work waiting for the person's reply, has
 Stop too (the owner, 29 Nov 2026: "we STILL need one here"), which ends it
 instead of answering it: the chat's `stopNextStep` is the composer's own Stop
 (`requestAgentInterrupt`) while an answer runs, otherwise the waiting work's
-Stop; both reach that one server Stop. Stop at a plan's pass quits its passes:
-the stopped request starts none by itself, and Continue restarts them from the
-plan's first pass not ticked. Pressed, Stop shows "Stopping…" and stays
+Stop; both reach that one server Stop. Pressed, Stop shows "Stopping…" and stays
 focusable (`v-pending`); refused, "It did not stop. Try Stop again." shows beside
 it. A pressed
 action shows "Continuing…", "Starting…" or "Checking…"; a held one says when it
@@ -3208,33 +3114,27 @@ your message is sent", "… once your spoken message is sent").
 
 The plan's line (`workPlanStatusLine`), which the next step and the problem
 report read, comes from the plan itself: the plan summary's `step`
-(`workPlanStep`: implementing the first item not built, Senior review, with
-the plan's Review pass while that is its next pass ("Plan: Senior review and
-Review pass", one step, until the items and the Review item are ticked; a
-request already running that Review as its own pass reads as that pass), the
-next pass and its place among the plan's passes, or completed), unless the
+(`workPlanStep`: implementing the first item not built, its Review and Deslop
+once every item is built, or completed), unless the
 chat's routing request waits for the person's answer or shows questions (needs
 you, with their number), or otherwise waits. Only a stopped request (the
 person's Stop) reads as paused; any other waits ("Waiting: …"). Either line
 first says what waits: the item ("Paused: item 2 of 6, Replies join their
-thread"), Senior review, changing the plan, or the pass with its Passes item's
-scope (the step's `scope`: "Waiting: UI pass (whole app)"), then "Send a
-message to go on": it never names an action, which the next step shows. It
+thread"), Review and Deslop or changing the plan, then "Send a message to go
+on" ("Choose Continue to go on" for a plan the person paused): it never names
+an action, which the next step shows. It
 never says whose turn runs meanwhile: a message the person sends replaces a
 waiting request, or joins the running turn as a steer, so a turn running beside
 one is not a request of theirs. A title its author ended with a full stop keeps
 one where the line goes on after it (`workPlanTitleInText`), as does the
-completed plan's archive notice. Senior
-review reads as such only while a request is working; with nothing running it
-(a Junior chat's built plan, say) the line says it is ready for Senior review and
-asks the person to ask Senior, as the problem report and a chat whose next step
-has no plan Continue (a goal active, or a Custom chat) show it; any other next
-step reads "Plan: ready for Senior review" with the plan's Continue. The plan
+completed plan's archive notice. "Plan:
+Review and Deslop" reads as such only while a request is working; with nothing
+running it the line reads "Plan: built, ready for Review and Deslop", and the
+next step offers the plan's Continue where it can start it. The plan
 viewer exposes that step from its summary read, which reloads on every plan
 change. While files changed since the plan's last update the line ends with
 that count ("· 12 files changed since the plan's last update"), never with the
-minutes, so the live status is not read out again as the clock moves; at the
-plan's passes the next step's "Next: …" line carries the count instead.
+minutes, so the live status is not read out again as the clock moves.
 
 How current an active plan is rests on facts only (`planSourceChanges`): a
 source state is each repository's HEAD (the session's source and each connected
@@ -3276,80 +3176,27 @@ into "Updated 47 min ago · 12 files changed since", which the viewer shows
 beside the plan's progress, out of its live region, and exposes for the status
 line; its minutes move on every 30 s.
 
-The plan check (`assistantPlanCheck`, `createAssistantPlanCheck`): delivery of a main chat turn that may
-tick an active plan (Senior's, Junior's or Senior's review, from
-`assistantPlanRole`; never a pass, a task, a Custom chat or a conversation turn,
-which may tick the plan but is not asked to)
-reads the plan's revisions, its record and the source state while the turn's
-selection is prepared, and keeps them in memory by request key and message
-(`planCheckTurns`). A Save, Update or Save recovery that held the session's
-lock while the AI worked (`writesWhileAssistantWorks.hold`) tells routing as it
-ends, before the lock goes (`onEnded`), and each of the session's kept starts
-reads the source again (`restartPlanCheckStarts`), so a Save's commit or the
-work Update brought in never reads as the turn's change; what the turn changes
-after it still does. When that turn completes, unless the person stopped it, a
-goal is active, its request is not implementing the plan (`planInvolved`:
-Implement plan, a plan's pass, Vibe64's own handoff of it, or an outcome the
-AI reported on the plan; a question or a fix the person asked for while a plan
-is active is not), or a restart or disconnected schedule lost the start,
-routing compares (a turn that ended asking the person is compared too): the
-same active plan, Progress and record, and changed files, send one follow-up
-(`preparePlanCheck`) to the same AI in the same stage before anything else
-follows. It is Vibe64's note
-(`vibe64Note`, shown as Vibe64's system row) whose display gives the file count
-and whose message names up to five files and asks the AI to walk the checklist
-item by item, not only the item it was on, half-tick what is built, record
-Progress or run `plan checked`, says that Senior's review, the plan's passes and
-Save are Vibe64's next steps and never a question for the person, asks it to
-ask any other question again, then stop; it renders planning's instructions
-(manage the plan, change no application files), no Genesis task and no workflow
-outcome instructions. Its own turn gets no check. When it ends, an outcome the turn before it reported stands for it
-(rebound to its turn, with the plan's revisions as the check left them when the
-plan's scope is unchanged), and the request settles as it would have. A check
-that never left settles the request at once; one that may have reached the AI
-waits as an uncertain delivery.
-
-A turn that gets no check (the check's own included) may then move the plan on
-(`reviewBuiltPlan`): a completed, unstopped implementation turn on the active
-plan (the request implements it, or the turn changed the plan's revision), Auto
-Junior's (`assistantPlanCompletionFollows`) or a Senior chat's own, that would
-stop the plan, because it reported wait, reported nothing, asked the person or,
-in a Senior chat, reported its work finished (handoff, which would end the
-work there) or Done short of the plan's passes, goes on with
-Vibe64's own `handoff` outcome (`vibe64: true`) when every item outside Passes
-is built or the check's turn left the plan, Progress and record exactly as the
-check found them (`state.planCheck` keeps them). A reported continue stands, as
-do Auto Junior's handoff, which Senior's review follows by itself, a Senior
-chat's handoff or Done that reached the passes, and a Done that completed the
-plan; an active goal keeps its own flow, a stopped turn runs nothing after it,
-and an item still open with a question waits for the person as before. So a
-Senior chat's built plan starts Senior's review by itself whatever its
-implementation turn reported, short of continue, and on every AI engine alike:
-the rule reads the request, its reported outcome and the plan, never the engine. Routing skips the wait for the person's answer for Vibe64's
-own handoff, which then runs as Junior's would: a Senior chat's plan already at
-its passes goes on to them (`planFinishedDuringRequest`); otherwise the review
-stage is Senior's review of the plan (on Senior in a Senior chat too, which
-`planReview` marks: `ASSISTANT_PLAN_COMPLETION_MESSAGE` with no Genesis review
-task, or, while the plan's next pass is its Review, `assistantPlanReviewMessage`
-running that pass in the same turn, as in Auto). It verifies and ticks every item, takes the question the turn asked as
-its own, and asks what can't be proven in the session as numbered Needs you
-questions with a recommended answer, in its reply and in Progress; whether to
-run the passes or save is never one. A Senior chat's review that ends without
-reporting moves on as its implementation turn would, once it ticked the Review
-item too when it ran that pass. A Junior chat runs no
-Senior turn, so its built plan waits for Senior.
+Nothing checks the plan at a turn's end: there is no plan check and no
+follow-up note asking the AI to walk its checklist. The plan guidance
+(`workPlanInstructions`) tells every role to keep the marks and Progress current
+itself, the last item too before its turn ends, and an implementation turn that
+stops short of reporting the plan finished leaves it where it is: the next step
+then reads "Plan: built, ready for Review and Deslop" once every item is built,
+and the plan's Continue starts it. A Junior chat's turn reports the plan
+finished like any other in Main chat's own requests (`reviewsPlan`), so its
+built plan goes on to the plan's Review and Deslop on Senior too.
 
 Every workflow turn's instructions (`assistantWorkflowInstructions`, composed
 by routing delivery for Auto and direct chats alike) end with how the turn ends
 (`assistantWorkflowEnding`). Auto's Junior implementing an involved plan
-(`assistantContinuationInstruction`, from `assistantPlanCompletionFollows`), or
-implementing while the plan it found at admission is active, which only its
-outcome can say it involved, is
+(`assistantContinuationInstruction`), or implementing while the plan it found at
+admission is active, which only its outcome can say it involved, unless the
+person has the plan paused (`planPaused`), is
 told that after a continue or handoff the piece of work continues automatically,
 so its final reply reports what changed and what was verified without asking the
 person to try, publish or deploy the work or offering next steps. Every other
-turn keeps its normal ending, and a plan's pass gets its own pass instructions
-in place of the workflow instructions. Save is not a turn, so it adds no such line. Then every workflow turn hears how the
+turn keeps its normal ending, and a pass the person starts gets its own pass
+instructions in place of the workflow instructions. Save is not a turn, so it adds no such line. Then every workflow turn hears how the
 work is saved (`assistantSaveInstruction`), from the same `autoSave` switch the
 automatic save reads (`savesAutomatically`): with it on, the agent saves each
 finished and checked stage itself with `vibe64-helper session save` (after
@@ -3361,14 +3208,14 @@ Senior's plan guidance
 (`workPlanInstructions`) says unfinished review reports continue through the
 workflow outcome command only in Auto's turns that report an outcome
 (`autoOutcome`: planning, implementation and review), never in Auto
-conversation or direct chats. Every claim that Vibe64 runs a plan's passes is
-true where it is made: the guidance says they run once Senior's review ends with
-every item outside Passes ticked, and the Review item when it ran that pass,
-and reports complete; a direct chat's outcome
-instructions tell only a Senior chat's agent in Main chat's own requests
-(`afterPlan`) that its turn starts them, and Junior and Custom chats that theirs
-never do; and a goal's or lesson's request, which never starts them
-(`passesRun` false), is told they wait for a later Main chat request.
+conversation or direct chats. Every claim about what follows a plan is true
+where it is made: the guidance says a plan has no Passes section, that only its
+implementing turn's report of every item built starts its Review and Deslop,
+and that nothing else starts at a turn's end; a direct chat's outcome
+instructions (`directWorkflowInstructions`) tell a request that reviews its plan
+(`reviewsPlan`) that its report starts the plan's Review and Deslop, and any
+other (a goal's, a lesson's, Fix it with AI's) that the person's Continue starts
+it; and every turn is told never to start a pass on its own.
 
 The admitted agent uses the existing authenticated session-helper socket's
 `plan read` and `plan outcome` operations. The read supplies exact request/turn/stage
@@ -3378,16 +3225,15 @@ instruction, Auto's and a direct chat's alike, says the outcome only informs
 Vibe64: the person sees the final response, never reasoning or tool calls, so
 the complete reply, including any question, goes there. The owner checks
 captured actor/access, active native turn and both involved plan revisions. Planning
-can continue or wait; in Auto only Senior can complete. A direct chat's Senior
-completes an involved plan it verified, and its agent completes implementation that changed no files
+can continue or wait; in Auto only Senior can complete. Only the plan's Review
+and Deslop completes an involved plan, and a direct chat's agent completes implementation that changed no files
 and involves no plan; the server still accepts that complete from a first turn
 that only answered, which then keeps its Status message. When Senior completes, an involved plan must first be
 explicitly completed through its existing lifecycle operation.
 
 After the exact native turn succeeds, continue retains role/stage; handoff moves
-Junior's implementation of a plan to Senior's check of it, Senior's saved substantial in-scope rework back to
-Junior, and otherwise ends the work. The passes after a plan
-and save are separate choices. Real blockers wait; accepted steering invalidates an older outcome
+a plan reported finished to its Review and Deslop, that review's saved substantial in-scope rework back to
+the implementation, and otherwise ends the work. Save is a separate choice. Real blockers wait; accepted steering invalidates an older outcome
 and retains the running role; once the steered turn reports again and succeeds, it
 advances, completes and saves as an unsteered turn would. Stop prevents late work. Failed/interrupted turns,
 missing outcomes, changed plans and missing final-explanation proof remain waiting.
@@ -3419,12 +3265,12 @@ consuming the composer draft, and supplies the existing planRevision contract.
 That explicit input chooses implementation deterministically (Junior unless the
 message explicitly addresses another role), instead of invoking Router. The
 normal coordinator rechecks the active plan revision before dispatch and retains
-admission, deduplication and Senior's review of the plan. It replaces an unsent
+admission, deduplication and the plan's Review and Deslop. It replaces an unsent
 planning continuation, never bypasses uncertain delivery, and changes no saved
 state format. Merely continuing planning cannot approve implementation.
 
 Only after the exact completing turn's successful native completion and final assistant
-explanation, and the passes after a plan, does the owner archive its explicitly completed Plan/Progress pair.
+explanation does the owner archive its explicitly completed Plan/Progress pair.
 Archival failure retains the completed current artifact and truthful manual recovery.
 An obsolete callback cannot archive a different plan. No checklist-based completion
 or history replay is introduced. The numbered `20261010-assistant-workflow` stopped-
@@ -4159,8 +4005,9 @@ records the original engine and native thread before delivery. An uncertain
 delivery requires admission inspection before any other action. An
 accepted record cannot be claimed again or rebound to another thread. These
 store operations do not themselves contact the assistant. The terminal service
-uses the ordinary routing coordinator for generated Junior work, with no pass after a plan
-off and unchanged chat preferences. It resolves the submitting actor's effective
+uses the ordinary routing coordinator for generated Junior work, which never
+starts a plan's Review and Deslop, with unchanged chat preferences.
+ It resolves the submitting actor's effective
 Junior destination, including ordinary history changeover.
 Its internal pre-send callback claims the domain receipt before native inference;
 both transitions use the existing main assistant write lock. Before the first
@@ -4268,15 +4115,13 @@ not hide them, and nothing is offered while that reply is being written. A
 workflow turn that ends with such questions waits for the person's answer
 (`awaitingAnswer`), reading the same questions from the saved tail since the
 person's latest message, which holds every message the lookback can reach.
-The person's next message is a new request that Router routes, except after a
-plan's pass or Auto's Senior review of a plan that waits for them (a question,
-or a reported wait): admission's `waitingForReply` sends it straight back to
-that step on Senior. A review reply (`reviewReply`) is Senior's review of the
-plan with the person's message first and the review's own request after it, and
-renders no Genesis review task, unless the review runs the plan's Review pass
-(`planReviewPass`, decided again at admission): then Genesis's Review request
-follows last and the turn renders that pass's task. Its complete moves the plan
-on to its passes.
+The person's next message is a new request that Router routes, except after
+the plan's Review and Deslop that waits for them (a question, or a reported
+wait): admission's `waitingForReply` sends it straight back to that step on
+Senior. A review reply (`reviewReply`) is the plan's Review and Deslop with the
+person's message first, Vibe64's note that it replies to the review, and the
+review's own message after it, Genesis's Review and Deslop requests last. Its
+complete finishes the plan.
 Numbered question labels and their suggested choices use the shared inline
 Markdown renderer, preserving bold text, code, and links without interpreting
 raw HTML. Their file links use the same source-editor navigation as prose.
@@ -5615,46 +5460,43 @@ escaping. The original lifecycle tests now use the actual shared schema validato
 A follow-up's delivery refuses a step decided before something else reached the chat: a turn still running
 (`vibe64_assistant_routing_turn_active`), a pending question or approval (`_question_pending`), or a conversation or
 plan changed since the step was prepared (`_continuation_changed`, which compares the five latest visible messages
-the follow-up recorded). That protection stays: a step is never delivered over something newer. What changed is what
-a refusal of an automatic step means. Each automatic caller (the turn end's next step, Senior's plan handoff, a plan's
-passes, and through `oweRefusedStep` an interrupted turn's resume) hands its refusal to `settleRefusedStep`
-([assistantRoutingOwedSteps.js](../../../packages/vibe64-terminals/src/server/assistantRoutingOwedSteps.js)), and for
-these three the request waits with its step unsent and marked `followup.owed`, and its notice says the step starts by itself once the
-current turn ends. A refusal by the step's AI account before anything was sent (`ACCOUNT_REFUSALS` in
-turnInterruptions.js: not connected or signed out, Claude Code's own sign-in refusal, another person's, the engine's
-account fence) waits for an account instead: `settleRefusedStep` marks the follow-up `awaitsAccount`, which
-`waitsForAccount` reads, and its error is the refusal followed by "Vibe64 starts this step once an AI account you can
-use is set in AI Accounts." The account-set sweep's `continueAfterAccountSet` then hands it, under the session's lock,
-to `continueAfterAccount`, which clears the mark, owes the step and decides it again at once through `continueOwed`, as
-the person it ran for; refused by the account again, it is marked again. Any other refusal (Stop, a changed
-orchestrator or connection, admission, helper cleanup, an engine refusing delivery, which is no proof that another turn
-came first) still waits for the person, as before; an attempted step (`attemptedMessageId`) is never owed or marked, so
-nothing is sent twice.
+the follow-up recorded). That protection stays: a step is never delivered over something newer. Each automatic caller
+(the turn end's next step, the plan's Review and Deslop, Senior's plan handoff, and an interrupted turn's resume) hands
+its refusal to `settleRefusedStep`
+([assistantRoutingOwedSteps.js](../../../packages/vibe64-terminals/src/server/assistantRoutingOwedSteps.js)). A step
+is owed (`followup.owed`) only in two cases. A planned restart's refusal (`PLANNED_RESTART_REFUSAL_CODE`,
+`oweRefusedStep`) leaves it owed, decided again once when the restart window ends without a restart (`decideOwed`,
+from `servicePlannedRestart.js`) or at the restarted server's recovery. A refusal by the step's AI account before
+anything was sent (`ACCOUNT_REFUSALS` in turnInterruptions.js: not connected or signed out, Claude Code's own sign-in
+refusal, another person's, the engine's account fence) waits for an account instead: `settleRefusedStep` marks the
+follow-up `awaitsAccount`, which `waitsForAccount` reads, and its error is the refusal followed by "Vibe64 starts this
+step once an AI account you can use is set in AI Accounts." The account-set sweep's `continueAfterAccountSet` then
+hands it, under the session's lock, to `continueAfterAccount`, which clears the mark, owes the step and decides it
+again at once through `continueOwed`, as the person it ran for; refused by the account again, it is marked again. Any
+other refusal (another turn or message that came first, Stop, a changed orchestrator or connection, admission, helper
+cleanup, an engine refusing delivery) waits for the person's Continue; an attempted step (`attemptedMessageId`) is
+never owed or marked, so nothing is sent twice.
 
-`continueOwed` decides an owed step again, under the session's lock: at once for a changed conversation (the turn
-that changed it has ended), at the end of any later Main chat turn (`afterTurn` checks for an owed step before its
-own-turn guards), and at the recovery of a server that started after the one that left it (`reconcile`; within one
-run a turn's end decides it, so opening a session never does). With a turn running, a question or approval pending,
-or a goal active, the step stays owed. Otherwise it reads the user turns after `followup.lastUserMessageId`, the
-latest user message when the step was prepared: a message of the person's own among them (anything but another
-session's received message and Vibe64's own notes and follow-ups), or not knowing what came after, holds the step for
-the person's Continue; so does an answer since that asks something. A plan the step no longer fits (Senior's review
-fits any active plan whose every item outside Passes is built; other steps need the plan unchanged) waits for a new
-request. A step that goes ahead records the conversation and plan as they are now (`refreshFollowup`) and is
-delivered through the same checks, so anything newer still refuses it, which leaves it owed again.
+`continueOwed` decides an owed step once, under the session's lock, never at a later turn's end (`afterTurn` decides
+nothing but the ended turn's own request). With a turn running, a question or approval pending, or a goal active, the
+step loses its mark and waits for the person's Continue. Otherwise it reads the user turns after
+`followup.lastUserMessageId`, the latest user message when the step was prepared: a message of the person's own among
+them (anything but another session's received message and Vibe64's own notes and follow-ups), or not knowing what
+came after, holds the step for the person's Continue; so does an answer since that asks something. A plan the step no
+longer fits (`followupFitsPlan`: the plan's Review and Deslop fits any active plan whose every item is built, or the
+plan it was decided on; other steps need the plan unchanged) waits for a new request. A step that goes ahead records
+the conversation and plan as they are now (`refreshFollowup`) and is delivered through the same checks.
 
 A next step the server's recovery prepares for a turn an earlier server sent and never saw end (`recovered` and not
-`live` in `afterTurn`, `continueWithSeniorPlan` and `continuePlanPasses`: a restart cut off its scheduling) was never
+`live` in `afterTurn`, `startPlanReview` and `continueWithSeniorPlan`: a restart cut off its scheduling) was never
 sent, so `continueRecovered` makes it owed and decides it at once with `continueOwed`, its anchor the ended turn's last
 user message (its own message, then the steers in its accepted steering that follow it; `turnLastUserMessageId`), so
 anything the conversation gained after that turn counts as having come since. A temporary chat's waits for Continue.
 
 Another session's message admitted while the request owes its step (`passesOwedStep` in
-[assistantRoutingAdmission.js](../../../packages/vibe64-terminals/src/server/assistantRoutingAdmission.js): the turn
-that came first ended, and the step's decision waits for the lock the message holds) is not the person's word, so it
-never replaces the step: it is dispatched as written, as its own turn on the session's Main AI selection, without
-Router, as it would have joined that turn a moment earlier, and the step is decided again when it ends. A message of
-the person's own still replaces it.
+[assistantRoutingAdmission.js](../../../packages/vibe64-terminals/src/server/assistantRoutingAdmission.js)) is not the
+person's word, so it never replaces the step: it is dispatched as written, as its own turn on the session's Main AI
+selection, without Router, and the step stays owed. A message of the person's own still replaces it.
 
 The person's Continue of a waiting follow-up also records the conversation as it is now before delivering: their
 Continue is newer than anything the chat holds; it still refuses a plan the step no longer fits, letting an
@@ -5666,10 +5508,9 @@ step and interrupts the answer running before it, so one Stop ends both; the nex
 The turn end itself is never lost to a busy lock: in Main chat, `exclusiveAtTurnEnd` queues again for the session's
 lock after the usual wait, until it runs or routing closes, as `exclusiveAfterWrites` already did behind a Save or
 Update, so no page has to reconcile the session for the request's next step to start. The chat's next step reads
-"Next: Senior review, when this answer ends" and "It starts by itself." (or the item or pass; "Senior review and
-Review pass" for a review that runs the plan's Review, as the owed notice, in its Details, names it too) for an owed
-step that is not stopped, and the plan's line "Plan: Senior review starts when this answer ends".
-Focused evidence: `assistantPlanReviewOvertaken.test.js`, `planStatusLine.unit.test.js`,
+"After the restart: Review and Deslop" (or the item) and "It starts by itself." for an owed step that is not
+stopped, and the plan's line "Plan: Review and Deslop starts after the restart".
+Focused evidence: `assistantOwedStepStop.unit.test.js`, `planStatusLine.unit.test.js`,
 `assistantNextStep.unit.test.js`.
 
 ## Source-less learning uses the same native Main owners
@@ -6122,8 +5963,8 @@ zone, Codex's "try again at 3:30 PM" on the server's clock, Claude Code's older
 "|<epoch>"; `resetAt`, taken from an hour before the end to 31 days after it)
 `LIMIT_RESET_MARGIN_MS` after that reset, as a goal at its limit waits, its
 entry reading "The limit resets at <time>; Vibe64 resumes it then." (with the
-day when the reset is more than 12 hours after the stop) and the next step "…
-waits for the usage limit"; a usage limit with no reset named, or any other
+day when the reset is more than 12 hours after the stop) and the next step
+"Waits for the usage limit: …"; a usage limit with no reset named, or any other
 error, is never resumed. While the latest interruption's limit holds (its
 `resetAt` is still to come), a turn that ends because its conversation no
 longer fits the context ("Prompt is too long", Codex's "ran out of room in the
@@ -6529,16 +6370,20 @@ its last completed run in the project, `runs`, the runs Genesis offers for it
 now, `sinceBase`, the request for the changes since a base commit and its deep
 form (null when the pass can't run), and `unavailable` (`listGenesisPasses`, Genesis's `inspectPasses` for that
 source and the session's connected copies, through `listSessionPasses`, contract `genesis.passes.v1`). A pass's own last
-step records its run with `genesis passes done <id>`, in a plan the turn the
-person's Yes to the whole-project checks starts; Vibe64 never writes that
-record and reads it only through Genesis's list;
+step records its run with `genesis passes done <id>`; Vibe64 writes that record
+only for a plan's Review and Deslop, through Genesis's own `passes done`
+(`recordGenesisPassDone`, from `recordCoveredPasses` in `planReviewCoverage.js`),
+and reads it only through Genesis's list;
 a malformed record fails the list (`PASS_RECORD_INVALID`), and the Passes list
 shows that error with Retry instead of an empty list.
 Each run is Genesis's: an `id`, a `label` such as `Whole app` or `Since last
 completed (abc1234, 42 commits)`, and the `request` it sends. Genesis decides
 which runs a pass has, what each covers and that only those requests record the
-pass; the list shows one button per run, with Genesis's label, and nothing
-else. The Genesis serving the project decides which passes it can run: Vibe64's
+pass. The list (`Vibe64PassesMenu`) is compact: one line per pass with its
+title, when it last completed, an info button that opens its description (and
+why it can't run, or that it runs only when named), and one small button per
+run, labelled Whole, Since last or Deep, whose tooltip is Genesis's label;
+nothing on the line wraps. The Genesis serving the project decides which passes it can run: Vibe64's
 own for every project, whatever `genesis-compiler` its source declares, which
 runs every pass, and only for Genesis's own source repository that source. When
 it cannot run one, that pass's `unavailable` says why and its `runs` are empty,
@@ -6549,43 +6394,42 @@ Genesis's reason (`vibe64_assistant_routing_pass_unavailable`). A typed bare
 Deslop or UI pass is Genesis's task over the agent's own changes and is not
 refused this way.
 A `deep` run also carries `files` and `lines`, the project's own source it
-reads, which its label shows; the list adds one line under such a pass saying it
-takes much longer and uses far more of the AI's allowance, and a suggestion
-shows only the pass's other runs. The list's `master` carries only Genesis's pass
-order (`master.passes`). Several passes, listed last, has a tick box for each
-pass in that order, none ticked when the list opens, and Whole app, Since last
-completed (only when every ticked pass offers it) and Deep; a run sends
-`passes` (the ticked ids, in order) and `passRun` with a message such as
-**Run Security pass, Data pass and Deslop deeply.** (`seriesMessage` in
-`useVibe64Passes.js`), and the passes join the plan as described with the
-routing workflow. With a plan open the list starts with **This plan's passes**,
-the state of each (`planPassesView`), and Run <title> again and Restart from the
-first pass, which send `passAction`; while passes are left it says **Continue is
-above the message box.** The plan's Continue is the next step's (kind `passes`):
-while the plan is at its passes with any left, or at Senior's review of it
-outside a Custom chat, in a chat whose plans run their passes (`chatRunsPlanPasses`: Main chat with a chat
-mode, outside lessons and Fix it) and with no goal active, the next step reads
-the list's progress (`planProgress`: done, total and left; **Plan: 1 of 9 passes
-done**, **Next: Security pass (the plan's changes), then 7 more passes.**, or
-**Plan: ready for Senior review** and **Continue starts it.**) and its Continue
-calls the list's `planAction("continue")`; nothing more is stored. During a goal
-the list says **A pass can't start during a goal. Continue it above the message
-box, or cancel it in Goal, first.** A `passAction: "continue"` (the next
-step's, or Colleague's) that arrives while a resumable request of the plan's
-passes, or Senior's review with its Review pass, waits continues that request as
-its own Continue does (`continueRequest` in `assistantRoutingContinue.js`, which both take): the
-same messageId, its account wait and Senior's plan-review message kept, rather
-than saving it stopped and starting a new request. Several passes is never suggested.
+reads, which its tooltip shows; one note under the list says Deep reads every
+file, much slower and with far more of the AI's allowance. The list's `master`
+carries only Genesis's pass order (`master.passes`). Run several…, a closed
+section after the list, has a tick box for each pass in that order, none ticked
+when it opens, and Whole app, Since last (only when every ticked pass offers it)
+and Deep; a run sends `passes` (the ticked ids, in order) and `passRun` with a
+message such as **Run Security pass, Data pass and Deslop deeply.**
+(`seriesMessage` in `useVibe64Passes.js`), one request of its own that never
+joins a plan. Review and Deslop show **Mark done** when the read's `markDone`
+says a finished plan's Review and Deslop covered them exactly
+(`planReviewCoverage`); it posts their ids to `POST
+/sessions/:sessionId/passes/done` (`markPassesDone` in `projectPasses.js`, through
+`recordCoveredPasses`), which refuses, before any write, any other pass
+(`vibe64_plan_review_pass_unknown`) or one not covered
+(`vibe64_plan_review_not_covered`, with the reason) or any request while the AI
+works (`vibe64_plan_review_assistant_working`), runs under the session's
+agent-write lock, and leaves Genesis's record files for Save to commit. The
+proof remembers each pass it recorded and is used up only once both are, so
+marking one leaves the other offered. The plan's Continue is the next step's (kind `plan`),
+never the list's. During a goal the list says **A pass can't start during a
+goal. Continue it above the message box, or cancel it in Goal, first.** A
+`passAction: "continue"` (the next step's, or Colleague's) that arrives while
+the plan's Review and Deslop waits continues that request as its own Continue
+does (`continueRequest` in `assistantRoutingContinue.js`, which both take): the
+same messageId, its account wait and its review message kept, rather than
+saving it stopped and starting a new request. Run several is never suggested.
 The session's `passes` read adds the commits on the session's source since each
-`lastRun` (`git rev-list --count`), and the list shows `Last completed: <date>` or
-`Never completed`. A run's button sends that run's
+`lastRun` (`git rev-list --count`), and the list shows `Last: <date> · <n>
+commits since` (`lastRunLabel`) or `Never completed`. A run's button sends that run's
 `request` verbatim with `genesisTask` set to the pass's id and `passRun` through
 the ordinary Main chat send, so it shows as the person's message, Stop pauses
 it, and admission refuses it while a turn runs or a goal is unfinished. Admission
-accepts only a pass Genesis lists for the session's source; in Main chat it
-joins the plan's Passes, and in a lesson, temporary chat or Fix it it runs in its
-own Senior turn with Genesis's composed prompt for that task, Deslop and the UI
-pass included.
+accepts only a pass Genesis lists for the session's source and runs it as a
+request of its own, never joining a plan, in its own Senior turn (a Custom
+chat's on its own model) with Genesis's composed prompt for that task, Deslop
+and the UI pass included.
 
 Vibe64 picks each pass's interval from Genesis's `recommend.when` hint
 (`PASS_INTERVALS` in `projectPasses.js`: after-change 7 days and 20 commits,
@@ -6594,15 +6438,15 @@ runs only when named has none and is never due). A pass is due once its interval
 its `lastRun` and its commits since then reach the interval's commits; a pass
 that never completed needs only the commits, counted over the whole history. Of the passes
 due, one that never completed comes first, then the most overdue for its interval,
-with Genesis's order breaking ties; it is suggested above the composer while the
-chat is idle, has no draft and no goal, and while no open plan has passes left
-(`recommendation` is null then, whatever the read picked): those are the plan's
-next step, shown by the next step above the composer instead. The project's `settings/pass-suggestions.json`
+with Genesis's order breaking ties; it heads the list with Run (its run since
+its last completion when it has one, otherwise the whole app), Later and
+Dismiss, and is suggested above the composer too (`Vibe64PassSuggestion`) while the
+chat is idle, has no draft and no goal. The project's `settings/pass-suggestions.json`
 holds only the suggestion's state: Later snoozes it for seven days, and Dismiss
 hides it until a `lastRun` later than the dismissal. The suggestion offers the
-pass's runs as the list does and never starts one itself. Besides a run's
-button and typed requests, only a reviewed plan starts passes: each pass's After
-a plan tick and, where it has `sinceBase.deep`, Deeply tick choose the Passes
-items a new plan starts with, which send Genesis's `sinceBase` requests (the
-changes since a base commit), never a run Genesis records. Team members, whose messages wait for approval, get neither the list nor
+pass's runs but Deep and never starts one itself. No pass ever runs
+by itself: only a run's button and a typed request start one. A finished plan's
+Review and Deslop sends Genesis's `sinceBase` requests for those two passes (the
+changes since the after-plan base), recorded only as the coverage proof above
+allows. Team members, whose messages wait for approval, get neither the list nor
 suggestions.

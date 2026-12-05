@@ -842,6 +842,21 @@ Owns each Main turn's count of its repeated shell commands
 that clearly reruns too much tells its AI once through Main chat's note and
 shows the person its numbers when it ends, never stopping or slowing a command.
 
+Owns Main chat's request routing and plan workflow (`assistantRouting*.js`, with
+the shared rules in Session runtime's `assistantRouting.js` and
+`assistantFinishing.js`): Router, Auto's and the direct chats' reported
+outcomes, the plan's steps (Implementation, then the one step Vibe64 starts by
+itself, the plan's Review and Deslop, which alone completes a plan), the steps a
+planned restart or an AI account's wait leaves owed, the plan's finish
+(`assistantRoutingPlanFinish.js`: archive, automatic save) and the question
+about the full test suite. Owns the chat's Passes list (`projectPasses.js`:
+Genesis's passes and runs, each run an ordinary request; the suggestion's Later
+and Dismiss in the project's `settings/pass-suggestions.json`; Mark done) and the
+Git proof (`planReviewCoverage.js`, kept in the session's `plan_review_coverage`
+metadata through the Runtime session store) from which Vibe64 records a finished
+plan's Review and Deslop as completed through Genesis's own pass record, which
+Genesis owns.
+
 ### Source
 - Directory `packages/vibe64-terminals`
 
@@ -957,22 +972,6 @@ composition shared with composing applications; production package pins stay sep
 
 ### Program
 - `genesis/program/operations/runtime-release.md`
-
-### Data owned
-- Nothing.
-
-### Data used
-- Nothing.
-
-## `scripts` Maintenance scripts
-
-Performs build, release and maintenance operations.
-
-### Source
-- Directory `scripts`
-
-### Program
-- Nothing.
 
 ### Data owned
 - Nothing.
@@ -1144,6 +1143,10 @@ Provides the sole Vibe64 boundary to Genesis’s project contracts, prompts and 
 Genesis owns the portable explanation grammar, explicit directory ownership, Program membership and required main source. This package does not generate a competing subsystem list. Execution and application services implement the operation recipes; Genesis descriptions are explanatory evidence rather than runtime instructions.
 Its agent specs (`./server/agentSpecs`) print each section's grammar from the
 parsers' own entry tables for `vibe64 spec`.
+It is Vibe64's one reader of Genesis's passes and their committed record of runs
+(`listGenesisPasses`), and its one writer of that record (`recordGenesisPassDone`,
+Genesis's own `passes done`), which Terminals calls only when it proves a
+finished plan's Review and Deslop covered a pass's changes.
 The boundary validates Connected development declarations with the existing
 Workspace setup command grammar. It returns an exact recipe identity; it does
 not allocate source, run treatment commands or certify source consumption.

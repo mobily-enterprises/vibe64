@@ -211,8 +211,8 @@ describe("Vibe64 direct session view", () => {
     let finish;
     const props = { sendAgentMessage: vi.fn(() => new Promise(resolve => { finish = resolve; })),
       conversationRuntime: { continueWorkflow: vi.fn(async () => ({ ok: true })) } };
-    // The plan's passes and the lost-progress Continue the chat's next step also reaches.
-    const passes = { planAction: vi.fn(async () => true), error: vue.ref("") };
+    // The plan's Continue and the lost-progress Continue the chat's next step also reaches.
+    const passes = { planContinue: vi.fn(async () => true), error: vue.ref("") };
     const continueConversation = vi.fn(async () => {});
     const action = new Function("routingRequest", "routingActionSending", "routingFeedback", "props", "passes", "continueConversation",
       "readRefOrGetterValue", `${owner}\nreturn sendRoutingAction;`)(routingRequest, routingActionSending, routingFeedback, props, passes,
@@ -247,7 +247,7 @@ describe("Vibe64 direct session view", () => {
     await action("check");
     expect(props.conversationRuntime.continueWorkflow).toHaveBeenCalledTimes(4);
     expect(props.conversationRuntime.continueWorkflow).toHaveBeenLastCalledWith(routingRequest.value);
-    // With nothing waiting, Continue sends nothing; a goal's Continue, the plan's next pass and lost progress need no request.
+    // With nothing waiting, Continue sends nothing; a goal's Continue, the plan's Continue and lost progress need no request.
     routingRequest.value = null;
     expect(await action("continue")).toBe(undefined);
     expect(props.conversationRuntime.continueWorkflow).toHaveBeenCalledTimes(4);
@@ -258,11 +258,11 @@ describe("Vibe64 direct session view", () => {
     props.conversationRuntime.changeGoal.mockResolvedValueOnce(false);
     expect(await action("goal")).toBe(false);
     expect(routingActionError.value).toBe("The goal's model is no longer available.");
-    await action("passes");
-    expect(passes.planAction).toHaveBeenCalledExactlyOnceWith("continue");
-    passes.planAction.mockResolvedValueOnce(false);
-    expect(await action("passes")).toBe(false);
-    expect(routingActionError.value).toBe("The plan's passes did not continue.");
+    await action("plan");
+    expect(passes.planContinue).toHaveBeenCalledExactlyOnceWith();
+    passes.planContinue.mockResolvedValueOnce(false);
+    expect(await action("plan")).toBe(false);
+    expect(routingActionError.value).toBe("The plan did not continue.");
     await action("lost");
     expect(continueConversation).toHaveBeenCalledTimes(1);
     expect(props.sendAgentMessage).toHaveBeenCalledTimes(2);

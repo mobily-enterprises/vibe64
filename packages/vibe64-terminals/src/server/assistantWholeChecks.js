@@ -1,12 +1,9 @@
-import { AFTER_PLAN_PASS_TITLES } from "@local/vibe64-runtime/shared/assistantFinishing";
 import {
   assistantAsksWholeChecks,
   assistantWholeChecksDeclinedNotice,
   assistantWholeChecksQuestionNotice
 } from "@local/vibe64-runtime/shared/assistantWholeChecks";
-import { workPlanPassItems } from "../shared/assistantWorkPlan.js";
 import { failure, noticeKey, read } from "./assistantRoutingRequests.js";
-import { RUN_SCOPES } from "./planPasses.js";
 
 /**
  * Routing's side of the question Vibe64 asks once a plan is finished, whether to
@@ -22,31 +19,15 @@ const wholeChecksNotAsked = () => failure(
   "vibe64_assistant_routing_whole_checks_not_asked"
 );
 
-const RECORDED_SCOPES = new Set(Object.values(RUN_SCOPES));
-const PASS_IDS = new Map(Object.entries(AFTER_PLAN_PASS_TITLES).map(([id, title]) => [title.toLowerCase(), id]));
-
 /**
- * The ids of `plan`'s finished passes that Genesis records as the pass (its Passes items run over the whole app,
- * since their last completion or deeply), each once, in the plan's order. Genesis records a pass only after its
- * whole-suite run passed with the person's OK, so they wait for the person's answer; a pass over the plan's changes
- * or a section is never recorded.
- * @param {{ text?: string } | null} plan
- * @returns {string[]}
+ * Marks the request that finished `plan` as asking, with the passes its Review and Deslop may record once the run
+ * passes (`passes`: the ids planReviewCoverage found covered when the plan finished); its chat note follows the
+ * save's, after the lock.
+ * @param {object} state
+ * @param {{ title?: string } | null} plan
+ * @param {string[]} [passes]
  */
-function planPassesToRecord(plan) {
-  const ids = workPlanPassItems(plan?.text || "")
-    .filter((item) => item.checked && RECORDED_SCOPES.has(item.scope))
-    .map((item) => PASS_IDS.get(item.title.toLowerCase()))
-    .filter(Boolean);
-  return [...new Set(ids)];
-}
-
-/**
- * Marks the request that finished `plan` as asking, with the plan's passes that wait for the answer to be recorded;
- * its chat note follows the save's, after the lock.
- */
-function askWholeChecks(state, plan) {
-  const passes = planPassesToRecord(plan);
+function askWholeChecks(state, plan, passes = []) {
   state.wholeChecks = { status: "asked", plan: plan?.title || "", ...(passes.length ? { passes } : {}) };
 }
 
@@ -81,9 +62,9 @@ function answerWholeChecks(saved, input) {
   const asked = newMessage && assistantAsksWholeChecks(saved) ? saved.wholeChecks : null;
   if (input.wholeChecks === "run" && newMessage && !asked) throw wholeChecksNotAsked();
   const runs = Boolean(asked) && input.wholeChecks === "run";
-  // The Yes's turn records the plan's passes once every check passes; another message's turn records none.
+  // Vibe64 records the plan's Review and Deslop once the Yes's run passes; another message's turn records none.
   const passes = runs && asked.passes?.length ? { passes: asked.passes } : {};
   return { runs, fields: asked ? { wholeChecks: { status: runs ? "run" : "offered", plan: asked.plan || "", ...passes } } : {} };
 }
 
-export { answerWholeChecks, askWholeChecks, declineWholeChecks, planPassesToRecord, writeWholeChecksQuestion };
+export { answerWholeChecks, askWholeChecks, declineWholeChecks, writeWholeChecksQuestion };

@@ -29,7 +29,7 @@ each document under the name it reads it by (the Plan as `text`, Progress as
 `progressText`); a write under any other name is refused, saying the names the
 command takes, so a misnamed Progress is never saved empty or reported as saved. Junior updates Progress and the marks of existing checklist
 items as the work goes: a half tick once an item is built, a full tick once
-Senior's review proves it (see [Checklist marks](#checklist-marks)); Senior
+the plan's Review and Deslop proves it (see [Checklist marks](#checklist-marks)); Senior
 owns agreed Plan scope changes. Creating,
 reopening, archiving and completing a plan still require Senior. In **Auto**, a
 plan request is always Senior's: one that reached Junior is handed over without
@@ -41,18 +41,16 @@ save must be reported, and a chat outline alone is not a saved plan.
 
 Every turn works on the plan with its role, also one that only answers a
 question such as **Are you going to do it?**: Senior's and Junior's ticks and
-Progress are saved. A pass you start on its own outside the plan, a **Custom**
+Progress are saved. A pass you start from [Passes](passes.md), a **Custom**
 chat, and a turn the chat has no running request for can only read the plan.
 When such a turn tries a change, the AI hears which turn it is and tells you how
 to get the change: ask for it in a new message once the pass ends, or in a
 **Senior**, **Junior** or **Auto** chat.
 
-The plan's last section, **Passes**, lists the passes that run once Senior has
-reviewed it, one item each, such as **Security pass: the plan's changes**. It
-starts with the passes ticked under **After a plan** in [Passes](passes.md);
-ask Senior to change it, or start a pass from the Passes list to add one. Each
-item names its pass by Genesis's exact title: Vibe64 refuses any other name
-when the plan is written, so Senior puts it right in the same turn.
+A plan has no **Passes** section: no pass runs after it. Its one step after
+the implementation is its **Review and Deslop** (see [Follow a plan's
+steps](plan-steps.md#a-plans-steps)); run any other pass from
+[Passes](passes.md) as a request of its own.
 
 ## Read the current plan
 
@@ -71,8 +69,8 @@ when the plan is written, so Senior puts it right in the same turn.
 4. Select **Technical details** below the summary and checklist to expand the
    implementation instructions. Select it again to collapse them. These details
    start collapsed when opening a different document or plan; a Progress update
-   does not collapse the same Plan you are reading. A **Passes** section after
-   them stays shown.
+   does not collapse the same Plan you are reading. An archived plan's old
+   **Passes** section after them stays shown.
 
 New plans use a **Technical details** heading to identify that section. Older
 plans without that heading remain fully visible; opening a plan never rewrites
@@ -93,7 +91,7 @@ as items get built instead of waiting for the end:
 |---|---|---|---|
 | Empty (**Not done yet**) | `- [ ]` | Not done yet | — |
 | A dash in a filled box, the indeterminate checkbox (**Built, not yet proven**) | `- [~]` | Built: implemented, and its own focused checks pass | As soon as that item is implemented |
-| Ticked (**Proven**) | `- [x]` | Proven by Senior's review | When Senior's review proves it: its reading of the changes and their focused tests, or the proof the plan states |
+| Ticked (**Proven**) | `- [x]` | Proven by the plan's Review and Deslop | When the review proves it: its reading of the changes and their focused tests, or the proof the plan states |
 
 A screen reader reads each box's label, shown in bold above.
 
@@ -113,70 +111,36 @@ Progress. A finished turn or a fully ticked checklist alone does not complete a
 plan. Updates appear while the viewer is open.
 
 The AI ticks each item the moment it is built and its own checks pass, not at
-the end of its turn, and the last item too. It never asks you whether to run the
-plan's passes, save or run the full test suite: the passes are the plan's
-next step, which Vibe64 runs after Senior's review, Vibe64 saves the work when
-the plan completes, and then asks you about the full test suite itself. When work on one item also builds others (a foundation
+the end of its turn, and the last item too. It never asks you whether to start
+the plan's Review and Deslop, save or run the full test suite: the review is
+the plan's next step once every item is built, Vibe64 saves the work when the
+plan completes, and then asks you about the full test suite itself. When work on one item also builds others (a foundation
 item, say, that the later items use), it walks the whole checklist and
 half-ticks each item that is built, notes in Progress what is only partly built,
 and never holds every tick until the first item is finished. Senior writes a
 foundation that other items build on as its own item, or says so in the item, so
 the marks can move as the work goes.
 
-### The plan check after a turn
+### When every item is built
 
-When a turn of Senior, Junior or Senior's review that is implementing the
-active plan changed the session's files (edited, added, deleted or committed),
-but the plan's marks and Progress did not change, Vibe64 sends that AI one
-short note in the same chat before the turn counts as finished. A turn is
-implementing the plan when you chose **Implement plan**, when Vibe64 runs the
-plan's next step, or when the AI reported its outcome on the plan. Any other
-request while a plan is active (a question, a small fix you asked for) gets no
-check, and so no Senior's review you didn't ask for. The chat shows it as Vibe64's
-note, not as your message, for example **4 files of the session's source
-changed in this turn, but the plan's checklist marks and Progress did not.
-Vibe64 asked the AI to bring the plan up to date.** The note names the changed
-files and asks the AI to walk the checklist item by item, not only the item it
-was on, and either update the marks and Progress or record that it checked the
-plan and nothing needs a new mark. Vibe64 never decides which item a change
-built: that is the AI's to judge. The AI then stops, and the work goes on as it
-would have (Senior's review next, say).
-
-A turn that ended asking you a question gets the check too: the note tells the
-AI that Senior's review, the plan's passes, Save and the full test suite
-are never a question for it to ask you, and to ask any other question again,
-which then waits for your answer.
-
-In Auto and in a Senior chat, the work goes on to Senior's review of the plan
-whenever every item is built, also when the turn ended asking you something,
-and after the check when the AI left the plan exactly as the check found it.
-Senior verifies every item against the work and ticks it, and the plan then
-moves on to its passes (a Senior chat whose items are all proven goes straight
-to them). A Junior chat has no Senior turns: its built plan waits for Senior,
-and **Continue** above the message box starts Senior's review (see [The next
-step above the message box](plan-steps.md#the-next-step-above-the-message-box)). An item whose last proof can't run in the session (a real phone,
-a suite only CI runs) stays half-ticked until Senior's review asks you about it:
-**Needs you**, a numbered question with a recommended answer, also written in
-Progress. So a plan never waits at its last item, nor on a question about steps
-Vibe64 runs. While an item is still open, a question from the AI waits for your
-answer as usual.
-
-The check runs once per turn: its own turn never gets another. Outside Auto, if
-the AI ignores it, the turn ends normally and the plan shows it is behind.
-**Save** or **Update this session** while a turn runs is not the turn's change:
-what Save commits or Update brings in never counts, and only the files the turn
-changes after it can bring the check. There
-is no check for a plan's pass, an AI task, an answer to a question, a Custom
-chat, a goal, a temporary chat, a turn you stopped or a turn that failed. After
-the editor restarts, the turn that was running when it stopped gets no check.
+The implementing turn reports the plan finished once every item is built;
+Vibe64 refuses that report while an item is still not built, naming it. Then
+the plan's Review and Deslop starts on Senior: it verifies every item against
+the work and ticks it. If it can't start then (a goal, a message of yours, a
+question the turn asked), **Continue** above the message box starts it (see
+[The next step above the message box](plan-steps.md#the-next-step-above-the-message-box)).
+An item whose last proof can't run in the session (a real phone, a suite only
+CI runs) stays half-ticked until the review asks you about it: **Needs you**,
+a numbered question with a recommended answer, also written in Progress. While
+an item is still open, a question from the AI waits for your answer as usual.
+Vibe64 doesn't check the plan at the end of a turn: when the work moved on and
+the marks didn't, the plan shows it is behind (below).
 
 ### How current the plan is
 
 An active plan says when the AI last brought it up to date (it ticked items,
-wrote Progress or the plan, or checked the plan and found nothing to change)
-and how many of the session's files, including its connected repositories,
-changed since: **Updated 47 min ago · 12 files changed since**, or **Checked
-just now · no files changed since**. These are facts, not a judgement of what
+wrote Progress or the plan) and how many of the session's files, including its connected repositories,
+changed since: **Updated 47 min ago · 12 files changed since**. These are facts, not a judgement of what
 is done: the count covers files Git sees (edited, added, deleted or committed,
 whoever changed them), not files Git ignores such as build output. A plan from
 before this record shows only when it was last saved. A
@@ -185,34 +149,27 @@ many.
 
 ## A plan's steps
 
-A plan goes through **Implementation**, **Senior review**, **Passes** and
+A plan goes through **Implementation**, **Review and Deslop** and
 **Completed**, and the next step above the message box says where it is; see
 [Follow a plan's steps](plan-steps.md).
 
 ## Automatic completion and archival
 
-A plan is completed only when every item outside Passes is proven, every pass is
-done and no question is open. A plan without passes is completed by Senior in
-its review: in Auto, in the turn in which Senior reviews the plan Junior
-implemented; in a Senior chat, or when Senior implemented it, in Senior's own
-work on it. A plan with passes is completed by Vibe64 after its last pass. A
-Junior or Custom chat leaves the plan active for Senior, and its work is saved
-as usual. Vibe64 then moves that exact Plan and Progress pair into History.
-Chat shows **Completed plan archived** with **View plan history**, which opens
-this session's existing viewer. The plan icon remains available and opens
-History when there is no current plan. With **Automatically save changes** on
-(the default; see [Choose what happens once work is finished](chat-settings.md)),
-Vibe64 then runs the ordinary **Save** once and notes the result in chat. When
-a pass is stopped, needs you or can't run, the plan stays current and active at
-that pass, and nothing is saved automatically.
+A plan is completed only when every item is proven and no question is open,
+and only by its Review and Deslop, the one Senior turn Vibe64 starts once the
+implementing turn reports every item built. Junior and Custom never complete a
+plan themselves. Vibe64 then moves that exact Plan and Progress pair into
+History. Chat shows **Completed plan archived** with **View plan history**,
+which opens this session's existing viewer. The plan icon remains available and
+opens History when there is no current plan. With **Automatically save
+changes** on (the default; see [Choose what happens once work is
+finished](chat-settings.md)), Vibe64 then runs the ordinary **Save** once and
+notes the result in chat. When the review is stopped or needs you, the plan
+stays current and active, and nothing is saved automatically.
 
-Senior's review of a plan runs only when Junior implemented it in Auto and the
-plan is still active afterwards, or in a Senior chat on its own built plan; it
-runs the plan's Review pass in the same turn while Review is the plan's next
-pass, and no other pass. Work done
-without a plan is not reviewed, deslopped or UI-passed automatically: ask for
-those from [Passes](passes.md) or by typing the request in chat, and they run in
-a small plan of their own.
+Nothing else runs by itself after a plan: no pass, and no review of work done
+without a plan. Ask for those from [Passes](passes.md) or by typing the request
+in chat; each runs as a request of its own.
 
 Senior can update checklist ticks and Progress while reviewing the plan without preventing
 completion. The agreed plan wording must still match the checked scope, and
@@ -220,7 +177,7 @@ completion uses the latest saved Plan and Progress together.
 
 A finished implementation or an agent's handoff explanation is not completion.
 Interrupted checks, unfinished plans and unrelated requests do not archive a
-plan. A different plan created while Senior reviews one is not archived by that review.
+plan. A different plan created while its Review and Deslop runs is not archived by that review.
 If automatic archival cannot be confirmed, the notice explains the problem;
 inspect Current plan and History before retrying Archive. Older completed plans
 are not moved retroactively just by opening or restoring a session.
@@ -238,8 +195,8 @@ update or archive-and-replace; Senior asks if that choice is unclear.
 Archiving preserves the exact Plan and Progress pair and removes it from the current slot;
 it does not mark unfinished work completed. Archive is disabled while the
 assistant or its review is running. Wait for that work to finish.
-A step of the plan that waits for you (its implementation, Senior's review or a
-pass, stopped or not) ends with the archived plan: the chat no longer offers
+A step of the plan that waits for you (its implementation or its Review and
+Deslop, stopped or not) ends with the archived plan: the chat no longer offers
 **Continue** for it, and your next message starts a new request.
 If archiving fails, the plan stays visible and shared error feedback explains
 the problem. If the plan changed, refresh the viewer before trying again.

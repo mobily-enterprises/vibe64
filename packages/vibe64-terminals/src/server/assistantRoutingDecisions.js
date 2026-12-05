@@ -12,8 +12,8 @@ import {
   ROUTING_REASONS,
   assistantRoutingPrompt,
   parseRoutingDecision,
-  assistantPlanPass,
-  assistantWorkflowRole
+  assistantWorkflowRole,
+  assistantRunsPlanReview
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import { read, failure, recentVisibleMessages } from "./assistantRoutingRequests.js";
@@ -183,12 +183,11 @@ function createAssistantRoutingDecisions({
 
   async function resolve(context, state, followup = false) {
     let purpose = state.mode;
-    const pass = assistantPlanPass(state);
-    if (pass) {
-      // A plan's pass runs on Senior with its own purpose; a Custom chat's on its own model.
-      purpose = state.mode === "custom" ? "custom" : assistantTaskPurpose(pass.id);
+    if (assistantRunsPlanReview(state) && state.mode !== "custom") {
+      // The plan's Review and Deslop runs on Senior's review purpose in any chat mode, a Custom chat's on its own model.
+      purpose = "review";
     } else if (followup) {
-      // A direct chat's agent continues its own work on its own purpose.
+      // A direct chat's agent continues its own work on its own purpose; Auto's review runs on Senior's review purpose.
       purpose = state.stage === "review" && state.mode === "auto" ? "review" : assistantWorkflowRole(state);
     } else if (state.mode !== "custom" && assistantTaskPurpose(state.task)) {
       purpose = state.resolvedMode === "senior" ? assistantTaskPurpose(state.task) : state.resolvedMode;

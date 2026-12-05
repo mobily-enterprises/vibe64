@@ -113,7 +113,7 @@ function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAft
       review: state.mode === "auto",
       planInvolved: false
     });
-    for (const field of ["planPassNote", "resumeImplementation", "outcome"]) delete state[field];
+    for (const field of ["resumeImplementation", "outcome"]) delete state[field];
     state.steps = (state.steps || 0) + 1;
     state.stalledTurns = 0;
     await records.prepareFollowup(context, state, "implementation");

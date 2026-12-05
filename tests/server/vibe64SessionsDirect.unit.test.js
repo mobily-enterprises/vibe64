@@ -135,7 +135,7 @@ const initialPlanSelection = {
 };
 
 // A new chat's passes after a plan and automatic save; a Custom model keeps the chat's own.
-const defaultSteps = { afterPlan: ["review", "security-pass", "data-pass", "quality-pass", "ui-pass", "deslop"], afterPlanDeep: [], autoSave: true };
+const defaultSteps = { autoSave: true };
 const customSteps = defaultSteps;
 
 // A new chat starts in Auto on the defaults.
@@ -5082,7 +5082,7 @@ test("PR session creation binds only the server-resolved source and exact head c
 });
 
 // A saved Junior chat with its own passes after a plan.
-const juniorRouting = () => JSON.stringify({ mode: "junior", afterPlan: ["review", "security-pass", "deslop"], afterPlanDeep: [], autoSave: true });
+const juniorRouting = () => JSON.stringify({ mode: "junior", autoSave: true });
 const ownerUser = { role: "owner", username: "owner" };
 function selectionHarness(metadata = {}) {
   const lock = agentWriteLockHarness();
@@ -5101,37 +5101,30 @@ test("chat mode changes save for the next message without changing the main AI",
   const { session, current, update } = selectionHarness();
   const changed = await update({ mode: "senior" });
   assert.notEqual(changed.ok, false, JSON.stringify(changed));
-  assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode: "senior", afterPlan: ["review", "security-pass", "deslop"], afterPlanDeep: [], autoSave: true });
+  assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode: "senior", autoSave: true });
   assert.deepEqual(JSON.parse(session.metadata.assistant_selection), current);
   // A mode change that omits a choice keeps the chat's own; the passes save in Master pass order.
-  await update({ mode: "auto", autoSave: false, afterPlan: ["deslop", "data-pass", "security-pass", "review"], afterPlanDeep: ["data-pass"] });
+  await update({ mode: "auto", autoSave: false });
   await update({ mode: "senior" });
   assert.deepEqual(JSON.parse(session.metadata.assistant_routing),
-    { mode: "senior", afterPlan: ["review", "security-pass", "data-pass", "deslop"], afterPlanDeep: ["data-pass"], autoSave: false });
+    { mode: "senior", autoSave: false });
 });
 
-test("the passes after a plan always keep Review and Security pass: the server refuses leaving either out, an unknown pass or Deeply on an unticked pass", async () => {
+test("a chat has no passes after a plan: the server refuses afterPlan or afterPlanDeep, naming the fix, and saves nothing", async () => {
   const { session, update } = selectionHarness();
   const saved = session.metadata.assistant_routing;
-  for (const [afterPlan, afterPlanDeep, message] of [
-    [["security-pass", "deslop"], [], /Review and Security pass always run after a plan; they can't be unticked\./u],
-    [["review", "deslop"], [], /Review and Security pass always run after a plan/u],
-    [[], [], /Review and Security pass always run after a plan/u],
-    [["review", "security-pass", "lint-pass"], [], /After a plan takes the passes review, test-pass, security-pass, data-pass, quality-pass/u],
-    [["review", "security-pass"], ["deslop"], /Tick After a plan for a pass before ticking Deeply\./u]
-  ]) {
-    const refused = await update({ mode: "auto", afterPlan, afterPlanDeep });
-    assert.equal(refused.ok, false, JSON.stringify(afterPlan));
-    assert.equal(refused.code, "vibe64_assistant_after_plan_invalid", JSON.stringify(refused));
-    assert.match(JSON.stringify(refused), message);
+  for (const retired of [{ afterPlan: ["review", "security-pass"] }, { afterPlanDeep: [] }]) {
+    const refused = await update({ mode: "auto", ...retired });
+    assert.equal(refused.ok, false, JSON.stringify(retired));
+    assert.equal(refused.code, "vibe64_assistant_after_plan_retired", JSON.stringify(refused));
+    assert.match(JSON.stringify(refused), /one automatic step is its Review and Deslop/u);
     assert.equal(session.metadata.assistant_routing, saved, "nothing is saved");
   }
-  // Leaving out afterPlan keeps the chat's own, Review and Security pass included.
-  assert.notEqual((await update({ mode: "auto", afterPlanDeep: ["security-pass"] })).ok, false);
-  assert.deepEqual(JSON.parse(session.metadata.assistant_routing).afterPlan, ["review", "security-pass", "deslop"]);
+  assert.notEqual((await update({ mode: "auto" })).ok, false);
+  assert.equal(JSON.parse(session.metadata.assistant_routing).afterPlan, undefined);
 });
 
-test("a team member can't change main chat's mode, passes after a plan or model outside their lesson", async () => {
+test("a team member can't change main chat's mode or model outside their lesson", async () => {
   const lock = agentWriteLockHarness();
   const session = { sessionId: "session-1", projectSlug: "project-a", status: "active", metadata: {
     assistant_routing: juniorRouting(),
@@ -5143,7 +5136,7 @@ test("a team member can't change main chat's mode, passes after a plan or model 
   const service = createService({ project: { async createRuntime() { runtimes += 1; return runtime; }, createRuntimeWithoutSource(options) { return this.createRuntime(options); } }, terminals: {
     async readAgentGoal() { return { status: "available", goal: null }; } } });
   const member = { role: "member", username: "member" };
-  for (const input of [{ assistantRouting: { mode: "senior" } }, { assistantRouting: { mode: "auto", afterPlan: ["review", "security-pass"] } },
+  for (const input of [{ assistantRouting: { mode: "senior" } }, { assistantRouting: { mode: "auto" } },
     { assistantSelection: { modelId: "gpt-5.6-codex" } }]) {
     const refused = await service.updateAssistantSelection(session.sessionId, { ...input, vibe64User: member });
     assert.equal(refused.ok, false);
@@ -5154,7 +5147,7 @@ test("a team member can't change main chat's mode, passes after a plan or model 
   const practice = await runWithPracticeProjectContext("test", { vibe64User: member },
     () => service.updateAssistantSelection(session.sessionId, { assistantRouting: { mode: "senior" }, vibe64User: member }));
   assert.notEqual(practice.ok, false, JSON.stringify(practice));
-  assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode: "senior", afterPlan: ["review", "security-pass", "deslop"], afterPlanDeep: [], autoSave: true });
+  assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode: "senior", autoSave: true });
 });
 
 test("Auto preferences can be saved without changing an unfinished goal when observation is unavailable", async () => {
@@ -5296,7 +5289,7 @@ test("credit exhaustion permits an authorized assistant change without replaying
         modelId: "opus", variantId: "medium", catalogRevision: `sha256:${"a".repeat(64)}` };
       const next = { ...current, engineId: "codex", agentId: "codex", modelProviderId: "openai", modelId: "gpt-6-astra" };
       const delivery = status === "sent" ? "accepted" : status.split("_").at(-1);
-      const original = { schemaVersion: 7, status: "working", delivery, workflow: true,
+      const original = { schemaVersion: 8, status: "working", delivery, workflow: true,
         stage: status.startsWith("review") ? "review" : status.startsWith("planning") ? "planning" : "implementation",
         messageId: "original-request", attemptedMessageId: "original-continuation", threadId: "original-thread",
         deliverySelection: current, review: true, resolvedMode: "junior", error: "Claude has no active turn for this message.",
@@ -5444,7 +5437,7 @@ test("source-bearing Learning creation retains the original source context, poli
     assert.equal(f.creationInputs[0].metadata.created_by, actor.username);
     // A lesson runs no pass after a plan and never saves by itself.
     assert.deepEqual(JSON.parse(f.creationInputs[0].metadata.assistant_routing),
-      { mode: "junior", afterPlan: ["review", "security-pass"], afterPlanDeep: [], autoSave: false });
+      { mode: "junior", autoSave: false });
     assert.deepEqual(vibe64AssistantSelectionFromMetadata(f.creationInputs[0].metadata), teacher);
     assert.equal(setup.length, 1);
     assert.equal(setup[0].runtime, f.runtime);
@@ -5467,11 +5460,11 @@ test("source-bearing Learning creation retains the original source context, poli
 });
 
 
-test("a renewal keeps the chat's mode, passes after a plan and automatic save, and a Custom chat its model at today's catalogue", async () => {
+test("a renewal keeps the chat's mode and automatic save, and a Custom chat its model at today's catalogue", async () => {
   const custom = { schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex", modelProviderId: "deepseek",
     modelId: "deepseek-flash", variantId: "low", catalogRevision: `sha256:${"a".repeat(64)}` };
   const today = `sha256:${"b".repeat(64)}`;
-  const steps = { afterPlan: ["review", "security-pass", "ui-pass"], afterPlanDeep: ["security-pass"], autoSave: false };
+  const steps = { autoSave: false };
   const resolved = [];
   const assistant = createSessionAssistant({
     initializeModelRouting: async () => ({ ok: true }), project: {}, publishSessionChanged: async () => {},
@@ -5504,12 +5497,12 @@ test("a renewal keeps the chat's mode, passes after a plan and automatic save, a
   assert.deepEqual(fresh.assistantRouting, { mode: "auto", ...defaultSteps });
 });
 
-test("a Custom chat's after-plan choice saves only that choice, after a catalogue change and between a handoff and the turn after it", async () => {
+test("a Custom chat's automatic save choice saves only that choice, after a catalogue change and between a handoff and the turn after it", async () => {
   const lock = agentWriteLockHarness();
   const custom = { agentId: "codex", catalogRevision: `sha256:${"a".repeat(64)}`, engineId: "codex",
     modelId: "gpt-6-sol", modelProviderId: "openai", schema: "vibe64.assistant-selection.v1", variantId: "high" };
   // The handoff turn has reported; the turn after it is being prepared.
-  const handoff = { schemaVersion: 7, mode: "custom", status: "working", delivery: "accepted", workflow: true, messageId: "message-1",
+  const handoff = { schemaVersion: 8, mode: "custom", status: "working", delivery: "accepted", workflow: true, messageId: "message-1",
     outcome: { decision: "handoff", turnId: "turn-1" }, turnId: "turn-1" };
   const session = { sessionId: "session-1", projectSlug: "project-a", status: "active", metadata: {
     assistant_selection: JSON.stringify(custom), assistant_routing_request: JSON.stringify(handoff),
@@ -5530,11 +5523,11 @@ test("a Custom chat's after-plan choice saves only that choice, after a catalogu
   } });
   // The menu sends the chat's mode, every switch and its saved model, which the live catalogue no longer lists.
   const result = await service.updateAssistantSelection(session.sessionId, {
-    assistantRouting: { mode: "custom", ...customSteps, afterPlan: ["review", "security-pass"], override: { ...custom, catalogRevision: `sha256:${"b".repeat(64)}` } },
+    assistantRouting: { mode: "custom", ...customSteps, override: { ...custom, catalogRevision: `sha256:${"b".repeat(64)}` } },
     vibe64User: { role: "owner", username: "owner" }
   });
   assert.notEqual(result.ok, false, JSON.stringify(result));
-  assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode: "custom", ...customSteps, afterPlan: ["review", "security-pass"], override: custom });
+  assert.deepEqual(JSON.parse(session.metadata.assistant_routing), { mode: "custom", ...customSteps, override: custom });
   assert.deepEqual(JSON.parse(session.metadata.assistant_routing_request), handoff);
   assert.deepEqual(JSON.parse(session.metadata.assistant_selection), custom);
 });

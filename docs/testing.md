@@ -70,6 +70,10 @@ the Ith (Node's `--test-shard`), so the N shards together run every file once.
   survive a power cut, and on a shared test host those waits were most of a
   session test's time. A test that proves a write durable still sees every
   flush call, in order (`tests/server/durableWriteTrace.js`).
+- An environment without the Vibe64 session the shell belongs to, from every
+  runner (`withoutHostSession` in `tooling/run-targeted-tests.mjs`): no
+  `VIBE64_SYSTEM_ROOT`, `GENESIS_*` or `VIBE64_CODEX_GIT_COMMAND_*`, and no
+  managed Git wrapper on `PATH`. A test that needs one of these sets its own.
 
 ## Tests that start Playwright
 

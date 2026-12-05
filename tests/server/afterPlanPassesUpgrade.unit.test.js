@@ -9,6 +9,7 @@ import { assistantRoutingRequestForMessage } from "../../packages/vibe64-termina
 import afterPlanPasses from "../../packages/vibe64-core/src/server/stateUpgrades/20261114-after-plan-passes.js";
 import { __testables, upgradeAfterPlanPasses } from "../../packages/vibe64-terminals/src/server/afterPlanPassesUpgrade.js";
 import { __testables as passesInPlans } from "../../packages/vibe64-terminals/src/server/passesInPlansUpgrade.js";
+import { __testables as planReviewOnly } from "../../packages/vibe64-terminals/src/server/planReviewOnlyUpgrade.js";
 import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
 
 // This upgrade runs on state from before 20261203-trusted-records, which kept a session's trusted records in
@@ -115,18 +116,23 @@ test("current values are left alone, so a retry changes nothing, and unreadable,
   assert.throws(() => afterPlanPassesChanges({ metadata: { assistant_routing_request: "{" } }), /unreadable/u);
 });
 
-test("every converted value reads back at runtime: the chat's choices as saved, and its request once 20261123 has run too", () => {
+test("every converted value reads back at runtime once the later upgrades have run too: the chat's save choice, and its request", () => {
   for (const saved of [{ mode: "auto", ...finishing(false, true) }, { mode: "senior", ...finishing(true, false) },
     { mode: "junior", ...finishing(true, true) }, { mode: "fix", ...finishing(false, false, false) }]) {
     const raw = afterPlanPassesChanges({ metadata: { assistant_routing: JSON.stringify(saved) } }).metadata.assistant_routing;
-    assert.deepEqual(assistantRoutingFromMetadata({ assistant_routing: raw }), JSON.parse(raw), saved.mode);
+    // 20261205-plan-review-only then drops the after-plan passes, which no chat has any more.
+    assert.throws(() => assistantRoutingFromMetadata({ assistant_routing: raw }),
+      (error) => error.code === "vibe64_assistant_routing_upgrade_required", `${saved.mode}: after-plan passes wait for 20261205`);
+    const current = planReviewOnly.reviewOnlyChanges({ metadata: { assistant_routing: raw } }).metadata.assistant_routing;
+    const { afterPlan: _afterPlan, afterPlanDeep: _afterPlanDeep, ...expected } = JSON.parse(raw);
+    assert.deepEqual(assistantRoutingFromMetadata({ assistant_routing: current }), expected, saved.mode);
   }
   assert.throws(() => assistantRoutingFromMetadata({ assistant_routing: JSON.stringify({ mode: "auto", ...finishing(true, true) }) }),
     (error) => error.code === "vibe64_assistant_routing_upgrade_required", "a chat that missed the upgrade is refused, never read as the defaults");
   const raw = afterPlanPassesChanges({ metadata: { assistant_routing_request: request({}) } }).metadata.assistant_routing_request;
   assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: raw }, () => true),
     (error) => error.code === "vibe64_assistant_workflow_upgrade_required", "version 6 waits for 20261123-passes-in-plans");
-  const current = passesInPlans.passesInPlansRequest(raw);
+  const current = planReviewOnly.reviewOnlyRequest(passesInPlans.passesInPlansRequest(raw));
   assert.equal(assistantRoutingRequestForMessage({ assistant_routing_request: current }, (id) => id === "m1").messageId, "m1");
   assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: request({}) }, () => true),
     (error) => error.code === "vibe64_assistant_workflow_upgrade_required");

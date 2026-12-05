@@ -6,7 +6,6 @@ import {
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { manageWorkPlan } from "./assistantWorkPlan.js";
-import { planPassItemsCheck, planPassListing, withAfterPlanPasses } from "./planPasses.js";
 import { planCommandSource } from "./agentPlanCommand.js";
 import { createAgentRaiseProblemCommand, raiseProblemCommandSource } from "./problemReport/agentRaiseProblemCommand.js";
 import { createAgentSecretCommand, secretCommandSource } from "./secretQuestions/agentSecretCommand.js";
@@ -35,7 +34,7 @@ import {
   VIBE64_INTERACTIVE_RUNTIME_PACKS,
   writeAgentControlFile
 } from "@local/vibe64-execution/server";
-import { genesisParserEnvironment, listGenesisPasses, withGenesisCommandShim } from "@local/vibe64-genesis/server";
+import { genesisParserEnvironment, withGenesisCommandShim } from "@local/vibe64-genesis/server";
 import { createAgentCommandProjectBinding } from "./agentCommandProjectBinding.js";
 import { createSessionCommandRuns } from "./sessionCommandRuns.js";
 import {
@@ -201,7 +200,6 @@ function createAgentSessionCommandService({
   logger,
   project,
   publishSessionChanged,
-  listPasses = listGenesisPasses,
   runCommand = runVibe64Command,
   stopExecution = stopVibe64Execution,
   stopOwnedExecutions = stopVibe64OwnedExecutions,
@@ -441,19 +439,13 @@ function createAgentSessionCommandService({
         const handed = await (operation === "act" ? handActionOver : handPlanOver)({ sessionId, request, handPlanToSenior, handActionOn });
         return { ok: true, ...handed };
       }
-      // A plan's pass ticks only its own Passes item, and a new plan in a chat whose plans run passes gets them.
       const role = assistantPlanRole(request);
-      const readListing = planPassListing(listPasses, { store, sessionId, descriptor });
-      const planInput = input.operation === "new" && request?.afterPlan && ["senior", "review"].includes(role)
-        ? { ...input, text: await withAfterPlanPasses(input.text, store, sessionId, readListing) } : input;
       let result;
       try {
         // The AI's change records the session's source as it is now: the plan view counts the files changed since.
-        result = await manageWorkPlan({ runtime: { store }, session: { sessionId } }, planInput, role, {
-          ...(role === "pass" ? { passItem: request.pass.item } : {}),
+        result = await manageWorkPlan({ runtime: { store }, session: { sessionId } }, input, role, {
           sourceState: () => sessionSourceState(store, sessionId, descriptor),
-          agent: true,
-          checkPassItems: planPassItemsCheck(readListing)
+          agent: true
         });
       } catch (error) {
         throw await refusedPlanChange({ sessionId, request, input, error, handPlanToSenior, logger });

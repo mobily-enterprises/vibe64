@@ -47,6 +47,7 @@
     "./server/chatFinishingStepsUpgrade": "./src/server/chatFinishingStepsUpgrade.js",
     "./server/afterPlanPassesUpgrade": "./src/server/afterPlanPassesUpgrade.js",
     "./server/passesInPlansUpgrade": "./src/server/passesInPlansUpgrade.js",
+    "./server/planReviewOnlyUpgrade": "./src/server/planReviewOnlyUpgrade.js",
     "./server/archivedClosingChatsUpgrade": "./src/server/archivedClosingChatsUpgrade.js",
     "./server/sessionWorkTasks": "./src/server/sessionWorkTasks.js",
     "./server/sessionRenewalHandover": "./src/server/sessionRenewalHandover.js",

@@ -8,6 +8,7 @@ import { assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assis
 import chatFinishingSteps from "../../packages/vibe64-core/src/server/stateUpgrades/20261107-chat-finishing-steps.js";
 import { __testables, upgradeChatFinishingSteps } from "../../packages/vibe64-terminals/src/server/chatFinishingStepsUpgrade.js";
 import { __testables as afterPlanTestables } from "../../packages/vibe64-terminals/src/server/afterPlanPassesUpgrade.js";
+import { __testables as planReviewOnly } from "../../packages/vibe64-terminals/src/server/planReviewOnlyUpgrade.js";
 import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/server/trustedSessionRecords.js";
 
 // This upgrade runs on state from before 20261203-trusted-records, which kept a session's trusted records in
@@ -89,9 +90,10 @@ test("current values are left alone, so a retry changes nothing, and unreadable 
   assert.throws(() => chatFinishingStepsChanges({ metadata: { assistant_routing: JSON.stringify({ mode: "plan" }) } }), /unsupported/u);
 });
 
-test("every converted value, once 20261114-after-plan-passes follows, reads back as the same choices at runtime", () => {
+test("every converted value, once 20261114-after-plan-passes and 20261205-plan-review-only follow, reads back as the same choices at runtime", () => {
   for (const saved of [{ mode: "auto", review: false, uiPass: true }, { mode: "senior" }, { mode: "junior", uiPass: true }, { mode: "fix" }]) {
-    const raw = afterPlanPassesChanges({ metadata: { assistant_routing: JSON.stringify(main(saved)) } }).metadata.assistant_routing;
+    const passes = afterPlanPassesChanges({ metadata: { assistant_routing: JSON.stringify(main(saved)) } }).metadata.assistant_routing;
+    const raw = planReviewOnly.reviewOnlyChanges({ metadata: { assistant_routing: passes } }).metadata.assistant_routing;
     const read = assistantRoutingFromMetadata({ assistant_routing: raw });
     assert.deepEqual(JSON.parse(raw), read, saved.mode);
   }

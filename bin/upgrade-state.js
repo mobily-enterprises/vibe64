@@ -32,6 +32,7 @@ import { upgradeAgentRunHistory } from "@local/vibe64-runtime/server/agentRunHis
 import { upgradeChatFinishingSteps } from "@local/vibe64-terminals/server/chatFinishingStepsUpgrade";
 import { upgradeAfterPlanPasses } from "@local/vibe64-terminals/server/afterPlanPassesUpgrade";
 import { upgradePassesInPlans } from "@local/vibe64-terminals/server/passesInPlansUpgrade";
+import { upgradePlanReviewOnly } from "@local/vibe64-terminals/server/planReviewOnlyUpgrade";
 
 try {
   const { values } = parseArgs({ options: {
@@ -98,6 +99,7 @@ try {
     upgradeChatFinishingSteps,
     upgradeAfterPlanPasses,
     upgradePassesInPlans,
+    upgradePlanReviewOnly,
     removeOldSessionTempFolders,
     moveSessionSecretValues,
     upgradeChatTranscriptLogs,
