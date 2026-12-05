@@ -224,6 +224,7 @@ existing subsystem owners. State is private application filesystem data.
 
 ### Program
 - `genesis/program/colleague/product-conversation.md`
+- `genesis/program/operations/secure-requests.md`
 
 ### Data owned
 - Nothing.
@@ -847,6 +848,7 @@ shows the person its numbers when it ends, never stopping or slowing a command.
 - `genesis/program/execution/workspace-setup.md`
 - `genesis/program/operations/problem-reports.md`
 - `genesis/program/operations/secret-questions.md`
+- `genesis/program/operations/secure-requests.md`
 - `genesis/program/preview/managed-application.md`
 - `genesis/program/source/save-work.md`
 

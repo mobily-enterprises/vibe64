@@ -62,5 +62,9 @@ renewed session asks again if it still needs one.
 ## What Colleague can do
 
 Colleague can ask for a value on a session's card for that session's AI,
-explain the card and point at it in the session's chat. It never sees a value, and
-never gives or declines one: you do that yourself, on desktop and mobile alike.
+explain the card and point at it in the session's chat. When it asks with its
+own secure card (destination: this session's AI), that card shows in
+Colleague's chat as well, and answering either one answers both: see
+[Secrets and confirmations an assistant asks you for](secure-requests.md). It
+never sees a value, and never gives or declines one: you do that yourself, on
+desktop and mobile alike.
