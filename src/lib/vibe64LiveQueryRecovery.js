@@ -16,7 +16,25 @@ function invalidateVibe64LiveQueries(queryClient) {
   return queryClient.refetchQueries({ predicate: isVibe64LiveQuery, type: "active" });
 }
 
+/**
+ * Vue Query's `refetchOnReconnect`: when the browser comes back online the realtime socket connects again and
+ * `invalidateVibe64LiveQueries` reads the Vibe64 queries, so Vue Query reads only the others.
+ */
+function refetchOnBrowserReconnect(query) {
+  return !isVibe64LiveQuery(query);
+}
+
+/**
+ * A retry wait spread between half and all of `ms`, so the pages that lost the editor together do not all send
+ * their reads again at the same moment when it comes back.
+ */
+function withRetryJitter(ms, random = Math.random) {
+  return Math.round(ms / 2 + (ms / 2) * random());
+}
+
 export {
   invalidateVibe64LiveQueries,
-  isVibe64LiveQuery
+  isVibe64LiveQuery,
+  refetchOnBrowserReconnect,
+  withRetryJitter
 };

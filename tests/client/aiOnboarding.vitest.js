@@ -12,7 +12,8 @@ vi.mock("../../packages/vibe64-accounts/src/client/composables/useCodexProviderC
   useCodexProviderConnections: () => mocks.curated
 }));
 vi.mock("../../packages/vibe64-accounts/src/client/composables/useAiConnections.js", () => ({ useAiConnections: () => mocks.openCode }));
-vi.mock("../../packages/vibe64-accounts/src/client/composables/useModelRouting.js", () => ({ useModelRouting: () => mocks.routing }));
+vi.mock("../../packages/vibe64-accounts/src/client/composables/useModelRouting.js", () => ({
+  useModelRouting: (options) => Object.assign(mocks.routing, { options }) }));
 vi.mock("@jskit-ai/http-web/client/lib/httpClient", async (importOriginal) => ({
   ...await importOriginal(), getHttpWebClient: () => ({ request: (...args) => mocks.request(...args) })
 }));
@@ -328,6 +329,16 @@ describe("host auto-open", () => {
     app.unmount();
     app = null;
     expect(aiOnboardingAvailable.value).toBe(false);
+  });
+
+  it("reads the AI setup only while the dialog is open", async () => {
+    mocks.accounts.status.value.accounts[2].connected = true;
+    const state = mount(AiOnboardingHost, { canConfigure: true });
+    expect([state.open, mocks.routing.options.enabled.value]).toEqual([false, false]);
+    requestVibe64AiOnboarding();
+    expect(mocks.routing.options.enabled.value).toBe(true);
+    await state.close("dismiss");
+    expect(mocks.routing.options.enabled.value).toBe(false);
   });
 
   it("does not open while a busy dialog blocks it", () => {

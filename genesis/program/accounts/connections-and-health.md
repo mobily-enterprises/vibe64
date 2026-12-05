@@ -501,6 +501,9 @@ button and Colleague's note) treats it as no AI. The host's module-level
 decision is first-run guidance: once the page reads `set-up`, it never opens by
 itself on that page, so a Disconnect or account switch, which leaves every open
 tab briefly with no AI, does not raise it; the requested entries still do.
+Closed, the host reads only what decides that (the three connection lists);
+the owner's AI setup (model routing) is read while its dialog is open, and an
+inline `AiSetup` reads it whenever an AI is set up.
 Set up later is a 24-hour per-browser snooze,
 `vibe64.aiOnboarding.snoozedUntil:<actorKey>`; there is no server state or state
 upgrade. The mounted host sets `aiOnboardingAvailable`; the local account

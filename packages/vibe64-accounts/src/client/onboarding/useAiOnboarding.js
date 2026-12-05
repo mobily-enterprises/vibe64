@@ -132,7 +132,9 @@ function teamSummary(roles) {
   return `Team members use ${colleague} for Colleague and Fix it with AI, and ${helper} for helpers.`;
 }
 
-function useAiOnboarding({ endpoint = "", enabled = true } = {}) {
+// routingShown: whether the setup screen that shows the AI setup is on screen; a
+// closed dialog's host passes its open state, so it reads no AI setup until it opens.
+function useAiOnboarding({ endpoint = "", enabled = true, routingShown = true } = {}) {
   const accounts = useVibe64Accounts();
   const curated = useCodexProviderConnections({ enabled });
   const openCode = useAiConnections({ ...(endpoint ? { endpoint } : {}), enabled });
@@ -151,8 +153,9 @@ function useAiOnboarding({ endpoint = "", enabled = true } = {}) {
   // Empty until every list is read.
   const setUpState = computed(() => loaded.value ? aiSetUpState(lists.value) : "");
   const isSetUp = computed(() => setUpState.value === "set-up");
-  // The AI setup is read once something is connected, or when finishing asks for it.
-  const routing = useModelRouting({ enabled: computed(() => Boolean(unref(enabled)) && (routingWanted.value || isSetUp.value)) });
+  // The AI setup is read once something is connected and the setup shows, or when finishing asks for it.
+  const routing = useModelRouting({ enabled: computed(() => Boolean(unref(enabled)) &&
+    (routingWanted.value || (isSetUp.value && Boolean(unref(routingShown))))) });
   const card = (provider) => {
     const through = loaded.value ? aiOnboardingConnections(provider, lists.value) : [];
     return { ...provider, through, connected: through.length > 0 };

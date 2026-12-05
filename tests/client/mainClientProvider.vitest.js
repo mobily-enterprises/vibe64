@@ -16,7 +16,9 @@ import {
 } from "../../packages/main/src/client/vibe64RealtimeQueries.js";
 import { MainClientProvider } from "../../packages/main/src/client/providers/MainClientProvider.js";
 import {
-  isVibe64LiveQuery
+  isVibe64LiveQuery,
+  refetchOnBrowserReconnect,
+  withRetryJitter
 } from "../../src/lib/vibe64LiveQueryRecovery.js";
 
 function createRealtimeDouble() {
@@ -84,6 +86,15 @@ describe("MainClientProvider realtime integration", () => {
   it("recognises Vibe64 live queries by their key", () => {
     expect(isVibe64LiveQuery({ queryKey: ["vibe64", "sessions"] })).toBe(true);
     expect(isVibe64LiveQuery({ queryKey: ["other", "sessions"] })).toBe(false);
+  });
+
+  it("leaves Vibe64 queries to the socket's recovery when the browser comes back online", () => {
+    expect(refetchOnBrowserReconnect({ queryKey: ["vibe64", "sessions"] })).toBe(false);
+    expect(refetchOnBrowserReconnect({ queryKey: ["other", "sessions"] })).toBe(true);
+  });
+
+  it("spreads a retry wait between half and all of it", () => {
+    expect([0, 0.5, 1].map((random) => withRetryJitter(1_000, () => random))).toEqual([500, 750, 1_000]);
   });
 
   it("attaches directly to the realtime capability and returns an explicit detach function", () => {

@@ -74,7 +74,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onScopeDispose, reactive, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onScopeDispose, reactive, ref, watch } from "vue";
 import { useDisplay } from "vuetify";
 import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 import { useUiFeedback } from "@jskit-ai/http-web/client/composables/useUiFeedback";
@@ -82,13 +82,14 @@ import { useVibe64FileUploads } from "@/composables/useVibe64FileUploads.js";
 import { vibe64ApiResponseError } from "@/lib/vibe64ApiResponses.js";
 import { vibe64SessionPath } from "@/lib/vibe64SessionRequestConfig.js";
 import { vibe64FileArea as areaInfo, vibe64FileTransferMessage } from "@/lib/vibe64FileAreas.js";
-import Vibe64SessionSourceEditor from "./Vibe64SessionSourceEditor.vue";
 import Vibe64FileArea from "@/components/studio/files/Vibe64FileArea.vue";
 import Vibe64FileConflictDialog from "@/components/studio/files/Vibe64FileConflictDialog.vue";
 import Vibe64FileTransferDialog from "@/components/studio/files/Vibe64FileTransferDialog.vue";
 import Vibe64FileUploadQueue from "@/components/studio/files/Vibe64FileUploadQueue.vue";
 
 defineOptions({ inheritAttrs: false });
+// The source editor brings CodeMirror; an archived session's Files never shows it, so it loads only when Repo does.
+const Vibe64SessionSourceEditor = defineAsyncComponent(() => import("./Vibe64SessionSourceEditor.vue"));
 defineEmits(["ask-assistant-about-file", "open-program"]);
 const props = defineProps({
   repoAvailable: { type: Boolean, default: true },

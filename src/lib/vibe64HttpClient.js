@@ -2,13 +2,14 @@ import { createHttpClient, isGenericHttpErrorMessage } from "@jskit-ai/http-runt
 import { isTransientQueryError, markTransientRetriesSpent } from "@jskit-ai/kernel/shared/support";
 import { editorReconnect as pageEditorReconnect } from "./vibe64EditorReconnect.js";
 import { resolveStudioRequestUrl } from "./studioUrls.js";
+import { withRetryJitter } from "./vibe64LiveQueryRecovery.js";
 
 // The page's one HTTP client, which src/main.js configures for every request the page makes. It carries the page
 // through an editor restart: a workspace's editor restarts for each release, and for a while nothing answers (the
 // hosted edge says 502 or 503, or the connection is refused) until the next server does.
 //
 // - A read (GET, HEAD) that finds the editor unreachable (no answer, or a 502, 503 or 504 the editor did not give
-//   itself) is sent again quietly, after RETRY_DELAYS_MS, for up to RECONNECT_WINDOW_MS from its start (or its own
+//   itself) is sent again quietly, after RETRY_DELAYS_MS (each spread by jitter), for up to RECONNECT_WINDOW_MS from its start (or its own
 //   timeoutMs, when shorter). Reading twice changes nothing.
 // - A 502, 503 or 504 in the editor's own JSON, unmarked, is the route's answer, not the editor being away (a
 //   provider it relies on failed or is away, say): the request fails at once in the route's words, with no retry, no
@@ -71,7 +72,7 @@ function pause(ms, signal) {
 }
 
 function retryDelay(attempt) {
-  return RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+  return withRetryJitter(RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)]);
 }
 
 function stoppedByCaller(error, signal) {

@@ -200,12 +200,11 @@ export default defineConfig({
     ]
   },
   build: {
-    chunkSizeWarningLimit: 700,
     rolldownOptions: {
       output: {
-        // Preserve the xtermjs/xterm.js#5800 workaround when using Vite 8's
-        // minifier: do not recompress or mangle xterm's already minified ESM.
-        minify: { mangle: false, compress: false },
+        // Vite 8 minifies with oxc, which keeps @xterm/xterm 6.0.0's closures intact
+        // (xtermjs/xterm.js#5800 broke esbuild's re-minification);
+        // tests/server/xtermMinification.unit.test.js proves it.
         codeSplitting: {
           groups: [
             { name: "startup", tags: ["$initial"], priority: 2 },

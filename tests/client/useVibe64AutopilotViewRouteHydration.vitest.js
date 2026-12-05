@@ -293,7 +293,27 @@ describe("useVibe64AutopilotView route hydration", () => {
     }
   });
 
-  it("projects retained session activity without hiding the shared dashboard route", async () => {
+  it("mounts the routed Dashboard only in the active one of several retained session hosts", async () => {
+    route.path = "/app/project/chat-test/dashboard/env";
+    const { useVibe64AutopilotView } = await import(
+      "../../src/composables/useVibe64AutopilotView.js"
+    );
+    const hosts = [true, false, false].map((active, index) => {
+      const props = viewProps();
+      props.active = active;
+      props.session.sessionId = `session-${index + 1}`;
+      return { props, view: app.runWithContext(() => scope.run(() => useVibe64AutopilotView(attachConversationRuntime(props), vi.fn()))) };
+    });
+    const mounted = () => hosts.filter(({ view }) => view.dashboardRouteVisible.value).map(({ props }) => props.session.sessionId);
+
+    expect(mounted()).toEqual(["session-1"]);
+    hosts[0].props.active = false;
+    hosts[2].props.active = true;
+    await nextTick();
+    expect(mounted()).toEqual(["session-3"]);
+  });
+
+  it("projects retained session activity and hides the dashboard route while inactive", async () => {
     route.path = "/app/project/chat-test/dashboard/env";
     const props = viewProps();
     const { useVibe64AutopilotView } = await import(
@@ -308,13 +328,14 @@ describe("useVibe64AutopilotView route hydration", () => {
     expect(view.dashboardSessionContext.value).toMatchObject({
       active: false, requestSaveWork, sessionId: "session-1"
     });
-    expect(view.dashboardRouteVisible.value).toBe(true);
+    expect(view.dashboardRouteVisible.value).toBe(false);
 
     props.active = true;
     await nextTick();
     expect(view.dashboardSessionContext.value).toMatchObject({
       active: true, requestSaveWork, sessionId: "session-1"
     });
+    expect(view.dashboardRouteVisible.value).toBe(true);
     expect(router.push).not.toHaveBeenCalled();
     expect(router.replace).not.toHaveBeenCalled();
   });

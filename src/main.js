@@ -27,6 +27,7 @@ import {
   bootBrowserLifecycle
 } from "./lib/browserLifecycleBootstrap.js";
 import { createVibe64HttpClient } from "./lib/vibe64HttpClient.js";
+import { refetchOnBrowserReconnect, withRetryJitter } from "./lib/vibe64LiveQueryRecovery.js";
 import { readAppearance } from "./lib/appearance.js";
 import { theme } from "./theme/index.js";
 import { hasWindowFunction } from "./lib/browser.js";
@@ -85,9 +86,9 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: false,
-      refetchOnReconnect: true,
+      refetchOnReconnect: refetchOnBrowserReconnect,
       retry: shouldRetryTransientQueryFailure,
-      retryDelay: transientQueryRetryDelay
+      retryDelay: (attempt) => withRetryJitter(transientQueryRetryDelay(attempt))
     }
   }
 });

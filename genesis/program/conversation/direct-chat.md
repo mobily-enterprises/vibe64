@@ -2021,6 +2021,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-runtime/src/shared/integrationSetupRequest.js`
 - `src/lib/vibe64WelcomeName.js`
 - `vite.config.mjs`
+- `tests/server/xtermMinification.unit.test.js`
 
 - `packages/vibe64-terminals/src/server/projectPasses.js`
 - `src/composables/useVibe64Passes.js`
@@ -5486,10 +5487,11 @@ these account-setup operations do not create a conversation runner.
   after SIGKILL and leaves any remainder to the unit's own stop. Its
   receipt then records `controllerLeaseClosed`, and inspection reports it, so
   a stop made because the controller went away is not read as the service failing.
-- `vite.config.mjs` temporarily preserves xterm identifiers and syntax because
-  re-minifying xterm 6.0.0 breaks terminal query parsing under
-  xtermjs/xterm.js#5800. Remove the workaround after Vibe64 upgrades to a fixed
-  xterm release.
+- `vite.config.mjs` minifies the whole build, xterm included: Vite 8's oxc
+  minifier keeps xterm 6.0.0's mode-request closure intact, where esbuild's
+  re-minification broke it (xtermjs/xterm.js#5800).
+  `tests/server/xtermMinification.unit.test.js` minifies xterm with Vite and
+  checks its mode-request replies.
 
 Inline integration requests also expose Connect. The conversation client reads
 the saved project configuration, invokes the existing app-owned setup command

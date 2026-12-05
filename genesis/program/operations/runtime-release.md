@@ -180,7 +180,9 @@ one-line change.
 While the editor restarts, the page carries on. Its one HTTP client
 (`src/lib/vibe64HttpClient.js`, configured in `src/main.js`) sends a read that
 finds no editor (no answer, or a 502, 503 or 504 from the edge) again with
-backoff for up to a minute. A 502, 503 or 504 in the editor's own JSON, without
+backoff for up to a minute, each wait spread between half and all of its step
+(`withRetryJitter`), as are Vue Query's own retries, so pages that lost the
+editor together do not all read again at once. A 502, 503 or 504 in the editor's own JSON, without
 a mark, is the route's answer (a provider it relies on failed or is away): it
 fails at once in the route's words, with no retry and no health watch, so the
 page offers Retry. The edge and any proxy before the editor answer in HTML or
@@ -204,7 +206,8 @@ of `/api/health` watches for that answer. Once the editor answers, a realtime
 socket that lost it reconnects at once and the live queries refetch
 (`packages/main/src/client/vibe64RealtimeQueries.js`). That refetch is the
 page's one read of each Vibe64 query on screen after a reconnect
-(`invalidateVibe64LiveQueries`): it starts in the connect itself, before the
+(`invalidateVibe64LiveQueries`; Vue Query's own refetch when the browser comes
+back online leaves Vibe64 queries to it, `refetchOnBrowserReconnect`): it starts in the connect itself, before the
 page's own connect handlers, cancelling only a read that began before the
 connection returned. The shell's planned restart and crash banners, the
 session list and a project message's session name have no connect read of

@@ -121,7 +121,9 @@ function useVibe64SessionToolPane(props, emit, {
     !sourceToolLoading.value &&
     !STANDALONE_SESSION_TOOL_IDS.has(rightPaneTab.value)
   ));
-  const dashboardRouteVisible = computed(() => [
+  // Only the active session host mounts the routed Dashboard: retained hidden hosts would
+  // otherwise each mount it, multiplying its reads and render.
+  const dashboardRouteVisible = computed(() => Boolean(props.active) && [
     "dashboard",
     "info",
     "repository"

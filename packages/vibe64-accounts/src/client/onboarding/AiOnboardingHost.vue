@@ -24,8 +24,9 @@ const props = defineProps({
   changeWhere: { type: String, default: undefined }
 });
 const route = useRoute();
-const onboarding = useAiOnboarding({ endpoint: props.endpoint, enabled: computed(() => props.canConfigure) });
 const open = ref(false);
+// Closed, it reads only what decides first-run guidance, not the AI setup the dialog shows.
+const onboarding = useAiOnboarding({ endpoint: props.endpoint, enabled: computed(() => props.canConfigure), routingShown: open });
 const start = ref("why");
 const redo = ref(false);
 let opener = null;

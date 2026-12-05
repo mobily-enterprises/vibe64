@@ -30,7 +30,9 @@ suspending their automatic reads. A tool opened at its dashboard address asks fo
 the project side (on a phone, in place of the chat) when it becomes the pane; AI
 access or the session's source settling later re-checks it, falling back to Env
 when it is no longer available, without asking again, so a chat the person opened
-stays open. Session changes use the existing session owners
+stays open. Of the session hosts kept alive, only the selected one mounts the
+routed Dashboard page, so its reads happen once; switching sessions moves it.
+Session changes use the existing session owners
 and do not adopt another conversation's native identity or source authority.
 
 Architecture, Changes, Files, Database and the GitHub panels use one shared
