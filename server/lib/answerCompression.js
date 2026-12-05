@@ -28,7 +28,8 @@ function acceptsGzip(header = "") {
  * Every text answer the server holds whole (JSON, script, plain text) of a kilobyte or more goes out gzip encoded to
  * a client that accepts it, encoded on libuv's thread pool rather than the event loop. A stream (a file, an event
  * stream, a Preview's forwarded answer), an answer already encoded, partial content, binary types and HTML pages,
- * which JSKIT rewrites after this hook, go out as they are. The build's own files are compressed when it is built
+ * which JSKIT rewrites after this hook, go out as they are here: the editor's page is compressed after that rewrite
+ * (server/lib/spaFallback.js's registerPageAnswers). The build's own files are compressed when it is built
  * (tooling/release/precompress-assets.mjs).
  * @param {import("fastify").FastifyInstance} fastify
  */

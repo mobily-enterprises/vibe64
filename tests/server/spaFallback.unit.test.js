@@ -8,7 +8,7 @@ import { registerSpaNotFoundHandler } from "../../server/lib/spaFallback.js";
 
 function pageRoute(distRoot) {
   let handler;
-  registerSpaNotFoundHandler({ setNotFoundHandler: (value) => { handler = value; } }, { distRoot, hasWebBuild: true });
+  registerSpaNotFoundHandler({ addHook: () => {}, setNotFoundHandler: (value) => { handler = value; } }, { distRoot, hasWebBuild: true });
   return async (url) => {
     const reply = { header: () => reply, type: () => reply, code: () => reply, send: (body) => body };
     return handler({ url, method: "GET" }, reply);

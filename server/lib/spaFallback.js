@@ -1,7 +1,10 @@
 import fastifyStatic from "@fastify/static";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
+import { brotliCompress, constants, gzip } from "node:zlib";
 import { API_BASE_PATH, matchesPathPrefix, normalizePathname, toRequestPathname } from "@jskit-ai/kernel/shared/surface/paths";
 
 const SPA_INDEX_FILE = "index.html";
@@ -14,14 +17,23 @@ const STATIC_GLOBAL_UI_PATHS = Object.freeze([
 ]);
 // Vite writes under assets/ only files named by their content's hash, however the build splits them, and copies
 // public/'s files beside index.html instead; so a file under assets/ never changes at its address, and browsers keep
-// it for good. The page and every other file are fetched again on each use, so a plain reload after an update runs
-// the new build: with no validator, because @fastify/send's ETag and Last-Modified come from a file's size and date,
-// and an installation such as the Nix store dates every file 1970, so a changed file of the same size would match
-// and the browser would keep the old one.
+// it for good. The page and every other file are kept only with a validator and asked about on each use (no-cache),
+// so a plain reload after an update runs the new build and an unchanged one answers 304 with no body. The validator
+// is a hash of what is sent, never @fastify/send's ETag and Last-Modified, which come from a file's size and date: an
+// installation such as the Nix store dates every file 1970, so a changed file of the same size would match and the
+// browser would keep the old one.
 const HASHED_BUILD_FILES = "assets/";
 const HASHED_BUILD_FILE_CACHE = Object.freeze({ maxAge: 365 * 24 * 60 * 60 * 1000, immutable: true });
 const UNHASHED_FILE_CACHE = "no-cache";
 const UNHASHED_FILE_SEND = Object.freeze({ cacheControl: false, etag: false, lastModified: false });
+const PAGE_CACHE = "no-cache";
+// Marks the reply that sends the page, which the page's onSend hook validates and compresses.
+const SPA_PAGE = Symbol("vibe64.spaPage");
+const brotli = promisify(brotliCompress);
+const gzipPage = promisify(gzip);
+// The page's encodings, by its validator: one entry per page an installation sends (a build's, per environment).
+const encodedPages = new Map();
+const ENCODED_PAGES_KEPT = 8;
 
 function isApiPath(pathname) {
   return matchesPathPrefix(pathname, API_BASE_PATH);
@@ -29,6 +41,55 @@ function isApiPath(pathname) {
 
 function hasFileExtension(pathname) {
   return path.extname(normalizePathname(pathname)) !== "";
+}
+
+/**
+ * A validator of these bytes, weak since one page or file is sent in several encodings.
+ * @param {string | Buffer} bytes
+ */
+function contentValidator(bytes) {
+  return `W/"${createHash("sha256").update(bytes).digest("base64url")}"`;
+}
+
+/** Whether If-None-Match names this validator, compared weakly as RFC 9110 says. */
+function validatorMatches(ifNoneMatch, validator) {
+  if (!ifNoneMatch) return false;
+  const opaque = validator.replace(/^W\//u, "");
+  return String(ifNoneMatch).split(",").some((tag) => {
+    const named = tag.trim();
+    return named === "*" || named.replace(/^W\//u, "") === opaque;
+  });
+}
+
+/**
+ * The encoding to send the page in: brotli, else gzip, whichever Accept-Encoding takes at a quality above zero.
+ * @param {string} [header]
+ * @returns {"br" | "gzip" | ""}
+ */
+function pageEncoding(header = "") {
+  const qualities = new Map();
+  for (const part of String(header).split(",")) {
+    const [name, ...parameters] = part.trim().toLowerCase().split(";");
+    const quality = parameters.map((parameter) => parameter.trim()).find((parameter) => parameter.startsWith("q="));
+    qualities.set(name, quality ? Number(quality.slice(2)) : 1);
+  }
+  const takes = (name) => (qualities.has(name) ? qualities.get(name) : qualities.get("*") ?? 0) > 0;
+  if (takes("br")) return "br";
+  if (takes("gzip")) return "gzip";
+  return "";
+}
+
+async function encodedPage(page, validator, encoding) {
+  const key = `${validator} ${encoding}`;
+  let encoded = encodedPages.get(key);
+  if (!encoded) {
+    const textParams = { [constants.BROTLI_PARAM_MODE]: constants.BROTLI_MODE_TEXT, [constants.BROTLI_PARAM_SIZE_HINT]: page.length };
+    encoded = encoding === "br" ? brotli(page, { params: textParams }) : gzipPage(page, { level: constants.Z_BEST_COMPRESSION });
+    if (encodedPages.size >= ENCODED_PAGES_KEPT) encodedPages.delete(encodedPages.keys().next().value);
+    encodedPages.set(key, encoded);
+    encoded.catch(() => encodedPages.delete(key));
+  }
+  return encoded;
 }
 
 /**
@@ -97,6 +158,21 @@ async function readSpaDocument(distRoot) {
   return document;
 }
 
+// Each file outside assets/ the server last validated, by its identity as the page's (above).
+const fileValidators = new Map();
+
+async function fileValidator(file) {
+  const stats = await stat(file, { bigint: true });
+  const identity = `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
+  const cached = fileValidators.get(file);
+  if (cached?.identity === identity) {
+    return cached.validator;
+  }
+  const validator = contentValidator(await readFile(file));
+  fileValidators.set(file, { identity, validator });
+  return validator;
+}
+
 /**
  * Lets the not-found handler send the build's files (reply.sendFile): a file's brotli or gzip copy beside it, which
  * the build writes for the files under assets/ (tooling/release/precompress-assets.mjs), to a browser that accepts
@@ -115,26 +191,63 @@ function registerWebBuildFiles(app, distRoot) {
 
 /**
  * Sends one of the build's files, kept for good when it is under assets/, where every name carries its content's
- * hash, and fetched again on each use otherwise.
+ * hash, and otherwise asked about on each use, with a hash of its bytes as its validator.
+ * @param {import("fastify").FastifyRequest} request
  * @param {import("fastify").FastifyReply} reply
+ * @param {string} distRoot
  * @param {string} staticFilePath relative to the build's folder
  */
-function sendBuildFile(reply, staticFilePath) {
+async function sendBuildFile(request, reply, distRoot, staticFilePath) {
   if (staticFilePath.startsWith(HASHED_BUILD_FILES)) {
     return reply.sendFile(staticFilePath, HASHED_BUILD_FILE_CACHE);
   }
-  return reply.header("Cache-Control", UNHASHED_FILE_CACHE).sendFile(staticFilePath, UNHASHED_FILE_SEND);
+  const validator = await fileValidator(path.resolve(distRoot, staticFilePath));
+  reply.header("Cache-Control", UNHASHED_FILE_CACHE).header("ETag", validator);
+  if (validatorMatches(request.headers["if-none-match"], validator)) {
+    return reply.code(304).send();
+  }
+  return reply.sendFile(staticFilePath, UNHASHED_FILE_SEND);
+}
+
+/**
+ * Validates and compresses the page as it leaves, after JSKIT's kernel has written the app's environment into it in
+ * an onSend hook of its own (registerAppEnvironmentPage, which createInstalledRuntime registers before this one): its
+ * validator is a hash of the page as sent, a request naming it gets 304 with no body, and a browser that accepts
+ * brotli or gzip gets the page so, each encoding made once per page.
+ * @param {import("fastify").FastifyInstance} app
+ */
+function registerPageAnswers(app) {
+  app.addHook("onSend", async (request, reply, payload) => {
+    if (reply[SPA_PAGE] !== true || reply.statusCode !== 200) return payload;
+    if (typeof payload !== "string" && !Buffer.isBuffer(payload)) return payload;
+    const page = Buffer.isBuffer(payload) ? payload : Buffer.from(payload, "utf8");
+    const validator = contentValidator(page);
+    const vary = String(reply.getHeader("vary") || "");
+    if (!/(?:^|,)\s*(?:accept-encoding|\*)\s*(?:,|$)/iu.test(vary)) reply.header("vary", vary ? `${vary}, Accept-Encoding` : "Accept-Encoding");
+    reply.header("ETag", validator);
+    reply.removeHeader("content-length");
+    if (validatorMatches(request.headers["if-none-match"], validator)) {
+      reply.code(304);
+      return null;
+    }
+    const encoding = pageEncoding(request.headers["accept-encoding"]);
+    if (!encoding) return payload;
+    reply.header("content-encoding", encoding);
+    return encodedPage(page, validator, encoding);
+  });
 }
 
 /**
  * Answers every unmatched request: API paths, other methods and missing files
- * get a 404, and page routes get the single-page application's index.
+ * get a 404, and page routes get the single-page application's index, asked about on each use and compressed as it
+ * leaves (registerPageAnswers).
  * @param {import("fastify").FastifyInstance} app
  * @param {object} build
  * @param {string} build.distRoot
  * @param {boolean} build.hasWebBuild
  */
 function registerSpaNotFoundHandler(app, { distRoot, hasWebBuild }) {
+  registerPageAnswers(app);
   app.setNotFoundHandler(async (request, reply) => {
     const pathname = toRequestPathname(request.url);
     const method = String(request.method || "GET")
@@ -150,7 +263,7 @@ function registerSpaNotFoundHandler(app, { distRoot, hasWebBuild }) {
     if (hasFileExtension(pathname)) {
       const staticFilePath = toStaticFilePath(pathname);
       if (hasWebBuild && staticFilePath && canServeStaticFile(distRoot, staticFilePath)) {
-        return sendBuildFile(reply, staticFilePath);
+        return sendBuildFile(request, reply, distRoot, staticFilePath);
       }
       return reply.code(404).send({
         message: `Route ${method}:${pathname} not found`,
@@ -163,8 +276,9 @@ function registerSpaNotFoundHandler(app, { distRoot, hasWebBuild }) {
         error: "Frontend build is not available. Run `npm run build`."
       });
     }
+    reply[SPA_PAGE] = true;
     return reply
-      .header("Cache-Control", "no-store")
+      .header("Cache-Control", PAGE_CACHE)
       .type("text/html; charset=utf-8")
       .send(await readSpaDocument(distRoot));
   });

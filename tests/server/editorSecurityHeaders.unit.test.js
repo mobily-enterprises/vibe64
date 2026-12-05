@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -91,7 +92,7 @@ async function answersOf(app) {
     answers[url] = {
       status: response.statusCode,
       headers: Object.fromEntries(SECURITY_HEADERS.map((name) => [name, response.headers[name]])),
-      ...(String(response.headers["content-type"]).startsWith("text/html") ? { body: response.body } : {})
+      ...(String(response.headers["content-type"]).startsWith("text/html") ? { body: response.body, etag: response.headers.etag } : {})
     };
   }
   return answers;
@@ -190,8 +191,10 @@ test("in production the release bundle answers as the dev server does: a year of
   }
   assert.equal(expected["/app"].headers["content-security-policy"], "frame-ancestors 'self'");
   assert.equal(expected["/app"].headers["referrer-policy"], "strict-origin-when-cross-origin");
-  assert.equal(expected["/app"].headers["cache-control"], "no-store");
+  // Asked about on each use, by a hash of the page as sent, the environment JSKIT writes into it included.
+  assert.equal(expected["/app"].headers["cache-control"], "no-cache");
   assert.match(expected["/app"].body, /<head><meta name="jskit-app-environment" content="production"><title>/u);
+  assert.equal(expected["/app"].etag, `W/"${createHash("sha256").update(expected["/app"].body).digest("base64url")}"`);
   assert.equal(expected["/api/health"].headers["cache-control"], "no-store, no-cache, must-revalidate");
   assert.equal(expected["/api/nothing-here"].headers["cache-control"], "no-store, no-cache, must-revalidate");
   // A Pages viewing link keeps its own sandbox headers.
