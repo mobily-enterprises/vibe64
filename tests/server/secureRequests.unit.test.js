@@ -60,6 +60,7 @@ function ownerOnlyStore(label) {
       readRecords: async () => ({ ok: true, records: [] }),
       removeVariable: async () => ({ ok: true }),
       setVariable: write,
+      setSecretAsPerson: (input) => write({ ...input, secret: true, services: null }),
       readStagingStatus: async () => ({ ok: true }),
       readStagingValues: async () => ({ ok: true }),
       openStagingSsh: async () => ({ ok: true })
@@ -258,7 +259,8 @@ test("a secret goes to Development Env, Production secrets or the session AI's f
   const produced = body(await f.answer(production.requestId, { decision: "give", value: `${SENTINEL}-prod` }));
   assert.equal(produced.request.outcome, "STRIPE_LIVE_KEY is set in Production secrets.");
   assert.deepEqual(f.production.values.get("STRIPE_LIVE_KEY"), { value: `${SENTINEL}-prod`, secret: true, services: null });
-  assert.deepEqual(f.production.calls, [["actor", "key", "projectSlug", "secret", "services", "sessionId", "value"]]);
+  // The host's Production card's own write, as the person: no session, no services of an agent's.
+  assert.deepEqual(f.production.calls, [["actor", "key", "projectSlug", "secret", "services", "value"]]);
 
   // The session AI's private file: today's secret question, its card included, either card answering it.
   const session = await ask("TEST_ACCOUNT_PASSWORD", "session", { sessionId: SESSION });

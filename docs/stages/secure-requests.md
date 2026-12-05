@@ -36,7 +36,8 @@ await secureRequests.waitForOutcome(id, { actor, signal }); // resolves once it 
 - `staging`: the project's Staging Env, as a secret value, through the host's
   Staging Env write (and its permission);
 - `production`: Production secrets at the host's provider, through the host's
-  Production Env write (and its permission).
+  own Production card's write (the Production provider's `setSecretAsPerson`)
+  and its permission.
 
 `confirmation.action` is `save` (Save this session). On creation Vibe64 inspects
 the session's work and keeps its destination, which the card shows; Confirm runs

@@ -44,9 +44,11 @@ restart ends each one, as expiry does. An ended request stays readable for an
 hour, then is gone. No record, event, log line or answer ever holds a value.
 
 A secret is written through `envScopes.js`, the same writes `vibe64-helper env
-set` uses (Development Env through the project's save, Staging Env and
-Production Env through the host's providers, with the person as the actor), or
-through secret questions' `give`; a destination's refusal of the person (a
+set` uses (Development Env through the project's save, Staging Env through the
+host's provider, with the person as the actor), Production's secrets through the
+host's Production provider's `setSecretAsPerson` (`{ actor, key, projectSlug,
+value }`: the host's own Production card's write and permission, never a
+session agent's), or through secret questions' `give`; a destination's refusal of the person (a
 host's owner-only Env) ends the request as `refused`, any other failure leaves
 it pending and tells the person. A confirmation inspects the session's work when
 it is made (`vibe64.sessions.work.inspect`) and keeps its destination, which

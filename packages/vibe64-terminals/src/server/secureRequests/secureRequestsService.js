@@ -140,7 +140,7 @@ function createSecureRequestsService({ envScopes, secretQuestions, executeAction
     announce(record);
   }
 
-  /** Ends a pending request whose time ran out; drops ended ones kept long enough for their asker. */
+  /** Ends a pending request whose time ran out. */
   function settle(record) {
     if (record.state === "pending" && now() >= Date.parse(record.expiresAt) && !record.answering) {
       end(record, "expired", "Nobody answered in time, so nothing happened.");
@@ -148,6 +148,7 @@ function createSecureRequestsService({ envScopes, secretQuestions, executeAction
     return record;
   }
 
+  /** Settles every request, and drops each ended one kept long enough for its asker to read. */
   function sweep() {
     for (const record of requests.values()) {
       settle(record);
@@ -311,9 +312,10 @@ function createSecureRequestsService({ envScopes, secretQuestions, executeAction
       return `${name} is given to the session's AI as a private file.`;
     }
     const environment = envScopes.environmentForScope(destination);
-    // Each store's own write and permission: Development Env the project's, Staging and Production Env the host's.
-    await environment.setVariable({ actor, key: name, projectSlug: record.projectSlug, secret: true,
-      ...(destination === "production" ? { services: null } : {}), sessionId, value });
+    // Each store's own write and permission: Development Env the project's, Staging Env the host's, and Production's
+    // secrets the host's Production card's own write, as the person who set it.
+    if (destination === "production") await environment.setSecretAsPerson({ actor, key: name, projectSlug: record.projectSlug, value });
+    else await environment.setVariable({ actor, key: name, projectSlug: record.projectSlug, secret: true, sessionId, value });
     return `${name} is set in ${secureRequestDestinationLabel(destination)}.`;
   }
 

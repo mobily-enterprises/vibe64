@@ -27,6 +27,7 @@ host provide managed system values separately.
 - `packages/vibe64-terminals/src/server/openCodeHostPreparation.js`
 - `packages/vibe64-terminals/src/server/agentCommandEnvironment.js`
 - `packages/vibe64-terminals/src/server/agentEnvCommand.js`
+- `packages/vibe64-terminals/src/server/envScopes.js`
 - `packages/vibe64-terminals/src/server/agentEnvCommandText.js`
 - `packages/vibe64-terminals/src/server/agentStagingStatus.js`
 - `packages/vibe64-terminals/src/server/stagingEnvironment.js`
