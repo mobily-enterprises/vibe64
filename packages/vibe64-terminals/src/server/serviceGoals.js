@@ -20,6 +20,8 @@ import {
   currentProjectRequestContext
 } from "@local/vibe64-core/server/projectRequestContext";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { pathExists } from "@local/vibe64-core/server/core";
+import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { VIBE64_SESSION_STATUS } from "@local/vibe64-runtime/server/sessionStore";
 import { sessionIsClosing } from "@local/vibe64-runtime/server/sessionLifecycle";
 import { vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
@@ -31,6 +33,19 @@ import { AGENT_WRITE_WAIT_MS } from "./serviceSessionAccess.js";
 import { issueMainTurnAuthority } from "./mainTurnAuthority.js";
 import { NO_SERVER_RUN } from "./turnInterruptions.js";
 import { createServiceGoalInterruptions } from "./serviceGoalInterruptions.js";
+
+// A session whose files are gone (an archive that stopped after removing them) has no goal to read: its AI engine
+// would look for them and fail. It reads as unavailable, saying why.
+const SOURCE_GONE_GOAL = Object.freeze({
+  status: "unavailable",
+  goal: null,
+  error: "This session's files are not there, so its goal can't be read. If its archive stopped, choose Retry archive."
+});
+async function sessionFilesGone(session) {
+  if (String(session?.metadata?.source_removed || "").toLowerCase() === "yes") return true;
+  const root = session?.nativeExecutionRoot || sessionSourcePath(session);
+  return Boolean(root) && !await pathExists(root);
+}
 
 /** @typedef {import("./types.js").ServiceState} ServiceState */
 /** @typedef {import("./types.js").ServiceSessionAccess} ServiceSessionAccess */
@@ -456,6 +471,7 @@ function createServiceGoals({
 
   async function readAgentGoal(sessionId, options = {}) {
     const context = await assistantContext.assistantSessionOptions(sessionId, options);
+    if (await sessionFilesGone(context.session)) return SOURCE_GONE_GOAL;
     const result = await sessionAgent.readGoal(sessionId, { ...context, canonicalGoal: false });
     return applyAgentGoalReadResult(sessionId, context, result);
   }
@@ -467,6 +483,7 @@ function createServiceGoals({
    */
   async function readCanonicalAgentGoal(sessionId, options = {}) {
     const context = await assistantContext.assistantSessionOptions(sessionId, options);
+    if (await sessionFilesGone(context.session)) return { ...SOURCE_GONE_GOAL, target: null };
     let view;
     let target;
     const result = await sessionAgent.readGoal(sessionId, {

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { rename } from "node:fs/promises";
+import path from "node:path";
 import { test } from "node:test";
 import { goalHarness } from "./claudeGoalTestHelpers.js";
 
@@ -134,6 +136,26 @@ test("a goal whose server ends unexpectedly is continued twice in a row, and the
       assert.equal((await notices()).length, 3, "each interruption is told once");
     } finally {
       for (const service of dead) await service.close().catch(() => {});
+    }
+  });
+});
+
+// An archive that stopped after removing a session's files leaves the page reading its goal: it reads as
+// unavailable, saying why, never an unhandled ENOENT from the engine looking for the files.
+test("a session whose files are gone reads its goal as unavailable, saying why", { timeout: 60_000 }, async t => {
+  const h = await goalHarness(t);
+  await h.inProject(async () => {
+    const source = path.join(h.root, "sessions", "active", "test", "source");
+    await rename(source, `${source}.gone`);
+    try {
+      for (const read of [h.service.readAgentGoal, h.service.readCanonicalAgentGoal]) {
+        const result = await read("test", h.options);
+        assert.equal(result.status, "unavailable");
+        assert.equal(result.goal, null);
+        assert.match(result.error, /files are not there.*Retry archive/u);
+      }
+    } finally {
+      await rename(`${source}.gone`, source);
     }
   });
 });
