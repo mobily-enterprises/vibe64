@@ -10,13 +10,18 @@ import { getStudioProjectContext } from "@local/vibe64-core/server/studioProject
  * A Fastify request's method, route and headers are getters on its prototype,
  * which a spread leaves behind: the copy names them, so what the send does
  * (its session timeline line among them) still says which request asked, also
- * while its delivery is held past the request's answer.
+ * while its delivery is held past the request's answer. Work for a person
+ * outside any request of theirs (an MCP client's send) has no request: its
+ * host's resolver (`resolveAssistantUser`, the assistant runtime's
+ * createActionContext) is kept, so every action of the send resolves that
+ * person afresh.
  */
 function mainConversationRequestContext(context = {}) {
   const request = context.requestMeta?.request;
   return {
     surface: "app",
     channel: "internal",
+    ...(request ? {} : { resolveAssistantUser: context.resolveAssistantUser }),
     requestMeta: request ? {
       ...context.requestMeta,
       request: {

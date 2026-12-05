@@ -212,12 +212,13 @@ function createMcpTools({
     };
   }
 
+  // No submission kind: an idle chat starts a turn with it, and a working AI gets it in its running turn, as Steer
+  // gives it, reading it at its next step. A "send" would be refused while a turn runs.
   async function send(call, projectSlug, sessionId, message, event) {
     const result = await run(call, ACTIONS.MESSAGE_SEND, {
       sessionId,
       messageId: `mcp-${randomUUID()}`,
-      message,
-      submissionKind: "send"
+      message
     }, { projectSlug, orchestrator: true });
     audit(call, event, { projectSlug, sessionId }, event === "answer" ? "Question answered" : "Message sent");
     return {
@@ -335,8 +336,9 @@ function createMcpTools({
     {
       name: "send_message",
       title: "Send a message",
-      description: "Send a message to a session's chat, exactly as if typed: while the AI works it waits and is delivered at " +
-        "its next turn. The chat shows it as from the orchestrator, for you.",
+      description: "Send a message to a session's chat, exactly as if typed: an idle AI starts on it; while the AI works it " +
+        "joins the running turn, as Steer does, and the AI reads it at its next step. The chat shows it as from the " +
+        "orchestrator, for you.",
       inputSchema: object({
         projectSlug: PROJECT,
         sessionId: SESSION,

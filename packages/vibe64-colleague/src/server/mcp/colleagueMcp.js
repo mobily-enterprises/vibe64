@@ -14,6 +14,34 @@ import { PROTECTED_RESOURCE_PATH, MCP_PATH, requestOrigin } from "./mcpOAuth.js"
 // grant or token that opened it; each call checks that the access still exists and runs as the person now.
 
 const SERVER_VERSION = "1.0.0";
+const AGENT_GUIDE = "https://github.com/mobily-enterprises/vibe64/blob/main/docs/colleague-usage/drive-vibe64-from-another-agent.md#connect-claude-code";
+const HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" };
+const html = value => String(value).replace(/[&<>"']/gu, character => HTML_ESCAPES[character]);
+
+/**
+ * What a person who opens the MCP address in a browser reads: it is an address for agents, and how to connect one.
+ * @param {string} address the MCP address
+ */
+function agentAddressPage(address) {
+  const command = `claude mcp add --transport http --scope user vibe64 ${address}`;
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Vibe64 for AI agents</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:0 1rem}code{background:#eee;padding:.1em .3em;border-radius:4px;overflow-wrap:anywhere}</style>
+</head>
+<body>
+<h1>Vibe64 for AI agents</h1>
+<p>This is your workspace's address for AI agents, not a page to open.</p>
+<p>To connect Claude Code: run <code>${html(command)}</code>, then type <code>/mcp</code>, choose <strong>vibe64</strong>, then
+<strong>Authenticate</strong>.</p>
+<p><a href="${AGENT_GUIDE}">Connect an agent</a></p>
+</body>
+</html>
+`;
+}
+
+/** A person's browser opening the address: a GET that takes a page, with no token (an agent sends one, or no text/html). */
+const browserVisit = (request, token) => request.method === "GET" && !token && /\btext\/html\b/u.test(String(request.headers.accept || ""));
 const MAX_CONNECTIONS_PER_ACCESS = 8;
 const MAX_CONNECTIONS = 200;
 const INSTRUCTIONS = [
@@ -159,10 +187,11 @@ function createColleagueMcp({
     const token = bearerToken(request);
     const access = token ? await store.authenticate(token) : null;
     if (!access) {
-      return reply.code(401)
+      reply.code(401)
         .header("www-authenticate", `Bearer resource_metadata="${origin}${PROTECTED_RESOURCE_PATH}${MCP_PATH}"` +
-          (token ? ", error=\"invalid_token\", error_description=\"The token is invalid, expired or revoked.\"" : ""))
-        .send({ error: token ? "invalid_token" : "unauthorized", error_description: "Sign in to Vibe64 through MCP's OAuth." });
+          (token ? ", error=\"invalid_token\", error_description=\"The token is invalid, expired or revoked.\"" : ""));
+      if (browserVisit(request, token)) return reply.type("text/html; charset=utf-8").send(agentAddressPage(`${origin}${MCP_PATH}`));
+      return reply.send({ error: token ? "invalid_token" : "unauthorized", error_description: "Sign in to Vibe64 through MCP's OAuth." });
     }
     try {
       await personContext(access);

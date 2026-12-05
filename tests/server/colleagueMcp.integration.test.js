@@ -24,6 +24,7 @@ import { createSecureRequestsActions } from "../../packages/vibe64-terminals/src
 import { createSecureRequestTools } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestTools.js";
 import { nestedActionExecutor } from "../../packages/vibe64-terminals/src/server/secureRequests/SecureRequestsFeature.js";
 import { registerMcpOAuthRoutes } from "../../packages/vibe64-colleague/src/server/mcp/mcpOAuth.js";
+import { mainConversationRequestContext } from "../../packages/vibe64-sessions/src/server/mainConversationAuthority.js";
 import {
   ACTION_AGENT_REQUEST_ANSWER,
   ACTION_AGENT_REQUEST_READ,
@@ -128,9 +129,21 @@ function standInActions() {
       return { ok: true, unsaved: value.unsaved, changes: "2 changed files", destination: { ...DESTINATION, sessionId: value.sessionId },
         operation: value.saveStatus ? { operationId: "save-1", status: value.saveStatus } : null };
     }),
-    scoped("vibe64.sessions.agent-message.send", (input, context) => {
+    scoped("vibe64.sessions.agent-message.send", async (input, context) => {
       const value = session(input, context);
+      // As the router admits it (assistantRoutingAdmission.js): a "send" while a turn runs is refused, and a message
+      // without a kind joins the running turn.
+      if (value.active && input.submissionKind === "send") {
+        throw new AppError(409, "The assistant started another turn. Review it before sending.", { code: "vibe64_assistant_routing_turn_started" });
+      }
+      // As the Main chat send does, its own steps act through the context the send carries (mainConversationRequestContext).
+      await actions.execute({ actionId: "vibe64.sessions.inspect", input: { sessionId: input.sessionId },
+        context: { ...mainConversationRequestContext(context), projectSlug: context.projectSlug } });
       sent.push({ sessionId: input.sessionId, message: input.message, orchestrator: context.orchestrator, user: context.testUser.username });
+      if (value.active) {
+        value.turns.at(-1).messages.push({ id: input.messageId, role: "user", text: input.message });
+        return { ok: true, messageId: input.messageId, delivered: true };
+      }
       const turnId = `turn-${value.turns.length + 1}`;
       value.turns.push({ turnId, messages: [{ id: input.messageId, role: "user", text: input.message }] });
       value.active = true;
@@ -367,6 +380,59 @@ test("an MCP client signs in by OAuth, lists sessions, sends a message and gets 
   assert.deepEqual(read.messages.map(message => [message.role, message.text]), [["user", "add a cart"], ["assistant", "Done: add a cart"]]);
   const later = (await call(client, "read_chat", { projectSlug: "shop", sessionId: "s1", since: read.cursor })).value;
   assert.deepEqual(later.messages, []);
+});
+
+// Release 24 (mercmobily): every MCP send failed. Idle, a step of the send lost the person ("Log in to Vibe64."); while
+// the AI worked, it was refused ("The assistant started another turn").
+test("send_message reaches the session's AI as the person alone, with no browser request: idle it starts a turn, while the AI works it joins the running turn, and an unsigned call is refused", { timeout: 30000 }, async t => {
+  const { client } = await signIn("Orchestrator", "ada");
+  t.after(() => client.close());
+  const value = chat("mcp-send", "shop");
+  const before = sent.length;
+
+  const idle = await call(client, "send_message", { projectSlug: "shop", sessionId: "mcp-send", message: "add a cart" });
+  assert.notEqual(idle.isError, true, JSON.stringify(idle.value));
+  assert.deepEqual(sent.at(-1), { sessionId: "mcp-send", message: "add a cart", user: "ada",
+    orchestrator: { client: "Orchestrator", forPerson: "Ada" } });
+  assert.equal(value.turns.length, 1);
+
+  // The AI works on its turn: the next message joins it.
+  value.turns.at(-1).messages.splice(1);
+  value.active = true;
+  const working = await call(client, "send_message", { projectSlug: "shop", sessionId: "mcp-send", message: "also a wishlist" });
+  assert.notEqual(working.isError, true, JSON.stringify(working.value));
+  assert.equal(value.turns.length, 1, "no turn of its own while one runs");
+  assert.deepEqual(value.turns[0].messages.map(message => message.text), ["add a cart", "also a wishlist"]);
+  value.active = false;
+
+  const unsigned = await fetch(`${origin}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message",
+      arguments: { projectSlug: "shop", sessionId: "mcp-send", message: "unsigned" } } }) });
+  assert.equal(unsigned.status, 401);
+  assert.equal(sent.length, before + 2, "the unsigned call sent nothing");
+});
+
+// A person who opens the address in a browser read raw JSON (release 24).
+test("the MCP address opened in a browser shows what it is and how to connect Claude Code; an agent keeps the 401 and its JSON", { timeout: 30000 }, async () => {
+  const challenge = `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`;
+  const page = await fetch(`${origin}/mcp`, { headers: { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" } });
+  assert.equal(page.status, 401);
+  assert.equal(page.headers.get("www-authenticate"), challenge);
+  assert.match(page.headers.get("content-type"), /^text\/html/u);
+  const body = await page.text();
+  assert.ok(body.includes("This is your workspace's address for AI agents, not a page to open."), body);
+  assert.ok(body.includes(`run <code>claude mcp add --transport http --scope user vibe64 ${origin}/mcp</code>, then type <code>/mcp</code>, ` +
+    "choose <strong>vibe64</strong>, then\n<strong>Authenticate</strong>."), body);
+  assert.match(body, /<a href="https:\/\/github\.com\/mobily-enterprises\/vibe64\/blob\/main\/docs\/colleague-usage\/drive-vibe64-from-another-agent\.md#connect-claude-code">Connect an agent<\/a>/u);
+
+  const agent = await fetch(`${origin}/mcp`, { headers: { accept: "text/event-stream" } });
+  assert.equal(agent.status, 401);
+  assert.equal(agent.headers.get("www-authenticate"), challenge);
+  assert.deepEqual(await agent.json(), { error: "unauthorized", error_description: "Sign in to Vibe64 through MCP's OAuth." });
+  const tokened = await fetch(`${origin}/mcp`, { headers: { accept: "text/html", authorization: "Bearer v64at_forged" } });
+  assert.equal(tokened.status, 401);
+  assert.match(tokened.headers.get("www-authenticate"), /error="invalid_token"/u);
+  assert.equal((await tokened.json()).error, "invalid_token");
 });
 
 test("a question is answered as the question panel answers it, and a turn is stopped", { timeout: 30000 }, async t => {

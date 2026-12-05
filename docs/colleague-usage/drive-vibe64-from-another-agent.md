@@ -12,7 +12,9 @@ call. For Colleague itself, see [Talk with Colleague](colleague.md) and
 
 The MCP server is at your editor's address followed by `/mcp`, for example
 `http://localhost:5173/mcp` for an editor on this computer; a host gives the
-address of its own editor. The **Connected agents** page
+address of its own editor. Opened in a browser, the address shows a short page
+saying it is your workspace's address for AI agents, with the command that
+connects Claude Code. The **Connected agents** page
 (`/app/connected-agents`) shows yours, with the command ready to copy.
 
 1. In a terminal, run
@@ -37,8 +39,9 @@ same page, and you approve it.
 - **read_chat**: a chat's recent messages, whether the AI is working, and the
   questions it waits on with their options. Its cursor returns only newer
   messages next time.
-- **send_message**: a message to a chat, exactly as if you typed it. While the
-  AI works it waits and is delivered at its next turn. The chat shows it with an
+- **send_message**: a message to a chat, exactly as if you typed it. An idle
+  chat starts a turn with it; while the AI works, it joins the running turn, as
+  **Steer** does, and the AI reads it at its next step. The chat shows it with an
   **Orchestrator, for <you>** chip.
 - **answer_question**: answers the chat's numbered questions by number and
   option, or in its own words, with optional context, as the question panel

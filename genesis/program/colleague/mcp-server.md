@@ -36,6 +36,10 @@ context resolves them again on every action), so each action checks exactly the 
 
 A send carries `orchestrator` in its context, which only server code can set; the Main chat send stores it as the turn's
 `source: "orchestrator"` metadata (kept through routing admission), and the chat shows **Orchestrator, for <person>**.
+A send names no submission kind, so routing admission starts a turn with it while the chat is idle and joins it to the
+running turn while the AI works, as Steer does, never refusing it as a new turn. The send's own steps act through the
+context it carries (`mainConversationRequestContext`), which keeps the host's resolver for a send without a request of
+the person's, so each step resolves the MCP person afresh.
 An answer is built exactly as the question panel builds it (assistant-core's numbered question parser and submission
 text). Every send, answer and stop is logged as done via MCP by the person.
 
@@ -70,3 +74,7 @@ Colleague turn can run. Codes live a minute, access tokens an hour, refresh toke
 personal access tokens are kept in `editor-private/connected-agents/access.json` (0600 in a 0700 folder), every token
 only as its SHA-256; each person lists and revokes only their own, and a revocation closes the grant's connections
 at once. A host lets `MCP_PUBLIC_PATHS` through its sign-in gate: those paths carry their own authority.
+Without a valid token the endpoint answers 401 with `WWW-Authenticate` naming the protected resource metadata, and a
+JSON error; a browser's visit (a GET accepting `text/html`, with no token) gets the same 401 and header with a short
+page instead, saying the address is for AI agents, giving the `claude mcp add` command for this address and linking
+public's MCP guide (`agentAddressPage` in `colleagueMcp.js`).
