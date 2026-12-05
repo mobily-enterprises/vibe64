@@ -1411,7 +1411,14 @@ point, `latest`), their failure while it lasts, and its machine's disk backups,
 each with when it was taken and until when it can be restored, newest first.
 `needFieldOf(kind, semantic)` (`needs.js`) names the link field each binding of
 a resource is given (a database's or Redis's URL its derived `url`), or null for
-a bucket's `driver`, which the release fixes. The stand-in answers a fresh
+a bucket's `driver`, which the release fixes. A `secrets` resource is
+mobilynet's `secrets` interface, which its hosted `openbao-2` (OpenBao 2)
+provides: each binding is the link's field of the same name (`url`, `mount`,
+`path`, which is the link's role id, `roleId` and `secretId`, the one secret
+field), so every App Service linked to it gets its own AppRole on the store
+and a path no other link reaches; the stand-in's catalogue holds `openbao-2`
+with its three sizes (`tests/server/secretsResource.unit.test.js` deploys one
+through the steps). The stand-in answers a fresh
 hosted service's backups as on with nothing restorable yet, and as a test sets
 them (`hosted.setBackups`).
 
@@ -1531,7 +1538,8 @@ credential is a token, or a source whose `token()` gives the token now and
   use the tables another migrated. A `bucket` is Cloud Storage, private, reached
   through its S3-compatible API with an HMAC key of each service's own
   account. `redis` is refused in the Plan with Google's reason (Memorystore for
-  Valkey comes later). A resource's settings reach a service when it is made or
+  Valkey comes later), and so is `secrets` (Secret Manager speaks another API
+  than OpenBao's). A resource's settings reach a service when it is made or
   handed a release (the release's declaration, kept beside its source, names
   what it needs), so its first instances start with them.
 - **Secrets, logs and the domain.** Secret settings and credentials are Secret
@@ -1655,7 +1663,7 @@ refreshed once.
   login kept by RDS in Secrets Manager; deleting one takes a final snapshot. A
   `bucket` is private S3 with an IAM user whose key reaches that bucket alone,
   kept in Secrets Manager; a bucket that still holds files is not deleted.
-  `redis` is refused in the Plan with its reason.
+  `redis` and `secrets` are refused in the Plan with their reasons.
 - **Images.** CodeBuild builds each service's upload (the Containerfile
   `imageUpload()` adds) into the deployment's ECR, tagged with the upload's
   SHA-256, so the same upload is never built twice; while it builds, the step

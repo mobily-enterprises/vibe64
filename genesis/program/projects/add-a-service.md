@@ -1,6 +1,6 @@
 # Add a service
 
-People add a database, Redis, a files bucket or another App Service to a project
+People add a database, Redis, a files bucket, a secrets store or another App Service to a project
 in one of their sessions. Vibe64 writes the declaration through Genesis's own
 `stack add`, with the catalogue piece the session's Stack calls for, and the
 `add-service` AI task then connects the app to it and proves it in that session.
@@ -30,7 +30,7 @@ in one of their sessions. Vibe64 writes the declaration through Genesis's own
 (`vibe64.project.stack.services.read`) answers `{ ok, sessionId, stackHash,
 managed, choices }`. `managed` says whether a host provides the session's
 resources (otherwise the person's own servers, from Env). `choices` holds one row
-per kind in order: `postgresql`, `mysql`, `redis`, `bucket`, then `service`. A
+per kind in order: `postgresql`, `mysql`, `redis`, `bucket`, `secrets`, then `service`. A
 resource row is `{ kind, piece, resourceId, bindings, alternatives, present,
 needsAi, refused }`:
 

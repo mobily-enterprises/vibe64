@@ -1,6 +1,6 @@
 # Add a service to a project
 
-**Add a service** adds a database, Redis, a files bucket or another App Service to
+**Add a service** adds a database, Redis, a files bucket, a secrets store or another App Service to
 a project. You choose a session and what to add. Vibe64 writes the declaration into
 that session's `genesis/stack.md`, then the AI connects your app to it in the same
 session. Nothing is saved: review the work and **Save** it as usual.
@@ -28,6 +28,7 @@ Each row is one kind:
 | **MySQL database** | A MySQL database for the app |
 | **Redis** | Redis, for live updates and short-lived shared state |
 | **Files bucket** | S3-compatible storage for the app's files |
+| **Secrets store** | An OpenBao (Vault-compatible) path of the app's own, for secrets it keeps while it runs ([A secrets store for your app](secrets-store.md)) |
 | **Another App Service** | Another process of the app, such as a worker, that runs beside it |
 
 Under each row:

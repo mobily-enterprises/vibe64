@@ -32,8 +32,14 @@ default storage, usually its own disk. To try your real bucket in development, a
 a JSKIT app `JSKIT_STORAGE_DRIVER` set to `s3`, plus `JSKIT_STORAGE_S3_BUCKET`,
 `JSKIT_STORAGE_S3_REGION`, `JSKIT_STORAGE_S3_ENDPOINT`,
 `JSKIT_STORAGE_S3_ACCESS_KEY_ID` and `JSKIT_STORAGE_S3_SECRET_ACCESS_KEY`, the
-last as **Secret**). A Stack whose Redis or bucket declaration names the wrong
-values is refused with a message naming each one; ask the coding agent to fix
+last as **Secret**). A **secrets store** (kind `secrets`) is an OpenBao (or
+Vault) server's address, its KV engine's mount, the app's own path in it and
+its AppRole role id and secret id, such as `SECRETS_URL`, `SECRETS_MOUNT`,
+`SECRETS_PATH`, `SECRETS_ROLE_ID` and `SECRETS_SECRET_ID`; on your own
+computer you run a development OpenBao yourself and enter its five values,
+the secret id as **Secret** ([A secrets store for your app](secrets-store.md)
+says how). A Stack whose Redis, bucket or secrets store declaration names the
+wrong values is refused with a message naming each one; ask the coding agent to fix
 the Stack's Resources. Colleague can explain this and open Env; it never
 receives the values.
 

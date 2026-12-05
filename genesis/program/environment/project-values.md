@@ -15,6 +15,7 @@ host provide managed system values separately.
 - `packages/vibe64-project/src/server/resourceEnvironment.js`
 - `packages/vibe64-genesis/src/shared/resourceKinds.js`
 - `tests/server/redisBucketResources.unit.test.js`
+- `tests/server/secretsResource.unit.test.js`
 - `packages/vibe64-project/src/server/savedEnvValues.js`
 - Main: `packages/vibe64-project/src/server/projectEnvironmentFiles.js`
 - `packages/vibe64-terminals/src/server/projectExecutionEnv.js`
@@ -348,13 +349,20 @@ A host that prepares the project's declared resources provides them as the
 optional `vibe64.project.resource-environment` capability; without it the
 project uses the person's own resources and reports their database servers.
 
-Two resource kinds besides the databases and voice have a fixed binding
+Three resource kinds besides the databases and voice have a fixed binding
 grammar, checked wherever a declaration's preferred alternative is read. A
 `redis` resource binds exactly `url`, the address a Redis-compatible server
 (Valkey, for example), a host's or the person's own, answers at. A `bucket` resource is S3-compatible object storage
 and binds `bucket`, `region`, `endpoint`, `accessKeyId` and `secretAccessKey`,
-and may bind `driver`, which receives `s3`; neither kind takes optional
-bindings. A database resource's optional bindings name only its test databases,
+and may bind `driver`, which receives `s3`. A `secrets` resource is a
+secrets store, an OpenBao (or Vault) KV version 2 engine, and binds exactly
+`url`, `mount`, `path`, `roleId` and `secretId`: the server's address, the
+engine's mount, the application's own path in it and its AppRole credential
+(`secretId` is a secret semantic, `resourceSemanticIsSecret`). None of the
+three kinds takes optional bindings; a host that provides a secrets store
+gives each project and environment its own path and AppRole, which reach no
+other's, and every environment fills the same five names
+(`docs/colleague-usage/secrets-store.md`). A database resource's optional bindings name only its test databases,
 `testDatabase` bound to `TEST_DB_NAME` and `browserTestDatabase` to
 `BROWSER_TEST_DB_NAME`, the names the test runners read
 (`validateDatabaseTestBindings`): a project that bound `TEST_DB_NAMES` got a
