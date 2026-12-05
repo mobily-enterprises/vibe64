@@ -11,14 +11,14 @@ import { preferredAlternative, resourceKindIsDatabase } from "../../packages/vib
 import { createMobilynetClient } from "../../packages/vibe64-deploy/src/adapters/mobilynet/client.js";
 import { servicePackages } from "../../packages/vibe64-deploy/src/adapters/mobilynet/declaration.js";
 import { createMobilynetAdapter } from "../../packages/vibe64-deploy/src/adapters/mobilynet/index.js";
-import { probeLinesOf } from "../../packages/vibe64-deploy/src/adapters/mobilynet/probeTask.js";
+import { probeLinesOf, withProbeTask } from "../../packages/vibe64-deploy/src/adapters/mobilynet/probeTask.js";
 import { needsOfStack } from "../../packages/vibe64-deploy/src/needsOfStack.js";
 import { deleteResource } from "../../packages/vibe64-deploy/src/offline.js";
 import { settingsPerService, withRootFile } from "../../packages/vibe64-deploy/src/package.js";
 import { planOf } from "../../packages/vibe64-deploy/src/plan.js";
 import { newRecord } from "../../packages/vibe64-deploy/src/record.js";
 import { missingSecrets, secretServices } from "../../packages/vibe64-deploy/src/secrets.js";
-import { needsWithSources } from "../../packages/vibe64-deploy/src/sources.js";
+import { needsWithSources, outsideResources } from "../../packages/vibe64-deploy/src/sources.js";
 import { deploy } from "../../packages/vibe64-deploy/src/steps.js";
 import { MEMOBOT_DEPLOYMENT_LINES, MEMOBOT_RESOURCES } from "../fixtures/deploymentServices.js";
 import { settle, world } from "./vibe64DeployStandInHelpers.js";
@@ -278,6 +278,42 @@ test("a release that can't check its outside service from where the app runs is 
       + "choose a new or an existing one for it, then deploy to production.");
     return true;
   });
+});
+
+test("an outside secrets store's seven settings, its transit key's two among them, are the person's under the names the Stack binds, and its check reads all seven", async (t) => {
+  const bindings = {
+    url: "VAULT_URL", mount: "VAULT_MOUNT", path: "VAULT_PATH", roleId: "VAULT_ROLE_ID", secretId: "VAULT_SECRET_ID",
+    transitMount: "VAULT_TRANSIT_MOUNT", transitKey: "VAULT_TRANSIT_KEY"
+  };
+  const { needs: base } = stackOf();
+  const needs = needsWithSources({ ...base, resources: [...base.resources, { id: "vault", kind: "secrets", bindings }] }, { vault: { source: "outside" } });
+  const [vault] = outsideResources(needs);
+  assert.deepEqual([vault.id, vault.settings], ["vault", Object.values(bindings)]);
+  assert.deepEqual(needs.resources.map((one) => one.id), ["database", "files"], "no hosted service, no link");
+  for (const name of Object.values(bindings)) assert.deepEqual(secretServices(name, { needs }), ["web", "computers"], name);
+  assert.deepEqual(missingSecrets({ needs, envRecords: ENV_RECORDS, listed: [] }).filter((one) => one.name.startsWith("VAULT_")).map((one) => one.name), Object.values(bindings));
+
+  const { scripts } = withProbeTask({ tasks: {} }, [vault], "vibe64-app/migrate-checked.sh");
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-outside-vault-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const [file, text] of Object.entries(scripts)) {
+    await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await writeFile(path.join(root, file), text);
+  }
+  const SECRET_ID = "vault-secret-id-never-shown-3Kq";
+  const env = { VAULT_URL: "https://10.9.8.7:8200", VAULT_MOUNT: "kv", VAULT_PATH: "memobot", VAULT_ROLE_ID: "role-memobot", VAULT_SECRET_ID: SECRET_ID,
+    VAULT_TRANSIT_MOUNT: "transit", VAULT_TRANSIT_KEY: "memobot" };
+  const check = (given) => spawnSync(process.execPath, ["vibe64-app/probe/outside.mjs"], { cwd: root, encoding: "utf8", timeout: 60_000, env: { PATH: process.env.PATH, ...given } });
+  // Without its transit key's settings the check refuses, naming them; with all seven it goes on (here, to the
+  // address it refuses before connecting).
+  const withoutTransit = check({ ...env, VAULT_TRANSIT_KEY: undefined });
+  assert.equal(withoutTransit.status, 1);
+  assert.deepEqual(probeLinesOf(withoutTransit.stdout.split("\n")).map(({ reason, words }) => [reason, words]), [
+    ["invalid", "A secrets store needs its url, mount, path, role id, secret id, transit mount and transit key."]
+  ]);
+  const all = check(env);
+  assert.deepEqual(probeLinesOf(all.stdout.split("\n")).map(({ resource, reason }) => [resource, reason]), [["vault", "internal"]]);
+  assert.doesNotMatch(withoutTransit.stdout + withoutTransit.stderr + all.stdout + all.stderr, new RegExp(SECRET_ID, "u"));
 });
 
 test("the check's lines are read back by resource, other lines left out", () => {
