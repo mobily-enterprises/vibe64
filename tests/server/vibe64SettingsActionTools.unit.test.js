@@ -242,11 +242,22 @@ test("Env tools share source authority while returning metadata without stored v
 test("Env change tools preserve exact patch bytes and API authority without exposing stored values", async () => {
   await withSettingsTools(async ({ actions, calls, catalog, events, execute, slug, state, toolSet }) => {
     state.actor = { username: "member", role: "member" };
-    const values = { APP_NAME: { value: "  literal\nvalue  ", secret: false }, OPTIONAL_NAME: { remove: true },
-      EMPTY: { value: "" }, SUPPLIED_SECRET: { value: "private-supplied-secret", secret: true } };
-    const saved = await execute("env.user-values.save", { environment: "dev", values });
+    const plain = { APP_NAME: { value: "  literal\nvalue  ", secret: false }, OPTIONAL_NAME: { remove: true }, EMPTY: { value: "" } };
+    const values = { ...plain, SUPPLIED_SECRET: { value: "private-supplied-secret", secret: true } };
+    // A secret value never travels as a tool argument: the tool refuses it, naming the secure request, and saves nothing,
+    // as it does a value whose name says it is secret (unless marked plain).
+    const before = calls.length;
+    for (const secretValues of [values, { ...plain, STRIPE_API_KEY: { value: "private-key-value" } }]) {
+      const refused = await execute("env.user-values.save", { environment: "dev", values: secretValues });
+      assert.equal(refused.result?.ok ?? refused.ok, false, JSON.stringify(refused));
+      assert.match(JSON.stringify(refused), /secure-requests\.secret\.request/u);
+      assert.doesNotMatch(JSON.stringify(refused), /private-/u);
+    }
+    assert.equal(calls.length, before);
+    assert.equal((await execute("env.user-values.save", { environment: "dev", values: { PUBLIC_KEY_ID: { value: "pk", secret: false } } })).ok, true);
+    const saved = await execute("env.user-values.save", { environment: "dev", values: plain });
     assert.equal(saved.ok, true, JSON.stringify(saved));
-    assert.deepEqual(calls.at(-1).input.values, values);
+    assert.deepEqual(calls.at(-1).input.values, plain);
     assert.equal(calls.at(-1).input.sessionId, "session-a");
     assert.equal(calls.at(-1).context.vibe64User, state.actor);
     assert.doesNotMatch(JSON.stringify(saved), /private-|\/private/u);
@@ -272,7 +283,7 @@ test("Env change tools preserve exact patch bytes and API authority without expo
     assert.equal(calls.length, count);
     state.failure = { ok: false, errors: [{ code: "source_busy", message: "A coding conversation is writing this source.", details: "private-detail" }] };
     const eventCount = events.length;
-    assert.deepEqual((await execute("env.user-values.save", { values })).result,
+    assert.deepEqual((await execute("env.user-values.save", { values: plain })).result,
       { ok: false, code: "source_busy", error: "A coding conversation is writing this source." });
     assert.equal(events.length, eventCount);
   });

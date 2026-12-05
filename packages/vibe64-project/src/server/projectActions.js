@@ -3,6 +3,7 @@ import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { createSchema } from "@jskit-ai/kernel/shared/validators";
 import { NOT_A_TOOL, PROJECT_OPERATION, PROJECT_OWNER_OPERATION } from "@local/vibe64-core/server/actionContext";
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
+import { runtimeConfigKeyLooksSecret } from "@local/vibe64-core/server/runtimeConfig";
 import { issueTool, pullRequestTool } from "./assistantContracts.js";
 import { onboardingReadTool, onboardingTemplateTool } from "./onboardingAssistantContracts.js";
 import { settingsTool } from "./settingsAssistantContracts.js";
@@ -82,6 +83,24 @@ const ACTION_READ_STACK_SERVICES = "vibe64.project.stack.services.read";
 const ACTION_ADD_STACK_SERVICE = "vibe64.project.stack.services.add";
 const ACTION_SAVE_PREVIEW_APPLICATION_IDENTITIES = "vibe64.project.preview-identities.save";
 const VIBE64_PROJECT_CHANGED_EVENT = "vibe64.project.changed";
+
+/**
+ * An assistant's Env patch that carries a secret value (marked secret, or named like one and not marked plain): refused
+ * by name, never repeating a value, for the secure request whose card the person types it into. Null when there is none.
+ * @param {Record<string, { value?: string, secret?: boolean }>} values
+ */
+function assistantSecretValues(values = {}) {
+  const names = Object.entries(values || {}).filter(([key, entry]) => typeof entry?.value === "string" && entry.value !== ""
+    && (entry.secret === true || (entry.secret !== false && runtimeConfigKeyLooksSecret(key)))).map(([key]) => key);
+  if (!names.length) return null;
+  return {
+    ok: false,
+    code: "vibe64_env_secret_by_request",
+    error: `A secret value never travels through an assistant, so nothing was saved. Ask for ${names.join(", ")} with `
+      + "secure-requests.secret.request (destination development): the person types it into its card, and you are told "
+      + "only that it is set. A value that is not secret is saved with secret false."
+  };
+}
 
 function projectChangedEvent({ operation = "updated" } = {}) {
   return createEntityChangedActionEvent({
@@ -455,7 +474,9 @@ function createProjectActions({ project }) {
       input: projectEnvUserValuesInputValidator,
       events: [projectChangedEvent()],
       extensions: { assistant: settingsTool("env.user-values.save"), vibe64: PROJECT_OPERATION },
-      execute: (input) => project.saveEnvUserValues(input)
+      // An assistant runs it as automation: a secret value never arrives that way. The Env page's own save is the person's.
+      execute: (input, context) => (context?.channel === "automation" && assistantSecretValues(input.values))
+        || project.saveEnvUserValues(input)
     }),
     Object.freeze({
       ...VIBE64_QUERY,

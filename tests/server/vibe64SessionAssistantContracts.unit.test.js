@@ -94,8 +94,8 @@ test("the work tools give Colleague the plain message for a session behind main,
   assert.match(tools.sessionWork.transformResult({ ok: true, newerSaved, unsaved: false, updateAvailable: true }).newerSavedMessage,
     /\. Update this session to take it in\.$/u);
   assert.equal(Object.hasOwn(tools.sessionWork.transformResult({ ok: true, unsaved: true, updateAvailable: false }), "newerSavedMessage"), false);
-  for (const name of ["inspectSessionWork", "saveSessionWork"]) {
-    assert.match(contracts.ASSISTANT_TOOL_DESCRIPTIONS[name], /newerSavedMessage/u, name);
-    assert.match(contracts.ASSISTANT_TOOL_DESCRIPTIONS[name], /never offer a merge/u, name);
-  }
+  assert.match(contracts.ASSISTANT_TOOL_DESCRIPTIONS.inspectSessionWork, /newerSavedMessage/u);
+  assert.match(contracts.ASSISTANT_TOOL_DESCRIPTIONS.inspectSessionWork, /never offer a merge/u);
+  // Save is the person's: an assistant asks for it with a confirmation (secure-requests), never saves itself.
+  assert.equal(Object.hasOwn(contracts.ASSISTANT_TOOL_DESCRIPTIONS, "saveSessionWork"), false);
 });

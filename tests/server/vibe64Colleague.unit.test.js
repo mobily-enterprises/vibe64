@@ -387,6 +387,27 @@ test("Colleague forwards shared text events before completion and retains one fi
   assert.equal(f.observations.realtime.find(event => event.realtime.payload.completedMessage)?.realtime.payload.conversationId, final.conversationId);
 });
 
+test("a secret pasted into Colleague's chat is redacted before the model or the history sees it, where the existing redaction recognises it", async t => {
+  const f = await fixture(t, [reply("Please use the secure card instead.")]);
+  const pasted = "Use STRIPE_SECRET_KEY=sk_test_s3ntinel42 and Authorization: Bearer tok3n-s3ntinel please";
+  await f.send(pasted);
+  const final = await f.service.wait(f.context);
+  assert.equal(final.status, "ready", final.error);
+  const sent = JSON.stringify(f.observations.starts.map(({ body }) => body.messages));
+  const history = JSON.stringify(final.messages);
+  for (const [place, text] of [["the model's input", sent], ["the chat history", history]]) {
+    assert.equal(text.includes("sk_test_s3ntinel42"), false, `the key reached ${place}`);
+    assert.equal(text.includes("tok3n-s3ntinel"), false, `the token reached ${place}`);
+    assert.match(text, /STRIPE_SECRET_KEY=\[redacted\]/u, place);
+  }
+  // The same message again is the same request, as the person's retry sends it.
+  assert.equal((await f.send(pasted)).ok !== false, true);
+  // Colleague is told to ask through the secure card, never in the chat, and to save only through a confirmation.
+  assert.match(colleagueInstructions, /secure-requests\.secret\.request/u);
+  assert.match(colleagueInstructions, /secure-requests\.confirmation\.request/u);
+  assert.match(colleagueInstructions, /Never ask for a secret value .* in the chat/u);
+});
+
 test("a sent message's model work runs as the request that sent it, not the thread's latest request", async t => {
   const f = await fixture(t, [reply("First answer."), reply("Second answer.")]);
   await f.send("First question");

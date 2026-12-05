@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { codexAppServerTurnStateFromAgentRun } from "@jskit-ai/assistant-core/server/codex-turn";
 import { sameVibe64AssistantSelection } from "@local/vibe64-runtime/shared";
 import { authenticatedVibe64User } from "@local/vibe64-core/server/actionContext";
+import { sanitizeLogText } from "@local/vibe64-core/server/logging";
 import { suspendAssignment } from "./assignments.js";
 import { COLLEAGUE_MODEL_UNAVAILABLE, failure } from "./colleagueFailure.js";
 import { answerPendingNavigation, releaseObserver } from "./colleaguePresentation.js";
@@ -158,7 +159,10 @@ function createColleagueTurns({
     return records.snapshot(state);
   }
 
-  async function send(input, context) {
+  async function send(rawInput, context) {
+    // A secret pasted into the chat (a NAME=value, a bearer token, a password in a URL) is redacted, by the logs' own
+    // redaction, before the model or the history sees it: secrets are given on a secure request's card instead.
+    const input = { ...rawInput, message: sanitizeLogText(rawInput.message) };
     const state = await threads.stateFor(context);
     const expected = input.expectedConversationId || context.colleague?.conversationId || state.record.scopeId;
     const admitted = state.admission.then(async () => {

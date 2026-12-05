@@ -54,10 +54,12 @@ test("work tools retain exact review identities and project authority through HT
       const actionId = `vibe64.sessions.${name}`;
       const httpActionId = `vibe64.sessions.${httpName}`;
       const tool = toolSet.tools.find(item => item.actionId === actionId);
-      assert.ok(tool, actionId);
-      const parameters = catalog.toOpenAiToolSchema(tool).function.parameters;
-      assert.ok(parameters.required.includes("sessionId"));
-      assert.equal(Object.hasOwn(parameters.properties, "vibe64User"), false);
+      // Save is the person's: an assistant asks for it with a confirmation card, and only the person's Confirm runs it.
+      if (name === "work.save") assert.equal(tool, undefined, "Save is no assistant tool");
+      else assert.ok(tool, actionId);
+      const parameters = tool && catalog.toOpenAiToolSchema(tool).function.parameters;
+      assert.ok(!tool || parameters.required.includes("sessionId"));
+      assert.equal(Object.hasOwn(parameters?.properties || {}, "vibe64User"), false);
       const route = findRegisteredRoute(app, { method, path: `${apiRouteBase}/vibe64/sessions/:sessionId${suffix}` });
       const request = { params: routeProjectParams({ sessionId: "session-1" }), input: { body },
         executeAction({ actionId: actual, input }) {
@@ -69,6 +71,7 @@ test("work tools retain exact review identities and project authority through HT
       assert.equal(reply.payload, native, "HTTP retains its full result");
       const { operation: httpCalled, ...httpCall } = calls.at(-1);
       assert.equal(httpCalled, httpOperation);
+      if (!tool) continue;
       const execute = (patch = {}) => catalog.executeToolCall({ toolName: tool.name, toolSet, context,
         argumentsText: JSON.stringify({ projectSlug: slug, sessionId: "session-1", ...body, ...patch }) });
       const result = await execute();
@@ -95,7 +98,6 @@ test("work tools retain exact review identities and project authority through HT
       allowed = true;
       assert.equal((await execute({ vibe64User: { username: "invented", role: "owner" } })).ok, false);
       assert.equal((await execute({ sessionId: "" })).ok, false);
-      if (name === "work.save") assert.equal((await execute({ destinationReview: { sessionId: "session-1" } })).ok, false);
       if (name === "updates.apply") assert.equal((await execute({ historyReview: { baseCommit: "0".repeat(40) } })).ok, false);
       assert.equal(calls.length, count, "invalid or unauthorized inputs never reach the service");
     }
