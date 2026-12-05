@@ -2,7 +2,7 @@ import path from "node:path";
 
 /**
  * How a check's runner takes named files and says which files it would run without running a test: what a host runs for
- * a check of named files (`vibe64-helper check -- <check> -- <files>` on Vibe64 Online), and the listing it asks first,
+ * a check of named files (`vibe64-helper check -- <check> -- <files>` in a session), and the listing it asks first,
  * so that such a check runs exactly the named files, never the whole suite. Every command here is the runner's own
  * normal command line, as on a laptop or in CI; none of it needs Vibe64. A runner it doesn't know, or a command it can't
  * read as one runner, is refused with the reason and the fix (a `## Test files` entry, testFiles.js), never guessed at.
