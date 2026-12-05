@@ -10,7 +10,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { gunzipSync } from "node:zlib";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { VIBE64_RUNTIME_NAMESPACE_ENV } from "@local/studio-terminal-core/server/studioRuntimeIdentity";
 import { createServer } from "../../server.js";
 
@@ -98,9 +98,12 @@ test("a page the editor sends a browser that accepts gzip decodes whole, with th
   const page = await app.inject({ method: "GET", url: "/app/project/example-target-app/dashboard/env", headers: ACCEPTS });
   assert.equal(page.statusCode, 200);
   assert.match(String(page.headers["content-type"]), /^text\/html/u);
+  // Encoded after JSKIT has written the tag (server/lib/spaFallback.js's registerPageAnswers), in the browser's first choice.
+  assert.equal(page.headers["content-encoding"], "br");
+  const decode = { br: brotliDecompressSync, gzip: gunzipSync }[page.headers["content-encoding"]] || ((body) => body);
   let html = "";
   assert.doesNotThrow(() => {
-    html = page.headers["content-encoding"] === "gzip" ? gunzipSync(page.rawPayload).toString() : page.rawPayload.toString();
+    html = decode(page.rawPayload).toString();
   }, `the page decodes as its Content-Encoding (${page.headers["content-encoding"] ?? "none"}) says`);
   assert.match(html, APP_ENVIRONMENT_META, "the page names the app's environment");
   assert.equal(html.replace(APP_ENVIRONMENT_META, ""), PAGE, "the page is the build's, with only that tag added");

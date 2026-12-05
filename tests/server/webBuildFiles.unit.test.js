@@ -20,8 +20,11 @@ const IMMUTABLE = "public, max-age=31536000, immutable";
 const SCRIPT = Buffer.from(Array.from({ length: 400 }, (_, i) => `export const value${i} = "built file ${i}";\n`).join(""));
 const STYLE = Buffer.from(".card { color: red; }\n".repeat(200));
 const FILES = {
-  "index.html": '<!doctype html><script type="module" src="/assets/index-AbCd_-12.js"></script>',
+  // As Vite writes it: the page names its entry script, its style sheet and its icon, each by its hash.
+  "index.html": '<!doctype html><link rel="icon" type="image/svg+xml" href="/assets/favicon-DdEe-123.svg">' +
+    '<link rel="stylesheet" href="/assets/index-Zz9-xYwQ.css"><script type="module" src="/assets/index-AbCd_-12.js"></script>',
   "favicon.svg": `<svg xmlns="http://www.w3.org/2000/svg">${"<g></g>".repeat(300)}</svg>`,
+  "assets/favicon-DdEe-123.svg": `<svg xmlns="http://www.w3.org/2000/svg">${"<path/>".repeat(300)}</svg>`,
   "assets/index-AbCd_-12.js": SCRIPT,
   "assets/chunks/vendor-EeFf1234.js": SCRIPT,
   "assets/index-Zz9-xYwQ.css": STYLE,
@@ -88,6 +91,7 @@ test("the build compresses the files under assets/ that shrink, and nothing else
   const { distRoot } = await builtClient(t);
   assert.deepEqual((await readdir(path.join(distRoot, "assets"), { recursive: true })).sort(), [
     "chunks", "chunks/vendor-EeFf1234.js", "chunks/vendor-EeFf1234.js.br", "chunks/vendor-EeFf1234.js.gz",
+    "favicon-DdEe-123.svg", "favicon-DdEe-123.svg.br", "favicon-DdEe-123.svg.gz",
     "index-AbCd_-12.js", "index-AbCd_-12.js.br", "index-AbCd_-12.js.gz",
     "index-Zz9-xYwQ.css", "index-Zz9-xYwQ.css.br", "index-Zz9-xYwQ.css.gz",
     "random-CCCCCCCC.js",
@@ -202,6 +206,27 @@ test("every file outside assets/ is asked about on each use, by a hash of its by
   const missing = await app.inject({ url: "/assets/page-DDDDDDDD.js", headers: { "accept-encoding": "br" } });
   assert.equal(missing.statusCode, 404);
   assert.equal(missing.headers["cache-control"], undefined);
+});
+
+// What every browser-test run of a JSKIT app checks on the app's real server, accepting br and gzip: the page is
+// asked about on each use, and each hashed file it names is kept for a year as immutable and, as text over a
+// kilobyte, comes back compressed.
+test("the page and every hashed file it names meet the browser-test run's cache check", async (t) => {
+  const { app } = await builtClient(t);
+  const headers = { "accept-encoding": "br, gzip" };
+  const page = await app.inject({ url: "/", headers });
+  assert.equal(page.statusCode, 200);
+  assert.equal(page.headers["cache-control"], "no-cache");
+  const named = [...FILES["index.html"].matchAll(/(?:src|href)="(\/assets\/[^"]+)"/gu)].map((match) => match[1]);
+  assert.deepEqual(named, ["/assets/favicon-DdEe-123.svg", "/assets/index-Zz9-xYwQ.css", "/assets/index-AbCd_-12.js"]);
+  for (const url of named) {
+    const response = await app.inject({ url, headers });
+    assert.equal(response.statusCode, 200, url);
+    const cacheControl = String(response.headers["cache-control"]);
+    assert.ok(Number(/max-age=(\d+)/u.exec(cacheControl)?.[1]) >= 31536000 && /\bimmutable\b/u.test(cacheControl), `${url}: ${cacheControl}`);
+    assert.ok(FILES[url.slice(1)].length > 1024, `${url} is text over a kilobyte`);
+    assert.match(String(response.headers["content-encoding"]), /^(?:br|gzip)$/u, url);
+  }
 });
 
 test("a page replaced by one of the same size, inode and date is served new", async (t) => {
