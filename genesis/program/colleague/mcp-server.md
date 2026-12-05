@@ -41,9 +41,13 @@ text). Every send, answer and stop is logged as done via MCP by the person.
 
 Saving a session, granting access, secrets and Env values, publishing, Staging and Production, releases, account,
 billing and permissions have no tool; their names answer that they stay in the editor. A tool argument named like a
-secret is refused. With a secure requests owner composed, `save_session` and `request_secret` answer with MCP's URL
-elicitation (the one-time page's link, `elicitation/create` with `mode: "url"`, or the URL elicitation required
-error for a client without it) and return only the outcome.
+secret is refused with the secure requests' own `secretArgumentRefusal`, and opens no request. `save_session` and
+`request_secret` ask through the `vibe64.secure-requests` capability: `create` as the person (the assistant host's
+`resolvePerson`) with their action context, then MCP's URL elicitation of the request's page (`elicitation/create` with
+`mode: "url"`, or the URL elicitation required error for a client without it), then `waitForOutcome`, which resolves
+when the request ends, and only its state and one-line outcome are returned. The `secure-request` watch source, which
+reads through the request's own read operation as the watching person, gives the outcome to a client that got the
+error.
 
 ### Watches are Colleague's watches
 

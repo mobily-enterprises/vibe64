@@ -22,12 +22,12 @@ const Vibe64ColleagueMcpFeature = defineFeature({
     events: "runtime.events",
     fastify: "runtime.fastify",
     http: "runtime.http",
-    logger: "runtime.logger"
+    logger: "runtime.logger",
+    // Saving and secrets through the person's one-time page.
+    secureRequests: "vibe64.secure-requests"
   },
   optional: {
-    host: COLLEAGUE_MCP_HOST_TOKEN,
-    // Saving and secrets through the person's one-time page, where the editor has secure requests.
-    secureRequests: "vibe64.secure-requests"
+    host: COLLEAGUE_MCP_HOST_TOKEN
   },
   provides: {
     mcp: "vibe64.colleague.mcp"
@@ -42,7 +42,7 @@ const Vibe64ColleagueMcpFeature = defineFeature({
    * @param {import("@jskit-ai/kernel/server/types").RuntimeHttp} capabilities.http
    * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} capabilities.logger
    * @param {unknown} [capabilities.host]
-   * @param {object} [capabilities.secureRequests]
+   * @param {import("@local/vibe64-terminals/server/types").SecureRequestsService} capabilities.secureRequests
    * @param {import("@jskit-ai/kernel/server/types").FeatureSetupContext} context
    */
   setup({ colleague, terminals, env, events, fastify, http, logger, host, secureRequests }, { actionCatalogue }) {
@@ -58,7 +58,7 @@ const Vibe64ColleagueMcpFeature = defineFeature({
       systemRoot: projectContext.systemRoot,
       projectsListAction,
       projectsListScope,
-      secureRequests: secureRequests ?? null,
+      secureRequests,
       logger
     });
     registerMcpOAuthRoutes(fastify, { store: mcp.store, endAccess: mcp.endAccess, handleMcp: mcp.handleMcp });

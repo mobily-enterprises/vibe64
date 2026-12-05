@@ -12,7 +12,9 @@ value, and nothing is saved until you confirm.
 - **Colleague's chat**: each request Colleague makes is a card above
   Colleague's message box, on desktop and mobile alike. It stays until you
   answer it or it expires.
-- **The request's page**: an agent outside Vibe64 shows you a link, such as
+- **The request's page**: an agent outside Vibe64 (see
+  [Drive Vibe64 from another agent (MCP)](drive-vibe64-from-another-agent.md))
+  shows you a link, such as
   `https://<your editor>/app/requests/<id>`. Open it, sign in as you do to the
   editor, and answer the card there. The page is yours alone: anyone else who
   opens it is refused.

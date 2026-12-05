@@ -11,12 +11,18 @@ import { ElicitRequestSchema, ErrorCode, LoggingMessageNotificationSchema } from
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { AppError, createEventRuntime } from "@jskit-ai/kernel/server/runtime";
 import { createSchema } from "@jskit-ai/kernel/shared/validators";
-import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { numberedQuestionSubmissionText, parseNumberedQuestionPrompt } from "@jskit-ai/assistant-core/shared/conversation";
 import { createWatchSources } from "../../packages/vibe64-colleague/src/server/watchSources.js";
 import { createWatchReading } from "../../packages/vibe64-colleague/src/server/watchReading.js";
 import { sessionSaveWatchSource } from "../../packages/vibe64-colleague/src/server/sessionSaveWatch.js";
 import { createColleagueMcp } from "../../packages/vibe64-colleague/src/server/mcp/colleagueMcp.js";
+import { secureRequestWatchSource } from "../../packages/vibe64-colleague/src/server/secureRequestWatch.js";
+import { createEnvScopes } from "../../packages/vibe64-terminals/src/server/envScopes.js";
+import { NO_PRODUCTION_ENVIRONMENT } from "../../packages/vibe64-terminals/src/server/productionEnvironment.js";
+import { createSecureRequestsService } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestsService.js";
+import { createSecureRequestsActions } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestsActions.js";
+import { createSecureRequestTools } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestTools.js";
+import { nestedActionExecutor } from "../../packages/vibe64-terminals/src/server/secureRequests/SecureRequestsFeature.js";
 import { registerMcpOAuthRoutes } from "../../packages/vibe64-colleague/src/server/mcp/mcpOAuth.js";
 import {
   ACTION_AGENT_REQUEST_ANSWER,
@@ -30,10 +36,12 @@ import {
 
 // Colleague's MCP door end to end with the official MCP SDK client over real HTTP: MCP's OAuth sign-in (protected
 // resource metadata, dynamic registration, PKCE, the person's approval through the editor's own actions), the tools
-// over the application's actions, and a watch's reply delivered as a notification on the open stream. The session
-// layer is a stand-in chat that answers each message and publishes the session's change event, as the editor does;
-// the host's access rule is a stand-in for a host's context contributor: requestless work resolves its person afresh
-// through the context's resolver (as a host's assistant runtime does), and a person opens only their projects.
+// over the application's actions, a watch's reply delivered as a notification on the open stream, and Save and secrets
+// through the real secure requests service, answered by the person as its page answers. The session layer is a
+// stand-in chat that answers each message and publishes the session's change event, as the editor does, and the
+// host's Staging Env is a stand-in store; the host's access rule is a stand-in for a host's context contributor:
+// requestless work resolves its person afresh through the context's resolver (as a host's assistant runtime does), and
+// a person opens only their projects.
 
 const QUESTION = "Before I start:\n\n[1] Which database should the shop use?\nPossible answers:\n- Postgres (recommended)\n- SQLite\n" +
   "[2] Keep the old checkout page?\nPossible answers:\n- Yes\n- No";
@@ -53,7 +61,16 @@ const chats = new Map();
 const sent = [];
 const interrupts = [];
 let logReads = 0;
-let elicitations = [];
+let secureRequests;
+let clock = Date.parse("2026-12-05T10:00:00.000Z");
+const saves = [];
+const staging = new Map();
+const workReads = { total: 0, inFlight: 0, most: 0 };
+// Everything a model, a client, a log or a listener could see: searched for a secret's value.
+const seen = { traffic: [], events: [], logs: [] };
+const recording = level => (...args) => { seen.logs.push(`${level} ${JSON.stringify(args)}`); };
+const logger = { trace: recording("trace"), debug: recording("debug"), info: recording("info"), warn: recording("warn"),
+  error: recording("error"), fatal: recording("fatal"), child() { return logger; } };
 
 function chat(sessionId, projectSlug) {
   const value = { sessionId, projectSlug, turns: [], active: false, saveStatus: "", unsaved: true };
@@ -68,8 +85,10 @@ function publishSession(sessionId) {
 
 const optionalText = { type: "string", noTrim: false, required: false };
 const SESSION_INPUT = createSchema({
-  sessionId: optionalText, messageId: optionalText, message: optionalText, submissionKind: optionalText, limit: optionalText, reason: optionalText
+  sessionId: optionalText, messageId: optionalText, message: optionalText, submissionKind: optionalText, limit: optionalText, reason: optionalText,
+  projectSlug: optionalText, destinationReview: { type: "object", additionalProperties: true, required: false }
 });
+const DESTINATION = Object.freeze({ mode: "github", repository: "example/shop", branch: "main" });
 
 function standInActions() {
   const scoped = (id, execute, kind = "query") => ({
@@ -98,9 +117,16 @@ function standInActions() {
       logReads += 1;
       return { ok: true, conversationLog: structuredClone(session(input, context).turns) };
     }),
-    scoped("vibe64.sessions.work.inspect", (input, context) => {
+    scoped("vibe64.sessions.work.inspect", async (input, context) => {
       const value = session(input, context);
-      return { ok: true, unsaved: value.unsaved, operation: value.saveStatus ? { operationId: "save-1", status: value.saveStatus } : null };
+      workReads.total += 1;
+      workReads.inFlight += 1;
+      workReads.most = Math.max(workReads.most, workReads.inFlight);
+      // Yields once, as a real inspection's Git read does, so the readings a list starts together overlap.
+      await new Promise(resolve => setImmediate(resolve));
+      workReads.inFlight -= 1;
+      return { ok: true, unsaved: value.unsaved, changes: "2 changed files", destination: { ...DESTINATION, sessionId: value.sessionId },
+        operation: value.saveStatus ? { operationId: "save-1", status: value.saveStatus } : null };
     }),
     scoped("vibe64.sessions.agent-message.send", (input, context) => {
       const value = session(input, context);
@@ -116,6 +142,11 @@ function standInActions() {
       }, 30);
       void publishSession(input.sessionId);
       return { ok: true, messageId: input.messageId };
+    }, "command"),
+    scoped("vibe64.sessions.work.save", (input, context) => {
+      session(input, context);
+      saves.push({ sessionId: input.sessionId, by: context.testUser.username, destinationReview: input.destinationReview });
+      return { ok: true, saveCommit: "abc123" };
     }, "command"),
     scoped("vibe64.sessions.agent-turn.interrupt", (input, context) => {
       session(input, context);
@@ -137,7 +168,8 @@ function registerHostContext(catalogue) {
       if (definition.extensions.test.projectScoped && !projectAccess[context.projectSlug]?.has(user.username)) {
         throw new AppError(403, "You do not have access to this project.");
       }
-      return { testUser: user };
+      // As a host's contributor resolves it: the operation's person (authenticatedVibe64User reads it).
+      return { testUser: user, vibe64Action: Object.freeze({ user, project: null }) };
     }
   });
 }
@@ -191,6 +223,16 @@ async function approve(authorizationUrl, username, answer = true) {
   return { shown, back: new URL(result.redirectTo) };
 }
 
+/** fetch, keeping every MCP request and response body the client sends and reads, its SSE stream included. */
+async function recordingFetch(url, init = {}) {
+  if (typeof init.body === "string") seen.traffic.push(init.body);
+  const response = await fetch(url, init);
+  if (!response.body) return response;
+  const [kept, read] = response.body.tee();
+  void new Response(read).text().then(text => seen.traffic.push(text), () => {});
+  return new Response(kept, { status: response.status, statusText: response.statusText, headers: response.headers });
+}
+
 async function signIn(name, username, options = {}) {
   const oauth = provider(name, options);
   const url = new URL(`${origin}/mcp`);
@@ -201,7 +243,7 @@ async function signIn(name, username, options = {}) {
   const transport = new StreamableHTTPClientTransport(url, { authProvider: oauth });
   await transport.finishAuth(back.searchParams.get("code"));
   const client = new Client({ name, version: "1.0.0" }, options.elicitation ? { capabilities: { elicitation: { url: {} } } } : {});
-  await client.connect(new StreamableHTTPClientTransport(url, { authProvider: oauth }));
+  await client.connect(new StreamableHTTPClientTransport(url, { authProvider: oauth, ...(options.record ? { fetch: recordingFetch } : {}) }));
   return { client, oauth };
 }
 
@@ -213,10 +255,37 @@ const call = async (client, name, args = {}) => {
 before(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "colleague-mcp-"));
   events = createEventRuntime();
+  events.register({ id: "test.seen", handle: event => { seen.events.push(JSON.stringify(event)); } });
   actions = createActionCatalogue();
   registerHostContext(actions);
+  // The real secure requests service, with the host's Staging Env as a store the workspace owner alone writes.
+  secureRequests = createSecureRequestsService({
+    envScopes: createEnvScopes({
+      project: { readEnv: async () => ({ ok: true, env: { records: [] } }), saveEnvUserValues: async () => ({ ok: true }) },
+      stagingEnvironmentProvider: Object.freeze({
+        isUserValueRecord: () => true,
+        readRecords: async () => ({ ok: true, records: [] }),
+        removeVariable: async () => ({ ok: true }),
+        async setVariable(input) {
+          if (input.actor?.role !== "owner") return { ok: false, code: "vibe64_owner_required", error: "Only the workspace owner can change Staging Env values." };
+          staging.set(input.key, { value: input.value, secret: input.secret, by: input.actor.username });
+          return { ok: true };
+        },
+        readStagingStatus: async () => ({ ok: true }),
+        readStagingValues: async () => ({ ok: true }),
+        openStagingSsh: async () => ({ ok: true })
+      }),
+      productionEnvironmentProvider: NO_PRODUCTION_ENVIRONMENT
+    }),
+    secretQuestions: {},
+    executeAction: nestedActionExecutor(actions),
+    publish: event => events.publish(event),
+    inProject: (_slug, operation) => operation(),
+    now: () => clock
+  });
   const watchSources = createWatchSources();
   watchSources.register(sessionSaveWatchSource({ actions }));
+  watchSources.register(secureRequestWatchSource({ actions }));
   mcp = createColleagueMcp({
     actions,
     watchReading: createWatchReading({ actions, watchSources }),
@@ -227,23 +296,16 @@ before(async () => {
     projectsListAction: "test.projects.list",
     projectsListScope: () => null,
     resolvePerson: async person => people.get(person?.username || "") || null,
-    // The secure requests owner's API (vibe64.secure-requests): a request for the person, its page, and its outcome.
-    secureRequests: {
-      async create(input, { actor, context }) {
-        assert.equal(context.channel, "internal");
-        elicitations.push({ input, actor: actor.username });
-        const id = `req-${elicitations.length}`;
-        return { request: { id, state: "pending" }, path: `/app/requests/${id}` };
-      },
-      async waitForOutcome(id, { actor }) {
-        return { id, state: "confirmed", outcome: `Saved to main for ${actor.username}.` };
-      }
-    },
+    secureRequests,
     watchDebounceMs: 10,
-    logger: silentLogger
+    logger
   });
   actions.register({ contributorId: "test.sessions", domain: "test", actions: standInActions() });
   actions.register({ contributorId: "test.agents", domain: "test", actions: createMcpAccessActions({ agents: mcp.agents }) });
+  // The secure requests' own operations, read under the host's rule: each needs its person.
+  actions.register({ contributorId: "test.secure-requests", domain: "test", actions: createSecureRequestsActions({
+    secureRequestTools: createSecureRequestTools(secureRequests)
+  }).map(definition => ({ ...definition, extensions: { ...definition.extensions, test: { projectScoped: false } } })) });
   chat("s1", "shop");
   chat("s9", "other");
   app = Fastify();
@@ -253,6 +315,7 @@ before(async () => {
 
 after(async () => {
   try {
+    secureRequests?.close();
     await mcp?.close();
     await app?.close();
   } finally {
@@ -335,14 +398,27 @@ test("a question is answered as the question panel answers it, and a turn is sto
   assert.deepEqual(interrupts, ["s1"]);
 });
 
-test("a save watch and URL elicitation for a confirmation", { timeout: 30000 }, async t => {
-  const { client } = await signIn("Elicitor", "ada", { elicitation: true });
-  t.after(() => client.close());
-  const shown = [];
+/**
+ * The person's part of a secure request: they open its page (the elicitation's link) and answer as the request's
+ * route answers, through the service, signed in as themselves.
+ */
+function answerOnPage(client, username, answer) {
+  const asked = [];
   client.setRequestHandler(ElicitRequestSchema, request => {
-    shown.push(request.params);
+    asked.push(request.params);
+    const requestId = new URL(request.params.url).pathname.split("/").pop();
+    setImmediate(() => void answer(requestId, username));
     return { action: "accept" };
   });
+  return asked;
+}
+
+const answerAs = (decision, value) => (requestId, username) => secureRequests.answer(requestId, { decision, ...(value ? { value } : {}) },
+  { actor: people.get(username), projectSlug: "shop", context: asBrowser(username) });
+
+test("a save watch, and Save runs only on the person's Confirm: Decline and expiry do nothing", { timeout: 30000 }, async t => {
+  const { client } = await signIn("Elicitor", "ada", { elicitation: true });
+  t.after(() => client.close());
   const saved = new Promise(resolve => client.setNotificationHandler(LoggingMessageNotificationSchema, n => resolve(n.params.data)));
   await call(client, "watch", { projectSlug: "shop", sessionId: "s1", condition: "save" });
   chats.get("s1").saveStatus = "running";
@@ -351,30 +427,103 @@ test("a save watch and URL elicitation for a confirmation", { timeout: 30000 }, 
   assert.equal(event.condition, "save");
   assert.match(event.summary, /Save is running/u);
 
-  assert.ok((await client.listTools()).tools.some(tool => tool.name === "save_session"));
+  const asked = answerOnPage(client, "ada", answerAs("confirm"));
   const confirmed = await call(client, "save_session", { projectSlug: "shop", sessionId: "s1" });
-  assert.deepEqual(confirmed.value, { requestId: "req-1", state: "confirmed", outcome: "Saved to main for ada." });
-  assert.equal(shown[0].mode, "url");
-  assert.equal(shown[0].url, `${origin}/app/requests/req-1`);
-  assert.equal(shown[0].elicitationId, "req-1");
-  assert.deepEqual(elicitations[0], { actor: "ada", input: { kind: "confirmation", projectSlug: "shop", purpose: "Save session s1",
-    confirmation: { action: "save", sessionId: "s1" }, asker: { kind: "mcp", name: "Elicitor" } } });
-  // A secret is asked for by name and destination; its value never travels through a tool.
-  const asked = await call(client, "request_secret", { projectSlug: "shop", name: "STRIPE_SECRET_KEY", purpose: "Checkout tests",
-    destination: "staging" });
-  assert.equal(asked.value.state, "confirmed");
-  assert.deepEqual(elicitations[1].input.secret, { name: "STRIPE_SECRET_KEY", destination: "staging", sessionId: "" });
-  const smuggled = await call(client, "request_secret", { projectSlug: "shop", name: "STRIPE_SECRET_KEY", purpose: "Checkout tests",
-    destination: "staging", value: "sk_test_123" });
-  assert.equal(smuggled.isError, true);
-  assert.match(smuggled.value, /never takes a secret as a tool argument/u);
-  assert.equal(elicitations.length, 2, "a refused call opens no request");
+  assert.equal(confirmed.value.state, "confirmed");
+  assert.equal(confirmed.value.outcome, "Saved 2 changed files to example/shop, branch main.");
+  assert.equal(asked[0].mode, "url");
+  assert.equal(asked[0].url, `${origin}/app/requests/${confirmed.value.requestId}`);
+  assert.equal(asked[0].elicitationId, confirmed.value.requestId);
+  assert.deepEqual(saves, [{ sessionId: "s1", by: "ada", destinationReview: { ...DESTINATION, sessionId: "s1" } }]);
+  const { request } = await secureRequests.read(confirmed.value.requestId, { actor: people.get("ada") });
+  assert.deepEqual(request.asker, { kind: "mcp", name: "Elicitor" });
 
-  // A client without URL elicitation is told which link to open, with MCP's URL elicitation required error.
+  answerOnPage(client, "ada", answerAs("decline"));
+  const declined = await call(client, "save_session", { projectSlug: "shop", sessionId: "s1" });
+  assert.equal(declined.value.state, "declined");
+  assert.equal(saves.length, 1, "a declined Save saves nothing");
+
+  // Nobody answers: once its time is up the request ends as expired, and nothing is saved.
+  answerOnPage(client, "ada", async (requestId, username) => {
+    clock += 16 * 60 * 1000;
+    await secureRequests.read(requestId, { actor: people.get(username) });
+  });
+  const expired = await call(client, "save_session", { projectSlug: "shop", sessionId: "s1" });
+  assert.equal(expired.value.state, "expired");
+  assert.equal(saves.length, 1, "an expired Save saves nothing");
+
+  // A client without URL elicitation is told which page to open, with MCP's URL elicitation required error; the
+  // outcome reaches it through the secure-request watch source.
   const { client: plain } = await signIn("Plain", "ada");
   t.after(() => plain.close());
-  await assert.rejects(plain.callTool({ name: "save_session", arguments: { projectSlug: "shop", sessionId: "s1" } }),
-    error => error.code === ErrorCode.UrlElicitationRequired && error.data.elicitations[0].url === `${origin}/app/requests/req-3`);
+  let link = "";
+  await assert.rejects(plain.callTool({ name: "save_session", arguments: { projectSlug: "shop", sessionId: "s1" } }), error => {
+    link = error.data?.elicitations?.[0]?.url || "";
+    return error.code === ErrorCode.UrlElicitationRequired && link.startsWith(`${origin}/app/requests/`);
+  });
+  const requestId = link.split("/").pop();
+  const answered = new Promise(resolve => plain.setNotificationHandler(LoggingMessageNotificationSchema, n => resolve(n.params.data)));
+  assert.ok((await call(plain, "list_watch_sources")).value.sources.some(source => source.source === "secure-request"));
+  await call(plain, "watch", { projectSlug: "shop", source: "secure-request", input: { requestId }, condition: "answered" });
+  await answerAs("confirm")(requestId, "ada");
+  const outcome = await answered;
+  assert.equal(outcome.source, "secure-request");
+  assert.match(outcome.summary, /^Saved 2 changed files/u);
+  assert.equal(saves.length, 2);
+});
+
+test("a Staging secret through URL elicitation: its value reaches Staging Env alone, never a tool, log, chat or event", { timeout: 30000 }, async t => {
+  const SENTINEL = "s3ntinel-mcp-4f1d9c-staging-value";
+  const { client } = await signIn("Secret asker", "ada", { elicitation: true, record: true });
+  t.after(() => client.close());
+  client.setNotificationHandler(LoggingMessageNotificationSchema, n => { seen.traffic.push(JSON.stringify(n)); });
+  const asked = answerOnPage(client, "ada", answerAs("give", SENTINEL));
+  const set = await call(client, "request_secret", { projectSlug: "shop", name: "STRIPE_SECRET_KEY", purpose: "Checkout tests",
+    destination: "staging" });
+  assert.deepEqual(set.value, { requestId: set.value.requestId, state: "set", outcome: "STRIPE_SECRET_KEY is set in Staging Env." });
+  assert.equal(asked[0].url, `${origin}/app/requests/${set.value.requestId}`);
+  assert.deepEqual(staging.get("STRIPE_SECRET_KEY"), { value: SENTINEL, secret: true, by: "ada" });
+
+  // A value given as an argument is refused, by name, and opens no request.
+  const pending = (await secureRequests.listPending({ actor: people.get("ada") })).requests.length;
+  const smuggled = await call(client, "request_secret", { projectSlug: "shop", name: "STRIPE_SECRET_KEY", purpose: "Checkout tests",
+    destination: "staging", value: "s3ntinel-smuggled" });
+  assert.equal(smuggled.isError, true);
+  assert.match(smuggled.value, /never taken as a tool argument, so nothing was done with value/u);
+  assert.equal((await secureRequests.listPending({ actor: people.get("ada") })).requests.length, pending);
+
+  // Nowhere a model, a client, a log, a listener, a chat or the editor's agent records could hold it.
+  await new Promise(resolve => setImmediate(resolve));
+  const places = {
+    traffic: seen.traffic.join("\n"),
+    events: seen.events.join("\n"),
+    logs: seen.logs.join("\n"),
+    chats: JSON.stringify([...chats.values()]),
+    agents: await readFile(mcp.store.file, "utf8")
+  };
+  assert.ok(places.traffic.includes("STRIPE_SECRET_KEY is set in Staging Env."), "the client's traffic was recorded");
+  for (const [place, text] of Object.entries(places)) assert.equal(text.includes(SENTINEL), false, `the value appears in ${place}`);
+});
+
+test("list_sessions reads a few sessions at a time, with 3 sessions and with 30", { timeout: 30000 }, async t => {
+  projectAccess.small = new Set(["ada"]);
+  projectAccess.big = new Set(["ada"]);
+  for (let index = 0; index < 3; index += 1) chat(`small-${index}`, "small");
+  for (let index = 0; index < 30; index += 1) chat(`big-${index}`, "big");
+  t.after(() => {
+    delete projectAccess.small;
+    delete projectAccess.big;
+    for (const [sessionId, value] of chats) if (["small", "big"].includes(value.projectSlug)) chats.delete(sessionId);
+  });
+  const { client } = await signIn("Lister", "ada");
+  t.after(() => client.close());
+  for (const [projectSlug, count, most] of [["small", 3, 3], ["big", 30, 4]]) {
+    Object.assign(workReads, { total: 0, inFlight: 0, most: 0 });
+    const listed = (await call(client, "list_sessions", { projectSlug })).value.sessions;
+    assert.equal(listed.length, count);
+    assert.equal(workReads.total, count, "one work reading per session");
+    assert.equal(workReads.most, most, `at most ${most} sessions read at once`);
+  }
 });
 
 test("refusals: no token, excluded actions, a secret argument, another project, a removed person and revoked access", { timeout: 30000 }, async t => {
@@ -394,7 +543,7 @@ test("refusals: no token, excluded actions, a secret argument, another project, 
     assert.match(result.value, /stays in the Vibe64 editor/u, name);
   }
   const secret = await call(client, "send_message", { projectSlug: "shop", sessionId: "s1", message: "use it", apiKey: "sk-123" });
-  assert.match(secret.value, /never takes a secret as a tool argument/u);
+  assert.match(secret.value, /never taken as a tool argument, so nothing was done with apiKey/u);
   const other = await call(client, "list_sessions", { projectSlug: "other" });
   assert.equal(other.isError, true);
   assert.match(other.value, /do not have access/u);

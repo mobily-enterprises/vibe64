@@ -7,11 +7,13 @@ import {
 } from "@jskit-ai/assistant-core/shared/conversation";
 import { UrlElicitationRequiredError } from "@modelcontextprotocol/sdk/types.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { secretArgumentRefusal } from "@local/vibe64-terminals/shared/secureRequests";
 
 // The tools of Colleague's MCP door. Each runs the same application actions Colleague's own tools and the editor's
 // pages run, under the person's current access (their action context, resolved afresh for every action), so it
-// checks exactly what they would. What stays the person's (saving without their confirmation, access, secrets and
-// Env values, publishing, Staging and Production, releases, account, billing and permissions) has no tool here.
+// checks exactly what they would. Saving a session and giving a secret go through secure requests, which the person
+// answers on Vibe64's own page; what stays the person's (access, reading secrets and Env values, publishing, Staging
+// and Production, releases, account, billing and permissions) has no tool here.
 
 const ACTIONS = Object.freeze({
   SESSIONS_LIST: "vibe64.sessions.list",
@@ -25,10 +27,9 @@ const ACTIONS = Object.freeze({
 const UI_ONLY = "stays in the Vibe64 editor: the person does it there, signed in";
 /** What has no tool, by the names an agent may try, and why. */
 const REFUSED_TOOLS = Object.freeze({
-  save_session: `Saving a session ${UI_ONLY} (its Save button), or confirms it on a one-time link this editor offers.`,
   grant_access: `Granting access, such as a ticket's Allow, ${UI_ONLY}.`,
   read_secret: `Reading secrets ${UI_ONLY}.`,
-  set_secret: `Secrets ${UI_ONLY}, through a secure request it answers itself.`,
+  set_secret: "A secret is never a tool argument: ask for it with request_secret, which the person answers on Vibe64's own page.",
   read_env: `Env values ${UI_ONLY}.`,
   set_env: `Env values ${UI_ONLY}.`,
   publish: `Publishing ${UI_ONLY}.`,
@@ -39,11 +40,9 @@ const REFUSED_TOOLS = Object.freeze({
   billing: `Billing ${UI_ONLY}.`,
   change_permissions: `Permission changes ${UI_ONLY}.`
 });
-// A secret is never a tool argument: these names are refused wherever they appear.
+// A secret is never a tool argument: an argument by any of these names is refused (secretArgumentRefusal) wherever it
+// appears.
 const SECRET_ARGUMENT = /^(secret|secretValue|value|password|passphrase|token|apiKey|api_key|privateKey|private_key|credential|credentials)$/iu;
-const SECRET_REFUSAL = "Vibe64 never takes a secret as a tool argument, so no AI model sees it. Ask for it with request_secret: " +
-  "the person enters it on a one-time Vibe64 page, and you are told only whether it was set.";
-
 const CONDITIONS = Object.freeze({
   reply: "the chat's next reply (the reply's text is in the event)",
   question: "the chat asks the person something (its questions and options are in the event)",
@@ -54,6 +53,7 @@ const CONDITIONS = Object.freeze({
 
 const MAX_TEXT = 20000;
 const MAX_LIST_SESSIONS = 30;
+const SESSION_READS_AT_ONCE = 4;
 
 const stringField = (description, extra = {}) => ({ type: "string", description, ...extra });
 const PROJECT = stringField("The project's slug, as list_projects gives it.", { minLength: 1, maxLength: 200 });
@@ -149,7 +149,7 @@ function chatState(observation) {
  * @param {(access: object) => Promise<object | null>} dependencies.personActor the person as the host resolves them now
  * @param {string} dependencies.projectsListAction the host's list of the projects a person may open
  * @param {() => string | null} dependencies.projectsListScope the project that list runs in (null: none, "": no project yet)
- * @param {object | null} dependencies.secureRequests the secure requests owner (vibe64.secure-requests), when composed
+ * @param {object} dependencies.secureRequests the secure requests owner (vibe64.secure-requests)
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
  */
 function createMcpTools({
@@ -238,7 +238,6 @@ function createMcpTools({
    * @param {string} message what the client shows beside the link
    */
   async function viaSecureRequest(call, ask, message) {
-    if (!secureRequests) throw refuse(REFUSED_TOOLS[ask.kind === "secret" ? "set_secret" : "save_session"]);
     const [actor, context] = await Promise.all([personActor(call.access), personContext(call.access)]);
     const { request, path } = await secureRequests.create({
       ...ask,
@@ -252,7 +251,7 @@ function createMcpTools({
     if (shown.action !== "accept") {
       return { requestId: request.id, state: "pending", outcome: "The link was not opened; the request waits on its page until it expires." };
     }
-    const answered = await secureRequests.waitForOutcome(request.id, { actor, signal: call.signal });
+    const { request: answered } = await secureRequests.waitForOutcome(request.id, { actor, signal: call.signal });
     await call.server.createElicitationCompletionNotifier(request.id)().catch(() => {});
     audit(call, `secure-request.${ask.kind}`, { projectSlug: ask.projectSlug, state: answered.state }, `Secure request ${answered.state}`);
     return { requestId: request.id, state: answered.state, outcome: answered.outcome || "" };
@@ -288,7 +287,13 @@ function createMcpTools({
         const projectSlug = text(args, "projectSlug");
         const listed = await run(call, ACTIONS.SESSIONS_LIST, {}, { projectSlug });
         const sessions = (listed.sessions || []).slice(0, MAX_LIST_SESSIONS);
-        return { projectSlug, sessions: await Promise.all(sessions.map(session => sessionState(call, projectSlug, session))) };
+        // A few sessions at a time: each reading inspects its chat and its work (Git) under the person's access.
+        const states = [];
+        for (let index = 0; index < sessions.length; index += SESSION_READS_AT_ONCE) {
+          const batch = sessions.slice(index, index + SESSION_READS_AT_ONCE);
+          states.push(...await Promise.all(batch.map(session => sessionState(call, projectSlug, session))));
+        }
+        return { projectSlug, sessions: states };
       }
     },
     {
@@ -477,7 +482,6 @@ function createMcpTools({
       description: "Ask the person to confirm Saving a session: they confirm on a one-time Vibe64 page this answer links to " +
         "(MCP URL elicitation), and you are told only the outcome.",
       inputSchema: object({ projectSlug: PROJECT, sessionId: SESSION }, ["projectSlug", "sessionId"]),
-      secure: true,
       run(call, args) {
         const projectSlug = text(args, "projectSlug");
         const sessionId = text(args, "sessionId");
@@ -507,7 +511,6 @@ function createMcpTools({
         },
         sessionId: { ...SESSION, description: "The session that needs it, for the session destination." }
       }, ["projectSlug", "name", "purpose", "destination"]),
-      secure: true,
       run(call, args) {
         const projectSlug = text(args, "projectSlug");
         const name = text(args, "name", { max: 128 });
@@ -523,7 +526,7 @@ function createMcpTools({
   const byName = new Map(tools.map(tool => [tool.name, tool]));
 
   function list() {
-    return tools.filter(tool => !tool.secure || secureRequests).map(({ name, title, description, inputSchema, annotations }) => ({
+    return tools.map(({ name, title, description, inputSchema, annotations }) => ({
       name,
       title,
       description,
@@ -545,11 +548,11 @@ function createMcpTools({
    */
   async function callTool(name, args = {}, call) {
     const tool = byName.get(name);
-    if (!tool || tool.secure && !secureRequests) {
+    if (!tool) {
       return textResult(REFUSED_TOOLS[name] || `Vibe64 has no tool ${name}. tools/list lists what an agent can do here.`, true);
     }
     const secretArgument = findSecretArgument(args);
-    if (secretArgument) return textResult(`${secretArgument}: ${SECRET_REFUSAL}`, true);
+    if (secretArgument) return textResult(secretArgumentRefusal([secretArgument]).error, true);
     try {
       return textResult(await tool.run(call, args));
     } catch (error) {
@@ -569,4 +572,4 @@ function createMcpTools({
   });
 }
 
-export { createMcpTools, chatState, pendingQuestions, questionsIn, REFUSED_TOOLS, SECRET_REFUSAL };
+export { createMcpTools, chatState, pendingQuestions, questionsIn, REFUSED_TOOLS };

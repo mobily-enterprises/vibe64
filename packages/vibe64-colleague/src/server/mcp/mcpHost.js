@@ -1,9 +1,7 @@
 // A composing host's part in Colleague's MCP door, provided by composition:
-// - COLLEAGUE_MCP_HOST_TOKEN: `{ projectsListAction }`, the workspace action that lists the projects a person may
-//   open on this host. Without one, the standalone editor's own list runs, in its selected project (it is a project
-//   operation there, as its page calls it);
-// Saving and secrets come from the editor's own secure requests owner (the `vibe64.secure-requests` capability),
-// where it is composed: without it those tools are refused as staying in the editor.
+// COLLEAGUE_MCP_HOST_TOKEN: `{ projectsListAction }`, the workspace action that lists the projects a person may open
+// on this host. Without one, the standalone editor's own list runs, in its selected project (it is a project operation
+// there, as its page calls it).
 const COLLEAGUE_MCP_HOST_TOKEN = "vibe64.colleague.mcp.host";
 
 /**

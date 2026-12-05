@@ -48,6 +48,15 @@ same page, and you approve it.
   fails or is saved, or when a watch source changes (such as a project's release
   on its **Packages** page). Events arrive as MCP notifications on the agent's
   open connection, as they happen; nothing polls. A watch only reports.
+- **save_session** and **request_secret**: ask you to confirm Save of a
+  session, or for a secret value (an API key, a password) for the session's AI,
+  the project's Development or Staging Env, or Production. The agent's client
+  shows a one-time Vibe64 link (MCP's URL elicitation); you open it, sign in and
+  answer, as [Secrets and confirmations an assistant asks you for](secure-requests.md)
+  describes. The agent learns only the outcome (set, confirmed, declined,
+  refused, failed or expired), never the value. A client without URL
+  elicitation gets the same link in its error, and can watch the request's
+  outcome with the `secure-request` watch source.
 - **wait_for_events**: the same events for a client that does not show MCP
   notifications. Claude Code today does not show a server's notifications to its
   model, so ask it to call `wait_for_events` after setting a watch.
@@ -57,13 +66,12 @@ by you.
 
 ## What stays with you
 
-Saving a session, granting access (such as a ticket's **Allow**), secrets and
-Env values, publishing, Staging and Production, releases, and account, billing
-and permission changes stay in the editor. The agent is told so if it tries.
-Where this installation offers secure requests, the agent can ask you to
-confirm a Save or to enter a secret: its client shows a one-time Vibe64 link,
-you answer there, and the agent learns only the outcome. A secret is never a
-tool argument, so no AI model sees it.
+Granting access (such as a ticket's **Allow**), reading secrets and Env values,
+publishing, Staging and Production, releases, and account, billing and
+permission changes stay in the editor. The agent is told so if it tries. A
+Save happens only when you confirm it on its page, and a secret only when you
+type it there: a secret is never a tool argument, so no AI model sees it, and
+an agent that sends one as an argument is refused and nothing is done with it.
 
 ## Revoke an agent
 

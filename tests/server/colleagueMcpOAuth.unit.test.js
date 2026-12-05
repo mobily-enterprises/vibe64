@@ -68,7 +68,8 @@ before(async () => {
     systemRoot: root,
     projectsListAction: "vibe64.project.projects.list",
     projectsListScope: () => "",
-    secureRequests: null,
+    // Sign-in alone: no tool that asks the person runs here.
+    secureRequests: Object.freeze({}),
     logger: silentLogger
   });
   app = Fastify();

@@ -1,18 +1,21 @@
 import { defineFeature } from "@jskit-ai/kernel/server/features";
-import { authenticatedVibe64User } from "@local/vibe64-core/server/actionContext";
+
+const ACTION_READ_SECURE_REQUEST = "vibe64.secure-requests.read";
 
 /** @typedef {import("./types.js").ColleagueService} ColleagueService */
 
 /**
- * What Colleague watches of a secure request it made: only its outcome (set, declined, confirmed, failed, refused or
- * expired), read as the watching person, never a value.
- * @param {{ read: (id: string, options: { actor: object | null }) => Promise<{ request: any }> }} secureRequests
+ * What a watcher (Colleague, or an agent through its MCP door) watches of a secure request it made: only its outcome
+ * (set, declined, confirmed, failed, refused or expired), read through the request's own read operation as the
+ * watching person, whose context the host resolves (a person's request, or an agent's person resolved afresh), never
+ * a value.
+ * @param {{ actions: import("@jskit-ai/kernel/server/types").ActionCatalogue }} dependencies
  */
-function secureRequestWatchSource(secureRequests) {
+function secureRequestWatchSource({ actions }) {
   async function read({ requestId }, context) {
     let request;
     try {
-      ({ request } = await secureRequests.read(requestId, { actor: authenticatedVibe64User(context) }));
+      ({ request } = await actions.execute({ actionId: ACTION_READ_SECURE_REQUEST, input: { requestId }, context }));
     } catch (error) {
       // Colleague reports a refused reading (ok false) with its own reason.
       return { ok: false, code: String(error?.code || "vibe64_secure_request_unreadable"), error: String(error?.message || "") };
@@ -37,9 +40,12 @@ function secureRequestWatchSource(secureRequests) {
 }
 
 // Colleague hears a secure request's outcome as any of its watches: the watch source is registered once both exist.
+// It reads through the secure request read operation, so it requires the runtime's catalogue, which a feature's context
+// gives only a feature that declares actions.
 const Vibe64ColleagueSecureRequestsFeature = defineFeature({
   id: "vibe64.colleague.secure-requests",
   requires: {
+    actions: "runtime.actions",
     colleague: "vibe64.colleague",
     secureRequests: "vibe64.secure-requests"
   },
@@ -47,10 +53,10 @@ const Vibe64ColleagueSecureRequestsFeature = defineFeature({
     secureRequestWatch: "vibe64.colleague.secure-request-watch"
   },
   /**
-   * @param {{ colleague: ColleagueService, secureRequests: any }} capabilities
+   * @param {{ actions: import("@jskit-ai/kernel/server/types").ActionCatalogue, colleague: ColleagueService }} capabilities
    */
-  setup({ colleague, secureRequests }) {
-    const source = secureRequestWatchSource(secureRequests);
+  setup({ actions, colleague }) {
+    const source = secureRequestWatchSource({ actions });
     colleague.registerWatchSource(source);
     return { secureRequestWatch: source };
   }

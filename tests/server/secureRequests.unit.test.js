@@ -184,8 +184,8 @@ async function fixture(t, { production = true } = {}) {
     giveOnSessionCard: (name, value) => server.inject({ method: "POST", url: `/api/app/${SLUG}/vibe64/sessions/${SESSION}/secrets/${name}`,
       headers: as("olga"), payload: { value } }),
     questions: async () => readSecretQuestions(await store.readMetadataValue(SESSION, SECRET_QUESTIONS_METADATA)),
-    watch: (requestId, person = OWNER) => secureRequestWatchSource(secureRequests).read({ projectSlug: SLUG, requestId },
-      { requestMeta: { request: { vibe64User: person } } })
+    watch: (requestId, person = OWNER) => secureRequestWatchSource({ actions }).read({ projectSlug: SLUG, requestId },
+      { channel: "automation", surface: "app", requestMeta: { request: { vibe64User: person } } })
   };
 }
 

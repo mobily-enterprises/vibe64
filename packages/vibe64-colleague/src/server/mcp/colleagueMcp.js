@@ -42,7 +42,7 @@ const hostPerson = access => (access.person.key === "local" ? null : { username:
  * @param {string} dependencies.systemRoot
  * @param {string} dependencies.projectsListAction
  * @param {() => string | null} dependencies.projectsListScope the project the list runs in; null for none
- * @param {object | null} dependencies.secureRequests the secure requests owner, or null where there is none
+ * @param {object} dependencies.secureRequests the secure requests owner (vibe64.secure-requests)
  * @param {number} [dependencies.watchDebounceMs]
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
  */

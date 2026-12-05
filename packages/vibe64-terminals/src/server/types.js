@@ -267,4 +267,6 @@
 /** @typedef {typeof import("./sessionGitCommandActor.js").recordSessionGitCommandActor} RecordSessionGitCommandActor */
 /** @typedef {ServiceGoals["continueGoalAfterAccountChange"]} ContinueGoalAfterAccountChange */
 
+/** @typedef {ReturnType<typeof import("./secureRequests/secureRequestsService.js").createSecureRequestsService>} SecureRequestsService */
+
 export {};

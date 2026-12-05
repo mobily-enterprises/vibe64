@@ -80,7 +80,7 @@ test("the editor signs an agent in through its own page and serves it Colleague'
   t.after(() => mcp.close());
   const tools = (await mcp.listTools()).tools.map(tool => tool.name);
   assert.ok(tools.includes("send_message") && tools.includes("watch"));
-  assert.equal(tools.includes("save_session"), false, "without a secure requests owner Save stays in the editor");
+  assert.ok(tools.includes("save_session") && tools.includes("request_secret"), "Save and secrets go through secure requests");
   const projects = await mcp.callTool({ name: "list_projects", arguments: {} });
   assert.equal(projects.isError, undefined, projects.content?.[0]?.text);
   assert.ok(Array.isArray(projects.structuredContent.projects));
