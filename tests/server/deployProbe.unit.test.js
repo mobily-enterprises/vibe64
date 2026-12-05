@@ -56,7 +56,7 @@ test("a request it cannot check is refused as invalid, saying what it needs, wit
   assert.match((await probe({ kind: "mysql", values: { url: `ftp://u:${PASSWORD}@db.example.com/x` } })).words, /must start with mysql:\/\/ or mariadb:\/\//u);
   assert.match((await probe({ kind: "postgresql", values: { host: "db.example.com", port: "99999", username: "u" } })).words, /port must be/u);
   assert.match((await probe({ kind: "bucket", values: { endpoint: "https://s3.example.com", bucket: "media" } })).words, /needs its bucket, region/u);
-  assert.match((await probe({ kind: "secrets", values: { url: "https://bao.example.com", mount: "secret" } })).words, /needs its url, mount, path/u);
+  assert.match((await probe({ kind: "secrets", values: { url: "https://bao.example.com", mount: "secret" } })).words, /needs its url, mount, path, role id, secret id, transit mount and transit key/u);
 });
 
 test("an outside service addressed without TLS is refused as no_tls before anything connects", async () => {
@@ -65,7 +65,7 @@ test("an outside service addressed without TLS is refused as no_tls before anyth
     [{ kind: "postgresql", values: { url: `postgres://u:${PASSWORD}@db.example.com/app?sslmode=disable` } }, /url turns TLS off/u],
     [{ kind: "mysql", values: { url: `mysql://u:${PASSWORD}@db.example.com/app?ssl-mode=DISABLED` } }, /url turns TLS off/u],
     [{ kind: "bucket", values: { endpoint: "http://s3.example.com", bucket: "media", region: "auto", accessKeyId: "AK", secretAccessKey: SECRET_KEY } }, /s3\.example\.com:80 is addressed as http:\/\//u],
-    [{ kind: "secrets", values: { url: "http://bao.example.com:8200", mount: "secret", path: "app", roleId: "role", secretId: SECRET_ID } }, /bao\.example\.com:8200 is addressed as http:\/\//u]
+    [{ kind: "secrets", values: { url: "http://bao.example.com:8200", mount: "secret", path: "app", roleId: "role", secretId: SECRET_ID, transitMount: "transit", transitKey: "app" } }, /bao\.example\.com:8200 is addressed as http:\/\//u]
   ];
   for (const [request, words] of cases) {
     const answer = await probe(request);
@@ -83,7 +83,7 @@ test("an outside service at an internal address or name is refused as internal b
     [{ kind: "bucket", values: { endpoint: "https://169.254.169.254", bucket: "media", region: "auto", accessKeyId: "AK", secretAccessKey: SECRET_KEY } },
       "169.254.169.254 is a link-local address, where clouds answer their metadata"],
     [{ kind: "redis", values: { url: `rediss://default:${PASSWORD}@localhost:6380` } }, "localhost is a name only a local network or a cloud's metadata service answers"],
-    [{ kind: "secrets", values: { url: "https://metadata.google.internal", mount: "secret", path: "app", roleId: "role", secretId: SECRET_ID } },
+    [{ kind: "secrets", values: { url: "https://metadata.google.internal", mount: "secret", path: "app", roleId: "role", secretId: SECRET_ID, transitMount: "transit", transitKey: "app" } },
       "metadata.google.internal is a name only a local network or a cloud's metadata service answers"],
     [{ kind: "mysql", values: { url: `mysql://u:${PASSWORD}@[fe80::1]:3306/app?ssl-mode=REQUIRED` } }, "fe80::1 is a link-local address"],
     [{ kind: "mysql", values: { url: `mysql://u:${PASSWORD}@[::ffff:127.0.0.1]/app?ssl-mode=REQUIRED` } }, "::ffff:7f00:1 is a loopback address"],
@@ -107,7 +107,7 @@ test("an outside service at an internal address or name is refused as internal b
   const rebound = await probe({ ...dbAt("db.example.com"), lookup });
   assert.deepEqual([rebound.reason, rebound.words], ["internal",
     "db.example.com resolves to 10.0.0.9, a private network address: an outside service must be reached at a public address, so the check did not connect."]);
-  const viaHttp = await probe({ kind: "secrets", lookup, values: { url: "https://bao.example.com", mount: "secret", path: "app", roleId: "role", secretId: SECRET_ID } });
+  const viaHttp = await probe({ kind: "secrets", lookup, values: { url: "https://bao.example.com", mount: "secret", path: "app", roleId: "role", secretId: SECRET_ID, transitMount: "transit", transitKey: "app" } });
   assert.equal(viaHttp.reason, "internal", viaHttp.words);
   assert.deepEqual(asked, ["db.example.com", "bao.example.com"]);
   // A runner's request can't let an internal address through: only a caller in this process can, for its own servers.
@@ -278,28 +278,77 @@ function openBaoStandIn(state) {
       if (request.url.startsWith("/v1/secret/metadata/apps/one/?list=true")) return state.list === 200 ? send(200, { data: { keys: ["a"] } }) : send(state.list, { errors: [] });
       if (request.url === "/v1/sys/capabilities-self") return send(200, { capabilities: state.capabilities, [JSON.parse(body).paths[0]]: state.capabilities });
       if (request.url === "/v1/auth/token/revoke-self") return send(204, {});
+      // Transit: encrypt and decrypt with the key app-one under transit, each under the context the probe gives.
+      const transit = /^\/v1\/transit\/(encrypt|decrypt)\/([^/]+)$/u.exec(request.url);
+      if (transit) {
+        const [, action, key] = transit;
+        const asked = JSON.parse(body);
+        state.transit.push({ action, key, context: asked.context });
+        if (state.transitRefused === action) return send(403, { errors: ["1 error occurred:\n\t* permission denied\n\n"] });
+        if (key !== "app-one") return send(400, { errors: ["encryption key not found"] });
+        if (action === "encrypt") {
+          state.ciphertext = `vault:v1:${Buffer.from(`${asked.context}|${asked.plaintext}`).toString("base64")}`;
+          return send(200, { data: { ciphertext: state.ciphertext } });
+        }
+        const [context, plaintext] = Buffer.from(String(asked.ciphertext).slice("vault:v1:".length), "base64").toString().split("|");
+        state.plaintext = plaintext;
+        if (context !== asked.context) return send(400, { errors: ["cipher: message authentication failed"] });
+        return send(200, { data: { plaintext: state.decryptOther ? "b3RoZXI=" : plaintext } });
+      }
       return send(404, { errors: [] });
     });
   });
 }
 
-test("a secrets store: an AppRole sign-in whose token reads its own path passes, and the token is given back", async () => {
-  const state = { calls: [], capabilities: [], list: 404 };
+test("a secrets store: an AppRole sign-in whose token reads its own path and round-trips a value through its transit key passes, and the token is given back", async () => {
+  const state = { calls: [], capabilities: [], list: 404, transit: [] };
   const server = openBaoStandIn(state);
   const port = await listen(server);
   try {
-    const values = (overrides) => ({ mount: "secret", path: "apps/one", roleId: "role-1", secretId: SECRET_ID, url: `http://127.0.0.1:${port}`, ...overrides });
+    const values = (overrides) => ({
+      mount: "secret", path: "apps/one", roleId: "role-1", secretId: SECRET_ID, transitMount: "transit", transitKey: "app-one", url: `http://127.0.0.1:${port}`, ...overrides
+    });
     const empty = await probe({ kind: "secrets", requireTls: false, values: values({}) });
-    assert.deepEqual(empty, { ok: true, reason: null, words: `The secrets store at 127.0.0.1:${port} accepted the AppRole sign-in without TLS and its token read its own path.` });
-    assert.deepEqual(state.calls, ["POST /v1/auth/approle/login", "GET /v1/secret/metadata/apps/one/?list=true", "POST /v1/auth/token/revoke-self"]);
+    assert.deepEqual(empty, { ok: true, reason: null, words: `The secrets store at 127.0.0.1:${port} accepted the AppRole sign-in without TLS, its token read its own path, `
+      + "and its transit key app-one encrypted and decrypted a test value." });
+    assert.deepEqual(state.calls, [
+      "POST /v1/auth/approle/login", "GET /v1/secret/metadata/apps/one/?list=true", "POST /v1/transit/encrypt/app-one", "POST /v1/transit/decrypt/app-one",
+      "POST /v1/auth/token/revoke-self"
+    ]);
+    // Both under the test context; neither the test value nor its ciphertext is ever in an answer.
+    assert.deepEqual(state.transit.map(({ action, context }) => [action, Buffer.from(context, "base64").toString()]), [["encrypt", "vibe64-probe"], ["decrypt", "vibe64-probe"]]);
+    for (const material of [state.ciphertext, state.plaintext]) assert.ok(material && !JSON.stringify(answers).includes(material), "no key material in any answer");
+
+    // The transit part failing is said as the transit part, the token given back all the same.
+    state.transitRefused = "encrypt";
+    const noEncrypt = await probe({ kind: "secrets", requireTls: false, values: values({}) });
+    assert.deepEqual([noEncrypt.reason, noEncrypt.words], ["refused",
+      `The secrets store at 127.0.0.1:${port} signed in and read its path, but its transit key app-one under transit may not encrypt with it.`]);
+    assert.equal(state.calls.at(-1), "POST /v1/auth/token/revoke-self");
+    state.transitRefused = "decrypt";
+    assert.match((await probe({ kind: "secrets", requireTls: false, values: values({}) })).words, /its transit key app-one under transit may not decrypt with it\.$/u);
+    state.transitRefused = null;
+    const noKey = await probe({ kind: "secrets", requireTls: false, values: values({ transitKey: "app-two" }) });
+    assert.deepEqual([noKey.reason, noKey.words], ["not_found",
+      `The secrets store at 127.0.0.1:${port} signed in and read its path, but its transit key app-two under transit isn't there: no transit engine at transit, or no key app-two in it.`]);
+    const noEngine = await probe({ kind: "secrets", requireTls: false, values: values({ transitMount: "elsewhere" }) });
+    assert.equal(noEngine.reason, "not_found", noEngine.words);
+    state.decryptOther = true;
+    const other = await probe({ kind: "secrets", requireTls: false, values: values({}) });
+    assert.deepEqual([other.reason, other.words], ["invalid", `The secrets store at 127.0.0.1:${port}: its transit key app-one under transit decrypted the test value to other bytes.`]);
+    state.decryptOther = false;
+    for (const material of [state.ciphertext, state.plaintext]) assert.ok(!JSON.stringify(answers).includes(material), "no key material in any answer");
+    state.calls.length = 0;
     state.list = 200;
     assert.equal((await probe({ kind: "secrets", requireTls: false, values: values({}) })).ok, true);
     state.list = 403;
     state.capabilities = ["read", "list"];
     assert.equal((await probe({ kind: "secrets", requireTls: false, values: values({}) })).ok, true);
     state.capabilities = ["deny"];
+    state.calls.length = 0;
     const denied = await probe({ kind: "secrets", requireTls: false, values: values({}) });
     assert.deepEqual([denied.reason, denied.words], ["refused", `The secrets store at 127.0.0.1:${port} signed in, but its token may not read its path under secret.`]);
+    assert.ok(!state.calls.some((call) => call.includes("/transit/")), "the path refused, transit is never asked");
     assert.equal(state.calls.at(-1), "POST /v1/auth/token/revoke-self");
     const wrong = await probe({ kind: "secrets", requireTls: false, values: values({ secretId: `${SECRET_ID}x` }) });
     assert.deepEqual([wrong.reason, wrong.words], ["refused", `The secrets store at 127.0.0.1:${port} refused the role id and secret id.`]);

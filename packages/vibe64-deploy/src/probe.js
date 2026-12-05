@@ -1,8 +1,8 @@
 // The outside-service probe: before an environment uses a service that its host did not make (a PostgreSQL or MySQL
 // database, a Redis, a bucket or a secrets store anywhere else), Vibe64 checks it from where the application will run,
 // with the kind's own smallest proof. PostgreSQL and MySQL sign in and answer `SELECT 1`, Redis answers `PING`, a
-// bucket answers a signed HEAD, and a secrets store (OpenBao or Vault) takes an AppRole sign-in and lets its token read
-// its own path. Every kind but a plain one is checked over TLS unless the caller says the service is local, and a
+// bucket answers a signed HEAD, and a secrets store (OpenBao or Vault) takes an AppRole sign-in, lets its token read
+// its own path and round-trips a value through its transit key. Every kind but a plain one is checked over TLS unless the caller says the service is local, and a
 // service that is not local is never reached at an internal address (internalWhy). The answer is `{ ok, reason, words
 // }`: `reason` one of PROBE_REASONS when it failed, and `words` plain English that names the host and never a
 // credential. It uses Node's built-ins and the engine's own SigV4 signer alone, no package, so
@@ -34,6 +34,11 @@ const LABELS = Object.freeze({
   secrets: "The secrets store"
 });
 const DEFAULT_PORTS = Object.freeze({ mysql: 3306, postgresql: 5432, redis: 6379 });
+// PostgreSQL's ReadyForQuery message, which ends each exchange.
+const PG_READY_FOR_QUERY = String.fromCharCode(90);
+// What a secrets store's transit round trip encrypts and decrypts: random bytes, under this context (a key derived per
+// context needs one; one that isn't ignores it), never printed.
+const TRANSIT_CONTEXT = Buffer.from("vibe64-probe").toString("base64");
 const DNS_CODES = new Set(["ENOTFOUND", "EAI_AGAIN", "EAI_NONAME", "EAI_FAIL", "EAI_NODATA"]);
 const NETWORK_CODES = new Set(["EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "EADDRNOTAVAIL", "EHOSTDOWN", "ENETDOWN"]);
 const CLOSED_CODES = new Set(["ECONNRESET", "EPIPE", "PROBE_CLOSED"]);
@@ -578,12 +583,12 @@ async function probePostgresql(values, session) {
     const startup = bytes(int32(196_608), ...parameters.map(cstring), Buffer.alloc(1));
     wire.write(bytes(int32(startup.length + 4), startup));
     await pgSignIn(wire, target, where);
-    for (let message = await pgMessage(wire); message.type !== "Z"; message = await pgMessage(wire)) {
+    for (let message = await pgMessage(wire); message.type !== PG_READY_FOR_QUERY; message = await pgMessage(wire)) {
       if (message.type === "E") throw pgError(message.body, where, target);
     }
     wire.write(pgPacket("Q", cstring("SELECT 1")));
     let rows = 0;
-    for (let message = await pgMessage(wire); message.type !== "Z"; message = await pgMessage(wire)) {
+    for (let message = await pgMessage(wire); message.type !== PG_READY_FOR_QUERY; message = await pgMessage(wire)) {
       if (message.type === "E") throw pgError(message.body, where, target);
       if (message.type === "D") rows += 1;
     }
@@ -874,6 +879,36 @@ async function probeBucket(values, session) {
   }
 }
 
+/**
+ * A secrets store's transit part: a random value encrypted with the transit key, then decrypted to the same bytes,
+ * under a test context. A failure says it was the transit part, and which step; neither value is ever said.
+ */
+async function transitRoundTrip({ session, api, headers, label, where, transitMount, transitKey }) {
+  const route = (action) => api(`${transitMount.split("/").map(encodeURIComponent).join("/")}/${action}/${encodeURIComponent(transitKey)}`);
+  const ask = (action, body) => request(session, route(action), {
+    body: JSON.stringify({ ...body, context: TRANSIT_CONTEXT }), headers: { ...headers, "content-type": "application/json" }, method: "POST"
+  });
+  const refused = (step, answer) => {
+    const said = (Array.isArray(answer.json?.errors) ? answer.json.errors.join(" ") : "").toLowerCase();
+    const at = `${label} at ${where} signed in and read its path, but its transit key ${transitKey} under ${transitMount}`;
+    if (answer.status === 403) return new ProbeFailure("refused", `${at} may not ${step} with it.`);
+    if (answer.status === 404 || /not found|no handler|unsupported path/u.test(said)) {
+      return new ProbeFailure("not_found", `${at} isn't there: no transit engine at ${transitMount}, or no key ${transitKey} in it.`);
+    }
+    if (answer.status >= 500) return new ProbeFailure("unreachable", `${at} could not ${step} now (${answer.status}).`);
+    return new ProbeFailure("invalid", `${at} answered the transit ${step} with status ${answer.status}.`);
+  };
+  const plaintext = crypto.randomBytes(24).toString("base64");
+  const encrypted = await ask("encrypt", { plaintext });
+  const ciphertext = text(encrypted.json?.data?.ciphertext);
+  if (encrypted.status !== 200 || !ciphertext) throw refused("encrypt", encrypted);
+  const decrypted = await ask("decrypt", { ciphertext });
+  if (decrypted.status !== 200) throw refused("decrypt", decrypted);
+  if (text(decrypted.json?.data?.plaintext) !== plaintext) {
+    throw new ProbeFailure("invalid", `${label} at ${where}: its transit key ${transitKey} under ${transitMount} decrypted the test value to other bytes.`);
+  }
+}
+
 async function probeSecrets(values, session) {
   const label = LABELS.secrets;
   const { secure, target, url } = httpTarget(values.url, label, session.requireTls);
@@ -882,7 +917,11 @@ async function probeSecrets(values, session) {
   const path = text(values.path).replace(/^\/+|\/+$/gu, "");
   const roleId = text(values.roleId);
   const secretId = typeof values.secretId === "string" ? values.secretId : "";
-  if (!mount || !path || !roleId || !secretId) throw new ProbeFailure("invalid", "A secrets store needs its url, mount, path, role id and secret id.");
+  const transitMount = text(values.transitMount).replace(/^\/+|\/+$/gu, "");
+  const transitKey = text(values.transitKey);
+  if (!mount || !path || !roleId || !secretId || !transitMount || !transitKey) {
+    throw new ProbeFailure("invalid", "A secrets store needs its url, mount, path, role id, secret id, transit mount and transit key.");
+  }
   const api = (route) => new URL(`${url.pathname.replace(/\/+$/u, "")}/v1/${route}`, url.origin);
   const encodedPath = (route) => route.split("/").map(encodeURIComponent).join("/");
   try {
@@ -910,11 +949,13 @@ async function probeSecrets(values, session) {
       } else if (listed.status !== 200 && listed.status !== 404) {
         throw new ProbeFailure(listed.status >= 500 ? "unreachable" : "invalid", `${label} at ${where} answered the read of its path with status ${listed.status}.`);
       }
+      await transitRoundTrip({ session, api, headers, label, where, transitMount, transitKey });
     } finally {
       // The probe's token is given back at once, so no probe leaves one behind.
       await request(session, api("auth/token/revoke-self"), { headers, method: "POST" }).catch(() => undefined);
     }
-    return `${label} at ${where} accepted the AppRole sign-in ${secure ? "over TLS" : "without TLS"} and its token read its own path.`;
+    return `${label} at ${where} accepted the AppRole sign-in ${secure ? "over TLS" : "without TLS"}, its token read its own path, and its `
+      + `transit key ${transitKey} encrypted and decrypted a test value.`;
   } catch (error) {
     throw failureOf(error, session, label, where, target.host);
   }

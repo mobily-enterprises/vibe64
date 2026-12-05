@@ -506,8 +506,11 @@ runs: the release carries the engine's probe (`probe.js`, run from stdin by
 running the check first, so migrations never run against a service that
 fails). Each kind has its smallest proof: PostgreSQL and MySQL sign in and
 answer `SELECT 1`, Redis answers `PING`, a bucket answers a signed `HEAD`, a
-secrets store takes an AppRole sign-in and its token reads its own path, then
-gives the token back. TLS is required wherever the protocol has it (`rediss://`,
+secrets store takes an AppRole sign-in, its token reads its own path and
+round-trips a random value through its transit key (encrypt, then decrypt to
+the same bytes, under a test context), then gives the token back; a transit
+failure says it was the transit key and which step, and neither value is ever
+said. TLS is required wherever the protocol has it (`rediss://`,
 `https://`, a database url that turns TLS off is refused). An internal address
 is refused before anything connects: loopback, private, shared (carrier-grade
 NAT), link-local (where clouds answer their metadata), unique-local,
