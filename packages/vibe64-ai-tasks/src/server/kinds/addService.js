@@ -41,7 +41,8 @@ const DECLARED_ALTERNATIVES = Object.freeze({
   ],
   mysql: DATABASE_ALTERNATIVES,
   postgresql: DATABASE_ALTERNATIVES,
-  redis: [{ bindings: { url: ENV }, preferred: true }]
+  redis: [{ bindings: { url: ENV }, preferred: true }],
+  secrets: [{ bindings: { mount: ENV, path: ENV, roleId: ENV, secretId: ENV, url: ENV }, preferred: true }]
 });
 
 /** "A, B and C". */
@@ -60,6 +61,12 @@ function receivedAs({ bindings, alternatives }) {
 function kindGuidance(kind) {
   if (kind === "redis") {
     return ["- Use the framework's own Redis client at one boundary, with a key prefix and a time to live as the component's Guidance says."];
+  }
+  if (kind === "secrets") {
+    return [
+      "- Keep the app's secrets in the store at one boundary: sign in by AppRole (`POST <url>/v1/auth/approle/login` with the role id and secret id) for a token, renew it or sign in again when it lapses, and read and write only under `<mount>/data/<path>/`, with the framework's own HTTP client or an OpenBao/Vault client library.",
+      "- Never write a secret's value, the secret id or a token to a file, a log or the output. Tests that need the store start their own dev-mode OpenBao (`bao server -dev`) when the five values are absent, so they run without Vibe64 too."
+    ];
   }
   if (kind === "bucket") {
     return [
@@ -97,7 +104,7 @@ function resourceBrief({ facts }) {
     [
       `- Read \`genesis context\` for the paths you change, and follow ${piece ? "the component's Guidance and Adoption" : "the Stack's Guidance"}.`,
       ...kindGuidance(kind),
-      ...(kind === "bucket" || kind === "redis"
+      ...(kind === "bucket" || kind === "redis" || kind === "secrets"
         ? ["- Declare any preparation the app needs in `## Workspace setup`, only as commands the app itself provides. Exact grammar: `vibe64-helper spec workspace-setup`, `vibe64-helper spec deployment`."]
         : []),
       `- ${declared ? KEEP_DECLARATION : "Declare only this resource; leave the other declarations in `## Resources` as they are."} ${NO_VALUES}`,

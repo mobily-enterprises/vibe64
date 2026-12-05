@@ -88,6 +88,17 @@ it("shows each kind with the Env names the app reads and what Preview gets, and 
   expect(dialog.addLabel).toBe("Add PostgreSQL database");
 });
 
+it("a secrets store's row says what Preview gets: the project's own path of a host's OpenBao, or the person's own server", async () => {
+  const secrets = { kind: "secrets", piece: null, resourceId: "secrets", bindings: {}, alternatives: [], present: false, needsAi: true, refused: "" };
+  for (const [managed, words] of [[true, "The project's own path of an OpenBao Vibe64 provides"], [false, "Your own OpenBao (or Vault) server, from the values in Env"]]) {
+    const answer = choices({ managed });
+    answer.choices.splice(4, 0, secrets);
+    const dialog = mount({ sessions: SESSIONS, sessionId: "s1", request: routes(answer).request });
+    await vi.waitFor(() => expect(dialog.rows.length).toBe(6));
+    expect(dialog.rows[4]).toMatchObject({ label: "Secrets store", disabled: false, previewGets: words });
+  }
+});
+
 it("says what Preview gets on a computer that supplies no values: the person's own server", async () => {
   const { request } = routes(choices({ managed: false }));
   const dialog = mount({ sessions: SESSIONS, sessionId: "s1", request });

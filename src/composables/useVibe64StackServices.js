@@ -13,9 +13,10 @@ const KIND_LABELS = Object.freeze({
   mysql: "MySQL database",
   redis: "Redis",
   bucket: "Files bucket",
+  secrets: "Secrets store",
   service: "Another App Service"
 });
-const SERVER_NAMES = Object.freeze({ postgresql: "PostgreSQL", mysql: "MySQL", redis: "Redis" });
+const SERVER_NAMES = Object.freeze({ postgresql: "PostgreSQL", mysql: "MySQL", redis: "Redis", secrets: "OpenBao (or Vault)" });
 const NEEDS_AI_NOTE = "Vibe64 has no ready entry for this stack: the AI declares it";
 const SERVICE_ID_RULE = "Lowercase letters, digits and dashes, starting with a letter, up to 16 characters.";
 
@@ -52,6 +53,7 @@ function previewText(choice, managed) {
   if (choice.kind === "bucket") return "The app's own storage, until you enter the bucket's settings in Env";
   const server = SERVER_NAMES[choice.kind];
   if (!managed) return `Your own ${server} server, from the values in Env`;
+  if (choice.kind === "secrets") return "The project's own path of an OpenBao Vibe64 provides";
   return choice.kind === "redis" ? "A Redis server Vibe64 provides for this project" : `A ${server} database Vibe64 provides for this project`;
 }
 

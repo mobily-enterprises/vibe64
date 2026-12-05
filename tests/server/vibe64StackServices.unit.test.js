@@ -122,6 +122,11 @@ test("a stack the catalogue has no ready entry for leaves the declaration to the
     assert.equal(added.needsAi, true);
     assert.deepEqual(added.aiTask, { kind: "add-service", input: { kind: "redis", resourceId: "redis" } });
     assert.equal(await readFile(path.join(root, "genesis/stack.md"), "utf8"), before, "nothing is written without a ready entry");
+    // A secrets store has no catalogue entry: the AI declares it, under the default id `secrets`.
+    const secrets = choice(answer, "secrets");
+    assert.deepEqual([secrets.piece, secrets.needsAi, secrets.refused, secrets.resourceId], [null, true, "", "secrets"]);
+    const store = await service.addStackService({ sessionId: SESSION, kind: "secrets" });
+    assert.deepEqual(store.aiTask, { kind: "add-service", input: { kind: "secrets", resourceId: "secrets" } });
   });
 });
 

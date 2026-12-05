@@ -92,6 +92,17 @@ test("a kind with no ready entry asks the AI to declare it first, and its check 
   assert.equal((await check(problem)).passed, true);
 });
 
+test("a secrets store is declared by the AI with its five bindings, and the app keeps its secrets on its own path, signing in by AppRole", async () => {
+  const { context, kind, state } = world();
+  state.choices.splice(4, 0, { kind: "secrets", piece: null, resourceId: "secrets", bindings: {}, alternatives: [], present: false, needsAi: true, refused: "" });
+  const brief = kind.brief(await kind.problem(context, { kind: "secrets", resourceId: "secrets" }));
+  assert.ok(brief.startsWith("Declare resource `secrets` (kind `secrets`) in `## Resources`"), brief);
+  assert.ok(brief.includes('"mount": "<ENV>"') && brief.includes('"roleId": "<ENV>"') && brief.includes('"secretId": "<ENV>"'), brief);
+  assert.ok(brief.includes("sign in by AppRole") && brief.includes("`<mount>/data/<path>/`"), brief);
+  assert.ok(brief.includes("Never write a secret's value, the secret id or a token to a file, a log or the output."), brief);
+  assert.ok(brief.includes("`bao server -dev`"), "its tests run without Vibe64");
+});
+
 test("the check prepares the workspace, then restarts Preview on what it prepared", async () => {
   const { calls, check, context, kind, progress, signal } = world();
   const problem = await kind.problem(context, { kind: "postgresql", resourceId: "database" });

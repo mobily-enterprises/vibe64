@@ -11,8 +11,8 @@ import { runProjectSourceExclusive } from "./projectSourceMutationLock.js";
 
 // The resources Add a service offers, in the dialog's order, and the id the AI gives one the catalogue has no piece
 // for. Another App Service (`service`) follows them.
-const STACK_SERVICE_KINDS = Object.freeze(["postgresql", "mysql", "redis", "bucket"]);
-const DEFAULT_RESOURCE_IDS = Object.freeze({ postgresql: "database", mysql: "database", redis: "redis", bucket: "files" });
+const STACK_SERVICE_KINDS = Object.freeze(["postgresql", "mysql", "redis", "bucket", "secrets"]);
+const DEFAULT_RESOURCE_IDS = Object.freeze({ postgresql: "database", mysql: "database", redis: "redis", bucket: "files", secrets: "secrets" });
 const ANOTHER_SERVICE = "service";
 
 /** A declaration's Env names: its preferred alternative's bindings, then each other alternative's. */
