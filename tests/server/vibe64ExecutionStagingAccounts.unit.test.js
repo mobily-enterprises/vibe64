@@ -684,6 +684,36 @@ test("a staging service runs its own release's workspace and the daemon's files 
   assert.throws(() => check({ ...r1, workingDirectory: path.join(account.appRoot, "releases", "r3", "workspace") }), releaseRefused);
 });
 
+// A Deployment with services runs each as its own unit: the public one from `environment` and `start.sh`, each other
+// from its own `environment-<service>` and `start-<service>.sh`, never another service's script.
+test("each service of a release runs from its own Env file and start script, as a pair", async (t) => {
+  const host = await stagingAccountHost(t);
+  const account = host.ensure("shop");
+  const identity = stagingAccountIdentity(host.owner, "shop", host.options);
+  const r1 = await releaseFiles(host, account, "r1");
+  const handover = path.dirname(r1.environmentFile);
+  const own = async (name, mode) => {
+    await writeFile(path.join(handover, name), "x\n", { mode });
+    await chmod(path.join(handover, name), mode);
+    return path.join(handover, name);
+  };
+  const computers = {
+    environmentFile: await own("environment-computers", 0o640),
+    startScript: await own("start-computers.sh", 0o750),
+    workingDirectory: r1.workingDirectory
+  };
+  const check = (payload) => stagingUnitFiles(payload, identity, { daemonUid: UID, gid: GID });
+  assert.deepEqual(check(computers), computers);
+  assert.deepEqual(check(r1), r1, "the public service keeps its own pair");
+
+  assert.throws(() => check({ ...computers, startScript: r1.startScript }), releaseRefused, "the public service's script");
+  assert.throws(() => check({ ...r1, startScript: computers.startScript }), releaseRefused, "another service's script");
+  const bad = await own("environment-Computers", 0o640);
+  await own("start-Computers.sh", 0o750);
+  assert.throws(() => check({ ...computers, environmentFile: bad, startScript: path.join(handover, "start-Computers.sh") }),
+    releaseRefused, "a name no service has");
+});
+
 test("a staging service may run in a real folder inside its release's workspace, its Workdir", async (t) => {
   const host = await stagingAccountHost(t);
   const account = host.ensure("shop");

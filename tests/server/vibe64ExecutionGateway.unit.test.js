@@ -836,7 +836,7 @@ test("commands never get the server's own NODE_ENV, and the project's own NODE_E
   }
 });
 
-test("everything a session runs gets APP_ENV=development, Preview NODE_ENV=development by default, and a staging command only its host's", async (t) => {
+test("everything a session runs gets APP_ENV=development and V64_MACHINE_PROFILE=development, Preview NODE_ENV=development by default, and a staging command only its host's", async (t) => {
   // A host that serves the editor itself as a production application.
   const saved = process.env.APP_ENV;
   process.env.APP_ENV = "production";
@@ -844,23 +844,27 @@ test("everything a session runs gets APP_ENV=development, Preview NODE_ENV=devel
     if (saved === undefined) delete process.env.APP_ENV;
     else process.env.APP_ENV = saved;
   });
-  const print = "process.stdout.write(JSON.stringify([process.env.APP_ENV ?? 'unset', process.env.NODE_ENV ?? 'unset']))";
+  const print = "process.stdout.write(JSON.stringify([process.env.APP_ENV ?? 'unset', process.env.NODE_ENV ?? 'unset', "
+    + "process.env.V64_MACHINE_PROFILE ?? 'unset']))";
   async function modes(request) {
     const result = await runVibe64Command({ command: process.execPath, args: ["-e", print], ...request });
     assert.equal(result.ok, true, result.output);
     return JSON.parse(result.stdout);
   }
-  assert.deepEqual(await modes({}), ["development", "unset"]);
-  assert.deepEqual(await modes({ purpose: "assistant" }), ["development", "unset"]);
-  assert.deepEqual(await modes({ purpose: "preview", envPolicy: "preview" }), ["development", "development"]);
-  // The project's Env and a launch may change Preview's NODE_ENV, never APP_ENV.
+  assert.deepEqual(await modes({}), ["development", "unset", "development"]);
+  assert.deepEqual(await modes({ purpose: "assistant" }), ["development", "unset", "development"]);
+  // Preview runs on the workspace's development profile, which its Workspace setup prepared.
+  assert.deepEqual(await modes({ purpose: "preview", envPolicy: "preview" }), ["development", "development", "development"]);
+  // The project's Env and a launch may change Preview's NODE_ENV, never APP_ENV or the machine profile.
   assert.deepEqual(await modes({ purpose: "preview", envPolicy: "preview",
-    project: { runtimeConfigEnv: { APP_ENV: "production", NODE_ENV: "production" } } }), ["development", "production"]);
-  assert.deepEqual(await modes({ purpose: "preview", env: { APP_ENV: "staging", NODE_ENV: "test" } }), ["development", "test"]);
+    project: { runtimeConfigEnv: { APP_ENV: "production", NODE_ENV: "production", V64_MACHINE_PROFILE: "machine" } } }),
+  ["development", "production", "development"]);
+  assert.deepEqual(await modes({ purpose: "preview", env: { APP_ENV: "staging", NODE_ENV: "test" } }), ["development", "test", "development"]);
   // A staging command gets only what its Staging Env says, never the editor's own.
-  assert.deepEqual(await modes({ envPolicy: "staging", purpose: "staging" }), ["unset", "unset"]);
+  assert.deepEqual(await modes({ envPolicy: "staging", purpose: "staging" }), ["unset", "unset", "unset"]);
   assert.deepEqual(await modes({ envPolicy: "staging", purpose: "staging",
-    project: { stagingEnv: { APP_ENV: "staging", NODE_ENV: "production" } } }), ["staging", "production"]);
+    project: { stagingEnv: { APP_ENV: "staging", NODE_ENV: "production", V64_MACHINE_PROFILE: "development" } } }),
+  ["staging", "production", "development"]);
 });
 
 // Incident 2026-11-21: a host signed people in to the editor itself with a one-time pass (AUTH_PASS_PUBLIC_KEY,

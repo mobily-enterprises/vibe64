@@ -91,9 +91,15 @@ The entry is the whole Deployment's: under a `### Service` heading it is
 refused with the fix. An optional line within v2: a reader without it refuses
 it as an unknown entry rather than skipping it. Production runs it for each
 service ([deploy engine](../deploy/deploy-engine.md), The package and The
-image). A workspace's own staging service runs the app on a machine it does not
-build and runs nothing of the app's as root, so it refuses a Deployment with
-the entry before anything starts. Development never runs it.
+image). A workspace's own staging service runs the app on the workspace's
+development profile, a machine it does not build, so it never runs the script:
+it prepares the app with the Stack's Workspace setup, as development does, and
+says so in the publish log. Development never runs it either. Everything a
+session runs gets `V64_MACHINE_PROFILE=development` (`resolveCommandEnv.js`
+`sessionAppEnv`), as a host's staging gives its app; a host that builds the
+machine from Machine setup and Packages gives none, so an app whose Serve
+depends on machine-built tools reads it to use what its Workspace setup
+installed instead.
 
 `- Instances: up to` names, in backticks, how many identical copies of the
 application a host may run at once behind one address, from 1 to 100; the
