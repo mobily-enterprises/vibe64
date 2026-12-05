@@ -92,12 +92,14 @@ test("a kind with no ready entry asks the AI to declare it first, and its check 
   assert.equal((await check(problem)).passed, true);
 });
 
-test("a secrets store is declared by the AI with its five bindings, and the app keeps its secrets on its own path, signing in by AppRole", async () => {
+test("a secrets store is declared by the AI with its seven bindings, and the app keeps its secrets on its own path and encrypts with its own transit key, signing in by AppRole", async () => {
   const { context, kind, state } = world();
   state.choices.splice(4, 0, { kind: "secrets", piece: null, resourceId: "secrets", bindings: {}, alternatives: [], present: false, needsAi: true, refused: "" });
   const brief = kind.brief(await kind.problem(context, { kind: "secrets", resourceId: "secrets" }));
   assert.ok(brief.startsWith("Declare resource `secrets` (kind `secrets`) in `## Resources`"), brief);
-  assert.ok(brief.includes('"mount": "<ENV>"') && brief.includes('"roleId": "<ENV>"') && brief.includes('"secretId": "<ENV>"'), brief);
+  assert.ok(brief.includes('"mount": "<ENV>"') && brief.includes('"roleId": "<ENV>"') && brief.includes('"secretId": "<ENV>"')
+    && brief.includes('"transitMount": "<ENV>"') && brief.includes('"transitKey": "<ENV>"'), brief);
+  assert.ok(brief.includes("`<transitMount>/encrypt/<transitKey>`") && brief.includes("with a `context`"), brief);
   assert.ok(brief.includes("sign in by AppRole") && brief.includes("`<mount>/data/<path>/`"), brief);
   assert.ok(brief.includes("Never write a secret's value, the secret id or a token to a file, a log or the output."), brief);
   assert.ok(brief.includes("`bao server -dev`"), "its tests run without Vibe64");

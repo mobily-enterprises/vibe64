@@ -290,7 +290,7 @@ function createStandInHosted(world, { services, prices }) {
   /** Keeps a planned link, `issuing`, and gives its consumer its need's settings. Answers it and its secret fields. */
   function makeLink(one, { service, need, ahead }) {
     const id = nextId("lnk");
-    const credential = newCredential(one.interface, id);
+    const credential = newCredential(one.interface, id, { kind: "service", id: service.id, need: need.as });
     const link = {
       id,
       projectId: one.projectId,

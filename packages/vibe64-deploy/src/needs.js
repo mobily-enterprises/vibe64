@@ -8,13 +8,17 @@
 // The resource kinds Production runs, each with the binding semantics a declaration may name (public Vibe64's
 // resourceEnvironment.js): a database (mysql or postgresql), Redis, an S3 bucket and a secrets store (a KV version 2
 // engine's `mount` and the app's own `path` in it at `url`, which the app signs in to by AppRole with `roleId` and
-// `secretId`). Any other kind is refused, naming the fix in genesis/stack.md.
+// `secretId`, and its own transit key `transitKey` of the engine at `transitMount`). Any other kind is refused, naming
+// the fix in genesis/stack.md.
 const NEED_KINDS = Object.freeze({
   mysql: Object.freeze({ title: "MySQL database", bindings: Object.freeze(["host", "port", "database", "username", "password", "url"]) }),
   postgresql: Object.freeze({ title: "PostgreSQL database", bindings: Object.freeze(["host", "port", "database", "username", "password", "url"]) }),
   redis: Object.freeze({ title: "Redis", bindings: Object.freeze(["url"]) }),
   bucket: Object.freeze({ title: "File bucket", bindings: Object.freeze(["bucket", "region", "endpoint", "accessKeyId", "secretAccessKey", "driver"]) }),
-  secrets: Object.freeze({ title: "Secrets store", bindings: Object.freeze(["url", "mount", "path", "roleId", "secretId"]) })
+  secrets: Object.freeze({
+    title: "Secrets store",
+    bindings: Object.freeze(["url", "mount", "path", "roleId", "secretId", "transitMount", "transitKey"])
+  })
 });
 // The Deployment grammar's own limits on a service's `- Instances:` and on its services.
 const INSTANCES_LIMIT = 100;

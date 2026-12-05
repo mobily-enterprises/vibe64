@@ -16,9 +16,12 @@ const NEED_FIELDS = Object.freeze({
   database: Object.freeze({ host: "host", port: "port", database: "database", username: "user", password: "password", url: "url" }),
   redis: Object.freeze({ url: "url" }),
   bucket: Object.freeze({ bucket: "bucket", region: "region", endpoint: "endpoint", accessKeyId: "accessKeyId", secretAccessKey: "secretAccessKey" }),
-  // mobilynet's secrets interface (an OpenBao, openbao-2): its address, the KV engine's mount, the link's own path in
-  // it, and the link's AppRole role id and secret id, each the field of the same name.
-  secrets: Object.freeze({ url: "url", mount: "mount", path: "path", roleId: "roleId", secretId: "secretId" })
+  // mobilynet's secrets interface (an OpenBao, openbao-2): its address, the KV engine's mount, the consumer's own path
+  // in it, the link's AppRole role id and secret id, and the transit engine's mount and the consumer's own key, each the
+  // field of the same name.
+  secrets: Object.freeze({
+    url: "url", mount: "mount", path: "path", roleId: "roleId", secretId: "secretId", transitMount: "transitMount", transitKey: "transitKey"
+  })
 });
 // What a bucket's driver binding is: the release's value, as Production's buckets are S3's.
 const BUCKET_DRIVER = "s3";

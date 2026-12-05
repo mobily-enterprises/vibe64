@@ -1,4 +1,4 @@
-import { randomInt } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 
 // What the mobilynet stand-in's parts share (standIn.js): mobilynet's sizes, tags' rules, its listings' pages, the
 // interfaces its hosted services provide and its apps need, and the catalogue of apps that run as hosted services, as
@@ -184,7 +184,9 @@ const INTERFACES = Object.freeze([
     ])
   }),
   // A secrets store (mobilynet's apps package, shared/interfaces/secrets.js): a link keeps its app's secrets in the KV
-  // version 2 engine at `mount`, under its own path (its role id), and signs in by AppRole.
+  // version 2 engine at `mount`, under its consumer's own path, encrypts with its consumer's own key of the transit
+  // engine at `transitMount`, and signs in by AppRole. The path and key are its consumer's and need's (`make:
+  // "consumer"`), so a consumer linked again finds them.
   Object.freeze({
     id: "secrets",
     title: "Secrets store",
@@ -193,9 +195,11 @@ const INTERFACES = Object.freeze([
     fields: Object.freeze([
       field("url", "URL", "string", false, "mobilynet", { value: "url" }),
       field("mount", "Secrets engine", "string", false, "provider"),
-      field("path", "Path", "string", false, "derived", { template: "${roleId}" }),
+      field("path", "Path", "string", false, "credential", { make: "consumer" }),
       field("roleId", "Role ID", "string", false, "credential", { make: "link" }),
-      field("secretId", "Secret ID", "string", true, "credential", { make: PASSWORD })
+      field("secretId", "Secret ID", "string", true, "credential", { make: PASSWORD }),
+      field("transitMount", "Transit engine", "string", false, "provider"),
+      field("transitKey", "Transit key", "string", false, "credential", { make: "consumer" })
     ])
   })
 ]);
@@ -320,7 +324,7 @@ const CATALOGUE = Object.freeze([
         large: Object.freeze({ size: "m-4", dataDisk: 40 })
       }),
       settings: { unsealKey: { generate: "unsealKey", alphabet: "hex", length: 64 }, adminSecretId: { generate: "adminSecretId", alphabet: "base64url", length: 43 } },
-      connection: { mount: { literal: "secret" } },
+      connection: { mount: { literal: "secret" }, transitMount: { literal: "transit" } },
       metrics: {
         notReady: { label: "Not ready (sealed, uninitialised or not answering)", unit: "count", fail: 1 },
         dataBytes: { label: "Data disk used", unit: "bytes", limit: "dataDiskBytes", warn: 0.8, fail: 0.95 },
@@ -355,16 +359,27 @@ function randomText({ prefix = "", alphabet, length }) {
 }
 
 /**
+ * A consumer's and need's own name (hostedValues.js consumerNameOf): `csm_` and 16 base32 of their SHA-256, the same
+ * for every link of theirs.
+ * @param {{ kind: string, id: string, app?: string, need: string }} consumer
+ */
+function consumerNameOf({ kind, id, app, need }) {
+  const digest = createHash("sha256").update(`${kind}:${id}:${app ?? ""}:${need}`).digest();
+  return `csm_${Array.from(digest.subarray(0, 16), (byte) => ALPHABETS.base32[byte % 32]).join("")}`;
+}
+
+/**
  * A link's new credential: each credential field made by its `make`, split into those that aren't secret and those that
  * are (hostedValues.js newCredential).
  * @param {string} interfaceId @param {string} linkId
+ * @param {{ kind: string, id: string, app?: string, need: string }} consumer the link's consumer and need
  */
-function newCredential(interfaceId, linkId) {
+function newCredential(interfaceId, linkId, consumer) {
   const plain = {};
   const secret = {};
   for (const one of interfaceNamed(interfaceId)?.fields ?? []) {
     if (one.from !== "credential") continue;
-    const value = one.make === "link" ? linkId : randomText(one.make);
+    const value = one.make === "link" ? linkId : one.make === "consumer" ? consumerNameOf(consumer) : randomText(one.make);
     if (one.secret) secret[one.name] = value;
     else plain[one.name] = value;
   }

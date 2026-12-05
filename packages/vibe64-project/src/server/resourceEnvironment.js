@@ -28,9 +28,11 @@ const DATABASE_TEST_BINDINGS = Object.freeze({ browserTestDatabase: "BROWSER_TES
 // state through. A host may serve one.
 const REDIS_RESOURCE_KIND = "redis";
 // A secrets store: where an application keeps its secrets, an OpenBao (or
-// Vault) KV version 2 engine mounted at `mount`, under its own `path`, at `url`.
-// The application signs in by AppRole (`roleId` and `secretId`) for a token
-// that reaches its own path alone. A host may serve one.
+// Vault) KV version 2 engine mounted at `mount`, under its own `path`, at `url`,
+// and its own transit key `transitKey` of the transit engine at `transitMount`
+// (encryption as a service: encrypt, decrypt and rewrap with a derived key and
+// a context). The application signs in by AppRole (`roleId` and `secretId`) for
+// a token that reaches its own path and key alone. A host may serve one.
 const SECRETS_RESOURCE_KIND = "secrets";
 // What a bucket's optional `driver` binding receives: the API every bucket speaks.
 const BUCKET_STORAGE_DRIVER = "s3";
@@ -48,9 +50,10 @@ const RESOURCE_KIND_BINDINGS = Object.freeze({
     required: Object.freeze(["url"])
   }),
   [SECRETS_RESOURCE_KIND]: Object.freeze({
-    example: "`\"url\": \"SECRETS_URL\", \"mount\": \"SECRETS_MOUNT\", \"path\": \"SECRETS_PATH\", \"roleId\": \"SECRETS_ROLE_ID\", \"secretId\": \"SECRETS_SECRET_ID\"`",
+    example: "`\"url\": \"SECRETS_URL\", \"mount\": \"SECRETS_MOUNT\", \"path\": \"SECRETS_PATH\", \"roleId\": \"SECRETS_ROLE_ID\", "
+      + "\"secretId\": \"SECRETS_SECRET_ID\", \"transitMount\": \"SECRETS_TRANSIT_MOUNT\", \"transitKey\": \"SECRETS_TRANSIT_KEY\"`",
     optional: Object.freeze([]),
-    required: Object.freeze(["url", "mount", "path", "roleId", "secretId"])
+    required: Object.freeze(["url", "mount", "path", "roleId", "secretId", "transitMount", "transitKey"])
   })
 });
 const DATABASE_CONNECTION_SEMANTICS = new Set([
@@ -63,6 +66,8 @@ const DATABASE_CONNECTION_SEMANTICS = new Set([
 ]);
 const SECRET_RESOURCE_SEMANTICS = new Set(["password", "url", "accessTokenFile", "secretId"]);
 const SECRET_RESOURCE_SEMANTIC_SUFFIX = /[a-z0-9](Secret|Token|Password|Key)$/;
+// A secrets store's transit key is the key's name, never its material, which never leaves the store.
+const PLAIN_RESOURCE_SEMANTICS = new Set(["transitKey"]);
 const FORBIDDEN_RESOURCE_ENVIRONMENT_NAMES = new Set(["NODE_OPTIONS"]);
 const RESOURCE_PROVIDER_RESULT_KEYS = new Set([
   "contract",
@@ -100,10 +105,11 @@ function assertResourceEnvironmentProvider(provider) {
 /**
  * Whether a resource semantic names a secret value: the fixed connection
  * secrets (a secrets store's `secretId` among them), and any camelCase semantic ending in Secret, Token, Password or Key
- * (clientSecret, registrationToken, refreshToken, apiKey).
+ * (clientSecret, registrationToken, refreshToken, apiKey), but a secrets store's `transitKey`, a key's name.
  */
 function resourceSemanticIsSecret(semantic) {
   const name = typeof semantic === "string" ? semantic : "";
+  if (PLAIN_RESOURCE_SEMANTICS.has(name)) return false;
   return SECRET_RESOURCE_SEMANTICS.has(name) || SECRET_RESOURCE_SEMANTIC_SUFFIX.test(name);
 }
 

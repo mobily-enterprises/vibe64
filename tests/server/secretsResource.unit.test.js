@@ -24,11 +24,14 @@ import { UNSUPPORTED as GOOGLE_UNSUPPORTED } from "../../packages/vibe64-deploy/
 import { MEMOBOT_DEPLOYMENT_LINES, MEMOBOT_RESOURCES } from "../fixtures/deploymentServices.js";
 import { world } from "./vibe64DeployStandInHelpers.js";
 
-// A secrets store (kind `secrets`): an OpenBao KV version 2 engine's mount and the app's own path in it, at an address,
-// signed in to by AppRole. Every environment binds the same five names; Production's comes from mobilynet's openbao-2.
+// A secrets store (kind `secrets`): an OpenBao KV version 2 engine's mount and the app's own path in it, and the transit
+// engine's mount and the app's own key, at an address, signed in to by AppRole. Every environment binds the same seven
+// names; Production's comes from mobilynet's openbao-2.
 const BINDINGS = Object.freeze({
-  url: "SECRETS_URL", mount: "SECRETS_MOUNT", path: "SECRETS_PATH", roleId: "SECRETS_ROLE_ID", secretId: "SECRETS_SECRET_ID"
+  url: "SECRETS_URL", mount: "SECRETS_MOUNT", path: "SECRETS_PATH", roleId: "SECRETS_ROLE_ID", secretId: "SECRETS_SECRET_ID",
+  transitMount: "SECRETS_TRANSIT_MOUNT", transitKey: "SECRETS_TRANSIT_KEY"
 });
+const SEMANTICS = Object.freeze(["url", "mount", "path", "roleId", "secretId", "transitMount", "transitKey"]);
 const CONTRACT = "vibe64.resource-environment.v2";
 
 function secretsResource(bindings = BINDINGS, extra = {}) {
@@ -38,29 +41,31 @@ function secretsResource(bindings = BINDINGS, extra = {}) {
   };
 }
 
-test("a secrets resource binds exactly url, mount, path, roleId and secretId, and the refusal names what is wrong", () => {
+test("a secrets resource binds exactly url, mount, path, roleId, secretId, transitMount and transitKey, and the refusal names what is wrong", () => {
   assert.equal(SECRETS_RESOURCE_KIND, "secrets");
   assert.deepEqual(resourceDeclarationDiagnostics([secretsResource()]), []);
-  const { mount: _mount, secretId: _secretId, ...partial } = BINDINGS;
+  const { mount: _mount, secretId: _secretId, transitKey: _transitKey, ...partial } = BINDINGS;
   const [refused] = resourceDeclarationDiagnostics([secretsResource({ ...partial, token: "SECRETS_TOKEN" })]);
   assert.equal(refused.code, "vibe64_secrets_resource_bindings_invalid");
-  assert.match(refused.message, /The secrets resource vault binds `url`, `mount`, `path`, `roleId`, `secretId` in its preferred alternative/u);
-  assert.match(refused.message, /It is missing `mount`, `secretId`\./u);
+  assert.match(refused.message, /The secrets resource vault binds `url`, `mount`, `path`, `roleId`, `secretId`, `transitMount`, `transitKey` in its preferred alternative/u);
+  assert.match(refused.message, /It is missing `mount`, `secretId`, `transitKey`\./u);
   assert.match(refused.message, /It binds `token`, which a secrets resource does not take\./u);
   const [optional] = resourceDeclarationDiagnostics([secretsResource(undefined, { optionalBindings: { namespace: "BAO_NAMESPACE" } })]);
   assert.match(optional.message, /A secrets resource takes no optionalBindings\./u);
 });
 
-test("a host serves a secrets store's five values to the names the Stack binds, its url and secret id held as secrets", () => {
-  const values = { url: "http://127.0.0.1:18200", mount: "secret", path: "development-0123456789abcdef", roleId: "development-0123456789abcdef", secretId: "s".repeat(43) };
+test("a host serves a secrets store's seven values to the names the Stack binds, its url and secret id held as secrets", () => {
+  const values = { url: "http://127.0.0.1:18200", mount: "secret", path: "development-0123456789abcdef", roleId: "development-0123456789abcdef", secretId: "s".repeat(43),
+    transitMount: "transit", transitKey: "development-0123456789abcdef" };
   const contribution = normalizeResourceEnvironment([secretsResource()], {
     contract: CONTRACT,
     resourceValues: [{ declaration: { component: "app", id: "vault", kind: "secrets" }, values }]
   }, { requireDatabaseTool: false });
   assert.deepEqual(contribution.environment, {
-    SECRETS_URL: values.url, SECRETS_MOUNT: "secret", SECRETS_PATH: values.path, SECRETS_ROLE_ID: values.roleId, SECRETS_SECRET_ID: values.secretId
+    SECRETS_URL: values.url, SECRETS_MOUNT: "secret", SECRETS_PATH: values.path, SECRETS_ROLE_ID: values.roleId, SECRETS_SECRET_ID: values.secretId,
+    SECRETS_TRANSIT_MOUNT: "transit", SECRETS_TRANSIT_KEY: values.transitKey
   });
-  assert.deepEqual(["url", "mount", "path", "roleId", "secretId"].map(resourceSemanticIsSecret), [true, false, false, false, true]);
+  assert.deepEqual(SEMANTICS.map(resourceSemanticIsSecret), [true, false, false, false, true, false, false]);
   assert.equal(contribution.secretKeys.has("SECRETS_SECRET_ID"), true);
   assert.equal(contribution.sources.SECRETS_SECRET_ID, "vibe64-host:managed-resource:secrets:vault");
   assert.throws(() => normalizeResourceEnvironment([secretsResource()], { contract: CONTRACT, resourceValues: [] }), {
@@ -68,8 +73,8 @@ test("a host serves a secrets store's five values to the names the Stack binds, 
   });
 });
 
-test("Production's needs take a secrets store as a resource it makes, its bindings the kind's five semantics", () => {
-  assert.deepEqual(NEED_KINDS.secrets.bindings, ["url", "mount", "path", "roleId", "secretId"]);
+test("Production's needs take a secrets store as a resource it makes, its bindings the kind's seven semantics", () => {
+  assert.deepEqual(NEED_KINDS.secrets.bindings, SEMANTICS);
   const deployment = vibe64DeploymentInspection({
     environment: { stackHash: "sha256:stack", resources: [...MEMOBOT_RESOURCES, secretsResource()] },
     section: { status: "ready", stackHash: "sha256:stack", lines: [...MEMOBOT_DEPLOYMENT_LINES], components: [], source: "project" }
@@ -83,16 +88,16 @@ test("Production's needs take a secrets store as a resource it makes, its bindin
 });
 
 test("at mobilynet a secrets store is a need of the secrets interface, each binding its field of the same name; AWS and Google refuse it with their reason", () => {
-  assert.deepEqual(["url", "mount", "path", "roleId", "secretId"].map((semantic) => needFieldOf("secrets", semantic)), ["url", "mount", "path", "roleId", "secretId"]);
+  assert.deepEqual(SEMANTICS.map((semantic) => needFieldOf("secrets", semantic)), SEMANTICS);
   assert.deepEqual(declarationNeeds({ resources: [{ id: "vault", kind: "secrets", bindings: { ...BINDINGS } }] }), [{
     interface: "secrets",
     as: "V64_VAULT",
-    settings: { url: "SECRETS_URL", mount: "SECRETS_MOUNT", path: "SECRETS_PATH", roleId: "SECRETS_ROLE_ID", secretId: "SECRETS_SECRET_ID" }
+    settings: { ...BINDINGS }
   }]);
   assert.match(GOOGLE_UNSUPPORTED.secrets, /^Google Cloud runs no OpenBao secrets store/u);
 });
 
-test("a Deploy at mobilynet's stand-in makes openbao-2 for the secrets store, priced in the plan, and every instance gets its five settings", async () => {
+test("a Deploy at mobilynet's stand-in makes openbao-2 for the secrets store, priced in the plan, and every instance gets its seven settings", async () => {
   const parts = world();
   parts.standIn.setQuota(parts.projectId, { vcpus: 96, memoryGib: 192 });
   const adapter = createMobilynetAdapter({ client: parts.client, project: parts.projectId, leases: true });
@@ -138,8 +143,10 @@ test("a Deploy at mobilynet's stand-in makes openbao-2 for the secrets store, pr
       assert.match(environment.SECRETS_URL, /^http:\/\/memobot-vault\.[a-z0-9-]+\.internal:8200$/u);
       assert.equal(environment.SECRETS_MOUNT, "secret");
       assert.match(environment.SECRETS_ROLE_ID, /^lnk_[A-Za-z0-9]+$/u);
-      assert.equal(environment.SECRETS_PATH, environment.SECRETS_ROLE_ID, "the link's path is its role id");
+      assert.match(environment.SECRETS_PATH, /^csm_[a-z2-7]{16}$/u, "the path is its consumer's and need's, not the link's");
       assert.match(environment.SECRETS_SECRET_ID, /^[A-Za-z0-9_-]{43}$/u);
+      assert.deepEqual([environment.SECRETS_TRANSIT_MOUNT, environment.SECRETS_TRANSIT_KEY], ["transit", environment.SECRETS_PATH],
+        "its transit key is its consumer's own too");
       assert.equal(instance.secrets["V64_VAULT.secretId"], environment.SECRETS_SECRET_ID, "the secret id is held as a secret");
       assert.equal(output.includes(environment.SECRETS_SECRET_ID), false, "no secret id in what the Deploy answers");
     }

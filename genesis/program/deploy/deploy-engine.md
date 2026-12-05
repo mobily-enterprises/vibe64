@@ -1414,10 +1414,12 @@ a resource is given (a database's or Redis's URL its derived `url`), or null for
 a bucket's `driver`, which the release fixes. A `secrets` resource is
 mobilynet's `secrets` interface, which its hosted `openbao-2` (OpenBao 2)
 provides: each binding is the link's field of the same name (`url`, `mount`,
-`path`, which is the link's role id, `roleId` and `secretId`, the one secret
-field), so every App Service linked to it gets its own AppRole on the store
-and a path no other link reaches; the stand-in's catalogue holds `openbao-2`
-with its three sizes (`tests/server/secretsResource.unit.test.js` deploys one
+`path`, `roleId`, `secretId`, the one secret field, `transitMount` and
+`transitKey`), so every App Service linked to it gets its own AppRole on the
+store; its path and transit key are its consumer's and need's (`make:
+"consumer"`, `csm_` and 16 base32), the same for every link of theirs, so a
+service linked again finds them. The stand-in's catalogue holds `openbao-2`
+with its three sizes and `transit` as its transit mount (`tests/server/secretsResource.unit.test.js` deploys one
 through the steps). The stand-in answers a fresh
 hosted service's backups as on with nothing restorable yet, and as a test sets
 them (`hosted.setBackups`).
