@@ -39,6 +39,27 @@ export function withTestAppEnvironment(env = process.env) {
   return { ...env, APP_ENV: "test" };
 }
 
+// Tests run without the Vibe64 session the shell may belong to, as CI runs them: its system root and Genesis host
+// context never reach the code under test (it would read the host's own state and AI sign-ins), nor does its managed
+// Git wrapper, first on its PATH, which sends each Git call through the editor (2026-12-05: 0.66 s a call against
+// 6 ms for plain Git; a test file on throwaway repositories took 915 s with it and 119 s without). A test that needs
+// one of these sets its own.
+export function withoutHostSession(env = process.env) {
+  const own = { ...env };
+  const managedGitDirectory = String(own.VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR || "").trim();
+  for (const name of Object.keys(own)) {
+    if (name === "VIBE64_SYSTEM_ROOT" || name.startsWith("GENESIS_") || name.startsWith("VIBE64_CODEX_GIT_COMMAND_")) {
+      delete own[name];
+    }
+  }
+  if (managedGitDirectory && own.PATH) {
+    own.PATH = own.PATH.split(path.delimiter)
+      .filter((entry) => !entry || path.resolve(entry) !== path.resolve(managedGitDirectory))
+      .join(path.delimiter);
+  }
+  return own;
+}
+
 export function targetedTestArguments(cliArguments) {
   const positionalArguments = cliArguments.filter((argument) => !argument.startsWith("-"));
   const [target] = positionalArguments;
@@ -70,7 +91,7 @@ async function run() {
     throw new Error(`Targeted test path is not a file: ${target}`);
   }
 
-  const env = withTestAppEnvironment(withSkippedDiskFlush(withHostPathGuard()));
+  const env = withTestAppEnvironment(withSkippedDiskFlush(withHostPathGuard(withoutHostSession())));
   if (sourceDevelopmentSelected()) {
     process.exitCode = await runSourceDevelopment({
       publicRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."),

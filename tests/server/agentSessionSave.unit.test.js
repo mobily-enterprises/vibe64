@@ -11,8 +11,7 @@ import { sessionCommandProject, sessionHelper } from "./agentSessionUpdateTestHe
 const PERSON = { id: "person-1" };
 const OWN_COMMIT = "a".repeat(40);
 const LIBRARY_COMMIT = "b".repeat(40);
-const AFTER_PLAN = ["review", "security-pass", "data-pass", "quality-pass", "ui-pass", "deslop"];
-const routing = autoSave => JSON.stringify({ mode: "auto", afterPlan: AFTER_PLAN, afterPlanDeep: [], autoSave });
+const routing = autoSave => JSON.stringify({ mode: "auto", autoSave });
 const LEAVE_TO_PERSON = "Don't run it again here. When the work is ready, tell the person it is ready to save: they choose Save.";
 const MAIN_CHAT_ONLY = "Only the main chat saves with it, while its Automatically save changes is on: " +
   "temporary chats, AI tasks, Fix it with AI and lessons never save by themselves.";

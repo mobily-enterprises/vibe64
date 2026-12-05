@@ -2,7 +2,6 @@ import path from "node:path";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { readWorkPlan } from "./assistantWorkPlan.js";
 import { workPlanInstructions } from "./assistantWorkPlanInstructions.js";
-import { listSessionPasses } from "./planPasses.js";
 import { sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";
 import {
   VIBE64_ASSISTANT_SELECTION_METADATA,
@@ -12,26 +11,19 @@ import {
 } from "@local/vibe64-runtime/shared";
 import {
   assistantModeLabel,
-  assistantPlanPass,
-  assistantPlanReviewPass,
   assistantModePrompt,
   assistantWorkflowInstructions,
   assistantGoalIsActive,
-  assistantWorkflowRole
+  assistantWorkflowRole,
+  assistantRunsPlanReview
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantTaskPurpose, uiPassRequest } from "@local/vibe64-runtime/shared/assistantExplicitTask";
-import {
-  assistantPassInstructions,
-  assistantPlanCompletionFollows,
-  assistantPlanReviewMessage
-} from "@local/vibe64-runtime/shared/assistantFinishing";
 import {
   WHOLE_CHECKS_LABEL,
   WHOLE_CHECKS_OFFERED_NOTE,
   assistantRunsWholeChecks,
   assistantWholeChecksInstructions
 } from "@local/vibe64-runtime/shared/assistantWholeChecks";
-import { workPlanLastPass } from "../shared/assistantWorkPlan.js";
 import {
   failure,
   activeMessage,
@@ -44,23 +36,12 @@ import {
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { PLANNED_RESTART_REFUSAL_CODE } from "@local/vibe64-core/server/plannedRestartNotice";
-import { PLAN_CHECK_LABEL, planCheckStart, rememberPlanCheckStart } from "./assistantPlanCheck.js";
-import { MAIN_CHAT_NOTE_TURN_METADATA_KEY } from "./mainChatNote.js";
 import { runWithoutActionRequest } from "@local/vibe64-core/server/projectRequestContext";
 
 // What the turn of a message the person sent while they have the plan paused (planPaused) hears before it.
 const PLAN_PAUSED_NOTE = "The person stopped this chat's plan: it stays paused until they choose Continue above the message box. " +
-  "Answer the message below as a request of its own: don't continue the plan's items, its review or its passes, and report " +
+  "Answer the message below as a request of its own: don't continue the plan's items or its Review and Deslop, and report " +
   "your outcome without the plan's revisions. If the person asks to continue the plan, tell them to choose Continue.";
-
-// The refusals of an automatic step that mean only that another turn or message came first: a turn still running, a
-// question or approval pending, or the conversation changed since the step was decided. The step is owed, not dropped
-// (assistantRoutingOutcomes.js).
-const FOLLOWUP_OVERTAKEN_CODES = Object.freeze([
-  "vibe64_assistant_routing_turn_active",
-  "vibe64_assistant_routing_question_pending",
-  "vibe64_assistant_routing_continuation_changed"
-]);
 
 /**
  * The names of the session's own copies of its connected repositories, each at ../connected/<name>.
@@ -72,14 +53,14 @@ function connectedCopyNames(session) {
 
 /**
  * What started a follow-up turn Vibe64 sends by itself, as its session timeline line names it in place of a request:
- * its step (the plan check, the whole-project checks, a pass, a resume after an interruption, or the request's next
- * stage: planning, implementation or Senior's review).
+ * its step (the whole-project checks, a resume after an interruption, or the request's next stage: planning,
+ * implementation, Senior's review or the plan's Review and Deslop).
  * @param {object} state the routing request being delivered
- * @param {{ planCheck: boolean, checks: boolean, pass: object | null }} step
+ * @param {{ checks: boolean }} step
  */
-function followupTimelineTrigger(state, { planCheck, checks, pass }) {
-  const name = planCheck ? "plan-check" : checks ? "whole-checks" : pass ? "pass"
-    : state.followup?.resume === true ? "resume" : state.stage || "implementation";
+function followupTimelineTrigger(state, { checks }) {
+  const name = checks ? "whole-checks" : state.followup?.resume === true ? "resume"
+    : assistantRunsPlanReview(state) ? "plan-review" : state.stage || "implementation";
   return `follow-up:${name}`;
 }
 
@@ -101,8 +82,6 @@ function followupTimelineTrigger(state, { planCheck, checks, pass }) {
  * @param {(sessionId: string, selection: object, context: object) => Promise<unknown>} dependencies.prepareSelection
  * @param {(sessionId: string, context: object) => Promise<object>} dependencies.interrupt
  * @param {import("./types.js").ServerRun} dependencies.serverRun This editor process's run, which each delivery names
- * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} dependencies.listPasses The passes Genesis
- *   offers for the session's source, whose exact titles a turn that may write a plan's Passes is told
  */
 function createAssistantRoutingDelivery({
   routingState,
@@ -113,23 +92,8 @@ function createAssistantRoutingDelivery({
   dispatch,
   prepareSelection,
   interrupt,
-  listPasses,
   logger
 }) {
-  /**
-   * The exact title of each pass Genesis offers the session's source, for the plan guidance of a turn that may write
-   * the plan's Passes (any role but Junior, which never changes them); null when Genesis's list can't be read, and the
-   * guidance then says the plan command lists them when it refuses a name.
-   */
-  async function passTitlesFor(context, role) {
-    if (role === "junior") return null;
-    try {
-      return (await listSessionPasses(listPasses, context.session)).passes.map(({ title }) => title);
-    } catch {
-      return null;
-    }
-  }
-
   /**
    * Delivers the request's turn: the person's message, or its follow-up (`followup`). A follow-up Vibe64 sends by
    * itself runs without any request and names its step in its timeline line; one the person's Continue sends
@@ -142,21 +106,15 @@ function createAssistantRoutingDelivery({
     const store = context.runtime.store;
     context = { ...context, vibe64User: state.submittedBy };
     const modelRole = assistantWorkflowRole(state);
-    // A plan's pass is its own Senior turn on that pass's purpose; Senior's review of a plan may run its Review pass too.
-    const pass = assistantPlanPass(state);
-    const reviewPass = assistantPlanReviewPass(state);
-    const taskPurpose = assistantTaskPurpose(pass?.id || state.task);
-    let role = state.stage === "review" && modelRole === "senior" ? "review" : modelRole;
-    if (pass) role = taskPurpose;
-    // Vibe64's plan check after a turn that changed the source but not the plan: a note, not a workflow step.
-    const planCheck = followup && state.followup?.planCheck === true;
+    const taskPurpose = assistantTaskPurpose(state.task);
+    const role = state.stage === "review" && modelRole === "senior" ? "review" : modelRole;
+    // The plan's Review and Deslop: one Senior turn over the plan's changes that completes the plan.
+    const planReview = assistantRunsPlanReview(state);
     // The person's Yes to the whole-project checks once a plan is finished: Senior runs them once, in its own turn.
-    const checks = !planCheck && assistantRunsWholeChecks(state);
+    const checks = assistantRunsWholeChecks(state);
     let followupLabel = state.stage === "planning" ? "Continue planning" : "Continue implementation";
-    if (state.stage === "review") followupLabel = `${assistantModeLabel(modelRole)} review${reviewPass ? ` and ${reviewPass.title} pass` : ""}`;
-    if (pass) followupLabel = pass.title;
+    if (state.stage === "review") followupLabel = planReview ? "Review and Deslop" : `${assistantModeLabel(modelRole)} review`;
     if (checks) followupLabel = WHOLE_CHECKS_LABEL;
-    if (planCheck) followupLabel = PLAN_CHECK_LABEL;
     const selection = state.assignments[modelRole];
     const input = activeMessage(state);
     const messageId = input.messageId || state.messageId;
@@ -206,8 +164,7 @@ function createAssistantRoutingDelivery({
             ...(!followup ? state.input.turnMetadata : {}),
             assistantSelection: selection,
             assistantRouting: attribution(state, followup),
-            ...(followup ? { actorId: "app", actorDisplayName: followupLabel } : {}),
-            ...(planCheck ? { [MAIN_CHAT_NOTE_TURN_METADATA_KEY]: true } : {})
+            ...(followup ? { actorId: "app", actorDisplayName: followupLabel } : {})
           }
         });
         state.status = "working";
@@ -227,10 +184,10 @@ function createAssistantRoutingDelivery({
       throw failure("Automatic follow-ups run in Main chat only. Cancel this follow-up and send a new request.", "vibe64_assistant_routing_followup_main_chat_only");
     }
     if (state.stopped) throw failure("This request was stopped. Send a new request to continue.", "vibe64_assistant_routing_delivery_stopped");
-    // Vibe64's own next step (a plan handoff, Senior's review, a plan's pass, the whole-project checks) does not start
-    // while a planned restart is near: it is owed, and starts by itself once the window ends. A resume, and the plan
-    // check that only writes the plan, go ahead.
-    const restartRefusal = followup && state.followup?.resume !== true && !planCheck && plannedRestart().refusal({
+    // Vibe64's own next step (a plan handoff, Senior's review, the plan's Review and Deslop, the whole-project checks)
+    // does not start while a planned restart is near: it is owed, and starts by itself once the window ends. A resume
+    // goes ahead.
+    const restartRefusal = followup && state.followup?.resume !== true && plannedRestart().refusal({
       operation: state.stage === "planning" ? "plan-handoff" : "automatic-review",
       label: state.stage === "planning" ? "" : followupLabel,
       after: "It starts by itself after the restart."
@@ -279,67 +236,45 @@ function createAssistantRoutingDelivery({
     }
     const includePlanInstructions = !taskPurpose && (state.mode === "auto" || ["senior", "junior"].includes(state.mode));
     // Auto's planning, implementation and review turns report a workflow outcome; its conversation turns do not.
-    const autoOutcome = !pass && !planCheck && state.mode === "auto" && (state.workflow || state.stage === "planning");
+    const autoOutcome = state.mode === "auto" && (state.workflow || state.stage === "planning");
     // A typed UI pass message names its scope as the request its Genesis task
     // receives, as a commit range in the message is Deslop's. A run sent by
     // name, as Run in Passes sends Genesis's own request, goes verbatim.
-    let request = !pass && !planCheck && state.task === "ui-pass" && !state.input.genesisTask ? uiPassRequest(input.message) : input.message;
-    // A plan's pass sends Genesis's request for its Passes item as the message's last paragraph, where
-    // Genesis recognises it: after the person's reply when the pass was waiting for one.
-    const person = Boolean(pass) && !followup && state.passReply === true;
-    if (pass) request = person ? `${input.message}\n\n${pass.request}` : pass.request;
-    // The plan, read once for what a pass or Senior's review running one is told: whether it is the plan's last pass.
-    const passPlan = pass || reviewPass ? await readWorkPlan(context) : null;
-    const lastPass = (item) => Boolean(passPlan) && workPlanLastPass(passPlan.text, item);
-    // Senior's review of the plan that the person's message starts: their reply to that review, which waited for them,
-    // or the plan's Continue (planReview), which adds no words of its own; then that review's request, and Genesis's
-    // request for the Review pass it runs last, where Genesis recognises it.
-    const reviewStarted = (state.reviewReply || state.planReview && state.stage === "review") && !followup && !pass && !planCheck;
+    let request = state.task === "ui-pass" && !state.input.genesisTask ? uiPassRequest(input.message) : input.message;
+    // The plan's Review and Deslop that the person's message starts: their reply to it, which waited for them, or the
+    // plan's Continue, which adds no words of its own; then its request, with Genesis's requests last.
+    const reviewStarted = planReview && !followup;
     if (reviewStarted) {
       const reply = state.reviewReply
-        ? `${input.message}\n\n[Vibe64: the message above is the person's reply to your review of the plan, which waited for them. Continue that review with it.]\n\n`
+        ? `${input.message}\n\n[Vibe64: the message above is the person's reply to the plan's Review and Deslop, which waited for them. Continue it with that reply.]\n\n`
         : "";
-      request = reply + assistantPlanReviewMessage(reviewPass, { last: reviewPass ? lastPass(reviewPass.item) : false }) +
-        (reviewPass ? `\n\n${reviewPass.request}` : "");
+      request = reply + await records.planReviewMessage(context);
     }
-    // Passes the person asked for that can't start yet: Senior says so, and runs nothing.
-    if (state.planPassNote && !pass && !planCheck) request = `[Vibe64: ${state.planPassNote} Tell the person so in a sentence or two; run no pass and change nothing.]\n\n${request}`;
     // A message the person sent while they have the plan paused is a request of its own: its turn hears so.
-    if (state.planPaused && !followup && !pass && !planCheck) request = `[Vibe64: ${PLAN_PAUSED_NOTE}]\n\n${request}`;
+    if (state.planPaused && !followup) request = `[Vibe64: ${PLAN_PAUSED_NOTE}]\n\n${request}`;
     // A message the person typed while Vibe64 asked about the whole-project checks: its turn hears what was asked.
-    if (state.wholeChecks?.status === "offered" && !followup && !pass && !planCheck) request = `[Vibe64: ${WHOLE_CHECKS_OFFERED_NOTE}]\n\n${request}`;
-    let passInstructions = "";
-    if (pass) {
-      passInstructions = assistantPassInstructions(pass, { last: !passPlan || lastPass(pass.item), person }) +
-        (state.planPassNote && !followup ? ` ${state.planPassNote}` : "");
-    }
-    let intent = taskPurpose || (state.stage === "review" ? "review" : state.mode === "auto" || state.planPassNote ? state.reason : "");
-    // The plan check only manages the plan: planning's instructions, its note the request.
-    if (planCheck) intent = "planning";
+    if (state.wholeChecks?.status === "offered" && !followup) request = `[Vibe64: ${WHOLE_CHECKS_OFFERED_NOTE}]\n\n${request}`;
+    let intent = taskPurpose || (state.stage === "review" ? "review" : state.mode === "auto" ? state.reason : "");
     if (checks) intent = "checks";
-    // A workflow turn's outcome instructions follow its request, except where Genesis's request must stay the
-    // message's last paragraph: a plan's pass and the whole-project checks carry their own, and Senior's review
-    // running the plan's Review pass gets them before its request.
-    const outcomeInstructions = !pass && !checks && !planCheck && (state.workflow || autoOutcome)
+    // A workflow turn's outcome instructions follow its request, except where Genesis's requests must stay the
+    // message's last paragraphs: the whole-project checks carry their own, and the plan's Review and Deslop gets them
+    // before its request.
+    const outcomeInstructions = !checks && (state.workflow || autoOutcome)
       ? assistantWorkflowInstructions(state, { autoSave: savesAutomatically(context.session.metadata) }) : "";
-    const planInstructions = includePlanInstructions
-      ? workPlanInstructions(role, {
-        autoOutcome, auto: state.mode === "auto", passTitles: await passTitlesFor(context, role), passesRun: Boolean(state.afterPlan)
-      }) : "";
+    const planInstructions = includePlanInstructions ? workPlanInstructions(role, { autoOutcome, auto: state.mode === "auto" }) : "";
     let message = assistantModePrompt(role, request, {
       intent,
-      // Auto's Junior leaves browser checks to Senior's check of the plan it implemented.
-      browserReview: assistantPlanCompletionFollows(state),
+      // Auto's Junior implementing a plan leaves browser checks to the plan's Review and Deslop.
+      browserReview: state.stage === "implementation" && state.mode === "auto" && state.planInvolved === true && state.resolvedMode === "junior",
       // Auto's Senior hands rework to Junior; a direct chat's own agent does it in its workflow.
       rework: state.mode === "auto" ? "junior" : state.workflow ? "self" : "report",
-      // A pass covers the connected repositories the app is built from as it does this one, and so does the Review
-      // pass Senior's review of a plan runs.
-      connected: taskPurpose || reviewPass ? connectedCopyNames(context.session) : [],
-      runsPass: Boolean(reviewPass),
-      planInstructions: pass ? passInstructions
-        : checks
-          ? assistantWholeChecksInstructions({ autoSave: savesAutomatically(context.session.metadata), passes: state.wholeChecks?.passes })
-          : reviewPass ? [planInstructions, outcomeInstructions].filter(Boolean).join("\n") : planInstructions
+      // A pass covers the connected repositories the app is built from as it does this one, and so does the plan's
+      // Review and Deslop.
+      connected: taskPurpose || planReview ? connectedCopyNames(context.session) : [],
+      runsPass: planReview,
+      planInstructions: checks
+        ? assistantWholeChecksInstructions({ autoSave: savesAutomatically(context.session.metadata) })
+        : planReview ? [planInstructions, outcomeInstructions].filter(Boolean).join("\n") : planInstructions
     });
     // A turn that starts while a planned restart is near hears about it first, as the turns running when it came did.
     const restartWarning = plannedRestart().warning();
@@ -347,21 +282,12 @@ function createAssistantRoutingDelivery({
       message = `[${restartWarning}]\n\n${message}`;
       plannedRestart().noteTold({ sessionId, conversationId: context.routingConversationId || "", sessionName: context.session.sessionName });
     }
-    // A pass renders its own Genesis task, and a review Genesis's review task. Senior's
-    // check of a plan Junior implemented is not a pass: it renders no task of its own, unless it runs the
-    // plan's Review pass, whose task it renders as that pass's own turn would.
-    let genesisTask = taskPurpose ? pass?.id || state.task : "";
-    if (!genesisTask && state.stage === "review" &&
-        !((followup || reviewStarted) && (state.mode === "auto" || state.planReview) && state.planInvolved)) genesisTask = "review";
-    if (reviewPass) genesisTask = reviewPass.id;
-    // The plan check renders no task and reports no outcome: the request settles as the turn before it would have.
-    if (planCheck) genesisTask = "";
-    if (outcomeInstructions && !reviewPass) message += "\n\n" + outcomeInstructions;
-    // What a turn that may tick an active plan starts from, read while its selection is prepared: its plan check
-    // compares the plan and the source with it when the turn ends. Main chat only.
-    const planCheckStarting = routingState.allowAuto ? planCheckStart(context, state).catch(() => null) : null;
+    // A pass renders its own Genesis task, a review and the plan's Review and Deslop Genesis's review task. Senior's
+    // check of a review an explicitly chosen Junior did renders none of its own.
+    let genesisTask = taskPurpose ? state.task : "";
+    if (!genesisTask && state.stage === "review" && (planReview || !(followup && state.mode === "auto"))) genesisTask = "review";
+    if (outcomeInstructions && !planReview) message += "\n\n" + outcomeInstructions;
     await prepareSelection(sessionId, selection, context);
-    const planCheckFrom = await planCheckStarting;
     state.deliverySelection = selection;
     // Save the delivery selection before the session selection changes. The
     // sending status adds no recovery meaning before dispatch, so one save
@@ -388,13 +314,11 @@ function createAssistantRoutingDelivery({
       displayMessage,
       // An automatic turn's task is Vibe64's choice, not the person's: without a
       // Blueprint it goes as written instead of becoming the Blueprint's task.
-      ...(genesisTask ? { genesisTask, ...(!taskPurpose || pass ? { automaticGenesisTask: true } : {}) } : {}),
+      ...(genesisTask ? { genesisTask, ...(!taskPurpose ? { automaticGenesisTask: true } : {}) } : {}),
       turnMetadata: {
         ...(!followup ? state.input.turnMetadata : {}),
         assistantRouting: attribution(state, followup),
-        ...(followup ? { actor: "app", actorLabel: followupLabel } : {}),
-        // The chat shows the plan check as Vibe64's note, never as the person's words.
-        ...(planCheck ? { [MAIN_CHAT_NOTE_TURN_METADATA_KEY]: true } : {})
+        ...(followup ? { actor: "app", actorLabel: followupLabel } : {})
       },
       onPromptSending: async ({ threadId }) => {
         if (!followup) await onPromptSending({ threadId, assistantSelection: selection });
@@ -415,7 +339,7 @@ function createAssistantRoutingDelivery({
         await records.save(context, state);
       }
     }, sendContext);
-    const timelineTrigger = automatic ? followupTimelineTrigger(state, { planCheck, checks, pass }) : "";
+    const timelineTrigger = automatic ? followupTimelineTrigger(state, { checks }) : "";
     const result = automatic
       ? await runWithoutActionRequest(() => sent({ ...selectedContext, timelineTrigger }))
       : await sent(selectedContext);
@@ -435,7 +359,6 @@ function createAssistantRoutingDelivery({
     state.delivery = "accepted";
     state.serverRunId = serverRun.id;
     state.turnId = receiptTurnId(result);
-    rememberPlanCheckStart(routingState, records.keyFor(sessionId, context), messageId, planCheckFrom);
     if (state.workflow === true || state.mode === "auto" && state.stage === "planning") {
       routingState.liveFollowupRequests.set(records.keyFor(sessionId, context), state.messageId);
     }
@@ -447,9 +370,7 @@ function createAssistantRoutingDelivery({
     const modelRole = assistantWorkflowRole(state);
     const destination = decisions.destinations(state.decision || {})[modelRole];
     let resolvedMode = state.resolvedMode;
-    const pass = assistantPlanPass(state);
-    if (pass) resolvedMode = state.mode === "custom" ? state.resolvedMode : assistantTaskPurpose(pass.id);
-    else if (state.stage === "review" && (state.mode === "auto" || modelRole === "senior")) resolvedMode = "review";
+    if (state.stage === "review" && (state.mode === "auto" || modelRole === "senior")) resolvedMode = "review";
     else if (assistantTaskPurpose(state.task) && resolvedMode === "senior") resolvedMode = assistantTaskPurpose(state.task);
     return {
       requestedMode: state.mode,
@@ -469,6 +390,5 @@ function createAssistantRoutingDelivery({
 }
 
 export {
-  FOLLOWUP_OVERTAKEN_CODES,
   createAssistantRoutingDelivery
 };

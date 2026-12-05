@@ -418,10 +418,6 @@ const assistantRoutingField = {
   required: false,
   schema: createSchema({
     mode: { type: "string", enum: ASSISTANT_MODES.map(({ id }) => id), required: true },
-    // The passes each new plan's Passes section starts with, and those run deeply; the
-    // routing preferences refuse an unknown pass, or one leaving Review or Security out.
-    afterPlan: { type: "array", items: { type: "string", maxLength: 64 }, maxItems: 16, required: false },
-    afterPlanDeep: { type: "array", items: { type: "string", maxLength: 64 }, maxItems: 16, required: false },
     autoSave: { type: "boolean", required: false },
     override: assistantSelectionField
   })

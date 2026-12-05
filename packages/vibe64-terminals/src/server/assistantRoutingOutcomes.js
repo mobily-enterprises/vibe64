@@ -1,17 +1,22 @@
-import { parseWorkPlanLines, workPlanAtPasses, workPlanPassItems, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
+import { parseWorkPlanLines, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { readWorkPlan } from "./assistantWorkPlan.js";
-import { assistantPlanReviewPass, assistantRoutingOutcomeNotice, assistantWorkflowRole } from "@local/vibe64-runtime/shared/assistantRouting";
-import { assistantPlanCompletionFollows } from "@local/vibe64-runtime/shared/assistantFinishing";
+import {
+  assistantGoalIsActive,
+  assistantRoutingOutcomeNotice,
+  assistantRunsPlanReview,
+  assistantWorkflowRole
+} from "@local/vibe64-runtime/shared/assistantRouting";
 import {
   assistantReplyAsksPerson,
   latestAssistantQuestionsAwaitingUserReply
 } from "@local/vibe64-runtime/shared/conversationQuestions";
 import { read, endWithPlan, failure, activeMessage, receiptTurnId, savesAutomatically, usesWorkPlan } from "./assistantRoutingRequests.js";
 import { createAssistantRoutingHandoffs } from "./assistantRoutingHandoffs.js";
-import { readablePlan } from "./assistantRoutingPlanPasses.js";
 import { createAssistantRoutingInterruptions } from "./assistantRoutingInterruptions.js";
 import { createAssistantRoutingOwedSteps } from "./assistantRoutingOwedSteps.js";
-import { createAssistantPlanCheck } from "./assistantPlanCheck.js";
+import { COVERAGE_METADATA, recordCoveredPasses } from "./planReviewCoverage.js";
+import { listSessionPasses } from "./planPasses.js";
+import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").AssistantRoutingState} AssistantRoutingState */
@@ -19,115 +24,39 @@ import { createAssistantPlanCheck } from "./assistantPlanCheck.js";
 /** @typedef {import("./types.js").AssistantRoutingDecisions} AssistantRoutingDecisions */
 /** @typedef {import("./types.js").AssistantRoutingDelivery} AssistantRoutingDelivery */
 /** @typedef {import("./types.js").AssistantRoutingAdmission} AssistantRoutingAdmission */
-/** @typedef {import("./types.js").AssistantRoutingPlanPasses} AssistantRoutingPlanPasses */
+/** @typedef {import("./types.js").AssistantRoutingPlanFinish} AssistantRoutingPlanFinish */
 
 const MAX_WORKFLOW_STEPS = 8;
 // The items a plan has built: a turn that builds one more starts a fresh allowance of steps.
 const builtItems = (plan) => typeof plan?.text === "string"
-  ? parseWorkPlanLines(plan.text).filter((entry) => !entry.passes && entry.built).length : 0;
+  ? parseWorkPlanLines(plan.text).filter((entry) => entry.built).length : 0;
+// What the request says while the plan's Review and Deslop waits for the person's Continue.
+const REVIEW_WAITS = "The plan is finished: Continue starts its Review and Deslop.";
+// Whether the request is the full test suite the person's Yes ran with the finished plan's Review and Deslop waiting
+// for it to be recorded.
+const checksRecordReview = (state) => assistantRunsWholeChecks(state) && state.wholeChecks.passes?.length > 0;
+// The chat note saying whether that run recorded the plan's Review and Deslop.
+const reviewRecordNotice = (state, text) => ({ messageId: `assistant-plan-review-recorded:${state.turnId}`, text });
 
 /**
- * Whether this request brought its plan to its passes, or completed it: a request the chat runs a
- * plan's passes for, whose plan reached its Passes step or completed during it rather than being
- * found that way when it was admitted, or whose Senior reported complete on it at its Passes step.
- * That report is Senior's review of the plan however the request found it (recordOutcome accepts it
- * only for the agreed plan with every item outside Passes proven), so a plan an earlier review
- * left at its passes moves on too. A turn that only replies leaves a plan found there as it is: the
- * person may have stopped its passes. Only Senior's review brings a plan to its passes: Junior's
- * ticks leave it for that review, and a review that runs the plan's Review pass brings it there only
- * once that pass's item is ticked too (reviewPassTicked). A request while the person has the plan paused (they stopped
- * it, and a message since replaced their stopped step: planPaused) never moves it on: only the plan's Continue does.
- * @param {object} request the saved routing request
- * @param {{ status: string, revision: string, text: string } | null} plan the current plan
+ * Whether a request's turn may report the plan finished, which the server refuses while an item is open: an
+ * implementation turn on the involved plan in Auto, or in a Main chat request that reviews its plan (`reviewsPlan`:
+ * Senior, Junior and Custom chats outside a goal, a lesson, Fix it with AI and a temporary chat). Only a request that
+ * reviews its plan starts the Review and Deslop by itself (startPlanReview); Auto's in a lesson or a goal waits for
+ * the person's Continue.
+ * @param {object} state the saved routing request
  */
-function planFinishedDuringRequest(request, plan) {
-  if (request?.planPaused) return false;
-  const atPasses = workPlanAtPasses(plan) && reviewPassTicked(request, plan);
-  const reviewed = request?.planInvolved === true && request.outcome?.decision === "complete" &&
-    request.outcome.turnId === request.turnId && atPasses;
-  return Boolean(request?.afterPlan) && Boolean(plan) &&
-    (plan.status === "completed" || atPasses && assistantWorkflowRole(request) === "senior") &&
-    (reviewed || request.afterPlan.planAtAdmission?.revision !== plan.revision);
-}
-
-/**
- * Whether Senior's review that runs the plan's Review pass in the same turn (request.reviewPass) has full-ticked that
- * pass's Passes item; true for any other request. With every item outside Passes proven, it is what makes that review
- * Done: one rule for a reported complete (refuseUnfinishedReview) and a turn that moves the plan on without one.
- * @param {object} request the saved routing request
- * @param {{ text: string } | null} plan the current plan
- */
-function reviewPassTicked(request, plan) {
-  const reviewPass = assistantPlanReviewPass(request);
-  return !reviewPass || passItemTicked(plan, reviewPass.item);
-}
-
-/** Whether the plan's Passes item `item` (its text) is ticked. */
-const passItemTicked = (plan, item) => workPlanPassItems(plan?.text || "").some((entry) => entry.text === item && entry.checked);
-
-/**
- * Whether the plan shows the request's step done, so that a turn that ended without a confirmed outcome moves the plan
- * on as a reported completion would: one rule for each step it applies to, read from the plan as the turn left it. A
- * plan's pass is done once its own Passes item is ticked, all its complete needs; a direct chat's implementation, or
- * Senior's review of the plan in one, once Senior brought the plan to its passes or completed it during the request
- * (planFinishedDuringRequest).
- * @param {object} request the saved routing request
- * @param {{ status: string, revision: string, text: string } | null} plan the current plan
- */
-function planStepDone(request, plan) {
-  return request.stage === "pass" ? Boolean(request.pass?.item) && passItemTicked(plan, request.pass.item)
-    : planFinishedDuringRequest(request, plan);
-}
+const reportsPlanFinished = (state) => state.stage === "implementation" && (state.mode === "auto" || state.reviewsPlan === true);
 
 /**
  * Refuses an outcome planning may not report: planning alone authorises neither implementation nor a plan's
- * completion. A plan the planning request found built and reviewed (at its Passes step, as it was admitted) has
- * nothing left to authorise: its passes are its next step, which Senior's complete on the plan starts. Planning that
- * ticks a plan to its Passes step itself completes nothing.
+ * completion.
  * @param {object} state the saved routing request
- * @param {{ decision: string, expectedRevision?: string }} input the reported outcome
+ * @param {{ decision: string }} input the reported outcome
  */
 function refusePlanningOutcome(state, input) {
   if (state.stage !== "planning" || ["continue", "wait"].includes(input.decision)) return;
-  const atPasses = workPlanAtPasses(state.workPlan) && state.workPlan.revision === state.afterPlan?.planAtAdmission?.revision;
-  if (atPasses && input.decision === "complete" && input.expectedRevision !== undefined) return;
-  if (atPasses) {
-    const message = "This plan is built and reviewed: its passes are its next step. Leave it as it is and report " +
-      "complete with the plan's revisions; Vibe64 then runs its Passes items, each in its own turn.";
-    throw failure(message, "vibe64_assistant_workflow_planning_plan_at_passes");
-  }
   throw failure("Planning alone does not authorise implementation or plan completion.", "vibe64_assistant_workflow_planning_outcome_refused");
-}
-
-/**
- * Refuses Senior's complete on a plan its review step hasn't finished: the review is Done once every item of the exact
- * agreed plan outside Passes is full-ticked (and a plan without Passes items completed), and, when it runs the plan's
- * Review pass in the same turn (request.reviewPass), once that pass's Passes item is ticked too. Each refusal names
- * what is still open.
- * @param {object} state the saved routing request
- * @param {{ status: string, text: string }} plan the current plan
- */
-function refuseUnfinishedReview(state, plan) {
-  const scope = (text) => workPlanScope(text, { passes: false });
-  const reviewed = (plan.status === "completed" || workPlanAtPasses(plan)) && !(state.workPlan && scope(plan.text) !== scope(state.workPlan.text));
-  const reviewPass = assistantPlanReviewPass(state);
-  const passTicked = reviewPassTicked(state, plan);
-  if (reviewed && passTicked) return;
-  if (!reviewPass) {
-    const message = "Senior must verify and full-tick every item of the exact agreed plan outside its Passes, " +
-      "and explicitly complete a plan that has no Passes items, before completing the workflow.";
-    throw failure(message, "vibe64_assistant_workflow_plan_incomplete");
-  }
-  const item = `its Passes item “${reviewPass.item}”`;
-  if (!reviewed) {
-    const message = `This review runs the plan's ${reviewPass.title} pass too, and is Done once both are ticked: verify and full-tick ` +
-      `every item of the exact agreed plan outside its Passes${passTicked ? "" : `, and ${item} once everything in the pass's scope is fixed and proven`}, ` +
-      "then report complete.";
-    throw failure(message, "vibe64_assistant_workflow_plan_incomplete");
-  }
-  const message = `Every item outside the plan's Passes is proven, but this review runs the plan's ${reviewPass.title} pass too: ` +
-    `full-tick ${item} (- [x] ${reviewPass.item}) once everything in its scope is fixed and proven, then report complete.`;
-  throw failure(message, "vibe64_assistant_workflow_review_pass_unticked");
 }
 
 /**
@@ -143,12 +72,15 @@ function refuseUnfinishedReview(state, plan) {
  * @param {(sessionId: string, options: object, operation: (context: object) => Promise<unknown>) => Promise<object>} dependencies.exclusive
  * @param {(sessionId: string, options: object, operation: (context: object) => Promise<unknown>) => Promise<object>}
  *   dependencies.exclusiveAfterWrites The lock for what a turn leaves behind, which waits out a Save or Update.
- * @param {AssistantRoutingPlanPasses} dependencies.planPasses What goes on from a plan: its next pass, its finish, and
- *   the end of a request whose plan ended.
+ * @param {AssistantRoutingPlanFinish} dependencies.planFinish A finished plan's completion, archive, save and question
+ *   about the whole-project checks, and the end of a request whose plan ended.
  * @param {import("./types.js").ServerRun} dependencies.serverRun This editor process's run, against which a turn an
  *   earlier run sent is told apart, with how that run ended.
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger Where each interrupted turn's
  *   outcome is recorded.
+ * @param {typeof import("@local/vibe64-genesis/server").listGenesisPasses} dependencies.listPasses Genesis's passes,
+ *   read when a passing full test suite may record the plan's Review and Deslop.
+ * @param {typeof import("@local/vibe64-genesis/server").recordGenesisPassDone} dependencies.recordPass Records them.
  */
 function createAssistantRoutingOutcomes({
   routingState,
@@ -159,9 +91,11 @@ function createAssistantRoutingOutcomes({
   agent,
   exclusive,
   exclusiveAfterWrites,
-  planPasses,
+  planFinish,
   serverRun,
-  logger
+  logger,
+  listPasses,
+  recordPass
 }) {
   // An automatic step another turn or message came before: owed, then decided again (assistantRoutingOwedSteps.js).
   const owed = createAssistantRoutingOwedSteps({ routingState, records, delivery, admission, agent, exclusiveAfterWrites });
@@ -180,7 +114,6 @@ function createAssistantRoutingOutcomes({
     logger
   });
   const { interruptionOf, afterInterruption, resumeUnsent, scheduleResume, stopUnrecovered } = interruptions;
-  const planCheck = createAssistantPlanCheck({ routingState, records, delivery });
   // A turn's request handed on to the turn that may do it (assistantRoutingHandoffs.js).
   const handoffs = createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAfterWrites, continueRecovered, settleRefusedStep });
 
@@ -208,49 +141,53 @@ function createAssistantRoutingOutcomes({
       // A plan change made while the plan is being implemented hands the implementation back once it is saved.
       const resumes = state.stage === "planning" && state.resumeImplementation === true && input.decision === "handoff";
       if (!resumes) refusePlanningOutcome(state, input);
-      const pass = state.stage === "pass" ? state.pass : null;
-      if (pass && input.decision === "handoff") {
-        throw failure("A pass reports continue, wait or complete: it fixes what it finds itself.", "vibe64_assistant_workflow_pass_handoff_refused");
-      }
       // A request while the person has the plan paused (planPaused) is its own, whatever its report names: the plan
       // waits for its Continue, so the report neither moves it on nor is refused for leaving it unfinished.
-      const involvesPlan = !state.planPaused && (Boolean(pass) || resumes || input.expectedRevision !== undefined || state.planInvolved);
-      // Only Senior completes a plan, and in Auto only Senior completes the work
-      // at all. A direct chat's Junior or Custom completes only work that changed
-      // no files and involves no plan; a plan's pass, a Custom chat's too, completes its own item.
-      const senior = assistantWorkflowRole(state) === "senior" || Boolean(pass);
-      if (input.decision === "complete" && !senior) {
-        if (state.mode === "auto") throw failure("Only Senior can complete the work.", "vibe64_assistant_workflow_completion_senior_only");
-        if (involvesPlan) {
-          throw failure("Only Senior completes a plan: leave it active and report handoff once its work is finished.", "vibe64_assistant_workflow_plan_handoff_required");
-        }
-      }
+      const involvesPlan = !state.planPaused && (resumes || input.expectedRevision !== undefined || state.planInvolved);
+      // The plan's Review and Deslop: the one turn that completes a plan.
+      const planReview = assistantRunsPlanReview(state);
       const plan = await readWorkPlan(context);
       if (involvesPlan && (!plan || input.expectedRevision !== plan.revision ||
           (input.expectedProgressRevision || null) !== plan.progressRevision)) {
         throw failure("Read the complete current Plan and Progress before reporting this outcome.", "vibe64_assistant_workflow_plan_unread");
       }
-      // A plan stays in Implementation until every item outside its Passes is built: Auto's
-      // implementation reaches Senior's review only then.
-      const open = state.mode === "auto" && state.stage === "implementation" && input.decision === "handoff" &&
-        involvesPlan && plan.status === "active" ? workPlanStep(plan) : null;
+      // A plan is finished only when its implementing turn says so: complete from an implementation turn on the
+      // active plan is that report, as handoff is, and starts the plan's Review and Deslop, which alone completes it.
+      // Only Senior's own complete counts so: Auto's Junior never completes (refused below).
+      const finishReport = involvesPlan && reportsPlanFinished(state) && plan?.status === "active" &&
+        (input.decision === "handoff" || input.decision === "complete" && assistantWorkflowRole(state) === "senior");
+      const decision = finishReport ? "handoff" : input.decision;
+      // Only Senior completes work in Auto; a direct chat's agent completes only work that changed no files and
+      // involves no plan, and Senior's review of a plan completes it.
+      if (decision === "complete" && assistantWorkflowRole(state) !== "senior") {
+        if (state.mode === "auto") throw failure("Only Senior can complete the work.", "vibe64_assistant_workflow_completion_senior_only");
+        if (involvesPlan && !planReview) {
+          throw failure("Only the plan's Review and Deslop completes a plan: leave it active and report handoff once its work is finished.", "vibe64_assistant_workflow_plan_handoff_required");
+        }
+      }
+      // The server, not the marks alone, decides that a plan is finished: every item built when its turn reports it.
+      const open = finishReport ? workPlanStep(plan) : null;
       if (open?.step === "implementation") {
         const message = `The plan stays in Implementation until every item is built: item ${open.item} of ${open.items}, ` +
           `“${open.title}”, is still - [ ]. Implement it in the plan's order and half-tick it, then report handoff; ` +
           "report wait with numbered questions if it needs the person.";
         throw failure(message, "vibe64_assistant_workflow_plan_items_open");
       }
-      // A pass is Done once its own Passes item is ticked; the plan stays active for the next one.
-      if (pass && input.decision === "complete" &&
-          !(plan.status === "active" && workPlanPassItems(plan.text).some((item) => item.text === pass.item && item.checked))) {
-        const message = `Full-tick this pass's Passes item (- [x] ${pass.item}) once everything in its scope is fixed and proven, ` +
-          "then report complete.";
-        throw failure(message, "vibe64_assistant_workflow_pass_unticked");
+      // The plan's Review and Deslop is Done once the plan is completed: every item proven, then completed with the plan
+      // helper, the plan agreed as the turn found it. A change of its wording or items in the same turn is a plan change
+      // the turn reports first (continue, or handoff for rework), so the next turn reviews the plan as it then stands.
+      if (planReview && involvesPlan && decision === "complete" && state.workPlan && workPlanScope(plan.text) !== workPlanScope(state.workPlan.text)) {
+        const message = "The plan changed during this Review and Deslop (its wording or items): report continue to review it as it now " +
+          "stands, or handoff for rework, then verify every item and explicitly complete it in a later turn.";
+        throw failure(message, "vibe64_assistant_workflow_plan_changed_in_review");
       }
-      // Senior's review is Done once every item outside Passes is ticked, and the Review item when it runs that pass:
-      // a plan with passes then moves on to the next, and one without is completed by Senior.
-      if (!pass && involvesPlan && input.decision === "complete") refuseUnfinishedReview(state, plan);
-      if (involvesPlan && input.decision !== "complete" && plan.status !== "active") {
+      if (planReview && involvesPlan && decision === "complete" && plan.status !== "completed") {
+        const message = "The plan's Review and Deslop is Done once the plan is completed: full-tick every item your review " +
+          "proves, complete the plan with the plan helper, then report complete with the returned revisions. If the plan " +
+          "changed (new items) or needs rework, move those items back and report handoff.";
+        throw failure(message, "vibe64_assistant_workflow_plan_incomplete");
+      }
+      if (involvesPlan && decision !== "complete" && plan.status !== "active") {
         throw failure("The involved plan is no longer active.", "vibe64_assistant_workflow_plan_inactive");
       }
       // A turn that built another of the plan's items has made progress: its next steps get a fresh allowance.
@@ -260,7 +197,7 @@ function createAssistantRoutingOutcomes({
       if (involvesPlan && state.stage !== "planning") delete state.planAwaitsApproval;
       state.workPlan = involvesPlan ? plan : null;
       state.outcome = {
-        decision: input.decision,
+        decision,
         explanation: input.explanation.trim(),
         progress: input.progress,
         turnId: state.turnId,
@@ -282,21 +219,59 @@ function createAssistantRoutingOutcomes({
   }
 
   /**
-   * What goes on from the plan once a turn has ended, decided as the person's Continue decides it (continuePlanPasses):
-   * the plan's next pass is sent as the person the request runs for, and a restart that cut off this turn's scheduling
-   * leaves it owed, for the next server's recovery to decide. The plan is read as the turn left it.
-   * @returns {Promise<object | null>} the finished work to save once the lock is free
+   * The plan's Review and Deslop, the one step that starts by itself: once a turn that may report its plan finished
+   * (reportsPlanFinished) reported it, with every item built (recordOutcome refuses the report before), at that turn's
+   * end, once. One Senior turn reviews and deslops the plan's changes and completes the plan. It waits for the
+   * person's Continue instead when it can't start now: the request's step limit or stall rule (`held`, why), a chat
+   * without automatic steps, a request that doesn't review its plan by itself (Auto's in a lesson or a goal:
+   * `reviewsPlan` false), a goal, a person's message since the turn began, a question the turn asked, or a refused
+   * delivery. Nothing decides it again at a later turn's end. A restart
+   * that cut off this turn's scheduling leaves it to the next server's recovery, as any next step.
+   * @returns {Promise<void>}
    */
-  async function goOnFromPlan(context, state, { recovered, live, ended }) {
-    const { finished } = await planPasses.continuePlanPasses(context, state, await readablePlan(context), async () => {
-      if (recovered && !live) return continueRecovered(context, state, ended);
-      try {
-        await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
-      } catch (error) {
-        await settleRefusedStep(context, state, error);
-      }
-    });
-    return finished;
+  async function startPlanReview(context, state, plan, { recovered, live, ended }, held = "") {
+    Object.assign(state, { planReview: true, planInvolved: true, workPlan: plan });
+    state.steps = (state.steps || 0) + 1;
+    await records.prepareFollowup(context, state, "review");
+    const wait = async (message) => {
+      Object.assign(state, { status: "waiting", error: message });
+      await records.save(context, state);
+    };
+    if (held) return wait(`${held} ${REVIEW_WAITS}`);
+    if (!routingState.allowAuto || state.reviewsPlan !== true ||
+        assistantGoalIsActive((await records.currentGoal(context.session.sessionId, context)).goal)) return wait(REVIEW_WAITS);
+    state.status = "working";
+    await records.save(context, state);
+    await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
+    if (recovered && !live) return continueRecovered(context, state, ended);
+    try {
+      await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
+    } catch (error) {
+      await settleRefusedStep(context, state, error);
+    }
+  }
+
+  /**
+   * The full test suite the person's Yes ran passed without changing a file: Vibe64 records the finished plan's Review
+   * and Deslop as completed when it can still prove they cover the changes since their last recorded run
+   * (planReviewCoverage.js), and says which stay unrecorded, and why, otherwise.
+   * @returns {Promise<object | null>} the recorded passes' save, when Automatically save changes is on
+   */
+  async function recordAfterChecks(context, state) {
+    const store = context.runtime.store;
+    const coverage = await store.readMetadataValue(context.session.sessionId, COVERAGE_METADATA);
+    const session = { ...context.session, metadata: { ...context.session.metadata, [COVERAGE_METADATA]: coverage } };
+    let text;
+    let recorded = [];
+    try {
+      const listing = await listSessionPasses(listPasses, session);
+      recorded = await recordCoveredPasses(store, session, listing, state.wholeChecks.passes, { recordPass });
+      text = "Review and Deslop recorded as completed: the plan's Review and Deslop covered every change since their last recorded run, and the full test suite passed.";
+    } catch (error) {
+      text = `Review and Deslop stay unrecorded: ${error.message}`;
+    }
+    await records.writeNotice(context, state, reviewRecordNotice(state, text));
+    return recorded.length ? saveAfter(context, state) : null;
   }
 
   /** Main chat's owed step, decided again when the planned restart that paused it did not happen. */
@@ -317,9 +292,8 @@ function createAssistantRoutingOutcomes({
       const key = records.keyFor(sessionId, context);
       if (admission.isClosing() || routingState.running.has(key)) return;
       const state = await read(context.runtime.store, sessionId);
-      // A step another turn came before is decided again now that a turn has ended, whichever turn it was.
-      if (owesStep(state)) return continueOwed(context, state);
-      // A stopped turn, a plan's pass too, is already paused: it waits for Continue.
+      // Nothing is decided again at a turn's end but that turn's own request: a step another turn came before waits for
+      // the person's Continue. A stopped turn is already paused: it waits for Continue.
       if (!state || state.status !== "working" || state.delivery !== "accepted") return;
       if (!routingState.allowAuto && state.mode === "auto") {
         state.status = "waiting";
@@ -347,24 +321,14 @@ function createAssistantRoutingOutcomes({
       routingState.liveFollowupRequests.delete(key);
       // The message the ended turn was sent as.
       const ended = activeMessage(state).messageId || state.messageId;
-      const planCheckFrom = planCheck.takeStart(key, ended);
       // A turn that handed its request on (a plan change only Senior may make, or an action a turn that may only answer
       // or plan was asked for) makes it that handoff's next turn, unless the person stopped it or the turn did not complete.
       if (await handoffs.continueHandedOn(context, state, run, { recovered, live, ended })) return;
       // A step of a plan this turn ended (it archived the plan, as the person asked, say) ends with it: nothing resumes it.
-      if (await planPasses.endedWithPlan(context, state)) return;
+      if (await planFinish.endedWithPlan(context, state)) return;
       const interruption = await interruptionOf(state, run);
       if (interruption && await afterInterruption(sessionId, context, state, interruption, routingOptions)) return;
-      // The plan check's own turn ended: the request settles as the turn before it would have. Any other turn that
-      // changed the source but not the plan gets the check first.
-      if (await planCheck.afterTurn(context, state, run, recovered && !live ? null : planCheckFrom)) return;
       if (!state.workflow && state.stage !== "planning") {
-        // An answer in which Senior reviewed or completed the plan (asked to, say) moves it on too.
-        const current = run.state === "completed" && !state.stopped && state.afterPlan ? await readablePlan(context) : null;
-        if (planFinishedDuringRequest(state, current)) {
-          completed = await goOnFromPlan(context, state, { recovered, live, ended });
-          return;
-        }
         state.status = run.state === "completed" ? "complete" : "waiting";
         await records.save(context, state);
         return;
@@ -372,11 +336,9 @@ function createAssistantRoutingOutcomes({
       // Questions the composer offers answer controls for wait for the person's
       // answer, whatever outcome was reported, also when the AI added a short
       // message after them. The tail holds every message since the person's latest
-      // one, as far as the lookback can read. Their reply is a new request, which
-      // goes straight back to a plan's waiting pass; nothing resumes any other.
-      // Vibe64's own handoff of a built plan to Senior's review goes ahead: Senior asks what is still open.
-      const reviewing = state.outcome?.vibe64 === true && state.outcome.turnId === state.turnId;
-      if (!state.stopped && run.state === "completed" && !reviewing && assistantReplyAsksPerson(latestAssistantQuestionsAwaitingUserReply(
+      // one, as far as the lookback can read. Their reply is a new request; a plan
+      // whose turn reported it finished then waits for its Continue.
+      if (!state.stopped && run.state === "completed" && assistantReplyAsksPerson(latestAssistantQuestionsAwaitingUserReply(
         await context.runtime.store.readConversationTail(sessionId, { userLimit: 1 })
       ))) {
         Object.assign(state, { status: "waiting", awaitingAnswer: true, error: "Waiting for your answer. Reply in chat to continue." });
@@ -385,21 +347,12 @@ function createAssistantRoutingOutcomes({
       }
       const outcome = state.outcome;
       const schedule = { recovered, live, ended };
-      // A turn that ends without a confirmed outcome (a steer made the one it reported stale, say), completed and not
-      // stopped, moves the plan on when the plan shows its step done (planStepDone), as a reported completion would: a
-      // plan's pass, or a direct chat's implementation or review of the plan. A direct chat's implementation turn that
-      // ends without reporting is otherwise an ordinary reply: nothing is saved.
-      const directPlanStep = state.mode !== "auto" && (state.stage === "implementation" || state.stage === "review" && state.planReview);
-      if ((directPlanStep || state.stage === "pass") && !state.stopped && run.state === "completed" && outcome?.turnId !== state.turnId) {
-        if (planStepDone(state, state.afterPlan || state.stage === "pass" ? await readablePlan(context) : null)) {
-          completed = await goOnFromPlan(context, state, schedule);
-          return;
-        }
-        if (directPlanStep) {
-          state.status = "complete";
-          await records.save(context, state);
-          return;
-        }
+      // A direct chat's implementation turn that ends without reporting is an ordinary reply: nothing follows it.
+      if (state.mode !== "auto" && state.stage === "implementation" && !state.stopped && run.state === "completed" &&
+          outcome?.turnId !== state.turnId) {
+        state.status = "complete";
+        await records.save(context, state);
+        return;
       }
       const plan = usesWorkPlan(state) ? await readWorkPlan(context) : null;
       if (state.stopped || run.state !== "completed" || !outcome || outcome.turnId !== state.turnId ||
@@ -425,45 +378,49 @@ function createAssistantRoutingOutcomes({
           return;
         }
       }
-      // A Done pass, or a plan this request reviewed or completed, moves the plan on: its next
-      // pass starts, or, after the last, the plan is completed, archived and the work saved.
-      const current = ["complete", "handoff"].includes(outcome.decision) && state.afterPlan ? plan || await readablePlan(context) : null;
-      if (state.stage === "pass" && outcome.decision === "complete" || planFinishedDuringRequest(state, current)) {
-        completed = await goOnFromPlan(context, state, schedule);
-        return;
-      }
       if (outcome.decision === "complete") {
-        // A plan completed where no pass runs after it (during a goal) is archived at once, and the request ends with it.
+        // The plan's Review and Deslop completed the plan: Vibe64 archives it, saves the work and asks about the
+        // whole-project checks.
+        if (assistantRunsPlanReview(state) && plan?.status === "completed") {
+          completed = await planFinish.finishPlan(context, state, plan);
+          return;
+        }
+        // A plan found completed but not archived (an earlier archive failed) is archived at once, and the request ends
+        // with it: only the plan's Review and Deslop completes a plan (vibe64_work_plan_review_completes).
         if (plan?.status === "completed") {
-          if (!await planPasses.archiveCompletedPlan(context, state, plan)) return;
+          if (!await planFinish.archiveCompletedPlan(context, state, plan)) return;
           endWithPlan(state);
         }
         state.status = "complete";
         await records.save(context, state);
-        // A finished review is saved last; an answer or work that changed no files is not.
+        // A finished review is saved last; an answer or work that changed no files is not, except the pass record a
+        // passing full test suite writes.
         if (state.stage === "review") completed = await saveAfter(context, state);
+        else if (checksRecordReview(state)) completed = await recordAfterChecks(context, state);
         return;
       }
       if (outcome.decision === "wait") {
         state.status = "waiting";
         state.error = outcome.explanation;
         await records.prepareFollowup(context, state, state.stage);
-        // A pass that needs the person waits for their reply, which goes straight back to it.
-        if (state.stage === "pass") {
-          Object.assign(state, { awaitingAnswer: true, error: "Waiting for your answer. Reply in chat to continue." });
-          await records.save(context, state);
-          return;
-        }
         await records.save(context, state);
         await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
         return;
       }
       state.stalledTurns = outcome.progress ? 0 : (state.stalledTurns || 0) + 1;
-      if (state.stalledTurns >= 2 || state.steps >= MAX_WORKFLOW_STEPS) {
+      const held = state.stalledTurns >= 2 ? "Two turns reported no progress. Inspect the blocker before resuming."
+        : state.steps >= MAX_WORKFLOW_STEPS ? "Eight automatic workflow steps completed. Inspect progress before resuming." : "";
+      // A plan its implementing turn reported finished goes to its Review and Deslop (recordOutcome refused the report
+      // while an item was open), the one step that starts by itself; at the step limit or the stall rule it is the step
+      // that waits for the person's Continue.
+      if (outcome.decision === "handoff" && state.stage === "implementation" && state.planInvolved && reportsPlanFinished(state) &&
+          plan?.status === "active" && workPlanStep(plan)?.step === "review") {
+        await startPlanReview(context, state, plan, schedule, held);
+        return;
+      }
+      if (held) {
         state.status = "waiting";
-        state.error = state.stalledTurns >= 2
-          ? "Two turns reported no progress. Inspect the blocker before resuming."
-          : "Eight automatic workflow steps completed. Inspect progress before resuming.";
+        state.error = held;
         await records.prepareFollowup(context, state, state.stage);
         await records.save(context, state);
         return;
@@ -479,14 +436,17 @@ function createAssistantRoutingOutcomes({
         const returning = state.stage === "review" && (!auto || assistantWorkflowRole(state) === "senior");
         nextStage = returning ? "implementation" : "review";
         if (returning && auto) state.resolvedMode = "junior";
-        // Finished implementation ends the work, saved when Automatically save
-        // changes is on; only an involved plan Auto's Junior cannot complete, or a
-        // built one Vibe64 hands on itself (reviewBuiltPlan), gets Senior's turn to
-        // check and complete it.
-        if (state.stage === "implementation" && !((assistantPlanCompletionFollows(state) || outcome.vibe64) && plan?.status === "active")) {
+        // Any other finished implementation ends the work, saved when Automatically save changes is on.
+        if (state.stage === "implementation") {
           state.status = "complete";
           await records.save(context, state);
           await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
+          // A full test suite that changed files to pass leaves the plan's Review and Deslop unrecorded: what it fixed
+          // was never reviewed.
+          if (checksRecordReview(state)) {
+            const text = "Review and Deslop stay unrecorded: the full test suite's fixes changed the code after the plan's Review and Deslop.";
+            await records.writeNotice(context, state, reviewRecordNotice(state, text));
+          }
           completed = saveAfter(context, state);
           return;
         }
@@ -507,7 +467,7 @@ function createAssistantRoutingOutcomes({
     });
     // After the lock: finished work's automatic save runs last, once the turn has ended, and a finished plan asks about
     // the whole-project checks.
-    await planPasses.saveFinished(sessionId, completed);
+    await planFinish.saveFinished(sessionId, completed);
   }
 
   async function reconcile(sessionId, options) {

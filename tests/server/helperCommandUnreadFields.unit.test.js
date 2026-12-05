@@ -48,7 +48,6 @@ const OPERATIONS = [
     send: plan("progress-write"),
     missing: ["progressText", "vibe64_work_plan_text_required",
       "plan progress-write takes the whole new Progress as progressText, a string that is not empty: nothing changed."] },
-  { name: "plan checked", fields: PAIRED, send: plan("checked") },
   { name: "plan complete", fields: PAIRED, send: plan("complete") },
   { name: "plan archive", fields: PAIRED, send: plan("archive") },
   { name: "plan reopen", fields: [...PAIRED, "archiveId", "archiveCurrent"], send: plan("reopen") },
@@ -94,7 +93,7 @@ async function fixture(t) {
   const paths = () => ({ sessionRoot, conversationsRoot: path.join(sessionRoot, "conversations") });
   const context = { session: { sessionId }, runtime: { store: { paths } } };
   // Senior's running turn, which may make every plan change.
-  const request = { schemaVersion: 7, messageId: "request-1", turnId: "turn-1", status: "working", delivery: "accepted",
+  const request = { schemaVersion: 8, messageId: "request-1", turnId: "turn-1", status: "working", delivery: "accepted",
     mode: "senior", resolvedMode: "senior", reason: "conversation", stage: null };
   const calls = [];
   const called = (name, answer = { ok: true }) => async (...args) => { calls.push(name); return typeof answer === "function" ? answer(...args) : answer; };

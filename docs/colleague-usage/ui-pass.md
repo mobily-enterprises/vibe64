@@ -6,15 +6,14 @@ behave at narrow and wide widths. For a Material 3 project it follows that
 guide's method and checks the screens against it. It keeps what each screen
 does; a real defect it finds is fixed separately, proven by a test that failed
 first. What is outside its scope it fixes too when the session can; only what
-needs you or what the session can't reach goes on the plan's **Leftovers** list.
+needs you or what the session can't reach is left for you, each with its reason.
 Senior checks the screens it changed in the managed browser and reports what
 changed and what it verified. It never commits, pushes or publishes.
 
 The UI pass sits beside Deslop. Deslop cleans up code; the UI pass cleans up
-screens. In main chat each runs as an item of a plan's **Passes** section: a
-new plan's Passes include it while it is ticked under **After a plan** in
-[Passes](passes.md#choose-the-passes-each-new-plan-starts-with), and asking for
-it in the chat adds it to the open plan, or to a small plan of its own.
+screens. It runs only when you ask for it, from [Passes](passes.md) or in the
+chat, as a request of its own: it never joins a plan and never runs by itself
+after one.
 
 ## Ask for a UI pass in the chat
 
@@ -22,28 +21,23 @@ Type one of these as the whole message in main chat and send it:
 
 | Message | What the UI pass covers |
 | --- | --- |
-| `UI pass` | The changes since your last plan (the same as `UI pass: this task's changes`). In a lesson or **Fix it with AI**, the changes the current task made. |
+| `UI pass` | The changes the current task made (the same as `UI pass: this task's changes`). |
 | `UI pass: the bookings pages` | That named part of the app. Name it in your own words. |
 | `UI pass: the whole app` | Every screen of the app. |
-
-With no plan open, the chat says **New plan for the passes you asked for:**
-followed by the small plan's title, and the UI pass starts. With a plan open,
-it says **Added to the plan's Passes: UI pass.**, and the pass runs when the
-plan reaches it.
 
 `UI pass on …` and `UI pass for …` work as well as the colon. A message that
 only mentions the UI pass, such as “What does the UI pass change?”, is ordinary
 chat and starts nothing.
 
-**Whole app** under **UI pass** in the chat's **Passes** list sends `UI pass
-the whole app.` for you, and **Since last completed (…)** the changes since
-the UI pass last completed, judged against the whole app; only those runs are
-recorded as the UI pass completing. See [Run a pass on your app](passes.md).
+**Whole** on the **UI pass** line of the chat's **Passes** list sends Genesis's
+whole-app request for you, **Since last** the changes since the UI pass last
+completed, judged against the whole app, and **Deep** the whole app item by
+item; only those runs are recorded as the UI pass completing. See [Run a pass
+on your app](passes.md).
 
 The UI pass runs in its own turn on your **Senior** model, whatever the chat
 mode, the way “Deslop” does; in **Custom** it uses the Custom model. It ends
-**Done**, ticking its item in the plan's Passes, or **Needs you**, with numbered
-questions; your reply goes straight back to it.
+**Done** or **Needs you**, with numbered questions.
 
 It cannot start while:
 
@@ -58,24 +52,14 @@ so you can send it again once the chat is free. If your Senior model is
 unavailable, or cannot use coding tools, the UI pass is refused with that
 reason instead of running on Junior; choose a Senior model in **Models**.
 
-## Run it as part of each new plan
+## After a plan
 
-While its **After a plan** tick in
-[Passes](passes.md#choose-the-passes-each-new-plan-starts-with) is ticked, as it
-is for new chats, each new plan's Passes section includes **UI pass: the plan's
-changes**. Once Senior has reviewed the plan, it runs in its own turn on your
-**Senior** model, after the passes before it in the plan and before Deslop,
-over the changes since the plan's work started, and the chat notes **UI pass
-started: the plan's next pass (UI pass: the plan's changes)** as it starts. It
-never runs on its own after a request without a plan, when a turn ends or when
-you **Save**: type **UI pass** for that work instead. To leave it out of one
-plan, ask Senior to remove it from that plan's Passes.
-
-The tick is saved for each chat, so a chat that has it unticked keeps it so
-until you tick it, and its change applies to plans made later. It is the
-owner's main chat choice: team members don't see Passes, and the ticks are
-unavailable while a goal is active. Temporary chats and AI tasks have no plans;
-ask for a UI pass there and it runs as its own turn.
+The UI pass never runs by itself: not after a plan, when a turn ends or when
+you **Save**. A finished plan runs only its own Review and Deslop (see [A
+plan's steps](plan-steps.md#a-plans-steps)); type **UI pass**, or use
+**Passes**, when you want the plan's screens checked. Team members don't see
+Passes. Temporary chats and AI tasks have no plans; ask for a UI pass there and
+it runs as its own turn.
 
 ## Ask Colleague
 
@@ -85,13 +69,12 @@ Colleague can explain the UI pass and its scopes. It can also:
   session”; Colleague sends the matching `UI pass` message to main chat, which
   you then see there. A team member's message waits for the owner's approval as
   any other main chat message does.
-- tick or untick the UI pass **After a plan** for the owner through the chat
-  mode action, and tell you whether it is ticked.
+- tell you when the UI pass last completed in the project.
 
 A question or an offer starts nothing; Colleague acts only on your direct
 request or an offer you accept.
 
-See [Run a pass on your app](passes.md) for a plan's passes, [Choose
+See [Run a pass on your app](passes.md) for the passes, [Choose
 what happens once work is finished](chat-settings.md) for automatic save,
 [Choose Auto roles and follow the workflow](auto-workflow.md) for Auto, and
 [Goals and model changes](coding-agent-goals.md) for goals.

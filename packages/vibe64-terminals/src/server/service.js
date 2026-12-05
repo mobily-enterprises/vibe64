@@ -101,6 +101,20 @@ function logRoutingTiming(logger, event) {
 }
 
 /**
+ * The chat's Passes list, whose Mark done writes Genesis's pass record into the session's source as any source write
+ * does: under the session's agent-write lock, refused while a Save or Update holds it.
+ * @param {import("./types.js").ServiceSessionAccess} sessionAccess
+ */
+function sessionPasses(sessionAccess) {
+  return createProjectPasses({
+    sessionContext: (sessionId) => sessionAccess.sessionContext(sessionId),
+    runSessionWrite: async (sessionId, operation) => throwIfAgentWriteBusy(
+      await sessionAccess.runMainAgentWrite(sessionId, {}, operation, { operation: "mark-passes-done" })
+    )
+  });
+}
+
+/**
  * @param {object} dependencies
  * @param {ActionCatalogue} dependencies.actions
  * @param {object} [dependencies.codexTerminalController] a host's Codex terminal settings
@@ -191,7 +205,7 @@ function createService({
   const sessionAccess = createServiceSessionAccess({ logger, project, publishSessionChanged });
   // The authority a Main turn Vibe64 sends for a person carries for its application tools (mainTurnAuthority.js).
   const { turnAuthorityFor } = createMainTurnAuthority({ actions, state, sessionAccess, logger });
-  const passes = createProjectPasses({ sessionContext: (sessionId) => sessionAccess.sessionContext(sessionId) });
+  const passes = sessionPasses(sessionAccess);
   const workspacePreparation = createServiceWorkspacePreparation({
     sessionAccess,
     project,
@@ -651,6 +665,7 @@ function createService({
     readProblemReportSession: createProblemReportSessionReader({ sessionAccess, projectRuntime }).read,
     readSessionPasses: passes.readSessionPasses,
     changePassRecommendation: passes.changePassRecommendation,
+    markPassesDone: passes.markPassesDone,
     archiveSessionWorkPlan: agentConversations.archiveSessionWorkPlan,
     restoreSessionWorkPlan: agentConversations.restoreSessionWorkPlan,
     ensureAgentSession,

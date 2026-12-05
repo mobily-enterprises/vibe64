@@ -13,7 +13,6 @@ import {
   renderGenesisPrompt
 } from "../../packages/vibe64-genesis/src/server/index.js";
 import { createProjectPasses } from "../../packages/vibe64-terminals/src/server/projectPasses.js";
-import { AFTER_PLAN_PASS_ORDER } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { assistantModePrompt } from "@local/vibe64-runtime/shared/assistantRouting";
 import {
   EARLIER_GENESIS_IDENTITY_PASS,
@@ -73,10 +72,6 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   const genesis = installedGenesis(listed);
   assert.deepEqual(listed.passes.map(shape), genesis.passes.map((pass) => shape({ ...pass, runs: resized(pass.runs) })));
   assert.deepEqual(masterShape(listed.master), masterShape({ ...genesis.master, runs: resized(genesis.master.runs) }));
-  // Passes after a plan run in Genesis's Master pass order, which keeps a place for the Visual identity, run only when named.
-  assert.deepEqual(AFTER_PLAN_PASS_ORDER.filter((id) => listed.master.passes.includes(id)), listed.master.passes);
-  assert.deepEqual(AFTER_PLAN_PASS_ORDER.filter((id) => !listed.master.passes.includes(id)),
-    listed.master.onlyWhenNamed.filter((id) => AFTER_PLAN_PASS_ORDER.includes(id)));
 
   const clock = { now: Date.now() };
   const passes = createProjectPasses({
@@ -131,7 +126,7 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   assert.ok(due.passes.filter(({ id }) => id !== "quality-pass").every(({ runs }) => runs.map(({ id }) => id).join() === "whole,deep"),
     "a pass never completed has only its whole-app and deep runs");
 
-  // Passes after a plan send only Genesis's requests since a base, framed as Vibe64 sends a pass's turn: Genesis
+  // The plan's Review and Deslop sends only Genesis's requests since a base, framed as Vibe64 sends a pass's turn: Genesis
   // scopes each to that base and never asks the AI to record it, so they leave every pass's last completed run, and
   // the runs offered from it, as they were.
   // Genesis keeps its pass record in genesis/passes.json, and the entries an older Genesis would refuse (Review, the
@@ -159,7 +154,7 @@ test("Passes read Genesis's own list for a fresh project: never run, then a reco
   }
   const after = await read();
   assert.deepEqual(await ledgerFiles(), ledger, "the pass record is unchanged");
-  for (const id of AFTER_PLAN_PASS_ORDER) {
+  for (const { id } of listed.passes) {
     assert.equal(after.byId[id].lastRun, due.byId[id].lastRun, id);
     assert.deepEqual(after.byId[id].runs, due.byId[id].runs, `${id}: its runs, Since last completed among them, are unchanged`);
     assert.deepEqual(after.byId[id].sinceBase, due.byId[id].sinceBase, id);

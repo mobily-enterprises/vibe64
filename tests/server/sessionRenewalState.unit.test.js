@@ -511,17 +511,19 @@ test("renewal state rejects cross-session reads and tampered drafts", () => {
   );
 });
 
-test("a renewal's successor keeps the chat's passes after a plan; one saved with the finishing switches needs the state upgrade", () => {
+test("a renewal's successor keeps the chat's mode and automatic save; one saved with an earlier release's finishing choices needs the state upgrade", () => {
   const state = (assistantRouting) => ({
     ...createSessionRenewalState({ at: AT, operationKey: "renewal:routing", renewalId: "renewal-routing", sessionId: "session-1" }),
     successor: { assistantRouting }
   });
-  const current = { mode: "junior", afterPlan: ["review", "security-pass", "speed-pass"], afterPlanDeep: ["speed-pass"], autoSave: false };
+  const current = { mode: "junior", autoSave: false };
   assert.deepEqual(normalizeSessionRenewalState(state(current), { expectedSessionId: "session-1" }).successor.assistantRouting, current);
-  for (const old of [{ mode: "junior", review: true, deslop: true, uiPass: false, autoSave: false }, { mode: "senior" }]) {
+  // A chat that never chose automatic save reads with its default.
+  assert.deepEqual(normalizeSessionRenewalState(state({ mode: "senior" }), { expectedSessionId: "session-1" }).successor.assistantRouting,
+    { mode: "senior", autoSave: true });
+  for (const old of [{ mode: "junior", review: true, deslop: true, uiPass: false, autoSave: false },
+    { ...current, afterPlan: ["review", "security-pass"] }, { ...current, afterPlanDeep: [] }]) {
     assert.throws(() => normalizeSessionRenewalState(state(old), { expectedSessionId: "session-1" }),
       { code: "vibe64_assistant_routing_upgrade_required" }, JSON.stringify(old));
   }
-  assert.throws(() => normalizeSessionRenewalState(state({ ...current, afterPlan: ["review", "speed-pass"] }), { expectedSessionId: "session-1" }),
-    { code: "vibe64_assistant_after_plan_invalid" });
 });

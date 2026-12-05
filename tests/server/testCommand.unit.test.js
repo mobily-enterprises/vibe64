@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { runServerTests, serverTestFiles, serverTestOptions, serverTestRun } from "../../tooling/run-server-tests.mjs";
-import { targetedTestArguments, withTestAppEnvironment } from "../../tooling/run-targeted-tests.mjs";
+import { targetedTestArguments, withoutHostSession, withTestAppEnvironment } from "../../tooling/run-targeted-tests.mjs";
 import { loadTimeBudgets } from "../../tooling/test-time-budgets.mjs";
 import { BUDGET_VARIABLE, testConcurrency } from "@jskit-ai/jskit-catalog/test-budget";
 import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
@@ -114,6 +114,36 @@ test("every test run is APP_ENV=test, as jskit test runs it, and none runs where
     assert.throws(() => serverTestRun({ APP_ENV: appEnv }), refusal);
     assert.throws(() => withTestAppEnvironment({ APP_ENV: appEnv }), refusal);
   }
+});
+
+test("tests run without the Vibe64 session the shell belongs to, keeping the rest of its environment", () => {
+  const wrapper = path.join(os.tmpdir(), "v64-managed-git");
+  const shell = {
+    VIBE64_SYSTEM_ROOT: "/host/system",
+    GENESIS_PROJECT_ROOT: "/host/project",
+    GENESIS_SESSION_ID: "host-session",
+    VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR: wrapper,
+    VIBE64_CODEX_GIT_COMMAND_SOCKET: "/host/git.sock",
+    VIBE64_PROJECTS_ROOT: "/kept/projects",
+    HOME: "/kept/home",
+    PATH: [`${wrapper}${path.sep}`, "/usr/local/bin", "", "/usr/bin"].join(path.delimiter)
+  };
+  const kept = {
+    VIBE64_PROJECTS_ROOT: "/kept/projects",
+    HOME: "/kept/home",
+    PATH: ["/usr/local/bin", "", "/usr/bin"].join(path.delimiter)
+  };
+  assert.deepEqual(withoutHostSession(shell), kept);
+  assert.equal(shell.VIBE64_SYSTEM_ROOT, "/host/system", "the shell's own environment is left as it was");
+  // The full server suite takes the same environment.
+  const { env } = serverTestRun(shell);
+  for (const name of ["VIBE64_SYSTEM_ROOT", "GENESIS_PROJECT_ROOT", "GENESIS_SESSION_ID", "VIBE64_CODEX_GIT_COMMAND_WRAPPER_DIR",
+    "VIBE64_CODEX_GIT_COMMAND_SOCKET"]) {
+    assert.equal(name in env, false, name);
+  }
+  assert.equal(env.PATH, kept.PATH);
+  // Without a managed Git wrapper, PATH is left whole.
+  assert.equal(withoutHostSession({ PATH: shell.PATH }).PATH, shell.PATH);
 });
 
 test("a test file's process ended by --test-force-exit still delivers its whole report", { skip: process.platform === "win32" }, async (t) => {

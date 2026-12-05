@@ -15,7 +15,7 @@ vi.mock("@jskit-ai/assistant-core/client/conversation", () => ({
 }));
 vi.mock("../../src/composables/useVibe64MainChatPromptHints.js", () => ({ useVibe64MainChatPromptHints: () => ({}) }));
 vi.mock("../../src/composables/useVibe64Passes.js", async (importOriginal) => ({ ...await importOriginal(),
-  useVibe64Passes: () => ({ recommendation: { value: null }, plan: { value: null }, planProgress: { value: { done: 0, total: 0, left: 0 } } }) }));
+  useVibe64Passes: () => ({ recommendation: { value: null } }) }));
 vi.mock("../../src/composables/useVibe64SessionTypingPresence.js", () => ({
   useVibe64SessionTypingPresence: () => ({ blur() {}, noteInputActivity() {}, submit() {}, typingLabel: { value: "" } })
 }));

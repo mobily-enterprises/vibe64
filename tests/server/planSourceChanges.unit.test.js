@@ -132,7 +132,7 @@ test("reading the source's state never writes its Git index", async (t) => {
 
 const PLAN = "# Contact threads\n\n- [ ] Store contact threads\n- [ ] List a contact's threads\n";
 
-test("the plan's update record: each AI change and plan checked record when and the source then; the plan view counts files changed since", async (t) => {
+test("the plan's update record: each AI change records when and the source then; the plan view counts files changed since", async (t) => {
   const f = await session(t);
   const sourceState = () => readSourceState(f.session);
   const revisions = async () => {
@@ -159,23 +159,18 @@ test("the plan's update record: each AI change and plan checked record when and 
   await write(f.copy, "lib/thread.js", "export {};\n");
   assert.deepEqual((await sourceChangesSince(written.source, f.session)).files, ["connected/shared-kit/lib/thread.js", "src/threads.js"]);
   const { revision } = await readWorkPlan(f.context);
-  // plan checked changes nothing in the plan, records that it was checked, and needs the paired revisions and a role that ticks.
-  await assert.rejects(manageWorkPlan(f.context, { operation: "checked", expectedRevision: "0".repeat(64) }, "junior", { sourceState }),
-    { code: "vibe64_work_plan_changed" });
-  await assert.rejects(manageWorkPlan(f.context, { operation: "checked", ...await revisions() }, "user", { sourceState }),
-    { code: "vibe64_work_plan_senior_required" });
-  const checked = await manageWorkPlan(f.context, { operation: "checked", ...await revisions() }, "junior", { sourceState });
-  assert.match(checked.notice, /its marks and Progress stay as they are/u);
+  // plan checked is gone with the plan check: refused, naming why, and it records nothing.
+  await assert.rejects(manageWorkPlan(f.context, { operation: "checked", ...await revisions() }, "junior", { sourceState }),
+    { code: "vibe64_work_plan_checked_removed" });
   assert.equal((await readWorkPlan(f.context)).revision, revision, "the plan is unchanged");
   const mark = await readWorkPlanMark(f.context);
-  assert.equal(mark.how, "checked");
-  assert.ok(Date.parse(mark.at) >= Date.parse(written.at));
-  assert.deepEqual(await sourceChangesSince(mark.source, f.session), { files: [], more: false }, "checked counts as up to date");
-  // The plan view counts what changed since the latest record.
+  assert.deepEqual(mark, written, "the record is still the last write's");
+  // What changed since the latest record grows with the work (the plan view's count of it is kept briefly per record).
   await write(f.source, "src/list.js", "export const list = [];\n");
-  assert.deepEqual(await planChangesSinceMark(f.context), { files: 1, more: false });
+  assert.deepEqual((await sourceChangesSince(mark.source, f.session)).files,
+    ["connected/shared-kit/lib/thread.js", "src/list.js", "src/threads.js"]);
   page = await readWorkPlanPage(f.context);
-  assert.deepEqual([page.current.updatedAt, page.current.updatedHow], [mark.at, "checked"]);
+  assert.deepEqual([page.current.updatedAt, page.current.updatedHow], [mark.at, "updated"]);
   // An unreadable record is refused, never read as current: the plan stays readable with no update time to show.
   const markFile = path.join(f.root, "sessions", "session-1", "plans", "updated.json");
   await writeFile(markFile, "{\"schemaVersion\":1,\"at\":\"later\",\"how\":\"updated\",\"source\":null}\n");
@@ -198,9 +193,10 @@ test("the plan's update record: each AI change and plan checked record when and 
     await chmod(markFile, 0o600);
   }
   await unlink(markFile);
-  // The AI's next change writes a new record.
-  await manageWorkPlan(f.context, { operation: "checked", ...await revisions() }, "junior", { sourceState });
-  assert.equal((await readWorkPlanMark(f.context)).how, "checked");
+  // The AI's next change, Junior's tick, writes a new record.
+  const ticked = (await readWorkPlan(f.context)).text.replace("- [ ] Store", "- [~] Store");
+  await manageWorkPlan(f.context, { operation: "write", text: ticked, ...await revisions() }, "junior", { sourceState });
+  assert.equal((await readWorkPlanMark(f.context)).how, "updated");
   // Archiving the plan drops its record: the next plan starts without one.
   await manageWorkPlan(f.context, { operation: "archive", ...await revisions() }, "senior");
   assert.equal(await readWorkPlanMark(f.context), null);

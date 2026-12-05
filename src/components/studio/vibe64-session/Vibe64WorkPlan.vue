@@ -196,11 +196,6 @@ const sections = computed(() => {
       technical = true;
       continue;
     }
-    // The plan's Passes section follows Technical details but is the person's to read: it stays shown.
-    if (technical && line.passes && planDocument.value === "plan") {
-      flush();
-      technical = false;
-    }
     if (line.checked !== undefined) {
       flush();
       result.push({ technical, checked: line.checked, built: line.built, blocks: parseLongTextReviewBlocks(line.text) });

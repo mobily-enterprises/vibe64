@@ -23,7 +23,6 @@ import { __testables as assistantSelectionTestables, defineVibe64AssistantCapabi
 import { vibe64DriverInputFromRegistry } from "../../packages/vibe64-genesis/src/server/promptContext.js";
 import { assertPagesGuidance } from "../fixtures/pagesGuidanceRules.js";
 import { assertPlanCommandGuidance } from "../fixtures/planCommandGuidanceRules.js";
-import { assistantPassInstructions } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { createConversationRuntime } from "@jskit-ai/assistant-core/server/conversation";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { createService as createTerminalService } from "../../packages/vibe64-terminals/src/server/service.js";
@@ -429,14 +428,14 @@ test("Claude main and temporary chats' composed system guidance tells them about
 // 2026-11-26: the release restarted Claude, which resumed the session's conversation with a freshly built
 // --append-system-prompt holding no plan guidance, and its next turn, a plan's UI pass, carried only its pass
 // instructions: the agent's only plan-command knowledge was earlier turns' guidance, from an older release. The system
-// prompt a resumed conversation's process starts with gives the plan commands' current inputs to every turn after it.
+// prompt a resumed conversation's process starts with gives the plan commands' current inputs to every turn after it,
+// a pass from Passes that carries none of its own included.
 test("a resumed Claude chat's pass turn has the plan commands' current inputs in the system prompt its process starts with", async (t) => {
   const f = await fixture(t);
   const before = await f.provider.sendMessage(f.context, { message: "Work", messageId: "before-release" });
   await f.provider.closeSession(f.context);
   const restarted = createClaudeSessionAgentProvider(f.providerOptions);
-  const pass = { id: "genesis-ui-pass", title: "UI pass", item: "UI pass: the plan's changes", request: "Run the UI pass." };
-  await restarted.sendMessage(f.context, { message: `${assistantPassInstructions(pass)}\n\n${pass.request}`, messageId: "ui-pass" });
+  await restarted.sendMessage(f.context, { message: "UI pass the whole app.", messageId: "ui-pass" });
   const resumed = f.processes.at(-1).options;
   assert.equal(resumed.resume, true);
   assert.equal(resumed.sessionId, before.thread.id);
@@ -3057,7 +3056,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
     await createAssistantRoutingStore({ systemRoot: path.join(f.root, "system") }).write({
       owner: { senior: routedSelection, junior: routedSelection }, nonOwner: {}
     }, 0);
-    await store.writeMetadataValue("test", "assistant_routing", JSON.stringify({ mode: "senior", afterPlan: ["review", "security-pass", "deslop"] }));
+    await store.writeMetadataValue("test", "assistant_routing", JSON.stringify({ mode: "senior" }));
     if (busyGoal) {
       const working = await service.sendAgentMessage("test", { message: "Continue working", messageId: "before-busy-goal" }, options);
       assert.equal(working.delivered, true);
@@ -3158,7 +3157,7 @@ createInterface({ input: process.stdin }).on('line', async line => {
     assert.equal((await store.readConversationLog("test")).some(turn => turn.user?.messageId === canonicalCommand.messageId), false);
     // Save a different role while native acknowledgement is still held. Its
     // next-turn pin must survive the older goal-start completion callback.
-    await store.writeMetadataValue("test", "assistant_routing", JSON.stringify({ mode: "junior", afterPlan: ["review", "security-pass", "deslop"] }));
+    await store.writeMetadataValue("test", "assistant_routing", JSON.stringify({ mode: "junior" }));
     await writeFile(goalAttachmentGate, "hold");
     await rm(goalAcknowledgementGate);
     while (!await store.conversationMessageIdExists("test", canonicalCommand.messageId)) {

@@ -56,7 +56,7 @@ async function planCommand(t, { connected = [], listPasses } = {}) {
   return {
     context, plan, write, handoffs, source,
     // The chat's running request: its turn is working, delivered and accepted unless the fields say otherwise.
-    turn: (fields) => { request = { schemaVersion: 7, messageId: "request-1", turnId: "turn-1", status: "working", delivery: "accepted", ...fields }; },
+    turn: (fields) => { request = { schemaVersion: 8, messageId: "request-1", turnId: "turn-1", status: "working", delivery: "accepted", ...fields }; },
     planText: async () => (await readWorkPlan(context)).text
   };
 }
@@ -92,19 +92,40 @@ test("a conversation turn works on the plan with its chat's role: Senior's in a 
   assert.deepEqual(f.handoffs.map(({ operation }) => operation), ["new", "handoff"]);
 });
 
-test("the plan command's check of a Passes item gives Genesis the session's connected copies' roots and its source as the project root", async t => {
+test("only the plan's Review and Deslop completes a plan through the plan command: Senior's turns and Auto's Senior check of a review Junior did are refused", async t => {
+  const f = await planCommand(t);
+  f.turn({ mode: "senior", resolvedMode: "senior", reason: "implementation", stage: "implementation", workflow: true });
+  await f.write("write", PLAN.replace(/- \[ \]/gu, "- [x]"));
+  const complete = async () => {
+    const read = await f.plan({ operation: "read" });
+    return f.plan({ operation: "complete", expectedRevision: read.revision, expectedProgressRevision: read.progressRevision });
+  };
+  for (const fields of [
+    { mode: "senior", resolvedMode: "senior", reason: "implementation", stage: "implementation", workflow: true },
+    { mode: "senior", resolvedMode: "senior", reason: "conversation", stage: null },
+    // Auto's Senior verifies a review the person had Junior do: a review, but not the plan's.
+    { mode: "auto", resolvedMode: "junior", reason: "review", stage: "review", workflow: true, followup: { messageId: "followup-1" } }
+  ]) {
+    f.turn(fields);
+    await assert.rejects(complete(), { code: "vibe64_work_plan_review_completes" }, JSON.stringify(fields));
+    assert.equal((await readWorkPlan(f.context)).status, "active");
+  }
+  f.turn({ mode: "auto", resolvedMode: "junior", reason: "implementation", stage: "review", workflow: true, planReview: true,
+    planInvolved: true, followup: { messageId: "followup-2" } });
+  await complete();
+  assert.equal((await readWorkPlan(f.context)).status, "completed", "the plan's Review and Deslop completes it");
+});
+
+test("the plan command reads no pass list from Genesis: a plan has no Passes section, so its heading is ordinary plan text", async t => {
   const listed = [];
   const f = await planCommand(t, { connected: ["ui-kit", "billing"], listPasses: async (options) => {
     listed.push(options);
     return { unavailable: null, passes: GENESIS_PASSES, master: GENESIS_MASTER_PASS };
   } });
   f.turn({ mode: "senior", resolvedMode: "senior", reason: "conversation", stage: null });
-  await f.write("write", `${PLAN}\n## Passes\n\n- [ ] Security pass: whole app\n`);
-  assert.match(await f.planText(), /- \[ \] Security pass: whole app/u);
-  // A session's source is its clone's own root, so Genesis takes it as the project root without asking Git.
-  assert.deepEqual(listed, [{ projectRoot: f.source,
-    connectedRoots: ["ui-kit", "billing"].map((name) => path.join(path.dirname(f.source), "connected", name)),
-    rootMode: "directory" }]);
+  await f.write("write", `${PLAN}\n## Passes\n\n- [ ] Not a pass name\n`);
+  assert.match(await f.planText(), /- \[ \] Not a pass name/u, "no pass name is checked");
+  assert.deepEqual(listed, []);
 });
 
 test("a turn that may only read the plan says which turn it is, that it only reads, and how the person gets the change, never the scope refusal", async t => {

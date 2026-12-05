@@ -17,7 +17,7 @@ test("the native JSKIT catalogue exposes bounded conversation contracts without 
   };
   const terminals = {
     async updateTemporaryConversation(sessionId, input) { calls.push({ sessionId, input }); return { ok: true,
-      routingMetadata: { assistant_routing: JSON.stringify({ ...input.assistantRouting, afterPlan: ["review", "security-pass"], afterPlanDeep: [], autoSave: false }),
+      routingMetadata: { assistant_routing: JSON.stringify({ ...input.assistantRouting, autoSave: false }),
         private: "private-native-binding" } }; },
     async readSessionWorkPlan() { return { ok: true, available: true, text: "  Full page 🙂\n", status: "ready", revision: "a".repeat(64),
       built: 2, checked: 1, total: 3, history: [{ id: "b".repeat(64), title: "Earlier", status: "completed", built: 4, checked: 4, total: 4 }],
@@ -36,7 +36,7 @@ test("the native JSKIT catalogue exposes bounded conversation contracts without 
   const sessions = {
     async updateAssistantSelection(sessionId, input) { calls.push({ sessionId, input }); return { ok: true, sessionId, assistantSelection: { engineId: "codex", modelId: "previous-model" }, metadata: {
       // The service saves complete preferences; a request that leaves a choice out keeps its default.
-      assistant_routing: JSON.stringify({ afterPlan: ["review", "security-pass", "data-pass", "quality-pass", "ui-pass", "deslop"], afterPlanDeep: [], autoSave: true, ...input.assistantRouting }),
+      assistant_routing: JSON.stringify({ autoSave: true, ...input.assistantRouting }),
       assistant_routing_request: JSON.stringify({ status: "completed", resolvedMode: "senior" })
     } }; },
     async inspectAssistantAccess() { return { ok: true, currentMode: "junior", canUse: true, purposes: {
@@ -173,17 +173,15 @@ test("the native JSKIT catalogue exposes bounded conversation contracts without 
   assert.equal(changed.ok, true, JSON.stringify(changed));
   assert.equal(changed.result.chatMode, "junior");
   assert.equal(changed.result.routingMode, "senior", "saved preferences must remain separate from the previous request's mode");
-  // Every main-chat mode reports its own passes after a plan and automatic save.
-  assert.deepEqual(changed.result.afterPlanPasses, ["review", "security-pass", "data-pass", "quality-pass", "ui-pass", "deslop"]);
-  assert.deepEqual(changed.result.afterPlanDeepPasses, []);
+  // Every main-chat mode reports its automatic save, and no passes after a plan, which no chat has.
+  assert.equal(changed.result.afterPlanPasses, undefined);
   assert.equal(changed.result.autoSaveEnabled, true);
   const ticked = await execute("vibe64.sessions.assistant-selection.update", { sessionId: "session-1",
-    assistantRouting: { mode: "senior", afterPlan: ["review", "security-pass", "speed-pass"], afterPlanDeep: ["speed-pass"], autoSave: false } });
+    assistantRouting: { mode: "senior", autoSave: false } });
   assert.equal(ticked.ok, true, JSON.stringify(ticked));
   assert.deepEqual(calls.at(-1).input.assistantRouting,
-    { mode: "senior", afterPlan: ["review", "security-pass", "speed-pass"], afterPlanDeep: ["speed-pass"], autoSave: false });
-  assert.deepEqual([ticked.result.afterPlanPasses, ticked.result.afterPlanDeepPasses, ticked.result.autoSaveEnabled],
-    [["review", "security-pass", "speed-pass"], ["speed-pass"], false]);
+    { mode: "senior", autoSave: false });
+  assert.equal(ticked.result.autoSaveEnabled, false);
   assert.equal(changed.result.hasModelOverride, false);
   assert.equal(changed.result.modelId, "previous-model", "changing mode does not claim that the active model changed");
   const access = await execute("vibe64.sessions.assistant-access.inspect", { sessionId: "session-1" });

@@ -10,8 +10,9 @@ import { runSourceCommand } from "@local/vibe64-runtime/server/sourceCommand";
 import { vibe64SharedModes } from "@local/vibe64-execution/server/hostProfile";
 import { passRunsOnlyWhenNamed } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { vibe64Result } from "./terminalShared.js";
-import { readWorkPlan } from "./assistantWorkPlan.js";
-import { listSessionPasses, planPassesView } from "./planPasses.js";
+import { listSessionPasses } from "./planPasses.js";
+import { planReviewCoverage, recordCoveredPasses } from "./planReviewCoverage.js";
+import { sessionAssistantWorking } from "./serviceSessionRecords.js";
 
 /** @typedef {Awaited<ReturnType<typeof listGenesisPasses>>["passes"][number]} GenesisPass */
 /**
@@ -117,18 +118,22 @@ async function countSessionCommits(sourceRoot, since = "") {
 
 /**
  * The chat's Passes list: the passes Genesis offers with when each last completed in this project, the
- * runs Genesis offers for each, the commits since, the order several passes run in, the open plan's
- * passes and their states, why the Genesis serving the project runs none (when it cannot), and the one
- * suggestion the rule picks; and the suggestion's Later and Dismiss.
+ * runs Genesis offers for each, the commits since, the order several passes run in, which of Review and
+ * Deslop a finished plan covered (Mark done), why the Genesis serving the project runs none (when it
+ * cannot), and the one suggestion the rule picks; and the suggestion's Later and Dismiss, and Mark done.
  * Each answers as a route does: a refusal is a failure result, not a thrown error.
  * @param {object} dependencies
  * @param {(sessionId: string) => Promise<{ runtime: { stateRoot: string }, session: object }>} dependencies.sessionContext
+ * @param {(sessionId: string, operation: (context: { runtime: object, session: object }) => Promise<unknown>) => Promise<unknown>}
+ *   dependencies.runSessionWrite Runs Mark done inside the session's agent-write lock, with the session read under it,
+ *   refusing (a 409) while a Save, an Update or another source write holds it.
  * @param {typeof countSessionCommits} [dependencies.countCommits]
  * @param {typeof listGenesisPasses} [dependencies.listPasses]
  * @param {() => number} [dependencies.now]
  */
 function createProjectPasses({
   sessionContext,
+  runSessionWrite,
   countCommits = countSessionCommits,
   listPasses = listGenesisPasses,
   now = Date.now
@@ -162,14 +167,8 @@ function createProjectPasses({
       };
     }));
     const recommended = passRecommendation(passes, now());
-    // The open plan's passes and their states; an unreadable plan or request shows none.
-    const plan = await readWorkPlan({ runtime, session: { sessionId } }).catch(() => null);
-    let request = null;
-    try {
-      request = JSON.parse(session.metadata?.assistant_routing_request || "null");
-    } catch {
-      // An unreadable request runs no pass; the chat says why.
-    }
+    // Review and Deslop a finished plan's Review and Deslop covered exactly: Mark done records them.
+    const coverage = await planReviewCoverage(session, { passes: genesisPasses }).catch(() => ({}));
     // Genesis's Master pass gives the order several passes run in; it is never suggested.
     return {
       ok: true,
@@ -177,9 +176,31 @@ function createProjectPasses({
       unavailable,
       passes,
       master: { passes: master?.passes || [] },
-      plan: planPassesView(plan, request, { passes }),
+      markDone: Object.fromEntries(Object.entries(coverage).map(([id, { covered }]) => [id, covered])),
       recommendation: recommended ? recommended.id : ""
     };
+  }
+
+  /**
+   * Mark done: records Review and Deslop as completed through Genesis when a finished plan's Review and Deslop covered
+   * exactly the changes since their last recorded run (planReviewCoverage.js), refused with the reason before any write
+   * otherwise. The record files change in the session's source, and Save commits them. The proof and the record are
+   * one step under the session's agent-write lock, so no Save or Update moves the source between them, and never while
+   * the AI is at work, which could change the source the proof was just read from.
+   * @param {string} sessionId
+   * @param {{ passIds: string[] }} input
+   */
+  function markPassesDone(sessionId, input) {
+    return vibe64Result(async () => {
+      await runSessionWrite(sessionId, async ({ runtime, session }) => {
+        if (sessionAssistantWorking(session)) {
+          const message = "Wait for the assistant to finish before marking passes done.";
+          throw vibe64Error(message, "vibe64_plan_review_assistant_working", { status: 409 });
+        }
+        await recordCoveredPasses(runtime.store, session, await listSessionPasses(listPasses, session), input.passIds);
+      });
+      return readPasses(sessionId);
+    });
   }
 
   /**
@@ -208,7 +229,8 @@ function createProjectPasses({
 
   return Object.freeze({
     readSessionPasses,
-    changePassRecommendation
+    changePassRecommendation,
+    markPassesDone
   });
 }
 

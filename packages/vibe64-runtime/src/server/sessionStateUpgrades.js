@@ -90,6 +90,39 @@ function planChanges(plans, upgradedPlans) {
   return changes;
 }
 
+// The plan's mark (when the AI last brought it up to date) is neither plan nor progress: no upgrade changes it.
+const PLAN_MARK_FILE = "updated.json";
+
+/**
+ * A plan folder's files for a plan-progress upgrade: the current record and every saved plan, Progress and archive
+ * document (each with when it was written), refusing anything else but the plan's mark.
+ * @param {string} root the folder's `plans` directory
+ * @param {{ inventory: Function, readRegularText: Function }} reader the upgrade's checked directory and file readers
+ * @returns {Promise<{ name: string, text: string, archivedAt?: string }[]>}
+ */
+async function readPlanFolder(root, { inventory, readRegularText }) {
+  const files = [];
+  for (const entry of await inventory(root)) {
+    if (entry.isDirectory()) {
+      if (!["plan", "progress", "archive"].includes(entry.name)) throw new Error("Unknown plan directory. Inspect it before upgrading.");
+      for (const child of await inventory(path.join(root, entry.name))) {
+        if (!child.isFile() || !/^[a-f0-9]{64}\.(md|json)$/u.test(child.name)) {
+          throw new Error("Unknown saved plan document. Inspect it before upgrading.");
+        }
+        const filePath = path.join(root, entry.name, child.name);
+        files.push({ name: entry.name + "/" + child.name, text: await readRegularText(filePath), archivedAt: (await lstat(filePath)).mtime.toISOString() });
+      }
+    } else {
+      if (entry.isFile() && entry.name === PLAN_MARK_FILE) continue;
+      if (!entry.isFile() || !["current.md", "current.json"].includes(entry.name)) {
+        throw new Error("Unknown current plan record. Inspect it before upgrading.");
+      }
+      files.push({ name: entry.name, text: await readRegularText(path.join(root, entry.name)) });
+    }
+  }
+  return files;
+}
+
 /**
  * Prepares the stopped-writer upgrades of the store's session state.
  * @param {object} dependencies
@@ -124,9 +157,10 @@ function createSessionStateUpgrades({
       await inventory(sessionPaths.metadataRoot);
       const metadata = await recordFiles.readMetadataFromPaths(sessionPaths);
       const conversations = [];
-      for (const entry of await inventory(sessionPaths.conversationsRoot)) {
-        if (!entry.isDirectory()) continue;
-        const filePath = path.join(recordFiles.conversationPaths(sessionPaths, entry.name).conversationRoot, "conversation.json");
+      // Each temporary chat's record, where the store keeps it: with the session's trusted records once they moved to
+      // the editor's private state (20261203-trusted-records), in the chat's own folder before.
+      for (const conversationId of await recordFiles.conversationIdsFromPaths(sessionPaths, inventory)) {
+        const filePath = recordFiles.conversationRecordPath(sessionPaths, conversationId);
         const original = await readRegularText(filePath);
         if (original) {
           let record;
@@ -136,16 +170,18 @@ function createSessionStateUpgrades({
             throw new Error(`Invalid temporary conversation record: ${filePath}. Inspect it before upgrading routing.`);
           }
           if (!isPlainObject(record)) throw new Error(`Invalid temporary conversation record: ${filePath}.`);
-          if (record.conversationId !== entry.name) throw new Error(`Temporary conversation identity does not match ${filePath}.`);
+          if (record.conversationId !== conversationId) throw new Error(`Temporary conversation identity does not match ${filePath}.`);
           conversations.push({ filePath, original, record });
         }
       }
+      // Where each chat keeps its plans: Main chat's in the session's folder, each temporary chat's in its own.
+      const chatRoots = [{ conversationId: "", root: sessionPaths.sessionRoot }, ...conversations.map(({ record }) => ({
+        conversationId: record.conversationId,
+        root: recordFiles.conversationPaths(sessionPaths, record.conversationId).conversationRoot
+      }))];
       const plans = [];
       if (includePlans) {
-        for (const scope of [{ conversationId: "", root: sessionPaths.sessionRoot }, ...conversations.map(({ record, filePath }) => ({
-          conversationId: record.conversationId,
-          root: path.dirname(filePath)
-        }))]) {
+        for (const scope of chatRoots) {
           const oldPath = path.join(scope.root, "work-plan", "plan.md");
           const filePath = path.join(scope.root, "plans", "current.md");
           await checkedPath(path.dirname(oldPath), true);
@@ -155,8 +191,31 @@ function createSessionStateUpgrades({
           if (originalOld !== null || original !== null) plans.push({ ...scope, oldPath, filePath, originalOld, original });
         }
       }
+      // Each plan folder's changes come first, so the transform can follow them (a plan's new revision, say) in the
+      // chat's own saved state: { conversationId, changes: [{ name, original, text }] } per changed folder, "" for Main chat.
+      const progressChanges = [];
+      const planProgress = [];
+      if (transformPlanProgress) {
+        for (const scope of chatRoots) {
+          const root = path.join(scope.root, "plans");
+          const files = await readPlanFolder(root, { inventory, readRegularText });
+          const scopeChanges = [];
+          for (const patch of transformPlanProgress(files)) {
+            if (!isPlainObject(patch) || !/^(current\.(md|json)|(archive|plan|progress)\/[a-f0-9]{64}\.(md|json))$/u.test(patch.name) ||
+                !(patch.text === null || typeof patch.text === "string")) {
+              throw new Error("Plan-progress upgrade attempted an unrelated write.");
+            }
+            const original = files.find(file => file.name === patch.name)?.text ?? null;
+            if (original === patch.text) continue;
+            progressChanges.push({ filePath: path.join(root, patch.name), original, contents: patch.text });
+            scopeChanges.push({ name: patch.name, original, text: patch.text });
+          }
+          if (scopeChanges.length) planProgress.push({ conversationId: scope.conversationId, changes: scopeChanges });
+        }
+      }
       const next = await transform({
         sessionId: sessionPaths.sessionId,
+        ...(transformPlanProgress ? { planProgress } : {}),
         metadata: { ...metadata },
         conversations: conversations.map(({ record }) => structuredClone(record)),
         ...(includePlans ? {
@@ -172,49 +231,7 @@ function createSessionStateUpgrades({
         } : {})
       });
       if (!isPlainObject(next)) throw new Error("Routing upgrade transform must return metadata/conversation patches.");
-      const changes = planChanges(plans, next.plans || []);
-      if (transformPlanProgress) {
-        for (const scope of [{ conversationId: "", root: sessionPaths.sessionRoot }, ...conversations.map(({ record, filePath }) => ({
-          conversationId: record.conversationId,
-          root: path.dirname(filePath)
-        }))]) {
-          const root = path.join(scope.root, "plans");
-          const files = [];
-          for (const entry of await inventory(root)) {
-            if (entry.isDirectory()) {
-              if (!["plan", "progress", "archive"].includes(entry.name)) {
-                throw new Error("Unknown plan directory. Inspect it before upgrading.");
-              }
-              for (const child of await inventory(path.join(root, entry.name))) {
-                if (!child.isFile() || !/^[a-f0-9]{64}\.(md|json)$/u.test(child.name)) {
-                  throw new Error("Unknown saved plan document. Inspect it before upgrading.");
-                }
-                const filePath = path.join(root, entry.name, child.name);
-                files.push({
-                  name: entry.name + "/" + child.name,
-                  text: await readRegularText(filePath),
-                  archivedAt: (await lstat(filePath)).mtime.toISOString()
-                });
-              }
-            } else {
-              if (!entry.isFile() || !["current.md", "current.json"].includes(entry.name)) {
-                throw new Error("Unknown current plan record. Inspect it before upgrading.");
-              }
-              files.push({ name: entry.name, text: await readRegularText(path.join(root, entry.name)) });
-            }
-          }
-          for (const patch of transformPlanProgress(files)) {
-            if (!isPlainObject(patch) || !/^(current\.(md|json)|(archive|plan|progress)\/[a-f0-9]{64}\.(md|json))$/u.test(patch.name) ||
-                !(patch.text === null || typeof patch.text === "string")) {
-              throw new Error(
-                "Plan-progress upgrade attempted an unrelated write."
-              );
-            }
-            const original = files.find(file => file.name === patch.name)?.text ?? null;
-            if (original !== patch.text) changes.push({ filePath: path.join(root, patch.name), original, contents: patch.text });
-          }
-        }
-      }
+      const changes = [...planChanges(plans, next.plans || []), ...progressChanges];
       for (const [name, value] of Object.entries(next.metadata || {})) {
         if (!["assistant_routing", "assistant_routing_request", "assistant_routing_goal"].includes(name) || typeof value !== "string") {
           throw new Error("Routing upgrade cannot change unrelated session metadata.");

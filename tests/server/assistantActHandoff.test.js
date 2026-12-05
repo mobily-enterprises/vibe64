@@ -124,7 +124,7 @@ test("a turn that hands its plan request to Senior and its action on too goes to
   assert.equal(f.state().actHandoff, undefined, "the planning turn hands the action on itself once the plan is saved");
 });
 
-test("a plan's pass, a task and the plan check hand nothing on with plan act; Vibe64's note on passes the person asked for may", async () => {
+test("a task and a turn that may act hand nothing on with plan act; a turn that may only answer may", async () => {
   const calls = [];
   const handActionOn = async (_id, input) => { calls.push(input); return { ok: true }; };
   const running = { messageId: "request-1", turnId: "turn-1", status: "working", delivery: "accepted", mode: "auto", resolvedMode: "senior" };
@@ -136,14 +136,12 @@ test("a plan's pass, a task and the plan check hand nothing on with plan act; Vi
     });
   };
   const mayAct = /^Only a turn that may only answer or only plan hands its request on with plan act/u;
-  await refused({ ...running, reason: "review", stage: "pass", pass: { id: "ui-pass" } }, mayAct);
   await refused({ ...running, reason: "review", stage: null, task: "deslop" }, mayAct);
-  await refused({ ...running, reason: "planning", stage: "planning", followup: { planCheck: true } },
-    /^This turn only brings the plan up to date with the turn before it, and hands nothing on: do what its note asks\./u);
+  await refused({ ...running, reason: "review", stage: "review", planReview: true }, mayAct);
   assert.deepEqual(calls, []);
-  // A Senior chat's note on passes it can't run yet is a turn that may only answer.
+  // A Senior chat's turn that may only answer hands its request on.
   const noted = await handActionOver({ sessionId: "session-1", handActionOn,
-    request: { ...running, mode: "senior", reason: "conversation", stage: null, planPassNote: "The plan has no pass left to run." } });
+    request: { ...running, mode: "senior", reason: "conversation", stage: null } });
   assert.equal(noted.handedTo, "implementation");
   assert.deepEqual(calls, [{ messageId: "request-1", turnId: "turn-1" }]);
 });

@@ -40,10 +40,10 @@ test("implementation, Senior's check of the plan and its explicit completion arc
   assert.equal(f.state().stage, "review"); assert.equal(f.state().status, "working");
   assert.equal(f.sends[1].selection.modelId, f.assignments.senior.modelId);
   assert.equal(f.helperCalls(), 1, "Router classifies only the new human request");
-  assert.match(f.sends[1].input.message, /\n\nSenior review of the plan: /u);
-  assert.match(f.sends[1].input.message, /This turn reviews the plan only: run no pass\./u);
-  assert.match(f.sends[1].input.message, /Verify EVERY checklist item outside the plan's Passes section/u, "the check verifies every item");
-  assert.equal(f.sends[1].input.genesisTask, undefined, "Senior's check of the plan is not a review or a pass");
+  assert.match(f.sends[1].input.message, /The plan's Review and Deslop: /u);
+  assert.match(f.sends[1].input.message, /run no other pass\./u);
+  assert.match(f.sends[1].input.message, /Verify EVERY checklist item against the code as it is now/u, "the check verifies every item");
+  assert.equal(f.sends[1].input.genesisTask, "review", "the plan's Review and Deslop renders Genesis's review task");
   assert.deepEqual(started(f), [], "nothing starts automatically before the plan is completed");
   const plan = await readWorkPlan(f.context);
   await manageWorkPlan(f.context, { operation: "complete", expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "review");
@@ -177,7 +177,7 @@ for (const changes of [{ messageId: "foreign" }, { turnId: "old" }, { stage: "pl
 test("Junior cannot complete and Senior native success cannot substitute for explicit plan completion", async t => {
   const f = await fixture(t); await f.service.send("session-1", request, f.context);
   await assert.rejects(report(f, "complete"), /Only Senior/); await finish(f, "handoff");
-  await assert.rejects(report(f, "complete"), /explicitly complete/);
+  await assert.rejects(report(f, "complete"), /complete the plan with the plan helper/);
 });
 
 test("a changed plan after the outcome cannot advance the workflow", async t => {
@@ -215,16 +215,15 @@ for (const blocked of ["goal", "question", "access"]) test(`${blocked} prevents 
 const customOverride = { schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex", modelProviderId: "openai",
   modelId: "gpt-6-astra", variantId: "high", catalogRevision: `sha256:${"a".repeat(64)}` };
 for (const mode of ["senior", "junior", "custom"]) test(`direct ${mode} work ends with its own agent's last turn, without Router or a review turn`, async t => {
-  const f = await savingFixture(t, mode === "custom" ? { mode: "custom", override: customOverride } : { mode });
+  const f = await savingFixture(t, mode === "custom" ? { mode: "custom", override: customOverride } : { mode }, { readyPlan: false });
   const model = mode === "custom" ? customOverride.modelId : f.assignments[mode].modelId;
   await f.service.send("session-1", request, f.context);
   assert.equal(f.state().workflow, true); assert.equal(f.state().stage, "implementation"); assert.equal(f.helperCalls(), 0);
   assert.match(f.sends[0].input.message, /Workflow stage: implementation/);
   assert.equal(f.sends[0].selection.modelId, model);
-  await finish(f, "handoff");
+  await finish(f, "handoff", { involved: false });
   assert.equal(f.state().status, "complete"); assert.equal(f.sends.length, 1);
   assert.equal(f.helperCalls(), 0);
-  assert.equal((await readWorkPlan(f.context)).status, "active", "a plan left active stays for Senior to complete");
   assert.deepEqual(started(f), [AUTO_SAVE_STARTED]); assert.deepEqual(f.saves, [0]);
 });
 
@@ -308,12 +307,7 @@ for (const selected of ["junior", "senior"]) test(`initial ${selected} implement
   await f.configuration.write({ ...configuration, owner: { ...f.assignments, senior: { ...f.assignments.senior, modelId: "gpt-6-sol" } } }, configuration.revision);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.equal(f.helperCalls(), 1);
-  if (selected === "senior") {
-    // Senior completes a plan it implemented itself: no turn follows its own.
-    assert.equal(f.state().status, "complete"); assert.equal(f.sends.length, 1);
-    assert.equal((await readWorkPlan(f.context)).status, "active");
-    return;
-  }
+  // Whoever implemented it, the built plan's finish report starts its Review and Deslop on the Senior captured at admission.
   assert.equal(f.state().stage, "review"); assert.equal(f.sends[1].selection.modelId, "gpt-6-astra");
 });
 
@@ -494,18 +488,22 @@ async function checking(t) {
   return f;
 }
 
-test("a Senior chat executing a plan completes it itself: nothing runs per step or per turn, and Save runs once, last", async t => {
+test("a Senior chat executing a plan reports it finished and its Review and Deslop completes it: nothing runs per step or per turn, and Save runs once, last", async t => {
   const f = await savingFixture(t, { mode: "senior" });
   await publishPlanFixture(f.context, checkedPlan);
   await f.service.send("session-1", request, f.context);
   await finish(f, "continue");
   assert.equal(f.state().stage, "implementation", "a plan step is not the end of the work");
   assert.deepEqual(started(f), [], "nothing starts per step or per turn");
-  await completePlan(f, "senior");
+  await assert.rejects(completePlan(f, "senior"), { code: "vibe64_work_plan_review_completes" }, "Senior's implementation never completes the plan");
+  // complete from the implementation is the plan's finish report: its Review and Deslop follows.
+  await finish(f, "complete");
+  assert.deepEqual([f.state().stage, f.state().planReview, f.sends.length], ["review", true, 3]);
+  await completePlan(f, "review");
   await finish(f, "complete");
   assert.equal(f.state().status, "complete"); assert.equal(await readWorkPlan(f.context), null);
   assert.equal((await planHistory(f.context)).length, 1);
-  assert.equal(f.sends.length, 2, "no review turn follows Senior's own completion");
+  assert.equal(f.sends.length, 3, "nothing follows the Review and Deslop");
   assert.ok(f.sends.every(({ selection }) => selection.modelId === f.assignments.senior.modelId), "Senior does every part");
   assert.equal(f.helperCalls(), 0);
   assert.deepEqual(f.saves, [0], "Save runs once, last"); assert.deepEqual(started(f), [AUTO_SAVE_STARTED]);
@@ -553,8 +551,8 @@ const entry = (messageId, final = "") => ({
 function steeredTail(f, steerId, final) {
   const turnMessage = f.state().followup?.messageId || f.state().messageId;
   transcript(f, [
-    { user: { messageId: turnMessage, text: "Senior reviews the plan." }, assistant: null,
-      messages: [{ role: "user", text: "Senior reviews the plan." }, { role: "commentary", text: "Checking the form." }] },
+    { user: { messageId: turnMessage, text: "Senior reviews and deslops the plan's changes." }, assistant: null,
+      messages: [{ role: "user", text: "Senior reviews and deslops the plan's changes." }, { role: "commentary", text: "Checking the form." }] },
     { user: { messageId: steerId, text: "status?" }, assistant: final ? { role: "assistant", text: final } : null,
       messages: [{ role: "user", text: "status?" }, { role: "commentary", text: "Almost done." },
         ...final ? [{ role: "assistant", text: final }] : []] }
@@ -722,7 +720,7 @@ test("a lesson's work runs no pass and is never saved automatically, whatever it
   // A lesson's runtime is bound to its learner's attempt.
   f.context.runtime.learningScope = { learnerId: "learner-1", attemptId: "attempt-1", noExercise: false };
   await f.service.send("session-1", request, f.context);
-  assert.equal(f.state().workflow, false); assert.equal(f.state().afterPlan, null);
+  assert.equal(f.state().workflow, false); assert.equal(f.state().reviewsPlan, false);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
   assert.equal(f.state().status, "complete"); assert.equal(f.sends.length, 1);
   assert.deepEqual(started(f), []); assert.deepEqual(f.saves, []);
@@ -740,21 +738,22 @@ test("with automatic save off, finished work is not saved", async t => {
   assert.doesNotMatch(f.sends[0].input.message, /saved automatically/);
 });
 
-test("Deslop typed in Main chat runs as a small plan's one pass, and generated Junior work runs no pass", async t => {
+test("Deslop typed in Main chat runs as a request of its own, never a plan, and generated Junior work reviews no plan", async t => {
   const f = await fixture(t, { mode: "senior" }, { readyPlan: false });
   await f.service.send("session-1", { ...request, messageId: "deslop", message: "Deslop" }, f.context);
-  assert.deepEqual([f.state().stage, f.state().pass?.title], ["pass", "Deslop"]);
-  assert.match((await readWorkPlan(f.context)).text, /^# Passes: Deslop, /mu);
+  assert.deepEqual([f.state().task, f.state().stage, f.state().resolvedMode], ["deslop", null, "senior"]);
+  assert.equal(await readWorkPlan(f.context), null, "no plan is made for it");
   await f.service.afterTurn("session-1", end(f.state()), f.context);
+  assert.equal(f.sends.length, 1, "nothing follows it");
   await f.service.send("session-1", { ...request, messageId: "generated" }, { ...f.context, purpose: "junior" });
-  assert.equal(f.state().workflow, false); assert.equal(f.state().afterPlan, null);
+  assert.equal(f.state().workflow, false); assert.equal(f.state().reviewsPlan, false);
 });
 
 // How a turn is told to end: Auto's Junior implementing a plan says the work
 // continues after it, since Senior reviews the plan; every other
 // workflow turn ends normally.
 const CONTINUES = "When you report continue or handoff, this piece of work continues automatically after your turn: end your final reply with what you changed and what you verified, and don't use it to ask the person to try, publish or deploy the work or to offer next steps.";
-const SAVE_ON = "Vibe64 saves this work automatically once it is finished, after any Senior review of the plan and the plan's passes. Before then, save each finished and checked stage of a plan, or a finished piece of work, yourself with `vibe64-helper session save`, never mid-edit, running `vibe64-helper session update` first when session status says this session is behind; once it has saved, tell the other sessions you are working with, so they update before building on the old code. After your complete reply, say what you saved or that the work will be saved automatically, as a note that never replaces the reply, since the person reads only your final response; never ask the person to press Save.";
+const SAVE_ON = "Vibe64 saves this work automatically once it is finished, after the plan's Review and Deslop. Before then, save each finished and checked stage of a plan, or a finished piece of work, yourself with `vibe64-helper session save`, never mid-edit, running `vibe64-helper session update` first when session status says this session is behind; once it has saved, tell the other sessions you are working with, so they update before building on the old code. After your complete reply, say what you saved or that the work will be saved automatically, as a note that never replaces the reply, since the person reads only your final response; never ask the person to press Save.";
 const SAVE_OFF = "This chat's settings turn automatic save off: the person saves finished work with the Save button, and `vibe64-helper session save` refuses in this chat.";
 const continues = f => f.sends.map(({ input }) => input.message.includes(CONTINUES));
 const withMode = (mode, settings) => ({ ...(mode === "custom" ? { override: customOverride } : {}), mode, ...settings });
@@ -773,22 +772,33 @@ test("in Auto, Junior's implementation of a plan says the work continues, and Se
   await completePlan(f);
   await finish(f, "complete");
   assert.equal(f.state().status, "complete"); assert.deepEqual(f.saves, [0]);
-  assert.deepEqual(continues(f), [true, true, false, true, false], "Junior's turns go on; Senior's checks end the work normally");
+  assert.deepEqual(continues(f), [true, true, false, true, false], "Junior's turns go on; the plan's Review and Deslop ends the work normally");
   for (const { input } of f.sends) {
+    // The plan's Review and Deslop keeps Genesis's requests last: its save line comes before them.
+    if (input.displayMessage === "Senior reviews and deslops the plan's changes.") {
+      assert.ok(input.message.includes(`\n${SAVE_ON}`) && input.message.endsWith("Deslop the whole app."), "Genesis's requests stay last");
+      continue;
+    }
     assert.ok(input.message.endsWith(`\n${SAVE_ON}`), "the save line stays last");
     if (input.message.includes(CONTINUES)) assert.ok(input.message.endsWith(`\n${CONTINUES}\n${SAVE_ON}`), "the work goes on, then it is saved");
   }
 });
 
-for (const mode of ["auto", "senior", "junior", "custom"]) test(`in ${mode}, work without a plan, and a direct chat's work on one, ends with its only turn, whatever Save says`, async t => {
+for (const mode of ["auto", "senior", "junior", "custom"]) test(`in ${mode}, work without a plan ends with its only turn, and a direct chat's built plan goes to its Review and Deslop, whatever Save says`, async t => {
   for (const plan of mode === "auto" ? [false] : [false, true]) for (const autoSave of [true, false]) {
     const f = await savingFixture(t, withMode(mode, { autoSave }), { readyPlan: plan });
     await f.service.send("session-1", request, f.context);
     await finish(f, "handoff", { involved: plan });
+    assert.deepEqual(continues(f).slice(0, 1), [false]);
+    assert.ok(f.sends[0].input.message.endsWith(`\n${autoSave ? SAVE_ON : SAVE_OFF}`), `plan ${plan}, save ${autoSave}`);
+    if (plan) {
+      // The built plan's finish report starts its one Review and Deslop; nothing is saved before it completes the plan.
+      assert.deepEqual([f.state().stage, f.state().planReview, f.state().status, f.sends.length], ["review", true, "working", 2], `save ${autoSave}`);
+      assert.deepEqual(f.saves, []);
+      continue;
+    }
     assert.equal(f.state().status, "complete", `plan ${plan}, save ${autoSave}`);
     assert.deepEqual(f.saves, autoSave ? [0] : []);
-    assert.deepEqual(continues(f), [false]);
-    assert.ok(f.sends[0].input.message.endsWith(`\n${autoSave ? SAVE_ON : SAVE_OFF}`), `plan ${plan}, save ${autoSave}`);
   }
 });
 
@@ -922,7 +932,7 @@ test("in Auto, Junior's refused Plan content write goes to no one: it hears how 
   assert.deepEqual(handoffs, [], "a slip while ticking marks derails nothing");
   await finish(f, "handoff");
   assert.equal(f.state().stage, "review", "Junior's implementation goes on to Senior's check as before");
-  assert.equal(f.sends.length, 2); assert.equal(f.sends[1].input.displayMessage, "Senior reviews the plan.");
+  assert.equal(f.sends.length, 2); assert.equal(f.sends[1].input.displayMessage, "Senior reviews and deslops the plan's changes.");
 });
 
 test("a stopped turn hands its refused plan to no one", async t => {

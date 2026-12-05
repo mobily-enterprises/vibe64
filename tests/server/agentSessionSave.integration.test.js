@@ -34,7 +34,6 @@ import { readSourceState } from "../../packages/vibe64-terminals/src/server/plan
 
 const execFileAsync = promisify(execFile);
 const PERSON = { id: "person-1" };
-const AFTER_PLAN = ["review", "security-pass", "data-pass", "quality-pass", "ui-pass", "deslop"];
 // Save and Update run Git and a few managed jobs on small repositories; far past that, one waits for something it
 // must not wait for.
 const BOUND_MS = 60_000;
@@ -99,7 +98,7 @@ async function twoSessions(t, { first = "alpha", sessionAgent = {} } = {}) {
   for (const sessionId of [first, "beta"]) {
     await records.createSession({ metadata: {}, runtimeKind: "genesis", sessionId });
     const metadata = {
-      assistant_routing: JSON.stringify({ mode: "auto", afterPlan: AFTER_PLAN, afterPlanDeep: [], autoSave: true }),
+      assistant_routing: JSON.stringify({ mode: "auto", autoSave: true }),
       assistant_routing_request: JSON.stringify({ submittedBy: PERSON }),
       label: sessionId === first ? "Passes" : "Inbox"
     };
@@ -357,7 +356,7 @@ test("while automatic save is off the command saves nothing, through the real Sa
   const p = await twoSessions(t);
   const { alpha } = p.sessions;
   const initial = await p.canonical("main");
-  alpha.metadata.assistant_routing = JSON.stringify({ mode: "auto", afterPlan: AFTER_PLAN, afterPlanDeep: [], autoSave: false });
+  alpha.metadata.assistant_routing = JSON.stringify({ mode: "auto", autoSave: false });
   await writeFile(path.join(alpha.sourcePath, "feature.txt"), "unsaved\n");
   alpha.agentRuns = [{ active: true }];
 

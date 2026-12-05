@@ -62,8 +62,7 @@ function routingFacts(metadata) {
           messageId: text(request.followup.messageId),
           planRevision: text(request.followup.planRevision),
           step: text(request.followup.displayMessage),
-          resume: flag(request.followup.resume),
-          planCheck: flag(request.followup.planCheck)
+          resume: flag(request.followup.resume)
         }
       : null,
     engineId: text(request.workflowEngineId),

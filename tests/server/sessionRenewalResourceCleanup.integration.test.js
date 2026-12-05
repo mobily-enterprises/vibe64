@@ -2,7 +2,9 @@ import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { accessSync, constants as fsConstants, mkdtempSync } from "node:fs";
+import { mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { Readable } from "node:stream";
@@ -77,6 +79,35 @@ import {
   withTemporaryRoot,
   projectServiceCollaborators
 } from "./vibe64TestHelpers.js";
+
+// The file's own host, in its own process: its home, state and system and projects roots are below a temporary folder
+// of its own, never the shell's (a Vibe64 session's VIBE64_PROJECTS_ROOT, or the person's ~/.local/state/vibe64), and
+// go with it. withTemporaryRoot gives each test a home of its own and restores this one, even while a test that ran
+// out of time still works.
+const HOST_ROOT = mkdtempSync(path.join(os.tmpdir(), "v64-renewal-resources-"));
+Object.assign(process.env, {
+  HOME: HOST_ROOT,
+  VIBE64_PROJECTS_ROOT: path.join(HOST_ROOT, "projects"),
+  VIBE64_SYSTEM_ROOT: path.join(HOST_ROOT, "system")
+});
+// The default state folder is below the home a test is given.
+delete process.env.XDG_STATE_HOME;
+test.after(() => rm(HOST_ROOT, { force: true, maxRetries: 10, recursive: true, retryDelay: 20 }));
+
+// The Git on this process's PATH. Each harness's runtime packs hold it as their Git pack, as a host's packs do: with
+// packs and none for Git, session Git is found only in the system folders, and a host whose only Git is a pack (a
+// Vibe64 workspace has none in /usr/bin) failed every renewal at its first Git command.
+const HOST_GIT = String(process.env.PATH || "").split(path.delimiter).filter(Boolean)
+  .map((directory) => path.join(directory, "git"))
+  .find((candidate) => {
+    try {
+      accessSync(candidate, fsConstants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+assert.ok(HOST_GIT, "These tests run Git, and no git is on PATH.");
 
 // The server configures the Studio project context before any feature reads it.
 configureStudioProjectContext({ env: process.env });
@@ -471,7 +502,10 @@ async function renewalHarness(targetRoot, {
     VIBE64_CODEX_ATTACHMENTS_ROOT: attachmentRoot,
     VIBE64_RUNTIME_NAMESPACE: `renewal-resource-${randomUUID()}`
   };
-  configureVibe64Host({ runtimePackRoot: path.join(targetRoot, "runtime-packs") });
+  const runtimePackRoot = path.join(targetRoot, "runtime-packs");
+  await mkdir(path.join(runtimePackRoot, "git", "bin"), { recursive: true });
+  await symlink(HOST_GIT, path.join(runtimePackRoot, "git", "bin", "git"));
+  configureVibe64Host({ runtimePackRoot });
   const codexToolHomeSource = path.join(targetRoot, "codex-tool-home");
   await mkdir(path.join(codexToolHomeSource, ".codex"), { recursive: true });
   await writeFile(
@@ -598,7 +632,7 @@ async function renewalHarness(targetRoot, {
       assert.equal(session.sessionId, predecessorId);
       assert.equal(session.metadata.assistant_selection, serializeVibe64AssistantSelection(ASSISTANT_SELECTION));
       assert.deepEqual(vibe64User, { id: "resource-proof-owner", name: "Resource proof owner" });
-      return { assistantSelection: ASSISTANT_SELECTION, assistantRouting: { mode: "senior", afterPlan: ["review", "security-pass"], afterPlanDeep: [], autoSave: true } };
+      return { assistantSelection: ASSISTANT_SELECTION, assistantRouting: { mode: "senior", autoSave: true } };
     },
     setupRunner: {
       isRunning() {

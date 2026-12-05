@@ -3117,9 +3117,71 @@ managed host `sessionEscapesHost.unit.test.js`
 Putting the release before back after this upgrade: it does not start (the
 ledger is newer, or records this upgrade begun).
 
+## A plan's one automatic step (`20261205-plan-review-only`)
+
+Nothing runs by itself at the end of a turn now, and no pass ever does. A
+plan's steps are Implementation, Review and Deslop, and Completed: once the
+implementing turn reports every item built, Vibe64 starts the plan's Review and
+Deslop, one Senior turn, and that is the only step it starts by itself. Chats
+have no After a plan passes, plans have no `## Passes` section, and the plan
+check and the `pass` stage are gone. The owner is Terminals'
+`planReviewOnlyUpgrade.js`, supplied by the candidate CLI; the script refuses
+to run without it.
+
+Through the stopped session store and the same verified backup publisher as
+`20261123-passes-in-plans`, it converts main chat's and each temporary chat's
+saved preferences and routing request, and a pending renewal's successor. A
+temporary chat's record is read where the store keeps it: with the session's
+trusted records in the editor's private state once `20261203-trusted-records`
+moved them, in the chat's own folder before (an archive from an earlier
+release); its plan folder stays in the chat's own folder.
+
+- Saved chat preferences (`assistant_routing`) lose `afterPlan` and
+  `afterPlanDeep`; the mode, `autoSave` and a Custom model stay.
+- Every saved routing request (`assistant_routing_request`) moves from schema
+  version 7 to 8: `pass`, `reviewPass`, `passReply`, `planPassNote` and
+  `planCheck` are dropped, and `afterPlan` becomes `reviewsPlan` (whether the
+  request's turn may report its plan finished). Senior's review of a plan
+  becomes the plan's Review and Deslop (`planReview: true`). A request at a
+  plan's pass (`stage: "pass"`) is marked complete and stopped, its follow-up
+  removed; any other unsent step that no longer exists (the plan check, a
+  review prepared with its Review pass) is removed and the request waits for
+  the person's Continue, which prepares the step anew. Outside a plan's pass,
+  an uncertain or sending delivery keeps its follow-up for its receipt check. Nothing is replayed.
+- The current plan, when active, loses its `## Passes` section (fenced code
+  aside): the new plan document is written beside the old one and
+  `current.json` points at it, Progress unchanged. Completed and archived plans
+  stay exactly as they are. The new document has a new revision (its SHA-256),
+  so the same chat's saved routing request follows it: every value in that
+  request naming the old revision (`input.planRevision`, `workPlan.revision`,
+  `followup.planRevision`, `outcome.planRevision`,
+  `planAwaitsApproval.revision`) names the new one, written in the same
+  backed-up change as the plan. Otherwise Continue on a waiting step would find
+  the plan changed and refuse with "The retained plan changed". The session
+  store runs the plan-folder transform before the routing transform and hands
+  it each changed folder's changes (`planProgress`), from which the upgrade
+  reads the old and new `current.json`. A revision of any other plan is left
+  as saved.
+
+A chat mode without the two fields, a request already at version 8 and a plan
+without the section are current and left alone, so a retry changes nothing. An
+unreadable or unknown chat mode, a request at any other version, or a current
+plan whose document is missing, changed or over 256 KiB stops the upgrade
+before anything is written. Without the upgrade, a saved chat mode still
+holding `afterPlan` or `afterPlanDeep` refuses with
+`vibe64_assistant_routing_upgrade_required` (a chat mode sent with them, with
+`vibe64_assistant_after_plan_retired`), and a request at another version with
+`vibe64_assistant_workflow_upgrade_required`; there is no lazy backfill. The session metadata `plan_review_coverage` (the
+commit the plan's Review and Deslop started from, the clean commit it left or,
+left unsaved, the tree of the files it left, and
+which of Review and Deslop were already recorded from it, from which Vibe64
+proves it may record Review and Deslop in Genesis; cleared once both are) is
+new and optional: without it nothing is recorded, so no upgrade writes one. Focused
+evidence: `planReviewOnlyUpgrade.unit.test.js` and `stateUpgrades.unit.test.js`.
+
 ## Auto plan handoff (no upgrade)
 
-The saved Auto request (`assistant_routing_request`, schema version 7) may hold
+The saved Auto request (`assistant_routing_request`, schema version 8) may hold
 an optional `planHandoff`: `{turnId, role, reason, operation}`. Only the plan
 command writes it: when Junior in Auto runs `vibe64-helper plan handoff`, or
 when it refuses a running Auto turn a plan change only Senior may make. It
@@ -3132,7 +3194,7 @@ evidence: `assistantWorkflow.test.js`.
 
 ## Auto act handoff (no upgrade)
 
-The saved routing request (`assistant_routing_request`, schema version 7) may
+The saved routing request (`assistant_routing_request`, schema version 8) may
 hold an optional `actHandoff`: `{turnId, role, reason}`. Only the plan command
 writes it, when a running turn that may only answer (reason `conversation`) or
 only plan (Auto's planning stage) runs `vibe64-helper plan act`. Only the turn it
@@ -3146,15 +3208,16 @@ means no handoff. Focused evidence: `assistantActHandoff.test.js`.
 ## Owed automatic steps (no upgrade)
 
 A saved routing request's prepared follow-up (`assistant_routing_request`,
-schema version 7, its `followup`) may hold two optional fields, both written
+schema version 8, its `followup`) may hold two optional fields, both written
 only by new writes. `lastUserMessageId` is the conversation's latest user
 message when the step was prepared, after which any message is one the
-conversation gained since. `owed: true` marks a step whose delivery another turn
-or message came before (refused with `vibe64_assistant_routing_turn_active`,
-`vibe64_assistant_routing_question_pending` or
-`vibe64_assistant_routing_continuation_changed`): the request waits with its
-step unsent, and the server decides it again when a turn ends, or at its
-recovery when an earlier server left it (`assistantRoutingOwedSteps.js`).
+conversation gained since. `owed: true` marks a step a planned restart paused,
+a restart cut off or its AI account refused: the request waits with its step
+unsent, and the server decides it again once, when the restart window ends, at
+its recovery when an earlier server left it, or once an AI account the person
+can use is set, never at a later turn's end (`assistantRoutingOwedSteps.js`). A
+step any other turn or message came before is not owed: it waits for the
+person's Continue.
 
 Absence keeps the earlier behavior: a follow-up without `owed` is never started
 by itself, and one without `lastUserMessageId` is held for the person's Continue
@@ -3162,7 +3225,8 @@ rather than decided automatically, since what came after it is not known. No
 existing record is transformed or backfilled, so no numbered upgrade was
 needed. A step that was attempted (`attemptedMessageId`) is never owed, so
 nothing is sent twice. Focused evidence:
-`assistantPlanReviewOvertaken.test.js`.
+`assistantOwedStepStop.unit.test.js` and `plannedRestartResume.unit.test.js`.
+
 
 ## Held Main chat messages (no upgrade)
 

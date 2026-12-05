@@ -72,7 +72,7 @@ async function plantSession(root) {
   await store.writeConversationAssistantMessage(SESSION, { messageId: "a-1", text: `Set it to ${PLANTED.envValue}, done.` });
 
   await store.writeMetadataValue(SESSION, "assistant_routing_request", JSON.stringify({
-    schemaVersion: 7,
+    schemaVersion: 8,
     messageId: "m-1",
     mode: "auto",
     resolvedMode: "senior",

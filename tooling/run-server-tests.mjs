@@ -4,7 +4,7 @@ import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
-import { withHostPathGuard, withPreload, withSkippedDiskFlush, withTestAppEnvironment } from "./run-targeted-tests.mjs";
+import { withHostPathGuard, withoutHostSession, withPreload, withSkippedDiskFlush, withTestAppEnvironment } from "./run-targeted-tests.mjs";
 import { loadTimeBudgets } from "./test-time-budgets.mjs";
 import { testConcurrency } from "@jskit-ai/jskit-catalog/test-budget";
 
@@ -54,7 +54,7 @@ export function serverTestRun(env = process.env, budgets = loadTimeBudgets("serv
       ...(files.length ? files : [SERVER_TEST_FILES])
     ],
     deadlineMs: budgets.wallMs,
-    env: withPreload(withSkippedDiskFlush(withHostPathGuard(withTestAppEnvironment(env))), REPORT_BLOCKING_STDOUT)
+    env: withPreload(withSkippedDiskFlush(withHostPathGuard(withTestAppEnvironment(withoutHostSession(env)))), REPORT_BLOCKING_STDOUT)
   };
 }
 

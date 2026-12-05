@@ -31,7 +31,6 @@ import {
   assistantGoalIsActive,
   assistantWorkflowStateIsSupported,
   assistantWorkflowRole,
-  assistantPlanPass,
   assistantWorkflowMessageIds,
   assistantRoutingStatusLabel,
   assistantRoutingRequestCanBeReplaced,
@@ -45,16 +44,10 @@ import {
   uiPassRequest
 } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import {
-  AFTER_PLAN_DEFAULT_PASSES,
-  AFTER_PLAN_MANDATORY_PASSES,
   ASSISTANT_FINISHING_DEFAULTS,
   ASSISTANT_NO_FINISHING,
-  ASSISTANT_PLAN_COMPLETION_MESSAGE,
-  afterPlanChoiceProblem,
   assistantAutoSaveNotice,
-  assistantPassInstructions,
-  assistantPlanCompletionFollows,
-  planPassNotice
+  assistantPlanReviewMessage
 } from "@local/vibe64-runtime/shared/assistantFinishing";
 import {
   __testables as routingAssignmentsTestables,
@@ -385,30 +378,29 @@ test("explicit closure by scope reduction is Senior's implementation, verified b
   assert.match(coding, /record the exact deferred requirement and its agreed timing/);
   assert.match(coding, /before removing it from Plan's current acceptance scope/);
   assert.match(coding, /Preserve completed implementation evidence and do not perform deferred work/);
-  // No finishing turn follows: Senior verifies the reduced scope itself before completing the plan.
-  assert.match(coding, /verify every item outside its Passes section and full-tick it; then, when the plan has Passes items, leave it active and report complete with the plan's revisions: Vibe64 then runs them; otherwise complete the plan yourself with the plan helper\. Leave it active with the gaps in Progress while any remain/);
+  // Senior reports the plan finished once every item is built; the plan's Review and Deslop then completes it.
+  assert.match(coding, /once every item is built, report handoff with the plan's revisions: Vibe64 then runs the plan's Review and Deslop, one Senior turn that completes it/);
 
 });
 
 test("workflow instructions delegate outcomes to the admitted agent and retain rework of a plan", () => {
   const prompt = assistantWorkflowInstructions({ mode: "auto", stage: "review" });
   assert.match(prompt, /continue, handoff, wait, or complete/);
-  assert.match(prompt, /During Senior's review of a plan, handoff returns substantial necessary rework to Junior/);
+  assert.match(prompt, /During the plan's Review and Deslop, handoff returns substantial necessary rework to Junior/);
   assert.match(prompt, /explicit Stop/iu);
-  assert.match(prompt, /first verify every item outside its Passes section and full-tick it, and, when your review runs the plan's Review pass, full-tick that Review item too; when the plan has Passes items, leave it active/);
-  assert.match(prompt, /Do not archive the plan: once your turn ends, Vibe64 runs the plan's Passes items, each in its own turn, then completes and archives the plan/);
-  assert.match(prompt, /Never start Deslop, a UI pass or another pass on your own/);
-  // A direct chat's agent ends its own work; only a plan Senior has reviewed runs its passes.
+  assert.match(prompt, /Only the plan's Review and Deslop completes a plan/);
+  assert.match(prompt, /Never archive the plan yourself/);
+  assert.match(prompt, /Never start a pass on your own: Vibe64 runs only the plan's Review and Deslop, and other passes run when the person starts them/);
+  assert.doesNotMatch(prompt, /Passes items|plan's passes/u);
+  // A direct chat's agent ends its own work, except that a plan it reports finished goes on to the plan's Review and Deslop.
   const direct = assistantWorkflowInstructions({ mode: "junior", stage: "implementation" });
   assert.match(direct, /continue, handoff, wait, or complete/);
-  assert.match(direct, /Junior and Custom never complete a plan/);
-  // Only a Senior chat's turn in Main chat's own requests is told it starts a plan's passes; a Junior chat's never does.
-  assert.match(direct, /Your turns never start a plan's passes: they run in Main chat, once Senior has reviewed the plan in Auto or a Senior chat/);
-  assert.doesNotMatch(direct, /Vibe64 runs its Passes items/);
-  for (const [state, told] of [[{ mode: "senior", resolvedMode: "senior", afterPlan: {} }, true], [{ mode: "senior", resolvedMode: "senior", afterPlan: null }, false],
-    [{ mode: "custom", resolvedMode: "custom", afterPlan: {} }, false]]) {
-    assert.equal(/having full-ticked every item outside a plan's Passes or reported complete on a plan already there, Vibe64 runs its Passes items/u
-      .test(assistantWorkflowInstructions({ ...state, stage: "implementation" })), told, JSON.stringify(state));
+  assert.match(direct, /Outside it nobody completes a plan/);
+  for (const [state, told] of [[{ mode: "senior", resolvedMode: "senior", reviewsPlan: true }, true],
+    [{ mode: "junior", resolvedMode: "junior", reviewsPlan: true }, true], [{ mode: "senior", resolvedMode: "senior", reviewsPlan: false }, false]]) {
+    const text = assistantWorkflowInstructions({ ...state, stage: "implementation" });
+    assert.equal(/goes on to the plan's Review and Deslop, one Senior turn that completes it/u.test(text), told, JSON.stringify(state));
+    assert.equal(/the person's Continue starts it once the plan is finished/u.test(text), !told, JSON.stringify(state));
   }
   assert.doesNotMatch(direct, /Senior review back to Junior|in one more turn|Automatic (Review|Deslop)/);
   assert.match(assistantWorkflowInstructions({ mode: "senior", stage: "implementation" }), /handoff reports the requested work finished and changed files; the work then ends\./);
@@ -424,7 +416,7 @@ test("every turn that reports an outcome is told the person sees only its final 
   }
 });
 
-const SAVE_ON = "Vibe64 saves this work automatically once it is finished, after any Senior review of the plan and the plan's passes. Before then, save each finished and checked stage of a plan, or a finished piece of work, yourself with `vibe64-helper session save`, never mid-edit, running `vibe64-helper session update` first when session status says this session is behind; once it has saved, tell the other sessions you are working with, so they update before building on the old code. After your complete reply, say what you saved or that the work will be saved automatically, as a note that never replaces the reply, since the person reads only your final response; never ask the person to press Save.";
+const SAVE_ON = "Vibe64 saves this work automatically once it is finished, after the plan's Review and Deslop. Before then, save each finished and checked stage of a plan, or a finished piece of work, yourself with `vibe64-helper session save`, never mid-edit, running `vibe64-helper session update` first when session status says this session is behind; once it has saved, tell the other sessions you are working with, so they update before building on the old code. After your complete reply, say what you saved or that the work will be saved automatically, as a note that never replaces the reply, since the person reads only your final response; never ask the person to press Save.";
 const SAVE_OFF = "This chat's settings turn automatic save off: the person saves finished work with the Save button, and `vibe64-helper session save` refuses in this chat.";
 
 test("workflow instructions say what happens with saving, as the chat's Automatically save changes switch decides", () => {
@@ -441,7 +433,7 @@ test("workflow instructions say what happens with saving, as the chat's Automati
   const planning = assistantWorkflowInstructions({ mode: "auto", stage: "planning", workflow: false }, { autoSave: true });
   assert.ok(!planning.includes(SAVE_ON) && !planning.includes(SAVE_OFF));
   // The instruction and the save itself read the same switch.
-  const metadata = (saved) => ({ assistant_routing: JSON.stringify({ mode: "senior", afterPlan: ["review", "security-pass"], ...saved }) });
+  const metadata = (saved) => ({ assistant_routing: JSON.stringify({ mode: "senior", ...saved }) });
   assert.equal(savesAutomatically(metadata({ autoSave: true })), true);
   assert.equal(savesAutomatically(metadata({ autoSave: false })), false);
   assert.equal(savesAutomatically({}), false, "a chat with no saved preferences runs no workflow to save");
@@ -449,7 +441,7 @@ test("workflow instructions say what happens with saving, as the chat's Automati
     "unreadable preferences save nothing");
 });
 
-test("only Auto's Junior implementing a plan is told the work continues, since Senior's check of the plan follows; every other turn ends normally", () => {
+test("only Auto's Junior implementing a plan is told the work continues, since the plan's Review and Deslop follows; every other turn ends normally", () => {
   const continues = "When you report continue or handoff, this piece of work continues automatically after your turn: end your final reply with what you changed and what you verified, and don't use it to ask the person to try, publish or deploy the work or to offer next steps.";
   const save = (autoSave) => autoSave ? SAVE_ON : SAVE_OFF;
   for (const mode of ["auto", "senior", "junior", "custom"]) for (const resolvedMode of ["junior", "senior"]) for (const planInvolved of [true, false]) {
@@ -457,11 +449,10 @@ test("only Auto's Junior implementing a plan is told the work continues, since S
       const state = { mode, resolvedMode, planInvolved, workflow: true };
       const label = `${mode} ${resolvedMode} plan ${planInvolved} save ${autoSave}`;
       const follows = mode === "auto" && resolvedMode === "junior" && planInvolved;
-      assert.equal(assistantPlanCompletionFollows({ ...state, stage: "implementation" }), follows, label);
       const implementation = assistantWorkflowInstructions({ ...state, stage: "implementation" }, { autoSave });
       assert.ok(implementation.endsWith(follows ? `\n${continues}\n${save(autoSave)}` : `\n${save(autoSave)}`), label);
       assert.equal(implementation.split(continues).length - 1, follows ? 1 : 0, label);
-      // Senior's check of the plan ends its turn's work; the plan's passes follow in their own turns.
+      // The plan's Review and Deslop ends its turn's work; nothing follows it but the save.
       const check = assistantWorkflowInstructions({ ...state, stage: "review" }, { autoSave });
       assert.ok(check.endsWith(`\n${save(autoSave)}`) && !check.includes(continues), label);
     }
@@ -505,10 +496,10 @@ test("task intent sets permissions independently of the selected role", () => {
   assert.ok(assistantModePrompt("ui_pass", text).endsWith(text));
 });
 
-test("a pass turn's scope takes in the session's connected copies, each named, and its reply says which it covered; no other turn's does", () => {
+test("a pass turn's scope, and the plan's Review and Deslop's, takes in the session's connected copies, each named, and its reply says which it covered; no other turn's does", () => {
   const request = "Run the UI pass on the whole app.";
   const connected = ["ui-kit", "billing"];
-  // A plan's pass is its purpose's own turn; a pass the person starts keeps Senior's role with the pass as intent.
+  // A pass is its purpose's own turn; a pass the person starts keeps Senior's role with the pass as intent.
   for (const [mode, intent] of [["pass", "pass"], ["ui_pass", "ui_pass"], ["senior", "ui_pass"], ["senior", "deslop"], ["deslop", ""]]) {
     const prompt = assistantModePrompt(mode, request, { intent, connected });
     assert.match(prompt, /This app is built from this repository and its connected repositories, this session's own copies at `\.\.\/connected\/ui-kit` and `\.\.\/connected\/billing`, which you edit like this source and Save covers\./u, `${mode} ${intent}`);
@@ -516,6 +507,9 @@ test("a pass turn's scope takes in the session's connected copies, each named, a
     assert.ok(prompt.endsWith(`\n\n${request}`), "Genesis's request stays the message's last paragraph");
   }
   assert.match(assistantModePrompt("pass", request, { intent: "pass", connected: ["ui-kit"] }), /own copies at `\.\.\/connected\/ui-kit`, which/u);
+  // The plan's Review and Deslop is Senior's review turn that runs Genesis's Review and Deslop: its scope takes them in too.
+  assert.match(assistantModePrompt("senior", request, { intent: "review", connected, runsPass: true }),
+    /its connected repositories, this session's own copies at `\.\.\/connected\/ui-kit` and `\.\.\/connected\/billing`, which you edit like this source and Save covers\./u);
   for (const [mode, intent] of [["senior", "implementation"], ["senior", "planning"], ["review", ""], ["senior", "checks"], ["senior", ""]]) {
     assert.doesNotMatch(assistantModePrompt(mode, request, { intent, connected }), /connected repositories/u, `${mode} ${intent}`);
   }
@@ -856,74 +850,48 @@ test("old routing snapshots and chat preferences require the state upgrade", () 
   }
   assert.throws(() => assistantRoutingPreferences({ mode: "senior", workflowEngineId: "codex" }),
     (error) => error.code === "vibe64_assistant_routing_upgrade_required");
-  assert.deepEqual(assistantRoutingPreferences({ mode: "fix", afterPlan: ["review", "security-pass", "deslop"], autoSave: true }),
-    { mode: "fix", afterPlan: ["review", "security-pass"], afterPlanDeep: [], autoSave: false });
-  // A chat saved with the finishing switches, or with none, missed 20261114-after-plan-passes; it is not read as the defaults.
-  for (const saved of [{ mode: "senior", review: true, deslop: true, uiPass: true, autoSave: true }, { mode: "auto" },
+  assert.deepEqual(assistantRoutingPreferences({ mode: "fix", autoSave: true }),
+    { mode: "fix", autoSave: false });
+  // A chat saved with the finishing switches missed 20261114-after-plan-passes; it is not read as the defaults.
+  for (const saved of [{ mode: "senior", review: true, deslop: true, uiPass: true, autoSave: true },
     { mode: "fix", review: false, deslop: false, uiPass: false, autoSave: false }]) {
     assert.throws(() => assistantRoutingFromMetadata({ assistant_routing: JSON.stringify(saved) }),
       (error) => error.code === "vibe64_assistant_routing_upgrade_required", JSON.stringify(saved));
   }
-  const current = { mode: "senior", afterPlan: ["review", "security-pass", "ux-pass"], afterPlanDeep: ["ux-pass"], autoSave: false };
+  const current = { mode: "senior", autoSave: false };
   assert.deepEqual(assistantRoutingFromMetadata({ assistant_routing: JSON.stringify(current) }), current);
 });
 
-const defaultSteps = { afterPlan: ["review", "security-pass", "data-pass", "quality-pass", "ui-pass", "deslop"], afterPlanDeep: [], autoSave: true };
+const defaultSteps = { autoSave: true };
 const customOverride = () => ({ override: { schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex",
   modelProviderId: "openai", modelId: "gpt-6-astra", variantId: "high", catalogRevision: revision } });
 
-test("the passes after a plan and automatic save have their defaults, and each is saved in every main-chat mode", () => {
+test("automatic save has its default and is saved in every main-chat mode; no chat holds passes after a plan", () => {
   assert.deepEqual(ASSISTANT_FINISHING_DEFAULTS, defaultSteps, "one constant holds the defaults");
-  assert.deepEqual(AFTER_PLAN_DEFAULT_PASSES, defaultSteps.afterPlan);
-  assert.deepEqual(AFTER_PLAN_MANDATORY_PASSES, ["review", "security-pass"]);
-  const fewest = { afterPlan: ["review", "security-pass"], afterPlanDeep: [], autoSave: false };
+  const fewest = { autoSave: false };
   for (const mode of ["auto", "senior", "junior"]) {
     assert.deepEqual(assistantRoutingPreferences({ mode }), { mode, ...defaultSteps }, mode);
     assert.deepEqual(assistantRoutingPreferences({ mode, ...fewest }), { mode, ...fewest }, mode);
   }
-  // Ticks save in Master pass order, each once.
-  assert.deepEqual(assistantRoutingPreferences({ mode: "auto", afterPlan: ["deslop", "security-pass", "review", "speed-pass", "deslop"],
-    afterPlanDeep: ["deslop", "speed-pass"] }),
-  { mode: "auto", afterPlan: ["review", "security-pass", "speed-pass", "deslop"], afterPlanDeep: ["speed-pass", "deslop"], autoSave: true });
-  const custom = assistantRoutingPreferences({ mode: "custom", afterPlan: ["review", "security-pass", "ui-pass"], autoSave: false, ...customOverride() });
-  assert.deepEqual({ ...custom, override: undefined },
-    { mode: "custom", afterPlan: ["review", "security-pass", "ui-pass"], afterPlanDeep: [], autoSave: false, override: undefined },
-    "Custom carries the choices too");
+  assert.deepEqual(assistantRoutingPreferences({ mode: "auto" }), { mode: "auto", autoSave: true });
+  const custom = assistantRoutingPreferences({ mode: "custom", autoSave: false, ...customOverride() });
+  assert.deepEqual({ ...custom, override: undefined }, { mode: "custom", autoSave: false, override: undefined }, "Custom carries the choice too");
   assert.deepEqual(assistantRoutingAutomation(null), defaultSteps);
   assert.deepEqual(assistantRoutingAutomation({ mode: "fix", ...fewest }), defaultSteps, "leaving Fix it with AI starts with the defaults");
-  assert.deepEqual(ASSISTANT_NO_FINISHING, { afterPlan: ["review", "security-pass"], afterPlanDeep: [], autoSave: false });
+  assert.deepEqual(ASSISTANT_NO_FINISHING, { autoSave: false });
 });
 
-test("Review and Security pass always run after a plan; an unknown pass and Deeply on an unticked pass are refused", () => {
-  for (const [afterPlan, afterPlanDeep, message] of [
-    [["security-pass", "deslop"], [], "Review and Security pass always run after a plan; they can't be unticked."],
-    [["review", "data-pass"], [], "Review and Security pass always run after a plan; they can't be unticked."],
-    [["review", "security-pass", "lint-pass"], [], /^After a plan takes the passes review, test-pass, security-pass, data-pass, quality-pass, speed-pass, ux-pass, identity-pass, ui-pass, deslop\.$/u],
-    [["review", "security-pass"], ["review", "lint-pass"], /^After a plan takes the passes/u],
-    ["review", [], /^After a plan takes the passes/u],
-    [["review", "security-pass"], ["deslop"], "Tick After a plan for a pass before ticking Deeply."]
-  ]) {
-    const problem = afterPlanChoiceProblem(afterPlan, afterPlanDeep);
-    if (typeof message === "string") assert.equal(problem, message);
-    else assert.match(problem, message);
+test("a saved chat that still holds after-plan passes or an earlier release's finishing switches missed an upgrade and is refused", () => {
+  for (const retired of [{ afterPlan: ["review", "security-pass"] }, { afterPlanDeep: [] }, { deslop: true }, { uiPass: false }, { review: true }]) {
     for (const mode of ["auto", "senior", "junior"]) {
-      assert.throws(() => assistantRoutingPreferences({ mode, afterPlan, afterPlanDeep }),
-        (error) => error.code === "vibe64_assistant_after_plan_invalid" && error.message === problem, `${mode} ${JSON.stringify(afterPlan)}`);
-      // A saved choice without a list of passes is one the state upgrade has not converted yet.
-      const savedCode = Array.isArray(afterPlan) ? "vibe64_assistant_after_plan_invalid" : "vibe64_assistant_routing_upgrade_required";
-      assert.throws(() => assistantRoutingFromMetadata({ assistant_routing: JSON.stringify({ mode, afterPlan, afterPlanDeep, autoSave: true }) }),
-        (error) => error.code === savedCode, `saved ${mode}`);
+      assert.throws(() => assistantRoutingFromMetadata({ assistant_routing: JSON.stringify({ mode, autoSave: true, ...retired }) }),
+        { code: "vibe64_assistant_routing_upgrade_required" }, `${mode} ${JSON.stringify(retired)}`);
     }
   }
-  assert.equal(afterPlanChoiceProblem(["review", "security-pass", "deslop"], ["review"]), "");
   assert.throws(() => assistantRoutingPreferences({ mode: "senior", autoSave: "yes" }), { code: "vibe64_assistant_auto_save_invalid" });
 });
 
-test("a plan's pass and Automatically save changes name where they come from", () => {
-  assert.deepEqual(planPassNotice({ title: "Security pass", item: "Security pass: the plan's changes" }, "followup-1"), {
-    messageId: "assistant-plan-pass:followup-1",
-    text: "Security pass started: the plan's next pass (Security pass: the plan's changes)"
-  });
+test("Automatically save changes names where it comes from", () => {
   assert.deepEqual(assistantAutoSaveNotice("turn-1"), { messageId: "assistant-finishing:autoSave:turn-1",
     text: "Save started automatically (Chat settings: Automatically save changes)" });
 });
@@ -1107,14 +1075,13 @@ test("workflow state, role, sent messages and selection identity each have one o
   const followup = { messageId: "followup-1" };
   assert.equal(assistantWorkflowRole({ mode: "auto", stage: "review", followup, resolvedMode: "junior" }), "senior");
   assert.equal(assistantWorkflowRole({ mode: "auto", stage: "review", resolvedMode: "junior" }), "junior");
-  // A Junior chat's agent does its own turns; a plan's pass runs on Senior, except a Custom chat's, on its own model.
+  // A Junior chat's agent does its own turns; the plan's Review and Deslop runs on Senior, except a Custom chat's, on its
+  // own model.
   assert.equal(assistantWorkflowRole({ mode: "junior", stage: "review", followup, resolvedMode: "junior" }), "junior");
-  for (const mode of ["auto", "junior"]) assert.equal(assistantWorkflowRole({ mode, stage: "pass", resolvedMode: "junior" }), "senior", mode);
-  assert.equal(assistantWorkflowRole({ mode: "custom", stage: "pass", resolvedMode: "custom" }), "custom");
-  // A pass turn's request holds only its own pass; the plan holds the list.
-  const pass = { id: "security-pass", title: "Security pass", item: "Security pass: whole app", request: "Run the Security pass on the whole app." };
-  assert.deepEqual(assistantPlanPass({ stage: "pass", pass }), pass);
-  assert.equal(assistantPlanPass({ stage: "review", pass }), null);
+  for (const mode of ["auto", "junior", "senior"]) {
+    assert.equal(assistantWorkflowRole({ mode, stage: "review", planReview: true, resolvedMode: "junior" }), "senior", mode);
+  }
+  assert.equal(assistantWorkflowRole({ mode: "custom", stage: "review", planReview: true, resolvedMode: "custom" }), "custom");
   assert.match(assistantRoutingStatusLabel({ mode: "auto", stage: "review", followup, resolvedMode: "junior", status: "working", delivery: "accepted", assignments }), /senior-model/u);
   assert.match(assistantRoutingStatusLabel({ mode: "junior", stage: "implementation", resolvedMode: "junior", status: "working", delivery: "accepted", assignments }),
     /^Junior · .*junior-model/u, "a direct chat's turn is named by its agent");
@@ -1146,7 +1113,7 @@ test("a request the next message would replace holds nothing; one being routed, 
 });
 
 test("a restored automatic follow-up turn is recognised as the routed request's own", () => {
-  const request = { schemaVersion: 7, status: "working", delivery: "accepted", messageId: "message-1",
+  const request = { schemaVersion: 8, status: "working", delivery: "accepted", messageId: "message-1",
     followup: { messageId: "followup-1" }, submittedBy: { id: "owner", username: "owner", role: "owner" } };
   const metadata = { assistant_routing_request: JSON.stringify(request) };
   const upstream = (id) => `upstream:${id}`;
@@ -1158,39 +1125,33 @@ test("a restored automatic follow-up turn is recognised as the routed request's 
   // The retired v4 field is not a routed message.
   const legacy = { assistant_routing_request: JSON.stringify({ ...request, followup: undefined, reviewMessageId: "review-1" }) };
   assert.equal(assistantRoutingRequestForMessage(legacy, (messageId) => messageId === "review-1"), null);
-  // A request saved before the passes-in-plans upgrade (version 6) needs it, as does an older one.
-  for (const schemaVersion of [4, 5, 6]) {
+  // A request saved before the plan-review-only upgrade (version 7) needs it, as does an older one.
+  for (const schemaVersion of [4, 5, 6, 7]) {
     assert.throws(() => assistantRoutingRequestForMessage({ assistant_routing_request: JSON.stringify({ ...request, schemaVersion }) }, () => true),
       (error) => error.code === "vibe64_assistant_workflow_upgrade_required", `version ${schemaVersion}`);
   }
 });
 
-test("Senior's review of a plan verifies every item and leaves a plan with passes to them; each pass is framed by its item and two endings", () => {
-  assert.match(ASSISTANT_PLAN_COMPLETION_MESSAGE, /^Senior review of the plan:/);
-  assert.match(ASSISTANT_PLAN_COMPLETION_MESSAGE, /Verify EVERY checklist item outside the plan's Passes section against the code as it is now, not only the open ones/);
-  assert.match(ASSISTANT_PLAN_COMPLETION_MESSAGE, /When the plan has Passes items, leave it active and report complete/);
-  assert.match(ASSISTANT_PLAN_COMPLETION_MESSAGE, /Needs you: numbered questions, each with a recommended answer, in your final reply and in Progress; report wait/);
-  assert.match(ASSISTANT_PLAN_COMPLETION_MESSAGE, /run no pass/);
-  const pass = { title: "Data pass", item: "Data pass: the plan's changes" };
-  const framing = assistantPassInstructions(pass);
-  assert.match(framing, /this turn runs Data pass, the plan's Passes item “Data pass: the plan's changes”, and only that pass/);
-  assert.match(framing, /Fix what you find within this pass's scope, each fix proven by a test that failed first/);
-  assert.match(framing, /Deslop keeps its cleanups behaviour-neutral but fixes a real defect it finds as a separate fix with its own test/);
-  // A pass runs no whole-project checks, whatever its guidance says: the person is asked about them once the plan is finished.
-  assert.match(framing, /Run no whole-project checks, such as one whole run of the test suite, even where this pass's guidance asks for one: run the focused tests for what you changed\. Once the plan is finished and saved, Vibe64 asks the person whether to run them once, so never ask about them yourself, and never take this pass's PASS RECORD step: the turn the person's Yes starts records the plan's passes once every check passes\./);
-  // A failure is explained, never waved through as pre-existing or environmental, and no check outlives the session.
-  assert.match(framing, /Explain every failure; never call one pre-existing or environmental: a missing tool or an environment's refusal is a defect to fix, reported with what is missing\. Never detach a check to outlive the session\./);
-  assert.match(ASSISTANT_PLAN_COMPLETION_MESSAGE, /This review is a review: run no whole-project checks/);
-  assert.match(framing, /In Plan change only this item's tick/);
-  assert.match(framing, /Done: everything within the scope is fixed and proven; full-tick \(- \[x\]\) this item, then report complete\. Needs you: numbered questions/);
-  for (const text of [framing, ASSISTANT_PLAN_COMPLETION_MESSAGE]) {
-    assert.match(text, /Never end with partial, for later, not run here or worth knowing/);
-    assert.match(text, /The plan's one Leftovers list in Progress holds only what needs the person/);
-    assert.match(text, /When Progress records that the person said to pick your recommendation, pick it for every question, record each choice in Progress with the time/);
-  }
-  // Only the last pass writes the plan's one closing message; a reply that comes first is the person's.
-  assert.doesNotMatch(framing, /the plan's one closing message/);
-  assert.match(assistantPassInstructions(pass, { last: true }), /This is the plan's last pass\. Before it ends Done, .* When it is Done, your final reply is the plan's one closing message: one line per step .*the Leftovers from Progress, each with its reason\. It asks no question about them/);
-  assert.doesNotMatch(framing, /The person's message comes before/);
-  assert.match(assistantPassInstructions(pass, { person: true }), /The person's message comes before this pass's request below\. When it answers this pass's questions, record each answer as a rule in Progress/);
+test("the plan's Review and Deslop verifies every item, deslops the plan's changes and completes the plan, with Genesis's two requests last", () => {
+  const message = assistantPlanReviewMessage({ review: "Review: the changes since base commit abc, judged against the whole app.",
+    deslop: "Deslop: the changes since base commit abc, judged against the whole app." });
+  const paragraphs = message.split("\n\n");
+  assert.match(paragraphs[0], /^The plan's Review and Deslop: its implementing turn reported every item built/u);
+  assert.equal(paragraphs.at(-2), "Review: the changes since base commit abc, judged against the whole app.");
+  assert.equal(paragraphs.at(-1), "Deslop: the changes since base commit abc, judged against the whole app.");
+  assert.match(message, /Verify EVERY checklist item against the code as it is now, not only the open ones/);
+  assert.match(message, /each fix proven by a test that failed first/);
+  assert.match(message, /Deslop: then simplify the same changes without changing what they do/);
+  assert.match(message, /Run no whole-project checks, such as one whole run of the test suite, even where a pass's guidance asks for one/);
+  assert.match(message, /never take either pass's PASS RECORD step: Vibe64 records Review and Deslop as completed itself/);
+  assert.match(message, /complete the plan with the plan helper, and report complete with the returned revisions/);
+  assert.match(message, /Needs you: numbered questions, each with a recommended answer, in your final reply and in Progress; report wait/);
+  assert.match(message, /its next finished report starts a fresh Review and Deslop/);
+  assert.match(message, /run no other pass/);
+  assert.match(message, /Never end with partial, for later, not run here or worth knowing/);
+  assert.match(message, /The plan's one Leftovers list in Progress holds only what needs the person/);
+  assert.match(message, /When Progress records that the person said to pick your recommendation, pick it for every question, record each choice in Progress with the time/);
+  assert.match(message, /Explain every failure; never call one pre-existing or environmental/);
+  // A pass Genesis can't run here leaves its paragraph out; the instructions stay.
+  assert.equal(assistantPlanReviewMessage({ review: "Review the whole app." }).split("\n\n").at(-1), "Review the whole app.");
 });

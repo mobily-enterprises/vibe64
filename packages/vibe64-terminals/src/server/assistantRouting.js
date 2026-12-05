@@ -1,4 +1,4 @@
-import { listGenesisPasses } from "@local/vibe64-genesis/server";
+import { listGenesisPasses, recordGenesisPassDone } from "@local/vibe64-genesis/server";
 import { createAssistantRoutingState } from "./assistantRoutingState.js";
 import { createAssistantRoutingRecords } from "./assistantRoutingRecords.js";
 import { createAssistantRoutingDecisions } from "./assistantRoutingDecisions.js";
@@ -6,13 +6,12 @@ import { createAssistantRoutingDelivery } from "./assistantRoutingDelivery.js";
 import { withRoutingTimeline } from "./assistantRoutingTimeline.js";
 import { createAssistantRoutingCancellation } from "./assistantRoutingCancellation.js";
 import { createAssistantRoutingAdmission } from "./assistantRoutingAdmission.js";
-import { createAssistantRoutingPlanPasses } from "./assistantRoutingPlanPasses.js";
+import { createAssistantRoutingPlanFinish } from "./assistantRoutingPlanFinish.js";
 import { createAssistantRoutingOutcomes } from "./assistantRoutingOutcomes.js";
 import { createAssistantRoutingGoals } from "./assistantRoutingGoals.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { NO_WRITES_WHILE_ASSISTANT_WORKS } from "./writesWhileAssistantWorks.js";
 import { NO_SERVER_RUN } from "./turnInterruptions.js";
-import { restartPlanCheckStarts } from "./assistantPlanCheck.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -49,7 +48,9 @@ function followNoCompletedPlan() {
  * @param {(timing: object) => void} [dependencies.onTiming]
  * @param {(sessionId: string, details: object) => unknown} [dependencies.onPlanCompleted]
  * @param {typeof listGenesisPasses} [dependencies.listPasses] The passes Genesis offers for a
- *   project, which an explicit pass must be one of and a completed plan's passes are run from.
+ *   project, which an explicit pass must be one of.
+ * @param {typeof recordGenesisPassDone} [dependencies.recordPass] Records a pass as completed through Genesis, as a
+ *   passing full test suite does for the plan's Review and Deslop it covered.
  * @param {import("./types.js").ServerRun} [dependencies.serverRun] This editor process's run, which each delivered
  *   request names, so a later run can tell a turn an earlier one left behind and how that run ended.
  */
@@ -69,12 +70,10 @@ function createAssistantRouting({
   onTiming = doNothing,
   onPlanCompleted = followNoCompletedPlan,
   listPasses = listGenesisPasses,
+  recordPass = recordGenesisPassDone,
   serverRun = NO_SERVER_RUN
 }) {
   const routingState = createAssistantRoutingState({ systemRoot, allowAuto });
-  // A Save or Update during a turn starts its plan check's comparison again (assistantPlanCheck.js). Main chat only:
-  // only it has plan checks, and its routing lives as long as the service that made it.
-  if (allowAuto) writesWhileAssistantWorks.onEnded((sessionId) => restartPlanCheckStarts(routingState, sessionId));
   /**
    * The lock for what a turn leaves behind (its reported outcome, its after-turn review): a Save or Update holds the
    * lock for its whole run, so rather than give up after the usual wait while one holds it, this queues again.
@@ -112,7 +111,6 @@ function createAssistantRouting({
     dispatch,
     prepareSelection,
     interrupt,
-    listPasses,
     logger
   }));
   const cancellation = createAssistantRoutingCancellation({
@@ -128,8 +126,8 @@ function createAssistantRouting({
     writesWhileAssistantWorks,
     logger
   });
-  // What goes on from a plan, one owner for a turn's end and the person's Continue alike.
-  const planPasses = createAssistantRoutingPlanPasses({ records, publish, onPlanCompleted, listPasses });
+  // How a plan finishes, one owner for a turn's end and the person's Continue alike.
+  const planFinish = createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted });
   const admission = createAssistantRoutingAdmission({
     routingState,
     records,
@@ -143,8 +141,6 @@ function createAssistantRouting({
     interrupt,
     writesWhileAssistantWorks,
     listPasses,
-    planPasses,
-    publish,
     onTiming,
     logger
   });
@@ -157,9 +153,11 @@ function createAssistantRouting({
     agent,
     exclusive,
     exclusiveAfterWrites,
-    planPasses,
+    planFinish,
     serverRun,
-    logger
+    logger,
+    listPasses,
+    recordPass
   });
   const goals = createAssistantRoutingGoals({
     records,
@@ -186,7 +184,7 @@ function createAssistantRouting({
     stopUnrecovered: outcomes.stopUnrecovered,
     resumeAfterPlannedRestart: outcomes.resumeAfterPlannedRestart,
     continueAfterAccountSet: outcomes.continueAfterAccountSet,
-    planEnded: planPasses.planEnded,
+    planEnded: planFinish.planEnded,
     close: admission.close
   });
 }

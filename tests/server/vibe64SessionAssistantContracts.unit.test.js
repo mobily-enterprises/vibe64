@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as contracts from "../../packages/vibe64-sessions/src/server/assistantContracts.js";
-import { AFTER_PLAN_PASS_ORDER } from "../../packages/vibe64-runtime/src/shared/assistantFinishing.js";
 
 const long = (length) => "x".repeat(length);
 const strings = (keys, length = 5000) => Object.fromEntries(keys.map((key) => [key, long(length)]));
@@ -46,13 +45,13 @@ for (const [name, tool] of Object.entries(tools)) {
   });
 }
 
-// Colleague changes a chat's After a plan ticks from what this description says, so it names the passes in the order
-// the server takes and refuses them in (29 Nov: Genesis 1.10.34 added the Test pass after the Review, and the
-// description still listed nine).
-test("Colleague's selection tool names the passes after a plan in the order the server takes them, and says a pass Genesis runs only when named starts no plan's Passes", () => {
-  assert.match(contracts.ASSISTANT_TOOL_DESCRIPTIONS.updateAssistantSelection,
-    new RegExp(`in the order ${AFTER_PLAN_PASS_ORDER.join(", ")}; a pass Genesis runs only when a person names it \\(the Visual identity, ` +
-      "which Passes shows no After a plan tick\\) starts no plan's Passes, though a tick saved for it stays;", "u"));
+// Colleague changes a chat's mode from what this description says: it names no After a plan passes, which no chat has,
+// and says the plan's Review and Deslop is the one step that starts by itself.
+test("Colleague's selection tool takes no after-plan passes and says a plan's Review and Deslop is the only step that starts by itself", () => {
+  const description = contracts.ASSISTANT_TOOL_DESCRIPTIONS.updateAssistantSelection;
+  assert.doesNotMatch(description, /afterPlan|After a plan/u);
+  assert.match(description, /that is the only step that ever starts by itself, never on Save and never at any other turn's end/u);
+  assert.match(description, /Other passes run only when the person starts them/u);
 });
 
 test("projections copy only declared values of the declared type", () => {

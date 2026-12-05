@@ -78,14 +78,15 @@ entry reads **Not resumed yet: the AI still says it isn't signed in, although AI
 Accounts shows the account connected.** Sign in to that account again in **AI
 Accounts** (Vibe64 then continues the turn), or choose **Continue** to try now.
 It is never resumed over and over. A plan's next step that the account refuses
-before it starts (Senior's review, say) waits the same way and starts by itself
+before it starts (its Review and Deslop, say) waits the same way and starts by itself
 once an account you can use is set (see [Auto workflow](auto-workflow.md)). In
 Main chat, the next step above the message
-box says meanwhile what waits, such as **Review (deep) waits for an AI account**
+box says meanwhile what waits, such as **Waits for an AI account: Review and Deslop**
 and **It continues by itself once an AI account you can use is set in AI
 Accounts.**, with **Stop** to keep it from continuing (the chat's own **Go to AI
 Accounts** takes you there). If the account can be used again but the turn
-hasn't continued, the card says **Review (deep) stopped at 13:32** and **The AI
+hasn't continued, the card says **Stopped at 13:32: Review and Deslop** and **The AI
+
 account can be used again.**, with **Continue**. A Main chat goal the account
 stopped continues the same way (see [Coding agent goals](coding-agent-goals.md)). A chat that was idle when
 the account changed is not continued, even with a plan waiting, and neither is a
@@ -104,7 +105,7 @@ reached its usage limit at 22:39: You've hit your session limit.** then **The
 limit resets at 23:30; Vibe64 resumes it then.** (with the day, such as **Dec
 4, 16:00**, for a limit that resets days later). Vibe64 continues the turn by
 itself about a minute after the reset, also after a server restart, and the
-next step above the message box reads **… waits for the usage limit** and
+next step above the message box reads **Waits for the usage limit: …** and
 **Vibe64 continues it at 23:31, once the limit resets.**, with **Continue** to
 try sooner and **Stop** to leave it. A Continue while the limit holds only
 meets the limit again: Claude can't compact a long conversation while its

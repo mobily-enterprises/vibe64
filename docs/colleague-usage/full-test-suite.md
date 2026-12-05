@@ -7,10 +7,9 @@ nothing.
 ## Why no step of a plan runs it
 
 The full test suite is every check the project runs as a whole, such as one
-whole run of its tests. It can take a long time, and the plan's passes would
-leave a run before them behind, so no step of a plan runs it: not Junior's
-implementation, not Senior's review (see [A plan's
-steps](plan-steps.md#a-plans-steps)) and not a pass. Each step runs the focused
+whole run of its tests. It can take a long time, so no step of a plan runs it:
+not the implementation and not the plan's Review and Deslop (see [A plan's
+steps](plan-steps.md#a-plans-steps)). Each step runs the focused
 tests for what it changed. Outside a plan the AI follows the same rule: it runs
 the whole test suite only with your OK, which it asks for once the work is
 complete, saying what will run and roughly how long.
@@ -41,11 +40,11 @@ is exactly the named files do they run; otherwise nothing runs and the coding
 agent says why. Your tests keep working the same without Vibe64: the entry is
 the runner's ordinary command.
 
-Genesis records a pass as completed only after its whole run passed, or after
-you said to finish without it. So a plan's passes that Genesis records (run
-over the **Whole app**, **Since last completed** or **Deep**; see [Run a pass on
-your app](passes.md)) are not recorded in their own turns: they wait for your
-answer here.
+The plan's Review and Deslop never records itself in Genesis. Vibe64 records
+Review and Deslop as completed once your **Yes** run passes, and only when Git
+proves the plan's review covered exactly what Genesis's own **Since last** runs
+would have; otherwise they stay unrecorded (see [Mark Review and Deslop done
+after a plan](passes.md#mark-review-and-deslop-done-after-a-plan)).
 
 ## The question
 
@@ -68,14 +67,18 @@ assistant answers, both stay greyed out, with the reason under them.
   focused tests. It explains every failure and never calls one pre-existing or
   environmental: a missing tool or a refusal by the environment is a defect to
   fix, reported with what is missing. It runs the suite in the session, never
-  detached to outlive it. Once every check passes, it records the plan's passes
-  that waited for this answer. The plan stays completed. When it fixed something, the fixes
+  detached to outlive it. It records no pass itself. When every check passes
+  without changing a file, Vibe64 records the plan's Review and Deslop as
+  completed while the Git proof still holds, and the chat says so (**Review and
+  Deslop recorded as completed: …**), or why they stay unrecorded (**Review and
+  Deslop stay unrecorded: …**). The plan stays completed. When it fixed something, the fixes
   are saved like any other finished work (with **Automatically save changes**
   on); when everything passed and nothing changed, nothing is saved.
 - **No** runs nothing. The chat notes **Full test suite not run. Vibe64
-  won't ask again for this plan.** When the plan ran passes that Genesis
-  records, the note names them, for example **Deslop stays unrecorded as
-  completed, since the full test suite didn't run.**
+  won't ask again for this plan.** When the plan's Review and Deslop could have
+  been recorded, the note says so: **Review and Deslop stay unrecorded as
+  completed, since the full test suite didn't run.** **Mark done** in Passes
+  can still record them while the proof holds.
 - **Typing a message instead** ends the question too, and that message's turn is
   told what Vibe64 had asked: when it asks for the suite (**yes, run it**,
   say), the AI runs it once; otherwise it does what you asked.
@@ -92,7 +95,7 @@ No answers the finished plan's request with the No.
 ## An older plan that lists the whole run
 
 A plan made before this rule may have an item such as **The whole test suite
-passes**. Senior's review never ticks it on focused tests, which would claim a
+passes**. The plan's Review and Deslop never ticks it on focused tests, which would claim a
 proof that never ran: it rewrites the item, as a plan change within the agreed
 outcome, into what its review proves (the focused tests for the plan's changes
 pass), notes in Progress that the whole run is offered once the plan is

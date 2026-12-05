@@ -158,7 +158,7 @@
 /** @typedef {ReturnType<typeof import("./assistantRoutingDecisions.js").createAssistantRoutingDecisions>} AssistantRoutingDecisions */
 /** @typedef {ReturnType<typeof import("./assistantRoutingDelivery.js").createAssistantRoutingDelivery>} AssistantRoutingDelivery */
 /** @typedef {ReturnType<typeof import("./assistantRoutingAdmission.js").createAssistantRoutingAdmission>} AssistantRoutingAdmission */
-/** @typedef {ReturnType<typeof import("./assistantRoutingPlanPasses.js").createAssistantRoutingPlanPasses>} AssistantRoutingPlanPasses */
+/** @typedef {ReturnType<typeof import("./assistantRoutingPlanFinish.js").createAssistantRoutingPlanFinish>} AssistantRoutingPlanFinish */
 /** @typedef {ReturnType<typeof import("@jskit-ai/assistant-core/server/claude-turn").createClaudeConversationOwner>} ClaudeConversationOwner */
 /** @typedef {ReturnType<typeof import("./codexRuntimeHost.js").createCodexRuntimeHost>} CodexRuntimeHost */
 /** @typedef {ReturnType<typeof import("./codexRuntimeHost.js").createCodexSessionRuntimeHost>} CodexSessionRuntimeHost */

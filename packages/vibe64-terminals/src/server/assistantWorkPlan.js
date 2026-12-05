@@ -35,25 +35,11 @@ function unprovenItemsError(items) {
   });
   const more = items.length > named.length ? `, and ${items.length - named.length} more` : "";
   return planError(
-    `Senior can complete the plan only when every checklist item is proven (- [x]). Not yet proven: ${named.join(", ")}${more}. ` +
-      "Full-tick each item once Senior's review proves it, or leave the plan active and record the gaps in Progress.",
+    `The plan's Review and Deslop can complete the plan only when every checklist item is proven (- [x]). Not yet proven: ${named.join(", ")}${more}. ` +
+      "Full-tick each item once the review proves it, or leave the plan active and record the gaps in Progress.",
     "vibe64_work_plan_items_unproven",
     { count: items.length }
   );
-}
-
-/**
- * Whether the next plan text differs from the current one only in the
- * checklist ticks the role may change (the caller compares their scope).
- * @param {string} current
- * @param {string} next
- * @param {(item: { text: string, passes?: boolean }) => boolean} mayTick
- */
-function changesOnlyTicks(current, next, mayTick) {
-  const before = parseWorkPlanLines(current);
-  const after = parseWorkPlanLines(next);
-  return before.every((line, index) => line.checked === undefined || mayTick(line) ||
-    line.checked === after[index].checked && line.built === after[index].built);
 }
 
 function workPlanPath(context) {
@@ -70,9 +56,9 @@ function pairPath(context, id = "") {
   if (id && !/^[a-f0-9]{64}$/u.test(id)) throw planError("Invalid archived plan identity.", "vibe64_work_plan_archive_id_invalid");
   return id ? path.join(planDirectory(context), "archive", id + ".json") : path.join(planDirectory(context), "current.json");
 }
-// When the AI last brought the current plan up to date: it wrote the ticks or Progress (or the plan), or checked
-// the plan and found nothing to change. It keeps the session's source as it was then, so the plan view can say how
-// many files changed since. A plan replaced or archived drops it.
+// When the AI last brought the current plan up to date: it wrote the ticks or Progress (or the plan). A mark an
+// earlier release's `plan checked` wrote ("checked": nothing needed a change) stays readable. It keeps the session's
+// source as it was then, so the plan view can say how many files changed since. A plan replaced or archived drops it.
 const MARK_LIMIT = 1024 * 1024;
 const MARK_HOWS = Object.freeze(["updated", "checked"]);
 function markPath(context) {
@@ -441,7 +427,7 @@ function readWorkPlanPage(context, options) {
 }
 
 // The AI's changes that bring the plan up to date, which record the source as it is then (the plan's mark).
-const MARKING_OPERATIONS = Object.freeze(["new", "write", "progress-write", "reopen", "checked"]);
+const MARKING_OPERATIONS = Object.freeze(["new", "write", "progress-write", "reopen"]);
 
 // The fields each operation reads besides the operation itself, the command's argument. Any other is refused, never
 // ignored (refuseUnreadFields): a text sent under a name the operation does not read would otherwise keep nothing.
@@ -452,7 +438,6 @@ const OPERATION_FIELDS = Object.freeze({
   new: ["text", ...PAIRED, "archiveCurrent"],
   write: ["text", ...PAIRED, "readThrough"],
   "progress-write": ["progressText", ...PAIRED, "readThrough"],
-  checked: PAIRED,
   complete: PAIRED,
   archive: PAIRED,
   reopen: [...PAIRED, "archiveId", "archiveCurrent"]
@@ -478,21 +463,17 @@ function refuseUnreadInput(input) {
 }
 
 /**
- * The helper derives role from the admitted turn, never from command payloads. A plan's pass turn
- * ("pass") may write Progress and change only its own Passes item's tick (passItem); Junior may
- * change the ticks outside Passes. Any role that may tick may record that it checked the plan and
- * found nothing to change (checked). With `sourceState`, the AI's change records the session's
- * source as it is now as the plan's mark (MARKING_OPERATIONS); a plan replaced or archived drops it.
- * With `agent` (the agent's plan command), a change must prove what refuseUnprovenAgentWrite checks.
- * With `checkPassItems`, new and write refuse the Passes items it refuses (the plan command's check
- * that each names a pass Genesis has), after every other check and before anything is written.
+ * The helper derives role from the admitted turn, never from command payloads. Junior may change the ticks and
+ * Progress; Senior may change the plan's scope, create, reopen and archive it; only the plan's Review and Deslop
+ * ("review") completes it. With `sourceState`, the AI's change records the session's source as it is now as the plan's
+ * mark (MARKING_OPERATIONS); a plan replaced or archived drops it. With `agent` (the agent's plan command), a change
+ * must prove what refuseUnprovenAgentWrite checks.
  * @param {object} context
  * @param {object} input
- * @param {string} role senior, review, junior, pass or user
- * @param {{ passItem?: string, sourceState?: () => Promise<object | null>, agent?: boolean,
- *   checkPassItems?: (text: string, current: string) => Promise<void> }} [options]
+ * @param {string} role senior, review, junior or user
+ * @param {{ sourceState?: () => Promise<object | null>, agent?: boolean }} [options]
  */
-async function manageWorkPlan(context, input, role, { passItem = "", sourceState, agent = false, checkPassItems } = {}) {
+async function manageWorkPlan(context, input, role, { sourceState, agent = false } = {}) {
   // Read before the plan's queue: Git's status of the source takes longer than the plan's own reads.
   const marking = Boolean(sourceState) && MARKING_OPERATIONS.includes(input.operation);
   const source = marking ? await sourceState().catch(() => null) : null;
@@ -510,19 +491,28 @@ async function manageWorkPlan(context, input, role, { passItem = "", sourceState
       const { history, problems } = await readWorkPlanHistoryUnlocked(context);
       return withPlanFileProblems({ history }, problems);
     }
-    if (!["new", "write", "progress-write", "checked", "complete", "archive", "reopen"].includes(operation)) {
+    if (operation === "checked") {
+      throw planError("plan checked was removed: Vibe64 no longer checks the plan at a turn's end, so nothing needs it.", "vibe64_work_plan_checked_removed");
+    }
+    if (!["new", "write", "progress-write", "complete", "archive", "reopen"].includes(operation)) {
       throw planError("Unknown plan operation.", "vibe64_work_plan_operation_unknown");
     }
     const canEdit = ["senior", "review"].includes(role) ||
-      (["junior", "pass"].includes(role) && ["write", "progress-write", "checked"].includes(operation)) ||
+      (role === "junior" && ["write", "progress-write"].includes(operation)) ||
       (role === "user" && (operation === "archive" || (operation === "reopen" && Boolean(archiveId))));
     if (!canEdit) {
       throw planError(
-        "Only Senior can change the scope, create, reopen, archive or complete a plan. Junior can update checklist ticks and Progress.",
+        "Only Senior can change the scope, create, reopen or archive a plan. Junior can update checklist ticks and Progress.",
         "vibe64_work_plan_senior_required"
       );
     }
     refuseUnreadInput(input);
+    if (operation === "complete" && role !== "review") {
+      throw planError(
+        "Only the plan's Review and Deslop completes a plan. Once every item is built, report handoff with the plan's revisions: Vibe64 then runs it.",
+        "vibe64_work_plan_review_completes"
+      );
+    }
     const current = await readWorkPlanUnlocked(context);
     if (current?.legacy) throw planError("This plan needs the stopped-service plan-progress upgrade before it can be changed.", "vibe64_work_plan_progress_upgrade_required");
     if (role === "user" && operation === "reopen" && current) {
@@ -536,8 +526,8 @@ async function manageWorkPlan(context, input, role, { passItem = "", sourceState
     }
     if (agent) refuseUnprovenAgentWrite(operation, input, current);
     if (!current && expectedRevision) throw planError("There is no current plan at that revision.", "vibe64_work_plan_revision_missing");
-    if (["write", "progress-write", "checked", "complete", "archive"].includes(operation) && !current) throw planError("There is no current plan.", "vibe64_work_plan_missing");
-    if (["write", "progress-write", "checked"].includes(operation) && current.status !== "active") {
+    if (["write", "progress-write", "complete", "archive"].includes(operation) && !current) throw planError("There is no current plan.", "vibe64_work_plan_missing");
+    if (["write", "progress-write"].includes(operation) && current.status !== "active") {
       throw planError("The plan is completed. Senior must explicitly reopen it before changes.", "vibe64_work_plan_completed");
     }
     let next;
@@ -551,13 +541,6 @@ async function manageWorkPlan(context, input, role, { passItem = "", sourceState
         }
         next = "Status: active\n" + body + "\n";
         if (Buffer.byteLength(next) > PLAN_LIMIT) throw planError("The plan is too large.", "vibe64_work_plan_too_large");
-        if (role === "pass" && (workPlanScope(current.text) !== workPlanScope(next) ||
-            !changesOnlyTicks(current.text, next, (item) => item.passes && item.text === passItem))) {
-          throw planError(
-            "A pass changes only its own Passes item's tick in Plan. Record findings, questions, choices and Leftovers in Progress.",
-            "vibe64_work_plan_pass_item_only"
-          );
-        }
         if (role === "junior") {
           const scopes = [current.text, next].map((text) => workPlanScope(text));
           if (scopes[0] !== scopes[1]) {
@@ -566,21 +549,9 @@ async function manageWorkPlan(context, input, role, { passItem = "", sourceState
               "vibe64_work_plan_content_senior_only"
             );
           }
-          if (!changesOnlyTicks(current.text, next, (item) => !item.passes)) {
-            throw planError(
-              "Only a plan's own pass turn ticks its Passes items. Junior may change the other checklist ticks; record evidence in Progress.",
-              "vibe64_work_plan_pass_ticks_refused"
-            );
-          }
         }
-        // A new plan is checked whole; a write, in the Passes items it adds or changes.
-        if (checkPassItems) await checkPassItems(next, operation === "new" ? "" : current.text);
         break;
       }
-      case "checked":
-        // The plan stays exactly as it is: only its mark records that it was checked.
-        await writeMark(context, "checked", source);
-        return { ...await readWorkPlanPageUnlocked(context), notice: "Recorded that the plan was checked: its marks and Progress stay as they are." };
       case "progress-write":
         next = current.text;
         progressText = input.progressText;

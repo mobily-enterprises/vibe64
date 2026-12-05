@@ -5,6 +5,7 @@ import {
   assistantRoutingGoalFromMetadata,
   assistantWorkflowStateIsSupported,
   assistantWorkflowMessageIds,
+  assistantRunsPlanReview,
   assistantWorkflowRole
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
@@ -14,8 +15,8 @@ import { assistantAwaitsAccount } from "../shared/assistantNextStep.js";
 /** @typedef {import("@local/vibe64-runtime/server/types").Vibe64SessionStore} Vibe64SessionStore */
 
 const STATE_KEY = "assistant_routing_request";
-// Since 20261123-passes-in-plans: a plan's passes live in the plan, the request holds only the running pass.
-const ASSISTANT_ROUTING_REQUEST_SCHEMA = 7;
+// Since 20261205-plan-review-only: a plan has no passes; its Review and Deslop is the review stage's `planReview`.
+const ASSISTANT_ROUTING_REQUEST_SCHEMA = 8;
 // Messages the person cancelled in this chat, newest last and bounded. A send
 // never admits one again, and a snapshot never offers one for recovery.
 const CANCELLED_KEY = "assistant_cancelled_messages";
@@ -60,63 +61,62 @@ function joinSteering(request, input, steeredTurnId, result) {
 
 /**
  * The role the plan command acts as for the request's running turn: "" (read only) for a task or no working request;
- * "pass" for a plan's pass, which ticks only its own Passes item; "review" for Auto's Senior check in a review
- * follow-up; otherwise the routed role, so a Senior, Junior or Custom chat's agent keeps its own, also in a turn that
- * only answers (reason conversation): a person asking "Are you going to do it?" gets their plan ticked.
+ * "review" for the plan's Review and Deslop, the one turn that completes a plan; otherwise the turn's own role
+ * (assistantWorkflowRole: Senior for Auto's check of a review Junior did, which completes no plan), so a Senior, Junior
+ * or Custom chat's agent keeps its own, also in a turn that only answers (reason conversation): a person asking "Are
+ * you going to do it?" gets their plan ticked.
  * @param {object | null} request the saved routing request
  */
 function assistantPlanRole(request) {
   if (assistantTaskPurpose(request?.task) || request?.status !== "working" || request.delivery !== "accepted") return "";
-  if (request.stage === "pass") return request.pass ? "pass" : "";
-  return request.stage === "review" && request.followup && assistantWorkflowRole(request) === "senior" ? "review" : request.resolvedMode;
+  return assistantRunsPlanReview(request) ? "review" : assistantWorkflowRole(request);
 }
 // The plan roles that may change the plan in some way; any other may only read it.
-const PLAN_CHANGING_ROLES = Object.freeze(["senior", "review", "junior", "pass"]);
+const PLAN_CHANGING_ROLES = Object.freeze(["senior", "review", "junior"]);
 /**
  * Whether the request's running turn hands a plan change to Senior's planning turn: in Auto only, for a routed turn
  * whose role may not make it (Junior's) and for a turn Router took for conversation, whose plan request Senior's
- * planning turn makes, never for a pass or task.
+ * planning turn makes, never for a task.
  * @param {object | null} request the saved routing request
  */
 function assistantPlanHandsOff(request) {
   return request?.mode === "auto" && !request.stopped && Boolean(request.turnId) && !assistantTaskPurpose(request.task) &&
-    request.stage !== "pass" && request.status === "working" && request.delivery === "accepted" &&
+    request.status === "working" && request.delivery === "accepted" &&
     (request.reason === "conversation" || !["senior", "review"].includes(assistantPlanRole(request)));
 }
 /**
  * Whether the request's running turn hands an action it was asked for on to a turn that may act (`plan act`): a turn
- * that may only answer (reason conversation: Router's, or Vibe64's note on passes the person asked for) or only plan
- * (Auto's planning), never a pass, a task, the plan check or a turn that may act already.
+ * that may only answer (reason conversation: Router's) or only plan (Auto's planning), never a task or a turn that may
+ * act already.
  * @param {object | null} request the saved routing request
  */
 function assistantActHandsOn(request) {
   return Boolean(request) && !request.stopped && Boolean(request.turnId) && !assistantTaskPurpose(request.task) &&
-    request.stage !== "pass" && request.status === "working" && request.delivery === "accepted" &&
-    request.followup?.planCheck !== true &&
+    request.status === "working" && request.delivery === "accepted" &&
     (request.reason === "conversation" && !request.stage || request.mode === "auto" && request.stage === "planning");
 }
 const usesWorkPlan = state => state.planInvolved === true;
 /**
- * Whether the request's step belongs to the plan: a plan's pass, Senior's review of the plan, or an implementation from
- * it. Such a request can't outlive its plan (endWithPlan).
+ * Whether the request's step belongs to the plan: its Review and Deslop, Senior's review of it, or an implementation
+ * from it. Such a request can't outlive its plan (endWithPlan).
  * @param {object | null} request the saved routing request
  */
-const planBound = (request) => Boolean(request) && usesWorkPlan(request) && ["pass", "review", "implementation"].includes(request.stage);
+const planBound = (request) => Boolean(request) && usesWorkPlan(request) && ["review", "implementation"].includes(request.stage);
 // What a request keeps only while its step can go on: what Continue would send, the reported outcome it would act on,
 // and what it waits for.
-const STEP_FIELDS = Object.freeze(["followup", "outcome", "error", "awaitingAnswer", "resumeAt", "passReply", "planPassNote", "reviewPass"]);
+const STEP_FIELDS = Object.freeze(["followup", "outcome", "error", "awaitingAnswer", "resumeAt"]);
+/**
+ * The key a request's chat notices share: its latest turn's id, or its own messageId for a request that sent nothing
+ * (a Continue that ended with its plan, say), so each request's notices are its own.
+ * @param {{ turnId?: string, messageId: string }} request the saved routing request
+ */
+const noticeKey = (request) => request.turnId || request.messageId;
 /**
  * A request whose step belongs to a plan ends with that plan, however the plan ends: finished by Vibe64, archived by
  * the person, or archived by a turn. It is complete, with nothing left to continue or wait for, so the next step offers
  * no Continue for a step of a plan that is gone. Changes the request in place; its caller saves it.
  * @param {object} request the saved routing request
  */
-/**
- * The key a request's chat notices share: its latest turn's id, or its own messageId for a request that sent nothing
- * (the plan's Continue that finished a plan with every pass ticked, say), so each request's notices are its own.
- * @param {{ turnId?: string, messageId: string }} request the saved routing request
- */
-const noticeKey = (request) => request.turnId || request.messageId;
 function endWithPlan(request) {
   request.status = "complete";
   for (const field of STEP_FIELDS) delete request[field];
@@ -271,9 +271,8 @@ async function turnLastUserMessageId(store, sessionId, state, messageId) {
 }
 
 /**
- * Whether the saved request still owes its step to a turn or message that came before it
- * (assistantRoutingOwedSteps.js): waiting with the step unsent (never attempted, so never sent twice), not stopped or
- * cancelled. A Continue the turn still running refused leaves it owed too.
+ * Whether the saved request still owes its step to a planned restart (assistantRoutingOwedSteps.js): waiting with the
+ * step unsent (never attempted, so never sent twice), not stopped or cancelled.
  * @param {object | null} state the saved routing request
  */
 const owesStep = (state) => Boolean(state?.followup?.owed) && state.status === "waiting" && state.delivery === "pending" &&
@@ -301,7 +300,7 @@ const passesOwedStep = (state, input) => state?.messageId !== input.messageId &&
 
 /**
  * Whether the request's prepared step still fits the plan, when it involves one: Senior's review fits any active plan
- * whose every item outside Passes is built, or the plan it was decided on (completed too); any other step needs that
+ * whose every item is built, or the plan it was decided on (completed too); any other step needs that
  * plan active and unchanged, except that the person's Continue goes on with an implementation from the active plan as
  * it now is.
  * @param {object} state the saved routing request, with its prepared follow-up

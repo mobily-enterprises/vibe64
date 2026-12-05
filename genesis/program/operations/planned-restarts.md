@@ -50,8 +50,10 @@ moment.") and `details.restartAt`; nothing already running is stopped. The one l
 `CRUCIAL_OPERATIONS` in `plannedRestartNotice.js`: Save, Update, Publish to
 staging, Deploy to production, workspace preparation, an output's Prepare
 steps, adding, archiving and restoring a project, creating and archiving a
-session, Env saves, the plan handoff, Senior's review or a plan's pass (owed,
-started after the restart), and the AI's `git` commit, push and rebase through
+session, Env saves, the plan handoff and a chat request's other automatic next
+steps (`automatic-review`: the next implementation turn, a review, the plan's
+Review and Deslop; owed, started after the restart, while a resume goes ahead),
+and the AI's `git` commit, push and rebase through
 the Git gateway. A host gates its own operations through the container token
 `vibe64.planned-restart` (`refusal({ operation, label?, typicalMs? })` returns
 null or `{ code, message, restartAt }`; `status()`), and its pages read

@@ -1,40 +1,36 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fixture, publishPlanFixture } from "../fixtures/assistantRouting.js";
-import { end, finish, implementAndReview, planWith, request, tickItems } from "../fixtures/assistantPlanFlow.js";
+import { end, finish, implement, planWith, request } from "../fixtures/assistantPlanFlow.js";
 import { readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { planPassesView } from "../../packages/vibe64-terminals/src/server/planPasses.js";
-import { workPlanPassItems, workPlanStatusLine, workPlanStep } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
+import { workPlanStatusLine, workPlanStep } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { assistantNextStep } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
 
 // A plan the person stopped starts again only when they press its own Continue. The owner's chat of 1 Dec: a plan was
 // running "Plan: pass Security (2 of 5)", they pressed Stop, then sent an unrelated message ("Update to the latest
 // jskit"), and the plan bar went back to "Plan: pass Security (2 of 5)" with the assistant working: the stopped plan
 // had resumed by itself. Their rule: "if I STOP a pass, it should only be started if I PRESS a button." It holds for
-// every step of a plan the person stops: its passes, Senior's review of it, and an item of its implementation.
+// every step of a plan the person stops: its Review and Deslop, and an item of its implementation.
 
-const PASSES = ["Security pass: whole app", "Deslop: whole app"];
 const MESSAGE = { messageId: "message-2", message: "Update to the latest jskit", submissionKind: "send" };
 const ITEMS_PLAN = "Status: active\n# Required-field validation\n\nReject a blank name.\n\n- [ ] Required-name validation\n" +
-  "- [ ] Blank-name message\n\n## Technical details\nAdd the check to src/form.js.\n\n## Passes\n\n" +
-  PASSES.map((item) => `- [ ] ${item}`).join("\n") + "\n";
+  "- [ ] Blank-name message\n\n## Technical details\nAdd the check to src/form.js.\n";
 
 /**
- * A chat at its plan's passes, the first pass running now: Auto's Junior built the plan and Senior reviewed it, or a
- * Senior chat built and reviewed its own.
+ * A chat whose plan's Review and Deslop runs now: Auto's Junior, or a Senior chat's Senior, reported the built plan
+ * finished.
  */
-async function atPasses(t, mode) {
+async function atReview(t, mode) {
   const f = await fixture(t, { mode }, { readyPlan: false, source: true });
   if (mode === "auto") {
-    await implementAndReview(f, PASSES);
+    await implement(f);
   } else {
-    await publishPlanFixture(f.context, planWith(PASSES));
+    await publishPlanFixture(f.context, planWith());
     await f.service.send("session-1", request, f.context);
     await f.source.commit("Required-name validation");
-    await tickItems(f, "senior");
-    await finish(f, "complete");
+    await finish(f, "handoff");
   }
-  assert.deepEqual([f.state().stage, f.state().status, f.state().pass.item], ["pass", "working", PASSES[0]]);
+  assert.deepEqual([f.state().stage, f.state().status, f.state().planReview], ["review", "working", true]);
   return f;
 }
 
@@ -62,30 +58,30 @@ async function stopStep(f) {
 /** The bar above the message box, as the chat shows it from the saved request and the plan. */
 async function bar(f, { running }) {
   const plan = await readWorkPlan(f.context);
-  const items = workPlanPassItems(plan.text);
   return assistantNextStep({
     request: f.state(),
     mode: f.state().mode,
     step: workPlanStep(plan),
-    passes: { done: items.filter((item) => item.checked).length, total: items.length },
+    planContinues: true,
     running,
     busy: running ? "turn" : ""
   });
 }
 
-/** The pass sends since `from`: each a turn that runs one of the plan's passes. */
-const passSends = (f, from) => f.sends.slice(from).filter((send) => send.input.genesisTask).map((send) => send.input.genesisTask);
+/** The Review and Deslop sends since `from`: each runs the Genesis review by name. */
+const reviewSends = (f, from) => f.sends.slice(from).filter((send) => send.input.genesisTask === "review");
 
 /** The conversation Router reads, as the fixture's own (each turn's end replaces it with that turn's reply). */
 const conversation = async () => [{ user: { text: "Please propose validation." },
   messages: [{ role: "assistant", text: "Add the agreed required-field rule." }] }];
 
 /**
- * The person stops the plan's running step (`at`: a pass, or an item of its implementation), then sends an ordinary
+ * The person stops the plan's running step (`at`: its Review and Deslop, or an item of its implementation), then sends an ordinary
  * message, which is sent as its own turn, telling its AI that the plan stays paused.
  */
-async function messageAfterStop(t, mode, at = atPasses) {
+async function messageAfterStop(t, mode, at = atReview) {
   const f = await at(t, mode);
+  const before = await readWorkPlan(f.context);
   await stopStep(f);
   const from = f.sends.length;
   f.context.runtime.store.readConversationTail = conversation;
@@ -93,15 +89,15 @@ async function messageAfterStop(t, mode, at = atPasses) {
   assert.equal(f.sends.length, from + 1, "the message is sent");
   assert.equal(f.sends.at(-1).input.messageId, MESSAGE.messageId, "as its own turn");
   assert.match(f.sends.at(-1).input.message, /The person stopped this chat's plan: it stays paused until they choose Continue/u);
-  assert.deepEqual(passSends(f, from), [], "no pass runs");
-  return { f, from };
+  assert.deepEqual(reviewSends(f, from), [], "no review runs");
+  return { f, from, before };
 }
 
 /**
  * The message's turn ends: its agent reads the open plan, works, reports its outcome with the plan's revisions and
  * ends, as an agent in a chat with an open plan does (Auto's Junior hands its work on; a Senior chat's Senior reports it
  * complete). The plan is paused, so the outcome is the message's own: the request is answered, and nothing of the plan
- * follows it, not Vibe64's check of it by Senior either.
+ * follows it, not its Review and Deslop either.
  */
 async function answered(f, mode) {
   await finish(f, mode === "auto" ? "handoff" : "complete");
@@ -110,36 +106,35 @@ async function answered(f, mode) {
 }
 
 for (const mode of ["senior", "auto"]) {
-  test(`${mode}: while an ordinary message sent after Stop at a pass runs, the bar says the passes are stopped, with their Continue`, async (t) => {
+  test(`${mode}: while an ordinary message sent after Stop at the plan's Review and Deslop runs, the bar says it is paused, with the plan's Continue`, async (t) => {
     const { f } = await messageAfterStop(t, mode);
     const running = await bar(f, { running: true });
-    assert.equal(running.headline, "Passes stopped at Security pass (whole app)");
-    assert.deepEqual([running.primary?.kind, running.primary?.label, running.primary?.enabled], ["passes", "Continue", false]);
+    assert.equal(running.headline, "Paused: Review and Deslop");
+    assert.deepEqual([running.primary?.kind, running.primary?.label, running.primary?.enabled], ["plan", "Continue", false]);
     assert.equal(running.secondary?.kind, "stop", "the running answer keeps its Stop");
   });
 
-  test(`${mode}: an ordinary message sent after Stop at a pass is answered as its own turn, and only the plan's Continue starts the passes again`, async (t) => {
-    const { f, from } = await messageAfterStop(t, mode);
+  test(`${mode}: an ordinary message sent after Stop at the plan's Review and Deslop is answered as its own turn, and only the plan's Continue starts it again`, async (t) => {
+    const { f, from, before } = await messageAfterStop(t, mode);
     await answered(f, mode);
     assert.equal(f.sends.length, from + 1, "nothing follows the message's own turn");
     const plan = await readWorkPlan(f.context);
-    assert.deepEqual(workPlanPassItems(plan.text).map(({ checked }) => checked), [false, false], "the plan is as Stop left it");
-    assert.deepEqual(planPassesView(plan, f.state(), f.genesis).passes.map(({ state }) => state), ["paused", ""]);
+    assert.deepEqual([plan.status, plan.text], ["active", before.text], "the plan is as Stop left it");
     const idle = await bar(f, { running: false });
-    assert.equal(idle.headline, "Passes stopped at Security pass (whole app)");
-    assert.deepEqual([idle.primary?.kind, idle.primary?.enabled], ["passes", true]);
+    assert.equal(idle.headline, "Paused: Review and Deslop");
+    assert.deepEqual([idle.primary?.kind, idle.primary?.enabled], ["plan", true]);
 
     // A second message keeps it paused too.
     f.context.runtime.store.readConversationTail = conversation;
     await f.service.send("session-1", { ...MESSAGE, messageId: "message-3", message: "Thanks. What changed?" }, f.context);
     await answered(f, mode);
     assert.equal(f.sends.length, from + 2, "still nothing of the plan");
-    assert.equal((await bar(f, { running: false })).headline, "Passes stopped at Security pass (whole app)");
+    assert.equal((await bar(f, { running: false })).headline, "Paused: Review and Deslop");
 
-    // Only the plan's Continue, the button, starts the passes again, from the pass that was stopped.
-    await f.service.send("session-1", { messageId: "continue-1", message: "Continue the plan's passes.", passAction: "continue", submissionKind: "send" }, f.context);
-    assert.deepEqual(passSends(f, from), ["security-pass"]);
-    assert.deepEqual([f.state().stage, f.state().status, f.state().pass.item, f.state().planPaused], ["pass", "working", PASSES[0], undefined]);
+    // Only the plan's Continue, the button, starts its Review and Deslop again.
+    await f.service.send("session-1", { messageId: "continue-1", message: "Continue the plan.", passAction: "continue", submissionKind: "send" }, f.context);
+    assert.equal(reviewSends(f, from).length, 1);
+    assert.deepEqual([f.state().stage, f.state().status, f.state().planReview, f.state().planPaused], ["review", "working", true, undefined]);
   });
 }
 
@@ -150,10 +145,10 @@ for (const mode of ["senior", "auto"]) {
   test(`${mode}: while an ordinary message sent after Stop at a plan's item runs, the bar says the item is paused, with the plan's Continue`, async (t) => {
     const { f } = await messageAfterStop(t, mode, atItem);
     const running = await bar(f, { running: true });
-    assert.deepEqual([running.state, running.headline], ["paused", "Item 1 of 2, Required-name validation paused"]);
+    assert.deepEqual([running.state, running.headline], ["paused", "Paused: item 1 of 2, Required-name validation"]);
     // The card names who pressed Stop, and when on the viewer's clock.
     assert.match(running.supporting, /^Stopped by owner at \d\d:\d\d\. Continue carries it on\.$/u);
-    assert.deepEqual([running.primary?.kind, running.primary?.label, running.primary?.enabled], ["passes", "Continue", false]);
+    assert.deepEqual([running.primary?.kind, running.primary?.label, running.primary?.enabled], ["plan", "Continue", false]);
     assert.equal(running.secondary?.kind, "stop", "the running answer keeps its Stop");
   });
 
@@ -166,17 +161,17 @@ for (const mode of ["senior", "auto"]) {
     assert.equal(workPlanStatusLine(workPlanStep(plan), { request: f.state() }),
       "Paused: item 1 of 2, Required-name validation. Choose Continue to go on");
     const idle = await bar(f, { running: false });
-    assert.deepEqual([idle.headline, idle.primary?.kind, idle.primary?.enabled], ["Item 1 of 2, Required-name validation paused", "passes", true]);
+    assert.deepEqual([idle.headline, idle.primary?.kind, idle.primary?.enabled], ["Paused: item 1 of 2, Required-name validation", "plan", true]);
 
     // A second message keeps it paused too.
     f.context.runtime.store.readConversationTail = conversation;
     await f.service.send("session-1", { ...MESSAGE, messageId: "message-3", message: "Thanks. What changed?" }, f.context);
     await answered(f, mode);
     assert.equal(f.sends.length, from + 2, "still nothing of the plan");
-    assert.equal((await bar(f, { running: false })).headline, "Item 1 of 2, Required-name validation paused");
+    assert.equal((await bar(f, { running: false })).headline, "Paused: item 1 of 2, Required-name validation");
 
     // Only the plan's Continue, the button, goes on with the plan's implementation, from its first item not built.
-    await f.service.send("session-1", { messageId: "continue-1", message: "Continue the plan's passes.", passAction: "continue", submissionKind: "send" }, f.context);
+    await f.service.send("session-1", { messageId: "continue-1", message: "Continue the plan.", passAction: "continue", submissionKind: "send" }, f.context);
     assert.equal(f.sends.length, from + 3);
     const resumed = f.sends.at(-1);
     assert.equal(resumed.selection.modelId, f.assignments[mode === "auto" ? "junior" : "senior"].modelId);
@@ -200,7 +195,7 @@ async function drafted(t) {
   await finish(f, "wait", { explanation: "The saved plan awaits implementation approval." });
   assert.deepEqual([f.state().stage, f.state().status], ["planning", "waiting"]);
   const ready = await bar(f, { running: false });
-  assert.deepEqual([ready.headline, ready.primary?.kind], ["Plan ready", "implement"]);
+  assert.deepEqual([ready.headline, ready.primary?.kind], ["Plan ready: item 1 of 2", "implement"]);
   f.router.respond = async () => ({ ok: true, text: '{"mode":"junior","reason":"implementation"}' });
   f.context.runtime.store.readConversationTail = conversation;
   return f;
@@ -216,7 +211,7 @@ test("auto: Stop on an unrelated turn while the plan waits for Implement plan pa
   // The card offers the plan's own approval step, not a Continue that would implement it.
   const stopped = await bar(f, { running: false });
   assert.deepEqual([stopped.state, stopped.headline, stopped.supporting, stopped.primary?.kind, stopped.primary?.enabled],
-    ["plan-ready", "Plan ready", "Implement plan starts item 1 of 2, Required-name validation.", "implement", true]);
+    ["plan-ready", "Plan ready: item 1 of 2", "Implement plan starts with Required-name validation.", "implement", true]);
   assert.equal(workPlanStatusLine(workPlanStep(plan), { request: f.state() }),
     "Plan ready: approve it to start item 1 of 2, Required-name validation");
 
@@ -227,12 +222,12 @@ test("auto: Stop on an unrelated turn while the plan waits for Implement plan pa
   await finish(f, "handoff", { involved: false });
   assert.equal(f.state().status, "complete");
   const idle = await bar(f, { running: false });
-  assert.deepEqual([idle.headline, idle.primary?.kind, idle.primary?.enabled], ["Plan ready", "implement", true]);
+  assert.deepEqual([idle.headline, idle.primary?.kind, idle.primary?.enabled], ["Plan ready: item 1 of 2", "implement", true]);
   assert.equal(f.state().planAwaitsApproval?.revision, plan.revision, "Implement plan sends the plan's revision");
 
   // The plan's Continue never implements it: the plan has not started.
-  const continued = { messageId: "continue-1", message: "Continue the plan's passes.", passAction: "continue", submissionKind: "send" };
-  await assert.rejects(f.service.send("session-1", continued, f.context), { code: "vibe64_assistant_routing_plan_passes_not_yet", delivery: "not-sent" });
+  const continued = { messageId: "continue-1", message: "Continue the plan.", passAction: "continue", submissionKind: "send" };
+  await assert.rejects(f.service.send("session-1", continued, f.context), { code: "vibe64_assistant_routing_plan_not_finished", delivery: "not-sent" });
   assert.equal(f.sends.length, from + 2, "nothing implements the plan");
 
   // Implement plan, the person's approval, starts it; a Stop after that pauses its item, for Continue.
@@ -241,7 +236,7 @@ test("auto: Stop on an unrelated turn while the plan waits for Implement plan pa
   assert.deepEqual([f.state().stage, f.state().status, f.state().planInvolved, f.state().planAwaitsApproval],
     ["implementation", "working", true, undefined]);
   await stopStep(f);
-  assert.equal((await bar(f, { running: false })).headline, "Item 1 of 2, Required-name validation paused");
+  assert.equal((await bar(f, { running: false })).headline, "Paused: item 1 of 2, Required-name validation");
 });
 
 test("auto: asking in chat to implement the waiting plan approves it once that turn works the plan; until then a Stop leaves Implement plan", async (t) => {
@@ -253,5 +248,5 @@ test("auto: asking in chat to implement the waiting plan approves it once that t
   assert.deepEqual([f.state().stage, f.state().status, f.state().planAwaitsApproval], ["implementation", "working", undefined]);
   await stopStep(f);
   const paused = await bar(f, { running: false });
-  assert.deepEqual([paused.headline, paused.primary?.kind], ["Item 1 of 2, Required-name validation paused", "continue"]);
+  assert.deepEqual([paused.headline, paused.primary?.kind], ["Paused: item 1 of 2, Required-name validation", "continue"]);
 });

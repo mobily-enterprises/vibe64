@@ -40,9 +40,10 @@ leave something half done:
 - adding, archiving or removing a project;
 - creating or archiving a session;
 - saving **Env** values;
-- the steps Vibe64 starts by itself after an AI turn (handing a plan to
-  Senior, Senior's review, a plan's pass): they wait and start by themselves
-  after the restart;
+- the steps Vibe64 starts by itself after an AI turn (the next implementation
+  turn, a plan's Review and Deslop): they wait and start by themselves after
+  the restart;
+
 - the AI's own Git commit, push and rebase;
 - a host's own lasting operations, such as **Publish to staging** and
   **Deploy to production**.
