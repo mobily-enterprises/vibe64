@@ -15,6 +15,7 @@ const ARCHIVE_LOST_CONTACT =
  * @param {{
  *   beginArchive: (sessionId: string) => unknown,
  *   finishArchive: (sessionId: string, succeeded: boolean, archiveScope: unknown) => void,
+ *   fixClosedArchive: (sessionId: string) => Promise<{ ok: boolean, error?: string }>,
  *   isSelectedSessionArchived: import("vue").Ref<boolean>,
  *   refreshSessionData: (options: { reason: string }) => Promise<unknown>,
  *   selectedSessionId: import("vue").Ref<string>,
@@ -25,6 +26,7 @@ const ARCHIVE_LOST_CONTACT =
 function useVibe64SessionDialogs({
   beginArchive,
   finishArchive,
+  fixClosedArchive,
   isSelectedSessionArchived,
   refreshSessionData,
   selectedSessionId,
@@ -138,6 +140,7 @@ function useVibe64SessionDialogs({
     cancel: cancelArchiveSession,
     command: archiveCommand,
     confirm: confirmArchiveSession,
+    fixClosed: fixClosedArchive,
     open: archiveDialogOpen,
     request: requestArchiveSelectedSession,
     retry: retryArchiveSession,

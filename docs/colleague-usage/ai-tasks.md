@@ -58,6 +58,10 @@ Two views sit under the problem, and only one shows at a time:
   | Add a service | **The AI connects the app to the service** | **Vibe64 prepares the workspace and restarts Preview** |
   | Colleague's tasks and reviews | **The AI works on the request** | **You finish the task** |
 
+  A stopped archive that keeps its session closed is fixed from another open
+  session of the project, whose window opens
+  ([When archiving stops](session-archive.md#when-archiving-stops)).
+
   Choose **Update output**, **Save output** or **Preparation output** to read what
   the run printed.
 

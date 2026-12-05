@@ -6,6 +6,7 @@ import { runVibe64AgentWriteExclusive } from "@local/vibe64-runtime/server/agent
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { createHeldRequests } from "@local/vibe64-core/server/heldRequests";
 import { publicSession, sessionResult } from "./sessionResults.js";
+import { archiveDiskState, recordKeepingObstacle } from "./sessionArchiveDisk.js";
 import { trustedAssistantUser } from "./trustedAssistantUser.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { refuseDuringPlannedRestart } from "@local/vibe64-core/server/plannedRestart";
@@ -379,10 +380,14 @@ function createSessionArchive({
       runtime.store.listSessionsForRenewal()
     ]);
     const sourcePath = sessionSourcePath(session);
+    const closing = Boolean(normalizeText(session.metadata?.session_closing_reason));
     return {
       operation,
+      // A session the archive keeps closed is finished by its record-keeping, on disk (sessionArchiveDisk.js); state
+      // that can't be read leaves the AI the error and the session's own facts.
+      disk: closing ? await archiveDiskState(runtime, sessionId).catch(() => null) : null,
       state: {
-        closing: Boolean(normalizeText(session.metadata?.session_closing_reason)),
+        closing,
         closingChats: conversations.filter(record => record.state === "closing").length,
         sourcePath,
         sourcePresent: Boolean(sourcePath) && await pathExists(sourcePath),
@@ -396,7 +401,8 @@ function createSessionArchive({
 
   /**
    * What would still refuse this session's archive, "" when nothing does: Fix it with AI's check, before the person
-   * chooses Retry archive. A chat whose Close did not finish is finished here, as the archive would.
+   * chooses Retry archive. A chat whose Close did not finish is finished here, as the archive would; a session the
+   * archive keeps closed has its record-keeping checked on disk.
    * @param {string} sessionId
    */
   async function sessionArchiveObstacle(sessionId) {
@@ -408,6 +414,8 @@ function createSessionArchive({
       if (reservedRenewalSuccessor(await runtime.store.listSessionsForRenewal(), sessionId)) {
         return "This session has an unfinished renewal. Open its renewal and choose Retry to finish it, or Cancel renewal.";
       }
+      const session = await runtime.getSessionWithoutSource(sessionId);
+      if (normalizeText(session.metadata?.session_closing_reason)) return await recordKeepingObstacle(runtime, sessionId);
       const conversations = await runtime.store.listSessionConversations(sessionId);
       if (conversations.some(record => record.state === "closing")) {
         await terminals.finishInterruptedClosesBeforeArchive(sessionId, { runtime });

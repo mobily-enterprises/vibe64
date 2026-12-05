@@ -16,11 +16,12 @@ import { createProblemReportErrorRecorder } from "@/lib/problemReportClientError
 /**
  * @typedef {object} ProblemReport
  * @property {boolean} available false outside the app's shell, where nothing opens it
- * @property {{ open: boolean, includeChat: boolean }} state
+ * @property {{ open: boolean, includeChat: boolean, note: string }} state
  * @property {() => object[]} errors the errors the page saw, oldest first
  * @property {() => ProblemReportPlace | null} place the newest place a shown view names that has a session
  * @property {(read: () => any) => () => void} name a shown view names its place until the returned function is called
- * @property {(options?: { includeChat?: boolean }) => void} open
+ * @property {(options?: { includeChat?: boolean, note?: string }) => void} open a place that shows a problem
+ *   can fill What went wrong with its details (`note`)
  * @property {() => void} close
  */
 
@@ -29,7 +30,7 @@ const PROBLEM_REPORT = Symbol("vibe64.problem-report");
 /** @type {ProblemReport} Report a problem outside the app's shell (a view rendered alone): nothing opens it. */
 const NO_PROBLEM_REPORT = Object.freeze({
   available: false,
-  state: Object.freeze({ open: false, includeChat: false }),
+  state: Object.freeze({ open: false, includeChat: false, note: "" }),
   errors: () => [],
   place: () => null,
   name: () => () => null,
@@ -44,7 +45,7 @@ const NO_PROBLEM_REPORT = Object.freeze({
  * @returns {ProblemReport}
  */
 function provideProblemReport({ errorRuntime = useShellWebErrorRuntime(), target = () => window } = {}) {
-  const state = reactive({ open: false, includeChat: true });
+  const state = reactive({ open: false, includeChat: true, note: "" });
   const places = [];
   const recorder = createProblemReportErrorRecorder();
   let stop = () => null;
@@ -71,8 +72,9 @@ function provideProblemReport({ errorRuntime = useShellWebErrorRuntime(), target
     };
   }
 
-  function open({ includeChat = true } = {}) {
+  function open({ includeChat = true, note = "" } = {}) {
     state.includeChat = includeChat !== false;
+    state.note = String(note || "");
     state.open = true;
   }
 

@@ -28,4 +28,23 @@ function sessionArchiveState(session) {
   };
 }
 
-export { sessionArchiveState };
+/**
+ * Report a problem's What went wrong for a stopped archive: the session, the saved reason, its code, the step and
+ * the throwaway files it left.
+ * @param {{ sessionId?: string, metadata?: object } | null} session
+ */
+function sessionArchiveReportNote(session) {
+  const state = sessionArchiveState(session);
+  const operation = state.operation || {};
+  const leftover = session?.metadata?.session_temp_leftover;
+  return [
+    `Archiving session ${session?.sessionId || ""} stopped.`,
+    `Error: ${state.archiveError}`,
+    operation.code ? `Error code: ${operation.code}` : "",
+    operation.phase ? `Step: ${operation.phase}` : "",
+    state.archiveHalted ? `The session stays closed${state.archiveSourceRemoved ? "; its files were already removed" : ""}.` : "",
+    leftover ? `Throwaway files left: ${leftover}` : ""
+  ].filter(Boolean).join("\n");
+}
+
+export { sessionArchiveReportNote, sessionArchiveState };

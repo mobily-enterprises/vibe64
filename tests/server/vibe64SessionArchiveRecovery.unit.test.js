@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
+import { configurePlannedRestart, plannedRestart } from "@local/vibe64-core/server/plannedRestart";
 import { createSessionsService as createService } from "./vibe64SessionsTestHelpers.js";
 import { createSessionArchiveKind } from "../../packages/vibe64-ai-tasks/src/server/kinds/sessionArchive.js";
 
@@ -360,7 +364,7 @@ for (const [name, block, unblock] of [
   });
 }
 
-test("Fix it with AI's check names what would still refuse the archive, and a closed session sends the person to Retry", async () => {
+test("Fix it with AI's check names what would still refuse the archive, and a closed session's fix runs elsewhere", async () => {
   const f = fixture();
   f.terminals.workspaceSetupIsRunning = () => true;
   const service = f.service();
@@ -369,13 +373,55 @@ test("Fix it with AI's check names what would still refuse the archive, and a cl
   const check = await kind.check.run({ sessionId: "session-a" });
   assert.equal(check.passed, false);
   assert.match(check.diagnostic, /Workspace preparation is still running/u);
+  // An open session's archive is fixed in that session, not from another one.
+  await assert.rejects(kind.problem({ sessionId: "session-b" }, { sessionId: "session-a" }), /fix its archive with Fix it with AI in that session/u);
 
-  // Past its recovery an archive keeps the session closed, where no AI works.
+  // Past its recovery an archive keeps the session closed, where no AI works: its fix runs from another session.
   f.session.metadata.session_archive_operation = JSON.stringify({ status: "failed", phase: "source", error: "EACCES: permission denied" });
   f.session.metadata.session_closing_reason = "archived";
   await assert.rejects(kind.problem({ sessionId: "session-a" }, {}), (error) => {
     assert.equal(error.code, "vibe64_ai_task_archive_session_closed");
-    assert.match(error.message, /Retry archive/u);
+    assert.match(error.message, /another open session/u);
     return true;
   });
+});
+
+test("a planned restart's refusal is saved with its reason, Fix it with AI gets it, and Retry archive finishes after it", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-archive-restart-"));
+  const BOOT = "0b4c5e2a-1d7f-4c39-9a51-6f2b8d0e7c11";
+  const restartAt = Date.parse("2026-11-26T07:40:00.000Z");
+  try {
+    const noticeFile = path.join(root, "notice.json");
+    await writeFile(noticeFile, JSON.stringify({
+      schema: "vibe64.planned-restart.v1", id: "archive-restart", restartAt: new Date(restartAt).toISOString(),
+      expiresAt: new Date(restartAt + 3 * 60_000).toISOString(), reason: "Platform update", bootId: BOOT
+    }));
+    const reader = configurePlannedRestart({ noticeFile, recordsRoot: path.join(root, "records"), now: () => restartAt - 60_000,
+      bootId: () => BOOT, pollMs: 0 });
+    await reader.start();
+    const f = fixture();
+    const service = f.service();
+    const refused = await service.archiveSession("session-a", {});
+    assert.equal(refused.ok, false);
+    assert.match(refused.error, /restarts at 07:40 UTC/u);
+    const operation = JSON.parse(f.session.metadata.session_archive_operation);
+    assert.equal(operation.status, "failed");
+    assert.equal(operation.code, refused.code);
+    assert.equal(operation.error, refused.error);
+    assert.deepEqual(f.calls, [], "nothing of the session was touched");
+    const kind = createSessionArchiveKind({ sessions: service });
+    assert.ok(kind.brief(await kind.problem({ sessionId: "session-a" }, {})).includes(`Error: ${refused.error}`));
+    assert.match((await kind.check.run({ sessionId: "session-a" })).diagnostic, /restarts at 07:40 UTC/u);
+
+    // The restart is over.
+    await plannedRestart().stop();
+    configurePlannedRestart({});
+    assert.equal((await kind.check.run({ sessionId: "session-a" })).passed, true);
+    assert.equal((await service.archiveSession("session-a", {})).ok, true);
+    assert.equal(f.session.status, "archived");
+  } finally {
+    await plannedRestart().stop();
+    configurePlannedRestart({});
+    await rm(root, { force: true, recursive: true });
+  }
 });

@@ -102,7 +102,7 @@ Every archive that fails, and every archive Vibe64 refuses before it begins
 chat routing that changed, a planned restart, a pin, the session's assistant
 writing), is saved with the session until the next attempt. Its tab reads
 **<name> · Archive stopped**, and the session shows **Archiving this session
-stopped** above its chat, with the reason in plain words and two actions,
+stopped** above its chat, with the reason in plain words and three actions,
 on desktop and mobile alike:
 
 - **Retry archive** archives the session again at once, without the
@@ -117,6 +117,9 @@ on desktop and mobile alike:
   finishing a chat whose Close was interrupted, and ends with **Nothing stops
   the archive now. Choose Retry archive to finish it.** Choose **Retry
   archive**.
+- **Report a problem** opens [Report a problem](report-a-problem.md) with
+  **What went wrong** already holding the session, the saved reason, its code,
+  the step and the throwaway files left, for a cause neither can reach.
 
 Before it removes the session's files, the archive empties the session's
 temporary folder. A folder a tool left read-only there (Go's module cache, a
@@ -129,9 +132,22 @@ change), named in the server log and recorded with the session. Everything else
 that can stop an archive, the connected copies included, runs while the
 session's files are still there. Once an archive has saved the session's
 recovery, a session whose archive stopped stays closed: Preview shows the same
-notice in place of project setup, **Fix it with AI** says an AI can't work in a
-closed session, and **Retry archive** goes on from the saved recovery, also when
-the archive had already removed the session's files (the notice then says so).
+notice in place of project setup, and **Retry archive** goes on from the saved
+recovery, also when the archive had already removed the session's files (the
+notice then says so). Only the archive's record-keeping is left then: writing
+the session's record and moving its folder from active to archived. A closed
+session has no AI of its own, so its **Fix it with AI** runs as an AI task of
+another open session of the project, which Vibe64 selects with the task's window
+open; with no other session open, it says to start one with **New session**
+first. That AI is given the saved reason, code and step and the archive's state
+on disk (what of the session is in active, closing and archived, its recovery
+record, the throwaway files left and the free space). It may repair Vibe64's own
+state for that session, such as permissions on its folders, a half-written
+record, or space freed from Vibe64's own throwaway folders, and nothing else.
+Vibe64 then checks that each folder the record-keeping writes in takes a file and
+that the disk has room, and says **Nothing stops the archive now. Choose Retry
+archive to finish it.** When the cause is out of the AI's reach, it ends **Not
+done** saying exactly what it is; use **Report a problem** on the notice.
 
 ## Find an archived session
 

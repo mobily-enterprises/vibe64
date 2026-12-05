@@ -4,12 +4,12 @@ import { createVuetify } from "vuetify";
 import { expect, it } from "vitest";
 import { VIBE64_AI_TASKS_KEY } from "@local/vibe64-ai-tasks/client";
 import Vibe64SessionArchiveProblem from "../../src/components/studio/vibe64-session/Vibe64SessionArchiveProblem.vue";
-import { sessionArchiveState } from "../../src/lib/vibe64SessionArchiveState.js";
+import { sessionArchiveReportNote, sessionArchiveState } from "../../src/lib/vibe64SessionArchiveState.js";
 
 function render(metadata, { fixAllowed = true } = {}) {
   const view = createSSRApp({
     render: () => h(Vibe64SessionArchiveProblem, {
-      archive: { command: { isRunning: false }, retry: () => true },
+      archive: { command: { isRunning: false }, fixClosed: async () => ({ ok: true }), retry: () => true },
       fixAllowed,
       fixRestriction: "Only the workspace owner can use Fix it with AI.",
       session: { sessionId: "s1", metadata }
@@ -43,6 +43,7 @@ it("an archive stopped for any reason shows the reason in plain words, Retry arc
     expect(html, code).toContain(error.replaceAll("'", "&#39;"));
     expect(html, code).toContain("Retry archive");
     expect(html, code).toContain("Fix it with AI");
+    expect(html, code).toContain("Report a problem");
     expect(html, code).toContain("This session&#39;s files are still here.");
   }
 });
@@ -56,6 +57,18 @@ it("an archive that stopped after removing the session's files says so, and stil
   expect(html).toContain("removed its files, so the session can&#39;t be worked in");
   expect(html).toContain("Retry archive");
   expect(html).toContain("Fix it with AI");
+  // A closed session has no AI of its own: its Fix it with AI starts the task in another open session.
+  expect(html).toContain("data-vibe64-archive-fix-elsewhere");
+  expect(html).toContain("Report a problem");
+  expect(sessionArchiveReportNote({ sessionId: "s1", metadata: { ...metadata, session_temp_leftover: "{\"path\":\"/w/tmp/v64s-1\"}" } }))
+    .toBe([
+      "Archiving session s1 stopped.",
+      "Error: EACCES: permission denied, rmdir '/w/tmp/v64s-277a3147a033/x/.jskit'",
+      "Error code: EACCES",
+      "Step: source",
+      "The session stays closed; its files were already removed.",
+      "Throwaway files left: {\"path\":\"/w/tmp/v64s-1\"}"
+    ].join("\n"));
   expect(sessionArchiveState({ metadata })).toMatchObject({ archiveHalted: true, archiveSourceRemoved: true });
   // Release 22 saved no sourceRemoved: a failed source step while still closing reads as removed.
   const legacy = { ...failed("", "EACCES", { phase: "source" }), session_closing_reason: "archived" };

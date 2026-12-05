@@ -1,5 +1,6 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
+import { archiveDiskLines } from "@local/vibe64-sessions/server/sessionArchiveDisk";
 
 /** @typedef {import("../types.js").AiTaskKind} AiTaskKind */
 /** @typedef {import("../types.js").AiTaskCheckResult} AiTaskCheckResult */
@@ -16,6 +17,23 @@ const ARCHIVE_HANDOFF = [
     "checks what would still refuse it and returns that to this same conversation; the person then chooses Retry " +
     "archive. Return kind=question only when you need the person's answer. Return kind=cannot only when this " +
     "cannot be resolved, and say why."
+].join("\n");
+// A session the archive keeps closed has no AI of its own: the task runs in another open session of the project and
+// works on Vibe64's own state for the closed one, which only its record-keeping is left to finish.
+const CLOSED_HANDOFF = [
+  "The session whose archive stopped is closed: its recovery is saved, and its files may already be removed. You work " +
+    "from another session of the same project. Only the archive's record-keeping is left: writing the closed session's " +
+    "record and moving its folder from active to archived. Within Vibe64's own state you may repair what stops that: " +
+    "permissions on Vibe64's own folders for the closed session (chmod u+rwx on what this account owns), a stray or " +
+    "half-written file of its record, and disk space, which you may free only from Vibe64's own throwaway folders " +
+    "(the throwaway files the archive recorded as left, and temporary folders v64s-* of sessions that are no longer " +
+    "open). Never change another session's folders, any project source, the recovery record or anything you can't " +
+    "name as Vibe64's own throwaway files, and do not archive the session yourself.",
+  "Return kind=complete with a factual report as soon as nothing you can change stops the record-keeping. Vibe64 then " +
+    "checks it on disk and returns anything still in the way to this same conversation; the person then chooses " +
+    "Retry archive. When the cause is out of your reach (another account's files, a disk you can't free, a broken " +
+    "filesystem), return kind=cannot and say exactly what it is and who can resolve it: the person can then send it " +
+    "with Report a problem."
 ].join("\n");
 const ARCHIVE_READY_MESSAGE = "Nothing stops the archive now. Choose Retry archive to finish it.";
 const PHASES = Object.freeze({
@@ -45,49 +63,54 @@ function archiveRetryMessage(diagnostic) {
 }
 
 /**
- * The archive's saved failure or refusal is the problem, with the session's state. A session the archive keeps closed
- * (it saved its recovery, and may have removed its files) has nowhere for an AI to work: Retry archive goes on.
+ * The archive's saved failure or refusal is the problem, with the session's state. `input.sessionId` names the
+ * session whose archive stopped when it is not the one the task runs in: a session the archive keeps closed has no
+ * AI of its own, so its task runs from another open session (the page picks it), and only for a closed one.
  * @param {SessionsService} sessions
  * @param {{ sessionId: string }} context
+ * @param {{ sessionId?: string }} input
  */
-async function readArchiveProblem(sessions, { sessionId }) {
-  const problem = await sessions.sessionArchiveProblem(sessionId);
+async function readArchiveProblem(sessions, { sessionId }, input) {
+  const targetSessionId = normalizeText(input?.sessionId) || sessionId;
+  const elsewhere = targetSessionId !== sessionId;
+  const problem = await sessions.sessionArchiveProblem(targetSessionId);
   if (!problem) {
     throw new AppError(409, "This session's archive has not stopped, so there is nothing to fix.", { code: "vibe64_ai_task_no_problem" });
   }
-  const { operation, state } = problem;
-  // Past saving the session's recovery the archive keeps the session closed, and no AI works in a closing session.
-  if (state.closing) {
+  const { disk, operation, state } = problem;
+  if (state.closing !== elsewhere) {
     throw new AppError(
       409,
-      state.sourcePresent
-        ? "The archive already saved this session's recovery and keeps the session closed, so an AI can't work in it. Choose Retry archive: it goes on from there."
-        : "The archive already removed this session's files, so an AI has nowhere to work in it. Choose Retry archive: it finishes from the session's saved recovery.",
+      elsewhere
+        ? "That session is open: fix its archive with Fix it with AI in that session."
+        : "The archive keeps this session closed, so its fix runs from another open session of the project. Choose Fix it with AI again; if no other session is open, start one with New session first.",
       { code: "vibe64_ai_task_archive_session_closed" }
     );
   }
   const error = normalizeText(operation.error) || "The archive stopped without saying why.";
   const phase = PHASES[operation.phase] || normalizeText(operation.phase);
   const facts = [
+    elsewhere ? `Session whose archive stopped: ${targetSessionId} (closed). You work from session ${sessionId}.` : "",
     `Error: ${error}`,
     operation.code ? `Error code: ${operation.code}` : "",
     `Archive stopped while ${phase}.`,
-    ...stateLines(state)
+    ...stateLines(state),
+    ...disk ? archiveDiskLines(disk) : []
   ].filter(Boolean).join("\n");
   return {
-    key: JSON.stringify(["session-archive", operation.code || "", error, operation.phase]),
+    key: JSON.stringify(["session-archive", targetSessionId, operation.code || "", error, operation.phase]),
     summary: error.split("\n")[0],
     details: facts,
-    facts: { error, facts }
+    facts: { closed: elsewhere, error, facts, targetSessionId }
   };
 }
 
-function archiveBrief(problem) {
-  return ["Archiving this session stopped.", problem.facts.facts, ARCHIVE_HANDOFF].join("\n\n");
+function archiveHandoff(problem) {
+  return problem.facts.closed ? CLOSED_HANDOFF : ARCHIVE_HANDOFF;
 }
 
-function archiveContext() {
-  return ARCHIVE_HANDOFF;
+function archiveBrief(problem) {
+  return ["Archiving a session stopped.", problem.facts.facts, archiveHandoff(problem)].join("\n\n");
 }
 
 /**
@@ -97,9 +120,12 @@ function archiveContext() {
  * @returns {AiTaskKind}
  */
 function createSessionArchiveKind({ sessions }) {
-  /** @param {{ sessionId: string }} context */
-  function readProblem(context) {
-    return readArchiveProblem(sessions, context);
+  /**
+   * @param {{ sessionId: string }} context
+   * @param {{ sessionId?: string }} input
+   */
+  function readProblem(context, input) {
+    return readArchiveProblem(sessions, context, input);
   }
 
   return Object.freeze({
@@ -112,15 +138,15 @@ function createSessionArchiveKind({ sessions }) {
     opening: "Fix what stops this session's archive.",
     problem: readProblem,
     brief: archiveBrief,
-    context: archiveContext,
+    context: archiveHandoff,
     steps: ["The AI resolves what stops the archive", "Vibe64 checks the archive can go on"],
     check: {
       by: "vibe64",
       label: "Checking the archive…",
       output: "",
       unstoppable: "Checking can't be interrupted. The task ends as soon as it finishes.",
-      async run({ sessionId }) {
-        const obstacle = await sessions.sessionArchiveObstacle(sessionId);
+      async run({ sessionId }, task) {
+        const obstacle = await sessions.sessionArchiveObstacle(normalizeText(task?.problem?.facts?.targetSessionId) || sessionId);
         if (!obstacle) return { passed: true, message: ARCHIVE_READY_MESSAGE };
         return { passed: false, message: `The archive is still refused: ${obstacle}`, retryKey: obstacle, diagnostic: obstacle };
       },

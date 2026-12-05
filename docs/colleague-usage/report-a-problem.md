@@ -13,6 +13,10 @@ GitHub issue).
   that failed (the next step above the message box, for example "Scheduling
   disconnected before the handoff was sent."), and on a red turn interruption
   entry in the chat's history. These start with the chat's messages ticked in.
+- From a stopped archive: **Report a problem** on **Archiving this session
+  stopped** ([When archiving stops](session-archive.md#when-archiving-stops)).
+  **What went wrong** starts filled in with the session, the saved reason, its
+  code, the step and any throwaway files left; change it as you like.
 
 Opened on a session's page, the report describes that session and offers its
 main chat; opened anywhere else in a project, it describes the project's page;

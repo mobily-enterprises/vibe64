@@ -251,6 +251,8 @@ function reset() {
 watch(open, (isOpen) => {
   if (!isOpen) return;
   reset();
+  // The place that opened it may fill What went wrong with the problem's details (a stopped archive does).
+  note.value = report.state.note || "";
   place.value = report.place();
   includeChatChoice.value = report.state.includeChat;
   void collect();

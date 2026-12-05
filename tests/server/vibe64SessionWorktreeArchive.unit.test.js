@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import test from "node:test";
@@ -9,6 +9,9 @@ import { promisify } from "node:util";
 import {
   pathExists
 } from "@local/vibe64-core/server/core";
+import { createSessionArchiveKind } from "../../packages/vibe64-ai-tasks/src/server/kinds/sessionArchive.js";
+import { sessionArchiveState } from "../../src/lib/vibe64SessionArchiveState.js";
+import { createSessionsService } from "./vibe64SessionsTestHelpers.js";
 import { sessionTempPath } from "@local/vibe64-core/server/sessionSourcePath";
 import { Vibe64SessionRuntime } from "@local/vibe64-runtime/server/runtime";
 import {
@@ -557,6 +560,70 @@ test("a failure before the source is removed leaves the source as it was, and th
     assert.equal(archived.status, "archived");
     assert.equal(await pathExists(worktreePath), false);
     assert.equal(await pathExists(path.join(sessionFolder, "connected")), false);
+  }));
+});
+
+test("a failure in the record-keeping after the source is removed keeps the session closed and shows it; Fix it with AI works from another session and Retry finishes", {
+  skip: RUNS_AS_ROOT && "root writes in any folder"
+}, async () => {
+  await withTemporaryRoot(async (targetRoot) => withOwnTmpdir(targetRoot, async () => {
+    const sessionId = "record_keeping";
+    const { runtime, worktreePath } = await sessionWithTemporaryFolder(targetRoot, sessionId);
+    const events = [];
+    const project = {
+      async createRuntime() { return runtime; },
+      createRuntimeWithoutSource() { return this.createRuntime(); },
+      async releaseSessionResources() { return { ok: true }; }
+    };
+    const terminals = { async closeSessionTerminals() {} };
+    const sessions = createSessionsService({ project, terminals, publishSessionChanged: async (_id, event) => { events.push(event); } });
+    // The session's status can't be written once its source is gone: the record-keeping after it fails.
+    const store = runtime.store;
+    runtime.store = { ...store, async writeStatus() { throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" }); } };
+
+    const stopped = await sessions.archiveSession(sessionId, {});
+    assert.equal(stopped.ok, false);
+    assert.equal(await pathExists(worktreePath), false, `the source went before the record-keeping: ${JSON.stringify(stopped)}`);
+    const session = await runtime.getSessionWithoutSource(sessionId);
+    assert.equal(session.status, "active");
+    assert.equal(session.metadata.session_closing_reason, "archived", "the session stays closed");
+    const operation = JSON.parse(session.metadata.session_archive_operation);
+    assert.deepEqual([operation.status, operation.phase, operation.code, operation.sourceRemoved], ["failed", "source", "ENOSPC", true]);
+    assert.match(operation.error, /ENOSPC: no space left on device/u);
+    assert.equal(events.at(-1).reason, "session-archive-failed");
+    // The page shows the stopped archive, with its files already removed.
+    assert.deepEqual(
+      (({ archiveError, archiveHalted, archiveSourceRemoved }) => ({ archiveError, archiveHalted, archiveSourceRemoved }))(sessionArchiveState(session)),
+      { archiveError: operation.error, archiveHalted: true, archiveSourceRemoved: true }
+    );
+
+    // No AI works in a closed session: Fix it with AI runs in another open session and is given the archive's state.
+    const kind = createSessionArchiveKind({ sessions });
+    await assert.rejects(kind.problem({ sessionId }, {}), { code: "vibe64_ai_task_archive_session_closed" });
+    const problem = await kind.problem({ sessionId: "another_session" }, { sessionId });
+    const brief = kind.brief(problem);
+    for (const fact of [
+      `Session whose archive stopped: ${sessionId} (closed). You work from session another_session.`,
+      `Error: ${operation.error}`, "Error code: ENOSPC", "Archive stopped while removing the session's files",
+      "In active (", "In archived (", "Recovery record: {", "Throwaway files left: none recorded", "Free on the disk"
+    ]) assert.ok(brief.includes(fact), fact);
+    assert.match(brief, /Within Vibe64's own state you may repair/u);
+    const sessionRoot = store.paths(sessionId).sessionRoot;
+    const { mode } = await stat(sessionRoot);
+    await chmod(sessionRoot, 0o500);
+    try {
+      const blocked = await kind.check.run({ sessionId: "another_session" }, { problem });
+      assert.equal(blocked.passed, false);
+      assert.match(blocked.diagnostic, /can't write in/u);
+    } finally {
+      await chmod(sessionRoot, mode & 0o7777);
+    }
+    assert.equal((await kind.check.run({ sessionId: "another_session" }, { problem })).passed, true);
+
+    runtime.store = store;
+    const retried = await sessions.archiveSession(sessionId, {});
+    assert.equal(retried.ok, true);
+    assert.equal(retried.status, "archived");
   }));
 });
 
