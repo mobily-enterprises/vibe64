@@ -23,6 +23,7 @@ import { createSecretQuestionsActions } from "../../packages/vibe64-terminals/sr
 import { registerSecretQuestionsRoutes } from "../../packages/vibe64-terminals/src/server/secretQuestions/registerSecretQuestionsRoutes.js";
 import { createSecureRequestsActions } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestsActions.js";
 import { createSecureRequestsService } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestsService.js";
+import { createSecureRequestTools } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestTools.js";
 import { registerSecureRequestsRoutes } from "../../packages/vibe64-terminals/src/server/secureRequests/registerSecureRequestsRoutes.js";
 import { nestedActionExecutor } from "../../packages/vibe64-terminals/src/server/secureRequests/SecureRequestsFeature.js";
 import { secureRequestWatchSource } from "../../packages/vibe64-colleague/src/server/secureRequestWatch.js";
@@ -41,7 +42,7 @@ const START = Date.parse("2026-12-05T10:00:00.000Z");
 const SENTINEL = "s3ntinel-0d5c7a2e-secure-request-value";
 const DESTINATION = Object.freeze({ sessionId: SESSION, mode: "github", repository: "example/shop", branch: "main" });
 
-/** A host's Staging Env or Production Env as Online's providers write them: the workspace owner alone changes them. */
+/** A host's Staging Env or Production Env as a host's providers may write them: the workspace owner alone changes them. */
 function ownerOnlyStore(label) {
   const values = new Map();
   const calls = [];
@@ -60,7 +61,7 @@ function ownerOnlyStore(label) {
       readRecords: async () => ({ ok: true, records: [] }),
       removeVariable: async () => ({ ok: true }),
       setVariable: write,
-      setSecretAsPerson: (input) => write({ ...input, secret: true, services: null }),
+      savePersonSecret: (input) => write({ ...input, secret: true, services: null }),
       readStagingStatus: async () => ({ ok: true }),
       readStagingValues: async () => ({ ok: true }),
       openStagingSsh: async () => ({ ok: true })
@@ -148,7 +149,7 @@ async function fixture(t, { production = true } = {}) {
   ];
   actions.register({ contributorId: "sessions", domain: "vibe64-sessions", actions: sessionActions });
   actions.register({ contributorId: "secret-questions", domain: "vibe64-secret-questions", actions: createSecretQuestionsActions({ secretQuestions }) });
-  const definitions = createSecureRequestsActions({ secureRequests });
+  const definitions = createSecureRequestsActions({ secureRequestTools: createSecureRequestTools(secureRequests) });
   actions.register({ contributorId: "secure-requests", domain: "vibe64-secure-requests", actions: definitions });
   registerVibe64ActionContext(actions, { projectContext, resolveUser: async ({ request }) => request?.vibe64User || null, authorizeProject: async () => {} });
 
@@ -356,7 +357,7 @@ test("refused: another person, a used or expired request, another project, a des
 });
 
 test("Colleague has the two asking tools and reads outcomes; answering and listing are the person's, never a tool", (t) => {
-  const definitions = createSecureRequestsActions({ secureRequests: {} });
+  const definitions = createSecureRequestsActions({ secureRequestTools: {} });
   const tools = Object.fromEntries(definitions.map((action) => [action.id, action.extensions.assistant]));
   assert.match(tools["vibe64.secure-requests.secret.request"].description, /^Ask the person, on a secure card in your chat/u);
   assert.match(tools["vibe64.secure-requests.confirmation.request"].description, /^Ask the person to confirm a consequential action/u);

@@ -81,7 +81,15 @@ function saveDestinationText(destination = {}) {
  * @param {() => number} [dependencies.now]
  * @param {() => string} [dependencies.newId]
  */
-function createSecureRequestsService({ envScopes, secretQuestions, executeAction, publish, inProject, now = Date.now, newId = randomUUID }) {
+function createSecureRequestsService({
+  envScopes,
+  secretQuestions,
+  executeAction,
+  publish,
+  inProject,
+  now = Date.now,
+  newId = randomUUID
+}) {
   /** @type {Map<string, any>} */
   const requests = new Map();
   /** Each pending request's expiry timer and the asker's waits for its outcome. */
@@ -101,8 +109,12 @@ function createSecureRequestsService({ envScopes, secretQuestions, executeAction
       expiresAt: record.expiresAt,
       secret: record.secret ? { ...record.secret } : null,
       confirmation: record.confirmation
-        ? { action: record.confirmation.action, sessionId: record.confirmation.sessionId,
-            destination: record.confirmation.destination, changes: record.confirmation.changes }
+        ? {
+            action: record.confirmation.action,
+            sessionId: record.confirmation.sessionId,
+            destination: record.confirmation.destination,
+            changes: record.confirmation.changes
+          }
         : null,
       state: record.state,
       outcome: record.outcome,
@@ -162,8 +174,11 @@ function createSecureRequestsService({ envScopes, secretQuestions, executeAction
     const record = requests.get(String(id || ""));
     if (!record) throw unknownRequest();
     if (record.person.key !== personOf(actor).key) {
-      throw vibe64Error("This request is for another person: only the person it asks can open or answer it.",
-        "vibe64_secure_request_other_person", { status: 403 });
+      throw vibe64Error(
+        "This request is for another person: only the person it asks can open or answer it.",
+        "vibe64_secure_request_other_person",
+        { status: 403 }
+      );
     }
     return settle(record);
   }
@@ -175,8 +190,11 @@ function createSecureRequestsService({ envScopes, secretQuestions, executeAction
       ? sessionIdOf(rawSessionId, "a private value for a session's AI goes to that session")
       : (typeof rawSessionId === "string" ? rawSessionId.trim() : "");
     if (destination !== "session" && !envScopes.environmentForScope(destination)) {
-      throw vibe64Error(`This Vibe64 has no ${secureRequestDestinationLabel(destination)}, so nothing can be set there.`,
-        "vibe64_secure_request_destination_unavailable", { status: 409 });
+      throw vibe64Error(
+        `This Vibe64 has no ${secureRequestDestinationLabel(destination)}, so nothing can be set there.`,
+        "vibe64_secure_request_destination_unavailable",
+        { status: 409 }
+      );
     }
     return { name, destination, sessionId };
   }
@@ -186,8 +204,11 @@ function createSecureRequestsService({ envScopes, secretQuestions, executeAction
     const sessionId = sessionIdOf(rawSessionId, "Save saves one session's work");
     const inspection = await executeAction(INSPECT_SESSION_WORK, { sessionId }, { ...context, projectSlug });
     if (inspection?.ok === false) {
-      throw vibe64Error(String(inspection.error || "This session's work could not be inspected."),
-        String(inspection.code || "vibe64_secure_request_save_unavailable"), { status: 409 });
+      throw vibe64Error(
+        String(inspection.error || "This session's work could not be inspected."),
+        String(inspection.code || "vibe64_secure_request_save_unavailable"),
+        { status: 409 }
+      );
     }
     if (!inspection?.unsaved) {
       throw vibe64Error("This session has no work to save.", "vibe64_session_save_no_changes", { status: 409 });
@@ -219,15 +240,21 @@ function createSecureRequestsService({ envScopes, secretQuestions, executeAction
     }
     const purpose = oneLine(input.purpose, SECURE_REQUEST_LIMITS.purposeCharacters, "what the request is for");
     const askerKind = oneOf(input.asker?.kind, SECURE_REQUEST_ASKERS, "The asker");
-    const askerName = oneLine(input.asker?.name || (askerKind === "colleague" ? "Colleague" : ""),
-      SECURE_REQUEST_LIMITS.askerNameCharacters, "who asks (the client's name)");
+    const askerName = oneLine(
+      input.asker?.name || (askerKind === "colleague" ? "Colleague" : ""),
+      SECURE_REQUEST_LIMITS.askerNameCharacters,
+      "who asks (the client's name)"
+    );
     const ttlMs = Math.min(Math.max(Number(input.ttlMs) || SECURE_REQUEST_LIMITS.defaultTtlMs, 60 * 1000), SECURE_REQUEST_LIMITS.maxTtlMs);
     const person = personOf(actor);
     sweep();
     const pending = [...requests.values()].filter((record) => record.person.key === person.key && record.state === "pending");
     if (pending.length >= SECURE_REQUEST_LIMITS.pendingPerPerson) {
-      throw vibe64Error(`${pending.length} requests already wait for this person: let them answer or decline one first.`,
-        "vibe64_secure_request_limit", { status: 409 });
+      throw vibe64Error(
+        `${pending.length} requests already wait for this person: let them answer or decline one first.`,
+        "vibe64_secure_request_limit",
+        { status: 409 }
+      );
     }
     const secret = kind === "secret" ? await secretTarget(input.secret) : null;
     const confirmation = kind === "confirmation" ? await confirmationTarget(input.confirmation, projectSlug, context) : null;
@@ -237,16 +264,26 @@ function createSecureRequestsService({ envScopes, secretQuestions, executeAction
     }
     const id = newId();
     const record = {
-      id, kind, projectSlug, purpose, person,
+      id,
+      kind,
+      projectSlug,
+      purpose,
+      person,
       asker: { kind: askerKind, name: askerName },
       createdAt: at(),
       expiresAt: new Date(now() + ttlMs).toISOString(),
-      secret, confirmation,
-      state: "pending", outcome: "Waiting for the person.", answeredAt: "", endedAt: 0, answering: false
+      secret,
+      confirmation,
+      state: "pending",
+      outcome: "Waiting for the person.",
+      answeredAt: "",
+      endedAt: 0,
+      answering: false
     };
     requests.set(id, record);
+    // Node's timer, which a pending request never keeps the server alive for.
     const timer = setTimeout(() => settle(record), ttlMs + 10);
-    timer.unref?.();
+    timer.unref();
     timers.set(id, timer);
     announce(record);
     return { ok: true, request: view(record), path: secureRequestPath(id) };
@@ -314,7 +351,7 @@ function createSecureRequestsService({ envScopes, secretQuestions, executeAction
     const environment = envScopes.environmentForScope(destination);
     // Each store's own write and permission: Development Env the project's, Staging Env the host's, and Production's
     // secrets the host's Production card's own write, as the person who set it.
-    if (destination === "production") await environment.setSecretAsPerson({ actor, key: name, projectSlug: record.projectSlug, value });
+    if (destination === "production") await environment.savePersonSecret({ actor, key: name, projectSlug: record.projectSlug, value });
     else await environment.setVariable({ actor, key: name, projectSlug: record.projectSlug, secret: true, sessionId, value });
     return `${name} is set in ${secureRequestDestinationLabel(destination)}.`;
   }
@@ -387,7 +424,15 @@ function createSecureRequestsService({ envScopes, secretQuestions, executeAction
     waiters.clear();
   }
 
-  return Object.freeze({ answer, close, create, followSession, listPending, read, waitForOutcome });
+  return Object.freeze({
+    answer,
+    close,
+    create,
+    followSession,
+    listPending,
+    read,
+    waitForOutcome
+  });
 }
 
 export { createSecureRequestsService, personOf };

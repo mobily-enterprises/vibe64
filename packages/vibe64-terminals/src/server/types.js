@@ -49,7 +49,7 @@
  *   sessionId: string, value: string }) => Promise<object>} setVariable { ok, source? }; services null keeps an entry's
  *   own, or gives a new one to the public service
  * @property {(input: { actor: object | null, key: string, projectSlug: string, value: string }) => Promise<object>}
- *   setSecretAsPerson { ok, source? }: a Production secret the person sets themselves on a secure request's card,
+ *   savePersonSecret { ok, source? }: a Production secret the person sets themselves on a secure request's card,
  *   through the host's own Production card's write and its permission
  */
 /**

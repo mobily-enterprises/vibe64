@@ -137,9 +137,9 @@ function createEnvScopes({ project, stagingEnvironmentProvider, productionEnviro
       ));
     },
     // A secret the person sets themselves (a secure request's card): the host's Production card's own write.
-    async setSecretAsPerson({ actor = null, key = "", projectSlug = "", value = "" } = {}) {
+    async savePersonSecret({ actor = null, key = "", projectSlug = "", value = "" } = {}) {
       return heldByOf(assertOperationResult(
-        await productionEnvironmentProvider.setSecretAsPerson({ actor, key, projectSlug, value }),
+        await productionEnvironmentProvider.savePersonSecret({ actor, key, projectSlug, value }),
         `Production secret ${key} could not be set.`
       ));
     }

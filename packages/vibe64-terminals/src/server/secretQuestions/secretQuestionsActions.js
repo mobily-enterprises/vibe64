@@ -28,10 +28,19 @@ const secretAskOutput = deepFreeze({
     ok: { type: "boolean", required: true },
     sessionId: shortText(256),
     text: shortText(2048),
-    question: { type: "object", required: false, schema: createSchema({
-      name: shortText(256), label: shortText(SECRET_QUESTION_LIMITS.labelCharacters * 2), state: shortText(32),
-      askedAt: shortText(64), askedBy: shortText(32), answeredAt: shortText(64), answeredBy: shortText(256)
-    }) },
+    question: {
+      type: "object",
+      required: false,
+      schema: createSchema({
+        name: shortText(256),
+        label: shortText(SECRET_QUESTION_LIMITS.labelCharacters * 2),
+        state: shortText(32),
+        askedAt: shortText(64),
+        askedBy: shortText(32),
+        answeredAt: shortText(64),
+        answeredBy: shortText(256)
+      })
+    },
     code: shortText(128),
     error: shortText(2048)
   })
@@ -87,5 +96,6 @@ export {
   ACTION_DECLINE_SECRET_QUESTION,
   ACTION_GIVE_SECRET_QUESTION,
   createSecretQuestionsActions,
-  secretValueBodyValidator
+  secretValueBodyValidator,
+  shortText
 };

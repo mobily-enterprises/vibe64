@@ -6,6 +6,7 @@ import { NO_PRODUCTION_ENVIRONMENT, TERMINALS_PRODUCTION_ENVIRONMENT_TOKEN } fro
 import { NO_STAGING_ENVIRONMENT, TERMINALS_STAGING_ENVIRONMENT_TOKEN } from "../stagingEnvironment.js";
 import { createSecureRequestsActions } from "./secureRequestsActions.js";
 import { createSecureRequestsService } from "./secureRequestsService.js";
+import { createSecureRequestTools } from "./secureRequestTools.js";
 import { registerSecureRequestsRoutes } from "./registerSecureRequestsRoutes.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEvents} RuntimeEvents */
@@ -77,7 +78,9 @@ const SecureRequestsFeature = defineFeature({
       id: "vibe64.secure-requests.session-cards",
       matches: (event) => event.type === "entity.changed" && event.source === "vibe64" && event.entity === "session",
       handle(event) {
-        setImmediate(() => { void secureRequests.followSession(String(event.entityId || "")).catch(() => null); });
+        setImmediate(() => {
+          void secureRequests.followSession(String(event.entityId || "")).catch(() => null);
+        });
       }
     });
     registerSecureRequestsRoutes(http, {
@@ -87,7 +90,7 @@ const SecureRequestsFeature = defineFeature({
     return { secureRequests };
   },
   actions({ secureRequests }) {
-    return createSecureRequestsActions({ secureRequests });
+    return createSecureRequestsActions({ secureRequestTools: createSecureRequestTools(secureRequests) });
   },
   shutdown(_capabilities, { outputs }) {
     outputs.secureRequests.close();

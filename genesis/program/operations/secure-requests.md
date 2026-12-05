@@ -13,12 +13,14 @@ and are one of its destinations.
 - Main: `packages/vibe64-terminals/src/server/secureRequests/secureRequestsService.js`
 - `packages/vibe64-terminals/src/shared/secureRequests.js`
 - `packages/vibe64-terminals/src/server/secureRequests/secureRequestsActions.js`
+- `packages/vibe64-terminals/src/server/secureRequests/secureRequestTools.js`
 - `packages/vibe64-terminals/src/server/secureRequests/registerSecureRequestsRoutes.js`
 - `packages/vibe64-terminals/src/server/secureRequests/SecureRequestsFeature.js`
 - `packages/vibe64-terminals/src/server/envScopes.js`
 - `packages/vibe64-colleague/src/server/secureRequestWatch.js`
 - `packages/vibe64-colleague/src/server/colleagueTurns.js`
 - `packages/vibe64-project/src/server/projectActions.js`
+- `packages/vibe64-project/src/server/assistantEnvSecrets.js`
 - `src/components/studio/Vibe64SecureRequestCard.vue`
 - `src/components/studio/Vibe64SecureRequests.vue`
 - `src/components/studio/Vibe64SecureRequestScreen.vue`
@@ -46,7 +48,7 @@ hour, then is gone. No record, event, log line or answer ever holds a value.
 A secret is written through `envScopes.js`, the same writes `vibe64-helper env
 set` uses (Development Env through the project's save, Staging Env through the
 host's provider, with the person as the actor), Production's secrets through the
-host's Production provider's `setSecretAsPerson` (`{ actor, key, projectSlug,
+host's Production provider's `savePersonSecret` (`{ actor, key, projectSlug,
 value }`: the host's own Production card's write and permission, never a
 session agent's), or through secret questions' `give`; a destination's refusal of the person (a
 host's owner-only Env) ends the request as `refused`, any other failure leaves

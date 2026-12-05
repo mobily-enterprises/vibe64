@@ -32,6 +32,7 @@ import { createEnvScopes } from "../../packages/vibe64-terminals/src/server/envS
 import { NO_PRODUCTION_ENVIRONMENT } from "../../packages/vibe64-terminals/src/server/productionEnvironment.js";
 import { createSecureRequestsActions } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestsActions.js";
 import { createSecureRequestsService } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestsService.js";
+import { createSecureRequestTools } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestTools.js";
 import { nestedActionExecutor } from "../../packages/vibe64-terminals/src/server/secureRequests/SecureRequestsFeature.js";
 import { withMainChatOperations } from "./vibe64SessionsTestHelpers.js";
 import { __testables as codexAppServerHelperThreadsTestables } from "@local/vibe64-runtime/server/codexAppServerHelperThreads";
@@ -425,7 +426,7 @@ test("through Colleague, a Staging Env secret is set on its card: no message, to
   let secureRequests = null;
   const later = new Proxy({}, { get: (_target, name) => (...args) => secureRequests[name](...args) });
   const responses = [];
-  const f = await fixture(t, responses, { watching: true, extraActions: createSecureRequestsActions({ secureRequests: later }) });
+  const f = await fixture(t, responses, { watching: true, extraActions: createSecureRequestsActions({ secureRequestTools: createSecureRequestTools(later) }) });
   const published = [];
   secureRequests = createSecureRequestsService({
     envScopes: createEnvScopes({ project: {}, stagingEnvironmentProvider, productionEnvironmentProvider: NO_PRODUCTION_ENVIRONMENT }),
