@@ -6,7 +6,9 @@
  */
 const SHELL_READS = Object.freeze([
   ["/studio/health/crashes/summary", { ok: true, canAcknowledge: true, unacknowledged: 0, latest: null }],
-  ["/studio/health/planned-restart", { ok: true, active: null, restarted: null }]
+  ["/studio/health/planned-restart", { ok: true, active: null, restarted: null }],
+  // Colleague's secure request cards read the person's pending requests while Colleague shows: none.
+  ["/vibe64/secure-requests", { ok: true, requests: [] }]
 ] as const);
 
 export { SHELL_READS };

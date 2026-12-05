@@ -114,6 +114,7 @@ it("the page shows the card while it waits, then its outcome, and a refusal in i
 
 it("Colleague's chat shows its cards above the message box", () => {
   const chat = readFileSync(new URL("../../packages/vibe64-colleague/src/client/Vibe64Colleague.vue", import.meta.url), "utf8");
-  expect(chat).toContain('<Vibe64SecureRequests asker="colleague"');
+  // Read only while Colleague shows, not on every page the person opens.
+  expect(chat).toContain('<Vibe64SecureRequests v-if="bodyVisible" asker="colleague"');
   expect(chat.indexOf("<Vibe64SecureRequests")).toBeLessThan(chat.indexOf("<AssistantPromptInput"));
 });
