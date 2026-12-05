@@ -19,6 +19,7 @@ import { registerUsageRoutes } from "../../packages/vibe64-system-graph/src/serv
 import { registerRoutes as registerTerminalRoutes } from "../../packages/vibe64-terminals/src/server/registerRoutes.js";
 import { registerProblemReportRoutes } from "../../packages/vibe64-terminals/src/server/problemReport/registerProblemReportRoutes.js";
 import { registerSecretQuestionsRoutes } from "../../packages/vibe64-terminals/src/server/secretQuestions/registerSecretQuestionsRoutes.js";
+import { registerSecureRequestsRoutes } from "../../packages/vibe64-terminals/src/server/secureRequests/registerSecureRequestsRoutes.js";
 import { registerTrainingRoutes } from "../../packages/vibe64-training/src/server/registerRoutes.js";
 import { registerTrainingVisualResourceRoutes } from "../../packages/vibe64-training/src/server/visualResourceRoutes.js";
 import { registerRoutes as registerUsageRecordingRoutes } from "../../packages/vibe64-usage-recording/src/server/registerRoutes.js";
@@ -163,6 +164,8 @@ GET /api/vibe64/colleague/usage/guide public app - vibe64.colleague.usage.guide.
 GET /api/vibe64/colleague/usage/topics public app - vibe64.colleague.usage.topics.read
 GET /api/vibe64/pages/files/:token/* public app - -
 GET /api/vibe64/pages/view/:token public app - -
+GET /api/vibe64/secure-requests public app - vibe64.secure-requests.pending.list
+GET /api/vibe64/secure-requests/:requestId public app - vibe64.secure-requests.read
 GET /api/vibe64/training/attempts/:attemptId/lesson public app - vibe64.training.lesson.read
 GET /api/vibe64/training/attempts/:attemptId/visuals/:visualId public app - -
 GET /api/vibe64/training/available public app - vibe64.training.available.list
@@ -253,6 +256,7 @@ POST /api/app/:slug/vibe64/pull-requests/:number/merge public app - vibe64.proje
 POST /api/app/:slug/vibe64/pull-requests/:number/ready public app - vibe64.project.pull-requests.ready
 POST /api/app/:slug/vibe64/pull-requests/:number/update-branch public app - vibe64.project.pull-requests.update-branch
 POST /api/app/:slug/vibe64/repository/remote public app - vibe64.project.repository.remote
+POST /api/app/:slug/vibe64/secure-requests/:requestId/answer public app 131072 vibe64.secure-requests.answer
 POST /api/app/:slug/vibe64/sessions public app - vibe64.sessions.create.start
 POST /api/app/:slug/vibe64/sessions/:sessionId/agent-attachments public app 525336576 -
 POST /api/app/:slug/vibe64/sessions/:sessionId/agent-goal public app - vibe64.terminals.agent-goal.update
@@ -401,6 +405,7 @@ function routeTable(projectContext) {
   registerTerminalRoutes(http, { fastify, localhostCheckBypassed, projectContext, terminals: {}, uploads: { readSingleMultipartFile() {} } });
   registerProblemReportRoutes(http, { localhostCheckBypassed, projectContext });
   registerSecretQuestionsRoutes(http, { localhostCheckBypassed, projectContext });
+  registerSecureRequestsRoutes(http, { localhostCheckBypassed, projectContext });
   registerTrainingRoutes(http, { localhostCheckBypassed });
   registerTrainingVisualResourceRoutes(http, { localhostCheckBypassed });
   registerUsageRecordingRoutes(http, { localhostCheckBypassed, projectContext });

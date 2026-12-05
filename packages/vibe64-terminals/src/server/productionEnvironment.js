@@ -24,7 +24,8 @@ const NO_PRODUCTION_ENVIRONMENT = Object.freeze({
   readRecords: productionEnvironmentUnavailable,
   removeVariable: productionEnvironmentUnavailable,
   // readable-check: allow setter-seam - not a slot: setVariable saves one Production Env variable
-  setVariable: productionEnvironmentUnavailable
+  setVariable: productionEnvironmentUnavailable,
+  savePersonSecret: productionEnvironmentUnavailable
 });
 
 /** @param {ProductionEnvironmentProvider} provider */
@@ -32,7 +33,7 @@ function offersProductionEnvironment(provider) {
   return provider !== NO_PRODUCTION_ENVIRONMENT;
 }
 
-const PRODUCTION_OPERATIONS = Object.freeze(["readRecords", "setVariable", "removeVariable"]);
+const PRODUCTION_OPERATIONS = Object.freeze(["readRecords", "setVariable", "removeVariable", "savePersonSecret"]);
 
 /** @param {unknown} provider */
 function assertProductionEnvironmentProvider(provider) {

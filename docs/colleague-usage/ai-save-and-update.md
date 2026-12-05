@@ -50,8 +50,9 @@ regenerated. A note sent to a working turn appears in the chat as Vibe64's, not
 as yours, and Claude is told it is a note from Vibe64, not from you. An Update the session's AI ran itself (see below) does not interrupt
 its turn with that note, because its own command already told it; the note still
 leads your next message. A Save the AI ran itself sends no note at all: its
-command's answer already said what was saved and which files Save regenerated. Colleague can explain these notices; Save and Update
-themselves still need your instruction to Colleague. These steps apply on
+command's answer already said what was saved and which files Save regenerated. Colleague can explain these notices; Update still
+needs your instruction to Colleague, and a Save it asks for needs your **Confirm**
+on its card ([Secrets and confirmations an assistant asks you for](secure-requests.md)). These steps apply on
 desktop and mobile.
 
 ## The session's AI updates the session itself

@@ -22,7 +22,8 @@
       "provides": [
         "vibe64.colleague",
         "vibe64.colleague.browser-focus",
-        "vibe64.colleague.mcp"
+        "vibe64.colleague.mcp",
+        "vibe64.colleague.secure-request-watch"
       ],
       "requires": [
         "runtime.actions",
@@ -33,6 +34,7 @@
         "runtime.logger",
         "runtime.realtime",
         "vibe64.accounts",
+        "vibe64.secure-requests",
         "vibe64.terminals"
       ]
     },
@@ -50,12 +52,17 @@
           {
             "entrypoint": "src/server/mcp/Vibe64ColleagueMcpFeature.js",
             "export": "Vibe64ColleagueMcpFeature"
+          },
+          {
+            "entrypoint": "src/server/secureRequestWatch.js",
+            "export": "Vibe64ColleagueSecureRequestsFeature"
           }
         ],
         "capabilities": [
           "vibe64.colleague",
           "vibe64.colleague.browser-focus",
-          "vibe64.colleague.mcp"
+          "vibe64.colleague.mcp",
+          "vibe64.colleague.secure-request-watch"
         ]
       },
       "client": {

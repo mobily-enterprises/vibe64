@@ -50,7 +50,9 @@ count), and `ask production <NAME>` names the Production Env form instead.
 Asking again for a name still waiting changes its label; a declined name may be
 asked again; a given one is forgotten first. An ask acts for the person whose
 request the AI works on. Colleague asks through the action
-`vibe64.sessions.secret.ask` (`{ sessionId, name, label }`), its only tool here.
+`vibe64.sessions.secret.ask` (`{ sessionId, name, label }`), or through a secure
+request with the destination `session` ([Secure requests](secure-requests.md)),
+whose answer gives or declines the same question.
 
 The person's card uses `POST /api/app/:slug/vibe64/sessions/:sessionId/secrets/:name
 { value }` and `POST …/secrets/:name/decline`, neither an assistant tool, as

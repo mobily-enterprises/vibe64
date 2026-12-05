@@ -1129,6 +1129,7 @@ function mount(t, request, props = vue.reactive({ name: "Colleague" }), viewer =
     "@jskit-ai/shell-web/client/error": { useShellWebErrorRuntime: () => ({ report: notice => notices.push(notice) }) },
     "@jskit-ai/assistant-core/client/conversation": { AssistantConversationElement: {}, AssistantConversationStatus: {}, AssistantPromptInput: {}, AssistantTranscript: {} },
     "/src/components/studio/vibe64-session/Vibe64SessionAssistantMenu.vue": { default: {} },
+    "/src/components/studio/Vibe64SecureRequests.vue": { default: {} },
     "/src/lib/vibe64AccountConnectionsDialog.js": {
       requestVibe64AccountConnectionsDialog: options => { events.push(["account-setup", options]); return true; }
     }

@@ -243,6 +243,15 @@ After an application upgrade, an older Colleague history may require an operator
 state upgrade before it can open. Written history is preserved; interrupted work
 is not repeated. See [Colleague upgrade recovery](colleague-upgrade-recovery.md).
 
+## Secrets and Save
+
+Colleague never asks for a secret value (an API key, a token or a password) in
+its chat, and never saves a session by itself. It shows a card above its
+message box instead: a masked field for a secret, which goes straight to where
+the value is kept, or **Confirm** and **Decline** for a Save. It is told only
+the outcome. See
+[Secrets and confirmations an assistant asks you for](secure-requests.md).
+
 ## Ask Colleague to coordinate
 
 For example: “Get the agent to implement password reset. Discuss its plan, let

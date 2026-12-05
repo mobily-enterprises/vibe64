@@ -48,6 +48,9 @@
  * @property {(input: { actor: object | null, key: string, projectSlug: string, secret: boolean, services: string[] | null,
  *   sessionId: string, value: string }) => Promise<object>} setVariable { ok, source? }; services null keeps an entry's
  *   own, or gives a new one to the public service
+ * @property {(input: { actor: object | null, key: string, projectSlug: string, value: string }) => Promise<object>}
+ *   savePersonSecret { ok, source? }: a Production secret the person sets themselves on a secure request's card,
+ *   through the host's own Production card's write and its permission
  */
 /**
  * Who asks a host for its staging: the person whose request prepared the session's agent, the project the

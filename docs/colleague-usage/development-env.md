@@ -71,7 +71,11 @@ live credentials do not belong in Development Env.
 A private value only the coding agent needs for its own work, not one the
 application reads, such as a password for a tool it runs, it asks for on the
 session's card instead of in the chat: see
-[Private values a session asks for](secret-questions.md).
+[Private values a session asks for](secret-questions.md). Colleague, and an
+agent connected through MCP, ask for a secret Development Env, Staging Env or
+Production value on a secure card, never in a chat, and Colleague's Env tool
+refuses a secret value: see
+[Secrets and confirmations an assistant asks you for](secure-requests.md).
 
 When the application needs a generated secret, such as an application key, the
 coding agent generates it with the framework's own command and stores it as a

@@ -6,6 +6,7 @@ import { currentProjectRequestContext } from "@local/vibe64-core/server/projectR
 import { issueTool, pullRequestTool } from "./assistantContracts.js";
 import { onboardingReadTool, onboardingTemplateTool } from "./onboardingAssistantContracts.js";
 import { settingsTool } from "./settingsAssistantContracts.js";
+import { createAssistantGuardedEnvSaves } from "./assistantEnvSecrets.js";
 
 import {
   projectRemoteInputValidator,
@@ -207,6 +208,7 @@ function authorizedSelectInput(input) {
  * @param {ProjectService} dependencies.project
  */
 function createProjectActions({ project }) {
+  const envSaves = createAssistantGuardedEnvSaves(project);
   return Object.freeze([
     Object.freeze({
       ...VIBE64_QUERY,
@@ -455,7 +457,8 @@ function createProjectActions({ project }) {
       input: projectEnvUserValuesInputValidator,
       events: [projectChangedEvent()],
       extensions: { assistant: settingsTool("env.user-values.save"), vibe64: PROJECT_OPERATION },
-      execute: (input) => project.saveEnvUserValues(input)
+      // An assistant's save never carries a secret value: assistantEnvSecrets.js refuses one.
+      execute: (input, context) => envSaves.save(input, { context })
     }),
     Object.freeze({
       ...VIBE64_QUERY,

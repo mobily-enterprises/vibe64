@@ -369,10 +369,9 @@ function createSessionActions({ sessions }) {
       ...VIBE64_COMMAND,
       id: ACTION_SAVE_SESSION_WORK,
       input: { ...sessionSaveInputValidator, mode: "create" },
-      extensions: {
-        assistant: sessionWorkTool(ASSISTANT_TOOL_DESCRIPTIONS.saveSessionWork),
-        vibe64: PROJECT_OPERATION
-      },
+      // Save is the person's: an assistant asks for it with a confirmation card (secure-requests), whose Confirm runs
+      // this as the person.
+      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
       execute: (input, context) => sessions.saveSessionWork(input.sessionId, input, context)
     }),
     // The Save button's: the same Save, answered once it starts; the page follows its task to the outcome.

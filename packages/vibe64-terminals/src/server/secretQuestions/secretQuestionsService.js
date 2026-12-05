@@ -282,4 +282,4 @@ function createSecretQuestionsService({ project, publishSessionChanged, noteMain
   });
 }
 
-export { PRODUCTION_FORM, createSecretQuestionsService };
+export { PRODUCTION_FORM, createSecretQuestionsService, questionLabel, questionName, questionValue };

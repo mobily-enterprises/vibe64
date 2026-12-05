@@ -80,7 +80,9 @@ function isGlobalApiPathname(pathname = "") {
     pathname === "/api/vibe64/launcher" ||
     pathname.startsWith("/api/vibe64/launcher/") ||
     pathname === "/api/vibe64/github" ||
-    pathname.startsWith("/api/vibe64/github/");
+    pathname.startsWith("/api/vibe64/github/") ||
+    pathname === "/api/vibe64/secure-requests" ||
+    pathname.startsWith("/api/vibe64/secure-requests/");
 }
 
 function isDevelopmentApiPathname(pathname = "") {

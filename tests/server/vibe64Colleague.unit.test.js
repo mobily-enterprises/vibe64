@@ -27,6 +27,13 @@ import { createColleagueNavigationCoordination } from "../../packages/vibe64-col
 import { createTerminalActions } from "../../packages/vibe64-terminals/src/server/terminalActions.js";
 import { createAiTaskActions } from "../../packages/vibe64-ai-tasks/src/server/aiTaskActions.js";
 import { createSessionActions } from "../../packages/vibe64-sessions/src/server/sessionActions.js";
+import { createServiceToolCatalog } from "@jskit-ai/assistant-core/server";
+import { createEnvScopes } from "../../packages/vibe64-terminals/src/server/envScopes.js";
+import { NO_PRODUCTION_ENVIRONMENT } from "../../packages/vibe64-terminals/src/server/productionEnvironment.js";
+import { createSecureRequestsActions } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestsActions.js";
+import { createSecureRequestsService } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestsService.js";
+import { createSecureRequestTools } from "../../packages/vibe64-terminals/src/server/secureRequests/secureRequestTools.js";
+import { nestedActionExecutor } from "../../packages/vibe64-terminals/src/server/secureRequests/SecureRequestsFeature.js";
 import { withMainChatOperations } from "./vibe64SessionsTestHelpers.js";
 import { __testables as codexAppServerHelperThreadsTestables } from "@local/vibe64-runtime/server/codexAppServerHelperThreads";
 import { Vibe64ColleagueFeature, Vibe64ColleagueFocusFeature } from "../../packages/vibe64-colleague/src/server/Vibe64ColleagueFeature.js";
@@ -385,6 +392,80 @@ test("Colleague forwards shared text events before completion and retains one fi
   assert.equal(final.streamingReply, null);
   assert.deepEqual(final.messages.filter(message => message.role === "assistant").map(message => message.text), ["Hello world"]);
   assert.equal(f.observations.realtime.find(event => event.realtime.payload.completedMessage)?.realtime.payload.conversationId, final.conversationId);
+});
+
+test("a secret pasted into Colleague's chat is redacted before the model or the history sees it, where the existing redaction recognises it", async t => {
+  const f = await fixture(t, [reply("Please use the secure card instead.")]);
+  const pasted = "Use STRIPE_SECRET_KEY=sk_test_s3ntinel42 and Authorization: Bearer tok3n-s3ntinel please";
+  await f.send(pasted);
+  const final = await f.service.wait(f.context);
+  assert.equal(final.status, "ready", final.error);
+  const sent = JSON.stringify(f.observations.starts.map(({ body }) => body.messages));
+  const history = JSON.stringify(final.messages);
+  for (const [place, text] of [["the model's input", sent], ["the chat history", history]]) {
+    assert.equal(text.includes("sk_test_s3ntinel42"), false, `the key reached ${place}`);
+    assert.equal(text.includes("tok3n-s3ntinel"), false, `the token reached ${place}`);
+    assert.match(text, /STRIPE_SECRET_KEY=\[redacted\]/u, place);
+  }
+  // The same message again is the same request, as the person's retry sends it.
+  assert.equal((await f.send(pasted)).ok !== false, true);
+  // Colleague is told to ask through the secure card, never in the chat, and to save only through a confirmation.
+  assert.match(colleagueInstructions, /secure-requests\.secret\.request/u);
+  assert.match(colleagueInstructions, /secure-requests\.confirmation\.request/u);
+  assert.match(colleagueInstructions, /Never ask for a secret value .* in the chat/u);
+});
+
+test("through Colleague, a Staging Env secret is set on its card: no message, tool input or output its model saw and no history holds the value", async t => {
+  const SENTINEL = "s3ntinel-colleague-staging-4b1d";
+  const stagingValues = new Map();
+  const stagingEnvironmentProvider = Object.freeze({
+    isUserValueRecord: () => true, readRecords: async () => ({ ok: true, records: [] }), removeVariable: async () => ({ ok: true }),
+    setVariable: async (input) => { stagingValues.set(input.key, { value: input.value, secret: input.secret }); return { ok: true }; },
+    readStagingStatus: async () => ({ ok: true }), readStagingValues: async () => ({ ok: true }), openStagingSsh: async () => ({ ok: true })
+  });
+  let secureRequests = null;
+  const later = new Proxy({}, { get: (_target, name) => (...args) => secureRequests[name](...args) });
+  const responses = [];
+  const f = await fixture(t, responses, { watching: true, extraActions: createSecureRequestsActions({ secureRequestTools: createSecureRequestTools(later) }) });
+  const published = [];
+  secureRequests = createSecureRequestsService({
+    envScopes: createEnvScopes({ project: {}, stagingEnvironmentProvider, productionEnvironmentProvider: NO_PRODUCTION_ENVIRONMENT }),
+    secretQuestions: {}, executeAction: nestedActionExecutor(f.actions), publish: async (event) => { published.push(event); },
+    inProject: (_slug, operation) => operation()
+  });
+  t.after(() => secureRequests.close());
+  const tools = createServiceToolCatalog(f.actions, { maxDirectTools: 200 }).resolveToolSet({ channel: "automation", surface: "app" }).tools;
+  const toolName = (actionId) => tools.find((tool) => tool.actionId === actionId).name;
+  const tool = (actionId, args) => JSON.stringify({ kind: "tool", text: "", toolName: toolName(actionId), arguments: JSON.stringify(args) });
+
+  responses.push(tool("vibe64.secure-requests.secret.request", { projectSlug: "alpha", name: "STRIPE_SECRET_KEY",
+    purpose: "Stripe's test key, for checkout", destination: "staging" }), reply("I asked for it on a secure card."));
+  await f.send("Put my Stripe test key in Staging Env");
+  const asked = await f.service.wait(f.context);
+  assert.equal(asked.status, "ready", `${asked.error} ${JSON.stringify(f.observations.starts.at(-1)?.result)}`);
+  const person = f.context.requestMeta.request.vibe64User;
+  const [card] = (await secureRequests.listPending({ actor: person, askerKind: "colleague" })).requests;
+  assert.equal(card.secret.name, "STRIPE_SECRET_KEY");
+
+  // The person answers on the card, outside any model turn.
+  const answered = await secureRequests.answer(card.id, { decision: "give", value: SENTINEL }, { actor: person, projectSlug: "alpha" });
+  assert.equal(answered.request.state, "set");
+  assert.deepEqual(stagingValues.get("STRIPE_SECRET_KEY"), { value: SENTINEL, secret: true });
+
+  responses.push(tool("vibe64.secure-requests.read", { requestId: card.id }), reply("STRIPE_SECRET_KEY is set in Staging Env."));
+  await f.send("Is it set?", "user-2");
+  const final = await f.service.wait(f.context);
+  assert.equal(final.status, "ready", final.error);
+  const modelSaw = JSON.stringify(f.observations.starts.map(({ body }) => body.messages));
+  assert.match(modelSaw, /STRIPE_SECRET_KEY is set in Staging Env\./u, "Colleague's model reads the outcome");
+  const historyFiles = await fs.readdir(f.root, { recursive: true, withFileTypes: true });
+  const history = (await Promise.all(historyFiles.filter((entry) => entry.isFile())
+    .map((entry) => readFile(path.join(entry.parentPath, entry.name), "utf8")))).join("\n");
+  assert.match(history, /STRIPE_SECRET_KEY/u, "the history searched holds the request");
+  for (const [place, text] of [["the model's messages, tool inputs and outputs", modelSaw], ["Colleague's history", history],
+    ["the chat", JSON.stringify(final.messages)], ["realtime events", JSON.stringify([published, f.observations.realtime])]]) {
+    assert.equal(text.includes(SENTINEL), false, `the value reached ${place}`);
+  }
 });
 
 test("a sent message's model work runs as the request that sent it, not the thread's latest request", async t => {

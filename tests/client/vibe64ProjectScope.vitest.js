@@ -291,6 +291,9 @@ describe("Vibe64 project client scope", () => {
       .toBe("/api/vibe64/projects/alpha_1/repository/github");
     expect(scopedDevelopmentApiPathname("/api/vibe64/github/repositories/search", "alpha_1"))
       .toBe("/api/vibe64/github/repositories/search");
+    // A person's secure requests are theirs across projects: their page and Colleague's cards read them from any page.
+    expect(scopedDevelopmentApiPathname("/api/vibe64/secure-requests", "alpha_1")).toBe("/api/vibe64/secure-requests");
+    expect(scopedDevelopmentApiPathname("/api/vibe64/secure-requests/abc", "alpha_1")).toBe("/api/vibe64/secure-requests/abc");
     for (const project of ["alpha_1", "other-project"]) {
       for (const suffix of ["?clientId=tab-1", "/messages", "/focus", "/navigation/ack", "/stop"]) {
         const url = `/api/vibe64/colleague${suffix}`;
