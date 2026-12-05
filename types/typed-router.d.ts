@@ -232,6 +232,13 @@ declare module 'vue-router/auto-routes' {
       { slug: ParamValue<false> },
       | never
     >,
+    '/app/requests/[id]': RouteRecordInfo<
+      '/app/requests/[id]',
+      '/app/requests/:id',
+      { id: ParamValue<true> },
+      { id: ParamValue<false> },
+      | never
+    >,
   }
 
   /**
@@ -471,6 +478,14 @@ declare module 'vue-router/auto-routes' {
         | never
       pathParamNames:
         | never
+    }
+    'src/pages/app/requests/[id].vue': {
+      routes:
+        | '/app/requests/[id]'
+      views:
+        | never
+      pathParamNames:
+        | 'id'
     }
   }
 
