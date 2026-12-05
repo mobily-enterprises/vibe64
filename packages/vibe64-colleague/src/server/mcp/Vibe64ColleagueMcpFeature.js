@@ -4,7 +4,7 @@ import { getStudioProjectContext } from "@local/vibe64-core/server/studioProject
 import { createColleagueMcp } from "./colleagueMcp.js";
 import { createMcpAccessActions, registerMcpAccessRoutes } from "./mcpAccessActions.js";
 import { registerMcpOAuthRoutes } from "./mcpOAuth.js";
-import { COLLEAGUE_MCP_HOST_TOKEN, COLLEAGUE_MCP_SECURE_REQUESTS_TOKEN, assertColleagueMcpHost } from "./mcpHost.js";
+import { COLLEAGUE_MCP_HOST_TOKEN, assertColleagueMcpHost } from "./mcpHost.js";
 
 /** @typedef {import("../types.js").ColleagueMcp} ColleagueMcp */
 
@@ -26,7 +26,8 @@ const Vibe64ColleagueMcpFeature = defineFeature({
   },
   optional: {
     host: COLLEAGUE_MCP_HOST_TOKEN,
-    secureRequests: COLLEAGUE_MCP_SECURE_REQUESTS_TOKEN
+    // Saving and secrets through the person's one-time page, where the editor has secure requests.
+    secureRequests: "vibe64.secure-requests"
   },
   provides: {
     mcp: "vibe64.colleague.mcp"
@@ -53,6 +54,7 @@ const Vibe64ColleagueMcpFeature = defineFeature({
       watchSources: { list: () => colleague.listWatchSources().sources },
       events,
       personActionContext: terminals.personActionContext,
+      resolvePerson: terminals.resolvePerson,
       systemRoot: projectContext.systemRoot,
       projectsListAction,
       projectsListScope,

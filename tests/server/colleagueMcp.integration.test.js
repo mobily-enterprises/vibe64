@@ -226,13 +226,18 @@ before(async () => {
     systemRoot: root,
     projectsListAction: "test.projects.list",
     projectsListScope: () => null,
+    resolvePerson: async person => people.get(person?.username || "") || null,
+    // The secure requests owner's API (vibe64.secure-requests): a request for the person, its page, and its outcome.
     secureRequests: {
-      async create(request) {
-        elicitations.push(request);
-        return { id: `req-${elicitations.length}`, url: `/requests/req-${elicitations.length}` };
+      async create(input, { actor, context }) {
+        assert.equal(context.channel, "internal");
+        elicitations.push({ input, actor: actor.username });
+        const id = `req-${elicitations.length}`;
+        return { request: { id, state: "pending" }, path: `/app/requests/${id}` };
       },
-      async outcome() { return { status: "confirmed", result: { saved: true } }; },
-      async cancel() {}
+      async waitForOutcome(id, { actor }) {
+        return { id, state: "confirmed", outcome: `Saved to main for ${actor.username}.` };
+      }
     },
     watchDebounceMs: 10,
     logger: silentLogger
@@ -347,17 +352,28 @@ test("a save watch and URL elicitation for a confirmation", { timeout: 30000 }, 
 
   assert.ok((await client.listTools()).tools.some(tool => tool.name === "save_session"));
   const confirmed = await call(client, "save_session", { projectSlug: "shop", sessionId: "s1" });
-  assert.deepEqual(confirmed.value, { outcome: "confirmed", result: { saved: true } });
+  assert.deepEqual(confirmed.value, { requestId: "req-1", state: "confirmed", outcome: "Saved to main for ada." });
   assert.equal(shown[0].mode, "url");
-  assert.equal(shown[0].url, `${origin}/requests/req-1`);
-  assert.deepEqual(elicitations[0], { kind: "confirmation", action: "session.save", projectSlug: "shop", sessionId: "s1",
-    asker: { kind: "mcp", name: "Elicitor" }, person: { key: "user:ada", username: "ada", displayName: "Ada" } });
+  assert.equal(shown[0].url, `${origin}/app/requests/req-1`);
+  assert.equal(shown[0].elicitationId, "req-1");
+  assert.deepEqual(elicitations[0], { actor: "ada", input: { kind: "confirmation", projectSlug: "shop", purpose: "Save session s1",
+    confirmation: { action: "save", sessionId: "s1" }, asker: { kind: "mcp", name: "Elicitor" } } });
+  // A secret is asked for by name and destination; its value never travels through a tool.
+  const asked = await call(client, "request_secret", { projectSlug: "shop", name: "STRIPE_SECRET_KEY", purpose: "Checkout tests",
+    destination: "staging" });
+  assert.equal(asked.value.state, "confirmed");
+  assert.deepEqual(elicitations[1].input.secret, { name: "STRIPE_SECRET_KEY", destination: "staging", sessionId: "" });
+  const smuggled = await call(client, "request_secret", { projectSlug: "shop", name: "STRIPE_SECRET_KEY", purpose: "Checkout tests",
+    destination: "staging", value: "sk_test_123" });
+  assert.equal(smuggled.isError, true);
+  assert.match(smuggled.value, /never takes a secret as a tool argument/u);
+  assert.equal(elicitations.length, 2, "a refused call opens no request");
 
   // A client without URL elicitation is told which link to open, with MCP's URL elicitation required error.
   const { client: plain } = await signIn("Plain", "ada");
   t.after(() => plain.close());
   await assert.rejects(plain.callTool({ name: "save_session", arguments: { projectSlug: "shop", sessionId: "s1" } }),
-    error => error.code === ErrorCode.UrlElicitationRequired && error.data.elicitations[0].url === `${origin}/requests/req-2`);
+    error => error.code === ErrorCode.UrlElicitationRequired && error.data.elicitations[0].url === `${origin}/app/requests/req-3`);
 });
 
 test("refusals: no token, excluded actions, a secret argument, another project, a removed person and revoked access", { timeout: 30000 }, async t => {

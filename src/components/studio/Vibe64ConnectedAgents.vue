@@ -17,6 +17,9 @@ const {
 const tokenName = ref("");
 const copied = ref("");
 const setupCommand = computed(() => `claude mcp add --transport http vibe64 ${mcpAddress.value}`);
+// An agent on this computer receives its sign-in on a loopback address; any other is a site on the internet.
+const remoteAgent = computed(() => Boolean(pending.value) &&
+  !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/u.test(String(pending.value.redirectHost || "")));
 
 const when = value => (value ? new Date(value).toLocaleString() : "never");
 
@@ -59,6 +62,13 @@ watch(requestId, () => void loadRequest());
         <p class="mt-2 mb-0 text-body-small text-medium-emphasis">
           After you answer, this browser returns to {{ pending.redirectHost }}. You can revoke it below at any time.
         </p>
+        <v-alert
+          v-if="remoteAgent"
+          class="mt-3"
+          type="warning"
+          variant="tonal"
+          :text="`This agent runs at ${pending.redirectHost}, not on this computer. Approve only if you started its sign-in yourself.`"
+        />
         <div class="vibe64-connected-agents__actions mt-4">
           <v-btn
             color="primary"

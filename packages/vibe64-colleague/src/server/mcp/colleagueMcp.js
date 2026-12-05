@@ -26,6 +26,9 @@ const INSTRUCTIONS = [
   "publishing, Staging and Production, releases, account, billing and permissions stay in the Vibe64 editor."
 ].join(" ");
 
+/** The person as the assistant host knows them: by username, or null for the standalone editor's own person. */
+const hostPerson = access => (access.person.key === "local" ? null : { username: access.person.username });
+
 /**
  * @param {object} dependencies
  * @param {import("@jskit-ai/kernel/server/types").ActionCatalogue} dependencies.actions
@@ -34,6 +37,8 @@ const INSTRUCTIONS = [
  * @param {import("@jskit-ai/kernel/server/types").RuntimeEvents} dependencies.events
  * @param {(person: { username: string } | null) => Promise<object>} dependencies.personActionContext the assistant
  *   host's context for a person, resolving them afresh (terminals.personActionContext)
+ * @param {(person: { username: string } | null) => Promise<object | null>} dependencies.resolvePerson the person as the
+ *   assistant host resolves them now (terminals.resolvePerson)
  * @param {string} dependencies.systemRoot
  * @param {string} dependencies.projectsListAction
  * @param {() => string | null} dependencies.projectsListScope the project the list runs in; null for none
@@ -47,6 +52,7 @@ function createColleagueMcp({
   watchSources,
   events,
   personActionContext,
+  resolvePerson,
   systemRoot,
   projectsListAction,
   projectsListScope,
@@ -66,12 +72,18 @@ function createColleagueMcp({
     if (!await store.active(access)) {
       throw new AppError(401, "This agent's access was revoked. Sign it in again.", { code: "vibe64_colleague_mcp_revoked" });
     }
-    return personActionContext(access.person.key === "local" ? null : { username: access.person.username });
+    return personActionContext(hostPerson(access));
+  }
+
+  /** The person as the host resolves them now, for an owner that takes the actor itself (secure requests). */
+  async function personActor(access) {
+    await personContext(access);
+    return resolvePerson(hostPerson(access));
   }
 
   const watches = createMcpWatches({ watchReading, watchSources, events, personContext, debounceMs: watchDebounceMs, logger });
   const tools = createMcpTools({
-    actions, watchReading, watches, personContext, projectsListAction, projectsListScope, secureRequests, logger
+    actions, watchReading, watches, personContext, personActor, projectsListAction, projectsListScope, secureRequests, logger
   });
 
   function closeConnection(sessionId) {

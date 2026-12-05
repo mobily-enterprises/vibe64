@@ -2,11 +2,9 @@
 // - COLLEAGUE_MCP_HOST_TOKEN: `{ projectsListAction }`, the workspace action that lists the projects a person may
 //   open on this host. Without one, the standalone editor's own list runs, in its selected project (it is a project
 //   operation there, as its page calls it);
-// - COLLEAGUE_MCP_SECURE_REQUESTS_TOKEN: the secure requests owner, `{ create(request, context) -> { id, url },
-//   outcome(id, { signal }) -> { status, result? }, cancel?(id) }`, through which a tool that needs the person's
-//   secret or confirmation answers with MCP's URL elicitation. Without it those tools are refused.
+// Saving and secrets come from the editor's own secure requests owner (the `vibe64.secure-requests` capability),
+// where it is composed: without it those tools are refused as staying in the editor.
 const COLLEAGUE_MCP_HOST_TOKEN = "vibe64.colleague.mcp.host";
-const COLLEAGUE_MCP_SECURE_REQUESTS_TOKEN = "vibe64.colleague.mcp.secure-requests";
 
 /**
  * The project list an MCP client reads: `projectsListAction`, run in the project `projectsListScope()` names, or as a
@@ -29,4 +27,4 @@ function assertColleagueMcpHost(host, selectedProjectSlug) {
   return { projectsListAction: host.projectsListAction, projectsListScope: () => null };
 }
 
-export { COLLEAGUE_MCP_HOST_TOKEN, COLLEAGUE_MCP_SECURE_REQUESTS_TOKEN, assertColleagueMcpHost };
+export { COLLEAGUE_MCP_HOST_TOKEN, assertColleagueMcpHost };

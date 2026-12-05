@@ -64,6 +64,7 @@ before(async () => {
     watchSources: { list: () => [] },
     events: createEventRuntime(),
     personActionContext: async () => ({ surface: "app", channel: "internal" }),
+    resolvePerson: async () => null,
     systemRoot: root,
     projectsListAction: "vibe64.project.projects.list",
     projectsListScope: () => "",

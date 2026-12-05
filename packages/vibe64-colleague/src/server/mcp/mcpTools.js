@@ -146,9 +146,10 @@ function chatState(observation) {
  * @param {import("../types.js").WatchReading} dependencies.watchReading
  * @param {ReturnType<typeof import("./mcpWatches.js").createMcpWatches>} dependencies.watches
  * @param {(access: object) => Promise<object>} dependencies.personContext the person's action context, or a refusal
+ * @param {(access: object) => Promise<object | null>} dependencies.personActor the person as the host resolves them now
  * @param {string} dependencies.projectsListAction the host's list of the projects a person may open
  * @param {() => string | null} dependencies.projectsListScope the project that list runs in (null: none, "": no project yet)
- * @param {object | null} dependencies.secureRequests the secure requests owner, when this editor has one
+ * @param {object | null} dependencies.secureRequests the secure requests owner (vibe64.secure-requests), when composed
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
  */
 function createMcpTools({
@@ -156,6 +157,7 @@ function createMcpTools({
   watchReading,
   watches,
   personContext,
+  personActor,
   projectsListAction,
   projectsListScope,
   secureRequests,
@@ -227,30 +229,33 @@ function createMcpTools({
   }
 
   /**
-   * A tool that needs the person (a secret, or a confirmation) answers with MCP's URL elicitation: the client shows
-   * the one-time Vibe64 link, the person answers there, and the result tells only the outcome.
+   * A tool that needs the person (a secret, or a confirmation) answers with MCP's URL elicitation: the secure
+   * requests owner opens a one-time Vibe64 page for the person this call acts for, the client shows its link, the
+   * person answers there, and the result tells only the request's state and its one-line outcome, never a value.
+   * A client without URL elicitation gets MCP's URL elicitation required error carrying the same link.
+   * @param {object} call
+   * @param {object} ask the secure request: kind, projectSlug, purpose, and its secret or confirmation
+   * @param {string} message what the client shows beside the link
    */
-  async function viaSecureRequest(call, request, message) {
-    if (!secureRequests) throw refuse(REFUSED_TOOLS[request.kind === "secret" ? "set_secret" : "save_session"]);
-    const context = await personContext(call.access);
-    const opened = await secureRequests.create({
-      ...request,
-      asker: { kind: "mcp", name: call.access.clientName },
-      person: call.access.person
-    }, context);
-    const url = new URL(opened.url, call.origin).href;
+  async function viaSecureRequest(call, ask, message) {
+    if (!secureRequests) throw refuse(REFUSED_TOOLS[ask.kind === "secret" ? "set_secret" : "save_session"]);
+    const [actor, context] = await Promise.all([personActor(call.access), personContext(call.access)]);
+    const { request, path } = await secureRequests.create({
+      ...ask,
+      asker: { kind: "mcp", name: call.access.clientName.slice(0, 80) }
+    }, { actor, context });
+    const url = new URL(path, call.origin).href;
     if (!call.server.getClientCapabilities()?.elicitation?.url) {
-      throw new UrlElicitationRequiredError([{ mode: "url", message, url, elicitationId: opened.id }]);
+      throw new UrlElicitationRequiredError([{ mode: "url", message, url, elicitationId: request.id }]);
     }
-    const answer = await call.server.elicitInput({ mode: "url", message, url, elicitationId: opened.id }, { signal: call.signal });
-    if (answer.action !== "accept") {
-      await secureRequests.cancel(opened.id);
-      return { outcome: "declined" };
+    const shown = await call.server.elicitInput({ mode: "url", message, url, elicitationId: request.id }, { signal: call.signal });
+    if (shown.action !== "accept") {
+      return { requestId: request.id, state: "pending", outcome: "The link was not opened; the request waits on its page until it expires." };
     }
-    const outcome = await secureRequests.outcome(opened.id, { signal: call.signal });
-    await call.server.createElicitationCompletionNotifier(opened.id)().catch(() => {});
-    audit(call, request.kind, { projectSlug: request.projectSlug, outcome: outcome.status }, `Secure request ${outcome.status}`);
-    return { outcome: outcome.status, ...(outcome.result ? { result: outcome.result } : {}) };
+    const answered = await secureRequests.waitForOutcome(request.id, { actor, signal: call.signal });
+    await call.server.createElicitationCompletionNotifier(request.id)().catch(() => {});
+    audit(call, `secure-request.${ask.kind}`, { projectSlug: ask.projectSlug, state: answered.state }, `Secure request ${answered.state}`);
+    return { requestId: request.id, state: answered.state, outcome: answered.outcome || "" };
   }
 
   const tools = [
@@ -477,7 +482,12 @@ function createMcpTools({
         const projectSlug = text(args, "projectSlug");
         const sessionId = text(args, "sessionId");
         const message = `${call.access.clientName} asks you to confirm saving this session.`;
-        return viaSecureRequest(call, { kind: "confirmation", action: "session.save", projectSlug, sessionId }, message);
+        return viaSecureRequest(call, {
+          kind: "confirmation",
+          projectSlug,
+          purpose: `Save session ${sessionId}`,
+          confirmation: { action: "save", sessionId }
+        }, message);
       }
     },
     {
@@ -488,21 +498,25 @@ function createMcpTools({
       inputSchema: object({
         projectSlug: PROJECT,
         name: stringField("The value's name, for example STRIPE_SECRET_KEY.", { minLength: 1, maxLength: 128 }),
-        purpose: stringField("What it is for, in a sentence the person reads.", { minLength: 1, maxLength: 500 }),
-        destination: stringField("Where it goes: development-env, staging-env or production.", { minLength: 1, maxLength: 64 }),
-        sessionId: { ...SESSION, description: "The session that needs it, when it is the session AI's private value." }
+        purpose: stringField("What it is for, in a sentence the person reads.", { minLength: 1, maxLength: 200 }),
+        destination: {
+          type: "string",
+          enum: ["session", "development", "staging", "production"],
+          description: "Where it goes: the session AI's private file (session, with sessionId), the project's Development or " +
+            "Staging Env, or Production secrets at the host's provider."
+        },
+        sessionId: { ...SESSION, description: "The session that needs it, for the session destination." }
       }, ["projectSlug", "name", "purpose", "destination"]),
       secure: true,
       run(call, args) {
         const projectSlug = text(args, "projectSlug");
+        const name = text(args, "name", { max: 128 });
         return viaSecureRequest(call, {
           kind: "secret",
           projectSlug,
-          name: text(args, "name", { max: 128 }),
-          purpose: text(args, "purpose", { max: 500 }),
-          destination: text(args, "destination", { max: 64 }),
-          sessionId: text(args, "sessionId", { required: false })
-        }, `${call.access.clientName} asks you for ${text(args, "name", { max: 128 })}.`);
+          purpose: text(args, "purpose", { max: 200 }),
+          secret: { name, destination: text(args, "destination", { max: 64 }), sessionId: text(args, "sessionId", { required: false }) }
+        }, `${call.access.clientName} asks you for ${name}.`);
       }
     }
   ];
