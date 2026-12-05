@@ -41,8 +41,8 @@
     }
   },
   "dependencies": {
-    "@jskit-ai/assistant-voice": "0.2.140",
-    "@jskit-ai/kernel": "0.2.48",
+    "@jskit-ai/assistant-voice": "0.2.143",
+    "@jskit-ai/kernel": "0.2.50",
     "@local/vibe64-core": "0.1.0",
     "vue": "^3.5.13",
     "vuetify": "^4.0.0",
