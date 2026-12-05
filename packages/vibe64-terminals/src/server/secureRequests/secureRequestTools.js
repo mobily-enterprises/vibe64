@@ -27,7 +27,7 @@ function askedText({ request, path }) {
 }
 
 /**
- * @param {ReturnType<typeof import("./secureRequestsService.js").createSecureRequestsService>} secureRequests
+ * @param {import("../types.js").SecureRequestsService} secureRequests
  */
 function createSecureRequestTools(secureRequests) {
   async function asked(input, context) {
