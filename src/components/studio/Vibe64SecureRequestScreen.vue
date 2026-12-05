@@ -47,7 +47,7 @@ watch(() => props.requestId, load, { immediate: true });
 
 <template>
   <section class="vibe64-secure-request-screen" data-testid="vibe64-secure-request-screen">
-    <h1 class="text-headline-small mb-4">Secure request</h1>
+    <p class="text-body-medium mb-4">Answer it here: a secret goes straight to where it is kept, never to any AI.</p>
     <v-skeleton-loader v-if="loading && !secureRequest" aria-label="Reading the request" type="list-item-three-line" />
     <v-alert v-else-if="loadError" border="start" type="error" variant="tonal">{{ loadError }}</v-alert>
     <template v-else-if="secureRequest">
