@@ -6,10 +6,10 @@ import { createServer as createViteServer } from "vite";
 import { WebSocket, WebSocketServer } from "ws";
 import viteConfig from "../../vite.config.mjs";
 
-test("Vite preserves xterm identifiers until xtermjs issue 5800 is fixed", () => {
-  const minify = viteConfig.build?.rolldownOptions?.output?.minify;
-  assert.equal(minify?.mangle, false);
-  assert.equal(minify?.compress, false);
+// xterm survives Vite's minifier (tests/server/xtermMinification.unit.test.js), so the build minifies everything.
+test("Vite minifies the whole build, xterm included", () => {
+  assert.equal(viteConfig.build?.minify, undefined);
+  assert.equal(viteConfig.build?.rolldownOptions?.output?.minify, undefined);
 });
 
 test("Vite forwards browser Host and Origin unchanged for native and realtime sockets", async (t) => {
