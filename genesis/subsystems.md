@@ -224,7 +224,6 @@ existing subsystem owners. State is private application filesystem data.
 
 ### Program
 - `genesis/program/colleague/product-conversation.md`
-- `genesis/program/operations/secure-requests.md`
 
 ### Data owned
 - Nothing.
