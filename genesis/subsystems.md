@@ -203,6 +203,10 @@ It owns bounded discovery and lookup of the release's task-oriented usage guides
 used to explain UI steps and offer authorized assistance. Hosts compose their
 additional guides into the same released documentation; other subsystems retain
 their operation authority and human-completion requirements.
+It also serves those mechanisms as an MCP server at the editor's `/mcp`, for an outside agent acting for one person:
+its tools run the same actions with the person's current access, its watches use Colleague's own watch reading and
+report as MCP notifications, and the editor's sign-in is its OAuth authorization server, with each person's approved
+agents and personal access tokens kept hashed in private application filesystem data.
 The Integrations panel owns its actual slot selection and publishes bounded view
 state for Colleague's acknowledged navigation and captured request focus.
 The existing project layout owner supplies actual pane visibility and reveal
@@ -224,6 +228,7 @@ existing subsystem owners. State is private application filesystem data.
 
 ### Program
 - `genesis/program/colleague/product-conversation.md`
+- `genesis/program/colleague/mcp-server.md`
 
 ### Data owned
 - Nothing.

@@ -6191,8 +6191,9 @@ test("a registered state source is watched by code, reads under project access, 
   const f = await fixture(t, [reply("Your app is live.")], { watching: true, watchPollMs: 60000 });
   registerDeploymentSource(f);
   registerWorkspaceConversation(f);
+  // A session's Save is built in; owners register the rest.
   assert.deepEqual((await watchAction(f, "watch.sources.read", {})).sources.map(source => [source.source, Object.keys(source.conditions)]),
-    [["deployment", ["live", "changed"]]]);
+    [["session-save", ["saved", "failed", "changed"]], ["deployment", ["live", "changed"]]]);
   await assert.rejects(watchAction(f, "watch.source.create", { ...deploymentWatch, input: { projectSlug: "alpha", release: "r1" } }), /takes projectSlug/);
   await assert.rejects(watchAction(f, "watch.source.create", { ...deploymentWatch, condition: "unhealthy" }), /reports live, changed/);
   await assert.rejects(watchAction(f, "watch.source.create", { ...deploymentWatch, source: "release-notes" }), /watch\.sources\.read lists/);

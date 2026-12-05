@@ -87,7 +87,12 @@ function createSessionMessages({
    * unsent, while it still waits for the preparation.
    * @param {string} sessionId
    * @param {object} input
-   * @param {{ browserAuthority?: object, stage?: (name: string) => void, signal?: AbortSignal | null }} [options]
+   * @param {{
+   *   browserAuthority?: object,
+   *   orchestrator?: { client: string, forPerson: string } | null,
+   *   stage?: (name: string) => void,
+   *   signal?: AbortSignal | null
+   * }} [options] `orchestrator`: an outside agent sent it for the person, through Colleague's MCP door
    */
   async function sendAgentMessage(sessionId, input, options = {}) {
     const stage = options.stage || doNothing;
@@ -144,6 +149,7 @@ function createSessionMessages({
       const result = await terminals.sendAgentMessage(sessionId, {
         ...message,
         ...(messageSource === "lesson" ? { turnMetadata: { source: "lesson" } } : {}),
+        ...(options.orchestrator ? { turnMetadata: { source: "orchestrator", orchestrator: options.orchestrator } } : {}),
         messageId,
         message: request
       }, {
@@ -279,12 +285,17 @@ function createSessionMessages({
    */
   function sendMainChatMessage({ sessionId, ...message }, context) {
     const browserAuthority = mainBrowserAuthority(sessionId, context);
+    // Only server code sets the context's orchestrator (Colleague's MCP door); transport input cannot.
+    const orchestrator = context?.orchestrator ? {
+      client: normalizeText(context.orchestrator.client).slice(0, 100),
+      forPerson: normalizeText(context.orchestrator.forPerson).slice(0, 100)
+    } : null;
     const messageId = normalizeText(message.messageId);
-    if (!messageId) return sendAgentMessage(sessionId, message, { browserAuthority });
+    if (!messageId) return sendAgentMessage(sessionId, message, { browserAuthority, orchestrator });
     // Answers at once with the message held when its delivery waits (for the workspace preparation, the project or
     // the assistant's start), and the delivery goes on.
     return heldMessages.send(normalizeText(sessionId), messageId, ({ stage, signal }) =>
-      sendAgentMessage(sessionId, message, { browserAuthority, stage, signal }));
+      sendAgentMessage(sessionId, message, { browserAuthority, orchestrator, stage, signal }));
   }
 
   /**

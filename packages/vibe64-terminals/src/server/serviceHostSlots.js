@@ -37,6 +37,18 @@ function createServiceHostSlots({ state }) {
   }
 
   /**
+   * The action context of work done for a person outside any request of theirs (an MCP client's call, a watch's
+   * reading): the assistant host resolves them now, refusing one who has lost workspace access, and its context
+   * resolves them again on every action, so each action checks their current access. `null` is the standalone
+   * editor's local person.
+   * @param {{ username?: string } | null} person
+   */
+  async function personActionContext(person) {
+    const actor = await state.assistantRuntime.resolveAssistantUser(person);
+    return state.assistantRuntime.createActionContext(actor);
+  }
+
+  /**
    * Fills or, at its owner's shutdown, clears the source editor provider.
    * @param {object | null} provider
    */
@@ -128,6 +140,7 @@ function createServiceHostSlots({ state }) {
   return Object.freeze({
     // readable-check: allow setter-seam - cycle: vibe64.accounts requires vibe64.terminals, and a composing host's auth setup fills it too
     configureAssistantRuntime,
+    personActionContext,
     // readable-check: allow setter-seam - cycle: vibe64.sessions requires vibe64.terminals
     // readable-check: allow setter-seam - cycle: vibe64.database-tools requires vibe64.terminals
     setDatabaseToolsProvider,

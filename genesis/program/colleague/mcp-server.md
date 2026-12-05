@@ -1,0 +1,68 @@
+# Colleague's MCP server
+
+An outside agent (an orchestrator such as Claude Code, or another application's agent) drives this workspace's
+coding sessions for one person through an MCP server at the editor's `/mcp`: a second door onto Colleague's own
+mechanisms, never a second implementation of them.
+
+## Sources
+
+- Main: `packages/vibe64-colleague/src/server/mcp/Vibe64ColleagueMcpFeature.js`
+- `packages/vibe64-colleague/src/server/mcp/colleagueMcp.js`
+- `packages/vibe64-colleague/src/server/mcp/mcpTools.js`
+- `packages/vibe64-colleague/src/server/mcp/mcpWatches.js`
+- `packages/vibe64-colleague/src/server/mcp/mcpOAuth.js`
+- `packages/vibe64-colleague/src/server/mcp/mcpAccessStore.js`
+- `packages/vibe64-colleague/src/server/mcp/mcpAccessActions.js`
+- `packages/vibe64-colleague/src/server/mcp/connectedAgents.js`
+- `packages/vibe64-colleague/src/server/mcp/mcpHost.js`
+- `packages/vibe64-colleague/src/server/watchReading.js`
+- `packages/vibe64-colleague/src/server/sessionSaveWatch.js`
+- `packages/vibe64-colleague/src/shared/connectedAgents.js`
+- `src/pages/app/connected-agents.vue`
+- `src/components/studio/Vibe64ConnectedAgents.vue`
+- `src/composables/useVibe64ConnectedAgents.js`
+
+## Public contract
+
+### Tools are the application's actions
+
+The official MCP SDK serves Streamable HTTP with its SSE stream; each connection (MCP session) is bound to the grant
+or personal access token that opened it. Every tool runs the same application actions Colleague's tools and the
+editor's pages run: projects (the host's list, the standalone editor's own in its selected project), sessions,
+inspection, work inspection, the conversation log, the Main chat send and the turn interrupt. Each call first checks
+that its grant or token still exists, then takes the person's action context from the assistant host
+(`terminals.personActionContext`: the host resolves the person now, refusing one who lost workspace access, and its
+context resolves them again on every action), so each action checks exactly the person's current project access.
+
+A send carries `orchestrator` in its context, which only server code can set; the Main chat send stores it as the turn's
+`source: "orchestrator"` metadata (kept through routing admission), and the chat shows **Orchestrator, for <person>**.
+An answer is built exactly as the question panel builds it (assistant-core's numbered question parser and submission
+text). Every send, answer and stop is logged as done via MCP by the person.
+
+Saving a session, granting access, secrets and Env values, publishing, Staging and Production, releases, account,
+billing and permissions have no tool; their names answer that they stay in the editor. A tool argument named like a
+secret is refused. With a secure requests owner composed, `save_session` and `request_secret` answer with MCP's URL
+elicitation (the one-time page's link, `elicitation/create` with `mode: "url"`, or the URL elicitation required
+error for a client without it) and return only the outcome.
+
+### Watches are Colleague's watches
+
+Colleague's watch reading (`watchReading.js`: reading a watch, deciding whether a reading is news, checking a watch
+request, and which change events concern which watch) is one owner that Colleague's worker and the MCP door both
+use. A chat's conditions map onto Colleague's (reply, finished, attention); `question` and `failure` filter a reading,
+and `save` is the built-in `session-save` state source, which Colleague can watch too. The application's change
+events (a session's, a source's entity's) schedule a debounced reading under the person's access; nothing polls. A
+reading that is news becomes `notifications/message` (logger `vibe64.watch`) on the connection's stream and joins
+the connection's queue for `wait_for_events`. A refused reading ends the watch with its reason.
+
+### Sign-in is the editor's
+
+The editor is the OAuth 2.1 authorization server for its own MCP endpoint: protected resource metadata, server
+metadata, dynamic registration of public clients (https or loopback redirects), the authorization code grant with PKCE
+S256 only, refresh tokens that work once, and revocation. The authorize endpoint keeps the request in memory and sends
+the browser to `/app/connected-agents`, where the person, signed in as the editor signs them in (a host's own sign-in,
+or the standalone editor's loopback browser), approves or declines through browser-only actions that no tool and no
+Colleague turn can run. Codes live a minute, access tokens an hour, refresh tokens thirty days. Clients, grants and
+personal access tokens are kept in `editor-private/connected-agents/access.json` (0600 in a 0700 folder), every token
+only as its SHA-256; each person lists and revokes only their own, and a revocation closes the grant's connections
+at once. A host lets `MCP_PUBLIC_PATHS` through its sign-in gate: those paths carry their own authority.

@@ -2,7 +2,9 @@
 
 Ask Colleague to watch work or inspect a recorded operation. Watching does not
 authorize more coding work. For chat controls and assignments, see
-[Talk with Colleague](colleague.md).
+[Talk with Colleague](colleague.md). Another agent can use the same watches
+through Vibe64's MCP server: see
+[Drive Vibe64 from another agent (MCP)](drive-vibe64-from-another-agent.md).
 
 Ask “Tell me when that agent replies, even while it keeps working” to request a
 response watch. Colleague can watch the exact Main chat, temporary chat or AI task conversation and

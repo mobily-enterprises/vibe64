@@ -12,19 +12,23 @@
     "./server/conversationUpgrade": "./src/server/conversationUpgrade.js",
     "./server/types": "./src/server/types.js",
     "./shared/learning-focus": "./src/shared/learningFocus.js",
-    "./shared/navigation-panes": "./src/shared/navigationPanes.js"
+    "./shared/navigation-panes": "./src/shared/navigationPanes.js",
+    "./server/mcp": "./src/server/mcp/index.js",
+    "./shared/connected-agents": "./src/shared/connectedAgents.js"
   },
   "jskit": {
     "kind": "runtime",
     "capabilities": {
       "provides": [
         "vibe64.colleague",
-        "vibe64.colleague.browser-focus"
+        "vibe64.colleague.browser-focus",
+        "vibe64.colleague.mcp"
       ],
       "requires": [
         "runtime.actions",
         "runtime.env",
         "runtime.events",
+        "runtime.fastify",
         "runtime.http",
         "runtime.logger",
         "runtime.realtime",
@@ -42,11 +46,16 @@
           {
             "entrypoint": "src/server/Vibe64ColleagueFeature.js",
             "export": "Vibe64ColleagueFocusFeature"
+          },
+          {
+            "entrypoint": "src/server/mcp/Vibe64ColleagueMcpFeature.js",
+            "export": "Vibe64ColleagueMcpFeature"
           }
         ],
         "capabilities": [
           "vibe64.colleague",
-          "vibe64.colleague.browser-focus"
+          "vibe64.colleague.browser-focus",
+          "vibe64.colleague.mcp"
         ]
       },
       "client": {
@@ -69,6 +78,7 @@
     "@local/vibe64-terminals": "0.1.0",
     "@local/vibe64-training": "0.1.0",
     "@local/vibe64-voice": "0.1.0",
+    "@modelcontextprotocol/sdk": "1.32.1",
     "vue": "^3.5.13",
     "vuetify": "^4.0.0"
   }

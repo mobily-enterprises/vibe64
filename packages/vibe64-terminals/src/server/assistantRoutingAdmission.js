@@ -608,7 +608,7 @@ function createAssistantRoutingAdmission({
             ].includes(name))),
             ...(input.turnMetadata?.projectMessage || input.turnMetadata?.source || input.turnMetadata?.sender ? {
               turnMetadata: Object.fromEntries(
-                ["projectMessage", "source", "sender"].filter(name => input.turnMetadata[name])
+                ["projectMessage", "source", "sender", "orchestrator"].filter(name => input.turnMetadata[name])
                   .map(name => [name, input.turnMetadata[name]])
               )
             } : {})

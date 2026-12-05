@@ -545,6 +545,7 @@ function createService({
     readClaudeAccountStatus,
     recordPreviewDiagnostic: terminals.recordPreviewDiagnostic,
     configureAssistantRuntime: hostSlots.configureAssistantRuntime,
+    personActionContext: hostSlots.personActionContext,
     createSessionSource: sessionWork.createSessionSource,
     // readable-check: allow setter-seam - cycle: vibe64.source-editor requires vibe64.terminals
     setSourceEditorProvider: hostSlots.setSourceEditorProvider,

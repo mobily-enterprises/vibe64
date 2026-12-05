@@ -2,8 +2,6 @@ import { randomUUID } from "node:crypto";
 import { runBoundedAssistantToolLoop, readAssistantResponseEnvelope, readPartialAssistantReply } from "@jskit-ai/assistant-core/server";
 import { authenticatedVibe64User } from "@local/vibe64-core/server/actionContext";
 import { nativeInstructions, nativeLearnInstructions } from "./protocol.js";
-import { watchUpdate } from "./attention.js";
-import { stateWatchUpdate } from "./watchSources.js";
 import { suspendAssignment } from "./assignments.js";
 import { failure } from "./colleagueFailure.js";
 import { projectNoReply, trimIncompleteSurrogate, WATCH_UPDATE_NOTICE } from "./colleaguePresentation.js";
@@ -574,7 +572,7 @@ function createColleagueWorker({
         observation.runId !== watch.cursor?.runId) {
       watch.expectedRunId = observation.runId;
     }
-    const { cursor, reason } = (turnInputs.watchSource(watch)?.kind === "state" ? stateWatchUpdate : watchUpdate)(watch, observation);
+    const { cursor, reason } = turnInputs.watchUpdate(watch, observation);
     watch.cursor = cursor;
     watch.error = "";
     if (reason) {

@@ -12,6 +12,9 @@
 /** @typedef {ReturnType<typeof import("./colleagueWorker.js").createColleagueWorker>} ColleagueWorker */
 /** @typedef {ReturnType<typeof import("./colleagueTurnInputs.js").createColleagueTurnInputs>} ColleagueTurnInputs */
 /** @typedef {ReturnType<typeof import("./watchSources.js").createWatchSources>} WatchSources */
+/** @typedef {ReturnType<typeof import("./watchReading.js").createWatchReading>} WatchReading */
+/** @typedef {ReturnType<typeof import("./mcp/colleagueMcp.js").createColleagueMcp>} ColleagueMcp */
+/** @typedef {ReturnType<typeof import("./mcp/mcpAccessStore.js").createMcpAccessStore>} McpAccessStore */
 /** @typedef {() => Promise<string>} ColleagueNameResolver The name Colleague gives the model on each turn. */
 
 export {};

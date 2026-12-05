@@ -1,0 +1,213 @@
+<script setup>
+import { computed, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
+import { writeClipboardText } from "@/lib/clipboard.js";
+import { useVibe64ConnectedAgents } from "@/composables/useVibe64ConnectedAgents.js";
+
+// The agents that act for this person through Colleague's MCP door: an agent's sign-in waiting for their approval
+// (an MCP client opened this page from its OAuth sign-in), the approved agents with Revoke, and personal access
+// tokens for agents without OAuth (Orchestrator access). The approval card shows only on this page; a host's
+// account area embeds the rest with `approvals` off.
+const props = defineProps({ approvals: { type: Boolean, default: true } });
+const route = useRoute();
+const requestId = computed(() => (props.approvals ? String(route?.query?.request || "") : ""));
+const {
+  agents, tokens, pending, pendingError, loadError, busy, created, mcpAddress, load, loadRequest, answer, revoke, createToken, revokeToken
+} = useVibe64ConnectedAgents({ requestId: () => requestId.value });
+const tokenName = ref("");
+const copied = ref("");
+const setupCommand = computed(() => `claude mcp add --transport http vibe64 ${mcpAddress.value}`);
+
+const when = value => (value ? new Date(value).toLocaleString() : "never");
+
+async function copy(text, what) {
+  await writeClipboardText(text);
+  copied.value = what;
+}
+
+function create() {
+  const name = tokenName.value.trim();
+  if (!name) return;
+  void createToken(name).then(() => {
+    tokenName.value = "";
+  });
+}
+
+onMounted(() => {
+  void load();
+  void loadRequest();
+});
+watch(requestId, () => void loadRequest());
+</script>
+
+<template>
+  <section class="vibe64-connected-agents" data-test="connected-agents">
+    <v-sheet
+      v-if="props.approvals && (pending || pendingError)"
+      class="vibe64-connected-agents__card pa-4 pa-sm-6"
+      rounded="xl"
+      color="surface-container-high"
+      data-test="connected-agents-approval"
+    >
+      <template v-if="pending">
+        <h2 class="text-title-large">{{ pending.clientName }} wants to act for you in this workspace</h2>
+        <p class="mt-2 mb-0 text-body-medium">
+          It will see your projects and sessions, read their chats, send messages and answers as the orchestrator, for
+          you, stop the AI and watch for replies, with exactly your access. Saving, secrets, Env values, publishing,
+          Staging and Production, releases and account changes stay here, with you.
+        </p>
+        <p class="mt-2 mb-0 text-body-small text-medium-emphasis">
+          After you answer, this browser returns to {{ pending.redirectHost }}. You can revoke it below at any time.
+        </p>
+        <div class="vibe64-connected-agents__actions mt-4">
+          <v-btn
+            color="primary"
+            variant="flat"
+            :loading="busy === 'approve'"
+            :disabled="Boolean(busy)"
+            data-test="connected-agents-approve"
+            @click="answer(true)"
+          >
+            Approve
+          </v-btn>
+          <v-btn
+            variant="tonal"
+            :loading="busy === 'decline'"
+            :disabled="Boolean(busy)"
+            data-test="connected-agents-decline"
+            @click="answer(false)"
+          >
+            Decline
+          </v-btn>
+        </div>
+      </template>
+      <v-alert
+        v-else
+        :text="pendingError"
+        title="This sign-in request has ended"
+        type="warning"
+        variant="tonal"
+      />
+    </v-sheet>
+
+    <v-sheet class="vibe64-connected-agents__card pa-4 pa-sm-6" rounded="xl" color="surface-container-low">
+      <h2 class="text-title-large">Connected agents</h2>
+      <p class="mt-1 mb-0 text-body-medium text-medium-emphasis">
+        Agents you approved through MCP act for you here. Revoke ends an agent's access at once.
+      </p>
+      <v-alert v-if="loadError" class="mt-3" :text="loadError" type="error" variant="tonal" />
+      <v-list v-if="agents.length" class="mt-2" lines="two" bg-color="transparent" data-test="connected-agents-list">
+        <v-list-item
+          v-for="agent in agents"
+          :key="agent.grantId"
+          :title="agent.clientName"
+          :subtitle="`Approved ${when(agent.createdAt)} · last used ${when(agent.lastUsedAt)}`"
+        >
+          <template #append>
+            <v-btn
+              variant="text"
+              color="error"
+              :loading="busy === `revoke:${agent.grantId}`"
+              :disabled="Boolean(busy)"
+              @click="revoke(agent.grantId)"
+            >
+              Revoke
+            </v-btn>
+          </template>
+        </v-list-item>
+      </v-list>
+      <p v-else class="mt-3 mb-0 text-body-medium">No agent acts for you yet.</p>
+      <div class="mt-4 text-body-medium">
+        To connect Claude Code, run this, then type <code>/mcp</code> in it and choose Authenticate:
+      </div>
+      <div class="vibe64-connected-agents__command mt-2">
+        <code>{{ setupCommand }}</code>
+        <v-btn size="small" variant="text" @click="copy(setupCommand, 'command')">
+          {{ copied === "command" ? "Copied" : "Copy" }}
+        </v-btn>
+      </div>
+    </v-sheet>
+
+    <v-sheet class="vibe64-connected-agents__card pa-4 pa-sm-6" rounded="xl" color="surface-container-low" data-test="orchestrator-access">
+      <h2 class="text-title-large">Orchestrator access</h2>
+      <p class="mt-1 mb-0 text-body-medium text-medium-emphasis">
+        Only for an agent that cannot sign in with OAuth: a personal access token, sent as
+        <code>Authorization: Bearer</code> to {{ mcpAddress }}. It is shown once, acts with your access, and stops when
+        you revoke it. Never put it in an address.
+      </p>
+      <v-alert v-if="created" class="mt-3" type="success" variant="tonal" title="Copy it now: it is not shown again">
+        <div class="vibe64-connected-agents__command mt-1">
+          <code data-test="orchestrator-token">{{ created.token }}</code>
+          <v-btn size="small" variant="text" @click="copy(created.token, 'token')">
+            {{ copied === "token" ? "Copied" : "Copy" }}
+          </v-btn>
+        </div>
+      </v-alert>
+      <form class="vibe64-connected-agents__actions mt-3" @submit.prevent="create">
+        <v-text-field
+          v-model="tokenName"
+          label="Token name"
+          hint="Which agent uses it"
+          density="comfortable"
+          maxlength="80"
+          hide-details="auto"
+        />
+        <v-btn type="submit" variant="tonal" :loading="busy === 'token'" :disabled="Boolean(busy) || !tokenName.trim()">
+          Create token
+        </v-btn>
+      </form>
+      <v-list v-if="tokens.length" class="mt-2" lines="two" bg-color="transparent">
+        <v-list-item
+          v-for="token in tokens"
+          :key="token.tokenId"
+          :title="token.name"
+          :subtitle="`Created ${when(token.createdAt)} · last used ${when(token.lastUsedAt)}`"
+        >
+          <template #append>
+            <v-btn
+              variant="text"
+              color="error"
+              :loading="busy === `token:${token.tokenId}`"
+              :disabled="Boolean(busy)"
+              @click="revokeToken(token.tokenId)"
+            >
+              Revoke
+            </v-btn>
+          </template>
+        </v-list-item>
+      </v-list>
+    </v-sheet>
+  </section>
+</template>
+
+<style scoped>
+.vibe64-connected-agents {
+  display: grid;
+  gap: 1rem;
+  margin: 0 auto;
+  max-width: 52rem;
+  padding: 1rem;
+  width: 100%;
+}
+
+.vibe64-connected-agents__actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.vibe64-connected-agents__command {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px), (pointer: coarse) {
+  .vibe64-connected-agents__actions :deep(.v-btn) {
+    min-height: 3rem;
+  }
+}
+</style>

@@ -62,6 +62,16 @@
       <v-chip v-if="turn.metadata?.source === 'lesson'" size="x-small" variant="tonal" class="mt-1 align-self-start" data-test="lesson-sent-chip">
         Sent by the lesson
       </v-chip>
+      <v-chip
+        v-if="turn.metadata?.source === 'orchestrator'"
+        size="x-small"
+        variant="tonal"
+        class="mt-1 align-self-start"
+        data-test="orchestrator-sent-chip"
+        :title="turn.metadata.orchestrator?.client ? `Sent through ${turn.metadata.orchestrator.client}` : undefined"
+      >
+        Orchestrator{{ turn.metadata.orchestrator?.forPerson ? `, for ${turn.metadata.orchestrator.forPerson}` : "" }}
+      </v-chip>
       <Vibe64PageLinkCards :text="message.text || ''" @opened="emit('open-page')" />
     </template>
     <template #attachments="{ items }">

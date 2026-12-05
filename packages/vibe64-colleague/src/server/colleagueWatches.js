@@ -1,13 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
 import { authenticatedVibe64User } from "@local/vibe64-core/server/actionContext";
 import { readLearningModeFor } from "@local/vibe64-core/server/learningMode";
-import { stateWatchInput } from "./watchSources.js";
 import { suspendAssignment } from "./assignments.js";
 import { failure } from "./colleagueFailure.js";
 import { publicWatch } from "./colleaguePresentation.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEvents} RuntimeEvents */
 /** @typedef {import("./types.js").WatchSources} WatchSources */
+/** @typedef {import("./types.js").WatchReading} WatchReading */
 /** @typedef {import("./types.js").ColleagueServiceState} ColleagueServiceState */
 /** @typedef {import("./types.js").ColleagueRecords} ColleagueRecords */
 /** @typedef {import("./types.js").ColleagueThreads} ColleagueThreads */
@@ -24,6 +24,7 @@ const LEARN_WATCH_REFUSAL = "In Learn mode Colleague watches only this lesson's 
  * @param {object} dependencies
  * @param {RuntimeEvents} dependencies.events
  * @param {WatchSources} dependencies.watchSources
+ * @param {WatchReading} dependencies.watchReading
  * @param {number} dependencies.watchDebounceMs
  * @param {ColleagueServiceState} dependencies.serviceState
  * @param {ColleagueRecords} dependencies.records
@@ -34,6 +35,7 @@ const LEARN_WATCH_REFUSAL = "In Learn mode Colleague watches only this lesson's 
 function createColleagueWatches({
   events,
   watchSources,
+  watchReading,
   watchDebounceMs,
   serviceState,
   records,
@@ -85,19 +87,15 @@ function createColleagueWatches({
 
   events?.register({
     id: "vibe64.colleague.attention",
-    matches: (event) => !serviceState.lifecycle.closed && event.type === "entity.changed" &&
-      (event.source === "vibe64" && event.entity === "session" || watchSources.readsEntity(event.entity)),
+    matches: (event) => !serviceState.lifecycle.closed && watchReading.readsEvent(event),
     handle(event) {
       // Publishers may still hold a session write lock. Never await a read here.
       // A thread that fails to load reports to its own request, not here.
-      const session = event.source === "vibe64" && event.entity === "session";
       for (const pending of serviceState.users.values()) {
         void pending.then((state) => {
-          const payload = event.realtime?.payload || {};
-          const relevant = watch => watch.status === "active" && (session
-            ? !watch.input && watch.sessionId === event.entityId && (!payload.projectSlug || watch.projectSlug === payload.projectSlug)
-            : watchSources.get(watch.source)?.entity === event.entity && watch.projectSlug === event.entityId);
-          if (state.record.watches.some(relevant)) worker.scheduleWatches(state, watchDebounceMs);
+          if (state.record.watches.some(watch => watchReading.eventConcerns(watch, event))) {
+            worker.scheduleWatches(state, watchDebounceMs);
+          }
         }, () => {});
       }
     }
@@ -187,20 +185,7 @@ function createColleagueWatches({
     return changeWatches(state, async () => {
       if (serviceState.lifecycle.closed) throw failure("Colleague is shutting down.", "vibe64_colleague_shutting_down");
       const source = input.source ? watchSources.get(input.source) : null;
-      const watchedInput = source?.kind === "state" ? stateWatchInput(source, input.input) : null;
-      if (watchedInput && !Object.hasOwn(source.conditions, input.condition)) {
-        const conditions = Object.keys(source.conditions).join(", ");
-        throw failure(`A ${source.label} watch reports ${conditions}.`, "vibe64_colleague_watch_condition_invalid", 422, {
-          params: { source: source.label, conditions }
-        });
-      }
-      const target = watchedInput ? { source: input.source, input: watchedInput, projectSlug: watchedInput.projectSlug || "" }
-        : {
-            ...(input.source ? { source: input.source } : {}),
-            projectSlug: input.projectSlug,
-            sessionId: input.sessionId,
-            conversationId: input.conversationId || ""
-          };
+      const target = watchReading.watchTarget(input);
       const existing = state.record.watches.find((watch) => watch.watchId === input.watchId);
       if (existing) {
         if (["source", "projectSlug", "sessionId", "conversationId"].some(key => (existing[key] || "") !== (target[key] || "")) ||

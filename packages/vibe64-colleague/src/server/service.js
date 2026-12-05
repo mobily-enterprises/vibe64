@@ -1,5 +1,7 @@
 import path from "node:path";
 import { createWatchSources } from "./watchSources.js";
+import { createWatchReading } from "./watchReading.js";
+import { sessionSaveWatchSource } from "./sessionSaveWatch.js";
 import { createColleagueServiceState } from "./colleagueServiceState.js";
 import { createColleagueRecords } from "./colleagueRecords.js";
 import { createColleagueThreads } from "./colleagueThreads.js";
@@ -72,9 +74,12 @@ function createColleagueService({
     nativeSeedMessages
   });
   const watchSources = createWatchSources();
+  // Built in: a session's Save, beside the sources owners register.
+  watchSources.register(sessionSaveWatchSource({ actions }));
+  const watchReading = createWatchReading({ actions, watchSources });
   const turnInputs = createColleagueTurnInputs({
     actions,
-    watchSources,
+    watchReading,
     records,
     threads,
     resolveName
@@ -94,6 +99,7 @@ function createColleagueService({
   const watches = createColleagueWatches({
     events,
     watchSources,
+    watchReading,
     watchDebounceMs,
     serviceState,
     records,
@@ -132,6 +138,8 @@ function createColleagueService({
     registerWatchSource: watches.registerWatchSource,
     listWatchSources: watches.listWatchSources,
     watchState: watches.watchState,
+    // Colleague's second door (its MCP server) reads and decides watches through the same owner.
+    watchReading,
     read: turns.read,
     startFresh: history.startFresh,
     readHistory: history.readHistory,

@@ -1,0 +1,558 @@
+import { randomUUID } from "node:crypto";
+import {
+  latestAssistantQuestionsAwaitingUserReply,
+  numberedQuestionSubmissionText,
+  parseAnswerChoicePrompt,
+  parseNumberedQuestionPrompt
+} from "@jskit-ai/assistant-core/shared/conversation";
+import { UrlElicitationRequiredError } from "@modelcontextprotocol/sdk/types.js";
+import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+
+// The tools of Colleague's MCP door. Each runs the same application actions Colleague's own tools and the editor's
+// pages run, under the person's current access (their action context, resolved afresh for every action), so it
+// checks exactly what they would. What stays the person's (saving without their confirmation, access, secrets and
+// Env values, publishing, Staging and Production, releases, account, billing and permissions) has no tool here.
+
+const ACTIONS = Object.freeze({
+  SESSIONS_LIST: "vibe64.sessions.list",
+  SESSION_INSPECT: "vibe64.sessions.inspect",
+  SESSION_WORK_INSPECT: "vibe64.sessions.work.inspect",
+  CONVERSATION_LOG_READ: "vibe64.sessions.conversation-log.read",
+  MESSAGE_SEND: "vibe64.sessions.agent-message.send",
+  TURN_INTERRUPT: "vibe64.sessions.agent-turn.interrupt"
+});
+
+const UI_ONLY = "stays in the Vibe64 editor: the person does it there, signed in";
+/** What has no tool, by the names an agent may try, and why. */
+const REFUSED_TOOLS = Object.freeze({
+  save_session: `Saving a session ${UI_ONLY} (its Save button), or confirms it on a one-time link this editor offers.`,
+  grant_access: `Granting access, such as a ticket's Allow, ${UI_ONLY}.`,
+  read_secret: `Reading secrets ${UI_ONLY}.`,
+  set_secret: `Secrets ${UI_ONLY}, through a secure request it answers itself.`,
+  read_env: `Env values ${UI_ONLY}.`,
+  set_env: `Env values ${UI_ONLY}.`,
+  publish: `Publishing ${UI_ONLY}.`,
+  deploy_staging: `Publishing to Staging ${UI_ONLY}.`,
+  deploy_production: `Deploying to Production ${UI_ONLY}.`,
+  release: `Releases ${UI_ONLY}.`,
+  change_account: `Account changes ${UI_ONLY}.`,
+  billing: `Billing ${UI_ONLY}.`,
+  change_permissions: `Permission changes ${UI_ONLY}.`
+});
+// A secret is never a tool argument: these names are refused wherever they appear.
+const SECRET_ARGUMENT = /^(secret|secretValue|value|password|passphrase|token|apiKey|api_key|privateKey|private_key|credential|credentials)$/iu;
+const SECRET_REFUSAL = "Vibe64 never takes a secret as a tool argument, so no AI model sees it. Ask for it with request_secret: " +
+  "the person enters it on a one-time Vibe64 page, and you are told only whether it was set.";
+
+const CONDITIONS = Object.freeze({
+  reply: "the chat's next reply (the reply's text is in the event)",
+  question: "the chat asks the person something (its questions and options are in the event)",
+  finished: "the AI's current work finishes",
+  failure: "the chat fails, is interrupted or needs attention",
+  save: "the session's Save finishes, fails or starts"
+});
+
+const MAX_TEXT = 20000;
+const MAX_LIST_SESSIONS = 30;
+
+const stringField = (description, extra = {}) => ({ type: "string", description, ...extra });
+const PROJECT = stringField("The project's slug, as list_projects gives it.", { minLength: 1, maxLength: 200 });
+const SESSION = stringField("The session's ID, as list_sessions gives it.", { minLength: 1, maxLength: 200 });
+const object = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
+
+class ToolRefusal extends Error {}
+const refuse = message => new ToolRefusal(message);
+
+function text(args, key, { required = true, max = 200 } = {}) {
+  const value = typeof args[key] === "string" ? args[key].trim() : "";
+  if (required && !value) throw refuse(`${key} is required.`);
+  if (value.length > max) throw refuse(`${key} is longer than ${max} characters.`);
+  return value;
+}
+
+function findSecretArgument(value, depth = 0) {
+  if (!value || typeof value !== "object" || depth > 4) return "";
+  for (const [key, item] of Object.entries(value)) {
+    if (SECRET_ARGUMENT.test(key)) return key;
+    const nested = findSecretArgument(item, depth + 1);
+    if (nested) return nested;
+  }
+  return "";
+}
+
+/** The messages of a conversation log, oldest first, as the chat shows them. */
+function chatMessages(conversationLog) {
+  const turns = Array.isArray(conversationLog) ? conversationLog : conversationLog?.turns || [];
+  return turns.flatMap(turn => (turn.messages || []).map(message => ({
+    id: String(message.messageId || message.id || ""),
+    turnId: String(turn.turnId || ""),
+    role: String(message.role || ""),
+    text: String(message.text || "").slice(0, MAX_TEXT),
+    ...(message.status ? { status: String(message.status) } : {}),
+    ...(message.at || message.createdAt ? { at: String(message.at || message.createdAt) } : {})
+  }))).filter(message => message.text);
+}
+
+/**
+ * The questions the chat waits on the person for, as its question panel offers them: numbered questions with their
+ * options, or one set of answer choices.
+ */
+function pendingQuestions(conversationLog) {
+  const asked = latestAssistantQuestionsAwaitingUserReply(conversationLog);
+  if (!asked) return null;
+  const numbered = parseNumberedQuestionPrompt(asked).questions || [];
+  if (numbered.length) {
+    return {
+      kind: "numbered",
+      questions: numbered.map(question => ({
+        number: question.number,
+        question: question.label,
+        options: (question.choices || []).map(choice => ({ option: String(choice.value), label: String(choice.label || choice.value) }))
+      })),
+      text: asked
+    };
+  }
+  const choices = parseAnswerChoicePrompt(asked).choices || [];
+  return choices.length
+    ? { kind: "choices", options: choices.map(choice => ({ option: String(choice.value), label: String(choice.label || choice.value) })), text: asked }
+    : null;
+}
+
+function questionsIn(answer) {
+  return Boolean((parseNumberedQuestionPrompt(answer).questions || []).length || (parseAnswerChoicePrompt(answer).choices || []).length);
+}
+
+function matchChoice(choices, wanted) {
+  const value = String(wanted || "").trim().toLowerCase();
+  return (choices || []).find(choice => [choice.value, choice.selectLabel, choice.label]
+    .some(item => String(item || "").trim().toLowerCase() === value)) || null;
+}
+
+/**
+ * The state a session's chat is in, from Colleague's own reading of it.
+ * @param {object} observation conversationObservation's answer
+ */
+function chatState(observation) {
+  if (observation.status === "archived") return "archived";
+  if (observation.working) return "working";
+  if (observation.needsUser || questionsIn(observation.answer)) return "waiting-for-person";
+  if (["failed", "interrupted", "cancelled", "uncertain"].includes(observation.status) || observation.error) return "failed";
+  return observation.settled ? "finished" : "idle";
+}
+
+/**
+ * @param {object} dependencies
+ * @param {import("@jskit-ai/kernel/server/types").ActionCatalogue} dependencies.actions
+ * @param {import("../types.js").WatchReading} dependencies.watchReading
+ * @param {ReturnType<typeof import("./mcpWatches.js").createMcpWatches>} dependencies.watches
+ * @param {(access: object) => Promise<object>} dependencies.personContext the person's action context, or a refusal
+ * @param {string} dependencies.projectsListAction the host's list of the projects a person may open
+ * @param {() => string | null} dependencies.projectsListScope the project that list runs in (null: none, "": no project yet)
+ * @param {object | null} dependencies.secureRequests the secure requests owner, when this editor has one
+ * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
+ */
+function createMcpTools({
+  actions,
+  watchReading,
+  watches,
+  personContext,
+  projectsListAction,
+  projectsListScope,
+  secureRequests,
+  logger
+}) {
+  async function run(call, actionId, input, { projectSlug = "", orchestrator = false } = {}) {
+    const context = await personContext(call.access);
+    const result = await actions.execute({
+      actionId,
+      input,
+      context: {
+        ...context,
+        ...(projectSlug ? { projectSlug } : {}),
+        ...(orchestrator ? { orchestrator: { client: call.access.clientName, forPerson: call.access.person.displayName } } : {})
+      }
+    });
+    if (result?.ok === false) throw refuse(String(result.error || result.errors?.[0]?.message || "Vibe64 refused this."));
+    return result;
+  }
+
+  function audit(call, event, fields, verb) {
+    logOperationalEvent(logger, "info", {
+      event: `vibe64.colleague.mcp.${event}`,
+      via: "mcp",
+      actor: call.access.person.username || call.access.person.key,
+      client: call.access.clientName,
+      ...fields
+    }, `${verb} via MCP by ${call.access.person.displayName || call.access.person.username || "the local person"}.`);
+  }
+
+  async function readLog(call, projectSlug, sessionId, limit = 20) {
+    const log = await run(call, ACTIONS.CONVERSATION_LOG_READ, { sessionId, limit: String(limit) }, { projectSlug });
+    return log.conversationLog || [];
+  }
+
+  async function sessionState(call, projectSlug, session) {
+    const sessionId = String(session.sessionId || "");
+    const context = { ...await personContext(call.access), projectSlug };
+    const [observed, work] = await Promise.allSettled([
+      watchReading.readWatch({ projectSlug, sessionId, conversationId: "", condition: "finished" }, context),
+      run(call, ACTIONS.SESSION_WORK_INSPECT, { sessionId }, { projectSlug })
+    ]);
+    const observation = observed.status === "fulfilled" ? observed.value : null;
+    return {
+      sessionId,
+      name: String(session.name || session.title || session.label || ""),
+      state: observation ? chatState(observation) : "unknown",
+      ...(observation?.error ? { error: observation.error } : {}),
+      ...(observation && questionsIn(observation.answer) ? { question: observation.answer.slice(0, 2000) } : {}),
+      saved: work.status === "fulfilled" ? work.value.unsaved !== true : null,
+      behindMain: work.status === "fulfilled" ? Boolean(work.value.newerSaved) : null
+    };
+  }
+
+  async function send(call, projectSlug, sessionId, message, event) {
+    const result = await run(call, ACTIONS.MESSAGE_SEND, {
+      sessionId,
+      messageId: `mcp-${randomUUID()}`,
+      message,
+      submissionKind: "send"
+    }, { projectSlug, orchestrator: true });
+    audit(call, event, { projectSlug, sessionId }, event === "answer" ? "Question answered" : "Message sent");
+    return {
+      ok: true,
+      messageId: String(result.messageId || ""),
+      ...(result.approvalId ? { waitingForApproval: true, note: "The workspace owner approves this message before it reaches the AI." } : {}),
+      ...(result.held || result.status === "held" ? { held: true } : {})
+    };
+  }
+
+  /**
+   * A tool that needs the person (a secret, or a confirmation) answers with MCP's URL elicitation: the client shows
+   * the one-time Vibe64 link, the person answers there, and the result tells only the outcome.
+   */
+  async function viaSecureRequest(call, request, message) {
+    if (!secureRequests) throw refuse(REFUSED_TOOLS[request.kind === "secret" ? "set_secret" : "save_session"]);
+    const context = await personContext(call.access);
+    const opened = await secureRequests.create({
+      ...request,
+      asker: { kind: "mcp", name: call.access.clientName },
+      person: call.access.person
+    }, context);
+    const url = new URL(opened.url, call.origin).href;
+    if (!call.server.getClientCapabilities()?.elicitation?.url) {
+      throw new UrlElicitationRequiredError([{ mode: "url", message, url, elicitationId: opened.id }]);
+    }
+    const answer = await call.server.elicitInput({ mode: "url", message, url, elicitationId: opened.id }, { signal: call.signal });
+    if (answer.action !== "accept") {
+      await secureRequests.cancel(opened.id);
+      return { outcome: "declined" };
+    }
+    const outcome = await secureRequests.outcome(opened.id, { signal: call.signal });
+    await call.server.createElicitationCompletionNotifier(opened.id)().catch(() => {});
+    audit(call, request.kind, { projectSlug: request.projectSlug, outcome: outcome.status }, `Secure request ${outcome.status}`);
+    return { outcome: outcome.status, ...(outcome.result ? { result: outcome.result } : {}) };
+  }
+
+  const tools = [
+    {
+      name: "list_projects",
+      title: "List projects",
+      description: "List the projects you may open in this Vibe64 workspace.",
+      inputSchema: object({}),
+      annotations: { readOnlyHint: true },
+      async run(call) {
+        const scope = projectsListScope();
+        if (scope === "") return { projects: [] };
+        const result = await run(call, projectsListAction, {}, { projectSlug: scope || "" });
+        return {
+          projects: (result.projects || []).map(project => ({
+            slug: String(project.slug || ""),
+            name: String(project.name || project.title || project.slug || "")
+          })).filter(project => project.slug)
+        };
+      }
+    },
+    {
+      name: "list_sessions",
+      title: "List sessions",
+      description: "List a project's open sessions, each with its chat's state (working, waiting-for-person with its question, " +
+        "finished, failed), whether its work is saved, and whether it is behind main.",
+      inputSchema: object({ projectSlug: PROJECT }, ["projectSlug"]),
+      annotations: { readOnlyHint: true },
+      async run(call, args) {
+        const projectSlug = text(args, "projectSlug");
+        const listed = await run(call, ACTIONS.SESSIONS_LIST, {}, { projectSlug });
+        const sessions = (listed.sessions || []).slice(0, MAX_LIST_SESSIONS);
+        return { projectSlug, sessions: await Promise.all(sessions.map(session => sessionState(call, projectSlug, session))) };
+      }
+    },
+    {
+      name: "read_chat",
+      title: "Read a chat",
+      description: "Read a session's chat: its recent messages (after the `since` cursor when given), whether the AI is working, " +
+        "and the questions it waits on the person for, with their options. Pass the returned cursor as `since` next time.",
+      inputSchema: object({
+        projectSlug: PROJECT,
+        sessionId: SESSION,
+        since: stringField("The cursor a previous read_chat returned: only newer messages come back.", { maxLength: 300 }),
+        limit: { type: "integer", minimum: 1, maximum: 50, description: "How many recent turns to read (default 10)." }
+      }, ["projectSlug", "sessionId"]),
+      annotations: { readOnlyHint: true },
+      async run(call, args) {
+        const projectSlug = text(args, "projectSlug");
+        const sessionId = text(args, "sessionId");
+        const since = text(args, "since", { required: false, max: 300 });
+        const limit = Number.isInteger(args.limit) ? Math.min(50, Math.max(1, args.limit)) : 10;
+        const [log, session] = await Promise.all([
+          readLog(call, projectSlug, sessionId, limit),
+          run(call, ACTIONS.SESSION_INSPECT, { sessionId }, { projectSlug })
+        ]);
+        const messages = chatMessages(log);
+        const after = since ? messages.findIndex(message => message.id === since) : -1;
+        const shown = after >= 0 ? messages.slice(after + 1) : messages;
+        const turn = session.agentSession?.turn;
+        return {
+          projectSlug,
+          sessionId,
+          working: Boolean(turn?.active),
+          ...(session.agentSession?.error || turn?.error ? { error: String(session.agentSession?.error || turn?.error) } : {}),
+          messages: shown,
+          pendingQuestions: pendingQuestions(log),
+          cursor: messages.at(-1)?.id || since || ""
+        };
+      }
+    },
+    {
+      name: "send_message",
+      title: "Send a message",
+      description: "Send a message to a session's chat, exactly as if typed: while the AI works it waits and is delivered at " +
+        "its next turn. The chat shows it as from the orchestrator, for you.",
+      inputSchema: object({
+        projectSlug: PROJECT,
+        sessionId: SESSION,
+        message: stringField("What to tell the session's AI.", { minLength: 1, maxLength: MAX_TEXT })
+      }, ["projectSlug", "sessionId", "message"]),
+      async run(call, args) {
+        return send(call, text(args, "projectSlug"), text(args, "sessionId"), text(args, "message", { max: MAX_TEXT }), "send");
+      }
+    },
+    {
+      name: "answer_question",
+      title: "Answer a question",
+      description: "Answer the questions a session's chat waits on, as its question panel does: each by its number with one " +
+        "of its options (or your own words), plus optional context. read_chat lists them.",
+      inputSchema: object({
+        projectSlug: PROJECT,
+        sessionId: SESSION,
+        answers: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          items: object({
+            number: { type: "integer", minimum: 1, description: "The question's number (1 when the chat offers one set of choices)." },
+            option: stringField("The chosen option, as read_chat lists it.", { maxLength: 200 }),
+            answer: stringField("Your own words, when no option fits.", { maxLength: 4000 })
+          }, ["number"])
+        },
+        context: stringField("Anything to add after the answers.", { maxLength: 4000 })
+      }, ["projectSlug", "sessionId", "answers"]),
+      async run(call, args) {
+        const projectSlug = text(args, "projectSlug");
+        const sessionId = text(args, "sessionId");
+        const extra = text(args, "context", { required: false, max: 4000 });
+        const asked = latestAssistantQuestionsAwaitingUserReply(await readLog(call, projectSlug, sessionId));
+        if (!asked) throw refuse("This chat is not waiting on a question. read_chat shows what it says.");
+        const answers = Array.isArray(args.answers) ? args.answers : [];
+        const numbered = parseNumberedQuestionPrompt(asked).questions || [];
+        let message;
+        if (numbered.length) {
+          const values = {};
+          for (const question of numbered) {
+            const given = answers.find(item => item?.number === question.number);
+            const choice = given?.option ? matchChoice(question.choices, given.option) : null;
+            if (given?.option && !choice) {
+              throw refuse(`Question ${question.number} offers ${(question.choices || []).map(item => item.value).join(", ")}.`);
+            }
+            const value = choice ? String(choice.value) : String(given?.answer || "").trim();
+            if (!value) throw refuse(`Answer question ${question.number}: ${question.label}`);
+            values[question.name] = value;
+          }
+          message = [numberedQuestionSubmissionText(numbered, values), extra].filter(Boolean).join("\n\n");
+        } else {
+          const choices = parseAnswerChoicePrompt(asked).choices || [];
+          const given = answers[0] || {};
+          const choice = given.option ? matchChoice(choices, given.option) : null;
+          if (given.option && !choice) throw refuse(`The chat offers ${choices.map(item => item.value).join(", ")}.`);
+          message = (choice ? String(choice.value) : String(given.answer || "").trim()) || extra;
+          if (!message) throw refuse("Choose one of the chat's options, or answer in your own words.");
+        }
+        return send(call, projectSlug, sessionId, message, "answer");
+      }
+    },
+    {
+      name: "stop_turn",
+      title: "Stop the AI",
+      description: "Stop a session's running AI turn, as its Stop button does.",
+      inputSchema: object({ projectSlug: PROJECT, sessionId: SESSION }, ["projectSlug", "sessionId"]),
+      annotations: { destructiveHint: true },
+      async run(call, args) {
+        const projectSlug = text(args, "projectSlug");
+        const sessionId = text(args, "sessionId");
+        const result = await run(call, ACTIONS.TURN_INTERRUPT, { sessionId }, { projectSlug });
+        audit(call, "stop", { projectSlug, sessionId }, "Turn stopped");
+        return { ok: true, stopped: result.interrupted !== false };
+      }
+    },
+    {
+      name: "watch",
+      title: "Watch",
+      description: "Be told when something happens, as an MCP notification on this connection (notifications/message, logger " +
+        "\"vibe64.watch\") and in wait_for_events. A session's chat: " +
+        Object.entries(CONDITIONS).map(([name, what]) => `${name} (${what})`).join(", ") +
+        ". Or a watch source (list_watch_sources), such as a project's release. A watch only reports; it never acts.",
+      inputSchema: object({
+        projectSlug: PROJECT,
+        sessionId: { ...SESSION, description: "The session whose chat to watch (not for a watch source)." },
+        condition: stringField("reply, question, finished, failure or save for a chat; one of the source's conditions for a source.", { minLength: 1, maxLength: 64 }),
+        source: stringField("A watch source's name, from list_watch_sources.", { maxLength: 64 }),
+        input: { type: "object", additionalProperties: { type: "string" }, description: "The source's input, besides projectSlug." },
+        once: { type: "boolean", description: "End after the first report (default true)." }
+      }, ["projectSlug", "condition"]),
+      annotations: { readOnlyHint: true },
+      async run(call, args) {
+        return { watch: await watches.create(call.session, call.access, args) };
+      }
+    },
+    {
+      name: "unwatch",
+      title: "Stop watching",
+      description: "End one of this connection's watches.",
+      inputSchema: object({ watchId: stringField("The watch's ID.", { minLength: 1, maxLength: 100 }) }, ["watchId"]),
+      async run(call, args) {
+        return { ok: watches.cancel(call.session, text(args, "watchId", { max: 100 })) };
+      }
+    },
+    {
+      name: "list_watches",
+      title: "List watches",
+      description: "This connection's watches and what each waits for.",
+      inputSchema: object({}),
+      annotations: { readOnlyHint: true },
+      async run(call) {
+        return { watches: watches.list(call.session) };
+      }
+    },
+    {
+      name: "list_watch_sources",
+      title: "List watch sources",
+      description: "What else can be watched besides a chat (such as a project's release), with each one's input and conditions.",
+      inputSchema: object({}),
+      annotations: { readOnlyHint: true },
+      async run() {
+        return { sources: watches.sources() };
+      }
+    },
+    {
+      name: "wait_for_events",
+      title: "Wait for events",
+      description: "For a client that does not show MCP notifications: answers with this connection's watch events as soon as " +
+        "there are any (at once if some are waiting), or empty after the timeout.",
+      inputSchema: object({
+        timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "How long to wait (default 300)." }
+      }),
+      annotations: { readOnlyHint: true },
+      async run(call, args) {
+        const seconds = Number.isInteger(args.timeoutSeconds) ? args.timeoutSeconds : 300;
+        return { events: await watches.next(call.session, { timeoutMs: seconds * 1000, signal: call.signal }) };
+      }
+    },
+    {
+      name: "save_session",
+      title: "Save a session",
+      description: "Ask the person to confirm Saving a session: they confirm on a one-time Vibe64 page this answer links to " +
+        "(MCP URL elicitation), and you are told only the outcome.",
+      inputSchema: object({ projectSlug: PROJECT, sessionId: SESSION }, ["projectSlug", "sessionId"]),
+      secure: true,
+      run(call, args) {
+        const projectSlug = text(args, "projectSlug");
+        const sessionId = text(args, "sessionId");
+        const message = `${call.access.clientName} asks you to confirm saving this session.`;
+        return viaSecureRequest(call, { kind: "confirmation", action: "session.save", projectSlug, sessionId }, message);
+      }
+    },
+    {
+      name: "request_secret",
+      title: "Request a secret",
+      description: "Ask the person for a secret value (an API key, a password): they enter it on a one-time Vibe64 page this " +
+        "answer links to (MCP URL elicitation), it goes straight to its destination, and you are told only whether it was set.",
+      inputSchema: object({
+        projectSlug: PROJECT,
+        name: stringField("The value's name, for example STRIPE_SECRET_KEY.", { minLength: 1, maxLength: 128 }),
+        purpose: stringField("What it is for, in a sentence the person reads.", { minLength: 1, maxLength: 500 }),
+        destination: stringField("Where it goes: development-env, staging-env or production.", { minLength: 1, maxLength: 64 }),
+        sessionId: { ...SESSION, description: "The session that needs it, when it is the session AI's private value." }
+      }, ["projectSlug", "name", "purpose", "destination"]),
+      secure: true,
+      run(call, args) {
+        const projectSlug = text(args, "projectSlug");
+        return viaSecureRequest(call, {
+          kind: "secret",
+          projectSlug,
+          name: text(args, "name", { max: 128 }),
+          purpose: text(args, "purpose", { max: 500 }),
+          destination: text(args, "destination", { max: 64 }),
+          sessionId: text(args, "sessionId", { required: false })
+        }, `${call.access.clientName} asks you for ${text(args, "name", { max: 128 })}.`);
+      }
+    }
+  ];
+  const byName = new Map(tools.map(tool => [tool.name, tool]));
+
+  function list() {
+    return tools.filter(tool => !tool.secure || secureRequests).map(({ name, title, description, inputSchema, annotations }) => ({
+      name,
+      title,
+      description,
+      inputSchema,
+      ...(annotations ? { annotations } : {})
+    }));
+  }
+
+  const textResult = (value, isError = false) => ({
+    content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }],
+    ...(isError ? { isError: true } : { structuredContent: value })
+  });
+
+  /**
+   * Runs one tool call; a refusal or failure is the tool's error result, which the model reads.
+   * @param {string} name
+   * @param {object} args
+   * @param {object} call the connection's access, session, server, origin and the request's signal
+   */
+  async function callTool(name, args = {}, call) {
+    const tool = byName.get(name);
+    if (!tool || tool.secure && !secureRequests) {
+      return textResult(REFUSED_TOOLS[name] || `Vibe64 has no tool ${name}. tools/list lists what an agent can do here.`, true);
+    }
+    const secretArgument = findSecretArgument(args);
+    if (secretArgument) return textResult(`${secretArgument}: ${SECRET_REFUSAL}`, true);
+    try {
+      return textResult(await tool.run(call, args));
+    } catch (error) {
+      if (error instanceof UrlElicitationRequiredError) throw error;
+      if (error instanceof ToolRefusal || error?.statusCode && error.statusCode < 500) {
+        return textResult(String(error.message || "Vibe64 refused this."), true);
+      }
+      logger.warn({ error, tool: name }, "A Colleague MCP tool failed.");
+      return textResult("Vibe64 could not complete this. Try again; if it keeps failing, tell the person.", true);
+    }
+  }
+
+  return Object.freeze({
+    list,
+    callTool,
+    conditions: CONDITIONS
+  });
+}
+
+export { createMcpTools, chatState, pendingQuestions, questionsIn, REFUSED_TOOLS, SECRET_REFUSAL };

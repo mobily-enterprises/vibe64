@@ -1,11 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { conversationObservation, readWatchedConversation } from "./attention.js";
-import { stateObservation } from "./watchSources.js";
 import { assignmentSummary, suspendAssignment } from "./assignments.js";
-import { failure, requireResult } from "./colleagueFailure.js";
+import { requireResult } from "./colleagueFailure.js";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").ActionCatalogue} ActionCatalogue */
-/** @typedef {import("./types.js").WatchSources} WatchSources */
+/** @typedef {import("./types.js").WatchReading} WatchReading */
 /** @typedef {import("./types.js").ColleagueRecords} ColleagueRecords */
 /** @typedef {import("./types.js").ColleagueThreads} ColleagueThreads */
 /** @typedef {import("./types.js").ColleagueNameResolver} ColleagueNameResolver */
@@ -15,14 +13,14 @@ import { failure, requireResult } from "./colleagueFailure.js";
  * person's current access, the data its prompt carries, and the watches those observations come from.
  * @param {object} dependencies
  * @param {ActionCatalogue} dependencies.actions
- * @param {WatchSources} dependencies.watchSources
+ * @param {WatchReading} dependencies.watchReading
  * @param {ColleagueRecords} dependencies.records
  * @param {ColleagueThreads} dependencies.threads
  * @param {ColleagueNameResolver} dependencies.resolveName
  */
 function createColleagueTurnInputs({
   actions,
-  watchSources,
+  watchReading,
   records,
   threads,
   resolveName
@@ -132,31 +130,13 @@ function createColleagueTurnInputs({
     };
   }
 
-  /**
-   * A watch without a source is a project's own coding conversation.
-   */
-  function watchSource(watch) {
-    if (!watch.source) return null;
-    const source = watchSources.get(watch.source);
-    if (!source) throw failure("This watch's source is unavailable in this runtime.", "vibe64_colleague_watch_source_unavailable");
-    return source;
-  }
-
-  async function readWatch(watch, context) {
-    const source = watchSource(watch);
-    if (!source) return readWatchedConversation(actions, watch, context);
-    if (source.kind === "state") return stateObservation(source, await source.read({ ...watch.input }, context));
-    return conversationObservation({
-      ...requireResult(await source.read(watch, context)),
-      replyDuringWork: watch.condition === "reply" && !watch.assignmentId
-    });
-  }
+  const { readWatch, update: watchUpdate } = watchReading;
 
   return Object.freeze({
     workerContext,
     workerData,
-    watchSource,
-    readWatch
+    readWatch,
+    watchUpdate
   });
 }
 

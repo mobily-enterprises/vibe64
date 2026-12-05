@@ -1,0 +1,92 @@
+# Drive Vibe64 from another agent (MCP)
+
+Another AI agent on your computer, such as Claude Code acting as your
+orchestrator, can drive this workspace's coding sessions for you through
+Vibe64's MCP server. It is a second door onto what Colleague does: the agent
+lists projects and sessions, reads chats, sends messages and answers, stops the
+AI and watches for replies, with exactly your access, checked again on every
+call. For Colleague itself, see [Talk with Colleague](colleague.md) and
+[Colleague watches](colleague-watches.md).
+
+## Connect Claude Code
+
+The MCP server is at your editor's address followed by `/mcp`, for example
+`http://localhost:5173/mcp` for an editor on this computer; a host gives the
+address of its own editor. The **Connected agents** page
+(`/app/connected-agents`) shows yours, with the command ready to copy.
+
+1. In a terminal, run
+   `claude mcp add --transport http vibe64 <your editor's address>/mcp`.
+   Add `--scope user` to use it in every project.
+2. Start Claude Code, type `/mcp`, choose **vibe64**, then **Authenticate**.
+   Your browser opens.
+3. Sign in as you sign in to the editor, if you are not already. The
+   **Connected agents** page says "Claude Code wants to act for you in this
+   workspace". Choose **Approve** (or **Decline**). The browser returns to
+   Claude Code, which keeps and refreshes its own sign-in: there is no token to
+   copy.
+
+Any MCP client with OAuth works the same way: it registers itself, opens the
+same page, and you approve it.
+
+## What the agent can do
+
+- **list_projects** and **list_sessions**: your projects, and each session with
+  its chat's state (working, waiting for you with its question, finished or
+  failed), whether its work is saved, and whether it is behind main.
+- **read_chat**: a chat's recent messages, whether the AI is working, and the
+  questions it waits on with their options. Its cursor returns only newer
+  messages next time.
+- **send_message**: a message to a chat, exactly as if you typed it. While the
+  AI works it waits and is delivered at its next turn. The chat shows it with an
+  **Orchestrator, for <you>** chip.
+- **answer_question**: answers the chat's numbered questions by number and
+  option, or in its own words, with optional context, as the question panel
+  does.
+- **stop_turn**: stops the running AI turn, as **Stop** does.
+- **watch**: tells the agent when a chat replies, asks a question, finishes,
+  fails or is saved, or when a watch source changes (such as a project's release
+  on its **Packages** page). Events arrive as MCP notifications on the agent's
+  open connection, as they happen; nothing polls. A watch only reports.
+- **wait_for_events**: the same events for a client that does not show MCP
+  notifications. Claude Code today does not show a server's notifications to its
+  model, so ask it to call `wait_for_events` after setting a watch.
+
+Every message, answer and stop is recorded in the editor's log as done via MCP
+by you.
+
+## What stays with you
+
+Saving a session, granting access (such as a ticket's **Allow**), secrets and
+Env values, publishing, Staging and Production, releases, and account, billing
+and permission changes stay in the editor. The agent is told so if it tries.
+Where this installation offers secure requests, the agent can ask you to
+confirm a Save or to enter a secret: its client shows a one-time Vibe64 link,
+you answer there, and the agent learns only the outcome. A secret is never a
+tool argument, so no AI model sees it.
+
+## Revoke an agent
+
+Open **Connected agents** (`/app/connected-agents`). Each approved agent shows
+when you approved it and when it was last used. **Revoke** ends its access at
+once: its open connection closes and its tokens stop working. To connect it
+again, authenticate again from the agent.
+
+## Orchestrator access (agents without OAuth)
+
+For an agent that cannot sign in with OAuth, create a personal access token on
+the same page under **Orchestrator access**: name it after the agent and choose
+**Create token**. It is shown once: copy it into the agent's configuration as
+the `Authorization: Bearer <token>` header for the MCP address. Never put it in
+an address. It acts with your access, and **Revoke** stops it at once.
+
+## When something goes wrong
+
+- **The agent says it is not signed in**: run `/mcp` → **Authenticate** again;
+  a revoked or expired sign-in starts over.
+- **"This sign-in request has ended"**: the request waited more than ten
+  minutes or was already answered. Start the agent's sign-in again.
+- **A tool says you do not have access**: the agent has your access only; open
+  the project yourself to check.
+- **A watch ended with a reason**: it could no longer read what it watched,
+  usually because access changed. Set it again once access is back.
