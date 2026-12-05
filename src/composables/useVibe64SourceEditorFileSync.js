@@ -71,6 +71,7 @@ function useVibe64SourceEditorFileSync({
 
     let source;
     try {
+      // readable-check: allow no-raw-network - platform object: the selected file's change stream, which this composable reopens itself per session and file, so openEventStream's ticketed reconnect does not fit it
       source = new EventSource(resolveStudioRequestUrl(vibe64SourceEditorChangesStreamPath(
         currentSessionsApiPath,
         currentSessionId,

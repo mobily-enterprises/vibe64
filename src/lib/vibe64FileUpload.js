@@ -74,6 +74,7 @@ function uploadFileRequest({
 
     let request;
     try {
+      // readable-check: allow no-raw-network - platform object: XMLHttpRequest for its upload progress events, which fetch and the HTTP client do not report
       request = new globalThis.XMLHttpRequest();
     } catch {
       reject(new Error(`${failure} Browser upload support is unavailable.`));

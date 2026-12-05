@@ -2011,6 +2011,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `src/composables/useVibe64ConversationVoice.js`
 - `src/components/studio/vibe64-session/Vibe64ConversationAttachments.vue`
 - `src/components/studio/vibe64-session/Vibe64AttachmentDialog.vue`
+- `tests/client/vibe64AttachmentDialog.vitest.js`
 - `src/components/studio/vibe64-session/Vibe64SessionAssistantMenu.vue`
 - `src/composables/useVibe64SessionAssistantChoice.js`
 - `src/composables/useVibe64SessionAssistantApply.js`

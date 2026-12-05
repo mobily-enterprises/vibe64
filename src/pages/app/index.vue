@@ -28,6 +28,7 @@ let resolving = false;
 // the started project and redirects a request for /app to it. That redirect
 // is followed here without leaving the page, so the Courses overlay keeps its place.
 async function startedProjectPath() {
+  // readable-check: allow no-raw-network - platform object: fetch, to read the address the server's redirect lands on, which the HTTP client does not return
   const response = await globalThis.fetch("/app", { method: "HEAD", credentials: "same-origin" });
   const path = new URL(response.url).pathname.replace(/\/+$/u, "");
   return path.startsWith("/app/project/") ? path : "";

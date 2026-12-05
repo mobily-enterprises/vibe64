@@ -34,6 +34,7 @@ function createBrowserLifecycleDisconnectedEvent(browserWindow, detail = {}) {
 
 function connectBrowserLifecycleSocket({
   browserWindow = typeof window !== "undefined" ? window : null,
+  // readable-check: allow no-raw-network - platform object: the browser lifecycle socket, whose open connection is itself the signal that this tab is alive, so it must not reconnect through openWebSocket's tickets
   WebSocketCtor = typeof WebSocket !== "undefined" ? WebSocket : null
 } = {}) {
   if (!browserWindow || typeof WebSocketCtor !== "function") {

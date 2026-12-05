@@ -1,5 +1,10 @@
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 
+// WebSocket readyState values, fixed by the WebSocket standard.
+const SOCKET_OPEN = 1;
+const SOCKET_CLOSING = 2;
+const SOCKET_CLOSED = 3;
+
 /**
  * A live connection to one terminal session: whether it is open, when it is ready, and the input and size reports
  * it sends.
@@ -43,6 +48,7 @@ function createWebSocketTerminalDriver({
       throw new Error("Terminal session id is required.");
     }
 
+    // readable-check: allow no-raw-network - platform object: the terminal's own WebSocket protocol, with its handshake, recovery and binary frames, which openWebSocket's ticketed reconnecting socket does not carry
     const socket = new WebSocket(String(webSocketUrl(normalizedSessionId) || ""));
     let closedByClient = false;
     let disconnected = false;
@@ -95,12 +101,12 @@ function createWebSocketTerminalDriver({
     });
 
     function socketIsOpen() {
-      return socket.readyState === WebSocket.OPEN;
+      return socket.readyState === SOCKET_OPEN;
     }
 
     return {
       close() {
-        if (socket.readyState !== WebSocket.CLOSED && socket.readyState !== WebSocket.CLOSING) {
+        if (socket.readyState !== SOCKET_CLOSED && socket.readyState !== SOCKET_CLOSING) {
           closedByClient = true;
           socket.close();
         }

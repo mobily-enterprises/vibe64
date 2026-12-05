@@ -100,6 +100,7 @@ function reportedFailure(error, message, { notRun = false } = {}) {
  * @param {ReturnType<typeof import("./vibe64EditorReconnect.js").createEditorReconnect>} [options.reconnect]
  */
 function createVibe64HttpClient({
+  // readable-check: allow no-raw-network - platform object: the browser's fetch under the page's one HTTP client, which JSKIT's client wraps and src/main.js configures as getHttpWebClient()
   fetchImpl = (url, config) => globalThis.fetch(url, config),
   resolveRequestUrl = resolveStudioRequestUrl,
   reconnect = pageEditorReconnect
