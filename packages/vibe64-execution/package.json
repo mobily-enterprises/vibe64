@@ -11,6 +11,7 @@
     "./server/commandSpawner": "./src/server/engines/commandSpawner.js",
     "./server/credentialHomes": "./src/server/credentialHomes.js",
     "./server/filesBeneath": "./src/server/filesBeneath.js",
+    "./server/removeTree": "./src/server/removeTree.js",
     "./server/gitIdentityEnv": "./src/server/env/gitIdentityEnv.js",
     "./server/gitTurnCheckpoint": "./src/server/gitTurnCheckpoint.js",
     "./server/hostProfile": "./src/server/hostProfile.js",

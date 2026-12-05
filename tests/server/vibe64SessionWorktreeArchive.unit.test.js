@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import process from "node:process";
 import test from "node:test";
 import { promisify } from "node:util";
 
@@ -450,6 +451,113 @@ test("archive removes the session's temporary folder and keeps its folder while 
       await rm(temp, { force: true, recursive: true });
     }
   });
+});
+
+// readable-check: allow method-probe - platform object: process.getuid() exists only on POSIX
+const RUNS_AS_ROOT = typeof process.getuid === "function" && process.getuid() === 0;
+
+/** A session with a clean clone and its own temporary folder, in a TMPDIR of the test's own. */
+async function sessionWithTemporaryFolder(targetRoot, sessionId) {
+  const baseCommit = await createGitProject(targetRoot);
+  const runtime = new Vibe64SessionRuntime({ projectContextRoot: targetRoot, projectRuntimeRoot: projectRuntimeRoot(targetRoot) });
+  const worktreePath = testSessionSourcePath(targetRoot, sessionId);
+  await runtime.createSession({
+    metadata: { base_branch: "main", base_commit: baseCommit, branch: `vibe64/${sessionId}`, ...sourceMetadata(targetRoot, sessionId) },
+    sessionId
+  });
+  await createSessionClone({ baseCommit, branch: `vibe64/${sessionId}`, sourcePath: worktreePath, targetRoot });
+  const temp = sessionTempPath(worktreePath);
+  await mkdir(temp, { recursive: true });
+  return { runtime, temp, worktreePath };
+}
+
+/** Runs `run` with TMPDIR (the editor's, where sessions' temporary folders are) in the test's own folder. */
+async function withOwnTmpdir(targetRoot, run) {
+  const previous = process.env.TMPDIR;
+  const tmpdir = path.join(targetRoot, "tmp");
+  await mkdir(tmpdir, { recursive: true });
+  process.env.TMPDIR = tmpdir;
+  try {
+    return await run(tmpdir);
+  } finally {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    await chmod(tmpdir, 0o700).catch(() => null);
+  }
+}
+
+test("archive empties a temporary folder holding a tree a tool left read-only", {
+  skip: RUNS_AS_ROOT && "root removes read-only folders anyway"
+}, async () => {
+  await withTemporaryRoot(async (targetRoot) => withOwnTmpdir(targetRoot, async () => {
+    const sessionId = "readonly_temp";
+    const { runtime, temp, worktreePath } = await sessionWithTemporaryFolder(targetRoot, sessionId);
+    // The 5 Dec incident: a test run's composition left 0550 folders of 0440 files.
+    const jskit = path.join(temp, "vibe64-online-composition-3e80E1", ".jskit");
+    await writeProjectFile(jskit, "cache/entry.json", "{}\n");
+    await chmod(path.join(jskit, "cache", "entry.json"), 0o440);
+    for (const folder of [path.join(jskit, "cache"), jskit, path.dirname(jskit)]) await chmod(folder, 0o550);
+
+    const archived = await runtime.archiveSessionSource(await runtime.getSession(sessionId), { reason: "archived" });
+    assert.equal(archived.removed, true);
+    assert.equal(archived.temporaryLeftover, null);
+    assert.equal(await pathExists(worktreePath), false);
+    assert.equal(await pathExists(temp), false);
+  }));
+});
+
+test("a temporary folder the editor cannot remove never stops the archive: the leftover is recorded for the host's cleanup", {
+  skip: RUNS_AS_ROOT && "root removes any folder"
+}, async () => {
+  await withTemporaryRoot(async (targetRoot) => withOwnTmpdir(targetRoot, async (tmpdir) => {
+    const sessionId = "temp_left";
+    const { runtime, temp, worktreePath } = await sessionWithTemporaryFolder(targetRoot, sessionId);
+    await writeProjectFile(temp, "cache/blob", "x\n");
+    // Something this account cannot change keeps the folder, as another account's 0700 folder in it would.
+    await chmod(tmpdir, 0o500);
+
+    const archived = await runtime.archiveSessionSource(await runtime.getSession(sessionId), { reason: "archived" });
+    assert.equal(archived.removed, true);
+    assert.equal(await pathExists(worktreePath), false, "the archive went on and removed the source");
+    assert.equal(archived.temporaryLeftover.path, temp);
+    assert.equal(archived.temporaryLeftover.code, "EACCES");
+    const recorded = JSON.parse((await runtime.getSessionWithoutSource(sessionId)).metadata.session_temp_leftover);
+    assert.equal(recorded.path, temp);
+    assert.match(recorded.error, /EACCES/u);
+    assert.ok(recorded.recordedAt);
+    await chmod(tmpdir, 0o700);
+    assert.equal(await pathExists(temp), true, "the leftover waits for the host's temporary-folder cleanup");
+  }));
+});
+
+test("a failure before the source is removed leaves the source as it was, and the retry finishes the archive", {
+  skip: RUNS_AS_ROOT && "root removes any folder"
+}, async () => {
+  await withTemporaryRoot(async (targetRoot) => withOwnTmpdir(targetRoot, async () => {
+    const sessionId = "connected_stuck";
+    const { runtime, worktreePath } = await sessionWithTemporaryFolder(targetRoot, sessionId);
+    await writeProjectFile(worktreePath, "notes.md", "unsaved work\n");
+    const sessionFolder = path.dirname(worktreePath);
+    await writeProjectFile(path.join(sessionFolder, "connected", "lib"), "README", "copy\n");
+    // The connected copies cannot be removed from the session's folder.
+    await chmod(sessionFolder, 0o500);
+    try {
+      await assert.rejects(runtime.archiveSession(sessionId), (error) => {
+        assert.equal(error.code, "EACCES");
+        assert.ok(error.message.includes(path.join(sessionFolder, "connected")), error.message);
+        return true;
+      });
+    } finally {
+      await chmod(sessionFolder, 0o700);
+    }
+    assert.equal(await readFile(path.join(worktreePath, "notes.md"), "utf8"), "unsaved work\n", "the source is as it was");
+    assert.equal(await readFile(path.join(worktreePath, "app.txt"), "utf8"), "initial\n");
+
+    const archived = await runtime.archiveSession(sessionId);
+    assert.equal(archived.status, "archived");
+    assert.equal(await pathExists(worktreePath), false);
+    assert.equal(await pathExists(path.join(sessionFolder, "connected")), false);
+  }));
 });
 
 test("archiving a session whose source creation failed removes its emptied folder", async () => {

@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { VIBE64_AGENT_HELPER_WORKLOAD_LIMITS, vibe64AgentExecutionProfileAuditSnapshot } from "@local/vibe64-runtime/shared";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 // One lifecycle for short tool-less assistant helpers (session naming, Save
 // commit subjects, prompt hints). Each feature supplies only its prompt and the
@@ -72,7 +73,7 @@ async function closeAssistantHelper({ agent, fail, prefix, record, stateRoot, vi
   // Retire ownership after native cleanup, before removing the workdir a
   // cleanup retry would need.
   await record.retire();
-  await rm(root, { recursive: true, force: true });
+  await removeTree(root);
 }
 
 async function runAssistantHelperTurn({

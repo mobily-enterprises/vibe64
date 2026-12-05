@@ -1,4 +1,4 @@
-import { rm, rmdir } from "node:fs/promises";
+import { rmdir } from "node:fs/promises";
 import path from "node:path";
 
 import { pathExists, vibe64Error } from "@local/vibe64-core/server/core";
@@ -8,6 +8,7 @@ import { runVibe64Command, writeGitWorktreeTree } from "@local/vibe64-execution/
 import { assertRenewalId as assertSessionRenewalId } from "./sessionRenewalIds.js";
 import { runSourceCommand } from "./sourceCommand.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").Vibe64SessionStore} Vibe64SessionStore */
 
@@ -178,12 +179,7 @@ async function removeSessionOwnedWorktreeDirectory({
       "vibe64_worktree_remove_path_not_session_owned"
     );
   }
-  await rm(worktreePath, {
-    force: true,
-    maxRetries: 20,
-    recursive: true,
-    retryDelay: 100
-  });
+  await removeTree(worktreePath, { maxRetries: 20, retryDelay: 100 });
   return {
     ok: true,
     removed: true

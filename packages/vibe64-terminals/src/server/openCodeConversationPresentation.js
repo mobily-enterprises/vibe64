@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import {
   VIBE64_AGENT_EXECUTION_PROFILE_IDS, VIBE64_AGENT_EXECUTION_WORKLOAD_IDS,
@@ -10,6 +10,7 @@ import { conversationMessageId, upstreamMessageId } from "./openCodeConversation
 import { renewalCleanupContext } from "./sessionRenewalHandover.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").OpenCodeSharedRuntime} OpenCodeSharedRuntime */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -178,7 +179,7 @@ function createOpenCodeConversationPresentation({
         event: { kind: "reasoning-helper-closed" },
         patch: { reasoningSummaryHelper: null }
       });
-      await rm(root, { recursive: true, force: true });
+      await removeTree(root);
     };
     // The existing renewal lease authorizes the same event writer only for this session.
     return renewal

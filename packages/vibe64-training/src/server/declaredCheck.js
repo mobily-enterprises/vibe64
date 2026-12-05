@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createSchema } from "@jskit-ai/kernel/shared/validators";
 import { commandFailureMessage } from "@local/vibe64-core/server/commandFailureDetail";
@@ -10,6 +10,7 @@ import { codeStepOf, readDeclaredFiles, verifyStepAuthorship } from "./codeAutho
 import { trainingFailure } from "./errors.js";
 import { pinnedLessonKey } from "./installedContent.js";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").TrainingLearnerState} TrainingLearnerState */
 /** @typedef {import("./types.js").InstalledTrainingContent} InstalledTrainingContent */
@@ -269,7 +270,7 @@ function createTrainingDeclaredCheckOwner({
         }
         throw error;
       } finally {
-        if (cleanupSafe) await rm(scratch, { recursive: true, force: true });
+        if (cleanupSafe) await removeTree(scratch);
       }
     });
   }
@@ -469,7 +470,7 @@ function createTrainingDeclaredCheckOwner({
         }
         throw error;
       } finally {
-        if (cleanupSafe) await rm(scratch, { recursive: true, force: true });
+        if (cleanupSafe) await removeTree(scratch);
       }
     });
   }

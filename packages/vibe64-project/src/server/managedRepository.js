@@ -1,4 +1,3 @@
-import { rm } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { PROJECT_REPOSITORY_MODE_MANAGED_GIT } from "@local/vibe64-core/server/projectRepository";
@@ -7,6 +6,7 @@ import { normalizeProjectSlug, resolveProjectContextRoot, projectSlugFromName } 
 import { assertProjectEffectAdmission } from "@local/vibe64-core/server/projectRequestContext";
 import { initializeManagedProject as initializePublicManagedProject, verifyManagedProjectSource } from "./managedProject.js";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("@local/vibe64-core/server/types").StudioProjectContext} StudioProjectContext */
 /** @typedef {import("./types.js").ProjectService} ProjectService */
@@ -127,10 +127,7 @@ async function cleanupPreparedProjectDirectory(projectsRoot = "", projectContext
   if (!pathInside(resolvedProjectsRoot, resolvedProjectContextRoot)) {
     return;
   }
-  await rm(resolvedProjectContextRoot, {
-    force: true,
-    recursive: true
-  });
+  await removeTree(resolvedProjectContextRoot);
 }
 
 /**

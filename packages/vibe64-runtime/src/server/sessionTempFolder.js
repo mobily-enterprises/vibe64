@@ -1,9 +1,10 @@
-import { lstat, mkdir, rm } from "node:fs/promises";
+import { lstat, mkdir } from "node:fs/promises";
 import path from "node:path";
 
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { sessionTempPath, sessionTempRoot } from "@local/vibe64-core/server/sessionSourcePath";
 import { sessionSecretsFolder } from "@local/vibe64-execution/server/sessionSecrets";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 // A session's own temporary folder, `v64s-<key>` in the editor's own temporary
 // folder (sessionTempPath). Its AI's commands get it as TMPDIR, so their
@@ -13,7 +14,11 @@ import { sessionSecretsFolder } from "@local/vibe64-execution/server/sessionSecr
 // setgid and group `vibe64` (2770), so the new folder takes that group and
 // setgid as it is made, and the managed writers' umask 0007 leaves it 2770.
 // Nothing repairs it afterwards. Archive and renewal remove it with the
-// session's folder.
+// session's folder (removeSessionThrowawayFiles), and what is left there never
+// stops them.
+
+// A session's leftover throwaway files: the folder, and why it could not be removed.
+const SESSION_TEMP_LEFTOVER_METADATA = "session_temp_leftover";
 
 // A Unix socket's path holds 107 bytes on Linux and 103 on macOS and the BSDs
 // (sun_path, with its NUL).
@@ -99,7 +104,7 @@ async function removeOwnFolder(folder) {
   });
   const uid = processUid();
   if (!entry || (uid !== null && entry.uid !== uid)) return false;
-  await rm(folder, { force: true, maxRetries: 20, recursive: true, retryDelay: 100 });
+  await removeTree(folder, { maxRetries: 20, retryDelay: 100 });
   return true;
 }
 
@@ -128,11 +133,51 @@ async function removeSessionTempFolder(sourcePath = "") {
   return removeOwnFolder(tempPath);
 }
 
+/**
+ * Archive's and renewal's removal of the session's throwaway files (removeSessionTempFolder), which never stops
+ * them: what this account cannot remove, such as a folder another account made there with mode 0700, is left to
+ * whatever has the rights to remove it, the host's temporary-folder cleanup (on a managed host its seven-day rule
+ * for the workspace's temporary folder; on a computer the system's own). null when nothing is left, otherwise the
+ * leftover, to record with the session (recordSessionTempLeftover).
+ * @param {string} sourcePath the session's managed source
+ * @returns {Promise<{ path: string, error: string, code: string } | null>}
+ */
+async function removeSessionThrowawayFiles(sourcePath = "") {
+  try {
+    await removeSessionTempFolder(sourcePath);
+    return null;
+  } catch (error) {
+    return {
+      code: String(error?.code || ""),
+      error: String(error?.message || error),
+      path: sessionTempPath(sourcePath)
+    };
+  }
+}
+
+/**
+ * Records a leftover of the session's throwaway files on the session (`session_temp_leftover`) for the host's
+ * temporary-folder cleanup and whoever looks into it. Recording never stops archive or renewal either.
+ * @param {import("./types.js").Vibe64SessionStore} store
+ * @param {string} sessionId
+ * @param {{ path: string, error: string, code: string } | null} leftover
+ */
+async function recordSessionTempLeftover(store, sessionId, leftover) {
+  if (!leftover) return;
+  await store.writeMetadataValue(sessionId, SESSION_TEMP_LEFTOVER_METADATA, JSON.stringify({
+    ...leftover,
+    recordedAt: new Date().toISOString()
+  })).catch(() => null);
+}
+
 export {
+  SESSION_TEMP_LEFTOVER_METADATA,
   assertSessionTempFolderFits,
   assertSessionTempRootFits,
   prepareSessionTempFolder,
   processUid,
+  recordSessionTempLeftover,
   removeSessionTempFolder,
+  removeSessionThrowawayFiles,
   sessionSecretsPath
 };

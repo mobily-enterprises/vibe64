@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
-import { rm } from "node:fs/promises";
 import path from "node:path";
 import { prepareConversationRuntimeCopy, prepareCopiedConversationAgentRun } from "@jskit-ai/assistant-core/server/conversation";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").Vibe64SessionStore} Vibe64SessionStore */
 
@@ -17,7 +17,7 @@ import { prepareConversationRuntimeCopy, prepareCopiedConversationAgentRun } fro
 export async function prepareVibe64DevelopmentCopy({ store, sessionId, at = new Date().toISOString() }) {
   // A copied PID can be alive on the parent or collide with an unrelated guest
   // process. It is never a lock owner in this explicitly offline destination.
-  await rm(path.join(store.paths(sessionId).sessionsRoot, ".locks", sessionId), { recursive: true, force: true });
+  await removeTree(path.join(store.paths(sessionId).sessionsRoot, ".locks", sessionId));
   const conversations = await store.listSessionConversations(sessionId);
   for (const scope of [sessionId, ...conversations.map(({ conversationId }) => ({ sessionId, conversationId }))]) {
     await store.conversationStorage.write(scope, transaction => prepareConversationRuntimeCopy(transaction, { at }));

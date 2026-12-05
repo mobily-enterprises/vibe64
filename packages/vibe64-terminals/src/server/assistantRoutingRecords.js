@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
 import path from "node:path";
 import { createAssistantRoutingStore } from "@local/vibe64-core/server/assistantRoutingStore";
 import { readWorkPlan } from "./assistantWorkPlan.js";
@@ -20,6 +19,7 @@ import { ACCOUNT_REFUSALS } from "./turnInterruptions.js";
 import { planReviewPass } from "./planPasses.js";
 import { ASSISTANT_PLAN_CHANGE_MESSAGE, ASSISTANT_PLAN_HANDOFF_MESSAGE } from "./assistantPlanHandoff.js";
 import { ASSISTANT_ACT_HANDOFF_MESSAGE } from "./assistantActHandoff.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -136,7 +136,7 @@ function createAssistantRoutingRecords({
         helper.scope.runtimeRoot !== path.join(root, "runtime") || helper.scope.workdir !== path.join(root, "workdir")) {
       throw failure("The routing helper directory does not match its request.", "vibe64_assistant_routing_helper_directory_mismatch");
     }
-    await rm(root, { recursive: true, force: true });
+    await removeTree(root);
   }
   /**
    * Closes the routing helper and saves the request without it.

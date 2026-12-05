@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { authenticatedVibe64User } from "@local/vibe64-core/server/actionContext";
 import { VIBE64_AGENT_HELPER_WORKLOAD_LIMITS, vibe64AgentExecutionProfileAuditSnapshot } from "@local/vibe64-runtime/shared";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").TerminalsService} TerminalsService */
 
@@ -66,7 +67,7 @@ function createRetainedConversationHelper({
       );
     }
     await receipt.write(null);
-    await rm(helperRoot, { recursive: true, force: true });
+    await removeTree(helperRoot);
   }
 
   async function requireHelper(context, workloadId) {

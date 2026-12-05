@@ -1,5 +1,5 @@
 import { constants, createWriteStream } from "node:fs";
-import { lstat, lutimes, mkdir, open, readdir, realpath, rename, rm, rmdir, unlink } from "node:fs/promises";
+import { lstat, lutimes, mkdir, open, readdir, realpath, rename, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { isMissingPathError, pathInsideOrEqual } from "@local/vibe64-core/server/core";
@@ -23,6 +23,7 @@ import {
   sameFile
 } from "./fileAreaItems.js";
 import { keptError, placeIncoming, incomingItem, withAreaFolder, withOpenFolder, withIncoming } from "./fileAreaIncoming.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 // Server-side move and copy between Files areas, and the conflict rule an
 // incoming upload or transfer applies at its destination.
@@ -282,7 +283,7 @@ async function carryItem(from, to, { mode, sourcePath, sourceAt, sourceStats, en
         throw keptError(to, staged);
       });
     } else {
-      await rm(staged, { recursive: true, force: true });
+      await removeTree(staged);
     }
     throw error;
   }

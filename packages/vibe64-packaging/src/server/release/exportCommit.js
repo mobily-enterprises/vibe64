@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, readdir, rm, stat, utimes } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, stat, utimes } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 import { publishError } from "../errors.js";
 import { COMMIT_ID, releaseGit } from "../git.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 function git(projectRoot, args, env = {}, options = {}) {
   const { workTree = null } = options;
@@ -55,7 +56,7 @@ async function exportSavedCommit({ projectRoot, commit, directory, exclude = [] 
     // The export folder is the work tree, so a bare canonical repository exports too.
     await git(projectRoot, ["checkout-index", "--all", "--force", `--prefix=${directory}${path.sep}`], env, { workTree: directory });
   } finally {
-    await rm(indexHome, { recursive: true, force: true });
+    await removeTree(indexHome);
   }
   const commitTime = Number(await git(projectRoot, ["show", "-s", "--format=%ct", commit]));
   await setTimes(directory, commitTime);

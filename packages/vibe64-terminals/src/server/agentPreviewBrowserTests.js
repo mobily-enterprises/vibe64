@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -13,6 +13,7 @@ import { waitForPreviewReady } from "./agentPreviewStatusText.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { commandFailure } from "./commandFailure.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 // Why Preview still shows the test target after a run (outputTargetPreviewTests.js), in the run's own output.
 const PREVIEW_RESTORE_PENDING_NOTE = "\nVibe64 keeps the test target in Preview for your next run. The previous Preview " +
@@ -325,7 +326,7 @@ function createAgentPreviewBrowserTests({
       return result;
     } finally {
       options.signal.removeEventListener("abort", stopping);
-      if (pending?.stateDirectory) await rm(pending.stateDirectory, { force: true, recursive: true });
+      if (pending?.stateDirectory) await removeTree(pending.stateDirectory);
       completion.resolve(result);
       if (pending && !result?.previewRecoveryRequired && state.browserTestRuns.get(sessionId) === pending) {
         state.browserTestRuns.delete(sessionId);

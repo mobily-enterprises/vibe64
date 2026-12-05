@@ -1,6 +1,6 @@
 // Moving a session's files while its AI may be writing them: the two-tree switch Save and Update use, and how a
 // failed Update puts the session back without losing a file written meanwhile.
-import { lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp } from "node:fs/promises";
 import path from "node:path";
 import { writeGitWorktreeTree } from "@local/vibe64-execution/server/gitTurnCheckpoint";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
@@ -13,6 +13,7 @@ import {
   rememberCanonicalCommit,
   saveError
 } from "./sessionWorkGit.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const WORKTREE_WRITTEN_CODE = "vibe64_session_worktree_written";
 const UPDATE_WORKTREE_CHANGED_CODE = "vibe64_session_update_worktree_changed";
@@ -103,7 +104,7 @@ async function switchSessionWorktree(runCommand, context, from, to, options = {}
     }
     await git(runCommand, context, ["read-tree", "-m", "-u", from, to], indexOptions);
   } finally {
-    await rm(temporaryRoot, { force: true, recursive: true });
+    await removeTree(temporaryRoot);
   }
 }
 

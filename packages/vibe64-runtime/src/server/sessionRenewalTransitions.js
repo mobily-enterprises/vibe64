@@ -11,6 +11,7 @@ import {
 } from "./sessionRecordRules.js";
 import { metadataFilePath, toDate } from "./sessionStoreLayout.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").SessionStoreState} SessionStoreState */
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
@@ -531,12 +532,9 @@ function createSessionRenewalTransitions({
             sessionId: normalizedSessionId
           });
         }
-        await rm(sessionPaths.sessionRoot, {
-          force: true,
-          recursive: true
-        });
+        await removeTree(sessionPaths.sessionRoot);
         // Its trusted records, in the editor's private state, go with it.
-        if (sessionPaths.trustedRecordsRoot) await rm(sessionPaths.trustedRecordsRoot, { force: true, recursive: true });
+        if (sessionPaths.trustedRecordsRoot) await removeTree(sessionPaths.trustedRecordsRoot);
         return {
           removed: true,
           renewalId: normalizedRenewalId,

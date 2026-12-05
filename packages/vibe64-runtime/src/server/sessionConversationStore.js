@@ -49,6 +49,7 @@ import {
 } from "./sessionTranscriptLog.js";
 import { enqueueSessionMutation } from "./sessionStoreLocks.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").SessionStoreState} SessionStoreState */
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
@@ -609,7 +610,7 @@ function createSessionConversationStore({
 
   async function deleteSessionConversation(sessionId, conversationId) {
     return sessionRecords.mutateSession(sessionId, async (paths) => {
-      await rm(recordFiles.conversationPaths(paths, conversationId).conversationRoot, { recursive: true, force: true });
+      await removeTree(recordFiles.conversationPaths(paths, conversationId).conversationRoot);
       await rm(recordFiles.conversationRecordPath(paths, conversationId), { force: true });
     });
   }

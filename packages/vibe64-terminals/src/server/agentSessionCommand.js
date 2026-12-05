@@ -4,7 +4,6 @@ import {
   runWithProjectRequestContext
 } from "@local/vibe64-core/server/projectRequestContext";
 import { randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
 import path from "node:path";
 import { manageWorkPlan } from "./assistantWorkPlan.js";
 import { planPassItemsCheck, planPassListing, withAfterPlanPasses } from "./planPasses.js";
@@ -83,6 +82,7 @@ import { commandLineFailure } from "./commandFailure.js";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
 import { createAgentCommandRepeats, createTurnCommandRepeats } from "./agentCommandRepeats.js";
 import { commandDatabaseServerWatch } from "./agentCommandDatabaseServers.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -540,7 +540,7 @@ function createAgentSessionCommandService({
     });
     const executionId = toText(started?.execution?.id);
     if (started?.ok !== true || !executionId) {
-      await rm(commandRun.root, { force: true, recursive: true }).catch(() => null);
+      await removeTree(commandRun.root).catch(() => null);
       return commandLineFailure(
         toText(started?.error || started?.stderr || started?.output) || "Vibe64 could not start this session command.",
         toText(started?.code) || "vibe64_agent_session_command_start_failed"
@@ -655,10 +655,7 @@ function createAgentSessionCommandService({
       ? Number(owned.closed || 0)
       : proofs.filter((proof) => proof?.stopped === true).length;
     if (binding?.wrapperHostDir) {
-      await rm(commandRunsHostPath(binding.wrapperHostDir), {
-        force: true,
-        recursive: true
-      }).catch(() => null);
+      await removeTree(commandRunsHostPath(binding.wrapperHostDir)).catch(() => null);
     }
     return {
       closed: closed + stoppedExecutionCount,

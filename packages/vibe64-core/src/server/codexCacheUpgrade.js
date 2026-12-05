@@ -1,9 +1,10 @@
 import { codexHomeDisposablePaths } from "@jskit-ai/assistant-core/server/codex-configuration";
-import { lstat, rm } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { CURATED_CODEX_PROVIDERS } from "../shared/curatedCodexProviders.js";
 import { codexProviderPaths } from "./codexProviderConnections.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /**
  * A home is reached only through real directories below its trusted root; a
@@ -64,7 +65,7 @@ async function removeUnusedCodexCaches({ systemRoot, apply, report, home = os.ho
     if (!apply) continue;
     for (const entry of paths) {
       try {
-        await rm(entry, { recursive: true, force: true });
+        await removeTree(entry);
       } catch (error) {
         // Unused and regenerable: one that cannot go (a folder this process may not write) stays, and the upgrade still
         // completes, rather than stopping every apply after its first change.

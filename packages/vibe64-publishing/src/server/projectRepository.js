@@ -3,7 +3,7 @@
 // release tags go to. Git runs through the release Git helper, without prompts;
 // pushing uses the person's own Git sign-in (their credential helper), exactly
 // as their own `git push` would.
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -13,6 +13,7 @@ import { readSourceVersion } from "@local/vibe64-packaging/server/release";
 import { inspectVibe64Packaging } from "@local/vibe64-genesis/server";
 
 import { publishingError } from "./publishingError.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 
@@ -133,7 +134,7 @@ function createProjectRepository({ readProject }) {
       await git(root, ["-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", commit]);
       return await operation(root);
     } finally {
-      await rm(parent, { recursive: true, force: true });
+      await removeTree(parent);
     }
   }
 

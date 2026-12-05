@@ -1,4 +1,4 @@
-import { access, constants as fsConstants, rm } from "node:fs/promises";
+import { access, constants as fsConstants } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { isVibe64DebugLoggingEnabled } from "@local/vibe64-core/shared";
@@ -48,6 +48,7 @@ import { commandRequiresGithubToken, githubTokenCommandRefusal } from "./codexGi
 import { GITHUB_TOKEN_COMMAND_ENV, githubTokenConfigRefusal } from "./githubTokenGit.js";
 import { parseGitInvocation } from "./gitInvocation.js";
 import { PUSH_CHECK_ENV, PUSH_CHECK_HOOKS_DIR, PUSH_CHECK_SCRIPT, PUSH_IDENTITY_REFUSED_CODE } from "./gitPushCheck.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 // The Git writes a planned restart pauses: what it would cut halfway.
 const PLANNED_RESTART_GIT_WRITES = new Set(["commit", "push", "rebase"]);
@@ -778,7 +779,7 @@ async function removeCodexGitCommandSession({
   }
   const options = { env, sessionId: normalizedSessionId, stateRoot };
   await commandServers.close(commandSocketHostPath(options));
-  await rm(commandHostDir(options), { force: true, recursive: true });
+  await removeTree(commandHostDir(options));
   return { ok: true, removed: true };
 }
 

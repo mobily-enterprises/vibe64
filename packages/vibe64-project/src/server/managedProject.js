@@ -3,8 +3,7 @@ import {
   mkdir,
   mkdtemp,
   readdir,
-  realpath,
-  rm
+  realpath
 } from "node:fs/promises";
 import path from "node:path";
 
@@ -23,6 +22,7 @@ import {
   initializeGenesisProject
 } from "@local/vibe64-genesis/server";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 function initialProjectError(result = {}, fallback = "Initial project materialization failed.") {
   return vibe64Error(
@@ -244,10 +244,7 @@ async function materializeInitialProject({
       ok: true
     };
   } finally {
-    await rm(sourceRoot, {
-      force: true,
-      recursive: true
-    });
+    await removeTree(sourceRoot);
   }
 }
 

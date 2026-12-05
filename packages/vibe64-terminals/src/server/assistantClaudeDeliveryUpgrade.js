@@ -1,6 +1,6 @@
 import path from "node:path";
 import os from "node:os";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { listProjectRuntimeRoots } from "@local/vibe64-core/server/projectState";
 import { publishStateUpgradeFiles, readUpgradeFile, verifyUpgradeParents } from "@local/vibe64-core/server/stateUpgradeFiles";
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
@@ -9,6 +9,7 @@ import { claudeNativeMessageId } from "@jskit-ai/assistant-core/server/claude-tu
 import { readClaudeHistory } from "@jskit-ai/assistant-core/server/claude-history";
 import { relativePathInside } from "@local/vibe64-core/server/core";
 import { isRecord } from "@jskit-ai/kernel/shared/support/normalize";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const rejectedBeforeWrite = "Claude has no active turn for this message.";
 
@@ -114,7 +115,7 @@ export async function upgradeClaudeRejectedInput(context) {
     try {
       await prepareUpdates(temporaryRoot);
     } finally {
-      await rm(temporaryRoot, { recursive: true, force: true });
+      await removeTree(temporaryRoot);
     }
   }
   return publishStateUpgradeFiles({ ...context, prepareUpdates });

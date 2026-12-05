@@ -12,6 +12,7 @@ import path from "node:path";
 
 import { serializeByKey, writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { trustedProjectRoot } from "@local/vibe64-core/server/trustedSessionRecords";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const REFRESH_CONTRACT = "vibe64.page-refresh.v1";
 const REFRESH_FILE = "refresh.json";
@@ -81,7 +82,7 @@ function createPageRefreshRecords() {
    */
   function replaceAt(folder, record, script) {
     return changeAt(folder, async () => {
-      await rm(path.join(folder, SCRIPT_DIR), { force: true, recursive: true });
+      await removeTree(path.join(folder, SCRIPT_DIR));
       if (script) {
         await mkdir(path.join(folder, SCRIPT_DIR), { recursive: true });
         await writeFile(path.join(folder, SCRIPT_DIR, script.name), script.content, { mode: 0o600 });
@@ -95,7 +96,7 @@ function createPageRefreshRecords() {
     return serializeByKey(pending, folder, async () => {
       const current = await readAt(folder);
       await rm(path.join(folder, REFRESH_FILE), { force: true });
-      await rm(path.join(folder, SCRIPT_DIR), { force: true, recursive: true });
+      await removeTree(path.join(folder, SCRIPT_DIR));
       return current;
     });
   }

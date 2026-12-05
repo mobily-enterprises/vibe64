@@ -2,12 +2,13 @@
 // work. A command refresh runs in a throwaway checkout of exactly that commit
 // (shared objects, so cheap), removed when the run ends. Checkouts live in the
 // project's own state, where a host that confines project commands runs them.
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import path from "node:path";
 
 import { vibe64Error } from "@local/vibe64-core/server/core";
 import { statBeneath } from "@local/vibe64-execution/server/filesBeneath";
 import { COMMIT_ID, releaseGit } from "@local/vibe64-packaging/server/git";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 
@@ -80,7 +81,7 @@ async function withSavedCheckout({ root, commit }, scratchRoot, operation) {
     await mkdir(path.join(checkout, REFRESH_FOLDER, "home"), { recursive: true });
     return await operation(folder);
   } finally {
-    await rm(folder, { force: true, recursive: true });
+    await removeTree(folder);
   }
 }
 

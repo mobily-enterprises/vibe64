@@ -7,7 +7,7 @@
 //   { certificateSha256: the key phones already trust (update continuity),
 //     keyAlias: the key's alias when it is not Vibe64's own }.
 import { randomUUID } from "node:crypto";
-import { chmod, copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { canonicalJson } from "../../canonical.js";
@@ -17,6 +17,7 @@ import { describeAndroidSdk } from "../../toolchains/androidSdk.js";
 import { javaToolEnvironment, toolchainEnvironment } from "../../toolchains/download.js";
 import { artifactFiles, noReadBackCredentials, settingsOf, withToolHome } from "../registryCommon.js";
 import { SIDELOAD_KEY_ALIAS, exportCertificateSha256, generateSideloadKey } from "./key.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const SIDELOAD_PROOF_CONTRACT = "vibe64.android-sideload-proof.v1";
 const KEYSTORE = Object.freeze({
@@ -239,7 +240,7 @@ async function upload({ target, version, artifacts, credentials, toolchains, tem
       await mkdir(path.dirname(directory), { recursive: true });
       await rename(partial, directory);
     } finally {
-      await rm(partial, { recursive: true, force: true });
+      await removeTree(partial);
     }
     return { file: path.join(directory, name), sha256: `sha256:${signedSha256}`, certificateSha256 };
   }, { tempRoot });

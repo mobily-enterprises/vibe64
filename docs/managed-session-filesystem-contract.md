@@ -107,7 +107,14 @@ it is made and the writers' umask `0007` leaves it `2770`. A folder in its place
 that is a link, a file, another account's, or open to other users is refused,
 never repaired. The exec helper gives it as `TMPDIR`, and lets a command start
 in it, only for the workspace's own commands and only as a real folder of that
-name there. Archive and renewal remove it with the session's folder; the
+name there. It takes no ACL: the workspace's temporary folder has none, and a
+default ACL would not open a folder a program makes with mode `0700` to the
+daemon either. Archive and renewal remove it with the session's folder, giving
+the daemon's own read-only folders their owner's write permission back first
+(Execution's `removeTree.js`). What the daemon still cannot remove there, such
+as a `0700` folder another account of group `vibe64` made, never stops them: it
+is recorded on the session (`session_temp_leftover`) and logged, and the host's
+cleanup of the workspace's temporary folder, which runs as root, removes it; the
 `20261124-session-temp-folders` state upgrade removed the old `tmp` folders.
 
 Because every session's AI, its commands and its Preview run as the daemon,

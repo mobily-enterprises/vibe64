@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { runVibe64Command } from "./runVibe64Command.js";
 import { inspectVibe64Service, stopVibe64RestoredService } from "./managedExecution.js";
 import { vibe64ProcessUmask } from "./hostProfile.js";
+import { removeTree } from "./removeTree.js";
 
 const bridgePath = fileURLToPath(new URL("./engines/stdioBridge.js", import.meta.url));
 // Each inspection starts a privileged host helper. While the observed process
@@ -81,7 +82,7 @@ export function createVibe64ConversationExecution({
         entry.observation.abort();
         entry.exit.resolve({ code: null, signal: null });
         entry.socket?.destroy();
-        await rm(entry.root, { recursive: true, force: true });
+        await removeTree(entry.root);
         entries.delete(id);
       }
       return proof;
@@ -276,7 +277,7 @@ export function createVibe64ConversationExecution({
         }
         if (error.stopProof?.scopeEmpty !== true) error.cleanupFailed = true;
       } else {
-        await rm(root, { recursive: true, force: true });
+        await removeTree(root);
       }
       throw error;
     }

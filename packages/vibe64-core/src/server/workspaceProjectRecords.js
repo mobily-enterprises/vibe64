@@ -1,4 +1,4 @@
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -26,6 +26,7 @@ import {
   workspaceProjectRecordForPath,
   writeProjectMetadata
 } from "./studioProjectRecords.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 // Sessions registers how many main-chat messages wait for the owner's approval.
 let approvalCountReader = null;
@@ -150,10 +151,7 @@ function createWorkspaceProjectRecords({
       ) {
         continue;
       }
-      await rm(runtimeRoot, {
-        force: true,
-        recursive: true
-      });
+      await removeTree(runtimeRoot);
       removed.push(entry.name);
     }
     return removed;
@@ -238,14 +236,8 @@ function createWorkspaceProjectRecords({
       project = await workspaceProjectRecordForSlug(slug, scope);
     } catch (error) {
       await Promise.all([
-        ...(sourceCreated ? [rm(projectContextRoot, {
-          force: true,
-          recursive: true
-        })] : []),
-        ...(runtimeCreated ? [rm(projectRuntimeRoot, {
-          force: true,
-          recursive: true
-        })] : [])
+        ...(sourceCreated ? [removeTree(projectContextRoot)] : []),
+        ...(runtimeCreated ? [removeTree(projectRuntimeRoot)] : [])
       ]);
       if (error?.code === "EEXIST") {
         throw projectSlugExistsError();
@@ -461,14 +453,8 @@ function createWorkspaceProjectRecords({
       throw error;
     }
     await Promise.all([
-      rm(state.projectContextRoot, {
-        force: true,
-        recursive: true
-      }),
-      rm(state.projectRuntimeRoot, {
-        force: true,
-        recursive: true
-      })
+      removeTree(state.projectContextRoot),
+      removeTree(state.projectRuntimeRoot)
     ]);
   }
 

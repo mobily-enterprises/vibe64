@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, rename } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { isPlainObject, vibe64Error } from "@local/vibe64-core/server/core";
@@ -25,6 +25,7 @@ import {
 } from "./sessionStoreLayout.js";
 import { enqueueSessionMutation, SESSION_MUTATION_LOCK_WAIT_MS } from "./sessionStoreLocks.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").SessionStoreState} SessionStoreState */
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
@@ -157,10 +158,7 @@ function createSessionCreation({
           throw error;
         } finally {
           if (!published) {
-            await rm(stagedSessionRoot, {
-              force: true,
-              recursive: true
-            });
+            await removeTree(stagedSessionRoot);
           }
         }
       });

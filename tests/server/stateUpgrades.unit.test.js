@@ -23,6 +23,13 @@ import { createVibe64SessionStore } from "../../packages/vibe64-runtime/src/serv
 import { buildNodeBundle } from "../../tooling/release/server-build.mjs";
 import { RUNTIME_ENTRIES } from "../../tooling/release/runtime-package.mjs";
 
+// An older registry runs from a data: URL, which resolves no specifier: its runner's own modules and the workspace
+// packages it imports are named by their file URLs.
+const RUNNER_IMPORT = /from "((?:\.\/|@local\/)[^"\n]+)"/gu;
+function runnerImportUrl(specifier, runnerUrl) {
+  return specifier.startsWith("./") ? new URL(specifier, runnerUrl).href : import.meta.resolve(specifier);
+}
+
 const exec = promisify(execFile);
 const id = "20260923-codex-login-id";
 const routingId = "20260923-routing-v2";
@@ -284,7 +291,7 @@ test("personal voice policy gate leaves old profiles untouched through check, in
   assert.equal(source.split(entry).length, 2);
   const olderSource = source.replace(importLine, "").replace('import learningPracticeSessions from "./stateUpgrades/20261008-learning-practice-sessions.js";\n', "").replace('import learningPracticeHistory from "./stateUpgrades/20261008-learning-practice-history.js";\n', "").replace(entry, "\n];")
     .replace('import planProgress from "./stateUpgrades/20261008-plan-progress.js";\n', "")
-    .replace(/from "(\.\/[^"\n]+)"/gu, (_match, specifier) => `from ${JSON.stringify(new URL(specifier, runnerUrl).href)}`);
+    .replace(RUNNER_IMPORT, (_match, specifier) => `from ${JSON.stringify(runnerImportUrl(specifier, runnerUrl))}`);
   const older = await import(`data:text/javascript,${encodeURIComponent(olderSource)}`);
   const appliedMetadata = await stat(f.ledgerPath);
   for (const apply of [false, true]) {
@@ -832,7 +839,7 @@ test("the pre-training registry rejects the newer boundary ledger without changi
     .replace('import trainingAttemptHistory from "./stateUpgrades/20261007-training-attempt-history.js";\n', "")
     .replace('import learningPracticeHistory from "./stateUpgrades/20261008-learning-practice-history.js";\n', "").replace(boundaryRegistryEntry, "\n];")
     .replace('import planProgress from "./stateUpgrades/20261008-plan-progress.js";\n', "")
-    .replace(/from "(\.\/[^"\n]+)"/gu, (_match, specifier) => `from ${JSON.stringify(new URL(specifier, runnerUrl).href)}`);
+    .replace(RUNNER_IMPORT, (_match, specifier) => `from ${JSON.stringify(runnerImportUrl(specifier, runnerUrl))}`);
   const older = await import(`data:text/javascript,${encodeURIComponent(olderSource)}`);
   const ledgerBefore = await readFile(f.ledgerPath);
   const ledgerMetadata = await stat(f.ledgerPath);
@@ -915,7 +922,7 @@ test("the previous original registry refuses the personal preference boundary le
     .replace('import trainingAttemptHistory from "./stateUpgrades/20261007-training-attempt-history.js";\n', "")
     .replace('import learningPracticeHistory from "./stateUpgrades/20261008-learning-practice-history.js";\n', "").replace(boundaryEntry, "\n];")
     .replace('import planProgress from "./stateUpgrades/20261008-plan-progress.js";\n', "")
-    .replace(/from "(\.\/[^"\n]+)"/gu, (_match, specifier) => `from ${JSON.stringify(new URL(specifier, runnerUrl).href)}`);
+    .replace(RUNNER_IMPORT, (_match, specifier) => `from ${JSON.stringify(runnerImportUrl(specifier, runnerUrl))}`);
   const older = await import(`data:text/javascript,${encodeURIComponent(olderSource)}`);
   const legacyPath = path.join(f.systemRoot, "assistant-settings.json");
   await writeFile(legacyPath, "retained unreadable legacy evidence", { mode: 0o600 });
@@ -1057,7 +1064,7 @@ test("prospective assessment boundary leaves old reservations untouched and olde
     .replace('import learningPracticeSessions from "./stateUpgrades/20261008-learning-practice-sessions.js";\n', "")
     .replace('import trainingAttemptHistory from "./stateUpgrades/20261007-training-attempt-history.js";\n', "").replace('import learningPracticeHistory from "./stateUpgrades/20261008-learning-practice-history.js";\n', "").replace(entry, "\n];")
     .replace('import planProgress from "./stateUpgrades/20261008-plan-progress.js";\n', "")
-    .replace(/from "(\.\/[^"\n]+)"/gu, (_match, specifier) => `from ${JSON.stringify(new URL(specifier, runnerUrl).href)}`);
+    .replace(RUNNER_IMPORT, (_match, specifier) => `from ${JSON.stringify(runnerImportUrl(specifier, runnerUrl))}`);
   const older = await import(`data:text/javascript,${encodeURIComponent(olderSource)}`);
   const ledger = await readFile(f.ledgerPath);
   for (const apply of [false, true]) {
@@ -1100,7 +1107,7 @@ test("prospective attempt-history boundary preserves learner bytes and the prior
     .replace('import personalVoicePolicy from "./stateUpgrades/20261008-personal-voice-policy.js";\n', "")
     .replace('import learningPracticeSessions from "./stateUpgrades/20261008-learning-practice-sessions.js";\n', "").replace('import learningPracticeHistory from "./stateUpgrades/20261008-learning-practice-history.js";\n', "").replace(entry, "\n];")
     .replace('import planProgress from "./stateUpgrades/20261008-plan-progress.js";\n', "")
-    .replace(/from "(\.\/[^"\n]+)"/gu, (_match, specifier) => `from ${JSON.stringify(new URL(specifier, runnerUrl).href)}`);
+    .replace(RUNNER_IMPORT, (_match, specifier) => `from ${JSON.stringify(runnerImportUrl(specifier, runnerUrl))}`);
   const older = await import(`data:text/javascript,${encodeURIComponent(olderSource)}`);
   const ledger = await readFile(f.ledgerPath);
   for (const apply of [false, true]) {
@@ -1170,7 +1177,7 @@ test("prospective question-admission boundary preserves learner and native histo
     .replace('import personalVoicePolicy from "./stateUpgrades/20261008-personal-voice-policy.js";\n', "")
     .replace('import learningPracticeSessions from "./stateUpgrades/20261008-learning-practice-sessions.js";\n', "").replace('import learningPracticeHistory from "./stateUpgrades/20261008-learning-practice-history.js";\n', "").replace(entry, "\n];")
     .replace('import planProgress from "./stateUpgrades/20261008-plan-progress.js";\n', "")
-    .replace(/from "(\.\/[^"\n]+)"/gu, (_match, specifier) => `from ${JSON.stringify(new URL(specifier, runnerUrl).href)}`);
+    .replace(RUNNER_IMPORT, (_match, specifier) => `from ${JSON.stringify(runnerImportUrl(specifier, runnerUrl))}`);
   const older = await import(`data:text/javascript,${encodeURIComponent(olderSource)}`);
   const appliedMetadata = await stat(f.ledgerPath);
   for (const apply of [false, true]) {
@@ -1234,7 +1241,7 @@ test("Learning practice session boundary preserves existing records through chec
   assert.equal(source.split(entry).length, 2);
   const olderSource = source.replace(importLine, "").replace('import learningPracticeHistory from "./stateUpgrades/20261008-learning-practice-history.js";\n', "").replace(entry, "\n];")
     .replace('import planProgress from "./stateUpgrades/20261008-plan-progress.js";\n', "")
-    .replace(/from "(\.\/[^"\n]+)"/gu, (_match, specifier) => `from ${JSON.stringify(new URL(specifier, runnerUrl).href)}`);
+    .replace(RUNNER_IMPORT, (_match, specifier) => `from ${JSON.stringify(runnerImportUrl(specifier, runnerUrl))}`);
   const older = await import(`data:text/javascript,${encodeURIComponent(olderSource)}`);
   for (const apply of [false, true]) {
     await assert.rejects(older.runStateUpgrades({ upgradeLearningPracticeHistory, upgradePlanProgress, upgradeAssistantWorkflow, systemRoot: f.systemRoot, apply, report: () => {} }), /newer history; refusing to upgrade or downgrade/u);
@@ -1335,7 +1342,7 @@ test("paired Plan/Progress registry requires its typed owner, preserves the ledg
   assert.equal(source.split(importLine).length, 2);
   assert.equal(source.split(entry).length, 2);
   const olderSource = source.replace(importLine, "").replace(entry, "\n];")
-    .replace(/from "(\.\/[^"\n]+)"/gu, (_match, specifier) => `from ${JSON.stringify(new URL(specifier, runnerUrl).href)}`);
+    .replace(RUNNER_IMPORT, (_match, specifier) => `from ${JSON.stringify(runnerImportUrl(specifier, runnerUrl))}`);
   const older = await import(`data:text/javascript,${encodeURIComponent(olderSource)}`);
   for (const apply of [false, true]) {
     await assert.rejects(older.runStateUpgrades({ ...options, apply }), /newer history; refusing to upgrade or downgrade/u);
@@ -1436,7 +1443,7 @@ test("independent credential registry requires the real owner, checks before cle
   const source = await readFile(runnerUrl, "utf8");
   const olderSource = source.replace('import independentProviderCredentials from "./stateUpgrades/20261009-independent-provider-credentials.js";\n', "")
     .replace(registryTail(', independentProviderCredentials, colleagueRetiredOperation, colleagueInteractiveContinuity, colleagueContinuityScope, conversationDraftIdentity, connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords];'), "\n];")
-    .replace(/from "(\.\/[^"\n]+)"/gu, (_match, specifier) => `from ${JSON.stringify(new URL(specifier, runnerUrl).href)}`);
+    .replace(RUNNER_IMPORT, (_match, specifier) => `from ${JSON.stringify(runnerImportUrl(specifier, runnerUrl))}`);
   const older = await import(`data:text/javascript,${encodeURIComponent(olderSource)}`);
   await assert.rejects(older.runStateUpgrades({ ...options, apply: true }), /newer history; refusing to upgrade or downgrade/);
   assert.deepEqual(await readFile(f.ledgerPath), applied);
@@ -1565,7 +1572,7 @@ test("connected project boundary preserves existing source bindings and records 
   const olderSource = source
     .replace('import connectedProjectBindings from "./stateUpgrades/20261015-connected-project-bindings.js";\n', "")
     .replace(registryTail(', connectedProjectBindings, claudeRejectedInput, workspaceResourceIdentity, goalContinuationIntent, claudeCommandMessages, claudePausedGoal, claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords];'), "\n];")
-    .replace(/from "(\.\/[^"\n]+)"/gu, (_match, specifier) => `from ${JSON.stringify(new URL(specifier, runnerUrl).href)}`);
+    .replace(RUNNER_IMPORT, (_match, specifier) => `from ${JSON.stringify(runnerImportUrl(specifier, runnerUrl))}`);
   const older = await import(`data:text/javascript,${encodeURIComponent(olderSource)}`);
   await assert.rejects(older.runStateUpgrades({ systemRoot: f.systemRoot, report() {} }), /newer history/u);
 });
@@ -1757,7 +1764,7 @@ test("learning-space reset boundary requires both owners, passes the projects ro
   const source = await readFile(runnerUrl, "utf8");
   const olderSource = source.replace('import learningSpaceReset from "./stateUpgrades/20261022-learning-space-reset.js";\n', "")
     .replace(registryTail(", claudeBlockedGoal, learningSpaceReset, freeModelRetirement, ownerTeamAiSetups, retiredTourPreference, retiredProjectBootstrap, workspaceAssistantNameOnly, codexUnusedCaches, clonedDefaultBranch, temporaryRepairChatsRemoved, connectedRepositoryCopies, chatFinishingSteps, archivedClosingChats, workspacePreparedTree, workspacePreparedSteps, afterPlanPasses, stagingEnvScope, stagingFolders, passesInPlans, sessionTempFolders, chatTranscriptLog, agentRunHistory, chatHistorySegments, chatHistoryRevisions, privateSecretStores, formerSecretStoresRemoved, archivedLearnTranscripts, sessionSecretValues, publishingPrivateStore, trustedSessionRecords];"), registryTail(", claudeBlockedGoal];"))
-    .replace(/from "(\.\/[^"\n]+)"/gu, (_match, specifier) => `from ${JSON.stringify(new URL(specifier, runnerUrl).href)}`);
+    .replace(RUNNER_IMPORT, (_match, specifier) => `from ${JSON.stringify(runnerImportUrl(specifier, runnerUrl))}`);
   const older = await import(`data:text/javascript,${encodeURIComponent(olderSource)}`);
   const applied = await readFile(f.ledgerPath);
   await assert.rejects(older.runStateUpgrades({ systemRoot: f.systemRoot, report() {} }), /newer history; refusing to upgrade or downgrade/u);

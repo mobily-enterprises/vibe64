@@ -58,6 +58,7 @@ import path from "node:path";
 import { EDITOR_PRIVATE_STATE_FOLDER } from "@local/vibe64-execution/server/editorPrivateState";
 import { syncDirectory, writeJsonFileAtomic } from "./atomicFile.js";
 import { entryAt, fileProblem, folderTree, kindProblem, sameTree } from "./privateStoreEntries.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const MOVE_RECORD_FILE = "converted-stores.json";
 const PROJECTS_FOLDER = "projects";
@@ -583,7 +584,7 @@ async function applyMove(systemRoot, plan, { report, afterStep }) {
   const step = async label => afterStep(label);
   let moved = 0;
   if (plan.record !== "moving") {
-    for (const root of plan.leftovers) await rm(root, { recursive: true, force: true });
+    for (const root of plan.leftovers) await removeTree(root);
     if (plan.leftovers.length) {
       report("info", `Deleted what release 20's copy left part way in the editor's private state (${plan.leftovers.length} ` +
         "place(s)), unread: release 19 kept using the stores below the state root, which move now.");

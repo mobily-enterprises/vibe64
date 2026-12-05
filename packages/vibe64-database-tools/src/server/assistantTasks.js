@@ -15,6 +15,7 @@ import { databaseError } from "./databaseError.js";
 import { databaseResult } from "./databaseResult.js";
 import { actorKey } from "./sessionState.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -136,7 +137,7 @@ function createDatabaseAssistantTasks({
     }
     const retire = (paths) => rm(path.join(paths.artifactsRoot, artifact), { force: true });
     await storage.mutateHelperSession(sessionId, retire);
-    await rm(root, { recursive: true, force: true });
+    await removeTree(root);
   }
 
   /**

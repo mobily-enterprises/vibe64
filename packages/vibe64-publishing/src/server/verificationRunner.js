@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -7,6 +7,7 @@ import { checkCommandRunner } from "@local/vibe64-packaging/server/projectComman
 import { passthroughEnvironment } from "@local/vibe64-packaging/server/stages";
 
 import { readJsonFile, serialized, writeJsonFile } from "./state/jsonFile.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").ProjectRepository} ProjectRepository */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
@@ -112,7 +113,7 @@ function createVerificationRunner({
         });
       } finally {
         running.delete(commit);
-        await rm(home, { recursive: true, force: true });
+        await removeTree(home);
       }
     })();
     running.set(commit, work);

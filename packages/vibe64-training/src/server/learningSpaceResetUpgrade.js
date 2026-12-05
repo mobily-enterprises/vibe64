@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { cp, lstat, mkdir, readdir, readFile, readlink, rename, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, readFile, readlink, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { verifyUpgradeParents } from "@local/vibe64-core/server/stateUpgradeFiles";
 import { normalizeProjectTraining, practiceIdFromSlug } from "@local/vibe64-core/server/learningSpace";
+import { removeTree as removeOwnedTree } from "@local/vibe64-execution/server/removeTree";
 
 const UPGRADE_ID = "20261022-learning-space-reset";
 const RESET_DIR = ".learning-reset-20261022";
@@ -126,7 +127,7 @@ async function moveEntry(move, { renamePath, ...copy }) {
     if (error.code !== "EXDEV") throw error;
   }
   const partial = `${destination}.partial`;
-  await rm(partial, { recursive: true, force: true });
+  await removeOwnedTree(partial);
   await cp(source, partial, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, errorOnExist: true, force: false });
   await rename(partial, destination);
   await finishCopy(move, copy);
@@ -273,7 +274,7 @@ export async function resetLearningForLearningSpace({
   backupRoot,
   report,
   renamePath = rename,
-  removeTree = rm
+  removeTree = removeOwnedTree
 }) {
   for (const root of [systemRoot, backupRoot, projectsRoot, managedSourceRoot]) {
     if (root !== undefined && (!path.isAbsolute(root || "") || path.resolve(root) !== root || root === path.parse(root).root)) {

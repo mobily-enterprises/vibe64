@@ -29,6 +29,7 @@ import {
   sourceError
 } from "./sessionSourceCommands.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 /** @typedef {import("@local/vibe64-runtime/server/runtime").Vibe64SessionRuntime} Vibe64SessionRuntime */
@@ -248,10 +249,7 @@ async function cloneCanonicalSource({
         }
       }
     } catch (error) {
-      await rm(preparedSourcePath, {
-        force: true,
-        recursive: true
-      });
+      await removeTree(preparedSourcePath);
       if (!referenceRoot) {
         throw error;
       }
@@ -287,10 +285,7 @@ async function cloneCanonicalSource({
       remoteUrl: source
     };
   } finally {
-    await rm(preparationRoot, {
-      force: true,
-      recursive: true
-    });
+    await removeTree(preparationRoot);
   }
 }
 

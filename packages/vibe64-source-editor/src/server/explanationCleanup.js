@@ -1,4 +1,3 @@
-import { rm } from "node:fs/promises";
 
 import { currentProjectScopeKey } from "@local/vibe64-core/server/projectRequestContext";
 
@@ -23,6 +22,7 @@ import {
 import { sourceEditorExplanationWithMessage, withSourceEditorExplanationFreshness } from "./explanationStream.js";
 import { isRecord, toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { sourceEditorError } from "./sourceFiles.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 // Stopping, cleaning up and deleting source explanations, with the helper
 // threads they used.
@@ -188,7 +188,7 @@ async function cleanupSourceEditorExplanations(context = {}, input = {}, {
     return nextRecords;
   });
 
-  for (const helper of cleanedHelpers) await rm(sourceEditorHelperRoot(context, helper), { recursive: true, force: true });
+  for (const helper of cleanedHelpers) await removeTree(sourceEditorHelperRoot(context, helper));
   return {
     activeIds: [...activeIds],
     cleaned,

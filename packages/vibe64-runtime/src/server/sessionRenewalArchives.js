@@ -29,6 +29,7 @@ import {
   sessionArchiveRecordExists
 } from "./sessionStoreLayout.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 // A session's state is the session's to change while its renewal archive copies it: every folder is opened as itself
 // through the folder holding it, never through a link or a folder swapped for one (filesBeneath, links: "none"), and
@@ -242,7 +243,7 @@ function createSessionRenewalArchives({
       );
     }
     const buildRoot = buildingRenewalArchiveRoot(rootPaths, normalizedSourceSessionId);
-    await rm(buildRoot, { force: true, recursive: true });
+    await removeTree(buildRoot);
     const existing = await archiveRecords.readPreparedRenewalArchive(normalizedSourceSessionId);
     if (existing) {
       return requirePreparedRenewalArchive({
@@ -336,7 +337,7 @@ function createSessionRenewalArchives({
       }
       await archiveRecords.validateSessionArchive(stagedArchivePath);
       await writeJsonFile(stagedMetadataPath, metadataRecord);
-      await rm(snapshotRoot, { force: true, recursive: true });
+      await removeTree(snapshotRoot);
       await mkdir(path.dirname(preparedRoot), { recursive: true });
       await rename(buildRoot, preparedRoot);
       return requirePreparedRenewalArchive({
@@ -345,7 +346,7 @@ function createSessionRenewalArchives({
         successorSessionId: normalizedSuccessorSessionId
       });
     } finally {
-      await rm(buildRoot, { force: true, recursive: true });
+      await removeTree(buildRoot);
     }
   }
 
@@ -455,10 +456,7 @@ function createSessionRenewalArchives({
               successorSessionId: normalizedSuccessorSessionId
             }).selectedBeforeArchive
           );
-          await rm(
-            preparedRenewalArchiveRoot(storePaths.paths(), normalizedSourceSessionId),
-            { force: true, recursive: true }
-          );
+          await removeTree(preparedRenewalArchiveRoot(storePaths.paths(), normalizedSourceSessionId));
         }
         return {
           renewalId: normalizedRenewalId,
@@ -488,7 +486,7 @@ function createSessionRenewalArchives({
         rootPaths,
         normalizedSourceSessionId
       );
-      await rm(publishingRoot, { force: true, recursive: true });
+      await removeTree(publishingRoot);
       const [initialArchiveExists, initialMetadataExists] = await Promise.all([
         pathExists(finalArchivePath),
         pathExists(finalMetadataPath)
@@ -640,7 +638,7 @@ function createSessionRenewalArchives({
           await rename(stagedArchivePath, finalArchivePath);
           await rename(stagedMetadataPath, finalMetadataPath);
         } finally {
-          await rm(publishingRoot, { force: true, recursive: true });
+          await removeTree(publishingRoot);
         }
         const committed = await readPublishedRenewalArchive({
           renewalId: normalizedRenewalId,
@@ -677,10 +675,7 @@ function createSessionRenewalArchives({
       normalizedSourceSessionId,
       () => archivePublishing.publishSessionArchiveExclusive(normalizedSourceSessionId)
     );
-    await rm(
-      preparedRenewalArchiveRoot(storePaths.paths(), normalizedSourceSessionId),
-      { force: true, recursive: true }
-    );
+    await removeTree(preparedRenewalArchiveRoot(storePaths.paths(), normalizedSourceSessionId));
     return finalized;
   }
 

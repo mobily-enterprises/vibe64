@@ -7,7 +7,7 @@
 // and page.json is replaced in one step after it, so a reader sees the
 // previous version or the new one, never half of one.
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { serializeByKey, writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
@@ -17,6 +17,7 @@ import { currentProjectRequestContext } from "@local/vibe64-core/server/projectR
 import { isPageId } from "../shared/pageLinks.js";
 import { PAGE_LIMITS } from "../shared/pageLimits.js";
 import { refreshFolder } from "./pageRefreshRecords.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./pageFiles.js").PageFile} PageFile */
 /** @typedef {import("./types.js").PageAuthor} PageAuthor */
@@ -109,7 +110,7 @@ async function writeVersion(folder, number, files) {
     }
     await rename(incoming, path.join(versions, String(number)));
   } finally {
-    await rm(incoming, { force: true, recursive: true });
+    await removeTree(incoming);
   }
 }
 
@@ -250,7 +251,7 @@ function createPageStore({ now = () => new Date().toISOString() } = {}) {
     const stored = await readdir(path.join(folder, VERSIONS_DIR));
     await Promise.all(stored
       .filter((name) => /^\d+$/u.test(name) && !kept.has(name))
-      .map((name) => rm(path.join(folder, VERSIONS_DIR, name), { force: true, recursive: true })));
+      .map((name) => removeTree(path.join(folder, VERSIONS_DIR, name))));
     return record;
   }
 
@@ -343,9 +344,9 @@ function createPageStore({ now = () => new Date().toISOString() } = {}) {
       }
       const doomed = path.join(pagesRoot, `.deleting-${pageId}-${randomBytes(4).toString("hex")}`);
       await rename(folder, doomed);
-      await rm(doomed, { force: true, recursive: true });
+      await removeTree(doomed);
       // Its refresh, kept in the project's private folder (pageRefreshRecords.js), goes with it.
-      await rm(refreshFolder(folder), { force: true, recursive: true });
+      await removeTree(refreshFolder(folder));
       return current;
     });
   }

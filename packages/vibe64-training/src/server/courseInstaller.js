@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, realpath, rm } from "node:fs/promises";
+import { lstat, mkdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { createSchema } from "@jskit-ai/kernel/shared/validators";
 import { runVibe64Command } from "@local/vibe64-execution/server";
@@ -9,6 +9,7 @@ import { courseSchema, id, list, text, validateContent } from "./contentSchemas.
 import { createTrainingContentInstaller } from "./contentInstaller.js";
 import { createInstalledTrainingContent } from "./installedContent.js";
 import { causedFailure, trainingFailure, trainingInternalError } from "./errors.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").InstalledTrainingCatalogue} InstalledTrainingCatalogue */
 
@@ -167,7 +168,7 @@ function createTrainingCourseInstaller({
     try {
       return await operation(root);
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeTree(root);
     }
   }
 

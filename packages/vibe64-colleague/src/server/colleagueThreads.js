@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile, rm } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { authenticatedVibe64User } from "@local/vibe64-core/server/actionContext";
 import { readLearningModeFor } from "@local/vibe64-core/server/learningMode";
@@ -9,6 +9,7 @@ import { createColleagueNavigationCoordination } from "./navigationCoordination.
 import { validateColleagueConversationRecord } from "./conversationRecord.js";
 import { failure, requireResult } from "./colleagueFailure.js";
 import { projectNoReply, releaseObserver } from "./colleaguePresentation.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").ColleagueServiceState} ColleagueServiceState */
 /** @typedef {import("./types.js").ColleagueRecords} ColleagueRecords */
@@ -149,7 +150,7 @@ function createColleagueThreads({
     serviceState.releasedThreads.add(key);
     const state = await serviceState.users.get(key)?.catch(() => null);
     serviceState.users.delete(key);
-    if (!state) return rm(runtimeRoot, { recursive: true, force: true });
+    if (!state) return removeTree(runtimeRoot);
     state.released = true;
     state.generation += 1;
     state.workerAbort?.abort();
@@ -171,7 +172,7 @@ function createColleagueThreads({
       } finally {
         state.conversation = null;
         for (const chat of [state.record, ...state.record.previousConversations]) serviceState.conversationOwners.delete(chat.runtimeId);
-        await rm(state.root, { recursive: true, force: true });
+        await removeTree(state.root);
       }
     })().catch(error => logger.warn({ error }, "A released Learn thread's conversation was not disposed or removed cleanly."));
   }

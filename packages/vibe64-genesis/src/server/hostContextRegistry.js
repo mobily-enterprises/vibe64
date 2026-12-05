@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { writeFileAtomic } from "@local/vibe64-atomic-file";
 
 import { vibe64Driver } from "./promptContext.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /**
  * One Vibe64 process can share a native agent process across several projects.
@@ -67,7 +68,7 @@ export async function createVibe64HostContextRegistry(runtimeDirectory = "") {
     closed = true;
     await pending.catch(() => {}); // A write's failure already reached its caller.
     sessions.clear();
-    if (!runtimeDirectory) await rm(directory, { recursive: true, force: true });
+    if (!runtimeDirectory) await removeTree(directory);
   }
 
   return Object.freeze({

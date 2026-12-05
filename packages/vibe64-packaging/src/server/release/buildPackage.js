@@ -2,7 +2,7 @@
 // throwaway folder, run the packer's credential-free Stage 1 recipe there, store
 // the checksummed artifacts and check them. The editor and `vibe64-publish build`
 // both use this, so the same commit gives the same bytes wherever it is built.
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -13,6 +13,7 @@ import { publishError } from "../errors.js";
 import { vibe64Packer } from "../packers/index.js";
 import { runBuildStage, storedArtifacts } from "../stages.js";
 import { exportSavedCommit } from "./exportCommit.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /**
  * Without a release plan (a build on its own), the result store is keyed by
@@ -149,7 +150,7 @@ async function buildPackage({
     const check = await packer.checkArtifacts({ artifacts, version });
     return { planHash: key, package: packageId, packer: entry.packer, artifacts, check };
   } finally {
-    await rm(source, { recursive: true, force: true });
+    await removeTree(source);
   }
 }
 

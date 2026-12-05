@@ -4,13 +4,14 @@
 // recovery copy, wherever its custody policy says. This module only creates it
 // in a private temporary folder and hands the bytes to the caller's sink.
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, mkdtemp, readFile, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 import { publishError } from "../../errors.js";
 import { runPackagingTool } from "../../stages.js";
 import { javaToolEnvironment, toolchainEnvironment } from "../../toolchains/download.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const SIDELOAD_KEY_ALIAS = "vibe64-sideload";
 const SIDELOAD_KEY_VALIDITY_DAYS = 10_000;
@@ -103,7 +104,7 @@ async function generateSideloadKey({ javaHome, commonName, sink, tempRoot = os.t
   } finally {
     password.fill(0);
     keystore?.fill(0);
-    await rm(directory, { recursive: true, force: true });
+    await removeTree(directory);
   }
 }
 

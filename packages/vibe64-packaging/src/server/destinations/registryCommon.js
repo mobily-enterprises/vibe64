@@ -1,13 +1,14 @@
 // Shared mechanics of the registry destinations (npm, PyPI, GitHub Releases):
 // the exact files of an artifact set, a scrubbed tool environment, tool runs
 // whose output never repeats a credential, and small HTTP reads.
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 import { canonicalJson, sha256 } from "../canonical.js";
 import { publishError } from "../errors.js";
 import { passthroughEnvironment, runPackagingTool } from "../stages.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const HTTP_TIMEOUT_MS = 30_000;
 
@@ -104,7 +105,7 @@ async function withToolHome(operation, { tempRoot = os.tmpdir() } = {}) {
   try {
     return await operation(home);
   } finally {
-    await rm(home, { recursive: true, force: true });
+    await removeTree(home);
   }
 }
 

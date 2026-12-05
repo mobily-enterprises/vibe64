@@ -6,6 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
 import { vibe64Host } from "./hostProfile.js";
+import { removeTree } from "./removeTree.js";
 
 /**
  * The runner every git step goes through, which the caller passes: the daemon's
@@ -339,7 +340,7 @@ async function writeGitWorktreeTreeUnlocked({
       "write-tree"
     ], { env: indexEnv, project });
   } finally {
-    await rm(temporaryRoot, { force: true, recursive: true });
+    await removeTree(temporaryRoot);
   }
 }
 
@@ -402,7 +403,7 @@ async function removeStaleTemporaryTrees(checkpointRoot = "") {
       const directory = path.join(checkpointRoot, entry.name);
       const status = await lstat(directory).catch(() => null);
       if (status?.isDirectory() && now - status.mtimeMs > STALE_TEMPORARY_TREE_MS) {
-        await rm(directory, { force: true, recursive: true });
+        await removeTree(directory);
       }
     }));
 }

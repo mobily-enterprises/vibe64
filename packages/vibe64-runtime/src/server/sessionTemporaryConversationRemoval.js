@@ -1,6 +1,6 @@
 // Stopped-writer removal of whole temporary conversations from a project's session state.
 
-import { lstat, rm } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { isMissingPathError, isPlainObject } from "@local/vibe64-core/server/core";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
@@ -12,6 +12,7 @@ import {
   renewalArchivesRoot,
   sortedDirectoryNames
 } from "./sessionStoreLayout.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
 /** @typedef {import("./types.js").SessionRecordFiles} SessionRecordFiles */
@@ -44,7 +45,7 @@ async function removeEmptyTree(directory) {
     throw error;
   }
   if (!info.isDirectory() || await holdsFiles(directory)) return false;
-  await rm(directory, { recursive: true });
+  await removeTree(directory, { force: false });
   return true;
 }
 

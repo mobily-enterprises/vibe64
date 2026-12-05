@@ -4,8 +4,7 @@ import {
   mkdir,
   open,
   readFile,
-  rename,
-  rm
+  rename
 } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import path from "node:path";
@@ -18,6 +17,7 @@ import { openedFileWithin } from "./openedFileWithin.js";
 import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { pathInside } from "@local/vibe64-core/server/core";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const OUTPUT_RESULTS_DIRECTORY = "output-results";
 const OUTPUT_RESULTS_INDEX = "index.json";
@@ -325,7 +325,7 @@ async function snapshotDeclaredOutputResults({
       await writeOutputResultsIndex(root, index);
       await Promise.all(dropped
         .filter((droppedRun) => RESULT_ID_PATTERN.test(String(droppedRun?.id || "")))
-        .map((droppedRun) => rm(path.join(root, `run-${droppedRun.id}`), { force: true, recursive: true })
+        .map((droppedRun) => removeTree(path.join(root, `run-${droppedRun.id}`))
           .catch(() => null)));
       return {
         captured: true,
@@ -333,9 +333,9 @@ async function snapshotDeclaredOutputResults({
         run: publicOutputRun(run)
       };
     } catch (error) {
-      await rm(stagedDirectory, { force: true, recursive: true }).catch(() => null);
+      await removeTree(stagedDirectory).catch(() => null);
       if (runPublished) {
-        await rm(runDirectory, { force: true, recursive: true }).catch(() => null);
+        await removeTree(runDirectory).catch(() => null);
       }
       throw error;
     }
@@ -438,7 +438,7 @@ async function readOutputResult(session = {}, resultId = "") {
 
 async function removeOutputResults(session = {}) {
   const root = outputResultsRoot(session);
-  await rm(root, { force: true, recursive: true });
+  await removeTree(root);
 }
 
 const __testables = Object.freeze({

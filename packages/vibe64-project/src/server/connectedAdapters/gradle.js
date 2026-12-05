@@ -11,7 +11,7 @@
 // adapter has no watch. On Save, a version the checkout declares that the project's repositories
 // publish moves into the tracked build scripts (and gradle.lockfile), so Staging and Production use it.
 import { constants, createWriteStream } from "node:fs";
-import { mkdir, open, readdir, readlink, realpath, rename, rm, stat, symlink } from "node:fs/promises";
+import { mkdir, open, readdir, readlink, realpath, rename, stat, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -35,6 +35,7 @@ import {
   writeDerivedFiles,
   writeTreeFile
 } from "./derivedFiles.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const INIT = path.posix.join(CONNECTED_GRADLE_HOME, CONNECTED_GRADLE_INIT);
 // Where an earlier Vibe64 wrote the script, for commands that passed it with -I.
@@ -273,13 +274,13 @@ async function refreshReadOnlyCache(defaultHome) {
     await symlink(path.basename(generation), link);
     await rename(link, current);
   } catch (error) {
-    await rm(partial, { recursive: true, force: true });
+    await removeTree(partial);
     return [`[Connected] Gradle: could not refresh the shared read-only dependency cache (${error.message}); the session downloads what it lacks.`];
   }
   for (const entry of await readdir(root)) {
     const made = Number(GENERATION.exec(entry.replace(/\.partial$/u, ""))?.[1] || 0);
     if (made && entry !== path.basename(generation) && now - made > GENERATION_KEPT_MS) {
-      await rm(path.join(root, entry), { recursive: true, force: true });
+      await removeTree(path.join(root, entry));
     }
   }
   return [`[Connected] Gradle: the shared read-only dependency cache now holds what ${defaultHome} had.`];

@@ -11,7 +11,7 @@
 // the folder the caller names (always user-space) with Google's own `sdkmanager`;
 // nothing is redistributed and nothing is written to the real home folder.
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -19,6 +19,7 @@ import { publishError } from "../errors.js";
 import { CAPACITOR_SHELL_TEMPLATE } from "../packers/capacitor/shellTemplate/index.js";
 import { runPackagingTool } from "../stages.js";
 import { downloadVerified, exists, javaToolEnvironment, runOrFail, toolchainEnvironment, unpackInto } from "./download.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const ANDROID_REPOSITORY_URL = "https://dl.google.com/android/repository/repository2-3.xml";
 const ANDROID_TERMS_URL = "https://developer.android.com/studio/terms";
@@ -208,7 +209,7 @@ async function runSdkManager({ baseEnvironment, commandLineTools, directory, jav
       runCommand
     });
   } finally {
-    await rm(home, { recursive: true, force: true });
+    await removeTree(home);
   }
 }
 

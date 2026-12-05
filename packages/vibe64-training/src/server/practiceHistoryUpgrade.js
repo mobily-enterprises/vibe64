@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, readdir, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -8,6 +8,7 @@ import { readProjectRecordMetadata } from "@local/vibe64-core/server/projectReco
 import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionStore";
 import { createInstalledTrainingContent, createInstalledTrainingContentWithDrafts } from "./installedContent.js";
 import { createPracticeHistoryReader } from "./practiceHistoryReader.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /**
  * Candidate CLI only, with the writers stopped. Durable preparation owns
@@ -177,6 +178,6 @@ export async function upgradeLearningPracticeHistory({ systemRoot, backupRoot, a
       prepareUpdates: async () => updates
     });
   } finally {
-    await rm(scratch, { recursive: true, force: true });
+    await removeTree(scratch);
   }
 }

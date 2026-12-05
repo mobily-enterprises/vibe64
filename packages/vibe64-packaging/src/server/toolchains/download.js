@@ -4,7 +4,7 @@
 // zips here in Node, since many hosts have no `unzip`.
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { chmod, mkdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -13,6 +13,7 @@ import { inflateRawSync } from "node:zlib";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { publishError } from "../errors.js";
 import { passthroughEnvironment, runPackagingTool } from "../stages.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 async function exists(file) {
   return Boolean(await stat(file).catch(() => null));
@@ -196,7 +197,7 @@ async function unpackInto(archiveFile, destination, options) {
     await rename(source, destination);
     return destination;
   } finally {
-    await rm(unpacking, { recursive: true, force: true });
+    await removeTree(unpacking);
   }
 }
 

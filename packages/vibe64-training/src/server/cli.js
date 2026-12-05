@@ -1,4 +1,4 @@
-import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { bundleFiles, canonicalJson, validateTopic } from "./content.js";
@@ -7,6 +7,7 @@ import { createCourseLock, readPinnedTopic } from "./catalogue.js";
 import { createTrainingContentInstaller } from "./contentInstaller.js";
 import { createInstalledTrainingCatalogue } from "./installedCatalogue.js";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 async function runTrainingCli(args, { write = text => console.log(text) } = {}) {
   if (args[0] === "install-topic") {
@@ -131,7 +132,7 @@ async function runTrainingCli(args, { write = text => console.log(text) } = {}) 
       }
       await writeFile(path.join(output, "bundle.json"), `${canonicalJson(manifest)}\n`, { flag: "wx" });
     } catch (error) {
-      await rm(output, { recursive: true, force: true });
+      await removeTree(output);
       throw error;
     }
   }

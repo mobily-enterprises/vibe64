@@ -7,7 +7,7 @@
 // the last good version.
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
@@ -20,6 +20,7 @@ import { logTail } from "./pageRefreshRecords.js";
 import { nextRefreshAt } from "./pageRefreshSchedule.js";
 import { REFRESH_CHECKOUT_FILES, REFRESH_FOLDER, readSavedSource, withSavedCheckout } from "./pageRefreshSource.js";
 import { currentProjectPages, pageFolder } from "./pageStore.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -441,7 +442,7 @@ function createPageRefreshes({ project, store, records, writeData, logger, clock
       await project.runInProjectContext(slug, async () => {
         const { pagesRoot } = currentProjectPages();
         // Checkouts a stopped Vibe64 left behind.
-        await rm(path.join(pagesRoot, SCRATCH_DIR), { force: true, recursive: true });
+        await removeTree(path.join(pagesRoot, SCRATCH_DIR));
         for (const page of await store.list(pagesRoot)) {
           const folder = pageFolder(pagesRoot, page.id);
           const record = await records.read(folder);

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, realpath, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { tryAcquireExclusiveFileLock } from "@jskit-ai/kernel/server/support";
 import { readPinnedTopic } from "./catalogue.js";
@@ -7,6 +7,7 @@ import { runTrainingCli } from "./cli.js";
 import { canonicalJson } from "./content.js";
 import { conflictFailure } from "./errors.js";
 import { createInstalledTrainingContent, validateInstalledTopicPin } from "./installedContent.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 function absoluteDirectory(value, label) {
   if (typeof value !== "string" || !path.isAbsolute(value) ||
@@ -151,7 +152,7 @@ function createTrainingContentInstaller({ systemRoot }) {
       return { installed: true, ...result };
     } finally {
       try {
-        if (stageRoot) await rm(stageRoot, { recursive: true, force: true });
+        if (stageRoot) await removeTree(stageRoot);
       } finally {
         await release();
       }

@@ -22,6 +22,7 @@ import {
 import { doNothing } from "../shared/doNothing.js";
 import { codexAuthMarkerPath, clearCodexAuthStatus, markCodexAuthReconnecting, readCodexAuthStatus } from "./codexAuthState.js";
 import { privateStatePath } from "./privateStores.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const changes = new Map();
 
@@ -299,7 +300,7 @@ function createCodexProviderConnectionStore({
           // Its runtimes are stopped and it cannot launch again. Its diagnostic
           // logs and temporary files go; state that retained chats read stays.
           for (const entry of await codexHomeDisposablePaths(paths.codexHome, { retired: true })) {
-            await rm(entry, { recursive: true, force: true });
+            await removeTree(entry);
           }
         } else {
           if (engineId === "codex") {

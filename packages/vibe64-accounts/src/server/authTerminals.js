@@ -1,5 +1,5 @@
 import { watch } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,6 +31,7 @@ import {
   unsupportedAuthMode
 } from "./authCommands.js";
 import { recordCodexSignInKind } from "@local/vibe64-core/server/codexAuthState";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./accountsDebug.js").AuthDebug} AuthDebug */
 /** @typedef {import("./types.js").AccountsRuntime} AccountsRuntime */
@@ -210,7 +211,7 @@ function createAuthTerminals({
     }) : null;
     const cleanupBrowser = async () => {
       browserWatcher?.close();
-      if (browserRoot) await rm(browserRoot, { recursive: true, force: true });
+      if (browserRoot) await removeTree(browserRoot);
     };
     authDebug("server.auth.terminal.start", {
       accountId,

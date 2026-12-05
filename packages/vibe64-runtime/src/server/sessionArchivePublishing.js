@@ -20,6 +20,7 @@ import {
 } from "./sessionStoreLayout.js";
 import { enqueueSessionMutation } from "./sessionStoreLocks.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").SessionStoreState} SessionStoreState */
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
@@ -207,12 +208,9 @@ function createSessionArchivePublishing({
         sessionPaths.sessionId
       );
       await archiveRecords.validateSessionArchive(archiveRecord.archivePath);
-      await rm(sessionPaths.dropZoneRoot, { force: true, recursive: true });
+      await removeTree(sessionPaths.dropZoneRoot);
       if (!retainSessionRoot) {
-        await rm(sessionPaths.sessionRoot, {
-          force: true,
-          recursive: true
-        });
+        await removeTree(sessionPaths.sessionRoot);
       }
       return archiveRecord;
     }
@@ -287,12 +285,9 @@ function createSessionArchivePublishing({
         rootPaths,
         sessionPaths.sessionId
       );
-      await rm(sessionPaths.dropZoneRoot, { force: true, recursive: true });
+      await removeTree(sessionPaths.dropZoneRoot);
       if (!retainSessionRoot) {
-        await rm(sessionPaths.sessionRoot, {
-          force: true,
-          recursive: true
-        });
+        await removeTree(sessionPaths.sessionRoot);
       }
       return archiveRecord;
     } catch (error) {
@@ -313,10 +308,7 @@ function createSessionArchivePublishing({
       }
       throw error;
     } finally {
-      await rm(stagedRoot, {
-        force: true,
-        recursive: true
-      });
+      await removeTree(stagedRoot);
     }
   }
 

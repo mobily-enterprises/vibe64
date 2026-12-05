@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, rename, stat } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { vibe64Error, isPlainObject, isMissingPathError } from "@local/vibe64-core/server/core";
@@ -11,6 +11,7 @@ import {
 import { writeJsonFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 
@@ -186,10 +187,7 @@ async function quarantineAbandonedSessionLock(lockPath = "") {
     }
     return false;
   }
-  await rm(quarantinePath, {
-    force: true,
-    recursive: true
-  });
+  await removeTree(quarantinePath);
   return true;
 }
 
@@ -265,7 +263,7 @@ async function acquireSessionLock(sessionPaths, lockName, {
               token
             }, { durable: false });
           } catch (error) {
-            await rm(lockPath, { force: true, recursive: true });
+            await removeTree(lockPath);
             throw error;
           }
           logLockEvent("acquired", { waitedMs: Date.now() - startedAtMs });
@@ -283,7 +281,7 @@ async function acquireSessionLock(sessionPaths, lockName, {
               }
               throw error;
             }
-            await rm(releasedPath, { force: true, recursive: true });
+            await removeTree(releasedPath);
             logLockEvent("released", { heldMs: Date.now() - acquiredAtMs });
           };
         } catch (error) {

@@ -3,7 +3,7 @@
 // update checks, conflict repair and recovery reach each copy through the same
 // engine as the session's own repository: as a GitHub session of that
 // repository whose source is the copy and whose branch is the repository's main.
-import { lstat, mkdir, rm } from "node:fs/promises";
+import { lstat, mkdir } from "node:fs/promises";
 import path from "node:path";
 import {
   connectedRepositoryName,
@@ -33,6 +33,7 @@ import {
 import { checkSessionUpdates, conflictMessage, updateSessionWork } from "./sessionWorkUpdate.js";
 import { recoverSessionWorkUpdate } from "./sessionWorkUpdateRecovery.js";
 import { settledInOrder } from "./settledInOrder.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 function connectedCopyRemoteUrl(repository = "") {
   return `https://github.com/${repository}.git`;
@@ -313,7 +314,7 @@ async function prepareConnectedCopies({
   for (const copy of unlisted()) {
     const work = await copyWork(copy, runCommand);
     if (!work) {
-      await rm(copy.path, { force: true, recursive: true });
+      await removeTree(copy.path);
       lines.push(`[Connected] ${copy.name} removed; it is no longer listed.`);
     } else {
       copies.push(copy);

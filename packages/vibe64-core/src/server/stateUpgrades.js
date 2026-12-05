@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { acquireUpgradeLock, readUpgradeLock } from "./stateUpgradeLock.js";
 import { convertFormerLedger, ledgerExists, ledgerFolder, makeLedgerFolder, readLedgerSource, refuseUnconvertedLedger, writeLedger } from "./stateUpgradeLedger.js";
@@ -87,6 +87,7 @@ import sessionSecretValues from "./stateUpgrades/20261203-session-secret-values.
 import publishingPrivateStore from "./stateUpgrades/20261203-publishing-private-store.js";
 import trustedSessionRecords from "./stateUpgrades/20261203-trusted-records.js";
 import { inTrustedRecordsFormerPlace } from "./trustedSessionRecords.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const upgrades = [
   codexLoginId,
@@ -565,7 +566,7 @@ async function maintainStateUpgradeBackups({ systemRoot, dryRun = false, now = D
         if (dryRun) {
           result.retainedBytes += bytes;
         } else {
-          await rm(target, { recursive: true });
+          await removeTree(target, { force: false });
           result.reclaimedBytes += bytes;
         }
       } catch (error) {

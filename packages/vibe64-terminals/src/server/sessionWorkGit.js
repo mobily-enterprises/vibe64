@@ -1,7 +1,7 @@
 // Session repository context, the managed Git command bridge, operation refs
 // and the tree helpers shared by Save and Update.
 import crypto from "node:crypto";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -26,6 +26,7 @@ import {
   scopedSessionWorkCommand
 } from "./sessionWorkCommands.js";
 import { normalizeText } from "@jskit-ai/kernel/shared/support/normalize";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const SESSION_WORK_OPERATION_COMMAND_PATH = fileURLToPath(new URL(
   "./sessionWorkOperationCommand.js",
@@ -594,7 +595,7 @@ async function treeWithDerivedArtifactsFromCommit(runCommand, context, {
     }
     return await gitOutput(runCommand, context, ["write-tree"], options);
   } finally {
-    await rm(temporaryRoot, { force: true, recursive: true });
+    await removeTree(temporaryRoot);
   }
 }
 
@@ -607,7 +608,7 @@ async function removeStoppedDerivedWorktrees(runCommand, context, options) {
   const parent = path.dirname(context.worktreePath);
   const stopped = (await readdir(parent).catch(() => [])).filter((name) => name.startsWith(DERIVED_WORKTREE_PREFIX));
   if (!stopped.length) return;
-  for (const name of stopped) await rm(path.join(parent, name), { force: true, recursive: true });
+  for (const name of stopped) await removeTree(path.join(parent, name));
   await git(runCommand, context, ["worktree", "prune"], { ...options, required: false });
 }
 
@@ -699,7 +700,7 @@ async function regenerateDerivedArtifactTree(runCommand, context, {
         required: false
       });
     }
-    await rm(temporaryRoot, { force: true, recursive: true });
+    await removeTree(temporaryRoot);
     await git(runCommand, context, ["worktree", "prune"], {
       commandOptions,
       project,

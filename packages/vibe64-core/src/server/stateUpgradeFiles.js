@@ -7,6 +7,7 @@ import { EDITOR_PRIVATE_STATE_FOLDER } from "@local/vibe64-execution/server/edit
 import { syncDirectory, writeFileAtomic } from "./atomicFile.js";
 import { isPlainObject } from "./isPlainObject.js";
 import { sha256Hex } from "./sha256Hex.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
 
@@ -210,7 +211,7 @@ export function createStateUpgradePlan() {
   const kept = new Map();
   // A preparation is what an upgrade's check made: staged files below its temporaryRoot, or, for an upgrade that
   // stages nothing (the stores' move keeps its plan of renames), none to remove.
-  const remove = (preparation) => preparation?.temporaryRoot ? rm(preparation.temporaryRoot, { recursive: true, force: true }) : undefined;
+  const remove = (preparation) => preparation?.temporaryRoot ? removeTree(preparation.temporaryRoot) : undefined;
   async function keep(backupRoot, preparation) {
     if (kept.has(backupRoot)) await remove(kept.get(backupRoot));
     kept.set(backupRoot, preparation);
@@ -309,7 +310,7 @@ export async function publishStateUpgradeFiles({
       }
       return { changed, fingerprint: read, reusable: reusable !== false, temporaryRoot, backupBytes, stagedBytes };
     } catch (error) {
-      await rm(temporaryRoot, { recursive: true, force: true });
+      await removeTree(temporaryRoot);
       throw error;
     }
   }
@@ -322,7 +323,7 @@ export async function publishStateUpgradeFiles({
           preparation = checked;
           report("info", `Publishing the ${checked.changed.length} state file(s) the check prepared: nothing it read has changed since.`);
         } else {
-          await rm(checked.temporaryRoot, { recursive: true, force: true });
+          await removeTree(checked.temporaryRoot);
           report("info", "What the check read has changed since (an earlier upgrade wrote there): preparing again.");
         }
       }
@@ -372,7 +373,7 @@ export async function publishStateUpgradeFiles({
       await atomicCopy(stagedManifest, manifestPath);
     } finally {
       // A preparation kept for the apply stays until the apply takes it or the runner discards it.
-      if (preparation) await rm(temporaryRoot, { recursive: true, force: true });
+      if (preparation) await removeTree(temporaryRoot);
     }
   }
   if (manifest.version !== 1 || !Array.isArray(manifest.files) || !manifest.files.length ||

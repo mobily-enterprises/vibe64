@@ -28,8 +28,9 @@ import {
   saveSessionSourceRecovery,
   validateRecoveryBundle
 } from "./sessionSourceRecovery.js";
-import { removeSessionTempFolder } from "./sessionTempFolder.js";
+import { recordSessionTempLeftover, removeSessionThrowawayFiles } from "./sessionTempFolder.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").Vibe64SessionStore} Vibe64SessionStore */
 
@@ -97,6 +98,24 @@ function logCheckpointBackupFailures(logger, sessionId, failures = []) {
       sessionId
     }, "The session's turn checkpoints were not backed up; it went on without them.");
   }
+}
+
+/**
+ * Throwaway files archive or renewal left (removeSessionThrowawayFiles) are logged, for the host's
+ * temporary-folder cleanup that removes them and whoever looks into it.
+ * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger | null} logger
+ * @param {string} sessionId
+ * @param {{ path: string, error: string, code: string } | null} leftover
+ */
+function logSessionTempLeftover(logger, sessionId, leftover) {
+  if (!logger || !leftover) return;
+  logOperationalEvent(logger, "warn", {
+    component: "vibe64.session_archive",
+    error: leftover.error,
+    event: "vibe64.session_archive.temporary_files_left",
+    path: leftover.path,
+    sessionId
+  }, "The session's temporary files could not all be removed; it went on, and the host's temporary-folder cleanup removes them.");
 }
 
 /**
@@ -416,22 +435,12 @@ async function commitRenewalSessionSourceStage({
     await rename(stagePath, deletionPath);
   }
   if (stageExists || deletionExists) {
-    await rm(deletionPath, {
-      force: true,
-      maxRetries: 20,
-      recursive: true,
-      retryDelay: 100
-    });
+    await removeTree(deletionPath, { maxRetries: 20, retryDelay: 100 });
   }
   // The copies' recovery evidence is in the published archive; the successor copies them again.
-  await rm(connectedCopiesStagePath(session, renewalId), {
-    force: true,
-    maxRetries: 20,
-    recursive: true,
-    retryDelay: 100
-  });
-  // The predecessor's throwaway files end with it; the successor has its own.
-  await removeSessionTempFolder(sourcePath);
+  await removeTree(connectedCopiesStagePath(session, renewalId), { maxRetries: 20, retryDelay: 100 });
+  // The predecessor's throwaway files end with it; the successor has its own. What is left there never stops renewal.
+  const temporaryLeftover = await removeSessionThrowawayFiles(sourcePath);
   await removeEmptySessionSourceFolder(sourcePath);
   return {
     changed: stageExists || deletionExists,
@@ -440,7 +449,8 @@ async function commitRenewalSessionSourceStage({
     renewalId: assertSessionRenewalId(renewalId),
     sessionId: toText(session.sessionId),
     sourcePath,
-    stagePath
+    stagePath,
+    temporaryLeftover
   };
 }
 
@@ -488,21 +498,21 @@ async function archiveSessionSource({
   });
   const connected = await saveConnectedCopiesRecovery({ session, store });
 
+  const ownsWorktree = sessionOwnsWorktreePath(session, worktreePath);
+  // Throwaway files are not work: the recovery archive leaves them out. They go first and never stop the archive:
+  // what this account cannot remove there is recorded and left to the host's temporary-folder cleanup
+  // (removeSessionThrowawayFiles).
+  const temporaryLeftover = ownsWorktree ? await removeSessionThrowawayFiles(worktreePath) : null;
+  await recordSessionTempLeftover(store, sessionId, temporaryLeftover);
+  // Everything else that can fail runs while the source is still there: the connected copies, whose recovery is
+  // saved, go before it. A failure up to here leaves the source as it was, and Retry archive goes on from it.
+  if (ownsWorktree) await removeTree(connectedCopiesRoot(worktreePath), { maxRetries: 20, retryDelay: 100 });
   const removal = await removeSessionOwnedWorktreeDirectory({
     session,
     worktreePath
   });
-  if (sessionOwnsWorktreePath(session, worktreePath)) {
-    await rm(connectedCopiesRoot(worktreePath), {
-      force: true,
-      maxRetries: 20,
-      recursive: true,
-      retryDelay: 100
-    });
-    // Throwaway files are not work: the recovery archive leaves them out.
-    await removeSessionTempFolder(worktreePath);
-    await removeEmptySessionSourceFolder(worktreePath);
-  }
+  // After the source only bookkeeping is left, which Retry archive finishes without it.
+  if (ownsWorktree) await removeEmptySessionSourceFolder(worktreePath).catch(() => false);
   await writeMetadataValues(store, sessionId, {
     source_removed: "yes",
     source_removed_at: new Date().toISOString(),
@@ -512,6 +522,7 @@ async function archiveSessionSource({
     ...removal,
     checkpointBackupFailures: checkpointBackupFailures(recovery, connected),
     dirty: recovery.dirty || Object.values(connected).some(copy => copy.dirty),
+    temporaryLeftover,
     worktreePath
   };
 }
@@ -519,6 +530,7 @@ async function archiveSessionSource({
 export {
   archiveSessionSource,
   logCheckpointBackupFailures,
+  logSessionTempLeftover,
   commitRenewalSessionSourceStage,
   prepareRenewalSessionSource,
   restoreRenewalSessionSourceStage,

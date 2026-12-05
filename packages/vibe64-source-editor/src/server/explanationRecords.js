@@ -13,6 +13,7 @@ import {
 import { positiveInteger, SOURCE_EDITOR_EXPLANATION_PROMPT_VERSION, sourceEditorExplanationMessageId } from "./explanationText.js";
 import { isRecord, toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { normalizeSourceEditorRelativePath, sourceEditorError, sourceEditorLanguageForPath } from "./sourceFiles.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("@local/vibe64-terminals/server/types").TerminalsService} TerminalsService */
 /** @typedef {Map<string, object>} SourceEditorExplanationChats - each explanation in memory, by project, session and explanation id */
@@ -190,7 +191,7 @@ async function removeSourceEditorExplanationCleanupRecord(context = {}, explanat
     removed = records.find((record) => record.id === normalizedId);
     return records.filter((record) => record.id !== normalizedId);
   });
-  if (removed?.helper) await rm(sourceEditorHelperRoot(context, removed.helper), { recursive: true, force: true });
+  if (removed?.helper) await removeTree(sourceEditorHelperRoot(context, removed.helper));
 }
 
 function sourceEditorHelperRoot(context, helper) {

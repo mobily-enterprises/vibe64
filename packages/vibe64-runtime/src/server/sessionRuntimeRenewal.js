@@ -1,4 +1,3 @@
-import { rm } from "node:fs/promises";
 import path from "node:path";
 
 import { pathExists, vibe64Error } from "@local/vibe64-core/server/core";
@@ -13,10 +12,12 @@ import { VIBE64_SESSION_STATUS } from "./sessionStore.js";
 import {
   commitRenewalSessionSourceStage,
   logCheckpointBackupFailures,
+  logSessionTempLeftover,
   prepareRenewalSessionSource,
   restoreRenewalSessionSourceStage,
   stagePreparedRenewalSessionSource
 } from "./sessionWorktreeArchive.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 // The session runtime's renewal steps: creating or discarding the pending successor, and moving the predecessor's
 // source through its renewal stages. Vibe64SessionRuntime exposes each as a method.
@@ -106,10 +107,7 @@ async function createRenewalSession(runtime, {
         // A crash can leave the exact private successor clone in place before
         // its metadata is attached. It has never been usable or selected, so
         // remove only that managed namespace and materialize it again.
-        await rm(path.dirname(expectedSourcePath), {
-          force: true,
-          recursive: true
-        });
+        await removeTree(path.dirname(expectedSourcePath));
       }
       await runtime.store.mutateSessionForRenewal(session.sessionId, () => (
         runtime.createSessionSource({
@@ -132,10 +130,7 @@ async function createRenewalSession(runtime, {
       );
     }
   } catch (error) {
-    await rm(path.dirname(expectedSourcePath), {
-      force: true,
-      recursive: true
-    });
+    await removeTree(path.dirname(expectedSourcePath));
     await runtime.store.removeRenewalPendingSession({
       renewalId,
       sessionId: session.sessionId
@@ -176,10 +171,7 @@ async function discardRenewalSession(runtime, sessionId, options) {
       "vibe64_session_renewal_source_path_mismatch"
     );
   }
-  await rm(path.dirname(expectedSourcePath), {
-    force: true,
-    recursive: true
-  });
+  await removeTree(path.dirname(expectedSourcePath));
   return runtime.store.removeRenewalPendingSession({
     renewalId,
     sessionId: session.sessionId
@@ -306,10 +298,12 @@ async function commitRenewalSessionSourceRemoval(runtime, sessionId, options) {
         { params: { renewalId: toText(renewalId), sessionId: toText(sessionId) } }
       );
     }
-    return commitRenewalSessionSourceStage({
+    const committed = await commitRenewalSessionSourceStage({
       renewalId,
       session
     });
+    logSessionTempLeftover(runtime.logger, toText(sessionId), committed.temporaryLeftover);
+    return committed;
   });
 }
 

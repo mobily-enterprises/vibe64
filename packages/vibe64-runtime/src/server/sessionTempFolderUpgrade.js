@@ -1,8 +1,9 @@
-import { lstat, rm } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { listProjectRuntimeRoots } from "@local/vibe64-core/server/projectState";
 import { explicitPathIsManagedSessionSource } from "@local/vibe64-core/server/sessionSourcePath";
 import { createVibe64SessionStore, isValidVibe64SessionId, readActiveSessionMetadataValues } from "./sessionStore.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** A rejection handler for a path read: null for a path that is not there, the error again otherwise. */
 function missingAsNull(error) {
@@ -46,7 +47,7 @@ async function removeOldSessionTempFolders({ apply, report, systemRoot }) {
         continue;
       }
       try {
-        await rm(oldTemp, { force: true, maxRetries: 20, recursive: true, retryDelay: 100 });
+        await removeTree(oldTemp, { maxRetries: 20, retryDelay: 100 });
       } catch (error) {
         report("warning", `${label}: its old temporary folder ${oldTemp} could not be removed (${error.code || error.message}); ` +
           "remove it by hand, as the account that owns what is in it.");

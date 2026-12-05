@@ -544,6 +544,12 @@ async function removeEntryAt(folder, name, linux) {
   });
   if (!handle) return unlink(at);
   try {
+    // A folder its owner cannot write keeps its entries (removeTree.js): the held folder gets its owner's
+    // permission back first, when it is this account's.
+    const info = await handle.stat();
+    // readable-check: allow method-probe - platform object: process.getuid() exists only on POSIX
+    const uid = typeof process.getuid === "function" ? process.getuid() : null;
+    if ((info.mode & 0o700) !== 0o700 && (uid === null || info.uid === uid)) await handle.chmod((info.mode & 0o7777) | 0o700);
     const inside = linux ? fdPath(handle) : at;
     for (const entry of await readdir(inside)) await removeEntryAt(inside, entry, linux);
   } finally {

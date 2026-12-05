@@ -1,4 +1,4 @@
-import { lstat, open, readdir, readFile, rm } from "node:fs/promises";
+import { lstat, open, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import {
@@ -27,6 +27,7 @@ import {
   SESSION_LABEL_MAX_LENGTH
 } from "./sessionRecordRules.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 // Where a session store keeps its files and the helpers that read them:
 // session and archive paths, directory listings, parsed-file caches, manifest
@@ -394,10 +395,7 @@ async function removeStaleSessionCreationStages(rootPaths = {}, sessionId = "") 
   const entries = await readDirectoryEntries(pendingRoot);
   await Promise.all(entries
     .filter((entry) => entry.isDirectory() && entry.name.startsWith(`${normalizedSessionId}.`))
-    .map((entry) => rm(path.join(pendingRoot, entry.name), {
-      force: true,
-      recursive: true
-    })));
+    .map((entry) => removeTree(path.join(pendingRoot, entry.name))));
 }
 
 async function sessionArchiveRecordExists(rootPaths = {}, sessionId = "") {

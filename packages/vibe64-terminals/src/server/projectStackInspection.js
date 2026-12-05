@@ -1,10 +1,11 @@
-import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PROJECT_REPOSITORY_MODE_GITHUB, PROJECT_REPOSITORY_MODE_MANAGED_GIT } from "@local/vibe64-core/server/projectRepository";
 import { commandFailureMessage } from "@local/vibe64-core/server/commandFailureDetail";
 import { runVibe64Command } from "@local/vibe64-execution/server";
 import { inspectGenesisStackComponents } from "@local/vibe64-genesis/server";
 import { canonicalProjectSource, githubSourceCommandOptions, prepareGithubMirrorReference } from "./sessionSource.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 
@@ -159,7 +160,7 @@ async function inspectCanonicalProjectStack({
       checkedAt: new Date().toISOString()
     };
   } finally {
-    await rm(scratch, { recursive: true, force: true });
+    await removeTree(scratch);
   }
 }
 

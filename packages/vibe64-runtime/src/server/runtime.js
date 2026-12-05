@@ -1,4 +1,3 @@
-import { rm } from "node:fs/promises";
 import process from "node:process";
 import { isDeepStrictEqual } from "node:util";
 
@@ -32,10 +31,11 @@ import {
 } from "./sessionLifecycle.js";
 import {
   archiveSessionSource as archiveStoredSessionSource,
-  logCheckpointBackupFailures
+  logCheckpointBackupFailures,
+  logSessionTempLeftover
 } from "./sessionWorktreeArchive.js";
 import { removeEmptySessionSourceFolder } from "./sessionWorktreeGit.js";
-import { removeSessionTempFolder } from "./sessionTempFolder.js";
+import { recordSessionTempLeftover, removeSessionThrowawayFiles } from "./sessionTempFolder.js";
 import {
   commitRenewalSessionSourceRemoval,
   createRenewalSession,
@@ -52,6 +52,7 @@ import {
   sessionSourceRecoveryWasSaved
 } from "./sessionRuntimeChecks.js";
 import { toText } from "@jskit-ai/kernel/shared/support/normalize";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").Vibe64SessionStore} Vibe64SessionStore */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
@@ -458,6 +459,7 @@ class Vibe64SessionRuntime {
         store: this.store
       });
       logCheckpointBackupFailures(this.logger, sessionId, archived.checkpointBackupFailures);
+      logSessionTempLeftover(this.logger, sessionId, archived.temporaryLeftover);
       return archived;
     });
   }
@@ -526,11 +528,11 @@ class Vibe64SessionRuntime {
       } else if (sessionSourceCreationFailed(session)) {
         const failedSourcePath = managedSessionSourcePath(this.projectSessionSourceRoot, sessionId);
         if (failedSourcePath) {
-          await rm(failedSourcePath, {
-            force: true,
-            recursive: true
-          });
-          await removeSessionTempFolder(failedSourcePath);
+          await removeTree(failedSourcePath);
+          // Throwaway files never stop the archive (removeSessionThrowawayFiles).
+          const leftover = await removeSessionThrowawayFiles(failedSourcePath);
+          await recordSessionTempLeftover(this.store, sessionId, leftover);
+          logSessionTempLeftover(this.logger, sessionId, leftover);
           await removeEmptySessionSourceFolder(failedSourcePath);
         }
       } else if (!learningSessionBinding(session.metadata, this.learningScope, session.sessionId)?.noExercise) {

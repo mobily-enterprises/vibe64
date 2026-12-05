@@ -6,7 +6,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import {
-  chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  stat,
+  writeFile
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -20,6 +27,7 @@ import { publishError } from "./errors.js";
 import { pathWithin } from "./paths.js";
 import { runStageCommand } from "./projectCommands.js";
 import { tail } from "./tail.js";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /**
  * The environment the process started with. Only BUILD_ENVIRONMENT_PASSTHROUGH
@@ -321,8 +329,8 @@ async function runBuildStage({
     await rename(partial, directory);
     return { directory, manifest, digest: artifactsDigest(manifest), reused: false };
   } finally {
-    await rm(home, { recursive: true, force: true });
-    await rm(partial, { recursive: true, force: true });
+    await removeTree(home);
+    await removeTree(partial);
   }
 }
 
@@ -364,7 +372,7 @@ async function withStageCredentials({ credentials = [], obtainCredential, tempRo
     return await operation({ files, stdin });
   } finally {
     for (const buffer of buffers) buffer.fill(0);
-    await rm(directory, { recursive: true, force: true });
+    await removeTree(directory);
   }
 }
 

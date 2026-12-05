@@ -19,6 +19,7 @@ import {
   runCommand
 } from "./sessionStoreLayout.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
+import { removeTree } from "@local/vibe64-execution/server/removeTree";
 
 /** @typedef {import("./types.js").SessionStoreState} SessionStoreState */
 /** @typedef {import("./types.js").SessionStorePaths} SessionStorePaths */
@@ -85,10 +86,7 @@ function createSessionArchiveAccess({
       }
       return await operation(sessionPaths, record);
     } finally {
-      await rm(extractionRoot, {
-        force: true,
-        recursive: true
-      });
+      await removeTree(extractionRoot);
     }
   }
 
