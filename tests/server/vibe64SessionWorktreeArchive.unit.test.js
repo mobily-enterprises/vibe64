@@ -496,7 +496,7 @@ test("archive empties a temporary folder holding a tree a tool left read-only", 
     const sessionId = "readonly_temp";
     const { runtime, temp, worktreePath } = await sessionWithTemporaryFolder(targetRoot, sessionId);
     // The 5 Dec incident: a test run's composition left 0550 folders of 0440 files.
-    const jskit = path.join(temp, "vibe64-online-composition-3e80E1", ".jskit");
+    const jskit = path.join(temp, "app-composition-3e80E1", ".jskit");
     await writeProjectFile(jskit, "cache/entry.json", "{}\n");
     await chmod(path.join(jskit, "cache", "entry.json"), 0o440);
     for (const folder of [path.join(jskit, "cache"), jskit, path.dirname(jskit)]) await chmod(folder, 0o550);

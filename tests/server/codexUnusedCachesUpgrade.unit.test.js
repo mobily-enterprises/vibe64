@@ -67,25 +67,29 @@ test("check reports and apply removes plugin and app caches everywhere and a rem
   assert.ok(f.messages.some(({ message }) => /No unused Codex caches/u.test(message)), "a retry has nothing left to do");
 });
 
-// Regenerable caches nothing reads: one the apply cannot remove (a folder it may not write) is reported and left, and
-// the upgrade still completes, rather than stopping every apply after its first change for a cache.
+// Regenerable caches nothing reads: a cache folder a tool left read-only goes all the same (removeTree gives its
+// owner write permission back first); one the apply still cannot remove (its parent folder may not be written) is
+// reported and left, and the upgrade still completes, rather than stopping every apply after its first change.
 test("an unused cache the apply cannot remove is reported and left where it is, and the rest are removed", async (t) => {
   if (process.getuid?.() === 0) {
     t.skip("root removes entries whatever their folder's mode");
     return;
   }
   const f = await fixture(t);
-  const locked = path.join(f.subscription, ".tmp/plugins");
-  await chmod(locked, 0o555);
+  const readOnly = path.join(f.connected.codexHome, ".tmp/plugins");
+  await chmod(readOnly, 0o555);
+  const lockedParent = path.join(f.subscription, ".tmp");
+  await chmod(lockedParent, 0o555);
   try {
     await f.run(true);
   } finally {
-    await chmod(locked, 0o755);
+    await chmod(lockedParent, 0o755);
   }
-  assert.equal(await missing(path.join(locked, "README.md")), false, "left where it is");
+  assert.equal(await missing(readOnly), true, "a cache folder a tool left read-only is removed");
+  assert.equal(await missing(path.join(f.subscription, ".tmp/plugins")), false, "left where it is");
   assert.ok(f.messages.some(({ level, message }) => level === "warning" && message.includes("~/.codex") &&
     message.includes(".tmp/plugins") && /could not be removed/u.test(message)), JSON.stringify(f.messages));
-  for (const entry of pluginCaches.filter((name) => !name.startsWith(".tmp/plugins/"))) {
+  for (const entry of pluginCaches.filter((name) => !name.startsWith(".tmp/"))) {
     assert.equal(await missing(path.join(f.subscription, entry)), true, `~/.codex ${entry}`);
   }
   for (const entry of pluginCaches) assert.equal(await missing(path.join(f.connected.codexHome, entry)), true, `connected ${entry}`);

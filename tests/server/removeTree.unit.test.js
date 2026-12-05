@@ -36,7 +36,7 @@ test("a tree a tool left read-only is removed: 0550 and 2500 folders, 0440 files
   await withScratch(async (root) => {
     // The incident's shape: a composition's .jskit folder 0550 with 0440 files, as a test run left it.
     const tree = path.join(root, "v64s-277a3147a033");
-    const jskit = path.join(tree, "vibe64-online-composition-3e80E1", ".jskit");
+    const jskit = path.join(tree, "app-composition-3e80E1", ".jskit");
     await mkdir(path.join(jskit, "cache"), { recursive: true });
     await writeFile(path.join(jskit, "cache", "entry.json"), "{}\n");
     await writeFile(path.join(jskit, "lock"), "x\n");
