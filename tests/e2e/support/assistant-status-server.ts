@@ -167,6 +167,10 @@ export async function assistantStatusServer({ temporaryEngineId = null, colleagu
     mainTurn: { active: false } as Record<string, unknown>,
     update: (async () => ({ ok: true })) as AiTaskCall,
     save: (async () => ({ ok: true })) as AiTaskCall,
+    // A stopped archive of another session, as the sessions service reads it for Fix it with AI (null: none), and
+    // what its check finds still in the way ("" once nothing is).
+    archiveProblem: null as Record<string, any> | null,
+    archiveObstacle: "",
     inspect: async (): Promise<Record<string, unknown>> => ({ ok: true, unsaved: true, destination: { mode: "local" } }),
     setup: (async () => ({ ok: true, workspaceSetup: { status: "succeeded" } })) as AiTaskCall,
     signIn: (async () => ({ ok: true })) as AiTaskCall,
@@ -202,6 +206,8 @@ export async function assistantStatusServer({ temporaryEngineId = null, colleagu
             return aiTaskWorld.save(input);
           },
           inspectSessionWork: () => aiTaskWorld.inspect(),
+          sessionArchiveProblem: async () => aiTaskWorld.archiveProblem,
+          sessionArchiveObstacle: async () => aiTaskWorld.archiveObstacle,
           retryWorkspaceSetup: (_sessionId, input) => {
             aiTaskWorld.setups.push(input);
             return aiTaskWorld.setup(input);

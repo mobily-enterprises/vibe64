@@ -35,7 +35,7 @@ import {
 import { refetchEndpointResource } from "@/lib/vibe64EndpointResourceRefetch.js";
 import { sessionArchiveState } from "@/lib/vibe64SessionArchiveState.js";
 import { aiTaskRequest } from "@/lib/vibe64AiTaskConversation.js";
-import { vibe64SessionPath } from "@/lib/vibe64SessionRequestConfig.js";
+import { startClosedArchiveFix } from "@/lib/vibe64ClosedArchiveFix.js";
 import {
   renewedSuccessorSessionId,
   sessionIdExistsInList
@@ -300,30 +300,22 @@ function useVibe64SessionData() {
   }
 
   /**
-   * Fix it with AI for a session its archive keeps closed: the closed session has no AI of its own, so the fix runs as
-   * an AI task of another open session of the project, which is selected with the task's window open.
+   * Fix it with AI for a session its archive keeps closed (vibe64ClosedArchiveFix.js): the task starts in another open
+   * session, which is selected with the task's window open.
    * @param {string} sessionId the closed session
    */
-  async function fixClosedArchive(sessionId) {
-    const host = availableSessions.value.find((session) => session.sessionId !== sessionId && !session.archiveError);
-    if (!host) {
-      return {
-        ok: false,
-        error: "Fix it with AI for this archive runs in another open session. Start one with New session, then choose Fix it with AI here again."
-      };
-    }
-    try {
-      const { task } = await aiTaskRequest(vibe64SessionPath(sessionsApiPath.value, host.sessionId, "/ai-tasks"), {
-        method: "POST",
-        body: { kind: "session-archive", input: { sessionId } }
-      });
-      selectSessionId(host.sessionId);
-      await nextTick();
-      await router.push({ path: route.path, query: { ...route.query, aiTask: task.id }, hash: route.hash });
-      return { ok: true };
-    } catch (error) {
-      return { ok: false, error: String(error?.message || "Fix it with AI could not start.") };
-    }
+  function fixClosedArchive(sessionId) {
+    return startClosedArchiveFix({
+      sessionId,
+      sessions: sessions.value,
+      sessionsApiPath: sessionsApiPath.value,
+      request: aiTaskRequest,
+      selectSession: selectSessionId,
+      async openTask(taskId) {
+        await nextTick();
+        await router.push({ path: route.path, query: { ...route.query, aiTask: taskId }, hash: route.hash });
+      }
+    });
   }
 
   const archive = proxyRefs(useVibe64SessionDialogs({
