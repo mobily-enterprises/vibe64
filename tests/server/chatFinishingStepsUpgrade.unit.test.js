@@ -95,7 +95,10 @@ test("every converted value, once 20261114-after-plan-passes and 20261205-plan-r
     const passes = afterPlanPassesChanges({ metadata: { assistant_routing: JSON.stringify(main(saved)) } }).metadata.assistant_routing;
     const raw = planReviewOnly.reviewOnlyChanges({ metadata: { assistant_routing: passes } }).metadata.assistant_routing;
     const read = assistantRoutingFromMetadata({ assistant_routing: raw });
-    assert.deepEqual(JSON.parse(raw), read, saved.mode);
+    // Work in parallel came after these upgrades and has none of its own: a converted chat has no saved choice, and
+    // the runtime reads that as on.
+    assert.equal(Object.hasOwn(JSON.parse(raw), "workInParallel"), false, `${saved.mode}: the upgrades leave Work in parallel absent`);
+    assert.deepEqual(read, { ...JSON.parse(raw), workInParallel: true }, `${saved.mode}: absent Work in parallel reads as on`);
   }
 });
 

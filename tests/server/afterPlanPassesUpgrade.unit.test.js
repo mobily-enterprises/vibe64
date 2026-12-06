@@ -125,7 +125,9 @@ test("every converted value reads back at runtime once the later upgrades have r
       (error) => error.code === "vibe64_assistant_routing_upgrade_required", `${saved.mode}: after-plan passes wait for 20261205`);
     const current = planReviewOnly.reviewOnlyChanges({ metadata: { assistant_routing: raw } }).metadata.assistant_routing;
     const { afterPlan: _afterPlan, afterPlanDeep: _afterPlanDeep, ...expected } = JSON.parse(raw);
-    assert.deepEqual(assistantRoutingFromMetadata({ assistant_routing: current }), expected, saved.mode);
+    // Work in parallel has no upgrade: the converted chat has no saved choice, which the runtime reads as on.
+    assert.equal(Object.hasOwn(JSON.parse(current), "workInParallel"), false, saved.mode);
+    assert.deepEqual(assistantRoutingFromMetadata({ assistant_routing: current }), { ...expected, workInParallel: true }, saved.mode);
   }
   assert.throws(() => assistantRoutingFromMetadata({ assistant_routing: JSON.stringify({ mode: "auto", ...finishing(true, true) }) }),
     (error) => error.code === "vibe64_assistant_routing_upgrade_required", "a chat that missed the upgrade is refused, never read as the defaults");

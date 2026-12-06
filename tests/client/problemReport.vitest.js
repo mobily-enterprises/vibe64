@@ -8,7 +8,7 @@ const http = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock("@jskit-ai/http-web/client/lib/httpClient", () => ({ getHttpWebClient: () => http }));
 vi.mock("@jskit-ai/shell-web/client/error", () => ({ useShellWebErrorRuntime: () => ({ report: vi.fn(), subscribe: () => () => null }) }));
 vi.mock("vue-router", () => ({ useRoute: () => ({ fullPath: "/app/project/shop/dashboard", name: "dashboard", params: { slug: "shop" } }) }));
-vi.mock("vuetify", async (original) => ({ ...await original(), useDisplay: () => ({ smAndDown: { value: false } }) }));
+vi.mock("vuetify", async (original) => ({ ...await original(), useDisplay: () => ({ smAndDown: { value: false }, xs: { value: false } }) }));
 
 import { createProblemReportErrorRecorder } from "../../src/lib/problemReportClientErrors.js";
 import { describeProblemReport } from "../../src/lib/problemReportPresentation.js";

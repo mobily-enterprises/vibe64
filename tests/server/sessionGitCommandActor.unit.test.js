@@ -86,7 +86,7 @@ test("new assistant turns explicitly replace the session Git actor", async () =>
   );
   assert.match(
     openCodeSource,
-    /async prepare\(\{\s*overwrite,\s*threadId\s*\}\)\s*\{\s*const learningRoot = await learningSessionExecutionRoot\(context\.runtime, context\.sessionId\);\s*const actor = learningRoot \? null : await recordGitActor\(\{\s*env,\s*overwrite,\s*reason: "agent-message"/u
+    /async prepare\(\{\s*overwrite,\s*threadId\s*\}\)\s*\{\s*starting = overwrite === true;\s*const learningRoot = await learningSessionExecutionRoot\(context\.runtime, context\.sessionId\);\s*const actor = learningRoot \? null : await recordGitActor\(\{\s*env,\s*overwrite,\s*reason: "agent-message"/u
   );
 });
 

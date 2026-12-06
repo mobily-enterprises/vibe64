@@ -1,4 +1,5 @@
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
+import { WORK_IN_PARALLEL_LINE } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { createSessionConversationBinding, prepareSessionConversationDisposal } from "../../packages/vibe64-terminals/src/server/mainConversationBinding.js";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -4044,7 +4045,8 @@ test("Codex changeover resumes its original thread and sends one combined normal
     assert.equal(captures.turns[1].threadId, originalThread);
     assert.equal(captures.turns[1].input.length, 1);
     assert.match(captures.turns[1].input[0], /The new plan uses blue/);
-    assert.ok(captures.turns[1].input[0].endsWith("User's message:\nContinue with that plan"));
+    // The person's message ends the combined prompt, before the chat's Work in parallel line that ends every new turn.
+    assert.ok(captures.turns[1].input[0].endsWith(`User's message:\nContinue with that plan\n\n${WORK_IN_PARALLEL_LINE}`));
     assert.equal((await store.readConversationLog(sessionId)).at(-1).user.text, "Continue with that plan");
   }, { throughTerminalService: true });
 });
