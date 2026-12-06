@@ -58,7 +58,7 @@ async function world(t, tests, { runner = fakeRunner(), stack = NODE, onBase = [
   // Junior implements the plan: the turn the plan commands run in.
   const saved = await readWorkPlan(f.context);
   await f.service.send("session-1", { messageId: "implement-1", message: "Implement the plan.", submissionKind: "send", planRevision: saved.revision }, f.context);
-  const { plan } = await planCommands(f, { checkRunner: runner, planCheckStack: async () => (typeof stack === "function" ? stack() : stack) });
+  const { plan } = await planCommands(f, { checkRunner: runner, planCheckStack: async (root) => (typeof stack === "function" ? stack(root) : stack) });
   const check = (item) => plan({ operation: "check", item });
   return { f, plan, check, runner };
 }
@@ -186,6 +186,38 @@ test("files no part would say it lists are refused with the first such part's re
   assert.equal((await check(1)).check.reason, "unit's runner did not list its files");
 });
 
+// PR-VDRS6VV5 (7 Dec 2026): an item's tests of a Verification part the plan added could never run on the plan's base,
+// which has no such part, so the item could never count as tested.
+test("a file whose part the base's Stack doesn't declare fails there without a run; one the base declares but can't run says why", async (t) => {
+  const unit = { label: "unit", argv: ["node", "--test"] };
+  const browser = { label: "browser", argv: ["npx", "playwright", "test"] };
+  let based = [unit];
+  const stack = (root) => ({ verification: root.includes(`${path.sep}.worktrees${path.sep}`) ? based : [unit, browser], testFiles: [], scripts: {} });
+  const base = fakeRunner();
+  const owns = { unit: (file) => file.endsWith(".test.js"), browser: (file) => file.endsWith(".spec.js") };
+  const runner = { runs: base.runs, runWhole: base.runWhole, async runNamedFiles(request) {
+    const listed = request.files.filter(owns[request.label]);
+    if (listed.length < request.files.length) return { refusal: { reason: `${request.label} lists fewer`, fix: "", listed } };
+    // The base has no browser runner.
+    if (request.red && request.label === "browser") return { refusal: { reason: "browser's runner did not list its files", fix: "" } };
+    return base.runNamedFiles(request);
+  } };
+  const { f, check } = await world(t, "`tests/form.test.js`, `tests/e2e/form.spec.js`", { runner, stack, onBase: ["tests/form.test.js"] });
+  await mkdir(path.join(f.source.source, "tests", "e2e"), { recursive: true });
+  await writeFile(path.join(f.source.source, "tests", "e2e", "form.spec.js"), "// the refusal shows\n");
+  await commitBase(f, ["tests/e2e/form.spec.js"]);
+  const added = (await check(1)).check;
+  assert.equal(added.passed, true, JSON.stringify(added));
+  assert.deepEqual(added.red.newPartOnBase, ["tests/e2e/form.spec.js"]);
+  assert.deepEqual(base.runs.filter((run) => run.red).map((run) => run.runArgv.join(" ")), ["node --test tests/form.test.js"]);
+  // A base that declares the part but can't run it proves nothing: the item says why.
+  based = [unit, browser];
+  await writeFile(path.join(f.source.source, "tests", "e2e", "form.spec.js"), "// the refusal shows, again\n");
+  const declared = (await check(1)).check;
+  assert.equal(declared.passed, false);
+  assert.match(declared.reason, /^Its run before the change \(on [a-f0-9]{12}\) ran nothing: browser's runner did not list its files$/u);
+});
+
 test("a test file new in the plan fails on its base without a run, as the behaviour it tests didn't exist there", async (t) => {
   const { f, check, runner } = await world(t, "`tests/form.test.js`");
   const result = await check(1);
@@ -266,7 +298,9 @@ test("an item's files of several parts each run with the part whose listing name
   await writeFile(path.join(f.source.source, "tests", "e2e", "form.spec.js"), "// the refusal shows, in red\n");
   const refused = (await check(1)).check;
   assert.equal(refused.passed, false, JSON.stringify(refused));
-  assert.equal(refused.reason, "tests/e2e/form.spec.js is no file of the Stack's checks: no part's runner lists it");
+  // 7 Dec 2026: such a file read as "… are not files of <the last part>", naming a part that was never its own.
+  assert.equal(refused.reason, "no part of the Verification lists tests/e2e/form.spec.js");
+  assert.match(refused.fix, /## Test files \(vibe64-helper spec test-files\)/u);
 });
 
 // 6 Dec 2026: a part whose runner takes only some kinds of file (go test, only _test.go files) was dropped for an item

@@ -2770,10 +2770,11 @@ item's test files (or `refactor`). `vibe64-helper plan check --item N`
 `namedFilesPlan` for each of the Stack's Verification checks (its `## Test files`
 entry, else its command), asks the host's check runner (the optional
 `vibe64.terminals.check-runner` capability, `{ runNamedFiles, runWhole }`, each
-answering `{ command, counts, exit, runId }` or a refusal) to run them green on the
+answering `{ command, counts, exit, runId, failedFiles }`, `runWhole` also `parts`, or a refusal) to run them green on the
 session's tree (each file with the check whose listing names it: a check asked with
 the files no earlier one took and refused with `listed` runs those alone, so each
-check runs once with its own files, and a file no check lists is refused by name)
+check runs once with its own files, and a file no check lists is refused as "no part of the Verification lists
+<file>", pointing to `## Test files` and `vibe64-helper spec test-files`)
 and, unless the item is a refactor, red on a worktree of the
 commit the plan began at (`planStartCommit`: the recorded after-plan base while the source holds it, even once a Save
 rebased past it) under `.worktrees/<name>` (Git-ignored through `info/exclude`,
@@ -2783,7 +2784,10 @@ route by the session's Stack; the session's `node_modules` mirrored there as har
 links, never changed, with `red.dependencies` saying when the base's lockfile differs), and records the run per item in the plan's
 `item-checks.json` with the tree's id (each repository's HEAD and changed files'
 contents). A named file the source holds and the base doesn't is new in the plan
-and counts as failing there without a run (`red.newOnBase`). A check whose runner
+and counts as failing there without a run (`red.newOnBase`); so does a file whose Verification part (by label or
+command) the base's own Stack, read before the session's is put there, doesn't declare: the green run's parts show
+which part ran it (`newPartFiles`, `red.newPartOnBase`). A part the base declares but can't run still refuses with
+its reason. A check whose runner
 takes only some kinds of file is asked with those alone. Only a passed record of
 the item's current title and files makes `[~]` or `[x]` count as tested (the
 summary's `step.tested`, the read's `itemChecks`); a red run that passes, a run
@@ -3178,10 +3182,16 @@ its Review and Deslop, which then sees the results (`planVerification.js`;
 `vibe64.terminals.check-runner` capability; [host contract](../../../docs/host-check-runner-contract.md))
 runs it after the lock, `ai` while an AI turn runs it, then `passed`,
 `failed` or `reported`. With a host runner, `runWhole` runs once; each item's
-result is read by its Tests line's files from the answer's `files`, or, when a
-failed run gives none, from each item's own files run once more through
-`runNamedFiles` (`attributeFailure`); a failed run while every item's tests pass
-failed outside them, blames no item and runs whole again after the fix. Results
+result is read by its Tests line's files from the failed files the run's own
+output names (`failingFiles`: `failedFiles`, each part's in `parts`, or `"failed"`
+in `files`), and an item they name fails with exactly those files, with no rerun.
+Only when a part failed naming no file (`failedUnnamed`: a setup step, a crash, a
+time limit) does each other item run its own files once more through
+`runNamedFiles` (`attributeFailure`), failing only when that run fails, with the
+files its output names, or saying its tests' run failed without naming one
+(`failureWords`); a failed run while every item's tests pass failed outside them,
+blames no item, tells the implementation each failed part's command, exit and
+named files (`verificationFailedTexts`) and runs whole again after the fix. Results
 are recorded per item (`recordResults`): a failed item's record keeps its earlier check, is marked
 `verificationFailed` with the failure named, and the plan helper's `complete`
 refuses while one is (`vibe64_work_plan_verification_failed`). A failure

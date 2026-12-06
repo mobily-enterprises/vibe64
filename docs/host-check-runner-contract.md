@@ -58,7 +58,7 @@ Its `request` holds:
 
 It answers one of:
 
-- `{ command, counts, exit, runId }`, what ran:
+- `{ command, counts, exit, runId, failedFiles }`, what ran:
   - `command` (string): the command line as the host ran it, for the person.
   - `counts` (object): the runner's counts. Give `{ passed, failed, skipped }`
     (numbers) where the runner reports them. Vibe64 records and shows the
@@ -66,6 +66,10 @@ It answers one of:
   - `exit` (integer): the run's exit status. `0` is a pass; anything else fails.
   - `runId` (string): the host's id of the run, which the person can follow
     (`vibe64-helper check follow <id>`).
+  - `failedFiles` (string[]): the test files the runner's own output names as
+    failed, as it printed them (a path from its own folder is fine); `[]` when
+    it named none. Never a guess: a run that failed before naming a file (a
+    setup step, a crash, a time limit) answers `[]`.
 - `{ refusal: { reason, fix, listed } }`, nothing ran: the listing did not list
   exactly `files`, a file is missing, or the host can't run the check. When the
   listing names only some of `files`, `listed` (optional, string[]) names those
@@ -73,11 +77,12 @@ It answers one of:
   it: Vibe64 asks each Verification check with the files no earlier one took,
   runs a check that refused with `listed` again with exactly those, so each
   check runs once with its own files, and refuses a file no check lists by name
-  ("… is no file of the Stack's checks: no part's runner lists it"). A check
+  ("no part of the Verification lists …", pointing to `## Test files` and
+  `vibe64-helper spec test-files`). A check
   whose runner takes only some kinds of file (go test, only `_test.go` files) is
   asked only with those. An item of several checks' files answers their
-  commands joined by `; `, the first failing exit, their counts summed and their
-  run ids. Files a check refused for a reason of its own (it listed them and
+  commands joined by `; `, the first failing exit, their counts summed, their
+  run ids and each check's own answer in `parts`. Files a check refused for a reason of its own (it listed them and
   then ran nothing, or never sent `listed`) are refused with that check's
   `reason` and `fix`, which the item shows, staying **Built**.
 
@@ -97,13 +102,16 @@ Its `request` holds `session`, as above.
 
 It answers one of:
 
-- `{ command, counts, exit, runId, files }`, with `command`, `counts`, `exit`
-  and `runId` as above, and:
+- `{ command, counts, exit, runId, failedFiles, parts, files }`, with
+  `command`, `counts`, `exit`, `runId` and `failedFiles` as above (`exit` the
+  first failing part's), and:
+  - `parts` (array): each Verification check's own run, in the Stack's order:
+    `{ label, command, exit, counts, runId, failedFiles }`, `label` as the
+    Stack declares it.
   - `files` (object, optional): each test file the run reported, from the
-    session source's root, mapped to `"passed"` or `"failed"`. Vibe64 reads
-    each item's result from it (below). Without it, every item passes when
-    `exit` is `0`; when it is not, Vibe64 runs each item's files once through
-    `runNamedFiles` to tell which items failed.
+    session source's root, mapped to `"passed"` or `"failed"`.
+
+  Vibe64 reads each item's result from the failed files these name (below).
 - `{ refusal: { reason, fix } }`, nothing ran. Vibe64 then runs the plan's
   Verification in an AI turn instead, telling it the reason.
 
@@ -145,11 +153,17 @@ before calling `runNamedFiles` with `red: true`:
   the session's source holds, written through Git's own objects
   (`git hash-object -w`, then `git update-index` and `git checkout-index` in
   the worktree). Both runs so go by the session's Stack, its `## Test files`
-  and Verification commands, whatever the base's Stack said.
+  and Verification commands. Vibe64 reads the base's own Stack first, before
+  putting the session's there.
 - A named file the session's source holds and that commit doesn't is new in
   the plan: it is not run there and counts as failing, as the behaviour it
   tests didn't exist either. When every named file is new, no worktree is made
   and no red run is asked.
+- A named file whose Verification part the base's own Stack doesn't declare
+  (neither its label nor its command: a part the plan added) is not run there
+  either and counts as failing, the same way. The green run shows which part
+  ran the file. When the base's Stack can't be read or declares no
+  Verification, every file runs.
 - It reuses the session's installed dependencies (`node_modules`) where the
   base has none: a mirror of real folders whose files are hard links to the
   installed ones, so what a run adds or removes there stays in the worktree
@@ -159,9 +173,9 @@ before calling `runNamedFiles` with `red: true`:
   goes, and the item's red result says "base dependencies differ from the
   session's (<lockfile>)".
 - Everything else is the base's: its code, its `package.json` and the scripts
-  in it. A runner script the plan added (one the Stack's `## Test files`
-  command names) is missing there, so its listing fails and the red run is
-  refused, saying so on the item. When several checks refuse files without
+  in it. A part the base declares but whose runner can't run there (a runner
+  script the plan changed, say) fails its listing, and the red run is refused,
+  saying so on the item. When several checks refuse files without
   saying which they list, the item shows the first one's reason.
 
 The host runs its Workspace setup's Prepare steps there, as for any worktree
@@ -177,22 +191,27 @@ or `Tests: refactor` for an item that changes no behaviour, which names none
 and runs no item check.
 
 - **An item's own check** passes when its green run exits `0` and its red run
-  fails: it exits other than `0`, or a named file is new in the plan. Only
+  fails: it exits other than `0`, or a named file is new in the plan or runs
+  in a part the base's Stack doesn't declare. Only
   that makes the item **Built, tests pass**. A red run that passes too leaves
   the item **Built**: "Its tests pass before the change too". A red run that
   ran nothing leaves it **Built** with "Its run before the change (on
   <commit>) ran nothing: <the host's reason>". Every check that doesn't pass
   records why on the item: a Stack that can't be read, a run that threw, a
   worktree that couldn't be made.
-- **The plan's Verification**: an item fails when any of its files is
-  `"failed"` in `runWhole`'s `files`. A run that failed without `files` runs
-  each item's files once more through `runNamedFiles`, and an item fails when
-  its run fails. A failed item drops back to **Built** with the failure named,
+- **The plan's Verification**: an item fails with exactly those of its files
+  that `runWhole` names as failed (`failedFiles`, each part's in `parts`, or
+  `"failed"` in `files`); nothing runs again for them. When a part failed
+  naming no file (a setup step, a crash, a time limit), every other item runs
+  its files once more through `runNamedFiles` and fails only when that run
+  fails, with the files its output names, or saying its tests' run failed
+  without naming a failed test file. A failed item drops back to **Built** with the failure named,
   and the plan can't complete while one has. After the fix, only the failed
   items' files run again through `runNamedFiles`; each item passes when its run
   exits `0`, and gets back what its own check proved. A run that failed while
-  every item's tests pass failed outside them: the implementation fixes it, and
-  the whole Verification runs again. A `runNamedFiles` refusal in either case
+  every item's tests pass failed outside them: the implementation is told each
+  failed part's command, exit and named files, fixes it, and the whole
+  Verification runs again. A `runNamedFiles` refusal in either case
   hands the Verification to an AI turn, as a `runWhole` refusal does.
 
 ## The check policy
@@ -260,11 +279,11 @@ export const HostChecksFeature = {
           return { refusal: { reason: `${listArgv.join(" ")} did not list exactly ${files.join(", ")}`, fix: "name the files the runner runs" } };
         }
         const run = await runCheck(session, runArgv, cwd); // on a test machine, with its own databases and budget
-        return { command: runArgv.join(" "), counts: run.counts, exit: run.exit, runId: run.id };
+        return { command: runArgv.join(" "), counts: run.counts, exit: run.exit, runId: run.id, failedFiles: run.failedFiles };
       },
       async runWhole({ session }) {
         const run = await runVerification(session); // every Verify entry, once
-        return { command: run.command, counts: run.counts, exit: run.exit, runId: run.id, files: run.fileResults };
+        return { command: run.command, counts: run.counts, exit: run.exit, runId: run.id, failedFiles: run.failedFiles, parts: run.parts };
       }
     };
     // In the host's own `vibe64-helper check` group, inside its run():

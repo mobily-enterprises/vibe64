@@ -53,11 +53,14 @@ is the runner's ordinary command.
   the whole Verification once. The chat notes **Every item is built: Vibe64
   runs the plan's Verification once.**, and the next step above the message
   box reads **Plan: running its Verification**. Vibe64 reads each item's result
-  from that run, by the test files the item names:
+  from that run, by the test files the item names and the failed test files
+  each part's own output names (node and jskit, vitest, Playwright and pytest
+  print them):
   - when nothing failed, the chat notes **The plan's Verification passed: …**
     and the plan's Review and Deslop starts;
-  - when an item's tests failed, that item shows **Built** with the failure
-    named (**… failed in the plan's Verification (…)**), the chat notes **The
+  - when the output names an item's test files as failed, that item shows
+    **Built** with exactly those files named (**… failed in the plan's
+    Verification (…)**), with no run again to confirm it, the chat notes **The
     plan's Verification failed: …**, and the implementation goes on to fix it
     (**Fix what the plan's Verification found.**). The plan can't complete
     while an item failed. Meanwhile the line above the message box reads
@@ -65,13 +68,15 @@ is the runner's ordinary command.
     reports the plan finished again, Vibe64 runs only the failed items' tests
     again, never the whole Verification, and the Review and Deslop starts when
     they pass;
-  - when the run failed without saying which test files did, Vibe64 runs each
-    item's tests once to find out, so only items whose own tests fail are sent
-    back;
+  - when a part failed without naming a failed test file (a setup step, a
+    crash, a time limit), Vibe64 runs each other item's tests once to find
+    out, and sends back only items whose run fails, with the files it names
+    (or **its tests' run failed without naming a failed test file**);
   - when the run failed but every item's tests pass (lint, say, or a test no
     item names), no item is blamed: the chat notes **The plan's Verification
-    failed outside every item's own tests: …**, the implementation fixes it,
-    and the whole Verification runs again;
+    failed outside every item's own tests: …**, the implementation is told
+    each failed part's command, exit and named files, fixes it, and the whole
+    Verification runs again;
   - when the host can't run an item's tests (a machine lost, say), one AI turn
     runs the Verification instead, as below, told why.
 - **Where the host runs no checks**, one AI turn on Senior (**Run the plan's

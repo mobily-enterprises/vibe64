@@ -137,16 +137,16 @@ async function runNamed(runner, session, runs, files, cwd, red) {
         continue;
       }
     }
-    ran.push({ ...answer, label: run.label });
+    ran.push({ ...answer, label: run.label, files: named });
     left = left.filter((file) => !named.includes(file));
   }
   if (left.length > 0) {
     if (failed || unlisted) return failed || unlisted;
     return {
       refusal: {
-        reason: `${left.join(", ")} ${left.length === 1 ? "is no file" : "are no files"} of the Stack's checks: no part's runner `
-          + `lists ${left.length === 1 ? "it" : "them"}`,
-        fix: "name only test files one of the Stack's Verification checks runs"
+        reason: `no part of the Verification lists ${left.join(", ")}`,
+        fix: "declare how each Verification part lists its files under the Stack's ## Test files (vibe64-helper spec test-files), "
+          + "or name only files a part runs"
       }
     };
   }
@@ -156,7 +156,9 @@ async function runNamed(runner, session, runs, files, cwd, red) {
     command: ran.map((run) => run.command).join("; "),
     counts: countsOf(ran),
     exit: ran.find((run) => run.exit !== 0)?.exit ?? 0,
-    runId: ran.map((run) => run.runId).join(" ")
+    runId: ran.map((run) => run.runId).join(" "),
+    // Each check's own end and the failed files its output named (planVerification.js reads failures from them).
+    parts: ran.map(({ label, command, exit, runId, failedFiles, files }) => ({ label, command, exit, runId, failedFiles, files }))
   };
 }
 
@@ -231,14 +233,35 @@ async function newOnBase(sourceRoot, base, files) {
 }
 
 /** Whether an item's red record shows its tests failing before the change: a run that failed, or a file new in the plan. */
-const redFailed = (red) => Boolean(red) && !red.refusal && (red.newOnBase?.length > 0 || (Number.isInteger(red.exit) && red.exit !== 0));
+const redFailed = (red) => Boolean(red) && !red.refusal &&
+  (red.newOnBase?.length > 0 || red.newPartOnBase?.length > 0 || (Number.isInteger(red.exit) && red.exit !== 0));
+
+/**
+ * The files whose Verification part the base's own Stack doesn't declare, by its label or its command (7 Dec 2026: a
+ * part the plan added, whose runner the base doesn't have, so its files can't run there): the part that ran each file
+ * is the green run's, and what the base declares is its Stack read before the session's is put there. Like a file new
+ * in the plan, what they test didn't exist there either. None when the base's Stack can't be read or declares no
+ * Verification: then every file runs, and a run that can't says why.
+ * @param {{ label: string, files?: string[], parts?: { label: string, files?: string[] }[] }} green
+ * @param {{ label: string, argv: string[] }[]} current the session's Verification
+ * @param {{ label: string, argv: string[] }[] | null} based the base's Verification
+ */
+function newPartFiles(green, current, based) {
+  if (!based?.length) return [];
+  const onBase = (label) => {
+    const argv = JSON.stringify(current.find((entry) => entry.label === label)?.argv || null);
+    return based.some((entry) => entry.label === label || JSON.stringify(entry.argv) === argv);
+  };
+  const ranBy = Array.isArray(green.parts) ? green.parts : [green];
+  return ranBy.filter((part) => !onBase(part.label)).flatMap((part) => part.files || []);
+}
 
 /**
  * Runs `run` in a worktree of `base` inside the source (.worktrees/<name>, Git-ignored) that holds the item's test files
  * and the Stack as the session has them now, and removes it after. The files reach it through Git's own objects, so it
  * holds exactly their content, made as every worktree file is.
  */
-async function withPreChangeWorktree(sourceRoot, base, files, run) {
+async function withPreChangeWorktree(sourceRoot, base, files, run, readStack) {
   await ignoreWorktrees(sourceRoot);
   const folder = path.join(sourceRoot, WORKTREES, `plan-check-${randomUUID().slice(0, 8)}`);
   const added = await sourceGit(sourceRoot, ["worktree", "add", "--detach", folder, base]);
@@ -247,6 +270,8 @@ async function withPreChangeWorktree(sourceRoot, base, files, run) {
   const held = [];
   for (const file of [...CURRENT_STACK, ...files]) if (await isSourceFile(sourceRoot, file)) held.push(file);
   try {
+    // The base's own Verification, read before the session's Stack is put there.
+    const based = await readStack(folder).then((checks) => checks.verification || [], () => null);
     for (const file of held) {
       const blob = await sourceGit(sourceRoot, ["hash-object", "-w", "--", file]);
       if (!blob.ok) throw new Error(`Git could not read ${file}.`);
@@ -255,7 +280,7 @@ async function withPreChangeWorktree(sourceRoot, base, files, run) {
       if (!written?.ok) throw new Error(`Git could not put ${file} in the worktree.`);
     }
     const dependencies = await reuseDependencies(sourceRoot, folder, base);
-    const answer = await run(folder);
+    const answer = await run(folder, based);
     return dependencies && answer ? { ...answer, dependencies } : answer;
   } finally {
     await sourceGit(sourceRoot, ["worktree", "remove", "--force", folder]);
@@ -325,8 +350,14 @@ async function checkPlanItem(context, session, number, { runner = NO_CHECK_RUNNE
   try {
     const absent = await newOnBase(sourceRoot, base, files);
     const existing = files.filter((file) => !absent.includes(file));
-    const red = existing.length === 0 ? null
-      : await withPreChangeWorktree(sourceRoot, base, existing, (folder) => runNamed(runner, session, runs, existing, folder, true));
+    // A file whose part the base doesn't declare fails there without a run, as a new one does.
+    let newPart = [];
+    const runRed = async (folder, based) => {
+      newPart = newPartFiles(green, declared.verification || [], based).filter((file) => existing.includes(file));
+      const left = existing.filter((file) => !newPart.includes(file));
+      return left.length ? runNamed(runner, session, runs, left, folder, true) : null;
+    };
+    const red = existing.length === 0 ? null : await withPreChangeWorktree(sourceRoot, base, existing, runRed, stack);
     const differ = red?.dependencies ? { dependencies: red.dependencies } : {};
     if (red?.refusal) {
       const { reason, fix } = red.refusal;
@@ -334,7 +365,7 @@ async function checkPlanItem(context, session, number, { runner = NO_CHECK_RUNNE
       return save({ passed: false, ...ran, red: { refusal: red.refusal, ...differ }, reason: `Its run before the change (on ${short}) ran nothing: ${reason}${also}`, fix });
     }
     const ranRed = red ? { command: red.command, counts: red.counts ?? null, exit: red.exit, runId: red.runId, ...differ } : {};
-    before = { ...ranRed, ...(absent.length ? { newOnBase: absent } : {}), base };
+    before = { ...ranRed, ...(absent.length ? { newOnBase: absent } : {}), ...(newPart.length ? { newPartOnBase: newPart } : {}), base };
   } catch (error) {
     const reason = `Its run before the change (on ${short}) could not be made: ${error?.message || error}`;
     return save({ passed: false, ...ran, reason, fix: "run the item's check again" });

@@ -416,7 +416,7 @@ function createAssistantRoutingOutcomes({
         return;
       }
       const whole = pending.rerun ? state.planVerification.run : runFacts(answer);
-      const results = pending.rerun ? answer : attributed || itemResults(plan.text, answer);
+      const results = pending.rerun ? answer : attributed || itemResults(plan.text);
       await recordResults(context, whole, results);
       // A whole run that failed while every item's own tests pass failed outside them: it is fixed and runs whole again.
       const outside = !pending.rerun && whole.exit !== 0 && results.failed.length === 0;

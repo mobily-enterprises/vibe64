@@ -33,9 +33,9 @@ function hostRunner(results) {
 }
 const STACK = async () => ({ verification: [{ label: "unit", argv: ["node", "--test"] }], testFiles: [], scripts: {} });
 
-async function built(t, checkRunner) {
+async function built(t, checkRunner, text = PLAN) {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner, planCheckStack: STACK });
-  await publishPlanFixture(f.context, PLAN);
+  await publishPlanFixture(f.context, text);
   await f.service.send("session-1", request, f.context);
   await finish(f, "handoff");
   return f;
@@ -75,25 +75,68 @@ test("after the fix only the failed parts run again, never the whole Verificatio
 
 /**
  * A host that, like some, never says which files failed in its whole run (no `files`): `whole` gives each whole run's
- * exit in turn, and `named` each named file's own run, or a refusal.
+ * exit in turn, and `named` each named file's own run, or a refusal. A failed named run's output names its files
+ * (`failedFiles`), or, with `unnamed`, none; `parts` gives the whole run's parts as the host read their output.
  */
-function plainRunner({ whole, named }) {
+function plainRunner({ whole, named, parts = null, unnamed = false }) {
   const calls = { whole: 0, named: [] };
   return {
     calls,
     async runWhole() {
       const exit = whole[Math.min(calls.whole, whole.length - 1)];
       calls.whole += 1;
-      return { command: "npm run verify", counts: { passed: 2, failed: exit ? 1 : 0 }, exit, runId: `whole-${calls.whole}` };
+      return { command: "npm run verify", counts: { passed: 2, failed: exit ? 1 : 0 }, exit, runId: `whole-${calls.whole}`,
+        ...(parts && exit ? { parts } : {}) };
     },
     async runNamedFiles({ files, runArgv }) {
       calls.named.push(files);
       const result = named(files);
       if (result === "refused") return { refusal: { reason: "the test machine is gone", fix: "" } };
-      return { command: runArgv.join(" "), counts: null, exit: result === "failed" ? 1 : 0, runId: `named-${calls.named.length}` };
+      const failedFiles = Array.isArray(result) ? result : result === "failed" && !unnamed ? files : [];
+      const exit = failedFiles.length || result === "failed" ? 1 : 0;
+      return { command: runArgv.join(" "), counts: null, exit, runId: `named-${calls.named.length}`, failedFiles };
     }
   };
 }
+
+// 7 Dec 2026: a failed whole run marked every file of its items as failed, though the run's own output showed they
+// passed. Only the files a part's own output names as failed are blamed, each confirmed by its item's own run.
+test("a failed whole run blames only the files its parts' output names, running nothing more", async (t) => {
+  const parts = [{ label: "unit", command: "npm test", exit: 1, runId: "p1", failedFiles: ["tests/console.test.js"] }];
+  const runner = plainRunner({ whole: [1], parts, named: (files) => (files.includes("tests/console.test.js") ? "failed" : "passed") });
+  const f = await built(t, runner);
+  assert.deepEqual(runner.calls.named, [], "the parts named every failure: nothing runs again");
+  assert.deepEqual(f.state().planVerification.failed.map((entry) => [entry.item, entry.failing]), [[1, ["tests/console.test.js"]]]);
+});
+
+test("an item with several files names only the one its run's output says failed", async (t) => {
+  const two = PLAN.replace("Tests: `tests/console.test.js`", "Tests: `tests/console.test.js`, `tests/banner.test.js`");
+  const runner = plainRunner({ whole: [1], named: (files) => (files.includes("tests/console.test.js") ? ["./tests/banner.test.js"] : "passed") });
+  const f = await built(t, runner, two);
+  assert.deepEqual(f.state().planVerification.failed.map((entry) => [entry.item, entry.failing]), [[1, ["tests/banner.test.js"]]]);
+  assert.match(f.sends.at(-1).input.message, /item 1, “Console message”: tests\/banner\.test\.js failed in node --test/u);
+});
+
+test("a run that fails naming no failed file (a setup step, a crash, a time limit) says exactly that, never that a file failed", async (t) => {
+  const parts = [{ label: "unit", command: "npm test", exit: 1, runId: "p1", failedFiles: [] }];
+  const runner = plainRunner({ whole: [1], parts, unnamed: true, named: (files) => (files.includes("tests/console.test.js") ? "failed" : "passed") });
+  const f = await built(t, runner);
+  assert.deepEqual(runner.calls.named, [["tests/console.test.js"], ["tests/credits.test.js"]], "a part that names none suspects every item");
+  assert.deepEqual(f.state().planVerification.failed.map((entry) => [entry.item, entry.failing]), [[1, []]]);
+  const told = f.sends.at(-1).input.message;
+  assert.match(told, /item 1, “Console message”: its tests' run failed without naming a failed test file \(a setup step, a crash or a time limit\)/u);
+  assert.doesNotMatch(told, /console\.test\.js failed/u);
+  const [record] = (await readItemChecks(f.context)).filter((entry) => entry.verificationFailed);
+  assert.match(record.reason, /without naming a failed test file/u);
+});
+
+test("a failure outside every item names the parts that failed and what their output named", async (t) => {
+  const parts = [{ label: "lint", command: "npm run lint", exit: 1, runId: "p1", failedFiles: [] }];
+  const runner = plainRunner({ whole: [1, 0], parts, named: () => "passed" });
+  const f = await built(t, runner);
+  assert.match(f.sends.at(-1).input.message,
+    /The plan's Verification failed \(npm run lint exited 1 without naming a failed test file \(a setup step, a crash or a time limit\), run whole-1\)/u);
+});
 
 // 6 Dec 2026: a host's whole run that failed without naming files failed every item that names tests, and a plan whose
 // items name none passed though its run failed.

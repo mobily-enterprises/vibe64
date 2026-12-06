@@ -141,6 +141,11 @@ What an item's check guarantees:
 - **A test file the plan adds counts as failing before it.** It isn't run
   there: the behaviour it tests didn't exist either. A test file that already
   existed runs there and must fail.
+- **A test file of a part the plan adds counts as failing before it.** When
+  the part that ran the file isn't in the Stack the code before the plan had
+  (by its label or its command), the file isn't run there either: its runner
+  didn't exist. Vibe64's own records prove it: the run on the plan's code
+  shows the part, and the earlier Stack shows it missing.
 - **Every file runs with the part that takes it.** In a project of several
   test parts, each file goes to the part whose runner lists it (or, for go and
   cargo, the part whose runner takes that kind of file), and each part runs
@@ -152,9 +157,9 @@ What an item's check guarantees:
   each built item (proven or not) whose recorded check passed. An item with no
   tests of its own (a refactor) is built but never tested.
 
-What it can't prove: a runner script the plan itself added doesn't exist on
-the code before the plan, so a test file that already existed can't run there,
-and its item says so. The run before the plan reuses the session's installed
+What it can't prove: a part the earlier Stack already had but that can't run
+on the code before the plan (a runner script the plan changed, say) can't run
+a test file that already existed there, and its item says so. The run before the plan reuses the session's installed
 dependencies without changing them; when the base's lockfile differs from the
 session's, the item says "base dependencies differ from the session's". The
 AI never runs the whole test suite while the plan is being implemented: a turn
@@ -164,9 +169,10 @@ No item is the full test suite: Vibe64 runs it once, as the plan's
 Verification, when every item is built and before the plan's Review and Deslop
 (see [The plan's Verification](full-test-suite.md)). An item whose tests fail
 there shows **Built** with the failure named, the plan can't complete until
-they pass, and after the fix only that item's tests run again. When the run
-doesn't say which files failed, Vibe64 runs each item's tests once to find out,
-so only the items whose tests fail are sent back. When every item's tests pass
+they pass, and after the fix only that item's tests run again. An item is sent
+back only for the test files the run's own output names as failed. When a part
+failed without naming one (a setup step, a crash, a time limit), Vibe64 runs
+each other item's tests once to find out. When every item's tests pass
 but the run failed (lint, say), the failure is fixed and the whole run goes
 again. Meanwhile the plan's line reads "Plan: fixing what its Verification
 found", and the whole Verification is refused to the AI: Vibe64 runs it again
