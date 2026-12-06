@@ -904,12 +904,12 @@ test("a staging unit's temporary folder is its own below app/tmp, short enough f
   assert.equal(stagingUnitTemporaryFolder("/area/app", "vibe64-staging-test-shop-0123456789ab.service"), "/area/app/tmp/01234567");
   assert.throws(() => stagingUnitTemporaryFolder("/area/app", "vibe64-staging-test-shop-1.service"), /no staging unit name/u);
   const appRoot = stagingAccountIdentity({ username: daemonUser("acmeplaces") }, "shop-sandboxes",
-    { areaRoot: "/var/lib/vibe64-staging" }).appRoot;
+    { areaRoot: "/host-staging/area-root" }).appRoot;
   const folder = stagingUnitTemporaryFolder(appRoot, "vibe64-staging-acmeplaces-shop-sandboxes-0123456789ab.service");
   assert.equal(folder.length - appRoot.length, "/tmp/01234567".length);
   // A sandbox's socket: …/mbd-<pid>-<random>/io/gateway.sock, with the largest Linux pid and 8 random characters.
   const socket = path.join(folder, `mbd-${2 ** 22}-abcdefgh`, "io", "gateway.sock");
-  assert.equal(socket, "/var/lib/vibe64-staging/acmeplaces/shop-sandboxes/app/tmp/01234567/mbd-4194304-abcdefgh/io/gateway.sock");
+  assert.equal(socket, "/host-staging/area-root/acmeplaces/shop-sandboxes/app/tmp/01234567/mbd-4194304-abcdefgh/io/gateway.sock");
   assert.ok(Buffer.byteLength(socket) <= 107, `${socket} is ${Buffer.byteLength(socket)} bytes`);
 });
 
