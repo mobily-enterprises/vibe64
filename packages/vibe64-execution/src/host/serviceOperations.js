@@ -1,7 +1,7 @@
 // Deployment and managed services: installing, inspecting, stopping and removing their units, their processes
 // without a unit, and a staging service's start.
 
-import { chmodSync, closeSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import { chmodSync, closeSync, lstatSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
@@ -52,6 +52,7 @@ import {
   assertValidStagingUnitName,
   assertValidManagedServiceProcessModel,
   assertValidManagedServiceUnitName,
+  STAGING_UNIT_TEMPORARY_KEY,
   stagingUnitFile,
   managedServiceFolder,
   managedServiceUnit,
@@ -573,6 +574,26 @@ function relinkSystemdUnits({
   }
 }
 
+// A staging temporary folder as its unit's start leaves it: a real folder, exactly 0700 (a folder made below a setgid
+// parent would otherwise keep its setgid bit and share its group), emptied of every entry but those `keep` names, or
+// left as it is unless `empty`. Something else in its place (a link the application planted) is removed, never followed.
+// What cannot be removed (in a folder it made read-only, as Go's module downloads are) is said in the unit's log and
+// never stops the start.
+function stagingTemporaryFolder(folder, { empty = false, keep = () => false } = {}) {
+  const found = lstatSync(folder, { throwIfNoEntry: false });
+  if (found && !found.isDirectory()) rmSync(folder, { force: true });
+  for (const entry of found?.isDirectory() && empty ? readdirSync(folder, { withFileTypes: true }) : []) {
+    if (entry.isDirectory() && keep(entry.name)) continue;
+    try {
+      rmSync(path.join(folder, entry.name), { force: true, recursive: true });
+    } catch (error) {
+      process.stderr.write(`Vibe64 left what remains in the staging service's temporary folder ${folder}: ${error.message}\n`);
+    }
+  }
+  makeDirectory(folder, 0o700);
+  chmodSync(folder, 0o700);
+}
+
 // A staging service loads its environment as its own user at every start, so
 // neither root nor systemd on root's behalf reads a file whose path that user
 // controls. The start script then replaces this process, so nothing else stays
@@ -585,22 +606,20 @@ function runStagingUnit(environmentFile = "", startScript = "") {
   }
   assertStagingAreaNosuid(process.cwd());
   const env = { ...process.env, ...readEnvironmentFile(environmentFile) };
-  // The unit's own temporary folder, beside the account's home in its area, made afresh as a private /tmp is at
-  // each start: whatever the application left there goes, a link it planted removed, never followed. A unit that
-  // names another TMPDIR (one installed before, with TMPDIR=/tmp) starts as it did.
+  // The unit's own temporary folder, app/tmp/<its key>, beside the account's home in its area, made afresh as a private
+  // /tmp is at each start: whatever the application left there goes, a link it planted removed, never followed. Only
+  // that folder: app/tmp is made 0700 when missing and never emptied, so another unit's folder (its live sockets) stays.
+  // A unit an earlier release installed names app/tmp itself: its start empties app/tmp but skips every unit's folder.
+  // A unit that names another TMPDIR (one installed before, with TMPDIR=/tmp) starts as it did.
   const home = process.env.HOME || "";
   const app = path.dirname(home);
-  const temporaryFolder = path.join(app, "tmp");
+  const shared = path.join(app, "tmp");
+  const temporaryFolder = process.env.TMPDIR || "";
+  const ownFolder = path.dirname(temporaryFolder) === shared && STAGING_UNIT_TEMPORARY_KEY.test(path.basename(temporaryFolder));
   if (path.isAbsolute(home) && path.normalize(home) === home && path.basename(home) === "home" &&
-    path.basename(app) === "app" && process.env.TMPDIR === temporaryFolder) {
-    try {
-      rmSync(temporaryFolder, { force: true, recursive: true });
-    } catch (error) {
-      // A file it cannot remove (in a folder it made read-only, as Go's module downloads are) never stops the start.
-      process.stderr.write(`Vibe64 left what remains in the staging service's temporary folder ${temporaryFolder}: ${error.message}\n`);
-    }
-    // Exactly 0700: a folder made below a setgid parent would otherwise keep its setgid bit and share its group.
-    if (makeDirectory(temporaryFolder, 0o700)) chmodSync(temporaryFolder, 0o700);
+    path.basename(app) === "app" && (ownFolder || temporaryFolder === shared)) {
+    stagingTemporaryFolder(shared, { empty: !ownFolder, keep: (name) => STAGING_UNIT_TEMPORARY_KEY.test(name) });
+    if (ownFolder) stagingTemporaryFolder(temporaryFolder, { empty: true });
     env.JAVA_TOOL_OPTIONS = javaTemporaryOptions(env);
   }
   process.execve(startScript, [startScript], env);

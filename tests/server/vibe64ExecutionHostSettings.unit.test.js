@@ -384,6 +384,8 @@ test("a new person never gets a home that is already there: no account is made, 
   // Another account's folder, with its files; a link to a folder elsewhere; a file.
   await mkdir(path.join(homes, "geoff"), { mode: 0o700 });
   await writeFile(path.join(homes, "geoff", "notes.txt"), "someone else's");
+  // Its mode as made: below a setgid temporary folder (a Vibe64 session's) it keeps that bit, which the helper never changes.
+  const geoffMode = (await stat(path.join(homes, "geoff"))).mode & 0o7777;
   await writeFile(path.join(elsewhere, "secret.txt"), "not geoff's");
   await symlink(elsewhere, path.join(homes, "dora"));
   await writeFile(path.join(homes, "sam"), "a file");
@@ -397,7 +399,7 @@ test("a new person never gets a home that is already there: no account is made, 
   }
   assert.deepEqual(ran, [], "no account was made");
   assert.deepEqual(await readdir(path.join(homes, "geoff")), ["notes.txt"], "the folder stays exactly as it was");
-  assert.equal((await stat(path.join(homes, "geoff"))).mode & 0o7777, 0o700);
+  assert.equal((await stat(path.join(homes, "geoff"))).mode & 0o7777, geoffMode);
   assert.deepEqual(await readdir(elsewhere), ["secret.txt"], "a link is never followed");
   assert.equal(await readFile(path.join(homes, "sam"), "utf8"), "a file");
 

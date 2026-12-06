@@ -311,6 +311,23 @@ function serviceEnvironmentLines({ runtimePackRoot = "", servicePath = "" } = {}
   ];
 }
 
+// A staging unit's own temporary folder: app/tmp/<the first 8 of its name's key>, so each unit of a multi-service
+// release has its own, which only its own start empties (runStagingUnit). Sockets live below it, and a socket's path
+// holds at most 107 bytes, so the folder adds only 13 to the app root; installing a unit whose folder another unit of
+// the same application already has is refused (assertStagingUnitClaim).
+const STAGING_UNIT_KEY = /-([a-f0-9]{12})\.service$/u;
+const STAGING_UNIT_TEMPORARY_KEY = /^[a-f0-9]{8}$/u;
+
+function stagingUnitTemporaryKey(unitName = "") {
+  const key = STAGING_UNIT_KEY.exec(String(unitName))?.[1];
+  if (!key) throw new Error(`${unitName} is no staging unit name: it ends with its 12-character key.`);
+  return key.slice(0, 8);
+}
+
+function stagingUnitTemporaryFolder(appRoot = "", unitName = "") {
+  return path.join(appRoot, "tmp", stagingUnitTemporaryKey(unitName));
+}
+
 function stagingUnitFile({
   environmentFile = "",
   helperPath = "",
@@ -350,8 +367,9 @@ function stagingUnitFile({
     `WorkingDirectory=${systemdUnitSafeValue(workingDirectory)}`,
     ...serviceEnvironmentLines({ runtimePackRoot, servicePath }),
     // Its own temporary folder in its area, beside its home: /tmp, its private one included, may be noexec, so tools
-    // that start programs they unpack there would fail. runStagingUnit makes it afresh at every start.
-    `Environment=TMPDIR=${systemdUnitSafeValue(path.join(user.stagingAccount.appRoot, "tmp"))}`,
+    // that start programs they unpack there would fail. runStagingUnit makes it afresh at every start, and no other
+    // unit's start touches it.
+    `Environment=TMPDIR=${systemdUnitSafeValue(stagingUnitTemporaryFolder(user.stagingAccount.appRoot, unitName))}`,
     // The service's own user loads its environment at every start; see runStagingUnit.
     `ExecStart=${NO_NEW_PRIVILEGES_COMMAND.join(" ")} ${systemdUnitSafeValue(helperPath)} run-staging-unit "${systemdUnitSafeValue(environmentFile)}" "${systemdUnitSafeValue(startScript)}"`,
     "Restart=always",
@@ -420,7 +438,10 @@ export {
   assertValidStagingUnitName,
   assertValidManagedServiceProcessModel,
   assertValidManagedServiceUnitName,
+  STAGING_UNIT_TEMPORARY_KEY,
   stagingUnitFile,
+  stagingUnitTemporaryFolder,
+  stagingUnitTemporaryKey,
   managedServiceFolder,
   managedServiceUnit,
   managedSystemdUnitPath,

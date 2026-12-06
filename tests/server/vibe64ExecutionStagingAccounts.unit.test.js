@@ -33,7 +33,8 @@ import {
   HOST_PROVIDER_RUNTIME_LINE,
   stagingSandboxLines,
   assertValidStagingUnitName,
-  stagingUnitFile
+  stagingUnitFile,
+  stagingUnitTemporaryFolder
 } from "../../packages/vibe64-execution/src/host/systemdUnits.js";
 import { execHelperSource } from "../fixtures/execHelperSource.js";
 
@@ -746,7 +747,7 @@ test("a staging service unit runs as its application in its sandbox, listening o
   const unit = (loopbackPort) => stagingUnitFile({
     environmentFile: "/area/handover/r1/environment", helperPath: "/helper/vibe64-exec-helper", loopbackPort,
     owner: { username: daemonUser("test") }, requiredUnits: ["vibe64-managed-test-mariadb.service"], servicePath: "/packs/bin:/usr/bin",
-    startScript: "/area/handover/r1/start.sh", unitName: "vibe64-staging-test-shop-1.service", user,
+    startScript: "/area/handover/r1/start.sh", unitName: "vibe64-staging-test-shop-0123456789ab.service", user,
     workingDirectory: "/area/app/releases/r1/workspace"
   });
   const lines = unit(4100).split("\n");
@@ -755,7 +756,7 @@ test("a staging service unit runs as its application in its sandbox, listening o
     "NoNewPrivileges=yes", "PrivateTmp=yes", "ProtectSystem=strict", "ReadWritePaths=/area/app /area/database",
     "ProtectHome=yes", "ProtectProc=invisible", "RestrictNamespaces=yes", "CapabilityBoundingSet=",
     `InaccessiblePaths=${HOST_SETTINGS_ROOT}`, "SocketBindAllow=tcp:4100", "SocketBindAllow=udp", "SocketBindDeny=any",
-    "Environment=PATH=/packs/bin:/usr/bin", "Environment=TMPDIR=/area/app/tmp", "PrivateDevices=yes", "PrivateIPC=yes", "TemporaryFileSystem=/dev/shm:mode=1777,nosuid,nodev",
+    "Environment=PATH=/packs/bin:/usr/bin", "Environment=TMPDIR=/area/app/tmp/01234567", "PrivateDevices=yes", "PrivateIPC=yes", "TemporaryFileSystem=/dev/shm:mode=1777,nosuid,nodev",
     "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK", "SystemCallArchitectures=native",
     "SystemCallFilter=@system-service", "SystemCallErrorNumber=EPERM",
     "WorkingDirectory=/area/app/releases/r1/workspace", "Requires=vibe64-managed-test-mariadb.service",
@@ -816,7 +817,7 @@ test("a release's sandbox allowances add only what each names to its application
   const unit = stagingUnitFile({
     environmentFile: "/area/handover/r1/environment", helperPath: "/helper/vibe64-exec-helper", loopbackPort: 4100,
     owner: { username: daemonUser("test") }, sandboxAllowances: ["fuse", "gvisor"], servicePath: "/usr/bin",
-    startScript: "/area/handover/r1/start.sh", unitName: "vibe64-staging-test-shop-1.service", user,
+    startScript: "/area/handover/r1/start.sh", unitName: "vibe64-staging-test-shop-0123456789ab.service", user,
     workingDirectory: "/area/app/releases/r1/workspace"
   }).split("\n");
   for (const line of ["DeviceAllow=/dev/fuse rw", "BindPaths=/dev/fuse", "RestrictNamespaces=user mnt pid ipc uts net",
@@ -896,6 +897,22 @@ test("a daemon names, stops, removes and reads only its own workspace's staging 
     /unsafe staging unit name/u, "only a workspace daemon has staging units");
 });
 
+// Each unit of a multi-service release has its own temporary folder, app/tmp/<first 8 of its key>, so one service's
+// start never empties another's (Mercbot Online's web start wiped its computers unit's socket folder). Sockets live
+// below it, and a socket's path holds at most 107 bytes: the folder adds 13 to the app root, no more.
+test("a staging unit's temporary folder is its own below app/tmp, short enough for sockets below it", () => {
+  assert.equal(stagingUnitTemporaryFolder("/area/app", "vibe64-staging-test-shop-0123456789ab.service"), "/area/app/tmp/01234567");
+  assert.throws(() => stagingUnitTemporaryFolder("/area/app", "vibe64-staging-test-shop-1.service"), /no staging unit name/u);
+  const appRoot = stagingAccountIdentity({ username: daemonUser("mercmobily") }, "mercbot-online",
+    { areaRoot: "/var/lib/vibe64-staging" }).appRoot;
+  const folder = stagingUnitTemporaryFolder(appRoot, "vibe64-staging-mercmobily-mercbot-online-0123456789ab.service");
+  assert.equal(folder.length - appRoot.length, "/tmp/01234567".length);
+  // Mercbot's sandbox: …/mbd-<pid>-<random>/io/gateway.sock, with the largest Linux pid and 8 random characters.
+  const socket = path.join(folder, `mbd-${2 ** 22}-abcdefgh`, "io", "gateway.sock");
+  assert.equal(socket, "/var/lib/vibe64-staging/mercmobily/mercbot-online/app/tmp/01234567/mbd-4194304-abcdefgh/io/gateway.sock");
+  assert.ok(Buffer.byteLength(socket) <= 107, `${socket} is ${Buffer.byteLength(socket)} bytes`);
+});
+
 test("a staging unit is its application's own, named for its project, on a port no other staging unit claims", async (t) => {
   const unitRoot = await mkdtemp(path.join(os.tmpdir(), "v64-release-units-"));
   t.after(() => rm(unitRoot, { force: true, recursive: true }));
@@ -923,6 +940,11 @@ test("a staging unit is its application's own, named for its project, on a port 
   assert.throws(() => claim(shop, shopUnit, 4101), /belongs to another account/u);
   await writeFile(path.join(unitRoot, shopUnit), unitFor(shop, 4101), { mode: 0o644 });
   claim(shop, shopUnit, 4101);
+  // Each unit's temporary folder is named by the first 8 of its key: another unit of the same application whose
+  // folder would be the same is refused, so two units never share one. Another application's units have their own area.
+  const sharing = "vibe64-staging-test-my-shop-333333339999.service";
+  assert.throws(() => claim(shop, sharing, 4102), /would share its temporary folder with vibe64-staging-test-my-shop-333333333333\.service/u);
+  claim(books, "vibe64-staging-test-books-333333330000.service", 4103);
   // Only unit files root alone may change count.
   await chmod(path.join(unitRoot, shopUnit), 0o666);
   assert.throws(() => claim(shop, shopUnit, 4101), { code: "EVIBE64UNSAFEFILE" });

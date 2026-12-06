@@ -54,6 +54,7 @@ import {
   writeRegistration
 } from "./personRegistry.js";
 import { removeStagingAccess, STAGING_LOGIN_SHELL, stagingAccessGranted, stagingLoginShells } from "./stagingAccess.js";
+import { stagingUnitTemporaryKey } from "./systemdUnits.js";
 import { helperAccountDatabase, helperAccountNumberOptions, helperSystemdUnitRoot } from "./hostSettings.js";
 import { STAGING_SANDBOX_ALLOWANCES } from "./systemdUnits.js";
 import { stagingAreaRoot } from "./workspaceHiddenFolders.js";
@@ -687,13 +688,21 @@ function assertStagingUnitClaim({ loopbackPort = 0, owner = {}, unitName = "", u
   if (!project || !new RegExp(`^vibe64-staging-${workspace}-${project}-[a-f0-9]{12}\\.service$`, "u").test(unitName)) {
     throw new Error(`Staging service ${unitName} is not named for application ${user.username}'s project.`);
   }
+  const temporaryKey = stagingUnitTemporaryKey(unitName);
   for (const { lines, name } of installedStagingUnits({ unitRoot, unitUid, workspace })) {
     if (name === unitName) {
       if (!lines.includes(`User=${user.username}`)) {
         throw new Error(`Staging service ${unitName} belongs to another account.`);
       }
-    } else if (lines.includes(`SocketBindAllow=tcp:${loopbackPort}`)) {
+      continue;
+    }
+    if (lines.includes(`SocketBindAllow=tcp:${loopbackPort}`)) {
       throw new Error(`Port ${loopbackPort} belongs to another staging service.`);
+    }
+    // Two units of one application never share a temporary folder: one's start would empty the other's.
+    if (lines.includes(`User=${user.username}`) && name.startsWith(`vibe64-staging-${workspace}-`) &&
+        /-[a-f0-9]{12}\.service$/u.test(name) && stagingUnitTemporaryKey(name) === temporaryKey) {
+      throw new Error(`Staging service ${unitName} would share its temporary folder with ${name}. Rename one of the two services.`);
     }
   }
 }

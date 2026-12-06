@@ -1126,7 +1126,7 @@ test("a staging service unit loads its environment as its user, then becomes its
   const unit = stagingUnitFile({
     environmentFile: "/handover/r1/environment", helperPath: "/helper/vibe64-exec-helper", loopbackPort: 4100,
     owner: { username: daemonUser("test") }, requiredUnits: [], servicePath: "/usr/bin:/bin", startScript: "/handover/r1/start.sh",
-    unitName: "vibe64-staging-test.service",
+    unitName: "vibe64-staging-test-shop-0123456789ab.service",
     user: { stagingAccount: { appRoot: "/area/app", databaseRoot: "/area/database" }, username: `${STAGING_ACCOUNT_USERNAME_PREFIX}0123456789ab` },
     workingDirectory: "/area/app/releases/r1/workspace"
   });
@@ -1236,6 +1236,80 @@ test("a staging service starts with its own temporary folder made afresh, and a 
   }
 });
 
+
+// Every unit of a multi-service release has its own folder below the application's app/tmp, and only its own start
+// empties it: Mercbot Online's web start wiped the computers unit's socket folder, and its bots' sandboxes keep their
+// state and io sockets there too. app/tmp itself is made 0700 and never emptied by a unit's start.
+test("a staging unit's start empties only its own temporary folder, never another unit's", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "v64-staging-units-"));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const app = path.join(root, "area", "app");
+  const shared = path.join(app, "tmp");
+  const web = path.join(shared, "0a1b2c3d");
+  const computers = path.join(shared, "4e5f6a7b");
+  const elsewhere = path.join(root, "elsewhere");
+  await mkdir(path.join(app, "home"), { recursive: true });
+  await mkdir(elsewhere);
+  await writeFile(path.join(elsewhere, "kept"), "kept");
+  const environmentFile = path.join(root, "environment");
+  const startScript = path.join(root, "start.sh");
+  await writeFile(environmentFile, "", { mode: 0o600 });
+  await writeFile(startScript, '#!/bin/sh\nprintf "%s|%s" "$TMPDIR" "$JAVA_TOOL_OPTIONS"\n', { mode: 0o700 });
+  const start = async (TMPDIR) => {
+    const child = spawn(process.execPath, [new URL(HELPER_SOURCE_URL).pathname, "run-staging-unit", environmentFile, startScript], {
+      cwd: "/dev/shm", env: { HOME: path.join(app, "home"), PATH: "/usr/bin:/bin", TMPDIR }, stdio: ["ignore", "pipe", "pipe"]
+    });
+    let output = "";
+    let errors = "";
+    child.stdout.on("data", (chunk) => { output += chunk; });
+    child.stderr.on("data", (chunk) => { errors += chunk; });
+    assert.equal(await new Promise((resolve) => child.once("close", resolve)), 0, errors);
+    return output;
+  };
+
+  // The first start makes app/tmp, 0700, and its own folder in it.
+  assert.equal(await start(computers), `${computers}|-Djava.io.tmpdir=${computers} -Djna.tmpdir=${computers}`);
+  assert.equal((await stat(shared)).mode & 0o7777, 0o700);
+  assert.equal((await stat(computers)).mode & 0o7777, 0o700);
+  await mkdir(path.join(computers, "mbd-42-abcdefgh", "io"), { recursive: true });
+  await writeFile(path.join(computers, "mbd-42-abcdefgh", "io", "gateway.sock"), "live");
+  await writeFile(path.join(shared, "a-shell-file"), "kept");
+
+  // Another unit's start makes and empties only its own folder.
+  await mkdir(web);
+  await writeFile(path.join(web, "left"), "old");
+  assert.equal(await start(web), `${web}|-Djava.io.tmpdir=${web} -Djna.tmpdir=${web}`);
+  assert.deepEqual(await readdir(web), []);
+  assert.deepEqual(await readdir(path.join(computers, "mbd-42-abcdefgh", "io")), ["gateway.sock"], "the computers unit's socket stays");
+  assert.ok((await readdir(shared)).includes("a-shell-file"), "app/tmp itself is never emptied");
+
+  // Its own start empties its own folder.
+  assert.equal(await start(computers), `${computers}|-Djava.io.tmpdir=${computers} -Djna.tmpdir=${computers}`);
+  assert.deepEqual(await readdir(computers), []);
+
+  // app/tmp replaced by a link: the link goes, never what it names, and a real 0700 folder takes its place.
+  await rm(shared, { recursive: true });
+  await symlink(elsewhere, shared);
+  assert.equal(await start(web), `${web}|-Djava.io.tmpdir=${web} -Djna.tmpdir=${web}`);
+  assert.equal((await lstat(shared)).isDirectory(), true);
+  assert.deepEqual(await readdir(elsewhere), ["kept"]);
+
+  // A unit an earlier release installed, whose TMPDIR is app/tmp itself, still empties it, but never a unit's folder.
+  await mkdir(computers, { recursive: true });
+  await writeFile(path.join(computers, "live"), "live");
+  await writeFile(path.join(shared, "stale"), "old");
+  assert.equal(await start(shared), `${shared}|-Djava.io.tmpdir=${shared} -Djna.tmpdir=${shared}`);
+  assert.deepEqual((await readdir(shared)).sort(), ["0a1b2c3d", "4e5f6a7b"]);
+  assert.deepEqual(await readdir(computers), ["live"]);
+
+  // A TMPDIR that is no unit's folder below app/tmp starts as it is, emptied by nobody.
+  for (const other of [path.join(shared, "0A1B2C3D"), path.join(shared, "0a1b2c3"), path.join(computers, "deeper")]) {
+    await mkdir(other, { recursive: true });
+    await writeFile(path.join(other, "kept-too"), "kept");
+    assert.equal(await start(other), `${other}|`, other);
+    assert.ok((await readdir(other)).includes("kept-too"), other);
+  }
+});
 
 // The daemon's private state (the editor's Production Env and the key that seals it) is hidden from every execution
 // and managed service the helper starts for the daemon or a person: an agent, a terminal or a Preview runs as the

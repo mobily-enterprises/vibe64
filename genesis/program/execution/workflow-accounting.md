@@ -406,7 +406,18 @@ profile that does is refused.
 The exec helper gives every command but a staging account's the workspace's
 temporary folder as `TMPDIR`, and a staging account's its own temporary
 folder, `app/tmp` in its area beside its home
-(`packages/vibe64-execution/src/host/commandEnvironment.js`), and, because a
+(`packages/vibe64-execution/src/host/commandEnvironment.js`). Each staging
+unit has a folder of its own below it, `app/tmp/<the first 8 of its name's
+key>` (`stagingUnitTemporaryFolder` in `systemdUnits.js`), so the services of
+a multi-service release never share one: a unit's start (`runStagingUnit` in
+`serviceOperations.js`) makes `app/tmp` a real 0700 folder without emptying
+it, then empties and remakes only its own, and installing a unit whose folder
+another unit of the same application already has is refused
+(`assertStagingUnitClaim`). The folder adds 13 bytes to the app root, leaving
+room for sockets below it, whose paths hold at most 107. A unit an earlier
+release installed, whose `TMPDIR` is `app/tmp` itself, still empties it but
+skips every unit's folder. A staging login and `staging-enter` take the
+running unit's own folder from its unit file. And, because a
 JVM ignores `TMPDIR`, every command `JAVA_TOOL_OPTIONS` starting with
 `-Djava.io.tmpdir` and `-Djna.tmpdir` set to it (`javaTemporaryOptions`): the
 native libraries SQLite's JDBC driver, Netty, Jansi and JNA unpack would

@@ -298,7 +298,7 @@ test("a staging login finds the account's own staging unit as root installed it,
     path: "/opt/vibe64/runtime-packs/node26/bin:/usr/bin:/bin",
     runtimePackRoot: "",
     startScript: "/var/lib/vibe64-staging/test/shop/handover/r2/start.sh",
-    tmpdir: "/var/lib/vibe64-staging/test/shop/app/tmp",
+    tmpdir: "/var/lib/vibe64-staging/test/shop/app/tmp/bbbbbbbb",
     workingDirectory: "/var/lib/vibe64-staging/test/shop/app/releases/r2/workspace"
   });
   // With none running, the last of its own; another account's unit is never its.
@@ -340,7 +340,8 @@ test("a staging login and staging-enter run with the runtime pack folder the ser
 // /tmp may be noexec (mobilynet's is), so the service runs with its own temporary folder in its area, which its unit
 // names; a login and staging-enter take it from there as they take its PATH, and tell a JVM, which ignores TMPDIR.
 test("a staging login and staging-enter run with the temporary folder the service's unit names", async (t) => {
-  const folder = "/var/lib/vibe64-staging/test/shop/app/tmp";
+  // The unit's own folder below app/tmp, as its service has it.
+  const folder = "/var/lib/vibe64-staging/test/shop/app/tmp/01234567";
   const jvm = `-Djava.io.tmpdir=${folder} -Djna.tmpdir=${folder}`;
   const unit = runningStagingUnit(ACCOUNT, { isActive: () => true, units: () => [stagingUnitLines()] });
   assert.equal(unit.tmpdir, folder);
