@@ -179,10 +179,10 @@
     "ws": "^8.20.1"
   },
   "devDependencies": {
-    "@jskit-ai/agent-docs": "0.1.423",
-    "@jskit-ai/auth-web": "0.2.95",
+    "@jskit-ai/agent-docs": "0.1.425",
+    "@jskit-ai/auth-web": "0.2.96",
     "@jskit-ai/config-eslint": "0.1.259",
-    "@jskit-ai/jskit-catalog": "0.2.175",
+    "@jskit-ai/jskit-catalog": "0.2.177",
     "@jskit-ai/release": "0.1.22",
     "@playwright/test": "1.61.1",
     "@typescript-eslint/eslint-plugin": "8.72.2",

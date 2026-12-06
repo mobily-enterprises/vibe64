@@ -133,7 +133,7 @@
     }
   },
   "dependencies": {
-    "@jskit-ai/jskit-catalog": "0.2.175",
+    "@jskit-ai/jskit-catalog": "0.2.177",
     "@jskit-ai/kernel": "0.2.51",
     "@jskit-ai/uploads-runtime": "0.2.51",
     "@local/vibe64-core": "0.1.0",
