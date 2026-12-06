@@ -29,13 +29,17 @@ Select the checklist button (**Passes**) in the row under the main chat's
 message box. On a phone the list opens as a sheet from the bottom of the
 screen; on a wider screen it opens above the button.
 
-The list is compact: one line per pass, with a tick, its name and when it was
-last completed in this project, with the number of commits since then (**Last:
+The list is compact: one line per pass, in the order passes run (Genesis's
+Master pass order: **Review**, **Test pass**, **Security pass**, **Data pass**,
+**Quality pass**, **Speed pass**, **User experience pass**, **UI pass**,
+**Deslop**), with a tick, its name and when it was last completed in this project, with the number of commits since then (**Last:
 10 Nov · 12 commits since**), or **Never completed**, then its info button. The
 info button (**About Deslop**, say) opens the pass's description, and why it
 can't run when it can't. Genesis keeps the date: it records it when the pass
 completes, in the project's own files, so it travels with the project and
-counts passes completed in any session.
+counts passes completed in any session. After them, under **One-off passes**,
+come the passes Genesis runs only when you name them, **Visual identity** and
+the **UI masterclass pass**: each line has its own **Run** instead of a tick.
 
 ## Run passes
 
@@ -66,11 +70,11 @@ selected send a message such as **Run Security pass, Data pass and Deslop since
 their last completed run.**, and the passes run one after another, in Genesis's
 order, each to the end before the next, in one request of their own.
 
-**Visual identity** and the **UI masterclass pass** run only on their own: select
-one alone and **Run** it. Selected with other passes, the bar says **UI
-masterclass pass runs only on its own: select it alone to run it.**, and Run is
-unavailable (their info says **Runs only when you ask for it by name, on its
-own: never with other passes.**).
+**Visual identity** and the **UI masterclass pass** run only on their own, from
+their line under **One-off passes**: its **Run** opens the same dialog for that
+pass alone, and leaves your selection as it is. They are never selected, and
+the bar's tick leaves them out (their info says **Runs only when you ask for it
+by name, on its own: never with other passes.**).
 
 When the project has connected repositories (**Project settings → Connected
 repositories**), every run covers this session's own copies of them too, at

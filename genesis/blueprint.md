@@ -1739,8 +1739,8 @@ Passes improve the app one concern at a time, and only when the person starts
 them: no pass ever runs by itself, after a plan, at a turn's end or on Save. A
 finished plan's Review and Deslop (see Plans) is the plan's own step, not a run
 from this list. Main chat's Passes list is compact: one line per pass Genesis
-offers (Deslop, the UI pass, Review, and others such as visual identity, quality
-and data) with when it was last completed in the project, a tick and an info
+offers (Review, Deslop, the UI pass and others such as quality and data), in the
+order passes run, with when it was last completed in the project, a tick and an info
 button that opens the pass's description and why it can't run. People select
 passes as they select emails, a line or its tick, with one tick that selects or
 clears them all, and one Run for those selected. Run asks one thing: since each
@@ -1755,7 +1755,8 @@ runs count. A project whose own Genesis is too old to run a pass sees why and
 the update that fixes it, instead of that pass's runs. A pass Genesis runs only
 when a person names it, the Visual identity (which decides the app's look once)
 and the UI masterclass pass, is never suggested and never runs with other
-passes; it runs selected alone or from a message that names it.
+passes: it is listed apart, under One-off passes, with its own Run instead of a
+tick, or runs from a message that names it.
 
 Review and Deslop show Mark done only when the server proves that a finished
 plan's Review and Deslop covered exactly what Genesis's own run since their last

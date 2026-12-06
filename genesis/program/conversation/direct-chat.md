@@ -2308,9 +2308,9 @@ A pass Genesis runs only when a person names it (`passRunsOnlyWhenNamed` in
 Visual identity and the UI masterclass pass, or `first-version`, as a Genesis up
 to 1.10.41 does the Visual identity) says **Runs only when you ask for it by
 name, on its own: never with other passes.** behind its info button. It is never
-suggested, Select all leaves it out, selected with other passes the bar says it
-runs only on its own and Run is unavailable, and named without a run it reads
-the whole app. A role resolves to a live, available
+suggested, it is listed under **One-off passes** after the regular passes, never
+selected (no tick; Select all leaves it out), with its own Run that opens the run
+dialog for it alone, and named without a run it reads the whole app. A role resolves to a live, available
 selection through the owner's setup, independently of the last native engine;
 main chat runs in the Senior's tool.
 The mode menu consumes the session's access decisions, including their loading,
@@ -6381,11 +6381,14 @@ shows that error with Retry instead of an empty list.
 Each run is Genesis's: an `id`, a `label` such as `Whole app` or `Since last
 completed (abc1234, 42 commits)`, and the `request` it sends. Genesis decides
 which runs a pass has, what each covers and that only those requests record the
-pass. The list (`Vibe64PassesMenu`) is compact: one line per pass with a tick, its
+pass. The list (`Vibe64PassesMenu`, `groups`) is compact: the regular passes in the order
+they run (Genesis's Master pass order, `order`, as Run runs them), then the passes it runs
+only when named under **One-off passes**, by `passRunsOnlyWhenNamed`, never by title. One line per pass with a tick (a
+one-off pass has its own Run instead), its
 title, when it last completed and an info button that opens its description (and
 why it can't run, or that it runs only when named); nothing on the line wraps.
 Passes are selected as emails are: the tick or the line (`toggle`); a pass with no
-run can't be. The bar above the list keeps one line: its tick selects every pass
+run, or a one-off pass, can't be. The bar above the list keeps one line: its tick selects every pass
 of Genesis's order when none is selected and clears the selection otherwise
 (`toggleAll`), then `N selected` and Run. Run opens a dialog with two choices:
 **Since it last ran**, the default, and **The full codebase**. One pass sends its

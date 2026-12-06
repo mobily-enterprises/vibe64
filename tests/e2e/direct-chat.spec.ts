@@ -3166,9 +3166,16 @@ for (const width of [390, 1280]) {
         expect((await row.boundingBox())!.height, await row.innerText()).toBeLessThanOrEqual(56);
         expect(await row.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       }
-      await expect(list.getByRole("checkbox")).toHaveCount(passes.length + 1);
+      // The regular passes in the order they run, each with a tick; then One-off passes, each with its own Run and no tick.
+      const regular = list.getByRole("list", { name: "Passes to run" });
+      const oneOff = list.getByRole("list", { name: "One-off passes" });
+      await expect(regular.locator(".vibe64-passes__name")).toHaveText(["Review", "Test pass", "Security pass", "Data pass",
+        "Quality pass", "Speed pass", "User experience pass", "UI pass", "Deslop"]);
+      await expect(oneOff.locator(".vibe64-passes__name")).toHaveText(["Visual identity", "UI masterclass pass"]);
+      await expect(list.getByRole("checkbox")).toHaveCount(passes.length - 1);
       await expect(list.getByText(/After a plan|Deeply|\bDeep\b|Run several/u)).toHaveCount(0);
-      await expect(list.locator(".vibe64-passes__list").getByRole("button", { name: /^Run /u })).toHaveCount(0);
+      await expect(regular.getByRole("button", { name: /^Run /u })).toHaveCount(0);
+      await expect(oneOff.getByRole("button", { name: /^Run /u })).toHaveCount(2);
       // The suggestion heads the list, with Later and Dismiss.
       const suggestion = list.locator(".vibe64-passes__suggestion");
       await expect(suggestion).toContainText("Quality pass is due");
@@ -3188,9 +3195,9 @@ for (const width of [390, 1280]) {
       await list.getByRole("checkbox", { name: "Select Data pass", exact: true }).check();
       await expect(bar).toContainText("2 selected");
       await expect(bar.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+      // A one-off pass is never selected.
       await list.getByText("UI masterclass pass", { exact: true }).click();
-      await expect(list.getByText("UI masterclass pass runs only on its own: select it alone to run it.", { exact: true })).toBeVisible();
-      await expect(bar.getByRole("button", { name: "Run", exact: true })).toBeDisabled();
+      await expect(bar).toContainText("2 selected");
       await list.getByRole("checkbox", { name: "Select all passes", exact: true }).click();
       await expect(bar).toContainText("Select passes to run");
       await list.getByRole("checkbox", { name: "Select all passes", exact: true }).click();

@@ -265,22 +265,34 @@ it("several selected passes run one after another in Genesis's order; the dialog
   expect(send).not.toHaveBeenCalled();
 });
 
-it("the UI masterclass pass and the Visual identity run only when a person names them: alone, never with others", () => {
+// The owner (6 Dec 2026): the passes Genesis runs only on request are a different kind, so they get a place of their own,
+// and the regular rows show in the order they run (they showed in Genesis's listing order: Deslop, UI pass, Visual
+// identity, Quality pass, …).
+it("the regular passes show in the order they run, then One-off passes: the Visual identity and the UI masterclass pass, run each from its row, never selected", async () => {
   for (const identity of [GENESIS_PASSES.find(({ id }) => id === "identity-pass"), EARLIER_GENESIS_IDENTITY_PASS]) {
     const master = identity.recommend.when === "on-request" ? GENESIS_MASTER_PASS : EARLIER_GENESIS_MASTER_PASS;
     mocks.resource.data.value = { ok: true, master: { passes: master.passes }, markDone: {}, recommendation: "",
       passes: [...listed({ "identity-pass": identity }), { ...GENESIS_UI_MASTERCLASS_PASS, commitsSince: 12, snoozedUntil: "", dismissed: false }] };
-    const { state } = passes();
+    const { state, send } = passes();
     const menu = mount(Vibe64PassesMenu, { passes: state });
-    expect(menu.list.filter(menu.onlyWhenNamed).map(({ id }) => id)).toEqual(["identity-pass", "ui-masterclass-pass"]);
+    expect(menu.groups.map(({ title, passes: rows }) => [title, rows.map(({ id }) => id)])).toEqual([
+      ["", ["review", "test-pass", "security-pass", "data-pass", "quality-pass", "speed-pass", "ux-pass", "ui-pass", "deslop"]],
+      ["One-off passes", ["identity-pass", "ui-masterclass-pass"]]
+    ]);
     expect(menu.ONLY_WHEN_NAMED_NOTE).toBe("Runs only when you ask for it by name, on its own: never with other passes.");
-    for (const id of ["identity-pass", "ui-masterclass-pass"]) {
-      menu.selected = [id];
-      expect(menu.soloNote, "alone it runs").toBe("");
-    }
-    menu.selected = ["review", "ui-masterclass-pass"];
-    expect(menu.soloNote).toBe("UI masterclass pass runs only on its own: select it alone to run it.");
+    // Never in the selection: a line or Select all leaves them out.
+    menu.toggle(menu.groups[1].passes[0]);
+    expect(menu.selected).toEqual([]);
+    menu.toggleAll();
+    expect(menu.selected).toEqual(menu.groups[0].passes.map(({ id }) => id));
     expect(menu.runnable, "Select all runs Genesis's Master pass order, which leaves them out").toEqual(GENESIS_MASTER_PASS.passes);
+    // A row's own Run opens the dialog for that pass alone, and the selection stays as it was.
+    menu.openRun(menu.groups[1].passes[1]);
+    expect([menu.choosing, menu.runTitle, menu.runSubtitle]).toEqual([true, "Run UI masterclass pass", ""]);
+    await menu.runChosen();
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ message: "UI masterclass pass the whole app.", genesisTask: "ui-masterclass-pass" }));
+    expect(menu.selected).toEqual(menu.groups[0].passes.map(({ id }) => id));
+    expect(menu.choosing).toBe(false);
   }
 });
 
