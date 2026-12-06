@@ -9,6 +9,7 @@ import { manageWorkPlan, readDeepRunStatus } from "./assistantWorkPlan.js";
 import { deepRunSources } from "./deepRunSources.js";
 import { coverageCommandSource, createAgentCoverageCommand } from "./readCoverage/agentCoverageCommand.js";
 import { sessionReadCoverage } from "./readCoverage/sessionReadCoverage.js";
+import { createAgentReplyCommand, replyCommandSource } from "./agentReplyCommand.js";
 import { planCommandSource } from "./agentPlanCommand.js";
 import { createAgentRaiseProblemCommand, raiseProblemCommandSource } from "./problemReport/agentRaiseProblemCommand.js";
 import { createAgentSecretCommand, secretCommandSource } from "./secretQuestions/agentSecretCommand.js";
@@ -122,6 +123,7 @@ const commandServers = createSessionCommandServers({
     "/agent-session-command/raise-problem": controlRoute("raiseProblem"),
     "/agent-session-command/secret": controlRoute("manageSecrets"),
     "/agent-session-command/coverage": controlRoute("readSessionCoverage"),
+    "/agent-session-command/reply": controlRoute("replyToSteer"),
     [HELPER_GROUP_ROUTE]: { handle: streamHelperGroup, token: "controlToken" },
     "/agent-session-command/run": {
       handle({ commandService, input, request, response }) {
@@ -498,6 +500,9 @@ function createAgentSessionCommandService({
     })
   });
 
+  // vibe64-helper reply: the AI's answer to a message the person sent while it worked, shown in the chat.
+  const replyToSteer = createAgentReplyCommand({ runInSessionProject, requestTurn, publishSessionChanged });
+
   async function execute(input = {}, context = {}) {
     input.signal?.throwIfAborted();
     const command = decodedCommand(input.commandBase64);
@@ -699,6 +704,7 @@ function createAgentSessionCommandService({
     raiseProblem,
     manageSecrets,
     readSessionCoverage,
+    replyToSteer,
     run,
     summarizeTurnCommands: repeats.summarize,
     helperGroups: helperGroups.listing,
@@ -733,6 +739,7 @@ async function prepareAgentSessionCommand({
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-raise-problem"), raiseProblemCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-secret"), secretCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-coverage"), coverageCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
+    writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-reply"), replyCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-session"), sessionRenameCommandSource(controlFilePath)),
     writeExecutableFileIfChanged(wrapperHostPath(normalizedWrapperHostDir), commandWrapperSource()),
     writeExecutableFileIfChanged(runnerHostPath(normalizedWrapperHostDir), commandRunnerSource()),

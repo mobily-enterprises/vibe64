@@ -532,6 +532,13 @@ and answering model. Auto planning restricts Senior to plan management. Junior
 implements the active plan and records unresolved decisions for the user. Direct Senior and Junior may both edit application files when asked.
 Steering stays with the currently working assistant. Stop ends the turn: the
 next message is a new request, routed afresh, and never joins the stopped turn.
+A message the person (or an orchestrator for them) steers into a running turn is
+answered where they can see it: Vibe64 passes it to the AI with one added line
+asking it to answer with `vibe64-helper reply`, then carry on, for every engine.
+The chat shows that reply as an ordinary message linked to the steered message,
+while all other in-turn text stays folded as progress. The steered message shows
+"Waiting for a reply" until the reply, or a final message after it, answers it,
+so a missed answer is visible. Vibe64's own notes and slash commands ask for none.
 
 Renewing a session keeps its current AI by default, while letting the person
 choose any other connected assistant application, provider, model, and thinking

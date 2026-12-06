@@ -19,6 +19,7 @@ const VIBE64_HELPER_GROUPS = Object.freeze([
   ["github", "GitHub view refresh"],
   ["pages", "Publish, update and list pages everyone on the project can open"],
   ["session", "Session status, Update, Save, setup retry, rename, and listing and messaging project sessions"],
+  ["reply", "Answer a message the person sent while you worked; the chat shows it as your reply"],
   [SERVICES_GROUP_NAME, SERVICES_GROUP_SUMMARY],
   ["plan", "Read and maintain the current plan and archived plans"],
   ["coverage", "Which files this session's agents read in full, partly or not at all, at a commit or in the working tree"],

@@ -60,7 +60,9 @@ desktop and mobile.
   turns after **Continue** always report.
 - **With a plan**: the work is finished when the plan is completed. A plan's
   steps are **Implementation**, **Review and Deslop** and **Completed**. The
-  implementer works every item, in the plan's order, and reports the plan
+  implementer works every item (independent items at the same time; one after
+  another only when one depends on another or they share files, a database or
+  a Preview) and reports the plan
   finished once every item is built; Vibe64 refuses that report while an item
   is still open. Then Vibe64 starts the plan's **Review and Deslop**, one turn
   on Senior (a **Custom** chat's on its own Custom model): it reads the plan's

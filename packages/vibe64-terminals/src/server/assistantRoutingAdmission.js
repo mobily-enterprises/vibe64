@@ -12,6 +12,7 @@ import {
   assistantRunsPlanReview
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantExplicitTask, assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
+import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
 import {
   ASSISTANT_ROUTING_REQUEST_SCHEMA,
   STATE_KEY,
@@ -93,8 +94,8 @@ const heldBefore = (state, input) => state?.messageId !== input.messageId
 
 /**
  * The implementation the plan's Continue goes on with while the person has it paused (the saved request holds it paused,
- * workPlanPausedStep: they stopped an item of the plan they approved, then sent a message, say): the plan's first item
- * not yet built, as Implement plan starts it, on Auto's Junior or the chat's own agent; not in a Custom chat, whose one
+ * workPlanPausedStep: they stopped an item of the plan they approved, then sent a message, say): its items not built
+ * yet, every ready one together, as Implement plan starts them, on Auto's Junior or the chat's own agent; not in a Custom chat, whose one
  * model only reads a plan. Null otherwise: the plan's Continue waits while an item is still open, and never starts a
  * plan the person hasn't approved, which nothing pauses (workPlanAwaitsApproval).
  * @param {boolean} planContinue whether the message is the plan's Continue
@@ -112,14 +113,14 @@ async function pausedImplementation(planContinue, paused, mode, context) {
 /**
  * What the request the plan's Continue sends at a paused implementation (pausedImplementation) asks: the plan's own
  * implementation, at its revision in Auto as Implement plan sends it, while the chat shows the person's Continue.
- * @param {ReturnType<typeof workPlanStep>} step the plan's first item not yet built
+ * @param {ReturnType<typeof workPlanStep>} step the plan's implementation: its progress and the items it is on
  * @param {string} mode the chat's mode
  * @param {{ revision: string }} plan the current plan
  */
 function implementationContinued(step, mode, plan) {
   return {
-    message: `Continue implementing the plan from its first item not yet built, ${workPlanWork(step)}: read Plan and Progress ` +
-      "again and work its remaining items in the plan's order. Preserve completed work and do not reduce scope.",
+    message: `Continue implementing the plan (${workPlanWork(step)}): read Plan and Progress again and work its remaining ` +
+      `items. ${PLAN_ITEMS_TOGETHER} Preserve completed work and do not reduce scope.`,
     displayMessage: "Continue implementing the plan.",
     ...(mode === "auto" ? { planRevision: plan.revision } : {})
   };

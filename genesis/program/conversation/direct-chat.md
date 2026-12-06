@@ -146,7 +146,7 @@ direct chat's implementation turn that ends without reporting is an ordinary
 reply that nothing follows (`afterTurn` in `assistantRoutingOutcomes.js`).
 
 Claude reads a steer only when its running tool call returns, and the steer's
-label asks it to answer there and carry on. JSKIT's native Claude turn owes
+label says the person sent it. JSKIT's native Claude turn owes
 such a message a reply: when its replay arrives while an earlier input of the
 loop has begun and has no result yet, the first text Claude writes after it,
 streamed or in one frame, is an assistant message with that input's identity,
@@ -163,6 +163,26 @@ no phase. A phase-less agent message is progress once another item follows it
 and the turn's answer when it ends the turn, so a long or multi-line one, a
 reply, and any after one of those wait for that next item; none is dropped.
 OpenCode keeps the model's own classification of a mid-turn answer: commentary.
+
+A message the person steers into a running turn (theirs, or an orchestrator's
+for them) asks for an answer they can see, the same for every engine: routing's
+`dispatchRequest` sends it with one added line (`withSteerReplyRequest` in
+`steerReplies.js`) naming its message id and `vibe64-helper reply --to <id>
+"<answer>"`, then telling the AI to carry on, and marks its turn
+`replyRequested`; the chat's bubble keeps the typed words (`displayMessage`).
+Vibe64's own steers (a note, another session's message) and slash commands get
+no line. The reply command (`agentReplyCommand.js`, the session command route
+`/agent-session-command/reply`) records the text in the steered message's own
+turn (`steerReply`: text, time and the AI's turn) in Main chat or a temporary
+chat, at most 4000 characters, one reply per message; it refuses an empty or
+unknown input, a message not steered, one already answered, and, without `--to`,
+a chat whose newest steered message of the current request has its reply. It
+publishes the turn as an upsert (`steer-reply-recorded`), and the history read
+returns it after a reload. Every chat shows the reply as the AI's ordinary
+message linked to the steered one (`turnsWithSteerReplies` in
+`src/lib/vibe64SteerReplies.js`, `Vibe64SteerReplyNote.vue`); every other
+in-turn update stays progress, folded as before. A steered message shows
+**Waiting for a reply** until its reply, or a final message after it, answers it.
 What a finished turn leaves to routing (`afterTurn`, a reported outcome) queues
 for the lock again while such a write holds it, instead of giving up after the
 usual minute; everything else, `reconcile` included, still gives up after it.
@@ -1686,6 +1706,12 @@ sheet, the owner's header chip, title count and Review snackbar.
 
 ## Sources
 
+- `packages/vibe64-terminals/src/server/steerReplies.js`
+- `packages/vibe64-terminals/src/server/agentReplyCommand.js`
+- `src/lib/vibe64SteerReplies.js`
+- `src/components/studio/vibe64-session/Vibe64SteerReplyNote.vue`
+- `tests/server/steerReplies.unit.test.js`
+- `tests/client/vibe64SteerReplies.vitest.js`
 - `packages/vibe64-sessions/src/server/mainChatApprovals.js`
 - `packages/vibe64-sessions/src/server/heldMessages.js`
 - `packages/vibe64-sessions/src/server/heldMessageRecords.js`

@@ -3,6 +3,7 @@ import { parseIntegrationSetupRequest, vibe64AssistantSelectionLabel } from "@lo
 import { learningGuidancePresentation } from "@local/vibe64-training/shared/learning-guidance";
 import { conversationAttribution } from "@/lib/vibe64ConversationAttribution.js";
 import { thinkingMessagesPresentation } from "@/lib/vibe64ThinkingPresentation.js";
+import { turnsWithSteerReplies } from "@/lib/vibe64SteerReplies.js";
 import { turnStopFields, turnStopNoticeText } from "@local/vibe64-terminals/shared/turnStopText";
 
 // How the main chat shows one conversation turn: who answered and through which
@@ -82,8 +83,18 @@ function conversationTurnPresentation(turn) {
   };
 }
 
+/**
+ * A chat's turns as it shows them: each one's presentation, with the replies to messages the person steered into a
+ * running turn shown as the AI's messages linked to them (vibe64SteerReplies.js).
+ * @param {object[]} turns
+ */
+function conversationTurnsPresentation(turns) {
+  return turnsWithSteerReplies(turns).map((turn) => conversationTurnPresentation(turn));
+}
+
 export {
   conversationTurnPresentation,
+  conversationTurnsPresentation,
   turnInterruptionPresentation,
   turnStopPresentation
 };

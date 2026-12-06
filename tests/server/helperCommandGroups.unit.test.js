@@ -23,7 +23,7 @@ import { Vibe64TerminalsFeature } from "../../packages/vibe64-terminals/src/serv
 // output back as it comes, and the caller exits with its status, or runs its own command itself when the host says so.
 // Without a host, vibe64-helper is exactly its own groups.
 
-const PUBLIC_GROUPS = ["preview", "playwright", "env", "staging", "database", "github", "pages", "session", "services",
+const PUBLIC_GROUPS = ["preview", "playwright", "env", "staging", "database", "github", "pages", "session", "reply", "services",
   "plan", "raise-problem", "secret", "training", "spec"];
 // vibe64-helper --help with no host groups.
 const OWN_HELP = `Usage: vibe64-helper <group> [arguments]
@@ -37,6 +37,7 @@ Groups:
   github       GitHub view refresh
   pages        Publish, update and list pages everyone on the project can open
   session      Session status, Update, Save, setup retry, rename, and listing and messaging project sessions
+  reply        Answer a message the person sent while you worked; the chat shows it as your reply
   services     The project's servers: state, logs, restart, stop, start, and its database connections and locks
   plan         Read and maintain the current plan and archived plans
   coverage     Which files this session's agents read in full, partly or not at all, at a commit or in the working tree

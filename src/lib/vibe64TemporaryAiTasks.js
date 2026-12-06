@@ -5,6 +5,7 @@ import { chatTurnsWithRouting } from "@/lib/vibe64ChatDelivery.js";
 import { conversationAttribution } from "@/lib/vibe64ConversationAttribution.js";
 import { turnInterruptionPresentation, turnStopPresentation } from "@/lib/vibe64ConversationPresentation.js";
 import { thinkingMessagesPresentation, usesCommentaryForThinking } from "@/lib/vibe64ThinkingPresentation.js";
+import { turnsWithSteerReplies } from "@/lib/vibe64SteerReplies.js";
 
 // The task fields a temporary conversation saves as its presentation.
 const TEMPORARY_AI_PRESENTATION_FIELDS = Object.freeze(["title", "draft"]);
@@ -81,7 +82,7 @@ function temporaryAiTaskPresentation(task, selected) {
  * @param {{ resend: (id: string) => void, cancel: (id: string) => void, edit: (id: string) => void }} options.actions
  */
 function temporaryAiTranscript(supplied, { routingRequest, working, scrollKey, assistantLabel, emptyMessage, actions }) {
-  const turns = (supplied.conversation.turns || []).map(turn => {
+  const turns = turnsWithSteerReplies(supplied.conversation.turns || []).map(turn => {
     const selection = turn.metadata?.assistantSelection;
     const present = message => {
       if (!message) return [];

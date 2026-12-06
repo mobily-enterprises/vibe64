@@ -44,6 +44,7 @@ import { agents, controllerHarness, providerDefinition } from "../fixtures/openc
 import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
 import process from "node:process";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
+import { steerReplyLine, withSteerReplyRequest } from "../../packages/vibe64-terminals/src/server/steerReplies.js";
 
 // The server configures the Studio project context before any feature reads it.
 configureStudioProjectContext({ env: process.env });
@@ -2961,15 +2962,21 @@ test("main OpenCode binds the original receipt, stream, steering and native iden
   assert.equal((await canonical.read()).status, "working");
   assert.equal((await f.manager.sessionState(f.context.sessionId, f.context)).thread.id, sent.thread.id);
   assert.equal(f.promptCalls[0].input.delivery, "queue");
-  const steered = await f.manager.sendMessage(f.context.sessionId, { message: "Make it shorter", messageId: "bound-open-steer" }, f.context);
+  // The person's steer as routing sends it: OpenCode reads the line asking for an answer through the reply command.
+  const steer = withSteerReplyRequest({ message: "Make it shorter", messageId: "bound-open-steer", submissionKind: "steer" });
+  const steered = await f.manager.sendMessage(f.context.sessionId, steer, f.context);
   assert.equal(steered.deliveryMode, "steer");
   assert.equal(f.promptCalls[1].input.delivery, "steer");
+  assert.equal(f.promptCalls[1].input.prompt.text, `Make it shorter\n\n${steerReplyLine("bound-open-steer")}`);
   assert.equal(steered.thread.id, sent.thread.id);
   second.pending = false;
   second.text = "Finished more briefly.";
   await f.controller.waitForTurn("session-1");
   const saved = await f.store.readConversationLog("session-1");
   assert.deepEqual(saved.filter(turn => turn.user).map(turn => turn.user.messageId), ["bound-open-first", "bound-open-steer"]);
+  const steeredTurn = saved.find(turn => turn.user?.messageId === "bound-open-steer");
+  assert.deepEqual([steeredTurn.user.text, steeredTurn.metadata.replyRequested], ["Make it shorter", true],
+    "the chat keeps the typed words, without the added line");
   assert.ok(saved.some(turn => turn.messages.some(message => message.text === "Finished more briefly.")));
   assert.ok(saved.some(turn => turn.metadata.actorId === "Owner"));
   assert.ok(events.some(event => event.type === "transcript" && event.patch.turn.user?.messageId === "bound-open-first"));

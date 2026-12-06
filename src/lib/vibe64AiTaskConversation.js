@@ -5,6 +5,7 @@ import { chatTurnsWithRouting } from "@/lib/vibe64ChatDelivery.js";
 import { conversationAttribution } from "@/lib/vibe64ConversationAttribution.js";
 import { turnInterruptionPresentation, turnStopPresentation } from "@/lib/vibe64ConversationPresentation.js";
 import { thinkingMessagesPresentation, usesCommentaryForThinking } from "@/lib/vibe64ThinkingPresentation.js";
+import { turnsWithSteerReplies } from "@/lib/vibe64SteerReplies.js";
 
 /**
  * The refusal an AI task request answered with, as an error carrying its code.
@@ -89,7 +90,7 @@ function presentedMessages(message, turn) {
  * @param {{ resend: (id: string) => void, cancel: (id: string) => void, edit: (id: string) => void }} options.actions
  */
 function aiTaskTranscript(adapter, { routingRequest, working, scrollKey, actions }) {
-  const presented = (adapter.conversation.turns || []).map(turn => ({ ...turn,
+  const presented = turnsWithSteerReplies(adapter.conversation.turns || []).map(turn => ({ ...turn,
     ...conversationAttribution(turn.metadata?.assistantSelection, turn.metadata?.assistantRouting),
     ...turnInterruptionPresentation(turn),
     ...turnStopPresentation(turn),

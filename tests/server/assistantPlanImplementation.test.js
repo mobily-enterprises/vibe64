@@ -63,7 +63,7 @@ test("Junior hands a plan change to Senior while implementing; once Senior saves
     const junior = f.sends[2];
     assert.equal(junior.selection.modelId, f.assignments.junior.modelId);
     assert.equal(junior.input.displayMessage, "Continue implementation.");
-    assert.match(junior.input.message, /Senior has changed it, so read it again and work its remaining items in the plan's order/u);
+    assert.match(junior.input.message, /Senior has changed it, so read it again and work its remaining items\. Work the plan's independent items at the same time/u);
     assert.match(junior.input.message, /Auto workflow stage: implementation\./u);
     assert.deepEqual([f.state().stage, f.state().resolvedMode, f.state().workflow, f.state().planInvolved, f.state().resumeImplementation],
       ["implementation", "junior", true, true, undefined]);
@@ -122,6 +122,7 @@ test("the plan stays in Implementation until every item is built: Junior's hando
   await assert.rejects(reportOutcome(f, "handoff", { involved: true }), (error) => {
     assert.equal(error.code, "vibe64_assistant_workflow_plan_items_open");
     assert.match(error.message, /item 1 of 3, “Store threads in Redis”, is still - \[ \]/u);
+    assert.match(error.message, /Work the plan's independent items at the same time/u);
     return true;
   });
   await writePlan(f, (text) => text.replace("- [ ] Store threads", "- [~] Store threads"), "junior");
@@ -130,11 +131,12 @@ test("the plan stays in Implementation until every item is built: Junior's hando
   assert.equal(f.sends[1].input.displayMessage, "Senior reviews and deslops the plan's changes.");
 });
 
-test("Junior works the items in the plan's order; no step of the plan runs the whole-project checks, and its Review and Deslop is a review", async (t) => {
+test("Junior works independent items at the same time; no step of the plan runs the whole-project checks, and its Review and Deslop is a review", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await implement(f);
   const message = f.sends[0].input.message;
-  assert.match(message, /Implement a plan's items in the plan's order: do one earlier only when the plan says another item depends on it, and record why in Progress\./u);
+  assert.match(message, /Work the plan's independent items at the same time, as parallel helpers or subagents; work items one after another only when one depends on another or they share files, a database or a Preview\./u);
+  assert.doesNotMatch(message, /in the plan's order/u);
   assert.match(message, /No step of a plan runs the whole-project checks \(such as one whole run of the test suite\): not an implementation turn and not the plan's Review and Deslop\. Once the plan is finished and saved, Vibe64 asks the person whether to run them once/u);
   assert.doesNotMatch(message, /final checks/u);
   // The plan's Review and Deslop, as its turn receives it, reads the changes and runs their focused tests, never the whole run.

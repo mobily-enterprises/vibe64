@@ -11,11 +11,13 @@
         </template>
       </Vibe64ConversationStatus>
     </template>
-    <template #message-actions="{ message }">
+    <template #message-actions="{ message, turn }">
+      <Vibe64SteerReplyNote :message="message" :turn="turn" />
       <Vibe64PageLinkCards :text="message.text || ''" />
     </template>
-    <template #user-message-actions="{ message }">
+    <template #user-message-actions="{ message, turn }">
       <Vibe64PageLinkCards :text="message.text || ''" />
+      <Vibe64SteerReplyNote :message="message" :turn="turn" />
     </template>
     <template v-if="$slots.hints" #hints>
       <slot name="hints" />
@@ -31,6 +33,7 @@ import { AssistantConversationElement } from "@jskit-ai/assistant-core/client/co
 import { Vibe64PageLinkCards } from "@local/vibe64-pages/client";
 import Vibe64ConversationAttachments from "./Vibe64ConversationAttachments.vue";
 import Vibe64ConversationStatus from "./Vibe64ConversationStatus.vue";
+import Vibe64SteerReplyNote from "./Vibe64SteerReplyNote.vue";
 import Vibe64TurnInterruption from "./Vibe64TurnInterruption.vue";
 import { temporaryAiTranscript } from "@/lib/vibe64TemporaryAiTasks.js";
 const props = defineProps({

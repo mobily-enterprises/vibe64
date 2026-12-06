@@ -17,6 +17,7 @@ import { createAssistantRoutingOwedSteps } from "./assistantRoutingOwedSteps.js"
 import { COVERAGE_METADATA, recordCoveredPasses } from "./planReviewCoverage.js";
 import { listSessionPasses } from "./planPasses.js";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
+import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("./types.js").AssistantRoutingState} AssistantRoutingState */
@@ -169,8 +170,8 @@ function createAssistantRoutingOutcomes({
       const open = finishReport ? workPlanStep(plan) : null;
       if (open?.step === "implementation") {
         const message = `The plan stays in Implementation until every item is built: item ${open.item} of ${open.items}, ` +
-          `“${open.title}”, is still - [ ]. Implement it in the plan's order and half-tick it, then report handoff; ` +
-          "report wait with numbered questions if it needs the person.";
+          `“${open.title}”, is still - [ ]. Implement it and half-tick it, then report handoff; ` +
+          `report wait with numbered questions if it needs the person. ${PLAN_ITEMS_TOGETHER}`;
         throw failure(message, "vibe64_assistant_workflow_plan_items_open");
       }
       // The plan's Review and Deslop is Done once the plan is completed: every item proven, then completed with the plan

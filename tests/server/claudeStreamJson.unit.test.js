@@ -45,14 +45,16 @@ import { agentTurnRealtimeOverlayFromPayload } from "../../src/lib/vibe64AgentTu
 import { sessionAgentManagerDefaults } from "../fixtures/sessionAgentManagerDefaults.js";
 import process from "node:process";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
+import { steerReplyLine, withSteerReplyRequest } from "../../packages/vibe64-terminals/src/server/steerReplies.js";
 
 // The server configures the Studio project context before any feature reads it.
 configureStudioProjectContext({ env: process.env });
 
 const { claudeCodeArguments } = claudeCodeProcessTestables;
 // What Claude reads ahead of the person's message when it arrives while Claude works.
+// How to answer it is the reply line routing adds after the message (steerReplies.js).
 const PERSON_STEER_LABEL = "[The person sent this while you were working. It is them talking to you, not a tool result or " +
-  "a background notice. Answer it in your next message, in plain words, then carry on.]";
+  "a background notice.]";
 const { sessionRenewalHandoverHash } = sessionRenewalHandoverTestables;
 const { claudeCapabilities } = claudeConversationAccountsTestables;
 const { VIBE64_ASSISTANT_SELECTION_ERROR_CODES } = assistantSelectionTestables;
@@ -544,10 +546,14 @@ test("a Claude steer names its sender: the person, to answer first, or Vibe64; t
     await (await f.open()).wait();
     return received;
   };
-  const received = await steer("person", "WHAT ARE YOU DOING?");
-  assert.equal(received, `${PERSON_STEER_LABEL}\n\nWHAT ARE YOU DOING?`);
-  assert.ok(received.endsWith("WHAT ARE YOU DOING?"));
-  assert.equal(f.written.find(({ messageId }) => messageId === "person").text, "WHAT ARE YOU DOING?");
+  // The person's steer as routing sends it: their words, then the line asking for an answer through the reply command.
+  const person = withSteerReplyRequest({ message: "WHAT ARE YOU DOING?", messageId: "person", submissionKind: "steer" });
+  const received = await steer("person", person.message, { displayMessage: person.displayMessage, turnMetadata: person.turnMetadata });
+  assert.equal(received, `${PERSON_STEER_LABEL}\n\nWHAT ARE YOU DOING?\n\n${steerReplyLine("person")}`);
+  assert.ok(received.endsWith(steerReplyLine("person")));
+  const kept = f.written.find(({ messageId }) => messageId === "person");
+  assert.equal(kept.text, "WHAT ARE YOU DOING?", "the chat keeps the exact words, without the added line");
+  assert.equal(kept.turnMetadata.replyRequested, true);
   assert.equal(await steer("note", "Update rebased this session.", { turnMetadata: { vibe64Note: true } }),
     "[A note from Vibe64, not from the person.]\n\nUpdate rebased this session.");
   assert.equal(await steer("goal", "/goal Tests pass"), "/goal Tests pass");

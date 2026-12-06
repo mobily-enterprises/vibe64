@@ -13,6 +13,7 @@ import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { NO_WRITES_WHILE_ASSISTANT_WORKS } from "./writesWhileAssistantWorks.js";
 import { NO_SERVER_RUN } from "./turnInterruptions.js";
 import { worksInParallel } from "./assistantRoutingRequests.js";
+import { withSteerReplyRequest } from "./steerReplies.js";
 
 /** @typedef {import("./types.js").SessionAgentManager} SessionAgentManager */
 /** @typedef {import("@local/vibe64-core/server/types").PublishSessionChanged} PublishSessionChanged */
@@ -77,9 +78,10 @@ function createAssistantRouting({
   const routingState = createAssistantRoutingState({ systemRoot, allowAuto });
   // Every request this chat sends goes out here, the person's and Vibe64's alike (a workflow's or plan's step, a pass,
   // the plan's Review and Deslop), so the chat's Work in parallel choice is read here, once, as each one is sent: the
-  // engine ends a new turn's prompt with its line (withParallelWork).
+  // engine ends a new turn's prompt with its line (withParallelWork). A person's steer gains its reply line here too, the
+  // same for every engine (withSteerReplyRequest).
   const dispatchRequest = (sessionId, input, context) =>
-    dispatch(sessionId, { ...input, workInParallel: worksInParallel(context.session.metadata) }, context);
+    dispatch(sessionId, { ...withSteerReplyRequest(input), workInParallel: worksInParallel(context.session.metadata) }, context);
   /**
    * The lock for what a turn leaves behind (its reported outcome, its after-turn review): a Save or Update holds the
    * lock for its whole run, so rather than give up after the usual wait while one holds it, this queues again.

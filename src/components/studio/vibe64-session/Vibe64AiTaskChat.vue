@@ -9,6 +9,12 @@
         <Vibe64TurnInterruption v-if="message.turnInterruption" :entry="message.turnInterruption" />
         <Vibe64ConversationStatus v-else :message="message" @check-delivery="resend" />
       </template>
+      <template #message-actions="{ message, turn }">
+        <Vibe64SteerReplyNote :message="message" :turn="turn" />
+      </template>
+      <template #user-message-actions="{ message, turn }">
+        <Vibe64SteerReplyNote :message="message" :turn="turn" />
+      </template>
       <template #hints>
         <div v-if="conversation.error.value || conversation.activityLabel.value" class="ai-task-chat__feedback">
           <p v-if="conversation.error.value" class="ai-task-chat__error" role="alert">{{ conversation.error.value }}</p>
@@ -139,6 +145,7 @@ import Vibe64ChatModeControls from "./Vibe64ChatModeControls.vue";
 import Vibe64ComposerDelivery from "./Vibe64ComposerDelivery.vue";
 import Vibe64ConversationAttachments from "./Vibe64ConversationAttachments.vue";
 import Vibe64ConversationStatus from "./Vibe64ConversationStatus.vue";
+import Vibe64SteerReplyNote from "./Vibe64SteerReplyNote.vue";
 import Vibe64TurnInterruption from "./Vibe64TurnInterruption.vue";
 import Vibe64SessionAssistantMenu from "./Vibe64SessionAssistantMenu.vue";
 

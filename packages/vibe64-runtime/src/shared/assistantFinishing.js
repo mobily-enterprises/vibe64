@@ -101,6 +101,9 @@ function assistantWorkflowEnding(request, autoSave) {
   return [assistantContinuationInstruction(request), assistantSaveInstruction(autoSave)].filter(Boolean).map(line => `\n${line}`).join("");
 }
 
+// How an implementing turn works a plan's items: every turn that implements or continues a plan reads it.
+const PLAN_ITEMS_TOGETHER = "Work the plan's independent items at the same time, as parallel helpers or subagents; work items one after another only when one depends on another or they share files, a database or a Preview.";
+
 // What a plan may leave undone: only what this session can't do. Every implementing role and every step reads it.
 const PLAN_LEFTOVERS_RULE = "What this session can fix is fixed before the plan completes, whether or not it is in this step's scope: development data and files you created, small defects you found (a barely visible focus ring), a step that fails (a compose that fails while Preview runs). A failing or flaky test is a defect to fix until it passes every run, never a Leftover. The plan's one Leftovers list in Progress holds only what needs the person (a choice, a real device, an account, a click) or what this session can't reach (another repository, a setting only the owner can change), each with its reason; a choice becomes a numbered question with a recommended answer. Never offer to make a plan for what is left.";
 
@@ -148,6 +151,7 @@ export {
   ASSISTANT_NO_FINISHING,
   ASSISTANT_SENIOR_VERIFICATION_MESSAGE,
   AUTO_SAVE_SETTING,
+  PLAN_ITEMS_TOGETHER,
   PLAN_LEFTOVERS_RULE,
   PLAN_REVIEW_PASSES,
   PLAN_REVIEW_PASS_TITLES,

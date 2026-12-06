@@ -157,14 +157,19 @@ conversation request exceeded its time limit**. A Codex turn adds **Saved file
 changes remain; send a message to continue.**
 
 A message you send while the agent works (**Steer**) joins its running turn,
-such as a question about where the work has got to. Claude Code and Codex read
-it at their next step, once the command they are running returns, answer it and
-carry on: the answer appears under your message as an ordinary reply, in full,
-whichever AI provider Codex uses, and stays a reply after the editor restarts;
-what the agent does next stays in the turn's progress updates until its final
-reply. In OpenCode the answer is part of the agent's progress, which
-shows as an ordinary message too. Desktop and mobile behave the same; Colleague
-can explain this.
+such as a question about where the work has got to. Claude Code, Codex and
+OpenCode read it at their next step, once the command they are running returns.
+Vibe64 asks the agent to answer it first, with its reply command, then carry on:
+the answer appears as an ordinary message, outside the folded progress updates,
+with **Reply to your message** and the start of what you sent, and stays there
+after a reload or an editor restart. Until it is answered, your message shows
+**Waiting for a reply** under it; the agent's final message also counts as the
+answer, so a message the agent never answered is easy to spot. What the agent
+does next stays in the turn's progress updates until its final reply. Your
+message shows only what you typed: the line Vibe64 adds is for the agent. This
+works the same in Main, temporary chats and an AI task's **Chat**, and on
+desktop and mobile; a message from an orchestrator for you is answered the same
+way. Colleague can explain this.
 
 Codex, Claude and OpenCode share the project-format check before refreshing
 skills and agent guidance. This check reads the format marker without scanning
@@ -212,8 +217,9 @@ When an assistant cannot start, stops by itself or reports a failure, see [When 
    active turn. If the send arrow can't take a message yet, a line above the
    box says why. Use **Stop** when you want to cancel. When the assistant reads your
    message it first answers it in a short reply (a direct question gets a direct
-   answer), then continues. Its progress lines show its thinking; they are not
-   that reply. Each progress update is one short summary. Claude sends several
+   answer), shown as **Reply to your message**, then continues; your message shows
+   **Waiting for a reply** until then. Its progress lines show its thinking; they
+   are not that reply. Each progress update is one short summary. Claude sends several
    summaries together, one paragraph each, and the chat shows each paragraph as
    its own update, as it does for Codex's. While the assistant works, Main
    previews the latest updates; **Show all … progress updates** lists them all.

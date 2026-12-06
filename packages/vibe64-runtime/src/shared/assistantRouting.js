@@ -1,7 +1,7 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime/errors";
 import { defineVibe64AssistantSelection, sameVibe64AssistantSelection } from "./assistantSelection.js";
 import { vibe64AssistantSelectionLabel } from "./assistantLabels.js";
-import { ASSISTANT_FINISHING_DEFAULTS, ASSISTANT_NO_FINISHING, assistantWorkflowEnding } from "./assistantFinishing.js";
+import { ASSISTANT_FINISHING_DEFAULTS, ASSISTANT_NO_FINISHING, PLAN_ITEMS_TOGETHER, assistantWorkflowEnding } from "./assistantFinishing.js";
 import { ASSISTANT_WHOLE_CHECKS_INSTRUCTION, PLAN_NO_WHOLE_CHECKS, WHOLE_CHECKS_LABEL, assistantRunsWholeChecks } from "./assistantWholeChecks.js";
 
 const ASSISTANT_MODES = Object.freeze([
@@ -547,7 +547,7 @@ function assistantWorkflowInstructions(state, { autoSave = false } = {}) {
     "complete is Senior-only. Only the plan's Review and Deslop completes a plan: it verifies and full-ticks every item, completes the plan with the plan helper, then reports complete with the returned revisions; Vibe64 archives it. An implementation turn that finished a plan reports handoff (complete counts as the same report). Without a plan, complete finishes a review or work that changed no files; finished implementation that changed files reports handoff. Never archive the plan yourself.",
     "For incomplete implementation use continue, not handoff. Browser and visual checks assigned to Senior are an expected handoff. During Senior's check, unfinished checks use continue; necessary implementation rework uses handoff; genuine blockers use wait. Do not ask the person to request the next authorised stage. Never start a pass on your own: Vibe64 runs only the plan's Review and Deslop, and other passes run when the person starts them.",
     ...(state.stage === "implementation" ? [
-      "Implement a plan's items in the plan's order: do one earlier only when the plan says another item depends on it, and record why in Progress. The plan stays in Implementation until every item is built: report handoff only then, and Vibe64 refuses it before. " +
+      PLAN_ITEMS_TOGETHER + " The plan stays in Implementation until every item is built: report handoff only then, and Vibe64 refuses it before. " +
         PLAN_NO_WHOLE_CHECKS + " Run each item's own focused checks instead."
     ] : []),
     ...(state.stage === "planning" && state.resumeImplementation ? [

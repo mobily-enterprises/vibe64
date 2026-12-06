@@ -103,6 +103,7 @@ import process from "node:process";
 import { configureStudioProjectContext } from "@local/vibe64-core/server/studioProjectContext";
 import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
 import { assistantNextStep } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
+import { steerReplyLine, withSteerReplyRequest } from "../../packages/vibe64-terminals/src/server/steerReplies.js";
 
 // The server configures the Studio project context before any feature reads it.
 configureStudioProjectContext({ env: process.env });
@@ -12623,6 +12624,24 @@ test("temporary Codex steers its exact active native conversation without starti
     assert.equal(captures.turns.length, 1);
     assert.deepEqual(calls.find(([kind]) => kind === "steer")[1], {
       threadId: conversationId, turnId: first.runId, message: "Read logs first", options: { clientUserMessageId: "guidance" }
+    });
+  });
+});
+
+test("a person's steer reaches temporary Codex with its reply line, as routing sends it", async () => {
+  await withConversationController(async ({ captures, controller, calls, project, session }) => {
+    controller = throughCommonScopedConversation(controller, {
+      runtime: await project.createRuntime(), session, routingConversationId: "saved-temporary"
+    });
+    captures.persistentHistory = [];
+    const { conversationId } = await controller.createConversation("session-1", { persistent: true });
+    const first = await controller.startConversationTurn("session-1", { conversationId, persistent: true, messageId: "first", message: "Investigate" });
+    const { submissionKind: _kind, ...steer } = withSteerReplyRequest({ messageId: "guidance", message: "Read logs first", submissionKind: "steer" });
+    const steered = await controller.startConversationTurn("session-1", { conversationId, persistent: true, steer: true, ...steer });
+    assert.equal(steered.runId, first.runId);
+    assert.deepEqual(calls.find(([kind]) => kind === "steer")[1], {
+      threadId: conversationId, turnId: first.runId, message: `Read logs first\n\n${steerReplyLine("guidance")}`,
+      options: { clientUserMessageId: "guidance" }
     });
   });
 });

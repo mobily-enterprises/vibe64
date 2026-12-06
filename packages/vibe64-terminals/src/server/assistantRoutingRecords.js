@@ -11,6 +11,7 @@ import {
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import {
   ASSISTANT_SENIOR_VERIFICATION_MESSAGE,
+  PLAN_ITEMS_TOGETHER,
   assistantPlanReviewMessage
 } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { STATE_KEY, failure, usesWorkPlan, followupConversation } from "./assistantRoutingRequests.js";
@@ -173,7 +174,7 @@ function createAssistantRoutingRecords({
     let lead = "Continue the authorised work from its current state; preserve completed work and do not reduce scope.";
     // Senior changed the plan being implemented: the implementation goes on from the plan as it now is.
     if (stage === "implementation" && state.resumeImplementation) {
-      lead = "Continue implementing the current plan: Senior has changed it, so read it again and work its remaining items in the plan's order. Preserve completed work and do not reduce scope.";
+      lead = `Continue implementing the current plan: Senior has changed it, so read it again and work its remaining items. ${PLAN_ITEMS_TOGETHER} Preserve completed work and do not reduce scope.`;
     }
     // The whole-project checks the person said Yes to go on from where the last turn stopped, never from the start.
     if (stage === "implementation" && assistantRunsWholeChecks(state)) {

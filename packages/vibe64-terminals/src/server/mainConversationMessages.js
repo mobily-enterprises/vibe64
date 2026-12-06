@@ -241,15 +241,16 @@ function retainedGoalNotice(goal, session) {
     `Objective: ${JSON.stringify(String(goal.objective || "").slice(0, 500))}. ${asked}Otherwise leave it as it is.]`;
 }
 
+// How to answer it is the line routing adds after the person's message, the same for every engine (steerReplies.js).
 const PERSON_STEER_LABEL = "[The person sent this while you were working. It is them talking to you, not a tool result or " +
-  "a background notice. Answer it in your next message, in plain words, then carry on.]";
+  "a background notice.]";
 const VIBE64_NOTE_STEER_LABEL = "[A note from Vibe64, not from the person.]";
 
 /**
  * What Claude reads for a message that arrives while it works. Claude Code hands such a message to the model in a
  * reminder, the channel of its own background-task notices, without saying who sent it, so the message names its
- * sender: the person, to be answered next, or Vibe64. Another session's message already says it is an agent's, and a
- * slash command stays a command.
+ * sender: the person, whose message ends with the line asking for an answer through `vibe64-helper reply`, or Vibe64.
+ * Another session's message already says it is an agent's, and a slash command stays a command.
  * @param {{ turnMetadata?: Record<string, unknown> }} input
  * @param {string} message the text as sent
  * @param {string} prompt what Claude would otherwise read

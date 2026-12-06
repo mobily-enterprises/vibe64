@@ -14,8 +14,9 @@ A plan has no list of passes, and no pass runs after it: run passes from
 [Passes](passes.md) when you want them.
 
 - **Implementation**: the plan stays here until every item is built (`- [~]`).
-  The implementer works the items in the plan's order; it does one earlier only
-  when the plan says another depends on it, and records why in Progress. It
+  The implementer works independent items at the same time (as parallel
+  helpers or subagents), and works items one after another only when one
+  depends on another or they share files, a database or a Preview. It
   runs each item's own focused checks, never the full test suite: no step of a
   plan runs it. Its turn reports the plan finished once every item is built
   (a handoff, or Senior's own complete), and Vibe64 refuses that report while

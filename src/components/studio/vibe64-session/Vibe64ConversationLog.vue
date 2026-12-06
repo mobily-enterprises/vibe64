@@ -73,11 +73,13 @@
         Orchestrator{{ turn.metadata.orchestrator?.forPerson ? `, for ${turn.metadata.orchestrator.forPerson}` : "" }}
       </v-chip>
       <Vibe64PageLinkCards :text="message.text || ''" @opened="emit('open-page')" />
+      <Vibe64SteerReplyNote :message="message" :turn="turn" />
     </template>
     <template #attachments="{ items }">
       <Vibe64ConversationAttachments :items="items" :session-id="sessionId" />
     </template>
     <template #message-actions="{ message, turn }">
+      <Vibe64SteerReplyNote :message="message" :turn="turn" />
       <v-card v-if="message.integrationRequest" class="mt-3">
         <v-card-text class="text-break">
           Configure integration: {{ message.integrationRequest.integrationId }}
@@ -174,8 +176,9 @@ import Vibe64ConversationStatus from "./Vibe64ConversationStatus.vue";
 import Vibe64ProjectMessage from "./Vibe64ProjectMessage.vue";
 import Vibe64TurnInterruption from "./Vibe64TurnInterruption.vue";
 import Vibe64ConversationAttachments from "./Vibe64ConversationAttachments.vue";
+import Vibe64SteerReplyNote from "./Vibe64SteerReplyNote.vue";
 import { usesCommentaryForThinking } from "@/lib/vibe64ThinkingPresentation.js";
-import { conversationTurnPresentation } from "@/lib/vibe64ConversationPresentation.js";
+import { conversationTurnsPresentation } from "@/lib/vibe64ConversationPresentation.js";
 import { useVibe64ConversationVoice } from "@/composables/useVibe64ConversationVoice.js";
 
 const props = defineProps({
@@ -318,7 +321,7 @@ const adapter = computed(() => ({
     visible: props.visible,
     welcomeMessage: props.welcomeMessage,
     progressPreviewLimit: usesCommentaryForThinking(props.turns.at(-1)?.metadata?.assistantSelection) ? 1 : 2,
-    turns: props.turns.map((turn) => conversationTurnPresentation(turn))
+    turns: conversationTurnsPresentation(props.turns)
   },
   actions: {
     loadMore: (value) => emit("load-more", value),

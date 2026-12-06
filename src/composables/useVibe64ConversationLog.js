@@ -58,7 +58,8 @@ const CONVERSATION_LOG_REALTIME_REASONS = new Set([
   "session-agent-message-cancelled",
   "session-agent-message-accepted",
   "session-agent-message-delivered",
-  "session-agent-message-failed"
+  "session-agent-message-failed",
+  "steer-reply-recorded"
 ]);
 
 function normalizeConversationTurn(turn = {}, index = 0) {
