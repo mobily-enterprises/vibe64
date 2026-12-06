@@ -34,7 +34,7 @@
   >
     <template #hints>
       <AssistantComposerSupport
-        :activity="{ label: composerAssistantLabel }"
+        :activity="{ label: composerAssistantLabel, animated: composerActivityAnimated }"
         :loading="!composerAssistantLabel && promptHintsVisible && promptHintsLoading"
         :status-id="thinkingStatusId"
         :suggestions="!composerAssistantLabel && promptHintsVisible ? promptHintSuggestions : []"
@@ -45,7 +45,7 @@
       >
         <template v-if="reasoningActive && composerAssistantLabel === 'Assistant is working...'" #activity>
           <v-icon icon="$circleFilled" size="7" color="primary" />
-          <span>Assistant is working<span class="studio-autopilot__reasoning-dots">...</span></span>
+          <span>Assistant is working<span class="studio-autopilot__reasoning-dots" aria-hidden="true"><span class="studio-autopilot__reasoning-dot">.</span><span class="studio-autopilot__reasoning-dot">.</span><span class="studio-autopilot__reasoning-dot">.</span></span></span>
         </template>
       </AssistantComposerSupport>
     </template>
@@ -311,7 +311,7 @@ const {
   reasoningActive, reloadAssistantAccess, reloadChatPane, requestAgentInterrupt, resendOptimisticMessage,
   routingRequest, runIntegrationRequest, saveWorkOperationActive, saveWorkSending, selectedAnswerChoice,
   sendLessonMessage, sessionId, showOpenedPage, sourceOperationsSuspended, submitComposerMessage,
-  temporaryAiWorkspace, testApproval, thinkingLabel, thinkingVisible, updateComposerAttachments
+  temporaryAiWorkspace, testApproval, thinkingAnimated, thinkingLabel, thinkingVisible, updateComposerAttachments
 } = view;
 const conversationView = ref(null);
 const composerSendButton = ref(null);
@@ -398,6 +398,9 @@ const composerAssistantLabel = computed(() => {
   if (props.conversationLog?.error) return "";
   return assistantRestrictionMessage.value || thinkingLabel.value;
 });
+// The label pulses only while work is in progress; waiting, approval, restriction, typing and status labels stay still.
+const composerActivityAnimated = computed(() => testApproval.value?.state !== "waiting" && thinkingVisible.value &&
+  !props.conversationLog?.error && !assistantRestrictionMessage.value && thinkingAnimated.value);
 function showApprovedMessage(entry) {
   mainChat.value?.querySelector(`.vibe64-conversation-log [data-approval-id="${CSS.escape(entry.id)}"]`)
     ?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -582,17 +585,36 @@ async function showMainChat() {
 </script>
 
 <style scoped>
+/* One, two, then three dots: the second and third appear in turn, each on a layer of its own, inside a small
+   paint-contained wrapper. */
 .studio-autopilot__reasoning-dots {
+  contain: paint;
   display: inline-block;
-  clip-path: inset(0 66.666% 0 0);
-  animation: reasoning-dots 1.5s step-end infinite;
 }
-@keyframes reasoning-dots {
-  33% { clip-path: inset(0 33.333% 0 0); }
-  66% { clip-path: inset(0 0 0 0); }
+.studio-autopilot__reasoning-dot {
+  animation: reasoning-dot 1.5s step-end infinite;
+  display: inline-block;
+  opacity: 0;
+  will-change: opacity;
+}
+.studio-autopilot__reasoning-dot:first-child { animation: none; opacity: 1; will-change: auto; }
+.studio-autopilot__reasoning-dot:last-child { animation-name: reasoning-dot-last; }
+@keyframes reasoning-dot {
+  0% { opacity: 0; }
+  33.333% { opacity: 1; }
+}
+@keyframes reasoning-dot-last {
+  0% { opacity: 0; }
+  66.666% { opacity: 1; }
+}
+/* JSKIT's assistant mark pulses its opacity and scale; it gets its own layer and keeps its paint to itself. */
+:deep(.assistant-composer-support__assistant-mark) {
+  contain: paint;
+  will-change: opacity, transform;
 }
 @media (prefers-reduced-motion: reduce) {
-  .studio-autopilot__reasoning-dots { animation: none; clip-path: none; }
+  .studio-autopilot__reasoning-dot,
+  .studio-autopilot__reasoning-dot:last-child { animation: none; opacity: 1; }
 }
 .studio-autopilot__conversation {
   grid-row: 3;

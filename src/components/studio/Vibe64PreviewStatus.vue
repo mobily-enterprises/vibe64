@@ -68,7 +68,7 @@
   >
     <div
       class="vibe64-launch-controls__preview-pulse"
-      :class="{ 'vibe64-launch-controls__preview-pulse--active': previewActivityVisible }"
+      :class="{ 'vibe64-launch-controls__preview-pulse--active': previewPulseActive }"
     >
       <v-icon icon="$update" size="46" />
     </div>
@@ -151,6 +151,7 @@ const {
   previewLoadingOverlayVisible,
   previewNotice,
   previewNoticeVisible,
+  previewPulseActive,
   previewRecoveryLabel,
   previewRecoveryVisible,
   previewSetupRetryVisible,

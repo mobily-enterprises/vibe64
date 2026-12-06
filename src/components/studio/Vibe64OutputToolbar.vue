@@ -500,8 +500,6 @@ const previewNavVisible = computed(() => Boolean(props.embeddedPreview && previe
   flex: 0 0 auto;
   height: 0.45rem;
   margin: 0 0.3rem;
-  transform: translateZ(0);
-  will-change: opacity, transform;
   width: 0.45rem;
 }
 
@@ -547,8 +545,10 @@ const previewNavVisible = computed(() => Boolean(props.embeddedPreview && previe
   box-shadow: 0 0 0 0.16rem rgba(var(--v-theme-on-surface), 0.08);
 }
 
+/* Only a starting dot pulses, so only it gets a layer of its own. */
 .vibe64-launch-controls__status-dot--starting {
   animation: vibe64-launch-status-pulse 0.9s ease-in-out infinite;
+  will-change: opacity, transform;
   background: rgb(var(--v-theme-error));
   box-shadow: 0 0 0 0.16rem rgba(var(--v-theme-error), 0.14);
 }

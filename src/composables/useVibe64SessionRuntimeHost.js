@@ -7,7 +7,7 @@ import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
 import { useVibe64ConversationRuntime } from "@/composables/useVibe64ConversationRuntime.js";
 import { useVibe64ProjectWatch } from "@/composables/useVibe64ProjectWatch.js";
 import { useVibe64SessionRenewal } from "@/composables/useVibe64SessionRenewal.js";
-import { sessionRecordHasActiveAgentWork } from "@/lib/vibe64MountedSessionState.js";
+import { sessionRecordHasLiveAgentWork } from "@/lib/vibe64MountedSessionState.js";
 import {
   isArchivedVibe64Session,
   vibe64SessionDisplayTitle,
@@ -70,7 +70,7 @@ function runtimeHostToolbarSessions({
       : session;
     const agentThinking = Boolean(
       (sessionId === currentId ? activeAgentThinking : session.agentThinking) ||
-      sessionRecordHasActiveAgentWork(source)
+      sessionRecordHasLiveAgentWork(source)
     );
     return Boolean(session?.agentThinking) === agentThinking
       ? session
@@ -84,7 +84,7 @@ function runtimeHostAgentWorking({
 } = {}) {
   return Boolean(
     transientAgentThinking ||
-    sessionRecordHasActiveAgentWork(selectedSession)
+    sessionRecordHasLiveAgentWork(selectedSession)
   );
 }
 

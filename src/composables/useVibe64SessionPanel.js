@@ -17,7 +17,7 @@ import {
   useVibe64SessionRepositoryStatusRegistry
 } from "@/composables/useVibe64SessionRepositoryStatusRegistry.js";
 import {
-  sessionRecordHasActiveAgentWork
+  sessionRecordHasLiveAgentWork
 } from "@/lib/vibe64MountedSessionState.js";
 import { sessionRepositoryWorkState } from "@/lib/vibe64SessionRepositoryWorkState.js";
 import { projectSettingsProjectChangeShouldReload } from "@/lib/vibe64ProjectSettingsRealtime.js";
@@ -465,7 +465,7 @@ function sessionPanelToolbarSessions({
     const agentThinking = Boolean(
       runtimeState?.busy ||
       runtimeState?.agentThinking ||
-      sessionRecordHasActiveAgentWork(sourceSession)
+      sessionRecordHasLiveAgentWork(sourceSession)
     );
     return {
       ...session,

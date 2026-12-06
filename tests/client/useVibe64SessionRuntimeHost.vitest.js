@@ -183,7 +183,28 @@ describe("Vibe64 direct session runtime host", () => {
     })).toBe(true);
   });
 
-  it("forwards active composer work into the toolbar thinking state", () => {
+  it("does not show a turn whose observation was lost as the agent working", () => {
+    const lost = {
+      agentSession: { turn: { active: true, status: "observation_lost" } },
+      sessionId: "session-a"
+    };
+    expect(runtimeHostAgentWorking({ selectedSession: lost })).toBe(false);
+    expect(runtimeHostToolbarSessions({
+      selectedSession: lost,
+      selectedSessionId: "session-a",
+      sessions: [{ agentThinking: true, sessionId: "session-a" }]
+    }).map((session) => session.agentThinking)).toEqual([false]);
+    expect(runtimeHostToolbarSessions({
+      selectedSessionId: "session-a",
+      sessions: [
+        { sessionId: "session-a" },
+        { agentActivity: { active: true }, sessionId: "session-b" },
+        { agentSession: { turn: { active: true, status: "observation_lost" } }, sessionId: "session-c" }
+      ]
+    }).map((session) => Boolean(session.agentThinking))).toEqual([false, true, false]);
+  });
+
+  it("forwards only real agent work, not a send or a Save, into the toolbar thinking state", () => {
     const runtimeHostSource = readFileSync(new URL(
       "../../src/composables/useVibe64SessionRuntimeHost.js",
       import.meta.url
@@ -195,7 +216,7 @@ describe("Vibe64 direct session runtime host", () => {
 
     expect(runtimeHostSource).toContain("setAutopilotBusy,");
     expect(runtimeHostSource).toContain("transientAgentThinking: autopilotAgentThinking.value");
-    expect(autopilotSource).toMatch(/agentActive\.value\s*\|\|\s*composerSending\.value/u);
+    expect(autopilotSource).toMatch(/watch\(\(\) => agentWorking\.value, \(busy\) => \{\s*emit\("busy-change", busy\);/u);
   });
 
   it("keeps other sessions' live activity when updating the selected toolbar session", () => {

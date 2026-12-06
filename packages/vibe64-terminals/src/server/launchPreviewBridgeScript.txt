@@ -40,9 +40,31 @@
       stack: String(value?.stack || "")
     };
   }
-  function consoleJsonValue(value) {
-    const seen = new WeakSet();
-    return JSON.stringify(value, (_key, candidate) => {
+  const maxConsoleDepth = 8;
+  const maxConsoleItems = 100;
+  const jsonEscapes = { "\"": "\\\"", "\\": "\\\\", "\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t" };
+  function jsonString(text) {
+    return "\"" + text.replace(/["\\\u0000-\u001f\u2028\u2029]/gu, (character) => jsonEscapes[character] ||
+      "\\u" + character.charCodeAt(0).toString(16).padStart(4, "0")) + "\"";
+  }
+  // The value's JSON text, written by a walk that stops at `limit` characters:
+  // it reads only the properties it writes, nests maxConsoleDepth deep and
+  // lists maxConsoleItems per object or array, so an app's huge object costs
+  // no more than a small one. Nothing is stringified whole first.
+  function consoleJsonValue(value, limit = maxConsoleEntryCharacters) {
+    const parts = [];
+    const ancestors = [];
+    let length = 0;
+    function write(text) {
+      parts.push(text);
+      length += text.length;
+      return length < limit;
+    }
+    function jsonCandidate(candidate) {
+      if (candidate && (typeof candidate === "object" || typeof candidate === "bigint") &&
+          typeof candidate.toJSON === "function") {
+        candidate = candidate.toJSON();
+      }
       if (typeof candidate === "bigint") {
         return String(candidate) + "n";
       }
@@ -56,23 +78,79 @@
         return consoleErrorValue(candidate);
       }
       if (candidate && typeof candidate === "object") {
-        if (seen.has(candidate)) {
-          return "[Circular]";
-        }
-        seen.add(candidate);
         if (typeof Element === "function" && candidate instanceof Element) {
           return "<" + String(candidate.tagName || "element").toLowerCase() + ">";
         }
+        if (candidate instanceof ArrayBuffer || ArrayBuffer.isView(candidate)) {
+          return "[" + (candidate instanceof ArrayBuffer ? "ArrayBuffer" : "Binary data") + ", " +
+            Number(candidate.byteLength || 0) + " bytes]";
+        }
       }
       return candidate;
-    });
+    }
+    // Writes one value; false once the budget is spent.
+    function walk(candidate, depth) {
+      if (candidate === null || candidate === undefined || typeof candidate === "boolean") {
+        return write(String(candidate ?? null));
+      }
+      if (typeof candidate === "number") {
+        return write(Number.isFinite(candidate) ? String(candidate) : "null");
+      }
+      if (typeof candidate === "string") {
+        return write(jsonString(candidate.slice(0, Math.max(0, limit - length))));
+      }
+      if (ancestors.includes(candidate)) {
+        return write("\"[Circular]\"");
+      }
+      const array = Array.isArray(candidate);
+      if (depth >= maxConsoleDepth) {
+        return write(array ? "\"[Array]\"" : "\"[Object]\"");
+      }
+      ancestors.push(candidate);
+      try {
+        if (array) {
+          const count = Math.min(candidate.length, maxConsoleItems);
+          if (!write("[")) return false;
+          for (let index = 0; index < count; index += 1) {
+            if (index > 0 && !write(",")) return false;
+            const item = jsonCandidate(candidate[index]);
+            if (!walk(item === undefined || typeof item === "function" ? null : item, depth + 1)) return false;
+          }
+          if (candidate.length > count && !write(",\"… " + (candidate.length - count) + " more\"")) return false;
+          return write("]");
+        }
+        let count = 0;
+        if (!write("{")) return false;
+        for (const key in candidate) {
+          if (!Object.prototype.hasOwnProperty.call(candidate, key)) continue;
+          if (count >= maxConsoleItems) {
+            if (!write(",\"…\":\"more keys\"")) return false;
+            break;
+          }
+          const item = jsonCandidate(candidate[key]);
+          if (item === undefined) continue;
+          if ((count > 0 && !write(",")) || !write(jsonString(key) + ":") || !walk(item, depth + 1)) return false;
+          count += 1;
+        }
+        return write("}");
+      } finally {
+        ancestors.pop();
+      }
+    }
+    const root = jsonCandidate(value);
+    if (root === undefined) {
+      return undefined;
+    }
+    const complete = walk(root, 0);
+    const text = parts.join("");
+    return complete ? text : text.slice(0, Math.max(0, limit - 18)) + "… [truncated]";
   }
-  function formatConsoleValue(value) {
+  function formatConsoleValue(value, limit = maxConsoleEntryCharacters) {
     if (typeof value === "string") {
-      return clippedConsoleText(value);
+      return clippedConsoleText(value, limit);
     }
     if (value instanceof Error) {
-      return clippedConsoleText(value.stack || (value.name + ": " + value.message));
+      return clippedConsoleText(value.stack || (value.name + ": " + value.message), limit);
     }
     if (value === undefined) {
       return "undefined";
@@ -81,15 +159,15 @@
       return "null";
     }
     try {
-      const json = consoleJsonValue(value);
+      const json = consoleJsonValue(value, limit);
       if (json !== undefined) {
-        return clippedConsoleText(json);
+        return clippedConsoleText(json, limit);
       }
     } catch {
       // Fall through to the value's string representation.
     }
     try {
-      return clippedConsoleText(String(value));
+      return clippedConsoleText(String(value), limit);
     } catch {
       return "[Unserializable value]";
     }
@@ -97,10 +175,21 @@
   function appendConsoleEntry(level, values = [], source = "console") {
     const args = Array.from(values || []).slice(0, 20);
     const extraCount = Math.max(0, Number(values?.length || 0) - args.length);
-    const text = clippedConsoleText([
-      ...args.map(formatConsoleValue),
-      ...(extraCount > 0 ? ["… " + extraCount + " more values"] : [])
-    ].join(" "));
+    // Each value gets what the entry's budget has left; later ones none.
+    const parts = [];
+    let remaining = maxConsoleEntryCharacters;
+    for (const value of args) {
+      if (remaining <= 0) {
+        break;
+      }
+      const part = formatConsoleValue(value, remaining);
+      parts.push(part);
+      remaining -= part.length + 1;
+    }
+    if (extraCount > 0) {
+      parts.push("… " + extraCount + " more values");
+    }
+    const text = clippedConsoleText(parts.join(" "));
     const entry = {
       level: String(level || "log"),
       sequence: ++consoleSequence,
@@ -119,12 +208,21 @@
       consoleDroppedEntryCount += 1;
     }
   }
+  // An entry's size, near its JSON length, from its fields' lengths: entries
+  // hold only clipped strings, numbers and header records.
   function networkEntryCharacters(entry) {
-    try {
-      return JSON.stringify(entry).length;
-    } catch {
-      return maxNetworkValueCharacters;
+    let characters = 2;
+    for (const [key, value] of Object.entries(entry)) {
+      characters += key.length + 4;
+      if (value && typeof value === "object") {
+        for (const [name, headerValue] of Object.entries(value)) {
+          characters += name.length + String(headerValue).length + 6;
+        }
+      } else {
+        characters += String(value).length;
+      }
     }
+    return characters;
   }
   function pruneNetworkEntries() {
     while (
@@ -166,7 +264,7 @@
     return entry;
   }
   function updateNetworkEntry(entry, values = {}) {
-    if (!entry || !networkEntries.includes(entry)) {
+    if (!entry || !networkEntryCharacterCounts.has(entry)) {
       return;
     }
     const previousCharacters = Number(networkEntryCharacterCounts.get(entry) || 0);
@@ -806,6 +904,23 @@
       // Resource timing remains optional in older browsers.
     }
   }
+  // A WebSocket message is recorded by direction, size and time; its payload
+  // only under the Preview debug switch. Apps can stream many large messages.
+  function webSocketMessageValue(data) {
+    if (config.debug === true) {
+      return networkBodyValue(data);
+    }
+    if (typeof data === "string") {
+      return "[Text message, " + data.length + " characters]";
+    }
+    if (typeof Blob === "function" && data instanceof Blob) {
+      return "[Binary message, " + Number(data.size || 0) + " bytes]";
+    }
+    if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+      return "[Binary message, " + Number(data.byteLength || 0) + " bytes]";
+    }
+    return "[Message]";
+  }
   const OriginalWebSocket = window.WebSocket;
   if (typeof OriginalWebSocket === "function") {
     window.WebSocket = class Vibe64PreviewWebSocket extends OriginalWebSocket {
@@ -825,7 +940,7 @@
             kind: "websocket",
             method: "RECEIVE",
             phase: "complete",
-            responseBody: networkBodyValue(event.data),
+            responseBody: webSocketMessageValue(event.data),
             url: socketUrl
           });
         });
@@ -848,7 +963,7 @@
           kind: "websocket",
           method: "SEND",
           phase: "complete",
-          requestBody: networkBodyValue(data),
+          requestBody: webSocketMessageValue(data),
           url: targetResourceHref(this.url)
         });
         return super.send(data);

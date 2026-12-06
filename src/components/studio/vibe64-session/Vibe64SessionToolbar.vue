@@ -618,8 +618,10 @@ const visibleSessions = computed(() => {
   width: 0.52rem;
 }
 
+/* The small paint-contained dot fades on a layer of its own, only while the agent really works. */
 .studio-ai-sessions__tab--thinking .studio-ai-sessions__status-dot {
   animation: studio-ai-sessions-thinking-pulse 1.3s steps(2, end) infinite;
+  will-change: opacity;
 }
 
 .studio-ai-sessions__status-dot--blocked,

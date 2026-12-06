@@ -65,6 +65,16 @@ function agentConnectionThinkingLabel({
     : "Assistant status could not be verified.";
 }
 
+// Whether the thinking label is work in progress, which pulses: the agent working, a message being sent, or a lost
+// connection reconnecting. A lost observation, a connection that could not be verified and every other status stays still.
+function thinkingLabelAnimated({ connectionActive, connectionStatus, observationLost, sending, visible, working }) {
+  if (!visible || observationLost) return false;
+  if (agentConnectionThinkingLabel({ active: connectionActive, status: connectionStatus })) {
+    return ["disconnected", "reconnecting"].includes(connectionStatus);
+  }
+  return working || sending;
+}
+
 // What the composer's submit button tells a screen reader in each submit mode.
 function composerSubmitAriaLabelFor(mode, approvalOwner) {
   return ({
@@ -372,6 +382,11 @@ function useVibe64AutopilotView(props, emit, {
     (agentActive.value ? "Assistant is working..." : "") ||
     (composerSending.value ? "Sending to assistant..." : "")
   ));
+  const thinkingAnimated = computed(() => thinkingLabelAnimated({
+    connectionActive: !sessionInteractionDisabled.value, connectionStatus: composerConnectionStatus.value,
+    observationLost: agentObservationLost.value && agentActive.value, sending: composerSending.value,
+    visible: thinkingVisible.value, working: agentWorking.value
+  }));
   const composerHint = computed(() => approvalMode.value
     ? `Main chat runs on ${approvalOwner.value}'s AI. ${approvalOwnerSentence.value} approves each message.` : (
     lessonTeamAiLabel.value ? `This lesson runs on the team AI: ${lessonTeamAiLabel.value}. Only you see this chat.` :
@@ -560,12 +575,9 @@ function useVibe64AutopilotView(props, emit, {
   });
 
 
-  watch(() => Boolean(
-    agentActive.value ||
-    composerSending.value ||
-    interrupting.value ||
-    saveWork.saveWorkSending.value
-  ), (busy) => {
+  // The session tab pulses only while the agent really works: never for a message
+  // still being sent, a stop, a Save, or a turn whose observation was lost.
+  watch(() => agentWorking.value, (busy) => {
     emit("busy-change", busy);
   }, { immediate: true });
 
@@ -715,6 +727,7 @@ function useVibe64AutopilotView(props, emit, {
     selectedAnswerChoice,
     assistantDraftAvailable,
     structuredQuestionActive,
+    thinkingAnimated,
     thinkingLabel,
     thinkingVisible,
     agentWorking,

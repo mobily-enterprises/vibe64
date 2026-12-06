@@ -139,7 +139,8 @@ function handleCreated(response) {
 }
 
 .studio-ai-sessions__create-button--attention:not(.v-btn--disabled)::after {
-  animation: studio-ai-session-create-pulse 6s ease-out infinite;
+  /* Three rings call attention, then the button rests. */
+  animation: studio-ai-session-create-pulse 6s ease-out 3;
   border: 2px solid currentColor;
   border-radius: inherit;
   content: "";

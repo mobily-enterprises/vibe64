@@ -803,6 +803,16 @@ function fakeLearningOwner() {
   };
   return owner;
 }
+// Every listener registered per event type; get(type) calls them all.
+function eventListeners() {
+  const byType = new Map();
+  return {
+    add(type, handler) { if (!byType.has(type)) byType.set(type, new Set()); byType.get(type).add(handler); },
+    remove(type, handler) { byType.get(type)?.delete(handler); if (!byType.get(type)?.size) byType.delete(type); },
+    get(type) { const handlers = byType.get(type); return handlers ? (...args) => handlers.forEach(handler => handler(...args)) : undefined; },
+    get size() { return byType.size; }
+  };
+}
 function mountPreviewSurface({ learning = idleLearning(), projectSlug = "project-a" } = {}) {
   // Supply the existing output owner's read state, not an alternate bridge.
   const outputs = Object.fromEntries([
@@ -820,13 +830,12 @@ function mountPreviewSurface({ learning = idleLearning(), projectSlug = "project
     launchActions: ref([{ href: "https://preview.example.test/" }]), requestPreviewIdentityGrant: vi.fn(), publishPreviewState: vi.fn(), publishPreviewDiagnostic: vi.fn(async () => true), refresh: vi.fn(async () => {}), restartTerminal: vi.fn(async () => ({ ok: true })) });
   surfaceHost.outputs = outputs;
   surfaceHost.projectSlug = ref(projectSlug);
-  const windowListeners = new Map();
-  const documentListeners = new Map();
+  const windowListeners = eventListeners();
+  const documentListeners = eventListeners();
   const windowObject = { innerWidth: 1280, innerHeight: 800, location: { href: "https://studio.example.test/app" },
-    addEventListener(type, handler) { windowListeners.set(type, handler); },
-    removeEventListener(type) { windowListeners.delete(type); } };
-  const documentObject = { visibilityState: "visible", addEventListener(type, handler) { documentListeners.set(type, handler); },
-    removeEventListener(type) { documentListeners.delete(type); } };
+    addEventListener: windowListeners.add, removeEventListener: windowListeners.remove };
+  const documentObject = { visibilityState: "visible",
+    addEventListener: documentListeners.add, removeEventListener: documentListeners.remove };
   vi.stubGlobal("window", windowObject);
   vi.stubGlobal("document", documentObject);
   vi.stubGlobal("MessageChannel", MessageChannel);
@@ -1266,4 +1275,97 @@ it("correlates any lesson's App request and displayed response, leaving their co
   await portFlush();
   expect(owner.responses).toHaveLength(1);
   expect(owner.responses[0].response).toEqual({ sessionId: "session-a", instanceId, interactionId, requestId });
+});
+
+
+describe("a Preview out of view", () => {
+  const OUT_OF_VIEW_MS = 60_000;
+  const hides = {
+    pane: f => { f.props.previewDisplayed = false; },
+    session: f => { f.props.windowDisplayed = false; },
+    tab: f => { f.documentObject.visibilityState = "hidden"; f.documentListeners.get("visibilitychange")(); }
+  };
+  function show(f) {
+    f.props.previewDisplayed = true;
+    f.props.windowDisplayed = true;
+    f.documentObject.visibilityState = "visible";
+    f.documentListeners.get("visibilitychange")();
+  }
+
+  it.each(Object.keys(hides))("is suspended after a minute hidden by its %s and resumes on the same page and identity when shown", async hidden => {
+    vi.useFakeTimers();
+    try {
+      const f = mountPreviewSurface();
+      f.load();
+      f.state.previewIdentityCurrent.value = { mode: "identity", name: "operator" };
+      f.state.previewAddressDraft.value = "/jobs?status=open#today";
+      f.state.submitPreviewAddress();
+      const route = f.state.previewUrl.value;
+      hides[hidden](f);
+      await vi.advanceTimersByTimeAsync(OUT_OF_VIEW_MS - 1);
+      expect(f.state.previewSuspended.value).toBe(false);
+      expect(f.state.previewUrl.value).toBe(route);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.state.previewSuspended.value).toBe(true);
+      expect(f.state.previewUrl.value).toBe("");
+      show(f);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.state.previewSuspended.value).toBe(false);
+      expect(f.state.previewUrl.value).toBe(route);
+      expect(f.state.previewIdentityCurrent.value).toEqual({ mode: "identity", name: "operator" });
+      expect(f.outputs.run).not.toHaveBeenCalled();
+      expect(f.outputs.restartTerminal).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("is never suspended while in view, and a short absence starts the minute over", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = mountPreviewSurface();
+      f.load();
+      const route = f.state.previewUrl.value;
+      await vi.advanceTimersByTimeAsync(10 * OUT_OF_VIEW_MS);
+      expect(f.state.previewUrl.value).toBe(route);
+      hides.pane(f);
+      await vi.advanceTimersByTimeAsync(OUT_OF_VIEW_MS - 1_000);
+      show(f);
+      await vi.advanceTimersByTimeAsync(0);
+      hides.session(f);
+      await vi.advanceTimersByTimeAsync(OUT_OF_VIEW_MS - 1_000);
+      expect(f.state.previewSuspended.value).toBe(false);
+      expect(f.state.previewUrl.value).toBe(route);
+      show(f);
+      await vi.advanceTimersByTimeAsync(10 * OUT_OF_VIEW_MS);
+      expect(f.state.previewUrl.value).toBe(route);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("does not resume a Preview the person suspended", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = mountPreviewSurface();
+      f.load();
+      f.state.suspendPreview();
+      hides.pane(f);
+      await vi.advanceTimersByTimeAsync(2 * OUT_OF_VIEW_MS);
+      show(f);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.state.previewSuspended.value).toBe(true);
+      expect(f.state.previewUrl.value).toBe("");
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("stops its out-of-view timer when unmounted", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = mountPreviewSurface();
+      f.load();
+      hides.pane(f);
+      await vi.advanceTimersByTimeAsync(0);
+      mountedSurfaces.splice(mountedSurfaces.indexOf(f), 1);
+      f.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
 });

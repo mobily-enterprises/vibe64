@@ -7,9 +7,11 @@ import Vibe64LearningRouteHold from "./components/learning/Vibe64LearningRouteHo
 import { RouterView } from "vue-router";
 import ShellErrorHost from "@jskit-ai/shell-web/client/components/ShellErrorHost";
 import { AiOnboardingHost } from "@local/vibe64-accounts/client";
+import { useVibe64HiddenTabAnimationPause } from "./composables/useVibe64HiddenTabAnimationPause.js";
 import { useVibe64InAppLinks } from "./composables/useVibe64InAppLinks.js";
 
 useVibe64InAppLinks();
+useVibe64HiddenTabAnimationPause();
 </script>
 
 <template>
@@ -24,6 +26,71 @@ useVibe64InAppLinks();
 </template>
 
 <style>
+/* A hidden tab shows nothing, so nothing animates there (useVibe64HiddenTabAnimationPause marks it). */
+html[data-v64-hidden] *, html[data-v64-hidden] *::before, html[data-v64-hidden] *::after {
+  animation-play-state: paused !important;
+}
+
+/* Vuetify's indeterminate spinners animate stroke-dash every frame on the main thread. The arc stays still here and
+   only Vuetify's own rotation of the svg, a transform, moves it. */
+.v-progress-circular--indeterminate .v-progress-circular__overlay {
+  animation: none;
+  stroke-dasharray: 80, 200;
+  stroke-dashoffset: -15px;
+}
+
+/* Vuetify's indeterminate bar animates custom properties its bars' left and right follow, a layout every frame. The
+   same sweep moves each full-width bar by translateX and scaleX instead; Vuetify's paused and running states still
+   apply. Each keyframe is the bar's left edge and width from Vuetify's indeterminate-ltr and -rtl. */
+.v-progress-linear:not(.v-progress-linear--variant-split) .v-progress-linear__indeterminate {
+  animation-name: none;
+}
+
+.v-progress-linear:not(.v-progress-linear--variant-split) .v-progress-linear__indeterminate:is(.long, .short) {
+  animation-duration: 2.2s;
+  animation-iteration-count: infinite;
+  left: 0;
+  right: 0;
+  transform-origin: left center;
+  will-change: transform;
+}
+
+.v-progress-linear:not(.v-progress-linear--variant-split) .v-progress-linear__indeterminate.long {
+  animation-name: v64-progress-linear-long;
+}
+
+.v-progress-linear:not(.v-progress-linear--variant-split) .v-progress-linear__indeterminate.short {
+  animation-name: v64-progress-linear-short;
+}
+
+.v-progress-linear:not(.v-progress-linear--variant-split).v-progress-linear--reverse .v-progress-linear__indeterminate.long {
+  animation-name: v64-progress-linear-long-reverse;
+}
+
+.v-progress-linear:not(.v-progress-linear--variant-split).v-progress-linear--reverse .v-progress-linear__indeterminate.short {
+  animation-name: v64-progress-linear-short-reverse;
+}
+
+@keyframes v64-progress-linear-long {
+  0%, 60% { transform: translateX(-90%) scaleX(0.83); }
+  100% { transform: translateX(107%) scaleX(0.28); }
+}
+
+@keyframes v64-progress-linear-short {
+  0% { transform: translateX(-200%) scaleX(1.93); }
+  60%, 100% { transform: translateX(107%) scaleX(0.01); }
+}
+
+@keyframes v64-progress-linear-long-reverse {
+  0%, 60% { transform: translateX(107%) scaleX(0.83); }
+  100% { transform: translateX(-35%) scaleX(0.28); }
+}
+
+@keyframes v64-progress-linear-short-reverse {
+  0% { transform: translateX(107%) scaleX(1.93); }
+  60%, 100% { transform: translateX(-8%) scaleX(0.01); }
+}
+
 /* Notice colours and disabled controls use the shared semantic theme. */
 :is(.bg-surface-variant, [role="status"], [role="alert"]) .v-btn--disabled {
   color: inherit !important;

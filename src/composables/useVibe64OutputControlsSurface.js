@@ -201,6 +201,7 @@ function useVibe64OutputControlsSurface(props, {
     previewAddressFocus: address.previewAddressFocus,
     previewBackAvailable: address.previewBackAvailable,
     previewActivityVisible: presentation.previewActivityVisible,
+    previewPulseActive: presentation.previewPulseActive,
     previewCanRestart: outputs.previewCanRestart,
     previewCanShowLog: outputs.previewCanShowLog,
     previewCanStart: outputs.previewCanStart,

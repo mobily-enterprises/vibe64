@@ -52,6 +52,20 @@
 - URL path: `/app`
 - Ready when: `GET` `/api/health` returns `200`
 
+### Target `test-app`: Browser test server
+
+- Mode: `interactive`
+- Data: `test`
+- Workdir: `.`
+- Runtimes: `nodejs` `git`
+- Run `Serve the production build for browser tests`: `node_modules/.bin/jskit` `browser-test-server` `{host}` `{port}` `{workers}`
+
+#### Presentation
+
+- Kind: `web`
+- URL path: `/app`
+- Ready when: `GET` `/api/health` returns `200`
+
 ## Workspace setup
 
 - Prepare `Install dependencies` with `nodejs` `cpp` `python` when `package.json` exists: `npm` `ci`

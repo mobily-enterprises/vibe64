@@ -202,7 +202,12 @@ describe("Vibe64 prompt hints UI", () => {
     expect(autopilot).toMatch(
       /watch\(agentActive,[\s\S]{0,120}!active[\s\S]{0,120}openCodeProgressLabel\.value = ""[\s\S]{0,80}immediate: true/u
     );
-    expect(autopilot).toContain(':activity="{ label: composerAssistantLabel }"');
+    expect(autopilot).toContain(':activity="{ label: composerAssistantLabel, animated: composerActivityAnimated }"');
+    // Waiting, approval, restriction, typing and status labels stay still; only work in progress pulses.
+    expect(autopilot).toContain(
+      "const composerActivityAnimated = computed(() => testApproval.value?.state !== \"waiting\" && thinkingVisible.value &&\n" +
+      "  !props.conversationLog?.error && !assistantRestrictionMessage.value && thinkingAnimated.value);"
+    );
     expect(autopilot).toContain('@input-activity="noteTypingActivity"');
     expect(autopilot).toContain("stopTypingOnSubmit();");
     expect(autopilot).toContain("stopTypingOnBlur();");

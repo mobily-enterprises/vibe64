@@ -456,7 +456,8 @@ watch(
 }
 
 .vibe64-auth-settings__button--needs-attention::after {
-  animation: vibe64-auth-settings-pulse 6s ease-out infinite;
+  /* Three rings call attention, then the button rests. */
+  animation: vibe64-auth-settings-pulse 6s ease-out 3;
   border: 2px solid currentColor;
   border-radius: inherit;
   content: "";

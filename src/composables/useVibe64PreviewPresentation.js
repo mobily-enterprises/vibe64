@@ -215,6 +215,14 @@ function useVibe64PreviewPresentation({ address, frame, identity, outputs, props
     terminalIsRunning.value ||
     loading.value
   ));
+  // The empty Preview pulses only while a start or load is in progress. A program that keeps running without
+  // a page to show is not progress toward one, so its Preview stays still.
+  const previewPulseActive = computed(() => Boolean(
+    previewStarting.value ||
+    launchStarting.value ||
+    launchWaiting.value ||
+    loading.value
+  ));
   const previewEmptyText = computed(() => launchPreviewEmptyText({
     launchStatusText: launchStatusText.value,
     loading: loading.value,
@@ -251,6 +259,7 @@ function useVibe64PreviewPresentation({ address, frame, identity, outputs, props
     previewLogVisible,
     previewNotice,
     previewNoticeVisible,
+    previewPulseActive,
     previewRecoveryLabel,
     previewRecoveryVisible,
     previewSetupRetryVisible,

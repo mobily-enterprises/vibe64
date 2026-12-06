@@ -32,7 +32,8 @@
           variant="tonal"
           size="small"
           :disabled="['reconnecting', 'reconciling'].includes(props.agentConnectionStatus)"
-          :loading="props.agentConnectionStatus === 'reconnecting'"
+          :loading="reconnectSpinning"
+          :prepend-icon="props.agentConnectionStatus === 'reconnecting' && !reconnectSpinning ? '$update' : undefined"
           @click="props.retryAgentConnection()"
         >
           {{ ['disconnected', 'reconnecting'].includes(props.agentConnectionStatus) ? 'Reconnect' : 'Retry connection' }}
@@ -220,6 +221,7 @@ import Vibe64TemporaryActionTerminal from "@/components/studio/Vibe64TemporaryAc
 import Vibe64SessionArchiveProblem from "@/components/studio/vibe64-session/Vibe64SessionArchiveProblem.vue";
 import { writeClipboardText } from "@/lib/clipboard.js";
 import { saveWorkNoticeHeldReason } from "@/lib/vibe64SaveWorkButton.js";
+import { useVibe64BoundedSpinner } from "@/composables/useVibe64BoundedSpinner.js";
 
 // Session activity above the chat: a stopped archive, connection recovery, the
 // recovery snapshot warning, Save and Update output and workspace preparation.
@@ -253,6 +255,8 @@ const aiTaskOpen = computed(() => Boolean(aiTasks.task) && !aiTasks.projection.e
 // Update owns a session it hasn't finished: it prepares the workspace again itself.
 const updateOwnsSession = computed(() => saveWorkRequiresUpdate.value || (saveWorkActivityIsUpdate.value && Boolean(saveWorkFailure.value)));
 const resourceRetryBusy = ref(false);
+// Reconnect spins for its first ten seconds; a connection that stays lost then shows a still icon.
+const reconnectSpinning = useVibe64BoundedSpinner(() => props.agentConnectionStatus === "reconnecting");
 // A missing Stack tool is fixed first; the database panel waits for it.
 const workspaceSetupToolsMissing = ref(false);
 const LocalDatabaseServer = defineAsyncComponent(() => (

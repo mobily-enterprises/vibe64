@@ -683,6 +683,38 @@ describe("useVibe64AutopilotView direct chat", () => {
     expect(view.thinkingLabel.value).not.toContain("Compacting");
   });
 
+  it("animates the composer's activity only while work is really in progress", async () => {
+    const { props, view } = await createViewWithProps();
+    expect(view.thinkingAnimated.value).toBe(false);
+    props.session.agentSession.turn = { active: true, id: "turn-1", state: "active" };
+    expect(view.thinkingLabel.value).toBe("Assistant is working...");
+    expect(view.thinkingAnimated.value).toBe(true);
+    props.session.agentSession.turn.status = "observation_lost";
+    expect(view.thinkingLabel.value).toContain("not yet confirmed");
+    expect(view.thinkingAnimated.value).toBe(false);
+    props.session.agentSession.turn.status = "active";
+    props.agentConnectionStatus = "reconnecting";
+    expect(view.thinkingAnimated.value).toBe(true);
+    props.agentConnectionStatus = "disconnected";
+    expect(view.thinkingAnimated.value).toBe(true);
+    props.agentConnectionStatus = "unknown";
+    expect(view.thinkingLabel.value).toBe("Assistant status could not be verified.");
+    expect(view.thinkingAnimated.value).toBe(false);
+    props.agentConnectionStatus = "connected";
+    props.session.agentSession.turn.active = false;
+    expect(view.thinkingAnimated.value).toBe(false);
+
+    const delivery = deferredResult();
+    props.sendAgentMessage = vi.fn(() => delivery.promise);
+    view.composerDraft.value = "Start with the parser.";
+    const submission = view.submitComposerMessage();
+    await nextTick();
+    expect(view.thinkingLabel.value).toBe("Sending to assistant...");
+    expect(view.thinkingAnimated.value).toBe(true);
+    delivery.resolve(true);
+    await submission;
+  });
+
   it("keeps compaction and connection status ahead of streamed provider progress", async () => {
     const assistantProgressLabel = ref("OpenCode is writing…");
     const { props, view } = await createViewWithProps({}, { assistantProgressLabel });

@@ -1,19 +1,26 @@
-import { nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeMount, onBeforeUnmount, ref, watch } from "vue";
 import { usePageActivity } from "@/lib/vibe64PageActivity.js";
 
 const PREVIEW_RESOURCE_RETRY_DELAY_MS = 250;
 const PREVIEW_RESOURCE_RETRY_LIMIT = 1;
+// How long a Preview may stay out of view before its page is suspended. A
+// hidden iframe keeps running the app (timers, sockets, rendering), so one per
+// opened session adds up.
+const PREVIEW_OUT_OF_VIEW_SUSPEND_MS = 60_000;
 
 /**
  * Reloading the Preview's page: once by itself after the page fails to load an
  * application resource (with a notice either way), by hand with Reload
- * preview, and when a suspended Preview resumes.
+ * preview, and when a suspended Preview resumes. A Preview out of view (its
+ * pane not shown, its session not selected, or the browser tab hidden) for
+ * PREVIEW_OUT_OF_VIEW_SUSPEND_MS is suspended, and resumes on the same page
+ * and identity once it is in view again; one the person suspended stays so.
  * @param {{
  *   frame: import("@/types.js").Vibe64PreviewFrame,
  *   identity: import("@/types.js").Vibe64PreviewIdentity,
  *   outputs: import("@/types.js").Vibe64OutputControls,
  *   projectSlug: import("vue").Ref<string>,
- *   props: { session?: object | null }
+ *   props: { session?: object | null, windowDisplayed?: boolean }
  * }} options
  */
 function useVibe64PreviewReload({ frame, identity, outputs, projectSlug, props }) {
@@ -23,6 +30,7 @@ function useVibe64PreviewReload({ frame, identity, outputs, projectSlug, props }
     previewDebugLog,
     previewFrameRequestId,
     previewIdentityLifecycleKey,
+    previewPaneDisplayed,
     previewSuspended,
     previewUrl,
     requestPreviewFrame
@@ -39,6 +47,12 @@ function useVibe64PreviewReload({ frame, identity, outputs, projectSlug, props }
   let previewResourceRetryCount = 0;
   let previewResourceRetryLifecycle = "";
   let previewResourceRetryTimer = null;
+  const documentVisible = ref(true);
+  // True while the current suspension is the out-of-view one, not the person's.
+  let suspendedOutOfView = false;
+  let outOfViewTimer = null;
+  const previewInView = computed(() => previewPaneDisplayed.value && props.windowDisplayed !== false &&
+    documentVisible.value);
 
   function cancelPreviewResourceRetry() {
     if (previewResourceRetryTimer !== null) {
@@ -112,7 +126,7 @@ function useVibe64PreviewReload({ frame, identity, outputs, projectSlug, props }
     return true;
   }
 
-  function suspendPreview() {
+  function suspendPreviewFrame() {
     rememberPreviewIdentityForResume();
     previewSuspended.value = true;
     resetPreviewResourceRecovery(previewIdentityLifecycleKey.value);
@@ -120,7 +134,13 @@ function useVibe64PreviewReload({ frame, identity, outputs, projectSlug, props }
     completePreviewIdentityTransition();
   }
 
+  function suspendPreview() {
+    suspendedOutOfView = false;
+    suspendPreviewFrame();
+  }
+
   async function resumePreview() {
+    suspendedOutOfView = false;
     const frameRequestId = previewFrameRequestId.value;
     const project = projectSlug.value;
     const sessionId = props.session?.sessionId;
@@ -163,7 +183,59 @@ function useVibe64PreviewReload({ frame, identity, outputs, projectSlug, props }
     immediate: true
   });
 
-  onBeforeUnmount(cancelPreviewResourceRetry);
+  function cancelOutOfViewSuspend() {
+    if (outOfViewTimer !== null) {
+      clearTimeout(outOfViewTimer);
+      outOfViewTimer = null;
+    }
+  }
+
+  function readDocumentVisible() {
+    documentVisible.value = globalThis.document?.visibilityState !== "hidden";
+  }
+
+  // A running page out of view is suspended after the delay; any return to
+  // view, or the page going away, starts the delay over.
+  watch(() => !previewInView.value && !previewSuspended.value && Boolean(previewUrl.value), (idle) => {
+    cancelOutOfViewSuspend();
+    if (!idle) {
+      return;
+    }
+    outOfViewTimer = setTimeout(() => {
+      outOfViewTimer = null;
+      previewDebugLog("frame.suspended.out-of-view");
+      suspendPreviewFrame();
+      suspendedOutOfView = true;
+    }, PREVIEW_OUT_OF_VIEW_SUSPEND_MS);
+  }, {
+    immediate: true
+  });
+
+  watch(previewInView, (inView) => {
+    if (inView && suspendedOutOfView && previewSuspended.value) {
+      void resumePreview();
+    }
+  });
+
+  // A session or project change clears any suspension (the surface's watch).
+  watch(previewSuspended, (suspended) => {
+    if (!suspended) {
+      suspendedOutOfView = false;
+    }
+  }, {
+    flush: "sync"
+  });
+
+  onBeforeMount(() => {
+    readDocumentVisible();
+    globalThis.document?.addEventListener("visibilitychange", readDocumentVisible);
+  });
+
+  onBeforeUnmount(() => {
+    globalThis.document?.removeEventListener("visibilitychange", readDocumentVisible);
+    cancelOutOfViewSuspend();
+    cancelPreviewResourceRetry();
+  });
 
   return {
     cancelPreviewResourceRetry,

@@ -110,7 +110,8 @@ test("Merc cycles ten distinct idle gestures without competing with active voice
   }
   assert.match(avatar, /expression\.value !== "idle"/u);
   assert.match(avatar, /prefers-reduced-motion: reduce/u);
-  assert.match(avatar, /class="merc-avatar__head-gesture"[\s\S]*class="merc-avatar__head"/u);
+  // The gesture layer holds the head layer, so a gesture moves the head as it breathes.
+  assert.match(avatar, /merc-avatar__layer-head-gesture"[^>]*>\s*<div class="merc-avatar__layer merc-avatar__layer-head"/u);
 });
 
 test("Merc keeps soft and warm idle smiles with a rare big smile while preserving speech poses", async () => {

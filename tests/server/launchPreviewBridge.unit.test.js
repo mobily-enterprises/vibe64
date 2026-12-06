@@ -4,6 +4,8 @@ import test from "node:test";
 
 import {
   PREVIEW_BRIDGE_VERSION,
+  PREVIEW_DIAGNOSTICS_REQUEST_MESSAGE_TYPE,
+  PREVIEW_DIAGNOSTICS_RESPONSE_MESSAGE_TYPE,
   PREVIEW_INTERACTION_MESSAGE_TYPE,
   PREVIEW_PICK_RESULT_MESSAGE_TYPE,
   PREVIEW_PICK_START_MESSAGE_TYPE,
@@ -69,7 +71,22 @@ class FakeElement {
 
 const el = (tag, attributes, children, properties) => new FakeElement(tag, attributes, children, properties);
 
-function bridgePage({ locatorSource = "", parentOrigins = [EDITOR_ORIGIN], recording = null } = {}) {
+// A socket whose events the test fires; the bridge wraps it like the browser's.
+class FakeWebSocket {
+  constructor(url) {
+    this.url = String(url);
+    this.listeners = new Map();
+    this.sent = [];
+  }
+  addEventListener(type, listener) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(listener);
+  }
+  send(data) { this.sent.push(data); }
+  receive(data) { for (const listener of this.listeners.get("message") || []) listener({ data }); }
+}
+
+function bridgePage({ debug = false, locatorSource = "", parentOrigins = [EDITOR_ORIGIN], recording = null } = {}) {
   const messages = [];
   const targetOrigins = [];
   const listeners = new Map();
@@ -101,7 +118,8 @@ function bridgePage({ locatorSource = "", parentOrigins = [EDITOR_ORIGIN], recor
       return { status: 200, statusText: "OK", url: String(input), headers: new Headers(),
         clone() { return { headers: new Headers(), body: null, text: async () => "" }; } };
     },
-    XMLHttpRequest: FakeXhr
+    XMLHttpRequest: FakeXhr,
+    WebSocket: FakeWebSocket
   };
   const document = {
     readyState: "complete",
@@ -118,6 +136,7 @@ function bridgePage({ locatorSource = "", parentOrigins = [EDITOR_ORIGIN], recor
   const context = vm.createContext({ window, document, URL, Headers, Request, ErrorEvent: class ErrorEvent {},
     queueMicrotask, setTimeout, performance: { now: () => clock } });
   const page = injectLaunchPreviewBridge("<head></head>", {
+    debug,
     locatorSource,
     parentOrigins,
     recording,
@@ -153,6 +172,19 @@ function bridgePage({ locatorSource = "", parentOrigins = [EDITOR_ORIGIN], recor
     overlay: () => html.childNodes.find((node) => node.getAttribute?.("data-vibe64-preview-pick") === "1") || null,
     advance(ms) { clock += ms; },
     fetch: (...args) => window.fetch(...args),
+    diagnostics() {
+      this.post({ type: PREVIEW_DIAGNOSTICS_REQUEST_MESSAGE_TYPE, requestId: "diagnostics" });
+      return messages.filter((message) => message.type === PREVIEW_DIAGNOSTICS_RESPONSE_MESSAGE_TYPE).at(-1).diagnostics;
+    },
+    // Counts the page's own JSON.stringify calls from here on.
+    countStringify() {
+      return vm.runInContext(`(() => {
+        const original = JSON.stringify;
+        const counter = { calls: 0 };
+        JSON.stringify = function (...args) { counter.calls += 1; return original.apply(this, args); };
+        return counter;
+      })()`, context);
+    },
     xhr(url) {
       const request = new window.XMLHttpRequest();
       request.open("POST", url);
@@ -419,4 +451,94 @@ test("the locator runs as its own script, cannot close the bridge's element, and
   const [bridgeScript] = [...broken.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gu)].map((match) => match[1]);
   assert.doesNotThrow(() => new vm.Script(bridgeScript));
   assert.equal(injectLaunchPreviewBridge("<head></head>", { locatorSource: "  " }).match(/<script/gu).length, 1);
+});
+
+// An object graph of `width` children with `width` counted getters each.
+function countedGraph(width) {
+  const reads = { count: 0 };
+  const graph = {};
+  for (let child = 0; child < width; child += 1) {
+    const node = {};
+    for (let key = 0; key < width; key += 1) {
+      Object.defineProperty(node, "field" + key, { enumerable: true, get: () => { reads.count += 1; return "value-" + key; } });
+    }
+    graph["child" + child] = node;
+  }
+  return { graph, reads };
+}
+
+test("a huge console object is formatted by a bounded walk, never stringified whole", () => {
+  const page = bridgePage();
+  const stringify = page.countStringify();
+  const { graph, reads } = countedGraph(400);
+  page.context.window.console.log("state", graph);
+  const [entry] = page.diagnostics().console.entries;
+  assert.equal(stringify.calls, 0, "no JSON.stringify of the app's value");
+  assert.ok(reads.count < 2_000, `read ${reads.count} of 160000 getters`);
+  assert.ok(entry.text.length <= 12_000, `kept ${entry.text.length} characters`);
+  assert.match(entry.text, /^state \{"child0":\{"field0":"value-0","field1":"value-1",/u);
+  assert.match(entry.text, /… \[truncated\]$/u);
+});
+
+test("console values keep their JSON form, with cycles, depth and special values bounded", () => {
+  const page = bridgePage();
+  const cycle = { name: "loop" };
+  cycle.self = cycle;
+  let deep = { leaf: true };
+  for (let level = 0; level < 50; level += 1) deep = { next: deep };
+  const wide = Array.from({ length: 1_000 }, (_, index) => index);
+  page.context.window.console.log({ a: 1, b: "two", c: [true, null], d: undefined, e: () => 1, f: 10n,
+    g: new Date("2026-01-02T03:04:05.000Z"), h: Symbol("s") });
+  page.context.window.console.log(cycle);
+  page.context.window.console.log(deep);
+  page.context.window.console.log(wide);
+  const texts = page.diagnostics().console.entries.map((entry) => entry.text);
+  assert.equal(texts[0], '{"a":1,"b":"two","c":[true,null],"e":"[Function e]","f":"10n","g":"2026-01-02T03:04:05.000Z","h":"Symbol(s)"}');
+  assert.equal(texts[1], '{"name":"loop","self":"[Circular]"}');
+  assert.ok(texts[2].length < 400 && texts[2].includes('"[Object]"'), texts[2]);
+  assert.ok(texts[3].length < 1_000 && texts[3].endsWith(',"… 900 more"]'), texts[3].slice(-40));
+});
+
+test("WebSocket messages are recorded as direction, size and time, never their payload", () => {
+  const page = bridgePage();
+  const stringify = page.countStringify();
+  const socket = new page.context.window.WebSocket("wss://preview.example/live");
+  const payload = "x".repeat(1_000_000);
+  socket.send(payload);
+  socket.receive(payload + "y");
+  socket.receive(vm.runInContext("new ArrayBuffer(4096)", page.context));
+  let reads = 0;
+  socket.receive(new Proxy({}, { get: () => { reads += 1; return undefined; } }));
+  assert.equal(socket.sent[0], payload, "the app's message is still sent");
+  const entries = page.diagnostics().network.entries.filter((entry) => ["SEND", "RECEIVE"].includes(entry.method));
+  assert.deepEqual(Array.from(entries, ({ method, requestBody, responseBody }) => [method, requestBody, responseBody]), [
+    ["SEND", "[Text message, 1000000 characters]", ""],
+    ["RECEIVE", "", "[Text message, 1000001 characters]"],
+    ["RECEIVE", "", "[Binary message, 4096 bytes]"],
+    ["RECEIVE", "", "[Message]"]
+  ]);
+  assert.ok(entries.every((entry) => entry.timestamp && entry.url.endsWith("/live")));
+  assert.equal(reads, 0, "an unknown message is not walked");
+  assert.equal(stringify.calls, 0, "recording network entries serializes nothing");
+});
+
+test("the preview debug switch keeps a clipped WebSocket payload", () => {
+  const page = bridgePage({ debug: true });
+  const socket = new page.context.window.WebSocket("wss://preview.example/live");
+  socket.send("hello");
+  const entry = page.diagnostics().network.entries.find((candidate) => candidate.method === "SEND");
+  assert.equal(entry.requestBody, "hello");
+});
+
+test("network entries are updated in place without serializing the log", async () => {
+  const page = bridgePage();
+  for (let index = 0; index < 300; index += 1) await page.fetch("/api/notes/" + index);
+  const stringify = page.countStringify();
+  await page.fetch("/api/notes/last");
+  const { network } = page.diagnostics();
+  assert.equal(stringify.calls, 0);
+  assert.equal(network.entries.length, 250);
+  assert.equal(network.droppedEntryCount, 51);
+  assert.match(network.entries.at(-1).url, /\/api\/notes\/last$/u);
+  assert.equal(network.entries.at(-1).status, 200);
 });

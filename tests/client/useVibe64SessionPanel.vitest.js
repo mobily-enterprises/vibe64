@@ -167,6 +167,15 @@ describe("useVibe64SessionPanel", () => {
     ]);
   });
 
+  it("never marks a session thinking for a turn whose observation was lost: nothing is in progress to pulse for", () => {
+    expect(sessionPanelToolbarSessions({
+      runtimeStateBySessionId: {},
+      selectedSession: { agentSession: { turn: { active: true, status: "observation_lost" } }, sessionId: "session-a" },
+      selectedSessionId: "session-a",
+      sessions: [{ sessionId: "session-a", sessionName: "Alpha" }]
+    })).toMatchObject([{ agentThinking: false, sessionId: "session-a" }]);
+  });
+
   it("never reports unknown or failed repository inspection as saved", () => {
     expect(sessionRepositoryWorkState(null)).toEqual({ checkedAt: "", state: "checking" });
     expect(sessionRepositoryWorkState({ error: "Git unavailable", unsaved: null })).toEqual({

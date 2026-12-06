@@ -14,6 +14,14 @@ function sessionRecordHasActiveAgentWork(session = null) {
   return (session?.agentSession?.turn?.active ?? session?.agentActivity?.active) === true;
 }
 
+// Agent work the session really shows: an active turn the server still
+// observes. A turn whose observation was lost may already have ended.
+function sessionRecordHasLiveAgentWork(session = null) {
+  const turn = session?.agentSession?.turn;
+  const activity = turn?.active === undefined ? session?.agentActivity : turn;
+  return activity?.active === true && activity.status !== "observation_lost";
+}
+
 function sessionRecordMatchesId(session = null, sessionId = "") {
   const normalizedSessionId = String(sessionId || "").trim();
   return Boolean(
@@ -218,5 +226,6 @@ export {
   routingRequestRealtimeOverlayFromPayload,
   sessionRecordHasActiveAgentWork,
   sessionRecordHasDetailProjection,
+  sessionRecordHasLiveAgentWork,
   sessionWithRoutingRequestOverlay
 };
