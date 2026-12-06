@@ -1761,7 +1761,11 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/planLeftovers.js`
 - `packages/vibe64-terminals/src/server/deepRunParts.js`
 - `packages/vibe64-terminals/src/server/deepRunInventory.js`
-- `packages/vibe64-terminals/src/server/deepRunReads.js`
+- `packages/vibe64-terminals/src/server/readCoverage/readCoverage.js`
+- `packages/vibe64-terminals/src/server/readCoverage/readCoverageReads.js`
+- `packages/vibe64-terminals/src/server/readCoverage/sessionReadCoverage.js`
+- `packages/vibe64-terminals/src/server/readCoverage/agentCoverageCommand.js`
+- `packages/vibe64-terminals/src/server/readCoverage/sourceGit.js`
 - `packages/vibe64-terminals/src/server/deepRunCoverage.js`
 - `packages/vibe64-terminals/src/server/deepRunSources.js`
 - `packages/vibe64-terminals/src/server/assistantPlanProgressUpgrade.js`
@@ -2580,20 +2584,14 @@ lockfiles, links and binaries, or the files changed since the commit
 (`deepRunInventory.js`). Every agent new, write and complete refuses
 (vibe64_deep_run_inventory_mismatch) parts that leave an inventory file out,
 name a file that is not there or name one file twice, and a plan worded like a
-deep run without the line (vibe64_deep_run_undeclared). Reads come from the
-recorded tool calls (`deepRunReads.js`, located by `deepRunSources.js` from
-the session's native conversation bindings): the Claude Code conversation's
-transcript and its `subagents/agent-*.jsonl`, and the Codex thread's rollout
-and those of the threads it spawned (`thread_spawn_edges`), read from the
-run's start by byte cursors. A helper agent counts once its brief carries the
-`Deep run:` request. A read counts when the output the model got is exactly
-lines of the file as it is: Read results (ranges join up; a failed Read counts
-for nothing) and `cat`, `cat -n`, `nl -ba`, `sed -n 'A,Bp'`, globs and
-`for` loops of them, whose printed output Vibe64 works out from the files.
-grep, rg, head, tail and truncated output never count; a saved output counts
-once the agent Reads the saved file to its end. Each read is kept as its range,
-the file's line count and a hash of its lines, so a file changed since is read
-again. A part whose mark rises, and every part at complete, is refused
+deep run without the line (vibe64_deep_run_undeclared). Which files were read
+in full is read coverage's to say (see Read coverage below): the gate takes a
+marker when the run starts, stored as the record's `window` (with the
+marker's cursors in `reads` so release 26 reads the record as a run starting
+there; a record from 26 has no window and counts from its `startedAt`), and
+asks for each part's files since it, judged at the working tree, counting the
+session agent and the helpers whose brief carries the `Deep run:` request, so
+a file changed since its read is read again. A part whose mark rises, and every part at complete, is refused
 (vibe64_deep_run_unread) naming its files without a full read, saying a part
 too big to read is split, never searched; an engine Vibe64 cannot measure
 (OpenCode) is named. Only the person accepts a part as it is: the plan viewer's
@@ -2601,6 +2599,38 @@ Accept as is (`work-plan/accept-part`, no assistant tool) records the reason in
 the run's record and in Progress under "Accepted as is". The agent's plan read
 and the viewer get each part's counts (files, read in full, missing) as
 `deepRun`.
+
+Read coverage (`readCoverage/`). For any of a session's files (paths or
+globs from its source's root) it says which its agents received in full,
+partly or not at all, as each file is at a commit (`at`, a commit of the
+session's source) or, by default, in the working tree. A read counts for a
+file when the lines it received are that file's lines there, whenever it was
+read; a file is received in full when such reads cover its first line to its
+last. Each file comes with every read's evidence (engine, main or helper
+agent, transcript, time, range, the file's line count then, a hash of its
+lines) and whether it matches. A window (since a marker from `mark`, a time,
+or a turn or message, resolved from the session timeline) and `briefIncludes`
+narrow which reads count. It knows nothing of plans, passes or Genesis.
+Engines plug in as readers (`readCoverageReads.js`): Claude Code's
+conversation transcript and its `subagents/agent-*.jsonl`, and Codex's
+rollouts from `state_*.sqlite` (`threads.rollout_path`,
+`thread_spawn_edges`). A read is a Read result (ranges join up; a failed Read
+is none) or a `cat`, `cat -n`, `nl -ba` or `sed -n 'A,Bp'` print, globs and
+`for` loops included, whose output is exactly the files when indexed; grep,
+rg, head, tail and truncated output never count, and a saved Claude output
+counts once the agent Reads the saved file to its end. `readCoverage.js`
+keeps one index per session in `<session>/read-coverage/index.json`: each
+transcript's byte cursor and every read found, so a query reads only new
+transcript lines and the files it names (at a commit, the blobs of files a
+read reached). It sees only the session's recorded transcripts: reads in other
+sessions or transcripts an engine no longer keeps are not there, and an engine
+without a reader (OpenCode) is named in `unmeasured`.
+`sessionReadCoverage.js` binds a session (its native conversation bindings,
+state folder and timeline). Agents ask with `vibe64-helper coverage read
+[--at <commit>] [--since-marker|--since-time|--since-turn] [--brief] [--json]
+<path|glob>...` and `coverage mark` (`agentCoverageCommand.js`); the editor
+with the read-only `GET sessions/:sessionId/read-coverage` (action
+`read-coverage.read`, no assistant tool).
 Legacy current.md and archive/<planRevision>.md remain readable unchanged. Mutation
 requires the stopped-writer 20261008-plan-progress upgrade, which reuses the original
 Runtime session/archive/prepared-renewal inventory and Core verified backup publisher.

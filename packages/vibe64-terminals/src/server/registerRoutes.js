@@ -48,6 +48,7 @@ import {
   ACTION_RECORD_PREVIEW_DIAGNOSTIC,
   ACTION_RESTORE_WORK_PLAN,
   ACTION_ACCEPT_DEEP_RUN_PART,
+  ACTION_READ_COVERAGE,
   ACTION_SELECT_PREVIEW_IDENTITY,
   ACTION_START_AGENT_TERMINAL,
   ACTION_START_GLOBAL_TERMINAL,
@@ -244,6 +245,11 @@ function registerRoutes(http, { fastify, localhostCheckBypassed, projectContext,
     actionId: ACTION_RESTORE_WORK_PLAN,
     buildInput: (request) => withoutVibe64User(bodyWithSessionId(request)),
     summary: "Reopen an archived plan as active when there is no current plan."
+  });
+  routes.actionRoute("GET", "/sessions/:sessionId/read-coverage", {
+    actionId: ACTION_READ_COVERAGE,
+    buildInput: (request) => ({ ...requestQuery(request), ...sessionInput(request) }),
+    summary: "Which files the session's agents read in full, partly or not at all, at a commit or in the working tree."
   });
   routes.actionRoute("POST", "/sessions/:sessionId/work-plan/accept-part", {
     actionId: ACTION_ACCEPT_DEEP_RUN_PART,

@@ -1777,6 +1777,16 @@ an engine Vibe64 cannot measure has its ticks refused. The plan shows each
 part's files, read in full and missing. Only the person can accept a part as it
 is, from the plan, with a reason the plan shows.
 
+That proof is read coverage, which Vibe64 offers on its own: for any of a
+session's files and globs, which its agents received in full, partly or not at
+all, as each file is at a given commit or in the working tree, with every
+read's evidence and whether it still matches. A read counts when the lines it
+received are the file's lines there, whenever it was read; a window (since a
+marker, a time or a turn) and a helper's brief narrow who read and when. Agents
+ask with `vibe64-helper coverage` and the editor through a read-only API. It
+sees only the session's recorded transcripts, never reads in other sessions or
+transcripts an engine no longer keeps, and names an engine it cannot measure.
+
 Review and Deslop show Mark done only when the server proves that a finished
 plan's Review and Deslop covered exactly what Genesis's own run since their last
 recorded run would have (the same Git proof that records them once the full

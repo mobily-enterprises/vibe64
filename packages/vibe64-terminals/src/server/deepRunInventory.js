@@ -5,10 +5,8 @@
 // files changed or added since that commit that still exist.
 import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
-import { runSourceCommand } from "@local/vibe64-runtime/server/sourceCommand";
+import { sourceGit } from "./readCoverage/sourceGit.js";
 
-const GIT_TIMEOUT_MS = 30_000;
-const LIST_BUFFER_BYTES = 64 * 1024 * 1024;
 const READ_BATCH = 32;
 // Written by package managers, never the project's own source (Genesis's list).
 const LOCKFILES = new Set([
@@ -16,15 +14,6 @@ const LOCKFILES = new Set([
   "composer.lock", "go.sum", "gradle.lockfile", "mix.lock", "npm-shrinkwrap.json", "package-lock.json",
   "packages.lock.json", "pnpm-lock.yaml", "poetry.lock", "pubspec.lock", "uv.lock", "yarn.lock"
 ]);
-
-/** Git's output in a repository, or a refusal naming the command. @param {string} root @param {string[]} args */
-async function sourceGit(root, args) {
-  const result = await runSourceCommand("git", ["--no-optional-locks", "-C", root, ...args], {
-    cwd: root, gitSafeDirectories: [root], maxBuffer: LIST_BUFFER_BYTES, runtimes: ["git"], timeout: GIT_TIMEOUT_MS
-  });
-  if (!result.ok) throw new Error(`git ${args[0]} failed in ${root}: ${result.output}`);
-  return result.stdout;
-}
 
 // Genesis's own files and package managers' lockfiles are not the project's source.
 function sourcePath(file) {

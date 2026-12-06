@@ -1,21 +1,24 @@
 // A deep run's proof that its parts were read in full, kept beside its plan as `deep-run.json`: the run's request and
-// scope, its inventory as it was when the plan was made, the reads its agents made since (deepRunReads), and the parts
-// the person accepted as they are. Vibe64 computes it; the agent's word never changes it. A part is ticked (`[~]` or
-// `[x]`) only while every one of its files is read in full: reads that still match the file as it is now cover its
-// first line to its last. A file changed since its read is read again. Only the person accepts a part as it is, with a
-// reason the plan shows.
-import { lstat, readFile, rm } from "node:fs/promises";
+// scope, its inventory as it was when the plan was made, the window its reads count from (a read-coverage marker taken
+// then), and the parts the person accepted as they are. Which files were read in full is read coverage's to say
+// (readCoverage/readCoverage.js), from what the session's agents and the run's helper agents (those whose brief carries
+// its `Deep run:` line) actually received, judged against the working tree as it is now, so a file changed since its
+// read is read again. The gate keeps its own rules: a part is ticked (`[~]` or `[x]`) only while every one of its files
+// is read in full, and only the person accepts a part as it is, with a reason the plan shows.
+//
+// A record from release 26 has no window: its reads count from when it started. A record written now still carries the
+// marker's cursors where release 26 reads its own (`reads`), with no reads of its own (`observations`), so release 26
+// reads it as a run starting at that marker; a later release drops them.
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { planError } from "./assistantWorkPlanFiles.js";
 import { assignPartFiles, parseDeepRunPlan, partKey } from "./deepRunParts.js";
 import { deepRunInventory, projectSourceFile } from "./deepRunInventory.js";
-import { fileLines, rangeHash, scanTranscripts, transcriptEnds } from "./deepRunReads.js";
+import { createReadCoverage, markerCursors } from "./readCoverage/readCoverage.js";
 
 const RECORD_NAME = "deep-run.json";
-// The reads kept per file: enough for a long file read in many ranges, and its rereads.
-const READS_PER_FILE = 64;
 // How many files a refusal names before it says how many more.
 const NAMED_FILES = 12;
 
@@ -49,11 +52,31 @@ function named(files) {
 const acceptanceKey = (files) => sha256Hex("vibe64-deep-run-part-v1\0" + files.join("\n"));
 
 /**
- * The record for a deep run starting now: its inventory, and its transcripts' ends, from which its reads count.
+ * The read coverage a run asks: the session's, or for a caller that names no session one kept beside the plan.
+ * @param {DeepRunSources} sources
+ * @param {string} directory the plan's folder
+ */
+function runCoverage(sources, directory) {
+  return sources.coverage || createReadCoverage({
+    sourceRoot: sources.sourceRoot,
+    transcripts: sources.transcripts,
+    stateDirectory: path.join(directory, "read-coverage"),
+    // Beside a plan there is no session timeline: a run's window is its marker, never a turn.
+    resolveTurn: async () => null,
+    git: sources.git
+  });
+}
+
+/** The window a run's reads count from. */
+const runWindow = (record) => record.window || { time: record.startedAt };
+
+/**
+ * The record for a deep run starting now: its inventory, and a read-coverage marker its reads count from.
  * @param {{ request: string, scope: object }} plan
  * @param {DeepRunSources} sources
+ * @param {{ mark: () => Promise<string> }} coverage
  */
-async function startRecord(plan, sources) {
+async function startRecord(plan, sources, coverage) {
   if (plan.scope.kind === "since") {
     const asked = (sources.requestText || "").toLowerCase();
     if (!asked.includes(plan.scope.commit.slice(0, 7))) {
@@ -65,17 +88,19 @@ async function startRecord(plan, sources) {
       );
     }
   }
-  const transcripts = await sources.transcripts();
+  const startedAt = new Date().toISOString();
+  const marker = await coverage.mark();
   return {
     schemaVersion: 1,
     request: plan.request,
     scope: plan.scope,
-    startedAt: new Date().toISOString(),
+    startedAt,
     inventory: await deepRunInventory({
       sourceRoot: sources.sourceRoot, connectedRoots: sources.connectedRoots, scope: plan.scope, git: sources.git
     }),
-    reads: { cursors: await transcriptEnds([...transcripts.main, ...transcripts.helpers]), helpers: {}, pending: {} },
-    unmeasured: transcripts.unmeasured || [],
+    window: { marker },
+    // For release 26, which reads its own cursors: the run starts at the marker, with no reads of its own.
+    reads: { cursors: markerCursors(marker), helpers: {}, pending: {} },
     observations: {},
     accepted: []
   };
@@ -109,64 +134,17 @@ async function partFiles(plan, record, sources) {
 }
 
 /**
- * Whether each file is read in full: reads that match the file as it is now (same line count, same lines) cover its
- * first line to its last. An empty file needs one read of it.
- * @param {Record<string, { start: number, end: number, total: number, hash: string }[]>} observations
- * @param {string[]} files
- * @param {string} sourceRoot
+ * Each part's counts, as the plan shows them, and the read coverage they come from: a file counts once read in full,
+ * as it is in the working tree, by the session's agent or a helper whose brief carries the run's request, since the
+ * run started.
  */
-async function readInFull(observations, files, sourceRoot) {
-  const result = new Map();
-  await Promise.all(files.map(async (name) => {
-    const reads = observations[name];
-    if (!reads?.length) return result.set(name, false);
-    const info = await lstat(path.join(sourceRoot, name)).catch(() => null);
-    if (!info?.isFile()) return result.set(name, false);
-    const lines = fileLines(await readFile(path.join(sourceRoot, name), "utf8"));
-    const valid = reads.filter((read) => read.total === lines.length && read.end <= lines.length &&
-      rangeHash(lines, read.start, read.end) === read.hash);
-    if (!lines.length) return result.set(name, valid.length > 0);
-    const ranges = valid.map((read) => [read.start, read.end]).sort((a, b) => a[0] - b[0]);
-    let next = 1;
-    for (const [start, end] of ranges) {
-      if (start > next) break;
-      next = Math.max(next, end + 1);
-    }
-    result.set(name, next > lines.length);
-  }));
-  return result;
-}
-
-/**
- * Reads the run's transcripts and records each proven range against the file as it is now. A range is kept as its
- * lines, the file's line count and their hash.
- */
-async function recordReads(record, sources, tracked) {
-  const transcripts = await sources.transcripts();
-  record.unmeasured = transcripts.unmeasured || [];
-  const proven = [];
-  await scanTranscripts(transcripts, record.request, record.reads, (range) => {
-    proven.push(range);
-  });
-  for (const { file, start, end } of proven) {
-    const name = path.relative(sources.sourceRoot, file).split(path.sep).join("/");
-    if (!tracked.has(name)) continue;
-    const text = await readFile(file, "utf8").catch(() => null);
-    if (text === null) continue;
-    const lines = fileLines(text);
-    const read = { start, end, total: lines.length, hash: rangeHash(lines, start, end) };
-    const reads = (record.observations[name] || []).filter((kept) => kept.start !== start || kept.end !== end || kept.hash !== read.hash);
-    record.observations[name] = [...reads, read].slice(-READS_PER_FILE);
-  }
-}
-
-/** Each part's counts, as the plan shows them. */
-async function partCounts(plan, files, record, sourceRoot) {
+async function partCounts(plan, files, record, coverage) {
   const all = [...new Set([...files.values()].flat())];
-  const full = await readInFull(record.observations, all, sourceRoot);
-  return plan.parts.map((part) => {
+  const covered = await coverage.read({ files: all, since: runWindow(record), agents: { briefIncludes: record.request } });
+  const full = new Set(covered.files.filter((file) => file.status === "full").map((file) => file.path));
+  const parts = plan.parts.map((part) => {
     const list = files.get(part);
-    const missing = list.filter((file) => !full.get(file));
+    const missing = list.filter((file) => !full.has(file));
     const accepted = record.accepted.find((entry) => entry.key === acceptanceKey(list)) || null;
     return {
       item: part.item,
@@ -180,25 +158,26 @@ async function partCounts(plan, files, record, sourceRoot) {
       accepted
     };
   });
+  return { parts, covered };
 }
 
 /** Why Vibe64 has no reads to go on, when it has none: an engine it cannot measure, or no transcript found. */
-function unmeasuredReason(record) {
-  if (record.unmeasured?.length) {
-    return ` Vibe64 cannot measure what ${record.unmeasured.join(" and ")} reads, so it cannot prove any read in this conversation.`;
+function unmeasuredReason(covered) {
+  if (covered.unmeasured?.length) {
+    return ` Vibe64 cannot measure what ${covered.unmeasured.join(" and ")} reads, so it cannot prove any read in this conversation.`;
   }
-  return Object.keys(record.reads.cursors).length ? "" : " Vibe64 found no transcript of this conversation to measure.";
+  return covered.transcripts.main + covered.transcripts.helpers ? "" : " Vibe64 found no transcript of this conversation to measure.";
 }
 
 /**
  * The refusal for parts ticked while files lack a full read: each part, its files without one, and the way on.
  * @param {object[]} parts partCounts rows
  */
-function unreadRefusal(parts, record) {
+function unreadRefusal(parts, covered) {
   const lines = parts.map((part) => `“${part.title}”: ${part.missing} of ${part.files} file(s) not read in full: ${named(part.missingFiles)}`);
   return planError(
     `A deep run's part is ticked only once every one of its files is read in full, which Vibe64 checks from the ` +
-      `agents' recorded tool calls. ${lines.join("; ")}.${unmeasuredReason(record)} Read each file whole (Read to its ` +
+      `agents' recorded tool calls. ${lines.join("; ")}.${unmeasuredReason(covered)} Read each file whole (Read to its ` +
       "last line, or cat, nl -ba or sed -n ranges that join up); grep, rg, head and searches never count, and a file " +
       "changed since its read is read again. A part too big to read is split into smaller parts, never searched. Only " +
       "the person can accept a part as it is, from the plan. Nothing changed.",
@@ -215,6 +194,8 @@ function unreadRefusal(parts, record) {
  *   agent's transcripts, its helper agents', and the engines in use whose reads Vibe64 cannot measure
  * @property {string} [requestText] what the person asked for in the running request
  * @property {(root: string, args: string[]) => Promise<string>} [git]
+ * @property {{ read: Function, mark: Function }} [coverage] the session's read coverage; without it, one kept beside the
+ *   plan over `transcripts`
  */
 
 /**
@@ -258,17 +239,17 @@ async function gateDeepRunChange({ operation, current, nextText, directory, sour
     );
   }
   const sources = await loadSources();
+  const coverage = runCoverage(sources, directory);
   let record = operation === "new" ? null : await readRecord(directory);
   if (record && record.request !== next.request) record = null;
-  record ||= await startRecord(next, sources);
+  record ||= await startRecord(next, sources, coverage);
   const files = await partFiles(next, record, sources);
-  await recordReads(record, sources, new Set([...files.values()].flat()));
-  const counts = await partCounts(next, files, record, sources.sourceRoot);
+  const { parts: counts, covered } = await partCounts(next, files, record, coverage);
   // The marks before this change, by part: a part the change makes, or reshapes, starts unticked.
   const marks = new Map((before?.parts || []).map((part) => [partKey(part), part.mark]));
   const rising = counts.filter((part, index) => part.mark > (marks.get(partKey(next.parts[index])) ?? 0));
   const refused = (operation === "complete" ? counts : rising).filter((part) => part.missing && !part.accepted);
-  if (refused.length) throw unreadRefusal(refused, record);
+  if (refused.length) throw unreadRefusal(refused, covered);
   return record;
 }
 
@@ -283,11 +264,12 @@ async function deepRunStatus(current, directory, loadSources) {
   const plan = parseDeepRunPlan(current.text);
   if (!plan.request || !plan.scope) return null;
   const sources = await loadSources();
+  const coverage = runCoverage(sources, directory);
   let record = await readRecord(directory);
   if (record && record.request !== plan.request) record = null;
   if (!record) {
     try {
-      record = await startRecord(plan, sources);
+      record = await startRecord(plan, sources, coverage);
     } catch (error) {
       return { request: plan.request, problem: error.message };
     }
@@ -299,15 +281,14 @@ async function deepRunStatus(current, directory, loadSources) {
     await writeRecord(directory, record);
     return { request: plan.request, scope: record.scope, inventory: record.inventory.length, problem: error.message, parts: [] };
   }
-  await recordReads(record, sources, new Set([...files.values()].flat()));
   await writeRecord(directory, record);
-  const parts = await partCounts(plan, files, record, sources.sourceRoot);
+  const { parts, covered } = await partCounts(plan, files, record, coverage);
   return {
     request: plan.request,
     scope: record.scope,
     startedAt: record.startedAt,
     inventory: record.inventory.length,
-    unmeasured: record.unmeasured || [],
+    unmeasured: covered.unmeasured,
     parts: parts.map((part) => ({ ...part, missingFiles: part.missingFiles.slice(0, 50) }))
   };
 }
@@ -324,13 +305,13 @@ async function acceptDeepRunPart(current, directory, { item, reason, by }, loadS
   const plan = parseDeepRunPlan(current.text);
   if (!plan.request || !plan.scope) throw planError("The current plan is no deep run.", "vibe64_deep_run_missing");
   const sources = await loadSources();
+  const coverage = runCoverage(sources, directory);
   let record = await readRecord(directory);
-  if (!record || record.request !== plan.request) record = await startRecord(plan, sources);
+  if (!record || record.request !== plan.request) record = await startRecord(plan, sources, coverage);
   const files = await partFiles(plan, record, sources);
   const part = plan.parts.find((entry) => entry.item === item);
   if (!part) throw planError("That checklist item is not one of the deep run's parts.", "vibe64_deep_run_part_missing");
-  await recordReads(record, sources, new Set([...files.values()].flat()));
-  const [counts] = await partCounts({ ...plan, parts: [part] }, files, record, sources.sourceRoot);
+  const { parts: [counts] } = await partCounts({ ...plan, parts: [part] }, files, record, coverage);
   const at = new Date().toISOString();
   const acceptance = { key: counts.key, title: part.title, reason, by, at };
   record.accepted = [...record.accepted.filter((entry) => entry.key !== counts.key), acceptance];

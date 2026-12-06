@@ -691,6 +691,7 @@ function createService({
     archiveSessionWorkPlan: agentConversations.archiveSessionWorkPlan,
     restoreSessionWorkPlan: agentConversations.restoreSessionWorkPlan,
     acceptSessionDeepRunPart: agentConversations.acceptSessionDeepRunPart,
+    readSessionReadCoverage: agentConversations.readSessionReadCoverage,
     ensureAgentSession,
     prepareAgentSession: createHeldAgentSessionPreparation({ ensureAgentSession, putFirst, logger }),
     assertSessionRenewalIdle: agentConversations.assertSessionRenewalIdle,

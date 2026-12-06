@@ -1,21 +1,20 @@
-// What the agents of a deep run actually read, from the tool calls their engines record: the session agent's
-// conversation and the helper agents working for the run. Claude Code keeps a conversation in
-// `<config>/projects/<workdir>/<id>.jsonl` and its helper agents beside it in `<id>/subagents/agent-*.jsonl`; Codex keeps
-// each thread's rollout where its state database says (`threads.rollout_path`), and the threads it spawned in
-// `thread_spawn_edges`, at any depth. A helper agent works for the run when its brief carries the run's `Deep run:`
-// request word for word; another pass's helpers never vouch for this run's parts.
+// The readers of read coverage (readCoverage.js): what a session's agents received, from the tool calls their engines
+// record. Each engine finds its transcripts (a conversation's own and its helper agents') and turns their lines into
+// reads. Claude Code keeps a conversation in `<config>/projects/<workdir>/<id>.jsonl` and its helper agents beside it in
+// `<id>/subagents/agent-*.jsonl`; Codex keeps each thread's rollout where its state database says
+// (`threads.rollout_path`), and the threads it spawned in `thread_spawn_edges`, at any depth. An engine with no reader
+// here (OpenCode) is one Vibe64 cannot measure.
 //
-// A read counts only on unambiguous evidence of the lines the model received:
-// - Claude Code's Read result: where it starts, how many lines, their content and the file's line count. Reads by range
-//   join up; a Read that failed counts for nothing.
+// A read is unambiguous evidence of the lines a model received:
+// - Claude Code's Read result: where it starts, how many lines, their content and the file's line count, as returned.
+//   A Read that failed is none.
 // - A shell command whose output, as the model got it, is exactly what Vibe64 works out the command prints from the
-//   files as they are: `cat`, `cat -n` and `nl -ba` of files (globs included), `sed -n 'A,Bp'`, either piped into
-//   `sed -n 'A,Bp'`, and `for f in …; do …; done` loops of those and `echo`, after `cd <dir> &&`. Anything else, such as
-//   grep, rg, head or tail, proves nothing, nor does output cut short.
-// - Output too large for the conversation (Claude Code saves it as `tool-results/<id>.txt` and shows a preview) proves
-//   its command's reads only once the agent has Read that saved file to its end.
-// Each read is checked against the file as it is when Vibe64 reads the transcript and kept as its line range, the
-// file's line count and a hash of those lines, so a later change to the file voids it (deepRunCoverage).
+//   files as they are when it reads the transcript: `cat`, `cat -n` and `nl -ba` of files (globs included),
+//   `sed -n 'A,Bp'`, either piped into `sed -n 'A,Bp'`, and `for f in …; do …; done` loops of those and `echo`, after
+//   `cd <dir> &&`. Anything else, such as grep, rg, head or tail, is none, nor is output cut short.
+// - Output too large for the conversation (Claude Code saves it as `tool-results/<id>.txt` and shows a preview) is
+//   read once the agent has Read that saved file to its end.
+// Each read is kept as its engine, time, line range, the file's line count and a hash of those lines.
 import { glob, lstat, open, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -298,20 +297,27 @@ async function provenShellRanges(command, cwd, output) {
 
 // ---- Transcripts -------------------------------------------------------------------------------------------------
 
-// Claude Code's Read result, checked against the file now: the range it returned.
-async function readResultRange(result) {
+// Claude Code's Read result as returned: its range, the file's line count then and a hash of its lines.
+function readResultRange(result) {
   const file = result?.file;
   if (!file || typeof file.filePath !== "string" || !path.isAbsolute(file.filePath) || typeof file.content !== "string") return null;
-  const text = await readText(file.filePath);
-  if (text === null) return null;
-  const lines = fileLines(text);
   const returned = file.content === "" ? [] : fileLines(file.content);
   const start = Number(file.startLine);
-  if (!Number.isSafeInteger(start) || start < 1 || returned.length !== Number(file.numLines) ||
-      Number(file.totalLines) !== lines.length) return null;
-  const end = start + returned.length - 1;
-  if (lines.slice(start - 1, end).join("\n") !== returned.join("\n")) return null;
-  return { file: file.filePath, start, end };
+  const total = Number(file.totalLines);
+  if (!Number.isSafeInteger(start) || start < 1 || returned.length !== Number(file.numLines) || !Number.isSafeInteger(total)) return null;
+  return { file: file.filePath, start, end: start + returned.length - 1, total, hash: rangeHash(returned, 1, returned.length) };
+}
+
+// A shell read's range, kept with the file's line count and the hash of its lines as they are now: what it printed.
+async function withEvidence(range) {
+  const text = await readText(range.file);
+  if (text === null) return null;
+  const lines = fileLines(text);
+  return { ...range, total: lines.length, hash: rangeHash(lines, range.start, range.end) };
+}
+
+async function shellReads(command, cwd, output) {
+  return (await Promise.all((await provenShellRanges(command, cwd, output)).map(withEvidence))).filter(Boolean);
 }
 
 const textOf = (content) => typeof content === "string" ? content
@@ -356,15 +362,19 @@ async function savedOutputRanges(saved, range) {
   for (const [start, end] of saved.read) for (let line = start; line <= end; line += 1) covered.add(line);
   if (covered.size < total) return [];
   saved.done = true;
-  return provenShellRanges(saved.command, saved.cwd, text);
+  return shellReads(saved.command, saved.cwd, text);
 }
 
 /**
- * The ranges one transcript line proves, given what its transcript started: `pending` calls by id and `saved` outputs
- * by path, both updated here.
+ * The reads one transcript line records, given what its transcript started: `pending` calls by id and `saved` outputs
+ * by path, both updated here. Each read is `{ engine, file, start, end, total, hash }`.
  * @param {object} entry one parsed transcript line
  * @param {{ calls: Record<string, object>, saved: Record<string, object> }} pending
  */
+async function entryReads(entry, pending) {
+  return (await entryRanges(entry, pending)).map((range) => ({ engine: entry?.payload ? "codex" : "claude", ...range }));
+}
+
 async function entryRanges(entry, pending) {
   const ranges = [];
   // Codex: a shell call, then its output.
@@ -376,7 +386,7 @@ async function entryRanges(entry, pending) {
     const call = pending.calls[payload.call_id];
     delete pending.calls[payload.call_id];
     const output = codexShellOutput(payload.output);
-    if (output !== null) ranges.push(...await provenShellRanges(call.command, call.cwd, output));
+    if (output !== null) ranges.push(...await shellReads(call.command, call.cwd, output));
   }
   // Claude Code: a tool use in an assistant message, its result in the next user message.
   const content = entry?.message?.content;
@@ -394,11 +404,11 @@ async function entryRanges(entry, pending) {
         if (saved && path.isAbsolute(saved[1])) {
           pending.saved[saved[1]] = { path: saved[1], command: call.command, cwd: call.cwd, read: [] };
         } else {
-          ranges.push(...await provenShellRanges(call.command, call.cwd, output));
+          ranges.push(...await shellReads(call.command, call.cwd, output));
         }
         continue;
       }
-      const range = await readResultRange(entry.toolUseResult);
+      const range = readResultRange(entry.toolUseResult);
       if (!range) continue;
       const saved = pending.saved[range.file];
       if (!saved) {
@@ -438,59 +448,53 @@ async function transcriptBrief(file) {
 }
 
 /**
- * Reads what each transcript recorded since its cursor and passes each proven range to `onRange`. The session agent's
- * own transcripts (`main`) always count; a helper agent's counts once its brief carries `request`. Cursors, which
- * helpers work for the run, and the calls still waiting for a result are kept in `state` by transcript path, which the
- * caller saves; only whole lines are read, so a line being written is read next time.
- * @param {{ main: string[], helpers: string[] }} transcripts
- * @param {string} request the run's `Deep run:` request
- * @param {{ cursors: Record<string, { offset: number, ino: number }>, helpers: Record<string, boolean>,
- *   pending: Record<string, { calls: object, saved: object }> }} state
- * @param {(range: { file: string, start: number, end: number }) => void} onRange
+ * Reads what a transcript recorded since its cursor and passes each read to `onRead` with the byte offset of the line
+ * that recorded it and the line's time. The cursor and the calls still waiting for a result are kept in `state`
+ * (`{ offset, ino, pending }`), which the caller saves; only whole lines are read, so a line being written is read
+ * next time. A transcript replaced or cut is read again from its start.
+ * @param {string} file
+ * @param {{ offset?: number, ino?: number, pending?: { calls: object, saved: object } }} state
+ * @param {(read: object) => void} onRead
  */
-async function scanTranscripts({ main, helpers }, request, state, onRange) {
-  for (const file of helpers) {
-    if (state.helpers[file] === undefined) state.helpers[file] = (await transcriptBrief(file).catch(() => "")).includes(request);
+async function scanTranscript(file, state, onRead) {
+  const info = await lstat(file).catch(() => null);
+  if (!info?.isFile()) return;
+  const offset = state.ino === info.ino && state.offset <= info.size ? state.offset : 0;
+  if (offset !== state.offset || state.ino !== info.ino) state.pending = undefined;
+  state.ino = info.ino;
+  state.offset = offset;
+  if (offset === info.size) return;
+  const handle = await open(file, "r");
+  const bytes = Buffer.alloc(info.size - offset);
+  try {
+    await handle.read(bytes, 0, bytes.length, offset);
+  } finally {
+    await handle.close();
   }
-  for (const file of [...main, ...helpers.filter((helper) => state.helpers[helper])]) {
-    const info = await lstat(file).catch(() => null);
-    if (!info?.isFile()) continue;
-    const cursor = state.cursors[file];
-    // A transcript replaced or cut is read again from its start: every read in it is checked against the files now.
-    const offset = cursor && cursor.ino === info.ino && cursor.offset <= info.size ? cursor.offset : 0;
-    if (offset === info.size) {
-      state.cursors[file] = { offset, ino: info.ino };
+  const end = bytes.lastIndexOf(10);
+  if (end < 0) return;
+  const pending = { calls: {}, saved: {}, ...state.pending };
+  let position = offset;
+  for (const line of bytes.subarray(0, end).toString("utf8").split("\n")) {
+    const at = position;
+    position += Buffer.byteLength(line) + 1;
+    if (!line.trim()) continue;
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
       continue;
     }
-    const handle = await open(file, "r");
-    const bytes = Buffer.alloc(info.size - offset);
-    try {
-      await handle.read(bytes, 0, bytes.length, offset);
-    } finally {
-      await handle.close();
-    }
-    const end = bytes.lastIndexOf(10);
-    if (end < 0) continue;
-    const pending = { calls: {}, saved: {}, ...state.pending[file] };
-    for (const line of bytes.subarray(0, end).toString("utf8").split("\n")) {
-      if (!line.trim()) continue;
-      let entry;
-      try {
-        entry = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      for (const range of await entryRanges(entry, pending)) onRange(range);
-    }
-    const calls = Object.entries(pending.calls).slice(-PENDING_LIMIT);
-    const saved = Object.entries(pending.saved).slice(-PENDING_LIMIT);
-    if (calls.length || saved.length) state.pending[file] = { calls: Object.fromEntries(calls), saved: Object.fromEntries(saved) };
-    else delete state.pending[file];
-    state.cursors[file] = { offset: offset + end + 1, ino: info.ino };
+    const time = typeof entry?.timestamp === "string" && Number.isFinite(Date.parse(entry.timestamp)) ? entry.timestamp : "";
+    for (const read of await entryReads(entry, pending)) onRead({ ...read, offset: at, at: time });
   }
+  const calls = Object.entries(pending.calls).slice(-PENDING_LIMIT);
+  const saved = Object.entries(pending.saved).slice(-PENDING_LIMIT);
+  state.pending = calls.length || saved.length ? { calls: Object.fromEntries(calls), saved: Object.fromEntries(saved) } : undefined;
+  state.offset = offset + end + 1;
 }
 
-/** Where each transcript ends now: a run counts only what its agents read from its start. */
+/** Where each transcript ends now. */
 async function transcriptEnds(files) {
   const cursors = {};
   for (const file of files) {
@@ -532,4 +536,4 @@ async function codexTranscripts({ codexHome, threadId }) {
   }
 }
 
-export { claudeTranscripts, codexTranscripts, fileLines, provenShellRanges, rangeHash, scanTranscripts, transcriptEnds };
+export { claudeTranscripts, codexTranscripts, fileLines, rangeHash, scanTranscript, transcriptBrief, transcriptEnds };

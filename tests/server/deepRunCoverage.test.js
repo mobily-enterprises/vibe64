@@ -12,7 +12,7 @@ import {
   readWorkPlan,
   readWorkPlanPage
 } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
-import { claudeTranscripts, codexTranscripts } from "../../packages/vibe64-terminals/src/server/deepRunReads.js";
+import { claudeTranscripts, codexTranscripts } from "../../packages/vibe64-terminals/src/server/readCoverage/readCoverageReads.js";
 
 // Live, 5 Dec 2026: in a "run all passes" deep run, helper agents only searched a part's 28 screen files (~4,400 lines),
 // said so, and the session agent ticked the part anyway. Measured from the agents' recorded tool calls, Security had read

@@ -57,6 +57,8 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       ["POST", "/sessions/:sessionId/work-plan/archive", "work-plan.archive", "archiveSessionWorkPlan", { expectedRevision: "a".repeat(64), expectedProgressRevision: "" }],
       ["POST", "/sessions/:sessionId/work-plan/restore", "work-plan.restore", "restoreSessionWorkPlan", { archiveId: "b".repeat(64) }],
       // Only the person accepts a deep run's part as it is: no assistant has this action (its tool is excluded below).
+      // Read coverage is read only, for the editor: not an assistant tool.
+      ["GET", "/sessions/:sessionId/read-coverage", "read-coverage.read", "readSessionReadCoverage", { files: "src/*.js", at: "HEAD" }],
       ["POST", "/sessions/:sessionId/work-plan/accept-part", "work-plan.accept-part", "acceptSessionDeepRunPart",
         { item: 1, reason: "Generated code.", expectedRevision: "a".repeat(64), expectedProgressRevision: "" }],
       ["POST", "/sessions/:sessionId/agent-session", "agent-session.prepare", "prepareAgentSession", { onScreen: true }]
@@ -101,7 +103,7 @@ test("terminal and output HTTP operations share validated actions and fresh auth
       "global-terminal.status", "main-goal.block", "main-goal.pause", "main-goal.resume", "output-result.read",
       "output-target.open", "output-target.start", "output-target.stop", "output-terminal.close",
       "output-terminal.read", "outputs.read", "pass-recommendation.change", "passes.mark-done", "passes.read", "preview-diagnostics.record", "preview-identity.select",
-      "project-runtime.close", "project-runtime.open", "prompt-hints.cancel", "prompt-hints.generate",
+      "project-runtime.close", "project-runtime.open", "prompt-hints.cancel", "prompt-hints.generate", "read-coverage.read",
       "temporary-conversation.create", "temporary-conversation.delete", "temporary-conversation.list", "temporary-conversation.read",
       "temporary-conversation.stop", "temporary-conversation.turn.start", "temporary-conversation.update", "work-plan.accept-part",
       "work-plan.archive", "work-plan.read", "work-plan.restore"
@@ -163,6 +165,7 @@ test("terminal and output HTTP operations share validated actions and fresh auth
     for (const [operation, input] of [
       ["work-plan.restore", { sessionId: "session-1" }],
       ["work-plan.accept-part", { sessionId: "session-1", item: 1, expectedRevision: "a".repeat(64), expectedProgressRevision: "" }],
+      ["read-coverage.read", { sessionId: "session-1" }],
       ["work-plan.accept-part", { sessionId: "session-1", item: -1, reason: "x", expectedRevision: "a".repeat(64), expectedProgressRevision: "" }],
       ["work-plan.restore", { sessionId: "session-1", archiveId: "../current" }],
       ["work-plan.restore", { sessionId: "session-1", archiveId: "a".repeat(64), archiveCurrent: true }],

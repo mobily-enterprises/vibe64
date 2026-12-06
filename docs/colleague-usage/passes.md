@@ -136,6 +136,13 @@ when its brief names the run. A part too big to read is split into smaller
 parts, never searched. Vibe64 measures Claude Code and Codex; with OpenCode it
 can't measure reads, so it refuses the ticks and says so.
 
+The same check is available to any AI in the session, outside a deep run:
+`vibe64-helper coverage read <files>` says which files its agents read in
+full, partly or not at all, as they are in the working tree or at a commit
+(`--at HEAD`, say), and `--since-turn` or `--since-time` counts only recent
+reads. It sees only this session's recorded conversations: reads in another
+session, or in a conversation an AI tool no longer keeps, are not counted.
+
 To see where a deep run stands, open the plan (the document button beside the
 usage percentage). Above **Plan** and **Progress**, **Deep run** shows the
 inventory's size and, for each part, **Files**, **Read in full** and

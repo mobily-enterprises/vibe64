@@ -119,6 +119,7 @@ GET /api/app/:slug/vibe64/sessions/:sessionId/output-results/:resultId public ap
 GET /api/app/:slug/vibe64/sessions/:sessionId/output-runs/:terminalSessionId/terminal public app - vibe64.terminals.output-terminal.read
 GET /api/app/:slug/vibe64/sessions/:sessionId/outputs public app - vibe64.terminals.outputs.read
 GET /api/app/:slug/vibe64/sessions/:sessionId/passes public app - vibe64.terminals.passes.read
+GET /api/app/:slug/vibe64/sessions/:sessionId/read-coverage public app - vibe64.terminals.read-coverage.read
 GET /api/app/:slug/vibe64/sessions/:sessionId/renewal public app - vibe64.sessions.renewal.inspect
 GET /api/app/:slug/vibe64/sessions/:sessionId/source-editor/changes/stream public app - -
 GET /api/app/:slug/vibe64/sessions/:sessionId/source-editor/download public app - -

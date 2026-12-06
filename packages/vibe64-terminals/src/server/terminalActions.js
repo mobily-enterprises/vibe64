@@ -22,6 +22,7 @@ import {
   workPlanArchiveInputValidator,
   workPlanRestoreInputValidator,
   workPlanAcceptPartInputValidator,
+  readCoverageInputValidator,
   passRecommendationInputValidator,
   passesDoneInputValidator,
   outputStatusInputValidator,
@@ -70,6 +71,7 @@ const ACTION_READ_WORK_PLAN = "vibe64.terminals.work-plan.read";
 const ACTION_ARCHIVE_WORK_PLAN = "vibe64.terminals.work-plan.archive";
 const ACTION_RESTORE_WORK_PLAN = "vibe64.terminals.work-plan.restore";
 const ACTION_ACCEPT_DEEP_RUN_PART = "vibe64.terminals.work-plan.accept-part";
+const ACTION_READ_COVERAGE = "vibe64.terminals.read-coverage.read";
 const ACTION_PREPARE_AGENT_SESSION = "vibe64.terminals.agent-session.prepare";
 const ACTION_READ_AGENT_ATTACHMENT = "vibe64.terminals.agent-attachment.read";
 const ACTION_READ_OUTPUT_TERMINAL = "vibe64.terminals.output-terminal.read";
@@ -301,6 +303,14 @@ function createTerminalActions({ terminals }) {
         vibe64: PROJECT_OPERATION
       },
       execute: (input) => terminals.restoreSessionWorkPlan(input.sessionId, input)
+    }),
+    // Which files the session's agents read in full, partly or not at all: read only.
+    Object.freeze({
+      ...VIBE64_QUERY,
+      id: ACTION_READ_COVERAGE,
+      input: readCoverageInputValidator,
+      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
+      execute: (input) => terminals.readSessionReadCoverage(input.sessionId, input)
     }),
     // Only the person accepts a deep run's part as it is: no assistant, Colleague included, has this tool.
     Object.freeze({
@@ -629,6 +639,7 @@ export {
   ACTION_RECORD_PREVIEW_DIAGNOSTIC,
   ACTION_RESTORE_WORK_PLAN,
   ACTION_ACCEPT_DEEP_RUN_PART,
+  ACTION_READ_COVERAGE,
   ACTION_SELECT_PREVIEW_IDENTITY,
   ACTION_START_AGENT_TERMINAL,
   ACTION_START_GLOBAL_TERMINAL,

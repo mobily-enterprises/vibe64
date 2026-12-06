@@ -274,6 +274,17 @@ const workPlanAcceptPartInputValidator = validator({
   expectedRevision: { ...requiredText, minLength: 64, maxLength: 64 },
   expectedProgressRevision: { ...workPlanProgressRevision, required: true }
 });
+// A read-coverage query from the editor: its files (paths or globs, one per line), the commit to judge at (the working
+// tree without one), and at most one window and a brief filter.
+const readCoverageInputValidator = validator({
+  sessionId: sessionIdField,
+  files: { ...requiredText, maxLength: 64 * 1024 },
+  at: { type: "string", maxLength: 256, required: false },
+  sinceMarker: { type: "string", maxLength: 1024 * 1024, required: false },
+  sinceTime: { type: "string", maxLength: 64, required: false },
+  sinceTurn: { type: "string", maxLength: 256, required: false },
+  brief: { type: "string", maxLength: 4096, required: false }
+});
 // A pass suggestion's Later (snooze) or Dismiss.
 const passRecommendationInputValidator = validator({
   sessionId: sessionIdField,
@@ -340,6 +351,7 @@ export {
   workPlanArchiveInputValidator,
   workPlanRestoreInputValidator,
   workPlanAcceptPartInputValidator,
+  readCoverageInputValidator,
   emptyInputValidator,
   projectRuntimeInputValidator,
   sessionInputValidator,

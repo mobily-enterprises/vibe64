@@ -7,6 +7,8 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { manageWorkPlan, readDeepRunStatus } from "./assistantWorkPlan.js";
 import { deepRunSources } from "./deepRunSources.js";
+import { coverageCommandSource, createAgentCoverageCommand } from "./readCoverage/agentCoverageCommand.js";
+import { sessionReadCoverage } from "./readCoverage/sessionReadCoverage.js";
 import { planCommandSource } from "./agentPlanCommand.js";
 import { createAgentRaiseProblemCommand, raiseProblemCommandSource } from "./problemReport/agentRaiseProblemCommand.js";
 import { createAgentSecretCommand, secretCommandSource } from "./secretQuestions/agentSecretCommand.js";
@@ -119,6 +121,7 @@ const commandServers = createSessionCommandServers({
     "/agent-session-command/plan": controlRoute("managePlan"),
     "/agent-session-command/raise-problem": controlRoute("raiseProblem"),
     "/agent-session-command/secret": controlRoute("manageSecrets"),
+    "/agent-session-command/coverage": controlRoute("readSessionCoverage"),
     [HELPER_GROUP_ROUTE]: { handle: streamHelperGroup, token: "controlToken" },
     "/agent-session-command/run": {
       handle({ commandService, input, request, response }) {
@@ -447,6 +450,7 @@ function createAgentSessionCommandService({
       const deepRun = async () => deepRunSources(
         { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId },
         deepRunHomes,
+        store.paths(sessionId).sessionRoot,
         request
       );
       let result;
@@ -484,6 +488,15 @@ function createAgentSessionCommandService({
 
   const raiseProblem = createAgentRaiseProblemCommand({ readProblemReports, runInSessionProject, requestActor });
   const manageSecrets = createAgentSecretCommand({ readSecretQuestions, runInSessionProject, requestActor });
+  // vibe64-helper coverage: what the session's agents received, judged by read coverage.
+  const readSessionCoverage = createAgentCoverageCommand({
+    runInSessionProject,
+    coverageFor: async ({ store, descriptor }, sessionId) => sessionReadCoverage({
+      session: { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId },
+      sessionRoot: store.paths(sessionId).sessionRoot,
+      homes: deepRunHomes
+    })
+  });
 
   async function execute(input = {}, context = {}) {
     input.signal?.throwIfAborted();
@@ -685,6 +698,7 @@ function createAgentSessionCommandService({
     managePlan,
     raiseProblem,
     manageSecrets,
+    readSessionCoverage,
     run,
     summarizeTurnCommands: repeats.summarize,
     helperGroups: helperGroups.listing,
@@ -718,6 +732,7 @@ async function prepareAgentSessionCommand({
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-plan"), planCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-raise-problem"), raiseProblemCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-secret"), secretCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
+    writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-coverage"), coverageCommandSource(SESSION_RENAME_CONTROL_ENV, controlFilePath)),
     writeExecutableFileIfChanged(path.join(normalizedWrapperHostDir, "vibe64-session"), sessionRenameCommandSource(controlFilePath)),
     writeExecutableFileIfChanged(wrapperHostPath(normalizedWrapperHostDir), commandWrapperSource()),
     writeExecutableFileIfChanged(runnerHostPath(normalizedWrapperHostDir), commandRunnerSource()),

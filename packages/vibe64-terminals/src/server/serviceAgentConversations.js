@@ -2,6 +2,7 @@ import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { nativeConversationBindings } from "./nativeConversationRetirement.js";
 import { acceptDeepRunPartAsIs, manageWorkPlan, readDeepRunStatus, readWorkPlanPage } from "./assistantWorkPlan.js";
 import { deepRunSources } from "./deepRunSources.js";
+import { sessionReadCoverage } from "./readCoverage/sessionReadCoverage.js";
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
 import { planChangesSinceMark } from "./planSourceChanges.js";
@@ -356,7 +357,10 @@ function createServiceAgentConversations({
       }
       // The current deep run's counts, computed by Vibe64 from its agents' recorded reads.
       if (page.available && !input?.archiveId && !input?.summary && !(Number(input?.offset) > 0)) {
-        page.deepRun = await readDeepRunStatus(context, async () => deepRunSources(context.session, deepRunHomes));
+        page.deepRun = await readDeepRunStatus(
+          context,
+          async () => deepRunSources(context.session, deepRunHomes, sessionStateRoot(context))
+        );
       }
       return { ok: true, sessionId, ...page };
     });
@@ -368,13 +372,47 @@ function createServiceAgentConversations({
    * @param {string} sessionId
    * @param {{ item: number, reason: string, expectedRevision: string, expectedProgressRevision: string }} input
    */
+  /**
+   * Read coverage for the editor: which files the session's agents read in full, partly or not at all, as they are at
+   * a commit or in the working tree. Read only.
+   * @param {string} sessionId
+   * @param {{ files: string, at?: string, sinceMarker?: string, sinceTime?: string, sinceTurn?: string, brief?: string }} input
+   */
+  function readSessionReadCoverage(sessionId, input) {
+    return vibe64Result(async () => {
+      const windows = [["marker", input.sinceMarker], ["time", input.sinceTime], ["turn", input.sinceTurn]].filter(([, value]) => value);
+      if (windows.length > 1) {
+        throw new AppError(400, "Give one window: sinceMarker, sinceTime or sinceTurn.", { code: "vibe64_read_coverage_window_invalid" });
+      }
+      const context = await assistantContext.assistantSessionOptions(sessionId);
+      const coverage = sessionReadCoverage({ session: context.session, sessionRoot: sessionStateRoot(context), homes: deepRunHomes });
+      const result = await coverage.read({
+        files: String(input.files).split("\n").map((line) => line.trim()).filter(Boolean),
+        ...(input.at ? { at: input.at } : {}),
+        ...(windows.length ? { since: Object.fromEntries(windows) } : {}),
+        agents: input.brief ? { briefIncludes: input.brief } : {}
+      });
+      return { ok: true, sessionId, ...result };
+    });
+  }
+
+  /** The session's own state folder, which its read coverage keeps its index in. */
+  function sessionStateRoot(context) {
+    return context.runtime.store.paths(context.sessionId || context.session.sessionId).sessionRoot;
+  }
+
   function acceptSessionDeepRunPart(sessionId, input) {
     return vibe64Result(async () => {
       const person = currentProjectRequestContext()?.vibe64User || {};
       const by = [person.preferredName, person.displayName, person.name, person.username]
         .map((value) => String(value || "").trim()).find(Boolean) || "the person";
       const context = await assistantContext.assistantSessionOptions(sessionId);
-      const result = await acceptDeepRunPartAsIs(context, input, by, async () => deepRunSources(context.session, deepRunHomes));
+      const result = await acceptDeepRunPartAsIs(
+        context,
+        input,
+        by,
+        async () => deepRunSources(context.session, deepRunHomes, sessionStateRoot(context))
+      );
       await publishAgentSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: result.notice } });
       return { ok: true, sessionId, notice: result.notice, revision: result.revision, progressRevision: result.progressRevision };
     });
@@ -488,6 +526,7 @@ function createServiceAgentConversations({
     resolveEphemeralAgentExecutionProfile,
     restoreSessionWorkPlan,
     acceptSessionDeepRunPart,
+    readSessionReadCoverage,
     retireAgentConversationHistory,
     runDetachedAgentChatTurn,
     runEphemeralAgentChatTurn,

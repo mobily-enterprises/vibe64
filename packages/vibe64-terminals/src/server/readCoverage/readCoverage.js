@@ -1,0 +1,259 @@
+// Read coverage: which of a session's files (paths or globs, named from its source's root) its agents received in full,
+// partly or not at all, as each file is at a commit (`at`: a commit of the session's source) or, by default, in the
+// working tree. A read counts for a file when the lines it received are that file's lines there, whenever it was read:
+// a file is received in full when such reads cover its first line to its last (an empty file: one read of it). Each read
+// comes with its evidence (engine, agent, transcript, time, range, the file's line count then, a hash of its lines) and
+// whether it matches the file. A window (since a marker, a time or a turn) and a brief filter narrow which reads count:
+// who read and when. It knows nothing of plans, passes or Genesis: its consumers judge.
+//
+// It sees only what this session's agents' recorded transcripts hold: reads in other sessions, or in transcripts an
+// engine no longer keeps, are not there, and an engine with no reader (OpenCode) is named, never counted.
+//
+// Reads come from the engines' transcripts (readCoverageReads.js), indexed once: the index, `index.json` in its state
+// directory, keeps each transcript's cursor and every read found, so a query costs the transcript lines written since
+// the last one and the files it asks about, never the session's whole history again. A session's queries share one
+// index, one at a time.
+import { glob, lstat, mkdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
+import { vibe64Error } from "@local/vibe64-core/server/core";
+import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
+import { fileLines, rangeHash, scanTranscript, transcriptBrief } from "./readCoverageReads.js";
+import { sourceGit } from "./sourceGit.js";
+
+const INDEX_NAME = "index.json";
+// The reads an index keeps, the oldest dropped first: far more than any session's agents make.
+const INDEX_READS = 200_000;
+// How many of a file's reads a query returns, the latest; its counts use them all.
+const READS_SHOWN = 50;
+// What a helper agent's brief keeps for a query to match: the opening of its first messages.
+const BRIEF_CHARACTERS = 64 * 1024;
+
+const indexQueue = createKeyedQueue();
+
+const coverageError = (message, code) => vibe64Error(message, code, { status: 400 });
+
+async function readIndex(directory) {
+  const text = await readFile(path.join(directory, INDEX_NAME), "utf8").catch((error) => error?.code === "ENOENT" ? null : Promise.reject(error));
+  const index = text === null ? null : JSON.parse(text);
+  return index?.schemaVersion === 1 ? index : { schemaVersion: 1, transcripts: {}, reads: [] };
+}
+
+async function writeIndex(directory, index) {
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await writeFileAtomic(path.join(directory, INDEX_NAME), JSON.stringify(index), { fileMode: 0o600 });
+}
+
+/** A marker: where each transcript ends, as the index has read it. */
+function encodeMarker(index) {
+  const cursors = Object.fromEntries(Object.entries(index.transcripts)
+    .map(([file, state]) => [file, { offset: state.offset, ino: state.ino }]));
+  return Buffer.from(JSON.stringify({ v: 1, cursors })).toString("base64url");
+}
+
+function decodeMarker(marker) {
+  try {
+    const value = JSON.parse(Buffer.from(String(marker), "base64url").toString("utf8"));
+    if (value?.v === 1 && value.cursors && typeof value.cursors === "object") return value.cursors;
+  } catch {
+    // Refused below.
+  }
+  throw coverageError("That marker is not one `coverage mark` gave. Take a new one.", "vibe64_read_coverage_marker_invalid");
+}
+
+/** The cursors a marker holds, for a consumer that keeps them. @param {string} marker */
+function markerCursors(marker) {
+  return decodeMarker(marker);
+}
+
+// A file's name from the source's root, as queries name it.
+const nameOf = (sourceRoot, file) => path.relative(sourceRoot, file).split(path.sep).join("/");
+
+/**
+ * What a query judges against: the working tree, or the files of a commit of the session's source. Each gives the
+ * files a glob matches and a file's lines there (null when it has none there).
+ */
+async function queryTarget(sourceRoot, at, git) {
+  if (at === undefined || at === null || at === "") {
+    return {
+      at: { tree: "working" },
+      async matching(pattern) {
+        const matches = [];
+        for await (const match of glob(pattern, { cwd: sourceRoot })) {
+          if ((await lstat(path.join(sourceRoot, match)).catch(() => null))?.isFile()) matches.push(match.split(path.sep).join("/"));
+        }
+        return matches;
+      },
+      async lines(name) {
+        const full = path.join(sourceRoot, name);
+        return (await lstat(full).catch(() => null))?.isFile() ? fileLines(await readFile(full, "utf8")) : null;
+      }
+    };
+  }
+  const unknown = () => coverageError(`${at} is no commit of this session's source.`, "vibe64_read_coverage_commit_unknown");
+  if (typeof at !== "string" || at.startsWith("-")) throw unknown();
+  const commit = (await git(sourceRoot, ["rev-parse", "--verify", "--quiet", `${at}^{commit}`]).catch(() => "")).trim();
+  if (!/^[a-f0-9]{40,64}$/u.test(commit)) throw unknown();
+  const tree = new Set((await git(sourceRoot, ["ls-tree", "-r", "-z", "--name-only", commit])).split("\0").filter(Boolean));
+  return {
+    at: { commit },
+    matching: async (pattern) => [...tree].filter((name) => path.posix.matchesGlob(name, pattern)),
+    has: (name) => tree.has(name),
+    lines: async (name) => tree.has(name) ? fileLines(await git(sourceRoot, ["cat-file", "blob", `${commit}:${name}`])) : null
+  };
+}
+
+/** The files a query names: each path as given, each glob's matching files, in order, once each. */
+async function queryFiles(target, files) {
+  const names = [];
+  for (const entry of files) {
+    if (/[*?[{]/u.test(entry)) names.push(...(await target.matching(entry)).sort());
+    else names.push(path.posix.normalize(entry));
+  }
+  return [...new Set(names)];
+}
+
+/**
+ * One file's coverage from the reads that count: each read's evidence and whether it matches the file at the target.
+ * @param {{ lines: (name: string) => Promise<string[] | null> }} target
+ * @param {string} name
+ * @param {object[]} reads
+ */
+async function fileCoverage(target, name, reads) {
+  // At a commit, a file no read reached needs no blob: it is there or not.
+  if (!reads.length && target.has) {
+    return { path: name, exists: target.has(name), lines: null, status: "none", linesReceived: 0, staleReads: 0, reads: [] };
+  }
+  const lines = await target.lines(name);
+  const evidence = reads.map((read) => ({
+    engine: read.engine,
+    agent: read.agent,
+    transcript: read.transcript,
+    at: read.at,
+    start: read.start,
+    end: read.end,
+    total: read.total,
+    hash: read.hash,
+    matches: Boolean(lines) && read.total === lines.length && read.end <= lines.length &&
+      rangeHash(lines, read.start, read.end) === read.hash
+  }));
+  const received = new Set();
+  for (const read of evidence) if (read.matches) for (let line = read.start; line <= read.end; line += 1) received.add(line);
+  const inFull = Boolean(lines) && (lines.length ? received.size === lines.length : evidence.some((read) => read.matches));
+  return {
+    path: name,
+    exists: Boolean(lines),
+    lines: lines ? lines.length : null,
+    status: inFull ? "full" : lines && evidence.length ? "partial" : "none",
+    linesReceived: received.size,
+    staleReads: evidence.filter((read) => !read.matches).length,
+    reads: evidence.slice(-READS_SHOWN)
+  };
+}
+
+/**
+ * Read coverage over a session's agents.
+ * @param {object} options
+ * @param {string} options.sourceRoot the session's source, which names the files
+ * @param {() => Promise<{ main: string[], helpers: string[], unmeasured?: string[] }>} options.transcripts the
+ *   conversation's own transcripts, its helper agents', and the engines in use Vibe64 cannot measure
+ * @param {string} options.stateDirectory where the index is kept
+ * @param {(turn: string) => Promise<string | null>} options.resolveTurn a turn's start time, or null when unknown
+ * @param {(root: string, args: string[]) => Promise<string>} [options.git] Git in the session's source
+ */
+function createReadCoverage({ sourceRoot, transcripts, stateDirectory, resolveTurn, git = sourceGit }) {
+  /** Reads the transcripts' new lines into the index, and returns it with the listing it read. */
+  async function refresh() {
+    const listing = await transcripts();
+    const index = await readIndex(stateDirectory);
+    const kinds = [...listing.main.map((file) => [file, "main"]), ...listing.helpers.map((file) => [file, "helper"])];
+    for (const [file, kind] of kinds) {
+      const state = index.transcripts[file] ||= { offset: 0, ino: null };
+      state.kind = kind;
+      if (kind === "helper" && state.brief === undefined) {
+        state.brief = (await transcriptBrief(file).catch(() => "")).slice(0, BRIEF_CHARACTERS);
+      }
+      await scanTranscript(file, state, (read) => index.reads.push({ transcript: file, ...read }));
+    }
+    if (index.reads.length > INDEX_READS) index.reads.splice(0, index.reads.length - INDEX_READS);
+    await writeIndex(stateDirectory, index);
+    return { index, listing };
+  }
+
+  // Whether a read falls in the window: after the marker's cursor for its transcript (all of a transcript the marker
+  // never saw, or one replaced since), or at or after the window's time.
+  async function windowTest(since) {
+    if (!since) return { window: null, test: () => true };
+    if (since.marker !== undefined) {
+      const cursors = decodeMarker(since.marker);
+      return {
+        window: { marker: since.marker },
+        test: (read, index) => {
+          const cursor = cursors[read.transcript];
+          return !cursor || cursor.ino !== index.transcripts[read.transcript]?.ino || read.offset >= cursor.offset;
+        }
+      };
+    }
+    let time = since.time;
+    const window = {};
+    if (since.turn !== undefined) {
+      time = await resolveTurn(String(since.turn));
+      if (!time) throw coverageError(`No turn ${since.turn} is known in this session.`, "vibe64_read_coverage_turn_unknown");
+      window.turn = since.turn;
+    }
+    if (!Number.isFinite(Date.parse(time))) throw coverageError("A window's time is an ISO date and time.", "vibe64_read_coverage_window_invalid");
+    window.time = time;
+    const from = Date.parse(time);
+    return { window, test: (read) => Boolean(read.at) && Date.parse(read.at) >= from };
+  }
+
+  /**
+   * @param {{ files: string[], at?: string, since?: { marker: string } | { time: string } | { turn: string },
+   *   agents?: { briefIncludes?: string } }} query at: a commit of the session's source; the working tree without one
+   */
+  function read({ files, at, since = null, agents = {} }) {
+    return indexQueue.run(stateDirectory, async () => {
+      if (!Array.isArray(files) || !files.length || files.some((file) => typeof file !== "string" || !file.trim())) {
+        throw coverageError("Name the files to check: paths or globs from the source's root.", "vibe64_read_coverage_files_required");
+      }
+      const target = await queryTarget(sourceRoot, at, git);
+      const { window, test } = await windowTest(since);
+      const { index, listing } = await refresh();
+      const counted = (read) => {
+        const state = index.transcripts[read.transcript];
+        if (!state || state.kind === "helper" && agents.briefIncludes && !String(state.brief || "").includes(agents.briefIncludes)) return false;
+        return test(read, index);
+      };
+      const byFile = new Map();
+      for (const entry of index.reads) {
+        if (!counted(entry)) continue;
+        const name = nameOf(sourceRoot, entry.file);
+        if (!byFile.has(name)) byFile.set(name, []);
+        byFile.get(name).push({ ...entry, agent: index.transcripts[entry.transcript].kind });
+      }
+      const names = await queryFiles(target, files);
+      const covered = await Promise.all(names.map((name) => fileCoverage(target, name, byFile.get(name) || [])));
+      const count = (status) => covered.filter((file) => file.status === status).length;
+      return {
+        at: target.at,
+        since: window,
+        unmeasured: listing.unmeasured || [],
+        transcripts: { main: listing.main.length, helpers: listing.helpers.length },
+        counts: { files: covered.length, full: count("full"), partial: count("partial"), none: count("none") },
+        files: covered
+      };
+    });
+  }
+
+  /** A marker for where every transcript ends now: a later query since it counts only the reads after it. */
+  function mark() {
+    return indexQueue.run(stateDirectory, async () => encodeMarker((await refresh()).index));
+  }
+
+  return Object.freeze({
+    read,
+    mark
+  });
+}
+
+export { coverageError, createReadCoverage, markerCursors };
