@@ -2271,9 +2271,11 @@ advances the format. Ordinary native requests without configuration remain
 invalid; no current record is silently marked legacy.
 
 Main chat saves Custom, Senior, Junior or Auto plus its automatic save
-(`autoSave`) in the existing conversation metadata, in every main-chat mode. The
-chat mode only chooses who works. `assistantFinishing.js` holds
-`ASSISTANT_FINISHING_DEFAULTS` (save on), `ASSISTANT_NO_FINISHING` (save off) and
+(`autoSave`) and Work in parallel (`workInParallel`) in the existing conversation
+metadata, in every main-chat mode. The chat mode only chooses who works.
+`assistantFinishing.js` holds `ASSISTANT_FINISHING_DEFAULTS` (save on, Work in
+parallel on), `ASSISTANT_NO_FINISHING` (save off, Work in parallel on: chats
+without the switch keep it on), `WORK_IN_PARALLEL_LINE`, `withParallelWork` and
 `PLAN_REVIEW_PASSES` (review, then deslop: the two passes a plan's Review and
 Deslop runs); `assistantRoutingAutomation` reads the saved choice or its
 default, and `assistantRoutingPreferences` refuses `afterPlan` or
@@ -2301,8 +2303,19 @@ Review and Deslop, `planReview`; a step that no longer exists is never sent: a
 pass ends and any other waits for the person's Continue), and strips the
 `## Passes` section from current active plans, leaving completed and archived
 plans as they are; schema seven is refused at runtime until it runs. The
-chat-mode menu shows only Automatically save changes under Chat settings;
-turning it off opens a confirmation naming what is lost, and Cancel keeps it on.
+chat-mode menu shows Automatically save changes under Chat settings, then Work
+in parallel; turning save off opens a confirmation naming what is lost, and
+Cancel keeps it on. Work in parallel saves at once, for the next request. Every
+request a chat sends leaves through its routing's dispatch (`createAssistantRouting`
+in `assistantRouting.js`, main chat's and each temporary chat's alike: the
+person's messages, workflow and plan steps, passes and the plan's Review and
+Deslop), which sets `workInParallel` on it from the chat's switch
+(`worksInParallel`, the default when it has no saved preferences). Each engine
+(Codex, Claude Code, OpenCode, `mainConversationMessages.js`) ends a new turn's
+prompt with `WORK_IN_PARALLEL_LINE` after Genesis renders its own
+(`withParallelWork`): Genesis finds a pass's run by the request's last
+paragraph, so the line never goes inside the request. A steer joins its running
+turn as it is, and a slash command goes as typed.
 A pass Genesis runs only when a person names it (`passRunsOnlyWhenNamed` in
 `assistantFinishing.js`: its listing recommends it `on-request`, as it does the
 Visual identity and the UI masterclass pass, or `first-version`, as a Genesis up

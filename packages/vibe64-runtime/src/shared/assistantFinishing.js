@@ -11,14 +11,38 @@
 const PLAN_REVIEW_PASSES = Object.freeze(["review", "deslop"]);
 // Their titles as Genesis gives them, for messages written without its listing.
 const PLAN_REVIEW_PASS_TITLES = Object.freeze({ review: "Review", deslop: "Deslop" });
+// A chat's Chat settings: Automatically save changes, and Work in parallel, both on unless the chat turned them off.
 const ASSISTANT_FINISHING_DEFAULTS = Object.freeze({
-  autoSave: true
+  autoSave: true,
+  workInParallel: true
 });
-// Temporary chats, Fix it with AI and lessons never save automatically.
+// Temporary chats, Fix it with AI and lessons never save automatically; they have no Work in parallel switch, so theirs
+// stays on.
 const ASSISTANT_NO_FINISHING = Object.freeze({
-  autoSave: false
+  autoSave: false,
+  workInParallel: true
 });
 const AUTO_SAVE_SETTING = "Automatically save changes";
+const WORK_IN_PARALLEL_SETTING = "Work in parallel";
+// The line every request of a chat with Work in parallel on ends with.
+const WORK_IN_PARALLEL_LINE = "Work in parallel without compromising quality: run independent pieces of work at the same "
+  + "time (helpers or subagents for independent parts, tool calls together, test files in parallel within the machine's "
+  + "test budget). Never run in parallel steps that depend on each other or share state: the same files, the same "
+  + "database or test database, the same Preview or browser target. Every required check still runs, and each test "
+  + "keeps its own data.";
+
+/**
+ * A new turn's prompt, ending with the Work in parallel line when its request carries the chat's choice
+ * (`input.workInParallel`, which routing sets on every request it dispatches). Each engine adds it once, to the prompt
+ * it sends, after Genesis renders its own: Genesis finds a pass's run by the request's last paragraph, so the line
+ * never goes inside the request. A slash command goes as typed, and a steer joins a turn that keeps what it started
+ * with, so neither gets it.
+ * @param {string} prompt
+ * @param {{ workInParallel?: boolean }} input
+ */
+function withParallelWork(prompt, input) {
+  return input?.workInParallel === true && !String(prompt).startsWith("/") ? `${prompt}\n\n${WORK_IN_PARALLEL_LINE}` : prompt;
+}
 
 // Genesis's recommendations for a pass that runs only when a person names it: "on-request" (the Visual identity and
 // the UI masterclass pass), and "first-version", which a Genesis up to 1.10.41 gives the Visual identity (once a first
@@ -130,5 +154,8 @@ export {
   assistantAutoSaveNotice,
   assistantPlanReviewMessage,
   assistantWorkflowEnding,
-  passRunsOnlyWhenNamed
+  passRunsOnlyWhenNamed,
+  WORK_IN_PARALLEL_LINE,
+  WORK_IN_PARALLEL_SETTING,
+  withParallelWork
 };

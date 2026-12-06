@@ -151,10 +151,35 @@ saves itself adds no automatic-save notice: the session shows **Saving work**
 while it runs, as for any Save, and the agent's reply says what it saved. In a session with
 connected repositories it saves their copies too, as **Save** does.
 
+## Work in parallel
+
+Under **Automatically save changes**, **Chat settings** shows **Work in
+parallel**, on for new chats, with the line **Each request asks the AI to run
+independent work at the same time, never steps that depend on each other or
+share state. For your next request: a running turn keeps what it started
+with.**
+
+While it is on, every request Vibe64 sends to the agent in this chat ends with
+one line asking it to work in parallel without compromising quality: your
+messages, every workflow and plan step, passes (one, several or the Master
+pass) and the plan's Review and Deslop. The line asks the agent to run
+independent pieces of work at the same time (helpers or subagents for
+independent parts, tool calls together, test files in parallel within the
+machine's test budget), never steps that depend on each other or share state
+(the same files, the same database or test database, the same Preview or
+browser target), and to run every required check, each test with its own data.
+Off, the requests carry nothing about it.
+
+A change applies from the next request: a turn already running keeps what it
+started with, and a message you send into a running turn adds nothing. Like
+automatic save, it is the owner's main chat choice, disabled for a team member
+and during an active goal. Temporary chats, AI tasks, Fix it with AI and
+lessons have no switch: their requests always carry the line.
+
 ## Ask Colleague
 
-Colleague can explain automatic save and a plan's Review and Deslop. For the
-owner it can turn **Automatically save changes** on or off through the chat mode action; it
+Colleague can explain automatic save, Work in parallel and a plan's Review and Deslop. For the
+owner it can turn **Automatically save changes** or **Work in parallel** on or off through the chat mode action; it
 turns something off only when you ask, after saying what is lost. A question or
 an offer changes nothing; Colleague acts only on your direct request or an offer
 you accept.

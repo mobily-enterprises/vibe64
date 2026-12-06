@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { assistantRoutingAutomation, assistantRoutingPreferences } from "@local/vibe64-runtime/shared/assistantRouting";
+import {
+  ASSISTANT_NO_FINISHING,
+  WORK_IN_PARALLEL_LINE,
+  withParallelWork
+} from "@local/vibe64-runtime/shared/assistantFinishing";
+import { worksInParallel } from "../../packages/vibe64-terminals/src/server/assistantRoutingRequests.js";
+import { fixture } from "../fixtures/assistantRouting.js";
+import { implement, request } from "../fixtures/assistantPlanFlow.js";
+
+// Work in parallel (Chat settings): on unless a chat turns it off, every request the chat sends asks its AI to run
+// independent work at the same time. Routing reads the chat's choice once, as each request goes out; the engine ends
+// the new turn's prompt with the line, after Genesis renders its own.
+
+test("Work in parallel is on unless a chat turns it off, and chats without the switch keep it on", () => {
+  assert.equal(assistantRoutingAutomation({ mode: "senior" }).workInParallel, true);
+  assert.equal(assistantRoutingPreferences({ mode: "senior" }).workInParallel, true);
+  assert.equal(assistantRoutingPreferences({ mode: "auto", workInParallel: false }).workInParallel, false);
+  assert.equal(assistantRoutingPreferences({ mode: "fix" }).workInParallel, true, "Fix it with AI has no switch: it stays on");
+  assert.equal(ASSISTANT_NO_FINISHING.workInParallel, true, "temporary chats and lessons, which have no switch, keep it on");
+  assert.throws(() => assistantRoutingPreferences({ mode: "senior", workInParallel: "yes" }),
+    { code: "vibe64_assistant_work_in_parallel_invalid" });
+  const metadata = (saved) => ({ assistant_routing: JSON.stringify({ mode: "senior", ...saved }) });
+  assert.equal(worksInParallel(metadata({})), true, "a chat saved before the switch existed has it on");
+  assert.equal(worksInParallel(metadata({ workInParallel: false })), false);
+  assert.equal(worksInParallel({}), true, "a send without saved preferences keeps the default");
+});
+
+test("the line ends a new turn's prompt once, after the prompt Genesis rendered; a slash command goes as typed", () => {
+  const genesis = "GENESIS deslop\n\nDeslop the whole app.";
+  const prompt = withParallelWork(genesis, { workInParallel: true });
+  assert.equal(prompt, `${genesis}\n\n${WORK_IN_PARALLEL_LINE}`);
+  assert.equal(prompt.split(WORK_IN_PARALLEL_LINE).length - 1, 1);
+  assert.match(WORK_IN_PARALLEL_LINE, /^Work in parallel without compromising quality: run independent pieces of work at the same time/u);
+  assert.match(WORK_IN_PARALLEL_LINE, /Never run in parallel steps that depend on each other or share state: the same files, the same database or test database, the same Preview or browser target\. Every required check still runs, and each test keeps its own data\.$/u);
+  assert.equal(withParallelWork(genesis, { workInParallel: false }), genesis);
+  assert.equal(withParallelWork(genesis, {}), genesis);
+  assert.equal(withParallelWork("/goal Tests pass", { workInParallel: true }), "/goal Tests pass");
+});
+
+test("with Work in parallel on, a person's request, a pass and the plan's Review and Deslop each go out asking for it; off, none does", async (t) => {
+  for (const on of [true, false]) {
+    const choice = on ? {} : { workInParallel: false };
+    const plan = await fixture(t, { mode: "auto", ...choice }, { readyPlan: false, source: true });
+    await implement(plan);
+    const [person, review] = plan.sends;
+    assert.equal(review.input.displayMessage, "Senior reviews and deslops the plan's changes.");
+    const pass = await fixture(t, { mode: "senior", ...choice });
+    const message = "Quality pass the whole app.";
+    await pass.service.send("session-1", { ...request, genesisTask: "quality-pass", message }, pass.context);
+    assert.equal(pass.sends[0].input.genesisTask, "quality-pass");
+    assert.ok(pass.sends[0].input.message.endsWith(`\n\n${message}`), "Genesis's request stays the message's last paragraph");
+    for (const [name, sent] of [["the person's request", person], ["the plan's Review and Deslop", review], ["the pass", pass.sends[0]]]) {
+      assert.equal(sent.input.workInParallel, on, `${name}, switch ${on ? "on" : "off"}`);
+      assert.doesNotMatch(sent.input.message, /Work in parallel without compromising quality/u, `${name}: the engine adds the line, never the request`);
+    }
+  }
+});

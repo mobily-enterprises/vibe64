@@ -419,6 +419,7 @@ const assistantRoutingField = {
   schema: createSchema({
     mode: { type: "string", enum: ASSISTANT_MODES.map(({ id }) => id), required: true },
     autoSave: { type: "boolean", required: false },
+    workInParallel: { type: "boolean", required: false },
     override: assistantSelectionField
   })
 };

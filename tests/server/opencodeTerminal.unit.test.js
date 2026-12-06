@@ -19,6 +19,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { genesisCommandShimDirectory } from "@local/vibe64-genesis/server";
+import { WORK_IN_PARALLEL_LINE } from "@local/vibe64-runtime/shared/assistantFinishing";
 
 import {
   VIBE64_AGENT_EXECUTION_PROFILE_IDS,
@@ -1035,6 +1036,24 @@ test("OpenCode proves a lost prompt never arrived once the server that could hav
   restarted = harness.createController();
   assert.equal((await inspect(restarted)).admission, "unknown", "a later server process cannot prove an earlier one's dispatch");
   assert.equal(harness.promptCalls.length, 1, "inspection never resends");
+});
+
+// Work in parallel (Chat settings): a turn a request starts ends with its line, after the prompt Genesis rendered.
+test("an OpenCode turn a request with Work in parallel starts ends with its line once; with the switch off it has none", async (t) => {
+  const harness = await controllerHarness();
+  t.after(async () => {
+    await harness.controller.closeAllForProject();
+    await rm(harness.root, { force: true, recursive: true });
+  });
+  const options = { runtime: harness.runtime, session: harness.session, vibe64User: { preferredName: "Ada", username: "ada" } };
+  const delivered = await harness.controller.sendMessage("session-1", { message: "Start", messageId: "parallel-1", workInParallel: true }, options);
+  assert.equal(delivered.ok, true);
+  const prompt = () => harness.promptCalls.filter((entry) => entry.id === delivered.thread.id).at(-1).input.prompt.text;
+  assert.equal(prompt(), `GENESIS start: Start\n\n${WORK_IN_PARALLEL_LINE}`);
+  assert.equal(prompt().split(WORK_IN_PARALLEL_LINE).length - 1, 1);
+  await harness.controller.waitForTurn("session-1");
+  await harness.controller.sendMessage("session-1", { message: "Again", messageId: "parallel-2", workInParallel: false }, options);
+  assert.equal(prompt().includes(WORK_IN_PARALLEL_LINE), false);
 });
 
 test("OpenCode persists a user message and its display attachments only after upstream admission", async (t) => {

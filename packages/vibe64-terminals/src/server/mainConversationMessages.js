@@ -16,6 +16,7 @@ import { learningSessionExecutionRoot, readSessionConversationContext } from "./
 import { normalizeText, toText } from "@jskit-ai/kernel/shared/support/normalize";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { MAIN_CHAT_NOTE_TURN_METADATA_KEY } from "./mainChatNote.js";
+import { withParallelWork } from "@local/vibe64-runtime/shared/assistantFinishing";
 
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeEnv} RuntimeEnv */
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
@@ -143,7 +144,8 @@ function createCodexMainMessagePreparation(sessionId, env, nativePreparation) {
       sessionId,
       stage: "prompt-render"
     });
-    const renderedPrompt = normalizeText(rendered?.prompt);
+    // A new turn's prompt ends with the chat's Work in parallel line; a steer joins the running turn as it is.
+    const renderedPrompt = starting ? withParallelWork(normalizeText(rendered?.prompt), input) : normalizeText(rendered?.prompt);
     if (!renderedPrompt) {
       throw new Error("The assistant prompt is empty.");
     }
@@ -319,6 +321,8 @@ function createClaudeConversationMessagePolicy({
     const retainedGoal = entry.main && !renewal && !entry.profile && !ctx.assistantScope && !/^\/goal(?:\s|$)/u.test(message)
       ? entry.pausedGoal || entry.blockedGoal : null;
     if (retainedGoal) prompt += retainedGoalNotice(retainedGoal, ctx.session);
+    // A new turn's prompt ends with the chat's Work in parallel line; a steer joins the running turn as it is.
+    if (!steering) prompt = withParallelWork(prompt, input);
     // Main chat, temporary chats and AI tasks. Colleague's own chat and bounded helpers run tool-free, with no
     // background notices to mistake a message for.
     if (steering && !entry.profile && !ctx.assistantScope) prompt = claudeSteerPrompt(input, message, prompt);
@@ -580,6 +584,8 @@ function createOpenCodeMainMessagePreparation({
     const duplicate = await context.runtime.store.conversationMessageIdExists(context.sessionId, messageId);
     let actorFailure = null;
     let actorMetadata = null;
+    // Whether this message starts a turn (no turn running to join), from its preparation.
+    let starting = false;
     // The shared server current as the prompt request starts; unset until dispatch.
     let dispatchServer;
     prepared.input.duplicate = duplicate;
@@ -590,6 +596,7 @@ function createOpenCodeMainMessagePreparation({
         writeRun: prepared.application.writeRun,
         monitor: prepared.application.monitor,
         async prepare({ overwrite, threadId }) {
+          starting = overwrite === true;
           const learningRoot = await learningSessionExecutionRoot(context.runtime, context.sessionId);
           const actor = learningRoot ? null : await recordGitActor({
             env,
@@ -643,7 +650,9 @@ function createOpenCodeMainMessagePreparation({
               task: genesisTask || "start"
             })
             : { prompt: message };
-          const renderedPrompt = toText(rendered?.prompt) || message;
+          // A new turn's prompt ends with the chat's Work in parallel line; a steer joins the running turn as it is.
+          const prompt = toText(rendered?.prompt) || message;
+          const renderedPrompt = starting ? withParallelWork(prompt, input) : prompt;
           return {
             get agent() {
               return context.selection.agentId;

@@ -9,6 +9,7 @@ import {
   assistantWorkflowRole
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
+import { ASSISTANT_FINISHING_DEFAULTS } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { workPlanStep } from "../shared/assistantWorkPlan.js";
 import { assistantAwaitsAccount } from "../shared/assistantNextStep.js";
 
@@ -124,6 +125,20 @@ function endWithPlan(request) {
 function failure(message, code) {
   return new AppError(409, message, { code });
 }
+/**
+ * Whether the chat's requests ask the AI to work in parallel: its Work in parallel switch, on by default (a chat without
+ * preferences, as a direct send has, keeps the default). Unreadable preferences leave the default too: the line asks
+ * for nothing a check refuses.
+ * @param {Record<string, string>} metadata the chat's metadata
+ */
+function worksInParallel(metadata) {
+  try {
+    return (assistantRoutingFromMetadata(metadata) || ASSISTANT_FINISHING_DEFAULTS).workInParallel === true;
+  } catch {
+    return ASSISTANT_FINISHING_DEFAULTS.workInParallel;
+  }
+}
+
 /**
  * Whether finished work is saved automatically now: the chat's Automatically
  * save changes switch. Unreadable preferences save nothing.
@@ -358,6 +373,7 @@ export {
   recentVisibleMessages,
   turnLastUserMessageId,
   savesAutomatically,
+  worksInParallel,
   turnAtWork,
   userTurnsSince,
   usesWorkPlan,

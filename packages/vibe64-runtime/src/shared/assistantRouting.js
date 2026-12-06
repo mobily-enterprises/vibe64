@@ -120,7 +120,7 @@ const upgradeRequired = () => routingError(
 const choosesAutomation = (mode) => mode !== "fix";
 
 /**
- * A chat's routing preferences: its mode, Automatically save changes, and a Custom model.
+ * A chat's routing preferences: its mode, Automatically save changes, Work in parallel, and a Custom model.
  */
 function assistantRoutingPreferences(value = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
@@ -137,16 +137,20 @@ function assistantRoutingPreferences(value = {}) {
   if (typeof automation.autoSave !== "boolean") {
     throw routingError("Automatically save changes is either on or off.", "vibe64_assistant_auto_save_invalid");
   }
+  if (typeof automation.workInParallel !== "boolean") {
+    throw routingError("Work in parallel is either on or off.", "vibe64_assistant_work_in_parallel_invalid");
+  }
   return {
     mode: value.mode,
     autoSave: automation.autoSave,
+    workInParallel: automation.workInParallel,
     ...(value.override && !["auto", "fix"].includes(value.mode) ? { override: defineVibe64AssistantSelection(value.override) } : {})
   };
 }
 
 /**
- * The finishing choice a chat's preferences make (autoSave): its saved choice, otherwise its default. Fix it with AI
- * carries no choice, so leaving it starts with the default.
+ * The Chat settings a chat's preferences make (autoSave, workInParallel): each its saved choice, otherwise its default.
+ * Fix it with AI carries no choice, so leaving it starts with the defaults.
  */
 function assistantRoutingAutomation(value) {
   const chosen = value && choosesAutomation(value.mode) ? value : {};

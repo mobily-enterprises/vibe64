@@ -9,7 +9,7 @@ vi.mock("@jskit-ai/http-web/client/composables/useCommand", () => ({
 vi.mock("@local/vibe64-accounts/client", () => ({ ModelRoutingForm: { render: () => null } }));
 
 import Vibe64ChatModeControls from "../../src/components/studio/vibe64-session/Vibe64ChatModeControls.vue";
-import { AUTO_SAVE_SETTING } from "@local/vibe64-runtime/shared/assistantFinishing";
+import { AUTO_SAVE_SETTING, WORK_IN_PARALLEL_SETTING } from "@local/vibe64-runtime/shared/assistantFinishing";
 
 const override = { schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex",
   modelProviderId: "deepseek", modelId: "deepseek-flash", variantId: "low", catalogRevision: `sha256:${"a".repeat(64)}` };
@@ -35,14 +35,14 @@ for (const temporary of [false, true]) {
     expect(state.modeLabel).toBe("Junior");
     expect(state.switchesAvailable).toBe(!temporary);
     await state.save("junior");
-    expect(mocks.save).toHaveBeenLastCalledWith(temporary ? { mode: "junior", override } : { mode: "junior", autoSave: true, override });
+    expect(mocks.save).toHaveBeenLastCalledWith(temporary ? { mode: "junior", override } : { mode: "junior", autoSave: true, workInParallel: true, override });
     await state.save("senior");
-    expect(mocks.save).toHaveBeenLastCalledWith(temporary ? { mode: "senior" } : { mode: "senior", autoSave: true });
+    expect(mocks.save).toHaveBeenLastCalledWith(temporary ? { mode: "senior" } : { mode: "senior", autoSave: true, workInParallel: true });
     expect(state.modeLabel).toBe("Senior");
     expect(state.switchesAvailable).toBe(!temporary);
     await state.save("auto");
     expect(state.switchesAvailable).toBe(!temporary);
-    expect(mocks.save).toHaveBeenLastCalledWith(temporary ? { mode: "senior" } : { mode: "auto", autoSave: true });
+    expect(mocks.save).toHaveBeenLastCalledWith(temporary ? { mode: "senior" } : { mode: "auto", autoSave: true, workInParallel: true });
     expect(state.modes.map(({ id }) => id)).toEqual(temporary ? ["custom", "senior", "junior", "fix"] : ["custom", "senior", "junior", "auto"]);
   });
 }
@@ -55,7 +55,7 @@ it("a failed switch to Auto keeps the direct role and custom model", async () =>
   expect(state.modelOverride).toEqual(override);
   expect(state.saveError).toBe("Connection interrupted.");
   await state.save("auto");
-  expect(mocks.save).toHaveBeenLastCalledWith({ mode: "auto", autoSave: true });
+  expect(mocks.save).toHaveBeenLastCalledWith({ mode: "auto", autoSave: true, workInParallel: true });
 });
 
 it("turning automatic save off asks first, naming what is lost; Cancel keeps it on", async () => {
@@ -71,19 +71,37 @@ it("turning automatic save off asks first, naming what is lost; Cancel keeps it 
   state.changeAutoSave(false);
   await state.confirmAutoSaveOff();
   expect(state.offConfirmOpen).toBe(false);
-  expect(mocks.save).toHaveBeenLastCalledWith({ mode: "senior", autoSave: false });
+  expect(mocks.save).toHaveBeenLastCalledWith({ mode: "senior", autoSave: false, workInParallel: true });
   await state.changeAutoSave(true);
   expect(state.offConfirmOpen).toBe(false);
-  expect(mocks.save).toHaveBeenLastCalledWith({ mode: "senior", autoSave: true });
+  expect(mocks.save).toHaveBeenLastCalledWith({ mode: "senior", autoSave: true, workInParallel: true });
 });
 
-it("Chat settings hold only Automatically save changes; the passes after a plan are left to Passes", () => {
+it("Chat settings hold Automatically save changes and Work in parallel; the passes after a plan are left to Passes", () => {
   const state = mount(undefined, false, routing({ mode: "junior" }));
   expect(AUTO_SAVE_SETTING).toBe("Automatically save changes");
   expect(Object.keys(state)).not.toContain("switches");
-  expect(state.updatedPreferences).toEqual({ mode: "junior", autoSave: true });
+  expect(state.updatedPreferences).toEqual({ mode: "junior", autoSave: true, workInParallel: true });
 });
 
+// Work in parallel (6 Dec 2026): on unless the chat turns it off, saved with the chat's other settings, from its next
+// request; a temporary chat saves none, as with automatic save.
+it("Work in parallel is on by default, sits under automatic save, and turning it off saves it for the chat's next request", async () => {
+  const state = mount(undefined, false, routing({ mode: "senior" }));
+  expect(WORK_IN_PARALLEL_SETTING).toBe("Work in parallel");
+  expect(state.workInParallel).toBe(true);
+  await state.save("senior", { workInParallel: false });
+  expect(mocks.save).toHaveBeenLastCalledWith({ mode: "senior", autoSave: true, workInParallel: false });
+  expect(state.workInParallel).toBe(false);
+  mocks.save.mockRejectedValueOnce(new Error("Connection interrupted."));
+  await state.save("senior", { workInParallel: true });
+  expect(state.workInParallel, "a failed save puts the switch back").toBe(false);
+  const saved = mount(undefined, false, routing({ mode: "senior", workInParallel: false }));
+  expect(saved.workInParallel).toBe(false);
+  const temporary = mount(mocks.save, true);
+  await temporary.save("senior");
+  expect(mocks.save).toHaveBeenLastCalledWith({ mode: "senior" });
+});
 it("starts with save on when the chat has no saved preferences", () => {
   const state = mount(undefined, false, { session: { sessionId: "session-1", metadata: {} } });
   expect(state.autoSave).toBe(true);
@@ -94,9 +112,9 @@ it("a Custom chat keeps its save choice when it moves to Auto", async () => {
   expect(state.switchesAvailable).toBe(true);
   expect(state.autoSave).toBe(false);
   await state.save("auto");
-  expect(mocks.save).toHaveBeenLastCalledWith({ mode: "auto", autoSave: false });
+  expect(mocks.save).toHaveBeenLastCalledWith({ mode: "auto", autoSave: false, workInParallel: true });
   await state.save("auto", { autoSave: true });
-  expect(mocks.save).toHaveBeenLastCalledWith({ mode: "auto", autoSave: true });
+  expect(mocks.save).toHaveBeenLastCalledWith({ mode: "auto", autoSave: true, workInParallel: true });
   expect(state.triggerLabel).toMatch(/Automatic save on$/);
 });
 
@@ -183,7 +201,7 @@ it("a failed save restores the mode and exact override", async () => {
   await state.save("senior", { autoSave: false });
   expect(state.mode).toBe("junior");
   expect(state.saveError).toBe("Previous assistant could not stop.");
-  expect(state.updatedPreferences).toEqual({ mode: "junior", autoSave: true, override });
+  expect(state.updatedPreferences).toEqual({ mode: "junior", autoSave: true, workInParallel: true, override });
 });
 
 for (const temporary of [false, true]) {
@@ -196,7 +214,7 @@ for (const temporary of [false, true]) {
       expect(openPicker).toHaveBeenCalledOnce();
       expect(state.detailsOpen).toBe(false);
       await state.save("senior");
-      expect(mocks.save).toHaveBeenLastCalledWith(temporary ? { mode: "senior" } : { mode: "senior", autoSave: true });
+      expect(mocks.save).toHaveBeenLastCalledWith(temporary ? { mode: "senior" } : { mode: "senior", autoSave: true, workInParallel: true });
     });
   }
 }
@@ -211,9 +229,9 @@ for (const status of ["paused", "active"]) {
     state.openCustom();
     expect(openPicker).toHaveBeenCalledOnce();
     await state.save("senior");
-    expect(mocks.save).toHaveBeenLastCalledWith({ mode: "senior", autoSave: true });
+    expect(mocks.save).toHaveBeenLastCalledWith({ mode: "senior", autoSave: true, workInParallel: true });
     await state.save("auto");
-    expect(mocks.save).toHaveBeenLastCalledWith({ mode: "auto", autoSave: true });
+    expect(mocks.save).toHaveBeenLastCalledWith({ mode: "auto", autoSave: true, workInParallel: true });
     expect(goal).toEqual({ status, objective: "Finish the agreed work", tokenBudget: 20000 });
   });
 }
@@ -225,7 +243,7 @@ it("uses the shared native goal rather than stale session and routing snapshots"
         assistant_routing_goal: JSON.stringify({ status: "active" }) } } });
   expect(state.hasGoal).toBe(true);
   await state.save("junior");
-  expect(mocks.save).toHaveBeenLastCalledWith({ mode: "junior", autoSave: true });
+  expect(mocks.save).toHaveBeenLastCalledWith({ mode: "junior", autoSave: true, workInParallel: true });
   app._instance.props.goal = null;
   await nextTick();
   expect(state.hasGoal).toBe(false);

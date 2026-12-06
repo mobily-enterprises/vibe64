@@ -1,5 +1,6 @@
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import { assistantGoalManagementMessage } from "@local/vibe64-runtime/shared/assistantRouting";
+import { WORK_IN_PARALLEL_LINE } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { prepareSessionDetachedConversationRun, prepareSessionDetachedConversationCleanup, createSessionConversationBinding, prepareSessionConversationActivity, prepareSessionConversationRenewal, prepareSessionConversationCreation, prepareSessionConversationReadiness, prepareSessionConversationSettings, prepareSessionConversationDisposal, prepareProjectConversationCleanup, prepareConversationRuntimeInvalidation, prepareConversationReconciliation, prepareSessionConversationRenewalProof } from "../../packages/vibe64-terminals/src/server/mainConversationBinding.js";
 import { closeAssistantForChangeover } from "../../packages/vibe64-terminals/src/server/assistantChangeover.js";
 import assert from "node:assert/strict";
@@ -513,6 +514,20 @@ test("Claude provider admits prompts in order, steers, projects thinking and tex
   assert.equal(f.git("show", `${f.checkpoints.at(-1).checkpointCommit}:edited.txt`), "Retain this work");
   assert.equal(f.git("rev-parse", "HEAD"), previousHead);
   assert.equal((await f.provider.sendMessage(f.context, { message: "First", messageId: "first" })).duplicate, true);
+});
+
+// Work in parallel (Chat settings): a turn a request starts ends with its line, after the prompt Genesis rendered; a
+// steer joins the running turn, which keeps what it started with.
+test("a Claude turn a request with Work in parallel starts ends with its line once, after Genesis's prompt; a steer, or the switch off, adds none", async (t) => {
+  const f = await fixture(t);
+  await f.provider.sendMessage(f.context, { message: "First", messageId: "first", workInParallel: true });
+  assert.equal(f.processes[0].lastInput.message, `Context: First\n\n${WORK_IN_PARALLEL_LINE}`);
+  await f.provider.sendMessage(f.context, { message: "Change direction", messageId: "second", workInParallel: true });
+  assert.equal(f.processes[0].lastInput.message, `${PERSON_STEER_LABEL}\n\nChange direction`);
+  await f.processes[0].options.onEvent({ type: "result", subtype: "success", result: "Done.", uuid: "result-first" });
+  await (await f.open()).wait();
+  await f.provider.sendMessage(f.context, { message: "Next", messageId: "third", workInParallel: false });
+  assert.equal(f.processes.at(-1).lastInput.message.includes(WORK_IN_PARALLEL_LINE), false);
 });
 
 // Claude Code shows the model a mid-turn message as a reminder, like its background notices. On 23 Nov four of the
@@ -3027,7 +3042,8 @@ createInterface({ input: process.stdin }).on('line', async line => {
     // goal checker down on that still-running process, so "Goal cleared" sits beside the Pause, and
     // then stops the process.
     assert.deepEqual((await trace()).filter(row => row.frame?.type === "user").map(row => [row.pid, row.frame.message.content]),
-      [[nativePid, "Context: Work"], [nativePid, "/goal Tests pass"], [nativePid, "/goal clear"]]);
+      // The request the person sent ends with Work in parallel's line; the goal commands go as typed.
+      [[nativePid, `Context: Work\n\n${WORK_IN_PARALLEL_LINE}`], [nativePid, "/goal Tests pass"], [nativePid, "/goal clear"]]);
     assert.equal((await trace()).filter(row => row.args?.includes("--print")).length, 1);
     assert.throws(() => process.kill(nativePid, 0), { code: "ESRCH" }, "Pause returns only after the managed native process has exited");
     rows = await store.readConversationLog("test");

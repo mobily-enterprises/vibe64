@@ -373,7 +373,13 @@ the selected models against their catalogues. The chat mode only chooses who
 works. Below the modes, Chat settings keeps one switch, Automatically save
 changes, on for new chats, which runs Save once finished work ends, in every
 main-chat mode. Turning it off asks first through a confirmation that names what
-is lost; Cancel keeps it on. No pass ever runs by itself: a finished plan's one
+is lost; Cancel keeps it on. Under it, Work in parallel, also on for new chats,
+ends every request the chat sends its agent (the person's messages, workflow and
+plan steps, passes and the plan's Review and Deslop) with one line asking it to
+run independent work at the same time without compromising quality, never steps
+that depend on each other or share state; it applies from the next request, and
+chats without Chat settings (temporary chats, AI tasks, Fix it with AI and
+lessons) always carry it. No pass ever runs by itself: a finished plan's one
 automatic step is its Review and Deslop (see Plans and Passes below).
 Direct Senior, Junior and Custom conversations answer questions or implement
 requested changes without a temporary plan; their work ends with their own

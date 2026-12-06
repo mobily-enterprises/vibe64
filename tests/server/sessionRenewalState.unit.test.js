@@ -516,11 +516,11 @@ test("a renewal's successor keeps the chat's mode and automatic save; one saved 
     ...createSessionRenewalState({ at: AT, operationKey: "renewal:routing", renewalId: "renewal-routing", sessionId: "session-1" }),
     successor: { assistantRouting }
   });
-  const current = { mode: "junior", autoSave: false };
+  const current = { mode: "junior", autoSave: false, workInParallel: true };
   assert.deepEqual(normalizeSessionRenewalState(state(current), { expectedSessionId: "session-1" }).successor.assistantRouting, current);
   // A chat that never chose automatic save reads with its default.
   assert.deepEqual(normalizeSessionRenewalState(state({ mode: "senior" }), { expectedSessionId: "session-1" }).successor.assistantRouting,
-    { mode: "senior", autoSave: true });
+    { mode: "senior", autoSave: true, workInParallel: true });
   for (const old of [{ mode: "junior", review: true, deslop: true, uiPass: false, autoSave: false },
     { ...current, afterPlan: ["review", "security-pass"] }, { ...current, afterPlanDeep: [] }]) {
     assert.throws(() => normalizeSessionRenewalState(state(old), { expectedSessionId: "session-1" }),

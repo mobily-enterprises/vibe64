@@ -2976,19 +2976,23 @@ for (const width of [390, 820, 1280]) {
       await expect(modes.getByRole("button", { name: /^Auto/ })).toContainText("Router: Codex (gpt-6-luna medium)");
       expect(mainReads).toBeGreaterThan(0);
       expect(configurationReads).toBe(0);
-      // Chat settings hold Automatically save changes in every main-chat mode; the passes after a plan are ticked in Passes.
+      // Chat settings hold Automatically save changes and Work in parallel in every main-chat mode; the passes after a plan
+      // are ticked in Passes.
       const autoSave = page.getByRole("checkbox", { name: "Automatically save changes", exact: true });
       await expect(autoSave).toBeChecked();
       for (const retired of ["Automatically review changes", "Automatically deslop changes", "Automatically UI pass changes"]) {
         await expect(page.getByRole("checkbox", { name: retired, exact: true })).toHaveCount(0);
       }
       await expect(page.getByText("A plan's work is finished once its Review and Deslop completes it.", { exact: false })).toBeVisible();
+      // Under it, Work in parallel, on by default, for the next request.
+      await expect(page.getByRole("checkbox", { name: "Work in parallel", exact: true })).toBeChecked();
+      await expect(page.getByText("For your next request: a running turn keeps what it started with.", { exact: false })).toBeVisible();
       await page.screenshot({ path: info.outputPath(`roles-${width}.png`), animations: "disabled" });
       await modes.getByRole("button", { name: /^Auto/ }).click();
       await expect(trigger).toHaveAttribute("aria-label", /^Chat mode: Auto\./);
       await expect(trigger).toHaveAttribute("aria-label", /Automatic save on$/);
       // Changing the mode keeps the chat's save choice as saved.
-      await expect.poll(() => JSON.parse(session.metadata.assistant_routing)).toEqual({ mode: "auto", autoSave: true });
+      await expect.poll(() => JSON.parse(session.metadata.assistant_routing)).toEqual({ mode: "auto", autoSave: true, workInParallel: true });
       // Turning save off asks first; Cancel keeps it on.
       await autoSave.click();
       const confirm = page.getByRole("dialog").filter({ hasText: "Turn off automatic save?" });

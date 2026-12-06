@@ -4,7 +4,7 @@ import { useCommand } from "@jskit-ai/http-web/client/composables/useCommand";
 import { ROUTE_VISIBILITY_PUBLIC } from "@jskit-ai/kernel/shared/support/visibility";
 import { ModelRoutingForm } from "@local/vibe64-accounts/client";
 import { ASSISTANT_FIX_MODE, ASSISTANT_MODES, assistantModeLabel, assistantRoutingAutomation, assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
-import { ASSISTANT_FINISHING_DEFAULTS, AUTO_SAVE_SETTING } from "@local/vibe64-runtime/shared/assistantFinishing";
+import { ASSISTANT_FINISHING_DEFAULTS, AUTO_SAVE_SETTING, WORK_IN_PARALLEL_SETTING } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { vibe64SessionPath, VIBE64_SESSIONS_API_SUFFIX, VIBE64_SURFACE_ID } from "@/lib/vibe64SessionRequestConfig.js";
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { vibe64RealtimeOriginPayload } from "@/lib/vibe64BrowserTabOrigin.js";
@@ -32,6 +32,8 @@ const preferences = computed(() => assistantRoutingFromMetadata(props.session?.m
 const mode = ref("");
 // Automatically save changes follows the shared default unless this chat changed it.
 const autoSave = ref(ASSISTANT_FINISHING_DEFAULTS.autoSave);
+// Work in parallel too: on unless this chat turned it off.
+const workInParallel = ref(ASSISTANT_FINISHING_DEFAULTS.workInParallel);
 // What the switch's help line, mode label and off confirmation say.
 const autoSaveText = {
   on: "Automatic save on", offTitle: "Turn off automatic save?", offAction: "Turn off automatic save",
@@ -70,11 +72,11 @@ const finishingShown = computed(() => !props.temporary && props.session?.purpose
 const switchesAvailable = computed(() => finishingShown.value && !ownerOnly.value && !hasGoal.value);
 // A temporary chat saves no finishing choice.
 const updatedPreferences = computed(() => ({ mode: mode.value,
-  ...(props.temporary ? {} : { autoSave: autoSave.value }),
+  ...(props.temporary ? {} : { autoSave: autoSave.value, workInParallel: workInParallel.value }),
   ...(modelOverride.value ? { override: modelOverride.value } : {}) }));
 watch(preferences, (value) => {
   mode.value = value?.mode || ""; modelOverride.value = value?.override || null;
-  autoSave.value = assistantRoutingAutomation(value).autoSave;
+  ({ autoSave: autoSave.value, workInParallel: workInParallel.value } = assistantRoutingAutomation(value));
 }, { immediate: true });
 function roleLabel(role) {
   if (role === "custom" && preferences.value?.mode !== "custom") return "Choose a model and thinking level.";
@@ -120,14 +122,15 @@ function openCustom() {
 /**
  * Saves the chat's mode and any changed switch; a failed save puts both back.
  * @param {string} [nextMode]
- * @param {{ autoSave?: boolean }} [changes]
+ * @param {{ autoSave?: boolean, workInParallel?: boolean }} [changes]
  */
 async function save(nextMode = mode.value, changes = {}) {
   if (saving.value || props.disabled || !modes.value.some(({ id }) => id === nextMode) || nextMode === "auto" && props.temporary) return;
-  const previous = { mode: mode.value, autoSave: autoSave.value, override: modelOverride.value };
+  const previous = { mode: mode.value, autoSave: autoSave.value, workInParallel: workInParallel.value, override: modelOverride.value };
   if (nextMode !== mode.value) modelOverride.value = null;
   mode.value = nextMode;
   autoSave.value = !props.temporary && (changes.autoSave ?? autoSave.value);
+  workInParallel.value = changes.workInParallel ?? workInParallel.value;
   saving.value = true;
   saveError.value = "";
   try {
@@ -138,6 +141,7 @@ async function save(nextMode = mode.value, changes = {}) {
   catch (error) {
     mode.value = previous.mode;
     autoSave.value = previous.autoSave;
+    workInParallel.value = previous.workInParallel;
     modelOverride.value = previous.override;
     saveError.value = error.message || "Chat mode could not be saved.";
   }
@@ -228,6 +232,14 @@ function configure() {
                 :label="AUTO_SAVE_SETTING" hide-details color="primary" density="compact" @update:model-value="changeAutoSave($event)"
               />
               <p class="text-body-small">Saves once a request's work is finished. A plan's work is finished once its Review and Deslop completes it.</p>
+              <v-switch
+                :model-value="workInParallel" :disabled="disabled || saving || connecting || !switchesAvailable"
+                :label="WORK_IN_PARALLEL_SETTING" hide-details color="primary" density="compact" @update:model-value="save(mode, { workInParallel: $event })"
+              />
+              <p class="text-body-small">
+                Each request asks the AI to run independent work at the same time, never steps that depend on each other or
+                share state. For your next request: a running turn keeps what it started with.
+              </p>
               <p v-if="switchesDescription" class="text-body-small">{{ switchesDescription }}</p>
             </template>
           </div>

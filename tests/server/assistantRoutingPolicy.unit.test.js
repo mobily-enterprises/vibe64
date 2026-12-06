@@ -851,34 +851,36 @@ test("old routing snapshots and chat preferences require the state upgrade", () 
   assert.throws(() => assistantRoutingPreferences({ mode: "senior", workflowEngineId: "codex" }),
     (error) => error.code === "vibe64_assistant_routing_upgrade_required");
   assert.deepEqual(assistantRoutingPreferences({ mode: "fix", autoSave: true }),
-    { mode: "fix", autoSave: false });
+    { mode: "fix", autoSave: false, workInParallel: true });
   // A chat saved with the finishing switches missed 20261114-after-plan-passes; it is not read as the defaults.
   for (const saved of [{ mode: "senior", review: true, deslop: true, uiPass: true, autoSave: true },
     { mode: "fix", review: false, deslop: false, uiPass: false, autoSave: false }]) {
     assert.throws(() => assistantRoutingFromMetadata({ assistant_routing: JSON.stringify(saved) }),
       (error) => error.code === "vibe64_assistant_routing_upgrade_required", JSON.stringify(saved));
   }
+  // A chat saved before Work in parallel existed reads with it on, its default: no upgrade needed.
   const current = { mode: "senior", autoSave: false };
-  assert.deepEqual(assistantRoutingFromMetadata({ assistant_routing: JSON.stringify(current) }), current);
+  assert.deepEqual(assistantRoutingFromMetadata({ assistant_routing: JSON.stringify(current) }), { ...current, workInParallel: true });
 });
 
-const defaultSteps = { autoSave: true };
+const defaultSteps = { autoSave: true, workInParallel: true };
 const customOverride = () => ({ override: { schema: "vibe64.assistant-selection.v1", engineId: "codex", agentId: "codex",
   modelProviderId: "openai", modelId: "gpt-6-astra", variantId: "high", catalogRevision: revision } });
 
 test("automatic save has its default and is saved in every main-chat mode; no chat holds passes after a plan", () => {
   assert.deepEqual(ASSISTANT_FINISHING_DEFAULTS, defaultSteps, "one constant holds the defaults");
-  const fewest = { autoSave: false };
+  const fewest = { autoSave: false, workInParallel: false };
   for (const mode of ["auto", "senior", "junior"]) {
     assert.deepEqual(assistantRoutingPreferences({ mode }), { mode, ...defaultSteps }, mode);
     assert.deepEqual(assistantRoutingPreferences({ mode, ...fewest }), { mode, ...fewest }, mode);
   }
-  assert.deepEqual(assistantRoutingPreferences({ mode: "auto" }), { mode: "auto", autoSave: true });
+  assert.deepEqual(assistantRoutingPreferences({ mode: "auto" }), { mode: "auto", autoSave: true, workInParallel: true });
   const custom = assistantRoutingPreferences({ mode: "custom", autoSave: false, ...customOverride() });
-  assert.deepEqual({ ...custom, override: undefined }, { mode: "custom", autoSave: false, override: undefined }, "Custom carries the choice too");
+  assert.deepEqual({ ...custom, override: undefined }, { mode: "custom", autoSave: false, workInParallel: true, override: undefined },
+    "Custom carries the choice too");
   assert.deepEqual(assistantRoutingAutomation(null), defaultSteps);
   assert.deepEqual(assistantRoutingAutomation({ mode: "fix", ...fewest }), defaultSteps, "leaving Fix it with AI starts with the defaults");
-  assert.deepEqual(ASSISTANT_NO_FINISHING, { autoSave: false });
+  assert.deepEqual(ASSISTANT_NO_FINISHING, { autoSave: false, workInParallel: true });
 });
 
 test("a saved chat that still holds after-plan passes or an earlier release's finishing switches missed an upgrade and is refused", () => {
