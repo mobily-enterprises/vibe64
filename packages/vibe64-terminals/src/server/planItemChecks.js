@@ -1,0 +1,252 @@
+// A plan item's own check, which only Vibe64 runs: `vibe64-helper plan check --item N` runs exactly the test files the
+// item's Tests line names, through the runner the Stack declares for them (the Verification command, or its `## Test
+// files` entry: namedFilesPlan, the runner's own listing first), on the host's check runner. An item that adds
+// behaviour runs red first: the same files on a worktree of the commit the plan's changes start from (the after-plan
+// base), inside the source under .worktrees/<name>, Git-ignored and removed after, where they must fail; then green on
+// the session's tree. Only that record makes the item "Built, tests pass"; an agent's word never does. A runner Vibe64
+// doesn't know, or a host with no check runner, leaves the item Built with the reason and the fix. A check that passed
+// on the same tree is never run again: its record comes back.
+//
+// The host runs the checks (its `vibe64-helper check` machinery, on a test machine or where the session is); Vibe64
+// supplies the host's check with what it must refuse: the whole Verification while a plan is in Implementation
+// (wholeCheckRefusal), and a named-files check that already passed on the same tree (namedCheckRecord).
+import { mkdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { inspectGenesisVerification, inspectVibe64TestFiles, namedFilesPlan } from "@local/vibe64-genesis/server";
+import { vibe64Error } from "@local/vibe64-core/server/core";
+import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
+import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
+import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
+import { workPlanItems, workPlanStep } from "../shared/assistantWorkPlan.js";
+import { readItemChecks, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
+import { afterPlanBase, commitNamed, sourceGit } from "./afterPlanBase.js";
+import { turnSourceStart } from "./planSourceChanges.js";
+
+/** @typedef {import("./types.js").CheckRunner} CheckRunner */
+
+// A composed host registers how it runs checks through this token: { runNamedFiles, runWhole }, each answering
+// { command, counts, exit, runId }, or { refusal: { reason, fix } } when it runs nothing. Without one Vibe64 runs no
+// check, and an item stays Built.
+const TERMINALS_CHECK_RUNNER_TOKEN = "vibe64.terminals.check-runner";
+const NO_CHECK_RUNNER = null;
+const NAMED_CHECKS_KEPT = 200;
+const WORKTREES = ".worktrees";
+
+/**
+ * Checks a host's check runner when it is received.
+ * @param {unknown} runner
+ */
+function assertCheckRunner(runner) {
+  if (runner === null || runner === undefined) return;
+  // readable-check: allow method-probe - input validation: a host's check runner is checked when it is received
+  if (typeof runner?.runNamedFiles !== "function" || typeof runner?.runWhole !== "function") {
+    throw new TypeError("A host's check runner needs runNamedFiles and runWhole.");
+  }
+}
+
+const checkError = (message, code) => vibe64Error(message, code);
+
+/**
+ * The Stack's checks, as a check of named files reads them: its Verification commands, its `## Test files` entries
+ * and package.json's scripts.
+ * @param {string} sourceRoot
+ */
+async function readStackChecks(sourceRoot) {
+  const [verification, testFiles, scripts] = await Promise.all([
+    inspectGenesisVerification({ projectRoot: sourceRoot }).then((inspection) => inspection.commands),
+    inspectVibe64TestFiles({ projectRoot: sourceRoot }).then((inspection) => inspection.entries),
+    readFile(path.join(sourceRoot, "package.json"), "utf8").then((text) => JSON.parse(text).scripts || {}).catch(() => ({}))
+  ]);
+  return { verification, testFiles, scripts };
+}
+
+/** The session's tree as one id: each repository's HEAD and what each changed file holds. */
+async function treeIdentity(session) {
+  return sha256Hex(JSON.stringify(await turnSourceStart(session)));
+}
+
+/** How each Verification check would run the files, or why it can't: the runner's own command and listing. */
+function plannedRuns(stack, files) {
+  const runs = [];
+  const refusals = [];
+  for (const { label, argv } of stack.verification || []) {
+    const entry = (stack.testFiles || []).find((candidate) => candidate.label === label);
+    const command = entry?.argv || argv;
+    const planned = namedFilesPlan({ argv: command, files, scripts: stack.scripts || {}, listWith: entry?.listWith || null });
+    if (planned.refusal) refusals.push(planned.refusal);
+    else runs.push({ label, argv: command, planned });
+  }
+  return { runs, refusal: refusals[0] || { reason: "The Stack declares no Verification check to run them with.", fix: "declare the project's checks under ## Verification" } };
+}
+
+/** Runs the files with the first check whose runner takes them (the host's listing lists exactly them). */
+async function runNamed(runner, session, runs, files, cwd, red) {
+  let answer = null;
+  for (const run of runs) {
+    answer = await runner.runNamedFiles({
+      session, label: run.label, argv: run.argv, files, runArgv: run.planned.runArgv, listArgv: run.planned.listArgv, cwd, red
+    });
+    if (!answer?.refusal) return { ...answer, label: run.label };
+  }
+  return answer;
+}
+
+/** Makes sure Git ignores the source's helper worktrees (`/.worktrees/` in its info/exclude). */
+async function ignoreWorktrees(sourceRoot) {
+  const found = await sourceGit(sourceRoot, ["rev-parse", "--git-path", "info/exclude"]);
+  if (!found.ok) throw new Error("Git could not find the session source's exclude file.");
+  const exclude = path.resolve(sourceRoot, found.stdout.trim());
+  const text = await readFile(exclude, "utf8").catch(() => "");
+  if (!text.split("\n").includes(`/${WORKTREES}/`)) await writeFileAtomic(exclude, `${text}${text && !text.endsWith("\n") ? "\n" : ""}/${WORKTREES}/\n`);
+}
+
+/**
+ * Runs `run` in a worktree of `base` inside the source (.worktrees/<name>, Git-ignored) that holds the item's test files
+ * as the session has them now, and removes it after. The files reach it through Git's own objects, so it holds exactly
+ * their content, made as every worktree file is.
+ */
+async function withPreChangeWorktree(sourceRoot, base, files, run) {
+  await ignoreWorktrees(sourceRoot);
+  const folder = path.join(sourceRoot, WORKTREES, `plan-check-${randomUUID().slice(0, 8)}`);
+  const added = await sourceGit(sourceRoot, ["worktree", "add", "--detach", folder, base]);
+  if (!added.ok) throw new Error(`Git could not make a worktree of ${base}: ${added.stdout}`.trim());
+  try {
+    for (const file of files) {
+      const blob = await sourceGit(sourceRoot, ["hash-object", "-w", "--", file]);
+      if (!blob.ok) throw new Error(`Git could not read ${file}.`);
+      const staged = await sourceGit(folder, ["update-index", "--add", "--cacheinfo", `100644,${blob.stdout.trim()},${file}`]);
+      const written = staged.ok && await sourceGit(folder, ["checkout-index", "--force", "--", file]);
+      if (!written?.ok) throw new Error(`Git could not put ${file} in the worktree.`);
+    }
+    return await run(folder);
+  } finally {
+    await sourceGit(sourceRoot, ["worktree", "remove", "--force", folder]);
+    await sourceGit(sourceRoot, ["worktree", "prune"]);
+  }
+}
+
+/**
+ * Checks item `number` of the active plan: runs its named test files red, then green, and records the run.
+ * @param {object} context the plan's context
+ * @param {{ sessionId: string, metadata?: Record<string, string> }} session the session, with its metadata
+ * @param {number} number the item, numbered from 1
+ * @param {{ runner?: CheckRunner | null, stack?: (sourceRoot: string) => Promise<object>, now?: () => Date }} [options]
+ */
+async function checkPlanItem(context, session, number, { runner = NO_CHECK_RUNNER, stack = readStackChecks, now = () => new Date() } = {}) {
+  const plan = await readWorkPlan(context);
+  if (plan?.status !== "active") throw checkError("There is no active plan to check an item of.", "vibe64_plan_check_plan_inactive");
+  const entry = workPlanItems(plan.text).items[Number(number) - 1];
+  if (!Number.isSafeInteger(number) || !entry) throw checkError(`The plan has no item ${number}: name an item by its number (1 for the first).`, "vibe64_plan_check_item_missing");
+  const tests = entry.tests;
+  if (tests?.refactor) {
+    return {
+      item: number,
+      refactor: true,
+      message: `Item ${number} changes no behaviour (Tests: refactor): it names no tests of its own and needs no red run; the plan's whole Verification at its end proves it.`
+    };
+  }
+  if (!tests?.files.length) {
+    throw checkError(`Item ${number} names no tests: Senior writes an indented Tests line under it (Tests: \`file\`, or Tests: refactor).`, "vibe64_plan_check_tests_missing");
+  }
+  const files = tests.files;
+  const sourceRoot = sessionSourcePath(session);
+  const record = { item: number, title: entry.title, files, at: now().toISOString() };
+  const save = async (fields) => {
+    const saved = { ...record, ...fields };
+    await writeItemCheck(context, saved);
+    return { item: number, check: saved };
+  };
+  const { runs, refusal } = plannedRuns(await stack(sourceRoot), files);
+  if (!runs.length) return save({ passed: false, ...refusal });
+  if (!runner) {
+    return save({ passed: false, reason: "This host runs no checks for Vibe64, so no recorded run can prove the item.", fix: "a host that runs checks (vibe64-helper check) records them" });
+  }
+  const tree = await treeIdentity(session);
+  const earlier = (await readItemChecks(context)).find((check) => check.item === number && check.title === entry.title &&
+    JSON.stringify(check.files) === JSON.stringify(files) && check.tree === tree && check.passed === true);
+  if (earlier) return { item: number, check: earlier, already: true };
+  const green = await runNamed(runner, session, runs, files, sourceRoot, false);
+  if (green?.refusal) return save({ passed: false, tree, ...green.refusal });
+  const ran = { label: green.label, command: green.command, counts: green.counts ?? null, exit: green.exit, runId: green.runId, tree };
+  if (green.exit !== 0) return save({ passed: false, ...ran, reason: `Its tests fail: ${green.command} exited ${green.exit}.`, fix: "" });
+  const base = await afterPlanBase(session) || await commitNamed(sourceRoot, "HEAD");
+  const red = await withPreChangeWorktree(sourceRoot, base, files, (folder) => runNamed(runner, session, runs, files, folder, true));
+  const before = red?.refusal ? { refusal: red.refusal }
+    : { command: red.command, counts: red.counts ?? null, exit: red.exit, runId: red.runId, base };
+  if (red?.refusal) return save({ passed: false, ...ran, red: before, ...red.refusal });
+  if (red.exit === 0) {
+    return save({
+      passed: false,
+      ...ran,
+      red: before,
+      reason: `Its tests pass before the change too (on ${base.slice(0, 12)}), so they prove nothing about it.`,
+      fix: "make the item's tests fail without its change"
+    });
+  }
+  return save({ passed: true, ...ran, red: before });
+}
+
+/**
+ * Why the host's check refuses the whole Verification now: while the active plan is in Implementation it runs once, at
+ * the plan's end. Null when it may run.
+ * @param {object} context the plan's context
+ */
+async function wholeCheckRefusal(context) {
+  const plan = await readWorkPlan(context).catch(() => null);
+  if (plan?.status !== "active" || workPlanStep(plan)?.step !== "implementation") return null;
+  return "The whole Verification runs once, at the plan's end, once every item is built: during Implementation, run an item's own " +
+    "tests with vibe64-helper plan check --item N.";
+}
+
+function namedChecksPath(context) {
+  return path.join(context.runtime.store.paths(context.session.sessionId).sessionRoot, "checks", "named-checks.json");
+}
+async function readNamedChecks(context) {
+  try {
+    const parsed = JSON.parse(await readFile(namedChecksPath(context), "utf8"));
+    return Array.isArray(parsed?.records) ? parsed.records : [];
+  } catch {
+    return [];
+  }
+}
+const namedKey = ({ argv, files }) => sha256Hex(JSON.stringify([argv, [...files].sort()]));
+
+/**
+ * The passed record of a named-files check on the session's tree as it is now, which the host's check returns rather
+ * than running it again; null when none passed on this tree.
+ * @param {object} context
+ * @param {{ sessionId: string, metadata?: Record<string, string> }} session
+ * @param {{ argv: string[], files: string[] }} check
+ */
+async function namedCheckRecord(context, session, check) {
+  const [tree, records] = await Promise.all([treeIdentity(session), readNamedChecks(context)]);
+  return records.find((record) => record.key === namedKey(check) && record.tree === tree && record.exit === 0) || null;
+}
+
+/**
+ * Records a named-files check the host ran, on the session's tree as it is now.
+ * @param {object} context
+ * @param {{ sessionId: string, metadata?: Record<string, string> }} session
+ * @param {{ argv: string[], files: string[], command: string, counts?: object, exit: number, runId: string }} check
+ */
+async function recordNamedCheck(context, session, check) {
+  const record = {
+    key: namedKey(check),
+    tree: await treeIdentity(session),
+    command: check.command,
+    counts: check.counts ?? null,
+    exit: check.exit,
+    runId: check.runId,
+    at: new Date().toISOString()
+  };
+  const records = [record, ...(await readNamedChecks(context)).filter((earlier) => earlier.key !== record.key)].slice(0, NAMED_CHECKS_KEPT);
+  await mkdir(path.dirname(namedChecksPath(context)), { recursive: true, mode: 0o700 });
+  await writeFileAtomic(namedChecksPath(context), JSON.stringify({ schemaVersion: 1, records }) + "\n");
+  return record;
+}
+
+export {
+  NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, namedCheckRecord, readStackChecks, recordNamedCheck,
+  wholeCheckRefusal
+};

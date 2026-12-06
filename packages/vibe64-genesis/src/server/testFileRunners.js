@@ -280,4 +280,34 @@ function namedFilesPlan({ argv, files, scripts = {}, listWith = null }) {
   };
 }
 
-export { RUNNER_NAMES, namedFilesPlan };
+// The words that name a runner, before what it is given: `jskit test`, `vitest run`, `go test`.
+const RUNNER_WORDS = Object.freeze({ "jskit test": 2, "playwright test": 2, "go test": 2, "cargo test": 2 });
+// What runs every package of a Go module: the operand a whole run gives.
+const GO_EVERY_PACKAGE = /^\.?\.\.\.$|^\.\/\.\.\.$/u;
+
+/**
+ * Whether a command runs a whole suite: one of the Stack's Verification commands, word for word, or a runner Vibe64
+ * knows given no files of its own (`npm test` whose script runs one, `npx vitest run`, `pytest`, `go test ./...`). A
+ * file, folder or package a command names (`npm test -- tests/a.test.js`) makes it a focused run; a script's own
+ * operands (`node --test tests/*.test.js`) are its whole suite.
+ * @param {string[]} argv
+ * @param {{ verification?: string[][], scripts?: Record<string, string> }} [declared] the Stack's Verification commands
+ *   and package.json's scripts
+ */
+function runsWholeSuite(argv, { verification = [], scripts = {} } = {}) {
+  const command = (Array.isArray(argv) ? argv : []).map(String);
+  if (!command.length) return false;
+  const declares = (declared) => declared.length === command.length && declared.every((word, index) => word === command[index]);
+  if (verification.some(declares)) return true;
+  const resolved = resolveCommand(command, scripts);
+  if (resolved.problem) return false;
+  const found = findRunner(resolved.tokens);
+  if (!found) return false;
+  const { runner, at } = found;
+  const given = resolved.script ? resolved.script.args
+    : resolved.tokens.slice(at + (RUNNER_WORDS[runner.name] || 1)).filter((word) => !(runner.name === "node --test" && word === "--test"));
+  const operands = given.filter((word) => !option(word) && !(runner.name === "vitest" && VITEST_RUN.has(word)));
+  return operands.every((word) => runner.name === "go test" && GO_EVERY_PACKAGE.test(word));
+}
+
+export { RUNNER_NAMES, namedFilesPlan, runsWholeSuite };

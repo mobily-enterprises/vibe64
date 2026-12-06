@@ -22,6 +22,7 @@ import {
 } from "./stagingEnvironment.js";
 import { NO_SAVED_ENV_VALUE_LINKS, TERMINALS_SAVED_ENV_VALUE_LINKS_TOKEN, assertSavedEnvValueLinks } from "./savedEnvValueLinks.js";
 import { NO_HELPER_COMMAND_GROUPS, TERMINALS_HELPER_COMMAND_GROUPS_TOKEN, assertHelperCommandGroups } from "./helperCommandGroups.js";
+import { NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner } from "./planItemChecks.js";
 import { NO_SERVICE_CONTROL, TERMINALS_SERVICE_CONTROL_TOKEN, assertServiceControl } from "./serviceControl.js";
 import {
   NO_PRODUCTION_ENVIRONMENT,
@@ -73,7 +74,8 @@ const Vibe64TerminalsFeature = defineFeature({
     productionEnvironmentProvider: TERMINALS_PRODUCTION_ENVIRONMENT_TOKEN,
     savedEnvValueLinks: TERMINALS_SAVED_ENV_VALUE_LINKS_TOKEN,
     helperCommandGroups: TERMINALS_HELPER_COMMAND_GROUPS_TOKEN,
-    serviceControl: TERMINALS_SERVICE_CONTROL_TOKEN
+    serviceControl: TERMINALS_SERVICE_CONTROL_TOKEN,
+    checkRunner: TERMINALS_CHECK_RUNNER_TOKEN
   },
   provides: {
     terminals: "vibe64.terminals"
@@ -91,6 +93,7 @@ const Vibe64TerminalsFeature = defineFeature({
    * @param {SavedEnvValueLinks | null} capabilities.savedEnvValueLinks
    * @param {HelperCommandGroup[] | null} capabilities.helperCommandGroups
    * @param {ServiceControl | null} capabilities.serviceControl
+   * @param {import("./types.js").CheckRunner | null} capabilities.checkRunner how the host runs checks (planItemChecks.js)
    * @param {FeatureSetupContext} context
    */
   setup({
@@ -104,13 +107,15 @@ const Vibe64TerminalsFeature = defineFeature({
     project,
     savedEnvValueLinks,
     helperCommandGroups,
-    serviceControl
+    serviceControl,
+    checkRunner
   }, { actionCatalogue }) {
     assertStagingEnvironmentProvider(stagingEnvironmentProvider);
     assertProductionEnvironmentProvider(productionEnvironmentProvider);
     assertSavedEnvValueLinks(savedEnvValueLinks);
     assertHelperCommandGroups(helperCommandGroups);
     assertServiceControl(serviceControl);
+    assertCheckRunner(checkRunner);
     // Session debug logging, which the sessions and their agent work share, follows the server's env.
     configureVibe64SessionDebugLog(env);
     const projectContext = getStudioProjectContext();
@@ -128,7 +133,8 @@ const Vibe64TerminalsFeature = defineFeature({
       runtimeProfile: projectContext.runtimeProfile,
       savedEnvValueLinks: savedEnvValueLinks ?? NO_SAVED_ENV_VALUE_LINKS,
       helperCommandGroups: helperCommandGroups ?? NO_HELPER_COMMAND_GROUPS,
-      serviceControl: serviceControl ?? NO_SERVICE_CONTROL
+      serviceControl: serviceControl ?? NO_SERVICE_CONTROL,
+      checkRunner: checkRunner ?? NO_CHECK_RUNNER
     });
     registerRoutes(http, {
       fastify,

@@ -497,3 +497,16 @@ it("accepts a part as it is at the shown revision, with the person's reason, and
   expect(mocks.report).toHaveBeenCalledWith(expect.objectContaining({ source: "vibe64.work-plan.accept-part",
     message: "The plan changed. Look at it again before accepting the part." }));
 });
+
+it("an item shows Built, tests pass only from a check Vibe64 recorded, and a refused check says why and how to fix it", async () => {
+  const text = "Status: active\n# Shop launch\n- [~] Refuse a blank name\n  Tests: `tests/form.test.js`\n- [~] Export threads\n  Tests: `tests/export.test.js`\n";
+  const itemChecks = [
+    { item: 1, passed: true, reason: "", fix: "", command: "node --test tests/form.test.js", exit: 0, red: { exit: 1 } },
+    { item: 2, passed: false, reason: "make test: no test runner Vibe64 can ask which files it would run", fix: "declare a ## Test files entry", command: "" }
+  ];
+  const f = mount({ ...active, text, built: 2, total: 2, itemChecks });
+  expect(f.state().sections.filter((row) => row.status).map((row) => [row.status, row.detail])).toEqual([
+    ["tested", "node --test tests/form.test.js"],
+    ["built", "make test: no test runner Vibe64 can ask which files it would run. Fix: declare a ## Test files entry"]
+  ]);
+});

@@ -9,6 +9,8 @@ import { throwIfAgentWriteBusy } from "@local/vibe64-runtime/server/agentWriteLo
 import { vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
 import { createPreviewDiagnosticRecorder } from "./previewDiagnostics.js";
 import { createAssistantRouting } from "./assistantRouting.js";
+import { NO_CHECK_RUNNER } from "./planItemChecks.js";
+import { createTurnShellRuns } from "./wholeSuiteRuns.js";
 import { createSessionConversations } from "./sessionConversations.js";
 import { discardAssistantChangeoverMessage, requireCompletedConversationRewind, requireOwnDeliveryResult } from "./assistantChangeover.js";
 import { createProviderUsage } from "./providerUsage.js";
@@ -170,6 +172,7 @@ function hostSlotSurface(hostSlots) {
  * @param {import("./types.js").HelperCommandGroup[]} dependencies.helperCommandGroups a host's own vibe64-helper groups, or none
  * @param {import("./types.js").ServiceControl} dependencies.serviceControl the host's control of the servers it runs for a
  *   project (vibe64-helper services), or NO_SERVICE_CONTROL
+ * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] how the host runs checks, or none
  */
 function createService({
   actions,
@@ -193,7 +196,8 @@ function createService({
   runtimeProfile,
   savedEnvValueLinks,
   helperCommandGroups,
-  serviceControl
+  serviceControl,
+  checkRunner = NO_CHECK_RUNNER
 }) {
   const previewDiagnostics = createPreviewDiagnosticRecorder({ logger });
 
@@ -286,6 +290,7 @@ function createService({
     savedEnvValueLinks,
     helperCommandGroups,
     serviceControl,
+    checkRunner,
     sendAgentMessage: (sessionId, message, options) => assistant.sendAgentMessage(sessionId, message, options),
     noteMainChat: (sessionId, input, options) => noteMainChat(sessionId, input, options),
     sessionAccess,
@@ -359,6 +364,7 @@ function createService({
   assistantRouting = createAssistantRouting({
     systemRoot: codexProviderOptions.systemRoot,
     serverRun,
+    turnShellRuns: createTurnShellRuns(deepRunHomes),
     logger,
     agent: sessionAgent,
     exclusive: async (sessionId, options, operation) => {

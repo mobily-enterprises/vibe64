@@ -83,8 +83,33 @@ async function refuseUnmovedPlan(context, state, { involvesPlan, planReview, dec
   const named = `${changes.files.slice(0, 3).join(", ")}${changes.files.length > 3 ? `, and ${changes.files.length - 3} more` : ""}`;
   throw failure(`The plan is behind this turn's work: the session's files changed during this turn and no item moved ` +
     `(${named}; Progress alone moves none). ` + "Update its items first with vibe64-helper plan write: State: working on each item you " +
-    "work on, - [~] on each built item with a Checked: line once its own checks pass, State: blocked: <why> on one that " +
+    "work on, - [~] on each built item (then vibe64-helper plan check --item N), State: blocked: <why> on one that " +
     "needs the person; then report this outcome again.", "vibe64_assistant_workflow_plan_items_unmoved");
+}
+
+/**
+ * Refuses the outcome of an implementation turn on the active plan in Implementation that ran the whole suite straight
+ * in the shell (wholeSuiteRuns.js: the Stack's Verification command, or a runner given no files, found in the turn's
+ * transcripts since it started): tests run once, at the plan's end, and an item's own run is `plan check --item N`.
+ * The refusal names the command, once: the transcripts are read from where they end then, so the turn's next report
+ * goes through unless it runs the whole suite again.
+ * @param {object} context the routing context
+ * @param {object} state the saved routing request
+ * @param {{ involvesPlan: boolean, planReview: boolean, plan: object | null }} report
+ * @param {{ turnShellRuns: { start: Function, wholeSuiteRuns: Function }, records: { save: Function } }} owners
+ */
+async function refuseWholeSuiteRun(context, state, { involvesPlan, planReview, plan }, { turnShellRuns, records }) {
+  if (!involvesPlan || planReview || state.stage !== "implementation" || assistantRunsWholeChecks(state) ||
+      plan?.status !== "active" || workPlanStep(plan)?.step !== "implementation") return;
+  const [run] = await turnShellRuns.wholeSuiteRuns(context, state.planTurn?.transcripts ?? null).catch(() => []);
+  if (!run) return;
+  state.planTurn = { ...state.planTurn, transcripts: await turnShellRuns.start(context).catch(() => null) };
+  await records.save(context, state);
+  throw failure(
+    `This turn ran the whole suite in the shell (${run}) while the plan is in Implementation: tests run once, at ` +
+    "the plan's end. Run an item's own tests with vibe64-helper plan check --item N, and report this outcome again.",
+    "vibe64_assistant_workflow_whole_suite_run"
+  );
 }
 
 /**
@@ -134,7 +159,8 @@ function createAssistantRoutingOutcomes({
   serverRun,
   logger,
   listPasses,
-  recordPass
+  recordPass,
+  turnShellRuns
 }) {
   // An automatic step another turn or message came before: owed, then decided again (assistantRoutingOwedSteps.js).
   const owed = createAssistantRoutingOwedSteps({ routingState, records, delivery, admission, agent, exclusiveAfterWrites });
@@ -213,6 +239,7 @@ function createAssistantRoutingOutcomes({
         throw failure(message, "vibe64_assistant_workflow_plan_items_open");
       }
       await refuseUnmovedPlan(context, state, { involvesPlan, planReview, decision, plan });
+      await refuseWholeSuiteRun(context, state, { involvesPlan, planReview, plan }, { turnShellRuns, records });
       // The plan's Review and Deslop is Done once the plan is completed: every item proven, then completed with the plan
       // helper, the plan agreed as the turn found it. A change of its wording or items in the same turn is a plan change
       // the turn reports first (continue, or handoff for rework), so the next turn reviews the plan as it then stands.

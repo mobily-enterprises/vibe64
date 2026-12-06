@@ -19,9 +19,13 @@ A plan has no list of passes, and no pass runs after it: run passes from
   depends on another or they share files, a database or a Preview. Each turn
   starts every ready item together (every item it depends on is built) and
   marks it **Working on**; an item that needs you shows **Needs you** with the
-  reason and holds back only the items that depend on it. It
-  runs each item's own focused checks, never the full test suite: no step of a
-  plan runs it. Its turn reports the plan finished once every item is built
+  reason and holds back only the items that depend on it. Once an item is
+  built, Vibe64 runs the tests the item names (red on the code before the
+  plan's changes, then green), and only that run shows **Built, tests pass**
+  (see [Checklist marks and item statuses](plans.md#checklist-marks-and-item-statuses)).
+  It runs each item's own focused checks, never the full test suite: no step
+  of a plan runs it, and a turn that runs it in the shell has its report
+  refused, naming the command. Its turn reports the plan finished once every item is built
   (a handoff, or Senior's own complete), and Vibe64 refuses that report while
   an item is still not built, naming each one. It also refuses a turn's
   report when the turn changed files and moved no item. When the plan changes during

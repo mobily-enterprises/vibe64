@@ -111,6 +111,19 @@
  *   message: string, ok?: boolean }>} endDatabaseConnection ends one of those connections, refusing any other
  */
 /**
+ * A composed host's check runner (vibe64.terminals.check-runner, planItemChecks.js): how it runs a check of named files
+ * (the runner's listing `listArgv` first, then `runArgv`, in `cwd`, the session's source or a worktree inside it) and
+ * the whole Verification. Each answers what ran, or why nothing did.
+ * @typedef {object} CheckRunner
+ * @property {(request: { session: object, label: string, argv: string[], files: string[], runArgv: string[],
+ *   listArgv: string[] | null, cwd: string, red: boolean }) => Promise<CheckRun>} runNamedFiles
+ * @property {(request: { session: object }) => Promise<CheckRun>} runWhole
+ */
+/**
+ * @typedef {{ command: string, counts?: object, exit: number, runId: string } |
+ *   { refusal: { reason: string, fix: string } }} CheckRun
+ */
+/**
  * A composed host's own vibe64-helper group (vibe64.terminals.helper-command-groups, helperCommandGroups.js), run as
  * `vibe64-helper <name> [arguments]` after the session control's identity, the session's binding and refuseUnreadFields.
  * @typedef {object} HelperCommandGroup

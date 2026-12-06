@@ -54,6 +54,7 @@ import { sessionTerminalAdmissionFailure } from "./serviceSessionTerminals.js";
  * @param {import("./types.js").HelperCommandGroup[]} dependencies.helperCommandGroups a host's own vibe64-helper groups, or none
  * @param {import("./types.js").ServiceControl} dependencies.serviceControl the host's control of the servers it runs for a
  *   project, which vibe64-helper services calls, or NO_SERVICE_CONTROL
+ * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] how the host runs checks, for plan check
  * @param {ServiceAssistant["sendAgentMessage"]} dependencies.sendAgentMessage
  * @param {ReturnType<typeof import("./mainChatNote.js").createMainChatNote>} dependencies.noteMainChat Vibe64's note to
  *   Main chat's running turn
@@ -81,6 +82,7 @@ function createServiceCommandServices({
   savedEnvValueLinks,
   helperCommandGroups,
   serviceControl,
+  checkRunner,
   sendAgentMessage,
   noteMainChat,
   sessionAccess,
@@ -238,6 +240,7 @@ function createServiceCommandServices({
       }),
       ...(helperCommandGroups ?? NO_HELPER_COMMAND_GROUPS)
     ],
+    checkRunner,
     logger,
     publishSessionChanged: publishAgentSessionChanged,
     project

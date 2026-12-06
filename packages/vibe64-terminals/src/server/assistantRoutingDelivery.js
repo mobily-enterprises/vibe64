@@ -94,7 +94,8 @@ function createAssistantRoutingDelivery({
   dispatch,
   prepareSelection,
   interrupt,
-  logger
+  logger,
+  turnShellRuns
 }) {
   /**
    * Delivers the request's turn: the person's message, or its follow-up (`followup`). A follow-up Vibe64 sends by
@@ -262,7 +263,11 @@ function createAssistantRoutingDelivery({
       const plan = await readWorkPlan(context).catch(() => null);
       const step = plan?.status === "active" ? workPlanStep(plan) : null;
       if (step?.step === "implementation") {
-        state.planTurn = { items: workPlanItemsKey(plan.text), source: await turnSourceStart(context.session).catch(() => null) };
+        state.planTurn = {
+          items: workPlanItemsKey(plan.text),
+          source: await turnSourceStart(context.session).catch(() => null),
+          transcripts: await turnShellRuns.start(context).catch(() => null)
+        };
       }
       const startNote = state.planInvolved === true && !state.planPaused ? workPlanStartNote(step) : "";
       if (startNote) request = `[Vibe64: ${startNote}]\n\n${request}`;

@@ -1713,8 +1713,29 @@ beside an icon, under a short legend of the statuses shown: Not started,
 Waiting (for an item it depends on), Working on, Needs you (with the reason),
 Built, Built, tests pass (only from a test run Vibe64 records, never from an
 agent's Checked line) and Proven by review; its State and Checked lines show as
-that status rather than as text. Junior marks work as it proceeds, changing only the marks and each item's State
-and Checked lines; Senior
+that status rather than as text. Each item names the test files that prove it
+on an indented Tests line Senior writes at planning ("Tests: `file`, `file`", or
+"Tests: refactor" for an item that changes no behaviour), so the person approves
+them with the plan. Only Vibe64 runs them: `vibe64-helper plan check --item N`
+runs exactly those files with the runner the Stack declares for them (its
+Verification command, or its `## Test files` entry, the runner listing them
+first), on the host's check runner. For an item that adds behaviour they run red
+first, on a worktree of the commit the plan's changes start from (inside the
+source under `.worktrees/<name>`, Git-ignored and removed after), where they must
+fail, then green on the session's tree; Vibe64 records the command, counts, exit
+status, run id and the tree, and only that record shows the item as Built, tests
+pass. A test that passes before the change proves nothing and the item says so;
+a refactor item needs no red run; a runner Vibe64 doesn't know, or a host with no
+check runner, leaves the item Built with the reason and the fix; a check that
+passed on the same tree is never run again, its record returned. An agent's
+write that adds a Checked line is refused. The host's own check asks Vibe64
+before running: it refuses the whole Verification while a plan is in
+Implementation (it runs once, at the plan's end), and returns the record of a
+named-files check that already passed on the same tree. A turn that runs the
+whole suite straight in the shell during Implementation (the Stack's
+Verification command, or a runner Vibe64 knows given no files), found in its
+transcripts, has its report refused once, naming the command. Junior marks work as it proceeds, changing only the marks and each item's State
+lines; Senior
 can move unsupported claims back and add missing acceptance checks within the
 agreed scope, and can complete the plan only once every item is proven. Saved edits appear live
 in open viewers without resetting their scroll position.

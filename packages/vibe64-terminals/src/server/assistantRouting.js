@@ -8,6 +8,7 @@ import { createAssistantRoutingCancellation } from "./assistantRoutingCancellati
 import { createAssistantRoutingAdmission } from "./assistantRoutingAdmission.js";
 import { createAssistantRoutingPlanFinish } from "./assistantRoutingPlanFinish.js";
 import { createAssistantRoutingOutcomes } from "./assistantRoutingOutcomes.js";
+import { NO_TURN_SHELL_RUNS } from "./wholeSuiteRuns.js";
 import { createAssistantRoutingGoals } from "./assistantRoutingGoals.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { NO_WRITES_WHILE_ASSISTANT_WORKS } from "./writesWhileAssistantWorks.js";
@@ -55,6 +56,8 @@ function followNoCompletedPlan() {
  *   passing full test suite does for the plan's Review and Deslop it covered.
  * @param {import("./types.js").ServerRun} [dependencies.serverRun] This editor process's run, which each delivered
  *   request names, so a later run can tell a turn an earlier one left behind and how that run ended.
+ * @param {{ start: Function, wholeSuiteRuns: Function }} [dependencies.turnShellRuns] what a turn ran in the shell
+ *   (wholeSuiteRuns.js): where its transcripts ended as it started, and the whole-suite runs since
  */
 function createAssistantRouting({
   systemRoot,
@@ -73,7 +76,8 @@ function createAssistantRouting({
   onPlanCompleted = followNoCompletedPlan,
   listPasses = listGenesisPasses,
   recordPass = recordGenesisPassDone,
-  serverRun = NO_SERVER_RUN
+  serverRun = NO_SERVER_RUN,
+  turnShellRuns = NO_TURN_SHELL_RUNS
 }) {
   const routingState = createAssistantRoutingState({ systemRoot, allowAuto });
   // Every request this chat sends goes out here, the person's and Vibe64's alike (a workflow's or plan's step, a pass,
@@ -119,7 +123,8 @@ function createAssistantRouting({
     dispatch: dispatchRequest,
     prepareSelection,
     interrupt,
-    logger
+    logger,
+    turnShellRuns
   }));
   const cancellation = createAssistantRoutingCancellation({
     routingState,
@@ -165,7 +170,8 @@ function createAssistantRouting({
     serverRun,
     logger,
     listPasses,
-    recordPass
+    recordPass,
+    turnShellRuns
   });
   const goals = createAssistantRoutingGoals({
     records,

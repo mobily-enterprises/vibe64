@@ -2751,15 +2751,39 @@ one item builds parts of others, and moves unsupported or regressed
 claims back to `[~]` or `[ ]`. Senior writes an indented `Depends on:` line under
 every item (`none`, or the numbers of the items it needs built first) and splits a
 foundation item that others build on. The implementing turn writes `State:
-working`, `State: blocked: <why>` and `Checked: <check and result>` lines under
-items; `workPlanScope` leaves the marks and those lines to Junior and every other
+working` and `State: blocked: <why>` lines under items (plans made before item
+checks may hold `Checked:` lines too); `workPlanScope` leaves the marks and those lines to Junior and every other
 line, Depends on included, to Senior. `workPlanItems` reads each item's status;
 `Vibe64WorkPlanSections` shows it in words beside an icon (Not started, Waiting,
 Working on, Needs you with its reason, Built, Built, tests pass, Proven by
 review) under a legend of the statuses shown, and hides the State and Checked
 lines from the prose. No line of the plan's text makes an item Built, tests
-pass: a Checked line is the agent's word, so `[~]` reads Built until a test run
-Vibe64 records says otherwise. The plan owner's reads count `built`
+pass: a Checked line is the agent's word, and an agent's write that adds one is
+refused (`vibe64_work_plan_check_unrecorded`). Senior's `Tests:` line names an
+item's test files (or `refactor`). `vibe64-helper plan check --item N`
+(`planItemChecks.js`, `checkPlanItem`) resolves the files' runner through
+`namedFilesPlan` for each of the Stack's Verification checks (its `## Test files`
+entry, else its command), asks the host's check runner (the optional
+`vibe64.terminals.check-runner` capability, `{ runNamedFiles, runWhole }`, each
+answering `{ command, counts, exit, runId }` or a refusal) to run them green on the
+session's tree and, unless the item is a refactor, red on a worktree of the
+after-plan base under `.worktrees/<name>` (Git-ignored through `info/exclude`,
+the item's test files put there through Git's own objects, removed after), and
+records the run per item in the plan's `item-checks.json` with the tree's id
+(each repository's HEAD and changed files' contents). Only a passed record of the
+item's current title and files makes `[~]` read Built, tests pass (the summary's
+`step.tested`, the read's `itemChecks`); a red run that passes, an unknown
+runner or no host runner leaves it Built with the reason and fix, and a check
+that passed on the same tree returns its record. For the host's own check,
+`wholeCheckRefusal` refuses the whole Verification while the plan is in
+Implementation, and `namedCheckRecord`/`recordNamedCheck` keep named-files runs
+per tree so a passed one is not rerun. Delivery also records where the turn's
+transcripts end (`turnShellRuns.start`, `wholeSuiteRuns.js`); a report during
+Implementation whose turn ran the whole suite in the shell (`runsWholeSuite`: the
+Stack's Verification argv, or a known runner given no files of its own, read
+after `cd`, environment words and `timeout`) is refused once, naming the command
+(`vibe64_assistant_workflow_whole_suite_run`), and the transcripts' cursor moves
+on. The plan owner's reads count `built`
 (`[~]` and `[x]`), `checked` (`[x]`) and `total`, which the viewer shows as N
 built · M proven of T requirements and Colleague's plan read returns. Historic
 marks remain visible. work-plan-changed events and a turn's checkpoint refresh open viewers; stable content

@@ -15,6 +15,8 @@ ${agentControlIdentitySource(controlFilePath)}
 const [operation, ...extra] = process.argv.slice(2);
 if (!operation || ["--help", "-h"].includes(operation)) {
   console.log('Usage: vibe64-helper plan <read|history|new|write|progress-write|complete|archive|reopen|outcome|handoff|act>\\n'
+    + '       vibe64-helper plan check --item <N>\\n'
+    + 'check --item N: Vibe64 runs the test files item N names on its Tests line, with the runner the Stack declares for them, red on the commit the plan\\'s changes start from, then green on the session\\'s tree, and records the run. Only that record makes the item Built, tests pass: never write a Checked line. Tests: refactor needs no run; a runner Vibe64 doesn\\'t know leaves the item Built with the reason and the fix; a check that passed on the same tree returns its record without running again.\\n'
     + 'Mutations take JSON input on stdin. new/write require text (Markdown title and checklists: - [ ] not done yet, - [~] built, - [x] proven). progress-write requires progressText: the whole new Progress, under the name read returns it. A field an operation does not read, or a missing one it needs, is refused, never ignored, and changes nothing: the refusal names the fields the operation takes. The operation is the argument, never a field.\\n'
     + 'write and progress-write replace the whole Plan or Progress, so they also require readThrough: the last page of a read (hasMore false) returns it, and so does the answer of each write.\\n'
     + 'For read pagination or archive selection, use read --input with JSON on stdin. Bare read/history never wait for stdin.\\n'
@@ -31,9 +33,11 @@ if (!operation || ["--help", "-h"].includes(operation)) {
   process.exit(0);
 }
 try {
-  if (extra.some(arg => arg !== '--input') || !['read', 'history', 'new', 'write', 'progress-write', 'complete', 'archive', 'reopen', 'outcome', 'handoff', 'act'].includes(operation)) throw new Error('Use vibe64-helper plan --help.');
-  let text = '';
-  if ((!['read', 'history', 'handoff', 'act'].includes(operation) || extra.includes('--input')) && !process.stdin.isTTY) for await (const chunk of process.stdin) {
+  const checking = operation === 'check';
+  if (checking ? extra.length !== 2 || extra[0] !== '--item' || !/^[1-9][0-9]*$/.test(extra[1] || '')
+    : extra.some(arg => arg !== '--input') || !['read', 'history', 'new', 'write', 'progress-write', 'complete', 'archive', 'reopen', 'outcome', 'handoff', 'act'].includes(operation)) throw new Error('Use vibe64-helper plan --help.');
+  let text = checking ? JSON.stringify({ item: Number(extra[1]) }) : '';
+  if (!checking && (!['read', 'history', 'handoff', 'act'].includes(operation) || extra.includes('--input')) && !process.stdin.isTTY) for await (const chunk of process.stdin) {
     text += chunk;
     if (Buffer.byteLength(text) > 512 * 1024) throw new Error('Plan input is too large.');
   }
@@ -47,7 +51,7 @@ try {
   if (!control?.socketPath || !control.token || !control.sessionId || !control.generationId) throw new Error('Plan controls are unavailable. Reconnect the assistant.');
   const body = JSON.stringify({ ...input, operation, token: control.token, sessionId: control.sessionId, generationId: control.generationId });
   const result = await new Promise((resolve, reject) => {
-    const request = http.request({ socketPath: control.socketPath, method: 'POST', path: '/agent-session-command/plan', timeout: 15000,
+    const request = http.request({ socketPath: control.socketPath, method: 'POST', path: '/agent-session-command/plan', timeout: checking ? 3600000 : 15000,
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, response => {
       let data = '';
       response.setEncoding('utf8');

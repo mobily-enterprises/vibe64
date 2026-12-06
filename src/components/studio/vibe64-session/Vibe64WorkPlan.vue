@@ -216,7 +216,10 @@ const sections = computed(() => {
   const text = (planDocument.value === "progress" ? plan.value?.progressText : plan.value?.text) || "";
   // Each item's status (working on, built, built with its tests passing…), read from its mark and the State and Checked
   // lines under it, which show as its status rather than as text.
-  const { items, progressLines } = workPlanItems(text);
+  // Built, tests pass comes only from an item check Vibe64 recorded; a check that could not pass says why and the fix.
+  const checks = planDocument.value === "plan" && Array.isArray(plan.value?.itemChecks) ? plan.value.itemChecks : [];
+  const { items, progressLines } = workPlanItems(text, { passed: checks.filter((check) => check.passed).map((check) => check.item) });
+  const checkOf = (number) => checks.find((check) => check.item === number);
   let item = 0;
   for (const [index, line] of parseWorkPlanLines(text, { markTechnicalDetails: planDocument.value === "plan" }).entries()) {
     if (line.technicalDetails) {
@@ -228,7 +231,11 @@ const sections = computed(() => {
       flush();
       const { status, reason } = items[item];
       item += 1;
-      result.push({ technical, checked: line.checked, built: line.built, status, detail: reason, blocks: parseLongTextReviewBlocks(line.text) });
+      const check = checkOf(item);
+      let detail = reason;
+      if (status === "tested") detail = check.command;
+      else if (status === "built" && check && !check.passed) detail = [check.reason, check.fix && `Fix: ${check.fix}`].filter(Boolean).join(". ");
+      result.push({ technical, checked: line.checked, built: line.built, status, detail, blocks: parseLongTextReviewBlocks(line.text) });
     } else if (!progressLines.has(index) && !/^Status: (active|completed)\s*$/u.test(line.text)) {
       prose.push(line.text);
     }

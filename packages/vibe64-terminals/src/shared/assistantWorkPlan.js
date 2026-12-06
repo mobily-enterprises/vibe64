@@ -23,10 +23,11 @@ function parseWorkPlanLines(text, options = {}) {
   });
 }
 
-// An item's own lines, indented under it: the items it needs built first (Senior's), and what the implementing turn
-// records as it goes: its state while it is not built, and the check that proved it once its own checks pass. Its
-// mark says whether it is built.
+// An item's own lines, indented under it: the items it needs built first and the test files that prove it (Senior's),
+// and what the implementing turn records as it goes: its state while it is not built (and, from plans before Vibe64
+// ran item checks, a Checked line). Its mark says whether it is built.
 const DEPENDS_LINE = /^\s+Depends on:\s*(.*?)\s*$/iu;
+const TESTS_LINE = /^\s+Tests:\s*(.*?)\s*$/iu;
 const STATE_LINE = /^\s+State:\s*(.*?)\s*$/iu;
 const CHECKED_LINE = /^\s+Checked:\s*(.*?)\s*$/iu;
 
@@ -45,13 +46,15 @@ const WORK_PLAN_ITEM_STATUS = Object.freeze({
 });
 
 /**
- * An item's status, from its mark and its own lines: proven (- [x]), built (- [~]), and, while not built, blocked or
- * working (its State line), ready (every item it depends on is built) or waiting. Nothing in the plan's text makes an
- * item "Built, tests pass": its Checked line is the agent's word, not a test run Vibe64 recorded.
+ * An item's status, from its mark, its own lines and the item checks Vibe64 recorded (`passed`, the items whose named
+ * tests a recorded run passed, red before the change and green after): proven (- [x]), built with its tests passing
+ * (- [~] and a passed check), built (- [~]), and, while not built, blocked or working (its State line), ready (every
+ * item it depends on is built) or waiting. Nothing in the plan's text makes an item "Built, tests pass": a Checked line
+ * is the agent's word, not a run Vibe64 recorded.
  */
-function itemStatus(entry, items) {
+function itemStatus(entry, items, passed) {
   if (entry.checked) return "proven";
-  if (entry.built) return "built";
+  if (entry.built) return passed.has(entry.item) ? "tested" : "built";
   if (entry.state) return entry.state;
   return entry.dependsOn.every((number) => items[number - 1].built) ? "ready" : "waiting";
 }
@@ -62,13 +65,16 @@ function itemStatus(entry, items) {
  * earlier item, so a plan written before the line keeps its order; "Depends on: none" depends on nothing. A number
  * that names no other item holds nothing back. An item's own lines follow it, indented, until a line that is not (a
  * blank line ends nothing). `progressLines` are the indexes of the items' State and Checked lines, which Junior may
- * change as it changes marks (workPlanScope).
+ * change as it changes marks (workPlanScope). An item's Tests line names the test files that prove it
+ * (`Tests: \`file\`, \`file\``), or says it changes no behaviour (`Tests: refactor`): `tests` is null without one.
  * @param {string} text
+ * @param {{ passed?: Iterable<number> }} [checks] the items whose recorded check passed (planItemChecks.js)
  * @returns {{ items: { item: number, title: string, built: boolean, checked: boolean, dependsOn: number[],
  *   state: "" | "working" | "blocked", reason: string, checkedBy: string,
+ *   tests: { refactor: boolean, files: string[] } | null,
  *   status: keyof typeof WORK_PLAN_ITEM_STATUS }[], progressLines: Set<number> }}
  */
-function workPlanItems(text) {
+function workPlanItems(text, { passed = [] } = {}) {
   const lines = text.split("\n");
   const items = [];
   const progressLines = new Set();
@@ -77,7 +83,15 @@ function workPlanItems(text) {
     const line = lines[index];
     if (entry.checked !== undefined) {
       current = {
-        item: items.length + 1, title: entry.text, built: entry.built, checked: entry.checked, dependsOn: null, state: "", reason: "", checkedBy: ""
+        item: items.length + 1,
+        title: entry.text,
+        built: entry.built,
+        checked: entry.checked,
+        dependsOn: null,
+        state: "",
+        reason: "",
+        checkedBy: "",
+        tests: null
       };
       items.push(current);
       return;
@@ -90,6 +104,11 @@ function workPlanItems(text) {
     const depends = DEPENDS_LINE.exec(line);
     if (depends) {
       current.dependsOn = /^none\b/iu.test(depends[1]) ? [] : [...depends[1].matchAll(/\d+/gu)].map((number) => Number(number[0]));
+      return;
+    }
+    const tests = TESTS_LINE.exec(line);
+    if (tests) {
+      current.tests = { refactor: /^refactor\b/iu.test(tests[1]), files: [...tests[1].matchAll(/`([^`]+)`/gu)].map((file) => file[1].trim()) };
       return;
     }
     const checked = CHECKED_LINE.exec(line);
@@ -110,7 +129,8 @@ function workPlanItems(text) {
       ? items.slice(0, entry.item - 1).map((earlier) => earlier.item)
       : entry.dependsOn.filter((number) => number !== entry.item && number >= 1 && number <= items.length);
   }
-  for (const entry of items) entry.status = itemStatus(entry, items);
+  const recorded = new Set(passed);
+  for (const entry of items) entry.status = itemStatus(entry, items, recorded);
   return { items, progressLines };
 }
 
@@ -164,15 +184,16 @@ function plainTitle(title) {
  * only the items that depend on it. Titles are plain words. Only the plan's Review and Deslop moves it on from its
  * review: the step a plan shows never starts anything by itself.
  * @param {{ status?: string, text?: string } | null} plan
+ * @param {{ passed?: Iterable<number> }} [checks] the items whose recorded check passed (workPlanItems)
  * @returns {{ step: "implementation", items: number, built: number, tested: number,
  *   working: { item: number, title: string }[], ready: { item: number, title: string }[],
  *   blocked: { item: number, title: string, reason: string }[], waiting: { item: number, title: string }[] } |
  *   { step: "review" } | { step: "completed" } | null}
  */
-function workPlanStep(plan) {
+function workPlanStep(plan, checks = {}) {
   if (!plan || typeof plan.text !== "string") return null;
   if (plan.status === "completed") return { step: "completed" };
-  const { items } = workPlanItems(plan.text);
+  const { items } = workPlanItems(plan.text, checks);
   if (!items.length) return null;
   if (items.every((entry) => entry.built)) return { step: "review" };
   const step = {

@@ -88,3 +88,18 @@ test("a turn that changed no files reports without moving an item", async (t) =>
   await finish(f, "continue");
   assert.deepEqual([f.state().status, f.sends.length], ["working", 2]);
 });
+
+test("a turn that ran the whole suite in the shell during Implementation can't report: the refusal names the command", async (t) => {
+  const runs = [];
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, turnShellRuns: { start: async () => ({}), wholeSuiteRuns: async () => runs } });
+  await implement(f, PARALLEL_PLAN);
+  runs.push("npm run verify");
+  await assert.rejects(reportOutcome(f, "continue", { involved: true }), {
+    code: "vibe64_assistant_workflow_whole_suite_run",
+    message: /^This turn ran the whole suite in the shell \(npm run verify\) while the plan is in Implementation/u
+  });
+  // Named files are what an item's own checks run: the turn reports.
+  runs.length = 0;
+  await finish(f, "continue");
+  assert.equal(f.state().status, "working");
+});

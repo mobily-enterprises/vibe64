@@ -494,6 +494,54 @@ async function scanTranscript(file, state, onRead) {
   state.offset = offset + end + 1;
 }
 
+/** The shell commands one transcript line starts, with their folders: Claude Code's Bash calls, Codex's shell calls. */
+function entryShellCommands(entry) {
+  const found = [];
+  const payload = entry?.payload;
+  if (payload?.type === "function_call" && SHELL_TOOLS.has(payload.name)) {
+    const call = codexShellCommand(payload.arguments);
+    if (call) found.push(call);
+  }
+  const content = entry?.message?.content;
+  for (const part of Array.isArray(content) ? content : []) {
+    if (part?.type === "tool_use" && part.name === "Bash" && typeof part.input?.command === "string") {
+      found.push({ command: part.input.command, cwd: typeof entry.cwd === "string" ? entry.cwd : "" });
+    }
+  }
+  return found;
+}
+
+/**
+ * The shell commands a transcript records from a byte offset on (whole lines only), each `{ command, cwd }`: what a
+ * turn ran, read from where its transcript ended as it started. A transcript cut or replaced since is read whole; one
+ * that is gone holds none.
+ * @param {string} file
+ * @param {number} [offset]
+ */
+async function transcriptShellCommands(file, offset = 0) {
+  const info = await lstat(file).catch(() => null);
+  if (!info?.isFile()) return [];
+  const from = offset >= 0 && offset <= info.size ? offset : 0;
+  const bytes = Buffer.alloc(info.size - from);
+  const handle = await open(file, "r");
+  try {
+    await handle.read(bytes, 0, bytes.length, from);
+  } finally {
+    await handle.close();
+  }
+  const end = bytes.lastIndexOf(10);
+  const commands = [];
+  for (const line of end < 0 ? [] : bytes.subarray(0, end).toString("utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      commands.push(...entryShellCommands(JSON.parse(line)));
+    } catch {
+      // A line that is not JSON records no command.
+    }
+  }
+  return commands;
+}
+
 /** Where each transcript ends now. */
 async function transcriptEnds(files) {
   const cursors = {};
@@ -536,4 +584,6 @@ async function codexTranscripts({ codexHome, threadId }) {
   }
 }
 
-export { claudeTranscripts, codexTranscripts, fileLines, rangeHash, scanTranscript, transcriptBrief, transcriptEnds };
+export {
+  claudeTranscripts, codexTranscripts, fileLines, rangeHash, scanTranscript, transcriptBrief, transcriptEnds, transcriptShellCommands
+};

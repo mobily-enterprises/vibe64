@@ -1,6 +1,6 @@
 import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { parseWorkPlanLines, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
+import { parseWorkPlanLines, workPlanItems, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
@@ -26,6 +26,22 @@ const UNPROVEN_NAMED = 8;
 const UNPROVEN_ITEM_CHARACTERS = 120;
 
 /** Completion's refusal while checklist items are not yet proven: it names each one and its mark. */
+/**
+ * Refuses an agent's write that adds or changes a Checked line: an item passes its tests only by a run Vibe64 records
+ * (vibe64-helper plan check --item N), never by the agent's word. A Checked line already there (from a plan made before
+ * Vibe64 ran item checks) may stay or go.
+ */
+function refuseClaimedChecks(before, after) {
+  const earlier = workPlanItems(before).items;
+  const claimed = workPlanItems(after).items.find((entry) => entry.checkedBy && entry.checkedBy !== earlier[entry.item - 1]?.checkedBy);
+  if (!claimed) return;
+  throw planError(
+    `Item ${claimed.item} gains a Checked line, a pass no run Vibe64 recorded: write no Checked line. Run vibe64-helper plan check ` +
+      `--item ${claimed.item}: Vibe64 runs the item's named tests and only its record makes the item Built, tests pass.`,
+    "vibe64_work_plan_check_unrecorded"
+  );
+}
+
 function unprovenItemsError(items) {
   const named = items.slice(0, UNPROVEN_NAMED).map((item) => {
     const characters = Array.from(item.text.trim());
@@ -65,6 +81,39 @@ const MARK_HOWS = Object.freeze(["updated", "checked"]);
 function markPath(context) {
   return path.join(planDirectory(context), "updated.json");
 }
+// The item checks Vibe64 ran for the current plan (planItemChecks.js): one record per item, its latest. A plan replaced
+// or archived drops them; an item whose title or Tests line changed since its record has none.
+const ITEM_CHECKS_LIMIT = 1024 * 1024;
+function itemChecksPath(context) {
+  return path.join(planDirectory(context), "item-checks.json");
+}
+/** The current plan's item check records, latest first per item; [] for none or an unreadable record. */
+async function readItemChecks(context) {
+  const source = await readPlanFile(itemChecksPath(context), { plainText: true, limit: ITEM_CHECKS_LIMIT }).catch(() => null);
+  if (source === null) return [];
+  try {
+    const parsed = JSON.parse(source);
+    if (parsed?.schemaVersion !== 1 || !Array.isArray(parsed.records)) return [];
+    return parsed.records.filter((record) => Number.isSafeInteger(record?.item));
+  } catch {
+    return [];
+  }
+}
+/** Records an item's check, replacing the item's earlier one. */
+async function writeItemCheck(context, record) {
+  const records = [record, ...(await readItemChecks(context)).filter((earlier) => earlier.item !== record.item)];
+  await writePlan(itemChecksPath(context), JSON.stringify({ schemaVersion: 1, records }) + "\n");
+}
+/** The records that still describe the plan's items: the same item, title and named test files. */
+function currentItemChecks(text, records) {
+  const { items } = workPlanItems(text);
+  return records.filter((record) => {
+    const entry = items[record.item - 1];
+    return entry && entry.title === record.title && JSON.stringify(entry.tests?.files || []) === JSON.stringify(record.files || []);
+  });
+}
+const passedItems = (text, records) => currentItemChecks(text, records)
+  .filter((record) => record.passed === true).map((record) => record.item);
 function pairIdentity(record) {
   return sha256Hex("vibe64-plan-progress-v1\0" + JSON.stringify([record.planRevision, record.progressRevision]));
 }
@@ -264,12 +313,13 @@ async function currentPlanSummary(context, current) {
     ["vibe64_work_plan_mark_invalid", "vibe64_work_plan_file_unreadable"].includes(error?.code) ? false : Promise.reject(error)
   ));
   const saved = mark === null ? await savedAt(current.legacy ? workPlanPath(context) : pairPath(context)) : "";
+  const checks = await readItemChecks(context);
   return {
     title: current.title,
     status: current.status,
     revision: current.revision,
     progressRevision: current.progressRevision || "",
-    step: workPlanStep(current),
+    step: workPlanStep(current, { passed: passedItems(current.text, checks) }),
     updatedAt: mark ? mark.at : saved,
     updatedHow: mark ? mark.how : mark === null ? "saved" : ""
   };
@@ -308,6 +358,19 @@ async function readWorkPlanPageUnlocked(context, options = {}) {
   const totalCharacters = characters.length + progress.length;
   if (offset > totalCharacters) throw planError("The plan page begins after the end of the document.", "vibe64_work_plan_offset_invalid");
   const nextOffset = Math.min(offset + limit, totalCharacters);
+  // The item checks Vibe64 recorded for the current plan, for its view: each item's latest run, or why none could run.
+  const itemChecks = !archiveId && offset === 0 ? currentItemChecks(plan.text, await readItemChecks(context)).map((record) => ({
+    item: record.item,
+    passed: record.passed === true,
+    reason: record.reason || "",
+    fix: record.fix || "",
+    command: record.command || "",
+    counts: record.counts || null,
+    exit: record.exit ?? null,
+    runId: record.runId || "",
+    red: record.red ? { exit: record.red.exit, command: record.red.command } : null,
+    at: record.at || ""
+  })) : undefined;
   return withPlanFileProblems({
     ...plan,
     available: true,
@@ -322,6 +385,7 @@ async function readWorkPlanPageUnlocked(context, options = {}) {
     nextOffset,
     totalCharacters,
     hasMore: nextOffset < totalCharacters,
+    ...(itemChecks ? { itemChecks } : {}),
     ...(nextOffset >= totalCharacters && !archiveId && plan.artifactRevision ? { readThrough: readThroughOf(plan) } : {})
   }, problems);
 }
@@ -544,6 +608,7 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
         }
         next = "Status: active\n" + body + "\n";
         if (Buffer.byteLength(next) > PLAN_LIMIT) throw planError("The plan is too large.", "vibe64_work_plan_too_large");
+        if (agent && current) refuseClaimedChecks(current.text, next);
         if (role === "junior") {
           const scopes = [current.text, next].map((text) => workPlanScope(text));
           if (scopes[0] !== scopes[1]) {
@@ -599,6 +664,7 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
     // The mark belongs to the plan it was made for.
     if (replacing || operation === "archive") {
       await rm(markPath(context), { force: true });
+      await rm(itemChecksPath(context), { force: true });
       await removeRecord(planDirectory(context));
     }
     if (operation === "archive") await rm(pairPath(context));
@@ -731,6 +797,9 @@ function readWorkPlanMark(context) {
 
 export {
   acceptDeepRunPartAsIs,
+  currentItemChecks,
+  readItemChecks,
+  writeItemCheck,
   readDeepRunStatus,
   readWorkPlan,
   readWorkPlanMark,

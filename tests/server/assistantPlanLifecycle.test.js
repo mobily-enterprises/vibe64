@@ -218,13 +218,16 @@ test("plan guidance asks for a half tick once an item is built and a full tick o
     assert.match(guidance, /moves back to - \[~\] or - \[ \]/);
     assert.doesNotMatch(guidance, /Leave partial or unverified items unchecked/);
   }
-  assert.match(workPlanInstructions("junior"), /change existing checklist marks among - \[ \], - \[~\] and - \[x\], and items' State and Checked lines, only/);
+  assert.match(workPlanInstructions("junior"), /change existing checklist marks among - \[ \], - \[~\] and - \[x\], and items' State lines, only/);
   for (const role of ["senior", "junior", "review"]) {
     const guidance = workPlanInstructions(role);
     // Planning writes every item's dependencies; implementing starts every ready item together and records each item's state.
     assert.match(guidance, /Under EVERY checklist item write an indented Depends on line/);
     assert.match(guidance, /' {2}State: working' the moment it starts the item/);
-    assert.match(guidance, /' {2}Checked: <the command or test file, and its result>' once the item's own focused checks pass/);
+    assert.match(guidance, /Under EVERY item also write an indented Tests line naming the test files that prove it/);
+    assert.match(guidance, /' {2}Tests: refactor' for an item that changes no behaviour/);
+    assert.match(guidance, /never a Checked line, which Vibe64 refuses\. Once an item is built and its named tests are written, run vibe64-helper plan check --item N/);
+    assert.match(guidance, /Never run the whole suite \(the Stack's Verification, or a runner given no files\) during Implementation/);
     assert.match(guidance, /Implementing a plan starts every ready item together in the same turn/);
     assert.match(guidance, /A blocked item holds back only the items that depend on it/);
     assert.match(guidance, /Vibe64 refuses an implementation turn's outcome when the turn changed the session's files and moved no item \(Progress alone moves none\)/);

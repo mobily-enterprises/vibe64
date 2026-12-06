@@ -95,7 +95,9 @@ async function fixture(t, preferences = { mode: "auto" }, {
   // false: a temporary chat, where Auto and plans are unavailable
   allowAuto = true,
   // The editor process's run (turnInterruptions.js); none by default, as routing has none without a system root.
-  serverRun
+  serverRun,
+  // What a turn ran in the shell (wholeSuiteRuns.js): none by default.
+  turnShellRuns
 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-routing-lifecycle-"));
   // A routed delivery that fails or is refused records a line on the session's timeline, which appends it inside this
@@ -133,6 +135,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
     paths: () => ({ sessionRoot: path.join(root, "sessions", session.sessionId), conversationsRoot: path.join(root, "sessions", session.sessionId, "conversations") }),
     readMetadataValue: async (_id, name) => metadata[name],
     writeMetadataValue: async (_id, name, value) => { metadata[name] = value; },
+    readSession: async () => ({ sessionId: session.sessionId, metadata }),
     conversationMessageIdExists: async (_id, messageId) => receipts.has(messageId),
     readConversationTail: async () => [{ user: { text: "Please propose validation." },
       messages: [{ role: "assistant", text: "Add the agreed required-field rule." }, { role: "thinking", text: "PRIVATE THOUGHT" }] }],
@@ -237,6 +240,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
   // The passes recorded as completed through Genesis, by id.
   const recordedPasses = [];
   const routingOptions = { systemRoot: root, allowAuto, serverRun, agent, exclusive, logger: silentLogger, onPlanCompleted, prepareSelection: async () => {},
+    ...(turnShellRuns ? { turnShellRuns } : {}),
     writesWhileAssistantWorks: writes,
     listPasses: async (options) => {
       passReads.count += 1;
@@ -295,7 +299,7 @@ async function fixture(t, preferences = { mode: "auto" }, {
 export { fixture, planDocument, publishPlanFixture };
 
 /** The bound plan command, as the session's agent runs it, inside the request's own native turn. */
-async function planCommands(f) {
+async function planCommands(f, { checkRunner, planCheckStack } = {}) {
   f.context.runtime.store.readSessionSourceDescriptor = async () => ({ sessionId: "session-1", metadata: f.source?.metadata ||
     { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: `${f.context.runtime.stateRoot}/sessions/active/session-1/source` } });
   const handoffs = [];
@@ -305,7 +309,8 @@ async function planCommands(f) {
     runInProjectContext: async (_slug, operation) => operation()
   }, reportWorkflowOutcome: (id, input) => f.service.recordOutcome(id, input, f.context),
   handPlanToSenior: (id, input) => { handoffs.push(input); return f.service.handPlanToSenior(id, input, f.context); },
-  handActionOn: (id, input) => f.service.handActionOn(id, input, f.context) });
+  handActionOn: (id, input) => f.service.handActionOn(id, input, f.context),
+  ...(checkRunner ? { checkRunner } : {}), ...(planCheckStack ? { planCheckStack } : {}) });
   await commands.bindSession("session-1", { wrapperHostDir: f.context.runtime.stateRoot });
   async function plan(input) {
     const readNative = f.agent.sessionState;

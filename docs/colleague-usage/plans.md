@@ -95,7 +95,7 @@ legend above the items says what each status shown means.
 | **Working on** | `- [ ]` with `  State: working` under it | Being worked on now; several items can be, when they are independent |
 | **Needs you** · and the reason | `- [ ]` with `  State: blocked: <why>` under it | Waits for your answer or action (binding a storage bucket, say). It holds back only the items that depend on it |
 | **Built** | `- [~]` | Built: implemented, and its own focused checks pass. The AI sets it as soon as the item is implemented |
-| **Built, tests pass** | `- [~]` | Built, and a test run Vibe64 itself recorded passed. A line the AI writes (`  Checked: …`) never shows it |
+| **Built, tests pass** · and the command | `- [~]` | Built, and Vibe64 itself ran the item's tests: they failed on the code before the plan's changes and pass now. Nothing the AI writes shows it |
 | **Proven by review** | `- [x]` | Proven by the plan's Review and Deslop: its reading of the changes and their focused tests, or the proof the plan states |
 
 Each item also names the items it depends on, on a line Senior writes under
@@ -103,6 +103,29 @@ it when making the plan: `  Depends on: none` or `  Depends on: 1, 3` (by
 their numbers in the checklist). An item without one depends on every earlier
 item, so a plan made before this keeps its order. The State and Checked lines
 show as the item's status, not as text.
+
+Each item also names the tests that prove it, on a line Senior writes when
+making the plan, so you see them before you approve it: ``  Tests:
+`tests/server/threads.test.js` `` (one or more files), or `  Tests: refactor`
+for an item that changes no behaviour. Once an item is built, the AI asks
+Vibe64 to check it (`vibe64-helper plan check --item N`). Vibe64 runs exactly
+those files with the project's own test runner, first on the code as it was
+before the plan's changes, where they must fail, then on the session's code,
+where they must pass. Only that run shows the item as **Built, tests pass**,
+with the command that ran. When it can't prove the item, the item stays
+**Built** and says why and how to fix it, for example:
+
+- the tests pass before the change too, so they prove nothing: make them fail
+  without the change;
+- the project's test command is no runner Vibe64 can ask which files it would
+  run: declare the runner's own command for named files under the Stack's
+  `## Test files`;
+- this host runs no checks for Vibe64.
+
+A check that already passed on the same code is not run again. A refactor
+item needs no tests of its own; the plan's full run at its end covers it. The
+AI never runs the whole test suite while the plan is being implemented: a turn
+that does has its report refused, naming the command.
 
 No item is the full test suite: no step of a plan runs it, and once the plan
 is finished Vibe64 asks you whether to run it (see [Run the full test suite
