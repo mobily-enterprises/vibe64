@@ -39,6 +39,7 @@ mobilynet, Google Cloud and AWS.
 - `packages/vibe64-deploy/src/adapters/mobilynet/declaration.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/index.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/client.js`
+- `packages/vibe64-deploy/src/adapters/mobilynet/refusalReasons.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/routableLookup.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/approvals.js`
 - `packages/vibe64-deploy/src/adapters/mobilynet/standIn.js`
@@ -100,8 +101,12 @@ mobilynet, Google Cloud and AWS.
   tags, Google's labels), so a lost record is made again from them.
 - Guarantees: the engine acts only on things its record holds or that carry its
   labels; a Deploy never deletes or makes again a thing that holds data; a
-  provider's refusal fails the step with the provider's reason, and what may
-  answer later is asked again. Each adapter (`createMobilynetAdapter()`,
+  provider's refusal fails the step with the provider's reason, written
+  "<step> failed: <reason>", and what may answer later is asked again. A
+  mobilynet refusal's reason names each attribute it refused and why, from its
+  `fieldErrors` and a schema check's `violations`, each field quoted
+  (“size” …) so a log redactor never blanks a reason as a secret's value
+  (`adapters/mobilynet/refusalReasons.js`); real secret values stay masked. Each adapter (`createMobilynetAdapter()`,
   `createGoogleAdapter()`, `createAwsAdapter()`) answers the same calls.
 
 ## Needs

@@ -8,7 +8,7 @@ import { gzipSync } from "node:zlib";
 import { vibe64DeploymentInspection } from "../../packages/vibe64-genesis/src/server/applicationDeployment.js";
 import { preferredAlternative, resourceKindIsDatabase } from "../../packages/vibe64-project/src/server/resourceEnvironment.js";
 import { domainHolder, domainStep } from "../../packages/vibe64-deploy/src/address.js";
-import { createMobilynetClient } from "../../packages/vibe64-deploy/src/adapters/mobilynet/client.js";
+import { MobilynetError, createMobilynetClient } from "../../packages/vibe64-deploy/src/adapters/mobilynet/client.js";
 import { servicePackages, serviceUpload } from "../../packages/vibe64-deploy/src/adapters/mobilynet/declaration.js";
 import { DRAIN_SECONDS, createMobilynetAdapter } from "../../packages/vibe64-deploy/src/adapters/mobilynet/index.js";
 import { moveDomain } from "../../packages/vibe64-deploy/src/domain.js";
@@ -385,6 +385,31 @@ test("a Deploy cut short between a create or a link and keeping its record is ma
   assert.deepEqual(standIn.leases(), []);
 });
 
+// Production, 7 Dec 2026: mobilynet refused a hosted service with a schema validation error, and the Deploy's banner and
+// log hid its reasons. A refusal fails the Deploy saying, in its log and its record, every attribute refused and why.
+test("a Deploy that mobilynet refuses with a validation error says which attributes it refused and why", async () => {
+  const { run, record, adapter, standIn } = setup();
+  const told = [];
+  // mobilynet made the hosted service, then refused (a write after its create failed its schema).
+  const refusing = { ...adapter, createResource: async (...args) => {
+    await adapter.createResource(...args);
+    throw new MobilynetError({ status: 422, code: "validation_failed", message: "Schema validation failed for resource attributes",
+      details: { violations: [{ field: "data.attributes.size", rule: "MAX_LENGTH", message: "Value is longer than 16 characters." }] } });
+  } };
+  const failed = await run({ record, commit: "c1", using: refusing, report: (event) => told.push(event) });
+  const reason = "Schema validation failed for resource attributes: “data.attributes.size” Value is longer than 16 characters (MAX_LENGTH).";
+  assert.equal(failed.outcome, "failed");
+  assert.match(failed.message, /^Making the hosted service for (database|files) failed: /u);
+  assert.equal(failed.message.slice(failed.message.indexOf(" failed: ") + " failed: ".length), reason);
+  assert.equal(failed.record.run.failure, failed.message);
+  assert.deepEqual(told.filter((event) => event.phase === "refused").map((event) => event.message), [reason]);
+  // The next Deploy takes up the hosted service mobilynet made: nothing is made, or paid for, twice.
+  const again = await run({ record: failed.record, commit: "c1" });
+  assert.equal(again.outcome, "live", again.message);
+  const ours = standIn.hosted.all().filter((one) => one.state !== "deleted" && one.tags?.[LABEL.deployment] === record.deploymentId);
+  assert.deepEqual(ours.map((one) => one.tags[LABEL.item]).sort(), ["resource.database", "resource.files"]);
+});
+
 test("a Deploy is refused when its plan is stale, and while another Vibe64 holds its lease, naming who", async () => {
   const { standIn, client, run, record } = setup();
   await assert.rejects(run({ record, commit: "c1", planHash: "sha256:old" }), { code: "production_deploy_plan_stale" });
@@ -412,7 +437,7 @@ test("a Deploy is refused when its plan is stale, and while another Vibe64 holds
   };
   const refused = await run({ record, commit: "c1", pause: lowered });
   assert.deepEqual([refused.outcome, refused.message], ["failed", "Making App Service computers, internal: only the app's other services "
-    + "reach it, which first runs the migrations once: The project has used its quota of vcpus (12)."]);
+    + "reach it, which first runs the migrations once failed: The project has used its quota of vcpus (12)."]);
   assert.deepEqual(Object.keys(refused.record.items).sort(), ["resource.database", "resource.files"]);
   assert.deepEqual(standIn.leases(), []);
   standIn.setQuota(standIn.projectId, { vcpus: 96 });
@@ -1956,7 +1981,7 @@ test("a Deploy whose request the approver refuses stops at that step, saying why
   const hostedCreate = ({ method, path: at }) => method === "POST" && at.endsWith("/hosted-services");
   const { result, events, held, standIn } = await heldKeyDeploy((request) => (hostedCreate(request) ? ["refused"] : ["approved"]));
   const words = "This key needs approval for each request, and the approver refused it: ask the approver why before trying again.";
-  assert.deepEqual([result.outcome, result.message], ["failed", `Making the hosted service for database: ${words}`]);
+  assert.deepEqual([result.outcome, result.message], ["failed", `Making the hosted service for database failed: ${words}`]);
   assert.equal(held.sent.filter(hostedCreate).length, 1, "the refused request, sent once");
   assert.equal(held.sent.filter((one) => one.path.startsWith("/v1/approvals/")).length, 1, "its approval read once");
   assert.equal(standIn.requests().filter(isWrite).length, 0, "nothing reached mobilynet");
@@ -2026,8 +2051,8 @@ test("a step the provider refuses fails the Deploy in that step's own words, as 
   const failed = await run({ record, commit: "c1", using: refusing, report: (event) => events.push(event) });
   const refused = events.find((event) => event.kind === "step" && event.phase === "refused");
   assert.equal(failed.outcome, "failed");
-  assert.equal(failed.message, `${refused.words}: ${quota}`);
-  assert.match(failed.message, /^Making the hosted service for \w+: /u);
+  assert.equal(failed.message, `${refused.words} failed: ${quota}`);
+  assert.match(failed.message, /^Making the hosted service for \w+ failed: /u);
   assert.equal(failed.record.run.failure, failed.message);
 });
 

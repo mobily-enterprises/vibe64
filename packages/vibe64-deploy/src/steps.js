@@ -990,8 +990,10 @@ async function deploySteps({
             tell({ ...stepEvent(step, words), kind: "retry", message: error.message });
             polling = true;
           } else {
-            // In the step's own words, as the log said it, never its kind ("createResource database").
-            record = await save({ ...structuredClone(record), run: { ...record.run, failure: `${words}: ${error.message}` } });
+            // In the step's own words, as the log said it, never its kind ("createResource database"), then "failed:":
+            // a resource named like a secret ("secrets") never sits before the reason's colon, where a log redactor
+            // would blank its first word as a secret's value.
+            record = await save({ ...structuredClone(record), run: { ...record.run, failure: `${words} failed: ${error.message}` } });
             tell({ ...stepEvent(step, words), phase: "refused", message: error.message });
           }
         }

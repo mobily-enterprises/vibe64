@@ -5,6 +5,7 @@ import { performance } from "node:perf_hooks";
 import { Agent, fetch as undiciFetch } from "undici";
 
 import { approvalAsked, approvalOf, approvalWords } from "./approvals.js";
+import { withReasons } from "./refusalReasons.js";
 import { prebuiltTar } from "./prebuilt.js";
 import { routableLookup } from "./routableLookup.js";
 
@@ -261,7 +262,7 @@ class MobilynetError extends Error {
    * @param {{ status: number | null, code: string, message: string, details?: unknown, requestId?: string | null }} answer
    */
   constructor({ status, code, message, details = null, requestId = null }) {
-    super(message);
+    super(withReasons(message, details));
     this.name = "MobilynetError";
     this.status = status;
     this.code = code;

@@ -5,6 +5,7 @@ import net from "node:net";
 import test from "node:test";
 
 import { MobilynetError, createMobilynetClient, routableLookup, tagQuery } from "../../packages/vibe64-deploy/src/adapters/mobilynet/client.js";
+import { sanitizeLogText } from "@local/vibe64-core/server/logging";
 
 // The deploy engine's mobilynet client against a recording fetch: what it sends (the key, Idempotency-Key, JSON or an
 // upload with its SHA-256, tag filters, pages), how it reads mobilynet's refusals, and how a token source refreshes.
@@ -216,4 +217,33 @@ test("a service's logs are asked as mobilynet's logs page takes them, each insta
   // An instance asked by the name mobilynet's logs no longer take fails here, naming the one that does.
   await assert.rejects(client.readServiceLogs("svc_1", { instance: "vps_1" }), /readServiceLogs takes no instance: name instances with only/u);
   assert.equal(asked.length, 2);
+});
+
+// Production, 7 Dec 2026: making a secrets hosted service, mobilynet refused with "Schema validation failed for
+// resource attributes" and its reasons in `details`; the Deploy showed neither, only "secrets: [redacted] validation
+// failed…", the log redactor having read "secrets: Schema" as a secret. The refusal names each attribute and its reason,
+// written so the redactor keeps them, and only real secret values are hidden.
+test("a validation refusal names each attribute mobilynet refused and why, which the log redactor keeps", async () => {
+  const violations = { violations: [
+    { field: "data.attributes.size", rule: "MAX_LENGTH", message: "Value is longer than 16 characters." },
+    { field: "data.attributes.secretCount", rule: "TYPE_CAST_FAILED", message: "Value could not be cast to the required type." }
+  ] };
+  const fieldErrors = { fieldErrors: { name: "Use 1 to 64 lowercase letters.", "tags.apiToken": "A value of up to 256 characters." } };
+  const { client } = clientWith([
+    { status: 422, body: { error: { code: "validation_failed", message: "Schema validation failed for resource attributes", details: violations } } },
+    { status: 422, body: { error: { code: "validation_failed", message: "Check name.", details: fieldErrors } } }
+  ]);
+  const production = client.project("prj_1");
+  const create = () => production.createHostedService({ app: "secrets-small", name: "memobot-secrets", size: "small", region: "us" },
+    { idempotencyKey: "key_1" }).catch((error) => error);
+  const schema = await create();
+  assert.equal(schema.message, "Schema validation failed for resource attributes: “data.attributes.size” Value is longer than 16 " +
+    "characters (MAX_LENGTH); “data.attributes.secretCount” Value could not be cast to the required type (TYPE_CAST_FAILED).");
+  assert.deepEqual(schema.details, violations, "the details themselves are kept");
+  const named = await create();
+  assert.equal(named.message, "Check name: “name” Use 1 to 64 lowercase letters; “tags.apiToken” A value of up to 256 characters.");
+  for (const error of [schema, named]) {
+    assert.equal(sanitizeLogText(`Making the hosted service for secrets failed: ${error.message}`),
+      `Making the hosted service for secrets failed: ${error.message}`, "the redactor keeps every reason");
+  }
 });
