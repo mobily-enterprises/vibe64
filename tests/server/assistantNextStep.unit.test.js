@@ -345,3 +345,25 @@ test("each waiting card's headline leads with its status, so a long item title i
   // Without a stage there is no work to name: the assistant itself needs the person.
   assert.equal(next({ request: request(null, "pending", { workflow: false, awaitingAnswer: true }) }).headline, "The assistant needs you");
 });
+
+// Release 27, Mercbot Online's session: its plan's item 3 waited on the person, and the line above the message box read
+// "Waits for you: item undefined of 12," with no item. What waits names the item that waits, its number and its words,
+// whichever unbuilt item it is, and never prints a missing number or a dangling comma.
+test("what waits on the person names the item that waits: its number of all, its title and what it needs", () => {
+  const blocked = { item: 3, title: "Staging has a shared files bucket", reason: "run npm run files:import on Staging's web" };
+  const step = { step: "implementation", items: 12, built: 9, tested: 7, working: [],
+    ready: [{ item: 1, title: "Onboarding's apps show their bot" }], blocked: [blocked], waiting: [{ item: 12, title: "Vibe64 proves each item's tests" }] };
+  const waiting = next({ request: request("implementation", "pending"), step });
+  assert.deepEqual([waiting.state, waiting.headline],
+    ["waiting", "Waits for you: item 3 of 12, Staging has a shared files bucket: run npm run files:import on Staging's web"],
+    "the blocked item, though item 1 is the first unbuilt one");
+  const asked = next({ request: request("implementation", "pending"), step, questions: 1 });
+  assert.equal(asked.headline, "Needs you: item 3 of 12, Staging has a shared files bucket: run npm run files:import on Staging's web");
+  // Two wait: the first, and how many more.
+  const two = next({ request: request("implementation", "pending"), step: { ...step, blocked: [blocked, { item: 7, title: "Prices", reason: "" }] } });
+  assert.equal(two.headline, "Waits for you: item 3 of 12, Staging has a shared files bucket: run npm run files:import on Staging's web (and 1 more)");
+  // An entry with no number or reason still reads whole.
+  const bare = next({ request: request("implementation", "pending"), step: { ...step, blocked: [{ title: "Staging has a shared files bucket" }] } });
+  assert.equal(bare.headline, "Waits for you: Staging has a shared files bucket");
+  for (const shown of [waiting, asked, two, bare]) assert.doesNotMatch(shown.headline, /undefined|,\s*$|, :/u);
+});

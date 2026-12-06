@@ -1,6 +1,6 @@
 import { assistantRoutingRequestCanBeReplaced, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
-import { workPlanCurrent, workPlanPausedAt, workPlanStatusLine, workPlanTitles, workPlanWork } from "./assistantWorkPlan.js";
+import { workPlanCurrent, workPlanPausedAt, workPlanStatusLine, workPlanTitles, workPlanWaitingWork, workPlanWork } from "./assistantWorkPlan.js";
 import { TURN_INTERRUPTION_CAUSES, turnInterruptionNamesDay } from "./turnInterruptionText.js";
 import { turnStopSentence } from "./turnStopText.js";
 
@@ -164,6 +164,8 @@ function assistantNextStep({
   // A headline leads with its status ("Paused: 2 of 6 built, 1 tested · …"), as the plan's status line does: the card is one row
   // whose headline a phone cuts with an ellipsis, so a long title is what is cut, never what waits or runs.
   const work = stepWork(step, request);
+  // What waits on the person: the plan's item blocked on them when there is one (Release 27: "item undefined of 12,").
+  const waitsOn = request?.stage === "implementation" && workPlanWaitingWork(step) || work;
   const facts = (state, icon, headline, supporting, next = "") =>
     ({ state, icon, headline, supporting, next, primary: null, secondary: null, label: "", details: "", report: false });
   // A request's error, unless the conversation shows it already as the outcome's explanation.
@@ -183,7 +185,7 @@ function assistantNextStep({
     const asked = questions > 0 ? `It asked ${questions} ${questions === 1 ? "question" : "questions"}. Answer below` : "It asked you something. Reply below";
     // Work that waits for the reply, or to go on, has Stop, which ends it instead of answering it.
     const waits = request?.status === "waiting" && request.awaitingAnswer && !request.stopped || own?.stop;
-    const needsYou = facts("needs-you", "$info", request?.stage ? `Needs you: ${work}` : "The assistant needs you", `${asked}; your reply goes back to it.`);
+    const needsYou = facts("needs-you", "$info", request?.stage ? `Needs you: ${waitsOn}` : "The assistant needs you", `${asked}; your reply goes back to it.`);
     return { ...needsYou, secondary: waits ? STOP : null };
   }
   if (own?.action?.kind === "implement") {
@@ -237,7 +239,7 @@ function assistantNextStep({
       if (Number.isFinite(resumeAt)) {
         return card("resuming", "$update", `Stopped: ${work}`, `Vibe64 continues it at ${clock(request.resumeAt)}.`, own.action, stop);
       }
-      const waits = at ? `Stopped at ${at}: ${work}` : `Waits for you: ${work}`;
+      const waits = at ? `Stopped at ${at}: ${work}` : `Waits for you: ${waitsOn}`;
       return card("waiting", "$replay", waits, "Continue carries it on.", own.action, stop, { reason: true });
     }
     // Shown for its error alone (a routing helper's cleanup, say): no action, its Details say what went wrong.

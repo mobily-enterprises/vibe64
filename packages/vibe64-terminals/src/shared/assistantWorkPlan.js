@@ -347,6 +347,23 @@ function workPlanWork(step, request = null) {
 }
 
 /**
+ * What an implemented plan waits on the person for, as a line names it: the first item blocked on them, by its number of
+ * all, its title and what it needs ("item 3 of 12, Staging has a shared files bucket: run …"), with how many more wait;
+ * a number or reason it lacks is left out, never printed missing. "" when no item waits on them.
+ * @param {ReturnType<typeof workPlanStep>} step
+ */
+function workPlanWaitingWork(step) {
+  if (step?.step !== "implementation" || !Array.isArray(step.blocked) || step.blocked.length === 0) return "";
+  const [first] = step.blocked;
+  const title = workPlanTitleInText(String(first?.title || ""));
+  const reason = String(first?.reason || "").trim().replace(/[.\s]+$/u, "");
+  const number = Number.isInteger(first?.item) && Number.isInteger(step.items) ? `item ${first.item} of ${step.items}` : "";
+  const named = [number, title].filter(Boolean).join(", ");
+  const more = step.blocked.length > 1 ? ` (and ${step.blocked.length - 1} more)` : "";
+  return named ? `${named}${reason ? `: ${reason}` : ""}${more}` : "";
+}
+
+/**
  * The plan step the person stopped and has not continued since: their Stop at the plan's Review and Deslop, or at an
  * item of its implementation (any implementation turn: the plan's step is read against
  * the plan where it is used, workPlanPausedAt), which every request that replaces the stopped one keeps (`planPaused`,
@@ -449,6 +466,7 @@ export {
   workPlanStatusLine,
   workPlanStep,
   workPlanTitleInText,
+  workPlanWaitingWork,
   workPlanWork,
   workPlanScope
 };

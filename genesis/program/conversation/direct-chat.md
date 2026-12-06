@@ -2482,7 +2482,8 @@ from the pure `assistantNextStep` in `packages/vibe64-terminals/src/shared/assis
 a tonal card that is one row however it waits or runs: its icon, a title-small
 headline cut with an ellipsis whose tooltip shows the whole of it
 (`useTruncatedTooltip`; a headline leads with its status, "Paused: 2 of 6 built,
-0 tested · …", so the cut takes the work's title, never what waits or runs), More, and its small JSKIT action buttons; nothing on
+0 tested · …", so the cut takes the work's title, never what waits or runs; a plan waiting on the person names the item
+that waits, "Waits for you: item 3 of 12, <title>: <its State reason>", `workPlanWaitingWork`, never a missing number), More, and its small JSKIT action buttons; nothing on
 the row wraps, and an action's error stays in view as one cut line. More opens
 the rest: the supporting line, the plan's freshness line, why an action waits,
 a closed Details (the request's status label and error) with Report a problem
