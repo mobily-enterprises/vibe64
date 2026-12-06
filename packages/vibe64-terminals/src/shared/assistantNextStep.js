@@ -1,5 +1,5 @@
 import { assistantRoutingRequestCanBeReplaced, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
-import { WHOLE_CHECKS_QUESTION, assistantAsksWholeChecks, assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
+import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { workPlanCurrent, workPlanPausedAt, workPlanStatusLine, workPlanTitles, workPlanWork } from "./assistantWorkPlan.js";
 import { TURN_INTERRUPTION_CAUSES, turnInterruptionNamesDay } from "./turnInterruptionText.js";
 import { turnStopSentence } from "./turnStopText.js";
@@ -11,15 +11,14 @@ const HELD_UNTIL = Object.freeze({
   message: "available once your message is sent",
   voice: "available once your spoken message is sent"
 });
-// What the pressed action's button shows while it is submitted; the whole-project checks' Yes is "run-checks".
+// What the pressed action's button shows while it is submitted.
 const PROGRESS = Object.freeze({
   implement: "Starting…",
   continue: "Continuing…",
   plan: "Continuing…",
   goal: "Continuing…",
   lost: "Continuing…",
-  check: "Checking…",
-  "run-checks": "Starting…"
+  check: "Checking…"
 });
 // The secondary action that stops what runs or waits: the composer's Stop while an answer runs, else the stop of the
 // work that waits (the chat's pressNextStepSecondary); both are the server's one Stop (stopSessionWork).
@@ -45,12 +44,12 @@ function localClock(at, { date: withDay = false } = {}) {
 
 /**
  * What a request's step does, in words: the plan's change, the item, its Review and Deslop (as the plan names it,
- * workPlanWork), the full test suite, or the person's own request in a plain chat.
+ * workPlanWork), the plan's Verification in an AI turn, or the person's own request in a plain chat.
  * @param {object | null} step the plan's step (workPlanStep)
  * @param {object | null} request the saved routing request
  */
 function stepWork(step, request) {
-  if (assistantRunsWholeChecks(request)) return "the full test suite";
+  if (assistantRunsWholeChecks(request)) return "the plan's Verification";
   if (request?.stage === "planning") return workPlanWork(step, request);
   if (!step || step.step === "completed" || !request?.stage) return request?.stage === "review" ? "Senior review" : "your request";
   return workPlanWork(step, request);
@@ -122,8 +121,8 @@ const behindLine = (freshness) => freshness?.behind ? freshness.changed.replace(
 /**
  * The one next step above Main chat's message box: what waits, why, and the one action that continues it, or what
  * runs. It is the only place that decides whether something waits and what continues it, so the chat shows one
- * Continue for one waiting thing. Precedence, top wins: a decision (questions, Implement plan, the full test suite's
- * Yes or No); a step a planned restart owes; a delivery left unconfirmed; a request waiting for an AI account; a request
+ * Continue for one waiting thing. Precedence, top wins: a decision (questions, Implement plan); a step a planned
+ * restart owes; a delivery left unconfirmed; a request waiting for an AI account; a request
  * waiting to go on (stopped by the person, interrupted, or held); a goal waiting for Continue; a plan the person
  * stopped that a message since replaced, which only the plan's Continue starts again; what runs; the progress Vibe64
  * lost track of; a built plan's Review and Deslop ready; the plan's step. Continue always carries on the work that
@@ -143,8 +142,7 @@ const behindLine = (freshness) => freshness?.behind ? freshness.changed.replace(
  * @param {boolean} [input.observationLost] Vibe64 lost track of the turn's progress, and it ended
  * @param {number} [input.questions] the questions the chat offers answers for
  * @param {"" | "turn" | "message" | "voice"} [input.busy] what holds the chat
- * @param {string} [input.pendingAction] the action being submitted: implement, continue, plan, goal, lost, check,
- *   run-checks or skip-checks
+ * @param {string} [input.pendingAction] the action being submitted: implement, continue, plan, goal, lost or check
  * @param {string} [input.mode] the chat's mode
  * @param {object | null} [input.selection] the chat's AI selection
  * @param {boolean} [input.accountUsable] whether the chat's AI account can be used now
@@ -153,7 +151,7 @@ const behindLine = (freshness) => freshness?.behind ? freshness.changed.replace(
  *   as the person reads it, with its day when `date`
  * @returns {{ state: string, icon: string, headline: string, supporting: string, next: string,
  *   primary: { kind: string, label: string, enabled: boolean, waits: string, progress: string } | null,
- *   secondary: { kind: "stop" | "skip" | "no" | "view-plan", label: string } | null,
+ *   secondary: { kind: "stop" | "skip" | "view-plan", label: string } | null,
  *   label: string, details: string, report: boolean } | null}
  */
 function assistantNextStep({
@@ -180,7 +178,7 @@ function assistantNextStep({
     report: Boolean(request?.error)
   });
 
-  // A decision: the person's answer, Implement plan, or the full test suite's Yes and No.
+  // A decision: the person's answer, or Implement plan.
   if (questions > 0 && step && step.step !== "completed" || request?.status === "waiting" && request.awaitingAnswer && own?.action?.kind !== "implement") {
     const asked = questions > 0 ? `It asked ${questions} ${questions === 1 ? "question" : "questions"}. Answer below` : "It asked you something. Reply below";
     // Work that waits for the reply, or to go on, has Stop, which ends it instead of answering it.
@@ -198,11 +196,6 @@ function assistantNextStep({
     const starts = titles ? `Implement plan starts ${titles}.` : "Implement plan starts it.";
     const viewPlan = { kind: "view-plan", label: "View plan" };
     return { ...card("plan-ready", "$checklist", `Plan ready${at}`, starts, own.action, viewPlan), next: "" };
-  }
-  if (assistantAsksWholeChecks(request)) {
-    const yes = { ...hold("checks", "Yes", options), progress: PROGRESS[pendingAction] || "" };
-    const asked = card("checks", "$checklist", WHOLE_CHECKS_QUESTION, "The plan is finished. Yes runs the whole suite once.", yes, { kind: "no", label: "No" });
-    return { ...asked, next: "", details: "", report: false };
   }
   // A step a planned restart paused: it starts by itself once the restart window ends.
   if (request?.status === "waiting" && request.followup?.owed && !request.stopped) {

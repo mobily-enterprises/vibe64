@@ -365,6 +365,7 @@ function createService({
     systemRoot: codexProviderOptions.systemRoot,
     serverRun,
     turnShellRuns: createTurnShellRuns(deepRunHomes),
+    checkRunner,
     logger,
     agent: sessionAgent,
     exclusive: async (sessionId, options, operation) => {

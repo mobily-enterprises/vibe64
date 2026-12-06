@@ -18,6 +18,7 @@
     "./server/launchPreviewProxy": "./src/server/launchPreviewProxy.js",
     "./server/ephemeralPortRange": "./src/server/ephemeralPortRange.js",
     "./server/helperCommandGroups": "./src/server/helperCommandGroups.js",
+    "./server/hostChecks": "./src/server/hostChecks.js",
     "./server/previewDiagnosticFiles": "./src/server/previewDiagnosticFiles.js",
     "./server/openedFileWithin": "./src/server/openedFileWithin.js",
     "./server/projectExecutionEnv": "./src/server/projectExecutionEnv.js",

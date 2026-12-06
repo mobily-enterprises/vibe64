@@ -1,0 +1,239 @@
+# Host check runner contract
+
+Vibe64 decides when a plan's tests run and what their results mean; a host runs
+them. A host that runs checks (on test machines, or where the session is)
+provides Vibe64 a **check runner**, and its own `vibe64-helper check` group
+calls Vibe64's **check policy** before and after each run. Without a check
+runner, Vibe64 runs no test itself: a plan's items stay **Built** with the
+reason "This host runs no checks for Vibe64.", and one AI turn runs the plan's
+Verification at its end.
+
+What Vibe64 does with them is in the Program
+(`genesis/program/conversation/direct-chat.md`) and, for the person, in
+`docs/colleague-usage/plans.md` and `docs/colleague-usage/full-test-suite.md`.
+
+## Imports and tokens
+
+Everything comes from one module:
+
+```js
+import {
+  TERMINALS_CHECK_RUNNER_TOKEN, // "vibe64.terminals.check-runner": the runner the host provides
+  TERMINALS_CHECK_POLICY_TOKEN, // "vibe64.terminals.check-policy": the policy Vibe64 provides the host
+  NO_CHECK_RUNNER,              // null: no runner
+  assertCheckRunner             // the check Vibe64 makes of a runner when it receives one
+} from "@local/vibe64-terminals/server/hostChecks";
+```
+
+- The host's feature **provides** its runner under `TERMINALS_CHECK_RUNNER_TOKEN`.
+  The terminals feature takes it as an optional capability and checks it with
+  `assertCheckRunner` at setup: an object with the functions `runNamedFiles`
+  and `runWhole`, or nothing.
+- The terminals feature **provides** the check policy under
+  `TERMINALS_CHECK_POLICY_TOKEN`. The host's feature requires it (or takes it
+  as optional) and calls it from its own `vibe64-helper check` group.
+
+## The check runner
+
+### `runNamedFiles(request)`
+
+Runs exactly the named test files of one Verification check. Vibe64 calls it
+for an item's own check (`vibe64-helper plan check --item N`): once on the
+session's tree (green) and, for an item that adds behaviour, once on the
+before-change worktree (red). It also calls it after a failed plan Verification,
+for the failed items' files only.
+
+Its `request` holds:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `session` | object | The session: `sessionId` (and `id`), its source descriptor's fields and its `metadata` (`source_path`, `connected_copies`, …). |
+| `label` | string | The Verification check's label in the Stack's `## Verification`. |
+| `argv` | string[] | The check's command for named files: its `## Test files` entry, or else its Verification command. |
+| `files` | string[] | The test files, relative to the session source's root, sorted as the item names them. |
+| `runArgv` | string[] | The command that runs exactly those files (`namedFilesPlan` in `@local/vibe64-genesis/server`): `argv` with the files after it (after `--` for an npm script). |
+| `listArgv` | string[] \| null | The runner's own listing, which runs no test: run it first, and run `runArgv` only when it lists exactly `files`. Null: the runner takes exactly the operands it is given (`node --test`), so they are its listing. |
+| `cwd` | string | The absolute folder to run in: the session source's root, or the before-change worktree inside it (below). |
+| `red` | boolean | True for the before-change run: Vibe64 expects it to fail. |
+
+It answers one of:
+
+- `{ command, counts, exit, runId }`, what ran:
+  - `command` (string): the command line as the host ran it, for the person.
+  - `counts` (object): the runner's counts. Give `{ passed, failed, skipped }`
+    (numbers) where the runner reports them. Vibe64 records and shows the
+    object as it is.
+  - `exit` (integer): the run's exit status. `0` is a pass; anything else fails.
+  - `runId` (string): the host's id of the run, which the person can follow
+    (`vibe64-helper check follow <id>`).
+- `{ refusal: { reason, fix } }`, nothing ran: the listing did not list exactly
+  `files`, a file is missing, or the host can't run the check. Vibe64 tries the
+  item's files with the next Verification check, if one takes them. When none
+  runs them, it records the refusal on the item, which stays **Built** with the
+  `reason` and the `fix` shown.
+
+### `runWhole(request)`
+
+Runs the project's whole Verification once: every `- Verify` entry of the
+Stack, each through its own command, as one whole run of `vibe64-helper check`
+does. Vibe64 calls it once per plan, when the implementing turn's finished
+report is accepted (every item built), before the plan's Review and Deslop. It
+never calls it again for that plan: a rerun after a fix uses `runNamedFiles`.
+
+Its `request` holds `session`, as above.
+
+It answers one of:
+
+- `{ command, counts, exit, runId, files }`, with `command`, `counts`, `exit`
+  and `runId` as above, and:
+  - `files` (object, optional): each test file the run reported, from the
+    session source's root, mapped to `"passed"` or `"failed"`. Vibe64 reads
+    each item's result from it (below). Without it, every item's files count as
+    failed when `exit` is not `0`, and as passed when it is.
+- `{ refusal: { reason, fix } }`, nothing ran. Vibe64 then runs the plan's
+  Verification in an AI turn instead, telling it the reason.
+
+### Timeouts and cancellation
+
+Vibe64 passes the runner no time limit and no abort signal in this release.
+The host bounds each run with its own limits, as its `check` does, and answers
+`{ refusal }` when it stops a run (a time limit, the session closing, a machine
+lost). An answer that never comes keeps the plan's Verification running; a
+thrown error counts as a refusal. `vibe64-helper plan check` waits up to 60
+minutes for its runs.
+
+### Where the runs happen
+
+The host runs each request where its `check` would run that check: on a test
+machine that serves the session, or where the session is. `cwd` is the session
+source's root, or a worktree inside it, so a host that sends checks to another
+machine sends that tree, as `vibe64-helper spec checks` describes ("A helper's
+worktree"). The check gets what `vibe64-helper spec checks` lists under "What a
+check gets": the tree as it is, the Workspace setup's Prepare steps, the test
+budget (`V64_TEST_CONCURRENCY`, `PLAYWRIGHT_WORKERS`), `APP_ENV=development`
+and the Stack's declared names from the Development Env, and its databases
+(`TEST_DB_NAME`, `BROWSER_TEST_DB_NAME`) from the host's development
+provisioning, a set of its own on another machine.
+
+### The before-change worktree
+
+For an item that adds behaviour, Vibe64 prepares the red run's worktree itself,
+before calling `runNamedFiles` with `red: true`:
+
+- It is at `<source>/.worktrees/plan-check-<8 hex digits>`, a detached Git
+  worktree of the commit the plan's changes start from (the session's
+  after-plan base, or HEAD when none is recorded).
+- `/.worktrees/` is in the source's `.git/info/exclude`, so Save never records
+  it.
+- It holds that commit's files plus the item's named test files as the session
+  has them now, written through Git's own objects (`git hash-object -w`, then
+  `git update-index` and `git checkout-index` in the worktree).
+
+The host runs its Workspace setup's Prepare steps there, as for any worktree
+or test machine (installing dependencies, say), then the listing and the run.
+It removes nothing Vibe64 owns: Vibe64 removes the worktree
+(`git worktree remove --force`, then `git worktree prune`) once
+`runNamedFiles` answers.
+
+### How results map to items
+
+Each plan item names its tests on its Tests line, `` Tests: `file`, `file` ``,
+or `Tests: refactor` for an item that changes no behaviour, which names none
+and runs no item check.
+
+- **An item's own check** passes when its green run exits `0` and its red run
+  does not. Only that makes the item **Built, tests pass**. A red run that
+  passes too leaves the item **Built**: "Its tests pass before the change too".
+- **The plan's Verification**: an item fails when any of its files is
+  `"failed"` in `runWhole`'s `files`, or has no result there while `exit` is
+  not `0`. A failed item drops back to **Built** with the failure named, and
+  the plan can't complete while one has. After the fix, only the failed items'
+  files run again through `runNamedFiles`; each item passes when its run exits
+  `0`.
+
+## The check policy
+
+The host's own `vibe64-helper check` calls the policy, keyed by session id,
+from its group's `run`: inside the session's project, where Vibe64 opens the
+session's store by id. The policy reads the session's plan and works out the
+session's tree itself, from its source and its connected copies (each
+repository's HEAD and what each changed file holds), as `vibe64-helper plan
+check` does. The host never passes a tree id, and both sides agree on "the same
+tree".
+
+### `wholeCheckRefusal(sessionId)`
+
+Call it before running a whole Verification (`vibe64-helper check -- <command>`
+with no files).
+
+- Answers `{ refusal: { reason, fix } }` while the session's plan is in
+  Implementation (an item not built yet). The host prints both and runs
+  nothing (exit 2, as for its other refusals). `reason`: "The whole
+  Verification runs once, at the plan's end, once every item is built: during
+  Implementation, run an item's own tests with vibe64-helper plan check
+  --item N." `fix`: "run an item's own tests with vibe64-helper plan check
+  --item N".
+- Answers `null` otherwise: the host runs it.
+
+### `namedCheckRecord(sessionId, { check, files })`
+
+Call it before running a check of named files (`vibe64-helper check --
+<command> -- <file>...`).
+
+- `check` (string[]): the Verification command as declared, as the caller gave
+  it.
+- `files` (string[]): the named files, from the session source's root.
+- Answers the record of a run of the same `check` and `files` that passed
+  (exit `0`) on the session's tree as it is now: `{ key, tree, command, counts,
+  exit, runId, at }`. The host prints it, says it is that earlier run's result,
+  and runs nothing (exit 0).
+- Answers `null` when none did: the host runs the check.
+
+### `recordNamedCheck(sessionId, { check, files, command, counts, exit, runId })`
+
+Call it after every check of named files the host ran, passed or not.
+
+- `check` and `files`: as for `namedCheckRecord`.
+- `command`, `counts`, `exit` and `runId`: as the runner's answer above.
+- Answers the record it kept, with the tree Vibe64 worked out (`tree`, a
+  64-hex-digit id). Only a record with `exit` `0` is ever returned by
+  `namedCheckRecord`.
+
+## Minimal example
+
+```js
+import { TERMINALS_CHECK_POLICY_TOKEN, TERMINALS_CHECK_RUNNER_TOKEN } from "@local/vibe64-terminals/server/hostChecks";
+
+export const HostChecksFeature = {
+  id: "host.checks",
+  requires: { checkPolicy: TERMINALS_CHECK_POLICY_TOKEN },
+  provides: { checkRunner: TERMINALS_CHECK_RUNNER_TOKEN },
+  setup({ checkPolicy }) {
+    const checkRunner = {
+      async runNamedFiles({ session, runArgv, listArgv, files, cwd }) {
+        await prepareWorkspace(session, cwd); // the Workspace setup's Prepare steps for this tree
+        if (listArgv && !sameFiles(await listFiles(session, listArgv, cwd), files)) {
+          return { refusal: { reason: `${listArgv.join(" ")} did not list exactly ${files.join(", ")}`, fix: "name the files the runner runs" } };
+        }
+        const run = await runCheck(session, runArgv, cwd); // on a test machine, with its own databases and budget
+        return { command: runArgv.join(" "), counts: run.counts, exit: run.exit, runId: run.id };
+      },
+      async runWhole({ session }) {
+        const run = await runVerification(session); // every Verify entry, once
+        return { command: run.command, counts: run.counts, exit: run.exit, runId: run.id, files: run.fileResults };
+      }
+    };
+    // In the host's own `vibe64-helper check` group, inside its run():
+    //   const refused = files.length ? null : await checkPolicy.wholeCheckRefusal(request.sessionId);
+    //   if (refused) { output.stderr(`${refused.refusal.reason}\n`); return { exit: 2 }; }
+    //   const earlier = files.length ? await checkPolicy.namedCheckRecord(request.sessionId, { check, files }) : null;
+    //   if (earlier) { output.stdout(`Passed on this tree already: ${earlier.command} (run ${earlier.runId})\n`); return { exit: 0 }; }
+    //   const run = await runCheck(...);
+    //   if (files.length) await checkPolicy.recordNamedCheck(request.sessionId, { check, files, ...run });
+    return { checkRunner };
+  }
+};
+```
+
+`prepareWorkspace`, `listFiles`, `sameFiles`, `runCheck` and
+`runVerification` stand for the host's own machinery.

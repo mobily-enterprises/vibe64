@@ -2485,9 +2485,9 @@ the row wraps, and an action's error stays in view as one cut line. More opens
 the rest: the supporting line, the plan's freshness line, why an action waits,
 a closed Details (the request's status label and error) with Report a problem
 when the request has an error, and, on a phone, the secondary actions the row
-has no room for (View plan, Don't start it); Stop and No stay on the row. It
+has no room for (View plan, Don't start it); Stop stays on the row. It
 closes again whenever the step changes. It has at most one filled action (Implement plan, Continue, Check
-delivery, or the full test suite's Yes), which follows the shared
+delivery), which follows the shared
 disabled-says-why pattern: held by other chat work, it stays greyed out with
 its reason under it ("Continue is available when this answer ends.", tied by
 `aria-describedby`), while Check delivery, which only reads the saved attempt,
@@ -2774,10 +2774,14 @@ records the run per item in the plan's `item-checks.json` with the tree's id
 item's current title and files makes `[~]` read Built, tests pass (the summary's
 `step.tested`, the read's `itemChecks`); a red run that passes, an unknown
 runner or no host runner leaves it Built with the reason and fix, and a check
-that passed on the same tree returns its record. For the host's own check,
-`wholeCheckRefusal` refuses the whole Verification while the plan is in
-Implementation, and `namedCheckRecord`/`recordNamedCheck` keep named-files runs
-per tree so a passed one is not rerun. Delivery also records where the turn's
+that passed on the same tree returns its record. For the host's own check, the
+terminals feature provides the check policy (`vibe64.terminals.check-policy`,
+`createCheckPolicy` in `hostChecks.js`, exported as
+`@local/vibe64-terminals/server/hostChecks` with the runner's token), keyed by
+session id: `wholeCheckRefusal(sessionId)` refuses the whole Verification while
+the plan is in Implementation, and `namedCheckRecord`/`recordNamedCheck` keep
+named-files runs per tree, the tree worked out by Vibe64 itself, so a passed one
+is not rerun ([host contract](../../../docs/host-check-runner-contract.md)). Delivery also records where the turn's
 transcripts end (`turnShellRuns.start`, `wholeSuiteRuns.js`); a report during
 Implementation whose turn ran the whole suite in the shell (`runsWholeSuite`: the
 Stack's Verification argv, or a known runner given no files of its own, read
@@ -3144,56 +3148,53 @@ its place (`new` with `archiveCurrent`) leaves a current plan, from which the
 request goes on as its step's rules say: plans carry no identity across
 revisions that would tell a replacement from a rewrite.
 
-A finished plan then asks the person about the whole-project checks, which the
-person reads as the full test suite. The shared
-`assistantWholeChecks.js` holds the question's words, notes, turn instructions
-and predicates, and the server's `assistantWholeChecks.js` routing's side of it:
-`finishPlan` sets `state.wholeChecks` to `{ status: "asked", plan: <title> }` on
-the request that finished it (`askWholeChecks`), with `passes` (`review` and
-`deslop`, `PLAN_REVIEW_PASSES`) when the plan had a base, the passes its Review
-and Deslop may record once the run passes. After the lock, once the
-save notes are written, routing writes `assistantWholeChecksQuestionNotice` (**Run the full test suite?**).
-While `assistantAsksWholeChecks` holds (complete, asked, not
-stopped), `assistantNextStep` gives the next step the same headline
-(`WHOLE_CHECKS_QUESTION`), "The plan is finished. Yes runs the whole suite
-once.", the action kind `checks` (Yes), held while an answer runs, and the
-secondary No, greyed out while Yes is. Yes sends
-`WHOLE_CHECKS_YES_MESSAGE` (**Run the full test suite.**) as a new message with `wholeChecks: "run"`:
-admission makes it a direct implementation-stage request on Senior (a Custom
-chat's own agent) with no Router, review or plan, and
-`wholeChecks.status` `run`; delivery gives it the `checks` intent
-(`ASSISTANT_WHOLE_CHECKS_INSTRUCTION`: each entry of the project's Verification
-once, the results reported plainly without narrating the process) and
-`assistantWholeChecksInstructions` in place of the workflow's, labels its
-follow-ups **Full test suite**, and `prepareFollowup` continues it as **Continue
-the full test suite.** without running it again. The session has no current
-plan by then and the request carries none (`workPlan` null, `planInvolved`
-false), so nothing it is told mentions the finished plan. `answerWholeChecks`
-carries `passes` to the Yes's request only. When that run completes without
-changing a file, routing records them (`recordAfterChecks`, through
-`recordCoveredPasses` in `planReviewCoverage.js`, which calls Genesis's `passes
-done`) only when Git proves the plan's Review and Deslop covered exactly what
+A plan runs the whole-project checks once, as its Verification, when its
+implementing turn's finished report is accepted (every item built) and before
+its Review and Deslop, which then sees the results (`planVerification.js`;
+`beginPlanVerification` and `runPlanVerification` in
+`assistantRoutingOutcomes.js`). The request keeps `planVerification`:
+`running` while the host's check runner (the optional
+`vibe64.terminals.check-runner` capability; [host contract](../../../docs/host-check-runner-contract.md))
+runs it after the lock, `ai` while an AI turn runs it, then `passed`,
+`failed` or `reported`. With a host runner, `runWhole` runs once; each item's
+result is read by its Tests line's files from the answer's `files` (a file the
+answer gives no result fails with a failed run), and recorded per item
+(`recordResults`): a failed item's record keeps its earlier check, is marked
+`verificationFailed` with the failure named, and the plan helper's `complete`
+refuses while one is (`vibe64_work_plan_verification_failed`). A failure
+returns the request to implementation (Junior in Auto) with a follow-up naming
+each failed item (**Fix what the plan's Verification found.**); its next
+finished report reruns only those items' files through `runNamedFiles`
+(`rerunFailed`, the runner each Verification check's `namedFilesPlan` gives),
+never `runWhole`. Nothing failed starts the plan's Review and Deslop, whose
+message says how the Verification went (`verificationLine`). A runner that
+refuses or throws hands it to the AI turn. Without a host runner, the AI turn
+(`deliverAiVerification`) runs on Senior (a Custom chat's own agent) with
+`wholeChecks: { status: "run" }`, which delivery gives the `checks` intent
+(`ASSISTANT_WHOLE_CHECKS_INSTRUCTION`) and `assistantWholeChecksInstructions`
+(outcome with the plan's revisions), labelled **The plan's Verification**, its
+follow-ups **Continue the plan's Verification.**; each item naming tests and no
+record gets **This host runs no checks for Vibe64.**, and its complete or
+handoff starts the Review and Deslop (`reported`). The step limit or stall rule
+skips it. The plan keeps how its Verification went (`verification.json` beside
+the plan, `readPlanVerification`), so it runs once per plan whichever request
+reaches the plan's end: the plan's Continue at a built plan whose Verification
+never ran (`verifiesFirst` in admission, `planVerification: { status:
+"pending" }`) runs it first, then the Review and Deslop; one that passed or was
+reported is never run again. Once the plan is finished, `finishPlan` records Review and Deslop
+through Genesis (`recordPasses`, through `recordCoveredPasses` in
+`planReviewCoverage.js`) only when the Verification `passed` on the host's
+runner and Git proves the plan's Review and Deslop covered exactly what
 Genesis's own Review and Deslop since their last recorded run would have: each
 pass's last recorded commit leads to the plan's base with only Genesis's record
-files (`genesis/passes.json`, `genesis/passes-added.json`) differing, the source
-holds no change but those files, and HEAD moved on from the commit the review
-left by nothing else (`planReviewCoverage`). A HEAD that advanced without a plan
-proves nothing. The chat then says **Review and Deslop recorded as completed:
-…** or **Review and Deslop stay unrecorded: <reason>**, and the record is saved
-like finished work; a run whose fixes changed files leaves them unrecorded, as
-what it fixed was never reviewed. The instruction runs the checks in the
-session, never detached, and has every failure explained, never called
-pre-existing or environmental. Its handoff ends the work and saves like any finished
-implementation. No is the Continue route's direct POST
-with `reviewAction: "skip-checks"` and the finished request's messageId: it sets
-`declined`, writes **Full test suite not run. Vibe64 won't ask again for
-this plan.**, naming any `passes` that stay unrecorded, and starts no turn. Any other new message ends the question as
-`offered`, with `WHOLE_CHECKS_OFFERED_NOTE` before the person's words, so a
-typed yes runs them. Admission reads the No through `declineWholeChecks` and a new message through
-`answerWholeChecks`; a Yes or No once nothing is asked is refused
-(`vibe64_assistant_routing_whole_checks_not_asked`). The Colleague guide
-`docs/colleague-usage/full-test-suite.md` explains the question and its answers
-to the person.
+files differing, and the source holds no change but those files since the
+review; the chat says **Review and Deslop recorded as completed: …** or **Review
+and Deslop stay unrecorded: <reason>**. Nothing asks the person: an earlier
+release's `wholeChecks` of `asked`, `declined` or `offered` on a stored request
+is read as an ordinary finished request, and no input answers it any more
+(`reviewAction` takes only `retry`). The next step reads **Plan: running its
+Verification** while it runs. The Colleague guide
+`docs/colleague-usage/full-test-suite.md` explains it to the person.
 
 A pass the person starts is an ordinary request of its own and never joins a
 plan: Run in Passes sends its `genesisTask` with its run (`explicitPass`,

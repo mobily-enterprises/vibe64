@@ -493,28 +493,33 @@ later turn's end; the plan's Continue at a built plan (every item built, nothing
 waiting) starts it too. Fix it with AI and lessons never run it. Once it is
 Done, the plan and its Progress automatically move together to History. No step
 of a plan runs the whole-project checks (such as one whole run of the test
-suite). Once the plan is finished (completed, archived and, with
-Automatically save changes on, saved), Vibe64 asks the person once, in the chat
-and with Yes and No above the composer: "Run the full test suite?", the words the
-person reads for them. Yes sends "Run the full test suite." and runs one Senior
-turn without Router, an ordinary request that hears nothing about the finished
-plan, which runs each entry of the project's Verification once, reports the
-results plainly and fixes what they find, saved like any finished work; No runs
-nothing.
-A message typed instead ends the question, and its turn is told what was asked,
-so a typed yes runs them. Vibe64 never asks twice for one plan and never runs
-them without the person's yes. When that run passes without changing a file,
-Vibe64 records Review and Deslop as completed in Genesis, but only when Git
+suite) but one: the plan's Verification, which Vibe64 runs once, by itself, when
+the implementing turn's finished report is accepted (every item built) and
+before the Review and Deslop, which then sees its results. Where the host runs
+checks (its check runner, a capability a host provides; see
+docs/host-check-runner-contract.md), the host runs the whole Verification once
+and Vibe64 reads each item's result from it by the test files the item names:
+an item whose tests failed drops back to Built with the failure named, the plan
+can't complete while one has, the implementation goes on to fix it, and its next
+finished report runs only the failed items' files again, never the whole
+Verification; when nothing failed the Review and Deslop starts. Where the host
+runs no checks, one AI turn on Senior runs each entry of the project's
+Verification once, reports the results plainly and fixes what they find, and
+items stay Built with the reason "This host runs no checks for Vibe64"; then the
+Review and Deslop starts. It runs once per plan, however the plan reaches its
+end: the plan's Continue at a built plan whose Verification never ran runs it
+first. Nothing asks the person about it, and a question an
+earlier release left in a chat ("Run the full test suite?") is no longer shown
+or answered. When the Verification passed on the host's runner and the plan
+finishes, Vibe64 records Review and Deslop as completed in Genesis, but only when Git
 proves the plan's Review and Deslop covered exactly what Genesis's own Review
 and Deslop since their last recorded run would have: the plan's changes started
 at each pass's last recorded commit, and the source is clean and unchanged since
 the review, only Genesis's own record of completed passes differing in either
-comparison. Otherwise, or when
-the session's commits moved on without a plan, they stay unrecorded and the chat
-says why. An item that names the whole run, in a plan made
-before this rule, is never ticked on focused tests: the plan's Review and Deslop
-rewrites it into what the review proves and records in Progress that the run is
-offered once the plan is finished. Chat links to that session's plan
+comparison. Otherwise they stay unrecorded and the chat says why. An item that
+names the whole run, in a plan made before this rule, is never ticked on focused
+tests: the plan's Review and Deslop rewrites it into what the review proves and
+records in Progress that the plan's Verification ran the whole suite before it. Chat links to that session's plan
 history. While a plan is open, the next step above the message box says how far
 it is, read from the plan itself ("Plan: 2 of 6 built, 0 tested · working on:
 A and B · blocked: C", titles as plain words without Markdown; "tested" counts
@@ -1728,8 +1733,8 @@ pass. A test that passes before the change proves nothing and the item says so;
 a refactor item needs no red run; a runner Vibe64 doesn't know, or a host with no
 check runner, leaves the item Built with the reason and the fix; a check that
 passed on the same tree is never run again, its record returned. An agent's
-write that adds a Checked line is refused. The host's own check asks Vibe64
-before running: it refuses the whole Verification while a plan is in
+write that adds a Checked line is refused. The host's own check asks Vibe64,
+through the check policy Vibe64 provides it, keyed by session id, before running: it refuses the whole Verification while a plan is in
 Implementation (it runs once, at the plan's end), and returns the record of a
 named-files check that already passed on the same tree. A turn that runs the
 whole suite straight in the shell during Implementation (the Stack's

@@ -88,23 +88,14 @@ it("keeps a refused Continue implementation readable after the read that follows
   }));
 });
 
-it("keeps a refused Implement plan and the checks' Yes and No readable the same way", async () => {
+it("keeps a refused Implement plan readable the same way", async () => {
   const chat = await mountChat();
   await chat.read({ ...waiting, stage: "planning", workPlan: { status: "active", revision: "saved-plan" } });
   chat.props.sendAgentMessage.mockResolvedValueOnce({ ok: false, error: "The saved plan changed. View the plan and implement it again." });
   expect(await chat.state().sendRoutingAction("implement")).toBe(false);
   await chat.read();
   expect(chat.state().routingActionError).toBe("The saved plan changed. View the plan and implement it again.");
-  // Yes sends the person's message; No goes through the workflow action.
-  chat.props.sendAgentMessage.mockRejectedValueOnce(new Error("Yes was refused."));
-  expect(await chat.state().sendRoutingAction("run-checks")).toBe(false);
-  await chat.read();
-  expect(chat.state().routingActionError).toBe("Yes was refused.");
-  chat.props.conversationRuntime.continueWorkflow.mockRejectedValueOnce(new Error("No was refused."));
-  expect(await chat.state().sendRoutingAction("skip-checks")).toBe(false);
-  await chat.read();
-  expect(chat.state().routingActionError).toBe("No was refused.");
-  expect(feedback.report).toHaveBeenCalledTimes(3);
+  expect(feedback.report).toHaveBeenCalledTimes(1);
 });
 
 it("clears a refusal when the person acts again or the request really moves on", async () => {

@@ -137,7 +137,7 @@ test("Junior works independent items at the same time; no step of the plan runs 
   const message = f.sends[0].input.message;
   assert.match(message, /Work the plan's independent items at the same time, as parallel helpers or subagents; work items one after another only when one depends on another or they share files, a database or a Preview\./u);
   assert.doesNotMatch(message, /in the plan's order/u);
-  assert.match(message, /No step of a plan runs the whole-project checks \(such as one whole run of the test suite\): not an implementation turn and not the plan's Review and Deslop\. Once the plan is finished and saved, Vibe64 asks the person whether to run them once/u);
+  assert.match(message, /No step of a plan runs the whole-project checks \(such as one whole run of the test suite\): not an implementation turn and not the plan's Review and Deslop\. Once every item is built and the plan is reported finished, Vibe64 runs the plan's Verification once itself, before the Review and Deslop/u);
   assert.doesNotMatch(message, /final checks/u);
   // The plan's Review and Deslop, as its turn receives it, reads the changes and runs their focused tests, never the whole run.
   await writePlan(f, (text) => text.replaceAll("- [ ]", "- [~]"), "junior");

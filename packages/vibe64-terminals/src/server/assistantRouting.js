@@ -9,6 +9,7 @@ import { createAssistantRoutingAdmission } from "./assistantRoutingAdmission.js"
 import { createAssistantRoutingPlanFinish } from "./assistantRoutingPlanFinish.js";
 import { createAssistantRoutingOutcomes } from "./assistantRoutingOutcomes.js";
 import { NO_TURN_SHELL_RUNS } from "./wholeSuiteRuns.js";
+import { NO_CHECK_RUNNER, readStackChecks } from "./planItemChecks.js";
 import { createAssistantRoutingGoals } from "./assistantRoutingGoals.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { NO_WRITES_WHILE_ASSISTANT_WORKS } from "./writesWhileAssistantWorks.js";
@@ -53,9 +54,12 @@ function followNoCompletedPlan() {
  * @param {typeof listGenesisPasses} [dependencies.listPasses] The passes Genesis offers for a
  *   project, which an explicit pass must be one of.
  * @param {typeof recordGenesisPassDone} [dependencies.recordPass] Records a pass as completed through Genesis, as a
- *   passing full test suite does for the plan's Review and Deslop it covered.
+ *   finished plan whose Verification passed does for the plan's Review and Deslop it covered.
  * @param {import("./types.js").ServerRun} [dependencies.serverRun] This editor process's run, which each delivered
  *   request names, so a later run can tell a turn an earlier one left behind and how that run ended.
+ * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] the host's check runner, which runs a plan's
+ *   Verification; none: an AI turn runs it
+ * @param {(sourceRoot: string) => Promise<object>} [dependencies.planCheckStack] the Stack's checks, for a rerun of named files
  * @param {{ start: Function, wholeSuiteRuns: Function }} [dependencies.turnShellRuns] what a turn ran in the shell
  *   (wholeSuiteRuns.js): where its transcripts ended as it started, and the whole-suite runs since
  */
@@ -77,7 +81,9 @@ function createAssistantRouting({
   listPasses = listGenesisPasses,
   recordPass = recordGenesisPassDone,
   serverRun = NO_SERVER_RUN,
-  turnShellRuns = NO_TURN_SHELL_RUNS
+  turnShellRuns = NO_TURN_SHELL_RUNS,
+  checkRunner = NO_CHECK_RUNNER,
+  planCheckStack = readStackChecks
 }) {
   const routingState = createAssistantRoutingState({ systemRoot, allowAuto });
   // Every request this chat sends goes out here, the person's and Vibe64's alike (a workflow's or plan's step, a pass,
@@ -140,7 +146,7 @@ function createAssistantRouting({
     logger
   });
   // How a plan finishes, one owner for a turn's end and the person's Continue alike.
-  const planFinish = createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted });
+  const planFinish = createAssistantRoutingPlanFinish({ records, publish, onPlanCompleted, listPasses, recordPass });
   const admission = createAssistantRoutingAdmission({
     routingState,
     records,
@@ -155,7 +161,12 @@ function createAssistantRouting({
     writesWhileAssistantWorks,
     listPasses,
     onTiming,
-    logger
+    logger,
+    // The outcomes, made next, own the plan's Verification; the plan's Continue reaches it when it is sent.
+    planVerifier: {
+      begin: (...args) => outcomes.beginPlanVerification(...args),
+      run: (...args) => outcomes.runPlanVerification(...args)
+    }
   });
   const outcomes = createAssistantRoutingOutcomes({
     routingState,
@@ -169,9 +180,9 @@ function createAssistantRouting({
     planFinish,
     serverRun,
     logger,
-    listPasses,
-    recordPass,
-    turnShellRuns
+    turnShellRuns,
+    checkRunner,
+    planCheckStack
   });
   const goals = createAssistantRoutingGoals({
     records,

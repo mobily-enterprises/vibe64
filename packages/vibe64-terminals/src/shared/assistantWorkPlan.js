@@ -424,8 +424,12 @@ function workPlanStepLine(step, { questions, request }) {
     // A title that ends with its own question or exclamation mark is a sentence already.
     return `${held}${/[!?…]$/u.test(held) ? "" : "."} Send a message to go on`;
   }
-  // The plan's Review and Deslop starts once its implementing turn reports it finished; otherwise the next step's
-  // Continue starts it (assistantNextStep).
+  // Every item built: the plan's one Verification runs first (on the host's check runner, or in an AI turn), then its
+  // Review and Deslop starts once its implementing turn reports it finished; otherwise the next step's Continue starts it
+  // (assistantNextStep).
+  if (step.step === "review" && request?.status === "working" && ["running", "ai"].includes(request.planVerification?.status)) {
+    return "Plan: running its Verification";
+  }
   if (step.step === "review") return request?.status === "working" ? `Plan: ${REVIEW_NAME}` : `Plan: built, ready for ${REVIEW_NAME}`;
   return `Plan: ${workPlanProgress(step, "working on: ")}`;
 }

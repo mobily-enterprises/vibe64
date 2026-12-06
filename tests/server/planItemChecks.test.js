@@ -133,3 +133,26 @@ test("the host's check asks Vibe64 first: no whole Verification during Implement
   assert.equal(NO_CHECK_RUNNER, null);
   assert.throws(() => assertCheckRunner({ runNamedFiles: () => {} }), /runNamedFiles and runWhole/u);
 });
+
+test("the host's check reaches the rules by session id through the check policy, and never passes a tree id", async (t) => {
+  const { f } = await world(t, "`tests/form.test.js`");
+  const { TERMINALS_CHECK_POLICY_TOKEN, createCheckPolicy } = await import("@local/vibe64-terminals/server/hostChecks");
+  assert.equal(TERMINALS_CHECK_POLICY_TOKEN, "vibe64.terminals.check-policy");
+  // The host's check runs inside the session's project, where the project's session store opens by id.
+  const policy = createCheckPolicy({ project: { createSessionStore: async ({ sessionId }) => (sessionId === "session-1" ? f.context.runtime.store : null) } });
+  const refused = await policy.wholeCheckRefusal("session-1");
+  assert.match(refused.refusal.reason, /runs once, at the plan's end/u);
+  assert.match(refused.refusal.fix, /vibe64-helper plan check --item N/u);
+  const check = { check: ["node", "--test"], files: ["tests/form.test.js"] };
+  assert.equal(await policy.namedCheckRecord("session-1", check), null);
+  const recorded = await policy.recordNamedCheck("session-1", { ...check, command: "node --test tests/form.test.js", counts: { passed: 1, failed: 0 }, exit: 0, runId: "host-run-1" });
+  assert.match(recorded.tree, /^[a-f0-9]{64}$/u, "Vibe64 works out the tree itself");
+  assert.equal((await policy.namedCheckRecord("session-1", check))?.runId, "host-run-1");
+  await writeFile(path.join(f.source.source, "form.js"), "export const form = { name: 'required', trimmed: true };\n");
+  assert.equal(await policy.namedCheckRecord("session-1", check), null, "a changed tree runs it again");
+  // Once every item is built, the whole run may go.
+  const plan = await readWorkPlan(f.context);
+  await (await import("../../packages/vibe64-terminals/src/server/assistantWorkPlan.js")).manageWorkPlan(f.context, { operation: "write",
+    text: plan.text.replace("- [ ] Show the refusal", "- [~] Show the refusal"), expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "junior");
+  assert.equal(await policy.wholeCheckRefusal("session-1"), null);
+});

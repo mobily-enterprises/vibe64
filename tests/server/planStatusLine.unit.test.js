@@ -171,3 +171,12 @@ test("a plan behind its work never looks current: it says when it was last updat
     "Plan: completed");
 });
 
+
+test("while the plan's Verification runs, before its Review and Deslop, the line says so", () => {
+  for (const status of ["running", "ai"]) {
+    assert.equal(workPlanStatusLine({ step: "review" }, { request: { status: "working", stage: "implementation", planVerification: { status } } }),
+      "Plan: running its Verification", status);
+  }
+  assert.equal(workPlanStatusLine({ step: "review" }, { request: { status: "working", stage: "review", planVerification: { status: "passed" } } }),
+    "Plan: Review and Deslop");
+});

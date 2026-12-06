@@ -22,7 +22,7 @@ import {
 } from "./stagingEnvironment.js";
 import { NO_SAVED_ENV_VALUE_LINKS, TERMINALS_SAVED_ENV_VALUE_LINKS_TOKEN, assertSavedEnvValueLinks } from "./savedEnvValueLinks.js";
 import { NO_HELPER_COMMAND_GROUPS, TERMINALS_HELPER_COMMAND_GROUPS_TOKEN, assertHelperCommandGroups } from "./helperCommandGroups.js";
-import { NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner } from "./planItemChecks.js";
+import { NO_CHECK_RUNNER, TERMINALS_CHECK_POLICY_TOKEN, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, createCheckPolicy } from "./hostChecks.js";
 import { NO_SERVICE_CONTROL, TERMINALS_SERVICE_CONTROL_TOKEN, assertServiceControl } from "./serviceControl.js";
 import {
   NO_PRODUCTION_ENVIRONMENT,
@@ -78,7 +78,9 @@ const Vibe64TerminalsFeature = defineFeature({
     checkRunner: TERMINALS_CHECK_RUNNER_TOKEN
   },
   provides: {
-    terminals: "vibe64.terminals"
+    terminals: "vibe64.terminals",
+    // The rules a host's own vibe64-helper check calls by session id (hostChecks.js).
+    checkPolicy: TERMINALS_CHECK_POLICY_TOKEN
   },
   /**
    * @param {object} capabilities
@@ -171,7 +173,7 @@ const Vibe64TerminalsFeature = defineFeature({
         }, "Active goals could not be recovered after server restart.");
       }));
     });
-    return { terminals };
+    return { terminals, checkPolicy: createCheckPolicy({ project }) };
   },
   actions({ terminals }) {
     return createTerminalActions({ terminals });

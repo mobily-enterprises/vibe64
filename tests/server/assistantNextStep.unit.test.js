@@ -132,7 +132,7 @@ test("a request waiting for its AI account's usage limit to reset says so and wh
   assert.equal(weekly.supporting, "Vibe64 continues it at Dec 4, 08:01, once the limit resets.");
 });
 
-test("decisions come first: questions, Implement plan, and the full test suite's Yes and No", () => {
+test("decisions come first: questions and Implement plan; a finished plan asks nothing", () => {
   const questions = next({ request: request("implementation", "pending"), step: implementing, questions: 2 });
   assert.deepEqual([questions.state, questions.headline, questions.primary], ["needs-you", "Needs you: 1 of 3 built, 0 tested · Replies join their thread", null]);
   assert.match(questions.supporting, /^It asked 2 questions\. Answer below/u);
@@ -158,12 +158,10 @@ test("decisions come first: questions, Implement plan, and the full test suite's
   assert.notEqual(next({ request: awaiting, step: { step: "completed" }, mode: "auto" })?.state, "plan-ready");
   const asked = { messageId: "finished-plan", status: "complete", stage: "review", workflow: true, delivery: "accepted",
     resolvedMode: "senior", wholeChecks: { status: "asked", plan: "Threads" } };
-  const checks = next({ request: asked, step: { step: "completed" } });
-  assert.deepEqual([checks.state, checks.headline, checks.primary.label, checks.secondary], ["checks", "Run the full test suite?", "Yes", { kind: "no", label: "No" }]);
-  assert.equal(next({ request: asked, busy: "turn" }).primary.waits, "available when this answer ends");
-  assert.equal(next({ request: asked, pendingAction: "run-checks" }).primary.progress, "Starting…");
-  for (const status of ["declined", "run", "offered"]) {
-    assert.notEqual(next({ request: { ...asked, wholeChecks: { status, plan: "Threads" } } })?.state, "checks", status);
+  // A request an earlier release left asking about the full test suite shows no question any more.
+  for (const status of ["asked", "declined", "offered"]) {
+    const card = next({ request: { ...asked, wholeChecks: { status, plan: "Threads" } }, step: { step: "completed" } });
+    assert.ok(!card?.primary && !JSON.stringify(card || {}).includes("full test suite"), status);
   }
 });
 

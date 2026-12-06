@@ -1,6 +1,6 @@
 // Whether a finished plan's Review and Deslop covered exactly what Genesis's own Review and Deslop since their last
-// recorded run would have, so Vibe64 may record them as completed: automatically once the person's full test suite
-// passes, or by the person's Mark done in Passes. The proof is Git's, never a guess: the plan's changes started where
+// recorded run would have, so Vibe64 may record them as completed: automatically once a plan whose Verification passed
+// finishes, or by the person's Mark done in Passes. The proof is Git's, never a guess: the plan's changes started where
 // each pass was last recorded, and the session's source is still exactly what the plan's Review and Deslop left. Only
 // Genesis's own pass record files may differ in either comparison, as recording itself changes them.
 import { PLAN_REVIEW_PASSES } from "@local/vibe64-runtime/shared/assistantFinishing";

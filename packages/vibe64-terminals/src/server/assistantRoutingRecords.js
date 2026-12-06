@@ -15,6 +15,7 @@ import {
   assistantPlanReviewMessage
 } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { STATE_KEY, failure, usesWorkPlan, followupConversation } from "./assistantRoutingRequests.js";
+import { verificationLine } from "./planVerification.js";
 import { ACCOUNT_REFUSALS } from "./turnInterruptions.js";
 import { planReviewRequests } from "./planPasses.js";
 import { ASSISTANT_PLAN_CHANGE_MESSAGE, ASSISTANT_PLAN_HANDOFF_MESSAGE } from "./assistantPlanHandoff.js";
@@ -176,10 +177,10 @@ function createAssistantRoutingRecords({
     if (stage === "implementation" && state.resumeImplementation) {
       lead = `Continue implementing the current plan: Senior has changed it, so read it again and work its remaining items. ${PLAN_ITEMS_TOGETHER} Preserve completed work and do not reduce scope.`;
     }
-    // The whole-project checks the person said Yes to go on from where the last turn stopped, never from the start.
+    // The plan's Verification an AI turn runs goes on from where the last turn stopped, never from the start.
     if (stage === "implementation" && assistantRunsWholeChecks(state)) {
-      displayMessage = "Continue the full test suite.";
-      lead = "Continue the full test suite from where the last turn stopped: it runs once in this request, never again, and what it found is fixed.";
+      displayMessage = "Continue the plan's Verification.";
+      lead = "Continue the plan's Verification from where the last turn stopped: it runs once, never again, and what it found is fixed.";
     }
     if (handoff) lead = handoff.implementing ? ASSISTANT_PLAN_CHANGE_MESSAGE : ASSISTANT_PLAN_HANDOFF_MESSAGE;
     if (acting) lead = ASSISTANT_ACT_HANDOFF_MESSAGE;
@@ -191,6 +192,8 @@ function createAssistantRoutingRecords({
         "and handed this request on without acting.";
     }
     const told = [`Original request: ${state.input.message}`, `Accepted steering: ${JSON.stringify(state.steering || [])}`, previous];
+    // The plan's Review and Deslop sees the results of the plan's one Verification, which ran before it.
+    if (planReview && verificationLine(state.planVerification)) told.push(verificationLine(state.planVerification));
     // The plan's Review and Deslop ends with Genesis's two requests, where Genesis recognises each run.
     const message = planReview ? [...told, await planReviewMessage(context)].join("\n\n") : [lead, ...told].join("\n\n");
     state.followup = {

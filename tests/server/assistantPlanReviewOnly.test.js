@@ -45,8 +45,8 @@ test("a plan its implementing turn reports finished gets one Review and Deslop o
   assert.equal(f.sends.length, 2, "nothing runs after it");
   assert.equal(await readWorkPlan(f.context), null, "the completed plan is archived");
   assert.deepEqual(saves, [1], "saved once, after the archive");
-  assert.equal(f.state().wholeChecks.status, "asked");
-  assert.ok(noticeTexts(f).includes("Run the full test suite?"));
+  assert.equal(f.state().wholeChecks, undefined, "nothing asks the person after it");
+  assert.ok(!noticeTexts(f).some((text) => /full test suite/u.test(text)));
 });
 
 test("a finish report while an item is still - [ ] is refused in every mode, and nothing starts", async (t) => {

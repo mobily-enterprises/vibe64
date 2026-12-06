@@ -247,6 +247,6 @@ async function recordNamedCheck(context, session, check) {
 }
 
 export {
-  NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, namedCheckRecord, readStackChecks, recordNamedCheck,
-  wholeCheckRefusal
+  NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, namedCheckRecord, plannedRuns, readStackChecks,
+  recordNamedCheck, runNamed, wholeCheckRefusal
 };

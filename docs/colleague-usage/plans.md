@@ -120,16 +120,19 @@ with the command that ran. When it can't prove the item, the item stays
 - the project's test command is no runner Vibe64 can ask which files it would
   run: declare the runner's own command for named files under the Stack's
   `## Test files`;
-- this host runs no checks for Vibe64.
+- this host runs no checks for Vibe64 (a host provides them as described in
+  [the host check runner contract](../host-check-runner-contract.md)).
 
 A check that already passed on the same code is not run again. A refactor
 item needs no tests of its own; the plan's full run at its end covers it. The
 AI never runs the whole test suite while the plan is being implemented: a turn
 that does has its report refused, naming the command.
 
-No item is the full test suite: no step of a plan runs it, and once the plan
-is finished Vibe64 asks you whether to run it (see [Run the full test suite
-after a plan](full-test-suite.md)).
+No item is the full test suite: Vibe64 runs it once, as the plan's
+Verification, when every item is built and before the plan's Review and Deslop
+(see [The plan's Verification](full-test-suite.md)). An item whose tests fail
+there shows **Built** with the failure named, the plan can't complete until
+they pass, and after the fix only that item's tests run again.
 
 Checklist wording stays stable while the marks update during development. The AI
 never leaves a built item empty, and a partly done item stays empty. Review moves
@@ -145,8 +148,8 @@ plan. Updates appear while the viewer is open.
 The AI ticks each item the moment it is built and its own checks pass, not at
 the end of its turn, and the last item too. It never asks you whether to start
 the plan's Review and Deslop, save or run the full test suite: the review is
-the plan's next step once every item is built, Vibe64 saves the work when the
-plan completes, and then asks you about the full test suite itself. When work on one item also builds others (a foundation
+the plan's next step once every item is built and the plan's Verification
+ran, and Vibe64 saves the work when the plan completes. When work on one item also builds others (a foundation
 item, say, that the later items use), it walks the whole checklist and
 half-ticks each item that is built, notes in Progress what is only partly built,
 and never holds every tick until the first item is finished. Senior splits a

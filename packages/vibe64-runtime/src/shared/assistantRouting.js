@@ -430,7 +430,7 @@ function assistantModePrompt(mode, message, options = {}) {
       "Check the screens you changed in the managed browser, run focused checks, then report what changed and what was verified.",
       "Do not commit, push or deploy."
     ].join(" "),
-    // The turn the person's Yes to the whole-project checks starts, once a plan is finished.
+    // The plan's Verification, run in an AI turn on a host with no check runner, once every item is built.
     checks: ASSISTANT_WHOLE_CHECKS_INSTRUCTION,
     // Any other pass Genesis offers: its composed prompt says what the pass does.
     pass: "Perform the pass this request names directly, following the project's guidance for it. You may edit code for it; earlier Auto planning restrictions do not apply. Preserve unrelated work and staged changes. Do not implement features the pass does not call for, create an implementation plan, or delegate the pass to another model. Fix what you find within the pass's scope, each fix proven by a test that failed first; when a plan runs this pass, also fix what is outside the scope when this session can, and put only what needs the person or what this session can't reach on the plan's Leftovers list in Progress; report it otherwise. Run focused checks, and check the screens you changed in the managed browser, then report what changed and what was verified. Do not commit, push or deploy.",

@@ -139,7 +139,7 @@ test("plan after plan, each recorded: the next plan's changes start where the sa
   const first = await finish("the first plan's work\n");
   assert.equal(first.base, recorded);
   assert.equal((await planReviewCoverage(r.session, listing({ review: recorded, deslop: recorded }))).review.covered, true);
-  // Vibe64 records both after the full test suite passes, and saves the record on its own commit.
+  // Vibe64 records both once a plan whose Verification passed finishes, and saves the record on its own commit.
   const record = await r.commit("genesis/passes.json", "Record the plan's Review and Deslop");
   const second = await finish("the second plan's work\n");
   assert.equal(second.base, first.saved, "the second plan's changes start after the first plan's saved work, not before it");

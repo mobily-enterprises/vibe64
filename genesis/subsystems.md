@@ -848,8 +848,8 @@ the shared rules in Session runtime's `assistantRouting.js` and
 outcomes, the plan's steps (Implementation, then the one step Vibe64 starts by
 itself, the plan's Review and Deslop, which alone completes a plan), the steps a
 planned restart or an AI account's wait leaves owed, the plan's finish
-(`assistantRoutingPlanFinish.js`: archive, automatic save) and the question
-about the full test suite. Owns the chat's Passes list (`projectPasses.js`:
+(`assistantRoutingPlanFinish.js`: archive, automatic save) and the plan's one
+Verification before its Review and Deslop (`planVerification.js`). Owns the chat's Passes list (`projectPasses.js`:
 Genesis's passes and runs, each run an ordinary request; the suggestion's Later
 and Dismiss in the project's `settings/pass-suggestions.json`; Mark done) and the
 Git proof (`planReviewCoverage.js`, kept in the session's `plan_review_coverage`

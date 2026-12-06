@@ -104,6 +104,26 @@ async function writeItemCheck(context, record) {
   const records = [record, ...(await readItemChecks(context)).filter((earlier) => earlier.item !== record.item)];
   await writePlan(itemChecksPath(context), JSON.stringify({ schemaVersion: 1, records }) + "\n");
 }
+// The plan's one Verification (planVerification.js): whether it ran for the current plan (passed, reported by the AI's
+// turn, or failed, with the items that failed), so it runs once per plan whichever request reaches the plan's end. A
+// plan replaced or archived drops it.
+function planVerificationPath(context) {
+  return path.join(planDirectory(context), "verification.json");
+}
+/** The current plan's Verification record, or null when none ran (or its record can't be read). */
+async function readPlanVerification(context) {
+  const source = await readPlanFile(planVerificationPath(context), { plainText: true, limit: ITEM_CHECKS_LIMIT }).catch(() => null);
+  try {
+    const parsed = source === null ? null : JSON.parse(source);
+    return parsed?.schemaVersion === 1 && typeof parsed.status === "string" ? parsed.verification ?? null : null;
+  } catch {
+    return null;
+  }
+}
+/** Records how the current plan's Verification went. */
+async function writePlanVerification(context, verification) {
+  await writePlan(planVerificationPath(context), JSON.stringify({ schemaVersion: 1, status: verification.status, verification }) + "\n");
+}
 /** The records that still describe the plan's items: the same item, title and named test files. */
 function currentItemChecks(text, records) {
   const { items } = workPlanItems(text);
@@ -359,18 +379,19 @@ async function readWorkPlanPageUnlocked(context, options = {}) {
   if (offset > totalCharacters) throw planError("The plan page begins after the end of the document.", "vibe64_work_plan_offset_invalid");
   const nextOffset = Math.min(offset + limit, totalCharacters);
   // The item checks Vibe64 recorded for the current plan, for its view: each item's latest run, or why none could run.
-  const itemChecks = !archiveId && offset === 0 ? currentItemChecks(plan.text, await readItemChecks(context)).map((record) => ({
-    item: record.item,
-    passed: record.passed === true,
-    reason: record.reason || "",
-    fix: record.fix || "",
-    command: record.command || "",
-    counts: record.counts || null,
-    exit: record.exit ?? null,
-    runId: record.runId || "",
-    red: record.red ? { exit: record.red.exit, command: record.red.command } : null,
-    at: record.at || ""
-  })) : undefined;
+  const itemChecks = !archiveId && offset === 0 ? currentItemChecks(plan.text, await readItemChecks(context))
+    .sort((one, other) => one.item - other.item).map((record) => ({
+      item: record.item,
+      passed: record.passed === true,
+      reason: record.reason || "",
+      fix: record.fix || "",
+      command: record.command || "",
+      counts: record.counts || null,
+      exit: record.exit ?? null,
+      runId: record.runId || "",
+      red: record.red ? { exit: record.red.exit, command: record.red.command } : null,
+      at: record.at || ""
+    })) : undefined;
   return withPlanFileProblems({
     ...plan,
     available: true,
@@ -629,6 +650,13 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
         if (!current.total) throw planError("A plan needs acceptance requirements before Senior can complete it.", "vibe64_work_plan_requirements_missing");
         const unproven = parseWorkPlanLines(current.text).filter((item) => item.checked === false);
         if (unproven.length) throw unprovenItemsError(unproven);
+        // An item whose tests failed in the plan's Verification keeps the plan from completing until they pass again.
+        const failed = currentItemChecks(current.text, await readItemChecks(context))
+          .filter((record) => record.verificationFailed === true);
+        if (failed.length) {
+          throw planError(`The plan can't complete: ${failed.map((record) => `item ${record.item}, “${record.title}”: ${record.reason}`).join("; ")} ` +
+            "Its implementation fixes them, and Vibe64 runs only those items' tests again.", "vibe64_work_plan_verification_failed");
+        }
         next = current.text.replace(/^Status: active\r?$/mu, "Status: completed");
         break;
       }
@@ -665,6 +693,7 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
     if (replacing || operation === "archive") {
       await rm(markPath(context), { force: true });
       await rm(itemChecksPath(context), { force: true });
+      await rm(planVerificationPath(context), { force: true });
       await removeRecord(planDirectory(context));
     }
     if (operation === "archive") await rm(pairPath(context));
@@ -799,7 +828,9 @@ export {
   acceptDeepRunPartAsIs,
   currentItemChecks,
   readItemChecks,
+  readPlanVerification,
   writeItemCheck,
+  writePlanVerification,
   readDeepRunStatus,
   readWorkPlan,
   readWorkPlanMark,

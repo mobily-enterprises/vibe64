@@ -102,7 +102,8 @@ function featureDependencies({ env = {}, project, published = [], hooks = [] } =
 test("terminals feature declares only named AI-first capabilities", () => {
   assert.equal(Vibe64TerminalsFeature.id, "vibe64.terminals");
   assert.deepEqual(Vibe64TerminalsFeature.provides, {
-    terminals: "vibe64.terminals"
+    terminals: "vibe64.terminals",
+    checkPolicy: "vibe64.terminals.check-policy"
   });
   assert.deepEqual(Vibe64TerminalsFeature.requires, {
     env: "runtime.env",

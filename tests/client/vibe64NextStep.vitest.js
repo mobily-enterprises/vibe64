@@ -203,23 +203,12 @@ it("offers no Continue while the workflow waits for the person's answer", async 
   expect(planning).toContain("Implement plan"); expect(planning).not.toMatch(CONTINUE);
 });
 
-it("asks once a plan is finished whether to run the full test suite, with Yes and No", async () => {
+it("asks nothing once a plan is finished: a request an earlier release left asking about the full test suite shows no Yes or No", async () => {
   const asked = { messageId: "finished-plan", status: "complete", stage: "review", workflow: true, delivery: "accepted",
     resolvedMode: "senior", wholeChecks: { status: "asked", plan: "Required-field validation" } };
   const html = await render(asked);
-  expect(html).toContain("Run the full test suite?");
-  expect(html).toMatch(/>\s*Yes\s*</u); expect(html).toMatch(/>\s*No\s*</u);
-  expect(html).not.toMatch(CONTINUE); expect(html).not.toMatch(STOP);
-  // While an answer runs, both wait, and Yes says when it can be pressed.
-  const busy = await render(asked, null, { busy: "turn" });
-  expect(busy).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Yes/u); expect(busy).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?No/u);
-  expect(busy).toContain("Yes is available when this answer ends.");
-  expect(await render(asked, null, { pendingAction: "run-checks" })).toContain("Starting…");
-  // Once answered or ended by another message, and for a plan finished before this question existed, it is gone.
-  for (const status of ["declined", "run", "offered"]) {
-    expect(await render({ ...asked, wholeChecks: { status, plan: "Required-field validation" } })).not.toContain("Run the full test suite?");
-  }
-  expect(await render({ ...asked, wholeChecks: undefined })).not.toContain("vibe64-next-step");
+  expect(html).not.toContain("Run the full test suite?");
+  expect(html).not.toMatch(/>\s*Yes\s*</u); expect(html).not.toMatch(/>\s*No\s*</u);
 });
 
 it("offers Stop for running work, a small JSKIT button that shows Stopping… and keeps its focus, with a refusal beside it", async () => {
@@ -305,15 +294,11 @@ it("moves the secondary actions behind More when the chat's column is too narrow
   expect([card.rowSecondary, card.movedSecondary]).toEqual([true, false]);
 });
 
-it("keeps No beside Yes and Stop on the row on a phone, and moves Don't start it and Report a problem behind More", async () => {
+it("keeps Stop on the row on a phone, and moves Don't start it and Report a problem behind More", async () => {
   problemReport.available = true;
-  const asked = { messageId: "finished-plan", status: "complete", stage: "review", workflow: true, delivery: "accepted",
-    resolvedMode: "senior", wholeChecks: { status: "asked", plan: "Required-field validation" } };
   const owed = request("review", "pending", { followup: { messageId: "f", owed: true }, error: "Paused for the planned restart." });
   const waiting = request("implementation", "pending", { error: "Scheduling disconnected before the handoff was sent." });
   for (const width of [360, 1280]) {
-    const checks = await render(asked, null, { width });
-    expect(row(checks)).toMatch(/>\s*Yes\s*</u); expect(row(checks)).toMatch(/>\s*No\s*</u);
     const skip = await render(owed, null, { width });
     expect(width === 360 ? more(skip) : row(skip), `Don't start it at ${width} px`).toContain("Don&#39;t start it");
     expect(width === 360 ? row(skip) : more(skip), `Don't start it at ${width} px`).not.toContain("Don&#39;t start it");

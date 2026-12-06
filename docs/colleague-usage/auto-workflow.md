@@ -95,9 +95,9 @@ outcomes:
 Once you approve a plan, it runs to the end. Junior works independent items at
 the same time, and works items one after another only when one depends on
 another or they share files, a database or a Preview. It runs each item's own focused checks, never
-the full test suite: no step of a plan runs it, its Review and Deslop
-included. Once the plan is finished and saved, Vibe64 asks you once whether to
-run it (see [Run the full test suite after a plan](full-test-suite.md)).
+the full test suite: once every item is built, Vibe64 runs it once itself,
+before the plan's Review and Deslop (see [The plan's
+Verification](full-test-suite.md)).
 When the plan changes during Implementation, because Junior hands an item to
 Senior to correct or you ask for a change while the implementation waits for
 you, the chat says **Senior is changing the plan. Implementation continues once
@@ -245,7 +245,7 @@ same model; you can't choose another role for it. Junior's implementation turns
 before it end by saying what changed and what was checked, without asking you
 to try or publish the work; see [How each turn ends](chat-settings.md#how-each-turn-ends).
 Once it completes the plan, the plan is archived, **Automatically save changes**
-runs **Save**, and Vibe64 asks whether to run the full test suite. **Stop**
+runs **Save**, and nothing asks you anything more. **Stop**
 during it pauses the plan there; **Continue** above the message box starts it
 again. Work without a plan ends after its implementation, with no Senior turn,
 and goes straight to **Save**. Senior, Junior and Custom chats in Main chat

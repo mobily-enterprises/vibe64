@@ -261,7 +261,6 @@
 
 <script setup>
 import { assistantGoalIsActive, assistantRoutingFromMetadata } from "@local/vibe64-runtime/shared/assistantRouting";
-import { WHOLE_CHECKS_YES_MESSAGE } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { assistantNextStep } from "@local/vibe64-terminals/shared/assistantNextStep";
 import { vibe64AssistantSelectionLabel } from "@local/vibe64-runtime/shared";
 import { computed, nextTick, ref, useId, watch } from "vue";
@@ -410,12 +409,12 @@ watch([() => routingRequest.value?.messageId, () => routingRequest.value?.stage,
   () => routingRequest.value?.delivery], () => routingFeedback.success());
 /**
  * The next step's action: Implement plan, Continue (the waiting request's own, the goal's, the plan's Review and Deslop,
- * or "Continue." after lost progress), Check delivery, or the full test suite's Yes or No.
- * @param {"implement" | "continue" | "check" | "goal" | "plan" | "lost" | "checks" | "skip-checks"} kind
+ * or "Continue." after lost progress), or Check delivery.
+ * @param {"implement" | "continue" | "check" | "goal" | "plan" | "lost"} kind
  */
 async function sendRoutingAction(kind) {
   const request = routingRequest.value;
-  const action = { check: "continue", checks: "run-checks" }[kind] || kind;
+  const action = { check: "continue" }[kind] || kind;
   if (routingActionSending.value || !request && !["goal", "plan", "lost"].includes(action)) return;
   routingActionSending.value = action;
   routingFeedback.success();
@@ -433,13 +432,8 @@ async function sendRoutingAction(kind) {
       // The plan the request works from, or the one it keeps waiting for the person's approval (planAwaitsApproval).
       result = await props.sendAgentMessage({ message: "Implement the saved plan. I authorize implementation within its agreed scope.",
         planRevision: request.workPlan?.revision || request.planAwaitsApproval.revision, submissionKind: "send" });
-    } else if (action === "run-checks") {
-      // The person's Yes to the whole-project checks once a plan is finished: their message starts the one turn that runs them.
-      result = await props.sendAgentMessage({ message: WHOLE_CHECKS_YES_MESSAGE, wholeChecks: "run", submissionKind: "send" });
     } else {
-      // Continue, or the person's No to the whole-project checks, which runs nothing.
-      result = action === "skip-checks" ? await props.conversationRuntime.continueWorkflow(request, "skip-checks")
-        : await props.conversationRuntime.continueWorkflow(request);
+      result = await props.conversationRuntime.continueWorkflow(request);
     }
     if (result === false || result?.ok === false) {
       throw new Error(result?.error || "The workflow action did not start. Check the conversation and try again.");
@@ -449,10 +443,9 @@ async function sendRoutingAction(kind) {
   catch (error) { routingFeedback.error(error, "The workflow action did not start."); return false; }
   finally { routingActionSending.value = ""; }
 }
-/** The next step's other action: Stop, Don't start it, the checks' No, or View plan. */
+/** The next step's other action: Stop, Don't start it, or View plan. */
 async function pressNextStepSecondary(kind) {
   if (kind === "view-plan") workPlanViewer.value?.showPlan("current");
-  else if (kind === "no") await sendRoutingAction("skip-checks");
   // Don't start it stops only the step owed once this answer ends; the composer's Stop stops the answer.
   else if (kind === "skip") await props.interruptAgentTurn({ reason: "cancel-routing" });
   else await stopNextStep();

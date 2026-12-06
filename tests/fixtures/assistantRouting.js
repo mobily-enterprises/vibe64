@@ -82,6 +82,12 @@ async function managedSource(root, sessionId) {
   };
 }
 
+// A host's check runner whose runs all pass.
+const PASSING_CHECK_RUNNER = Object.freeze({
+  runWhole: async () => ({ command: "npm run verify", counts: { passed: 1, failed: 0 }, exit: 0, runId: "whole-run" }),
+  runNamedFiles: async ({ runArgv }) => ({ command: runArgv.join(" "), counts: { passed: 1, failed: 0 }, exit: 0, runId: "named-run" })
+});
+
 async function fixture(t, preferences = { mode: "auto" }, {
   resolveAssistantUser = sessionAgentManagerDefaults.resolveAssistantUser,
   beforeExclusive,
@@ -97,7 +103,12 @@ async function fixture(t, preferences = { mode: "auto" }, {
   // The editor process's run (turnInterruptions.js); none by default, as routing has none without a system root.
   serverRun,
   // What a turn ran in the shell (wholeSuiteRuns.js): none by default.
-  turnShellRuns
+  turnShellRuns,
+  // The host's check runner (planItemChecks.js): by default one whose whole Verification passes, so a plan goes from
+  // its finished report to its Review and Deslop as before; null for a host with none.
+  checkRunner = PASSING_CHECK_RUNNER,
+  // The Stack's checks, as a rerun of named files reads them.
+  planCheckStack
 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-routing-lifecycle-"));
   // A routed delivery that fails or is refused records a line on the session's timeline, which appends it inside this
@@ -241,6 +252,8 @@ async function fixture(t, preferences = { mode: "auto" }, {
   const recordedPasses = [];
   const routingOptions = { systemRoot: root, allowAuto, serverRun, agent, exclusive, logger: silentLogger, onPlanCompleted, prepareSelection: async () => {},
     ...(turnShellRuns ? { turnShellRuns } : {}),
+    checkRunner,
+    ...(planCheckStack ? { planCheckStack } : {}),
     writesWhileAssistantWorks: writes,
     listPasses: async (options) => {
       passReads.count += 1;

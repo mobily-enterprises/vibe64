@@ -70,15 +70,15 @@ desktop and mobile.
   what changed, fixes what it finds within the plan, deslops the same changes,
   and either ticks every item and completes the plan (**Done**), asks you
   numbered questions (**Needs you**), or hands substantial rework back to the
-  implementation. No step of a plan runs the full test suite. If the review
+  implementation. Before it starts, Vibe64 runs the plan's Verification (the
+  full test suite) once; no other step runs it. If the review
   can't start then (a goal, a message of yours, a question the turn asked), it
   waits for your **Continue** above the message box. Junior and Custom never
   complete a plan themselves. Once it is done, Vibe64 archives the plan and
   **Save** runs last. See [A plan's steps](plan-steps.md#a-plans-steps).
-- **Once the plan is finished**: Vibe64 asks you once: **Run the full test
-  suite?** **Yes** runs it once in a Senior turn, which fixes what it finds, and
-  those fixes are saved as usual; **No** runs nothing. See [Run the full test
-  suite after a plan](full-test-suite.md).
+- **Once the plan is finished**: nothing more runs and nothing asks you; the
+  full test suite already ran once, as the plan's Verification. See [The plan's
+  Verification](full-test-suite.md).
 
 Nothing is saved automatically when:
 

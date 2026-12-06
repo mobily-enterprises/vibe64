@@ -48,7 +48,6 @@
           v-pending="stoppingNow"
           size="small"
           variant="text"
-          :disabled="step.secondary.kind === 'no' && !step.primary?.enabled"
           @click="emit('secondary', step.secondary.kind)"
         >
           {{ stoppingNow ? "Stopping…" : step.secondary.label }}
@@ -150,9 +149,9 @@ const ROW_ROOM_PX = 448;
 const compact = computed(() => phone.value || cardWidth.value > 0 && cardWidth.value < ROW_ROOM_PX);
 const moreId = `vibe64-next-step-more-${useId()}`;
 const open = ref(false);
-// No secondary action is offered while the primary is submitted. Stop and No stay one tap away on the row; any other
+// No secondary action is offered while the primary is submitted. Stop stays one tap away on the row; any other
 // (View plan, Don't start it), and Report a problem, move behind More when the row has no room for them.
-const pinned = computed(() => ["stop", "no"].includes(props.step?.secondary?.kind));
+const pinned = computed(() => props.step?.secondary?.kind === "stop");
 const offersSecondary = computed(() => Boolean(props.step?.secondary) && !pending.value);
 const rowSecondary = computed(() => offersSecondary.value && (pinned.value || !compact.value));
 const movedSecondary = computed(() => offersSecondary.value && !pinned.value && compact.value);

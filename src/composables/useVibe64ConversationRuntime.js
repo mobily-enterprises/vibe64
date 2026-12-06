@@ -69,7 +69,7 @@ function createConversationApplication(conversation, { identity, viewer, summary
     // send/retry maps that payload to the declared product data schema.
     const body = agentTurnControlPayloadFromContext(authored);
     const data = Object.fromEntries(["agentSettings", "displayMessage", "displayAttachments", "genesisTask",
-      "passes", "passRun", "passAction", "passId", "planRevision", "reviewAction", "wholeChecks", "originId", "messageSource"].filter(key => Object.hasOwn(body, key)).map(key => [key, body[key]]));
+      "passes", "passRun", "passAction", "passId", "planRevision", "reviewAction", "originId", "messageSource"].filter(key => Object.hasOwn(body, key)).map(key => [key, body[key]]));
     return { ...authored, submissionKind, data, request: { text: String(authored.message || ""), data,
       ...(authored.attachmentIds?.length ? { attachmentIds: authored.attachmentIds } : {}),
       ...(submissionKind === "steer" ? { steer: true } : {}) } };
@@ -83,8 +83,7 @@ function createConversationApplication(conversation, { identity, viewer, summary
     } finally { void mounted.refresh({ reason: "agent-message-accepted" }).catch(() => {}); }
   }
   /**
-   * The saved request's workflow action that sends no new message: Continue ("retry"), or the person's No to the
-   * whole-project checks once a plan is finished ("skip-checks"), which runs nothing.
+   * The saved request's workflow action that sends no new message: Continue ("retry").
    */
   async function continueWorkflow(request, reviewAction = "retry") {
     if (!available.value) throw new Error("This conversation is no longer available.");

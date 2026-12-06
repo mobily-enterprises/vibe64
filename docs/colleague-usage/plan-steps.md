@@ -45,7 +45,9 @@ A plan has no list of passes, and no pass runs after it: run passes from
   the same changes without changing what they do, runs the focused tests for
   what changed and full-ticks each item its review proves. Genesis's own
   Review and Deslop requests over the plan's changes end its message. It never
-  runs the full test suite. It ends **Done**, completing the plan, **Needs
+  runs the full test suite: the plan's Verification ran it once just before
+  (see [The plan's Verification](full-test-suite.md)), and its message says how
+  that went. It ends **Done**, completing the plan, **Needs
   you** (numbered questions with a recommended answer each), or hands
   substantial rework back to the implementation, whose next finished report
   starts a fresh Review and Deslop. If it can't start when the plan is
@@ -54,10 +56,10 @@ A plan has no list of passes, and no pass runs after it: run passes from
   decides it again at a later turn's end. Fix it with AI and lessons never run
   it.
 - **Completed**: once the review has proven every item and completed the plan,
-  Vibe64 archives it and saves it when **Automatically save changes** is on.
-  Then it asks you once: **Run the full test suite?**; see [The full test
-  suite](full-test-suite.md). When that run passes, Vibe64 records Review and
-  Deslop as completed in Genesis, but only when it can prove the plan's review
+  Vibe64 archives it and saves it when **Automatically save changes** is on;
+  nothing asks you anything more. When the plan's Verification passed where the
+  host runs checks, Vibe64 records Review and Deslop as completed in Genesis,
+  but only when it can prove the plan's review
   covered exactly what Genesis's own **Since last** runs would have; see [Mark
   Review and Deslop done after a plan](passes.md#mark-review-and-deslop-done-after-a-plan).
 
@@ -106,7 +108,7 @@ step changes. An action's error stays in view on the row, cut to one line, and
 | **Waits for an AI account: …** and **It continues by itself once an AI account you can use is set in AI Accounts.** | **Stop** | The AI account stopped it; see [Coding agent recovery](coding-agent-recovery.md#when-a-turn-is-interrupted) |
 | **Did the AI get 1 of 6 built, 0 tested · Replies join their thread?** | **Check delivery** | Vibe64 couldn't confirm the AI got the step; **Check delivery** asks again without sending it twice |
 | **Plan ready: 6 items** and **Implement plan starts Replies join their thread and Credit grants.** (every item ready to start) | **Implement plan**, **View plan** | Senior made the plan; it waits for your go-ahead, also after other messages you send meanwhile, or an answer you stop: nothing implements it before you approve it |
-| **Run the full test suite?** and **The plan is finished. Yes runs the whole suite once.** | **Yes**, **No** | The plan is finished and saved; see [The full test suite](full-test-suite.md) |
+| **Plan: running its Verification** | none | Every item is built and the plan's Verification runs, once, before its Review and Deslop; see [The plan's Verification](full-test-suite.md) |
 | **Plan finished** | none | The plan is completed and not yet archived |
 
 **Details**, inside **More**, holds the request's status and error, and

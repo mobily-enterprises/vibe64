@@ -22,7 +22,6 @@ import {
 import { assistantTaskPurpose, uiPassRequest } from "@local/vibe64-runtime/shared/assistantExplicitTask";
 import {
   WHOLE_CHECKS_LABEL,
-  WHOLE_CHECKS_OFFERED_NOTE,
   assistantRunsWholeChecks,
   assistantWholeChecksInstructions
 } from "@local/vibe64-runtime/shared/assistantWholeChecks";
@@ -55,7 +54,7 @@ function connectedCopyNames(session) {
 
 /**
  * What started a follow-up turn Vibe64 sends by itself, as its session timeline line names it in place of a request:
- * its step (the whole-project checks, a resume after an interruption, or the request's next stage: planning,
+ * its step (the plan's Verification in an AI turn, a resume after an interruption, or the request's next stage: planning,
  * implementation, Senior's review or the plan's Review and Deslop).
  * @param {object} state the routing request being delivered
  * @param {{ checks: boolean }} step
@@ -113,7 +112,7 @@ function createAssistantRoutingDelivery({
     const role = state.stage === "review" && modelRole === "senior" ? "review" : modelRole;
     // The plan's Review and Deslop: one Senior turn over the plan's changes that completes the plan.
     const planReview = assistantRunsPlanReview(state);
-    // The person's Yes to the whole-project checks once a plan is finished: Senior runs them once, in its own turn.
+    // The plan's Verification, when no host runner runs it: Senior runs it once, in its own turn.
     const checks = assistantRunsWholeChecks(state);
     let followupLabel = state.stage === "planning" ? "Continue planning" : "Continue implementation";
     if (state.stage === "review") followupLabel = planReview ? "Review and Deslop" : `${assistantModeLabel(modelRole)} review`;
@@ -272,8 +271,6 @@ function createAssistantRoutingDelivery({
       const startNote = state.planInvolved === true && !state.planPaused ? workPlanStartNote(step) : "";
       if (startNote) request = `[Vibe64: ${startNote}]\n\n${request}`;
     }
-    // A message the person typed while Vibe64 asked about the whole-project checks: its turn hears what was asked.
-    if (state.wholeChecks?.status === "offered" && !followup) request = `[Vibe64: ${WHOLE_CHECKS_OFFERED_NOTE}]\n\n${request}`;
     let intent = taskPurpose || (state.stage === "review" ? "review" : state.mode === "auto" ? state.reason : "");
     if (checks) intent = "checks";
     // A workflow turn's outcome instructions follow its request, except where Genesis's requests must stay the
