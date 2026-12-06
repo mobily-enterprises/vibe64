@@ -510,3 +510,13 @@ it("an item shows Built, tests pass only from a check Vibe64 recorded, and a ref
     ["built", "make test: no test runner Vibe64 can ask which files it would run. Fix: declare a ## Test files entry"]
   ]);
 });
+
+it("a tested item whose check ran before the change on the session's dependencies says so on its one line", async () => {
+  const text = "Status: active\n# Shop launch\n- [~] Refuse a blank name\n  Tests: `tests/form.test.js`\n";
+  const itemChecks = [{ item: 1, passed: true, reason: "", fix: "", command: "node --test tests/form.test.js", exit: 0,
+    red: { exit: 1, dependencies: "base dependencies differ from the session's (package-lock.json)" } }];
+  const f = mount({ ...active, text, built: 1, total: 1, itemChecks });
+  expect(f.state().sections.filter((row) => row.status).map((row) => [row.status, row.detail])).toEqual([
+    ["tested", "node --test tests/form.test.js. Before the change: base dependencies differ from the session's (package-lock.json)"]
+  ]);
+});

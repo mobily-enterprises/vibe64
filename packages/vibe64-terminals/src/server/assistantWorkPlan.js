@@ -398,7 +398,12 @@ async function readWorkPlanPageUnlocked(context, options = {}) {
       counts: record.counts || null,
       exit: record.exit ?? null,
       runId: record.runId || "",
-      red: record.red ? { exit: record.red.exit, command: record.red.command } : null,
+      // The run before the plan's changes may note that it reused the session's dependencies though the base's differ.
+      red: record.red ? {
+        exit: record.red.exit,
+        command: record.red.command,
+        ...(record.red.dependencies ? { dependencies: record.red.dependencies } : {})
+      } : null,
       at: record.at || ""
     })) : undefined;
   return withPlanFileProblems({

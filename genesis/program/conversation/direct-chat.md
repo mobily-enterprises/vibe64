@@ -2779,7 +2779,8 @@ commit the plan began at (`planStartCommit`: the recorded after-plan base while 
 rebased past it) under `.worktrees/<name>` (Git-ignored through `info/exclude`,
 the session's `genesis/stack.md` and `genesis/version` and the item's test files
 the source holds put there through Git's own objects, removed after, so both runs
-route by the session's Stack), and records the run per item in the plan's
+route by the session's Stack; the session's `node_modules` mirrored there as hard
+links, never changed, with `red.dependencies` saying when the base's lockfile differs), and records the run per item in the plan's
 `item-checks.json` with the tree's id (each repository's HEAD and changed files'
 contents). A named file the source holds and the base doesn't is new in the plan
 and counts as failing there without a run (`red.newOnBase`). A check whose runner

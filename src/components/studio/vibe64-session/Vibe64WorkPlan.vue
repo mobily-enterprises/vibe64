@@ -233,7 +233,7 @@ const sections = computed(() => {
       item += 1;
       const check = checkOf(item);
       let detail = reason;
-      if (status === "tested") detail = check.command;
+      if (status === "tested") detail = check.red?.dependencies ? `${check.command}. Before the change: ${check.red.dependencies}` : check.command;
       else if (status === "built" && check && !check.passed) detail = [check.reason, check.fix && `Fix: ${check.fix}`].filter(Boolean).join(". ");
       result.push({ technical, checked: line.checked, built: line.built, status, detail, blocks: parseLongTextReviewBlocks(line.text) });
     } else if (!progressLines.has(index) && !/^Status: (active|completed)\s*$/u.test(line.text)) {

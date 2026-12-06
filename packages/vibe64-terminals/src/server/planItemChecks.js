@@ -3,7 +3,8 @@
 // files` entry: namedFilesPlan, the runner's own listing first), on the host's check runner. An item that adds
 // behaviour runs red first: the same files on a worktree of the commit the plan's changes start from (the after-plan
 // base), inside the source under .worktrees/<name>, Git-ignored and removed after, with the session's Stack so both runs
-// route alike, where they must fail; a file new in the plan fails there without a run. Green runs first, on the
+// route alike, and the session's installed dependencies, never changed, where they must fail; a file new in the plan
+// fails there without a run. Green runs first, on the
 // session's tree. A red run that ran nothing says why on the item. Only that record makes the item "Built, tests pass";
 // an agent's word never does. A runner Vibe64
 // doesn't know, or a host with no check runner, leaves the item Built with the reason and the fix. A check that passed
@@ -12,7 +13,7 @@
 // The host runs the checks (its `vibe64-helper check` machinery, on a test machine or where the session is); Vibe64
 // supplies the host's check with what it must refuse: the whole Verification while a plan is in Implementation
 // (wholeCheckRefusal), and a named-files check that already passed on the same tree (namedCheckRecord).
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { link, lstat, mkdir, readFile, readdir, readlink, stat, symlink } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { inspectGenesisVerification, inspectVibe64TestFiles, namedFilesPlan } from "@local/vibe64-genesis/server";
@@ -126,7 +127,8 @@ async function runNamed(runner, session, runs, files, cwd, red) {
     let named = left;
     let answer = await ask(run, named);
     if (answer?.refusal) {
-      if (!Array.isArray(answer.refusal.listed)) unlisted = answer;
+      // The first such check is the files' own most often: later ones refuse files that were never theirs.
+      if (!Array.isArray(answer.refusal.listed)) unlisted ||= answer;
       named = left.filter((file) => (answer.refusal.listed || []).includes(file));
       if (named.length === 0) continue;
       answer = await ask(run, named);
@@ -171,6 +173,49 @@ async function ignoreWorktrees(sourceRoot) {
 // `## Test files` section refused every red run, so no item could ever count as tested).
 const CURRENT_STACK = ["genesis/stack.md", "genesis/version"];
 
+// The session's installed dependencies a base worktree reuses, and the lockfiles that say whether the base's differ.
+const DEPENDENCY_FOLDERS = ["node_modules"];
+const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"];
+
+/**
+ * Mirrors `from` at `to`: real folders, each file a hard link to the installed one (a symbolic link where the folders
+ * are on different file systems), each link as it is. What a run adds or removes there stays in the worktree; the
+ * session's installed files are never moved, removed or replaced.
+ */
+async function mirrorTree(from, to) {
+  await mkdir(to);
+  await Promise.all((await readdir(from, { withFileTypes: true })).map(async (entry) => {
+    const [source, target] = [path.join(from, entry.name), path.join(to, entry.name)];
+    if (entry.isDirectory()) return mirrorTree(source, target);
+    if (entry.isSymbolicLink()) return symlink(await readlink(source), target);
+    return link(source, target).catch((error) => (error?.code === "EXDEV" ? symlink(source, target) : Promise.reject(error)));
+  }));
+}
+
+/**
+ * Gives the base worktree the session's installed dependencies where the base has none of its own (the run before the
+ * change has no install step of its own), and says when the base's lockfile differs from the session's: its run then
+ * used dependencies the base didn't ask for. "" when nothing was reused or the lockfiles agree.
+ */
+async function reuseDependencies(sourceRoot, folder, base) {
+  let reused = false;
+  for (const name of DEPENDENCY_FOLDERS) {
+    const installed = await stat(path.join(sourceRoot, name)).then((found) => found.isDirectory(), () => false);
+    if (!installed || await lstat(path.join(folder, name)).then(() => true, () => false)) continue;
+    await mirrorTree(path.join(sourceRoot, name), path.join(folder, name));
+    reused = true;
+  }
+  if (!reused) return "";
+  const differ = [];
+  for (const file of LOCKFILES) {
+    const here = await readFile(path.join(sourceRoot, file), "utf8").catch(() => null);
+    if (here === null) continue;
+    const there = await sourceGit(sourceRoot, ["show", `${base}:${file}`]);
+    if (!there.ok || there.stdout !== here) differ.push(file);
+  }
+  return differ.length ? `base dependencies differ from the session's (${differ.join(", ")})` : "";
+}
+
 const isSourceFile = (sourceRoot, file) => stat(path.join(sourceRoot, file)).then((found) => found.isFile(), () => false);
 
 /**
@@ -209,7 +254,9 @@ async function withPreChangeWorktree(sourceRoot, base, files, run) {
       const written = staged.ok && await sourceGit(folder, ["checkout-index", "--force", "--", file]);
       if (!written?.ok) throw new Error(`Git could not put ${file} in the worktree.`);
     }
-    return await run(folder);
+    const dependencies = await reuseDependencies(sourceRoot, folder, base);
+    const answer = await run(folder);
+    return dependencies && answer ? { ...answer, dependencies } : answer;
   } finally {
     await sourceGit(sourceRoot, ["worktree", "remove", "--force", folder]);
     await sourceGit(sourceRoot, ["worktree", "prune"]);
@@ -280,11 +327,13 @@ async function checkPlanItem(context, session, number, { runner = NO_CHECK_RUNNE
     const existing = files.filter((file) => !absent.includes(file));
     const red = existing.length === 0 ? null
       : await withPreChangeWorktree(sourceRoot, base, existing, (folder) => runNamed(runner, session, runs, existing, folder, true));
+    const differ = red?.dependencies ? { dependencies: red.dependencies } : {};
     if (red?.refusal) {
       const { reason, fix } = red.refusal;
-      return save({ passed: false, ...ran, red: { refusal: red.refusal }, reason: `Its run before the change (on ${short}) ran nothing: ${reason}`, fix });
+      const also = red.dependencies ? ` (${red.dependencies})` : "";
+      return save({ passed: false, ...ran, red: { refusal: red.refusal, ...differ }, reason: `Its run before the change (on ${short}) ran nothing: ${reason}${also}`, fix });
     }
-    const ranRed = red ? { command: red.command, counts: red.counts ?? null, exit: red.exit, runId: red.runId } : {};
+    const ranRed = red ? { command: red.command, counts: red.counts ?? null, exit: red.exit, runId: red.runId, ...differ } : {};
     before = { ...ranRed, ...(absent.length ? { newOnBase: absent } : {}), base };
   } catch (error) {
     const reason = `Its run before the change (on ${short}) could not be made: ${error?.message || error}`;

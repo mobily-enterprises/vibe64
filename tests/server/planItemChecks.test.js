@@ -143,6 +143,49 @@ test("the run before the change uses the commit the plan began at, even once a S
   assert.equal(result.check.red.base, started);
 });
 
+// 7 Dec 2026: a base worktree had no installed dependencies, so a runner that starts node_modules/.bin/<tool> by its
+// path couldn't even list its files there.
+test("the run before the change reuses the session's installed dependencies, never changing them, and says when the base's lockfile differs", async (t) => {
+  const base = fakeRunner();
+  const seen = [];
+  const runner = { runs: base.runs, runWhole: base.runWhole, async runNamedFiles(request) {
+    if (request.red) {
+      seen.push(await readFile(path.join(request.cwd, "node_modules", "tool", "index.js"), "utf8"));
+      // What a run writes there stays in the worktree.
+      await mkdir(path.join(request.cwd, "node_modules", ".cache"), { recursive: true });
+      await writeFile(path.join(request.cwd, "node_modules", ".cache", "run.json"), "{}");
+      await rm(path.join(request.cwd, "node_modules", "tool", "index.js"));
+    }
+    return base.runNamedFiles(request);
+  } };
+  const { f, check } = await world(t, "`tests/form.test.js`", { runner, onBase: ["tests/form.test.js"] });
+  const source = f.source.source;
+  await mkdir(path.join(source, "node_modules", "tool"), { recursive: true });
+  await writeFile(path.join(source, "node_modules", "tool", "index.js"), "export const tool = 1;\n");
+  await writeFile(path.join(source, "package-lock.json"), "{ \"lockfileVersion\": 3 }\n");
+  await commitBase(f, ["package-lock.json"]);
+  const same = (await check(1)).check;
+  assert.equal(same.passed, true, JSON.stringify(same));
+  assert.deepEqual(seen, ["export const tool = 1;\n"]);
+  assert.equal(same.red.dependencies, undefined, "the base's lockfile is the session's");
+  assert.equal(await readFile(path.join(source, "node_modules", "tool", "index.js"), "utf8"), "export const tool = 1;\n");
+  await assert.rejects(readFile(path.join(source, "node_modules", ".cache", "run.json")), { code: "ENOENT" });
+  // The session's lockfile changed since the base: the run still goes, and says so.
+  await writeFile(path.join(source, "package-lock.json"), "{ \"lockfileVersion\": 3, \"packages\": {} }\n");
+  const differ = (await check(1)).check;
+  assert.equal(differ.passed, true, JSON.stringify(differ));
+  assert.equal(differ.red.dependencies, "base dependencies differ from the session's (package-lock.json)");
+});
+
+test("files no part would say it lists are refused with the first such part's reason, the one they most likely belong to", async (t) => {
+  const parts = { verification: [{ label: "unit", argv: ["node", "--test"] }, { label: "browser", argv: ["npx", "playwright", "test"] }], testFiles: [], scripts: {} };
+  const base = fakeRunner();
+  const runner = { runs: base.runs, runWhole: base.runWhole,
+    runNamedFiles: async (request) => ({ refusal: { reason: `${request.label}'s runner did not list its files`, fix: "" } }) };
+  const { check } = await world(t, "`tests/form.test.js`", { runner, stack: parts });
+  assert.equal((await check(1)).check.reason, "unit's runner did not list its files");
+});
+
 test("a test file new in the plan fails on its base without a run, as the behaviour it tests didn't exist there", async (t) => {
   const { f, check, runner } = await world(t, "`tests/form.test.js`");
   const result = await check(1);

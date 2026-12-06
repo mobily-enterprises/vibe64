@@ -150,10 +150,19 @@ before calling `runNamedFiles` with `red: true`:
   the plan: it is not run there and counts as failing, as the behaviour it
   tests didn't exist either. When every named file is new, no worktree is made
   and no red run is asked.
+- It reuses the session's installed dependencies (`node_modules`) where the
+  base has none: a mirror of real folders whose files are hard links to the
+  installed ones, so what a run adds or removes there stays in the worktree
+  and the session's dependencies are never moved, removed or replaced. When
+  the base's lockfile (`package-lock.json`, `npm-shrinkwrap.json`,
+  `yarn.lock`, `pnpm-lock.yaml`) differs from the session's, the run still
+  goes, and the item's red result says "base dependencies differ from the
+  session's (<lockfile>)".
 - Everything else is the base's: its code, its `package.json` and the scripts
   in it. A runner script the plan added (one the Stack's `## Test files`
   command names) is missing there, so its listing fails and the red run is
-  refused, saying so on the item.
+  refused, saying so on the item. When several checks refuse files without
+  saying which they list, the item shows the first one's reason.
 
 The host runs its Workspace setup's Prepare steps there, as for any worktree
 or test machine (installing dependencies, say), then the listing and the run.

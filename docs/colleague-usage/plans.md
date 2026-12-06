@@ -113,7 +113,9 @@ those files with the project's own test runner (in a project of several test
 parts, each file with the part whose runner lists it, each part once), first
 on the session's code, where they must pass, then on the code as it was
 before the plan's changes, where they must fail. Only that run shows the item
-as **Built, tests pass**, with the command that ran. When it can't prove the
+as **Built, tests pass**, with the command that ran (and, when the run before
+the change used the session's installed dependencies though the base's
+lockfile differs, a note saying so). When it can't prove the
 item, the item stays **Built** and says why and how to fix it, for example:
 
 - the tests pass before the change too, so they prove nothing: make them fail
@@ -152,9 +154,9 @@ What an item's check guarantees:
 
 What it can't prove: a runner script the plan itself added doesn't exist on
 the code before the plan, so a test file that already existed can't run there,
-and its item says so. The base's dependencies aren't installed separately:
-where the check runs without a Workspace setup, the run before the plan uses
-the session's installed dependencies. The
+and its item says so. The run before the plan reuses the session's installed
+dependencies without changing them; when the base's lockfile differs from the
+session's, the item says "base dependencies differ from the session's". The
 AI never runs the whole test suite while the plan is being implemented: a turn
 that does has its report refused, naming the command.
 
