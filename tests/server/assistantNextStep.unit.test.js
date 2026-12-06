@@ -346,9 +346,9 @@ test("each waiting card's headline leads with its status, so a long item title i
   assert.equal(next({ request: request(null, "pending", { workflow: false, awaitingAnswer: true }) }).headline, "The assistant needs you");
 });
 
-// Release 27, Mercbot Online's session: its plan's item 3 waited on the person, and the line above the message box read
-// "Waits for you: item undefined of 12," (a tab running release 26's client, whose "item N of M" read a step release
-// 27 no longer sends). What waits reads as the plan's own line does, "Plan: 11 of 12 built, … · waits for you on: …",
+// A plan whose item 3 waited on the person showed "Waits for you: item undefined of 12," above the message box: a tab
+// still running an older client, whose "item N of M" read a step the server no longer sends. What waits reads as the
+// plan's own line does, "Plan: 11 of 12 built, … · waits for you on: …",
 // naming each item that waits, whichever unbuilt items they are, never "item N of M", a missing value or a dangling comma.
 test("what waits on the person reads as the plan's line, naming each item that waits", () => {
   const blocked = { item: 3, title: "Staging has a shared files bucket", reason: "run npm run files:import on Staging's web" };

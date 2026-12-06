@@ -97,7 +97,7 @@ function countsOf(ran) {
 }
 
 /**
- * Runs each file with the Verification check whose runner lists it, each check once with its own files (PR-PWK9PJG8):
+ * Runs each file with the Verification check whose runner lists it, each check once with its own files (6 Dec 2026):
  * a check is asked with the files no earlier one took; when its listing names only some of them, the host's refusal
  * says which (`listed`) and the check runs those alone. A file no check lists is refused by name; a host that never says
  * which, by the last check's refusal, as before. One check's answer is

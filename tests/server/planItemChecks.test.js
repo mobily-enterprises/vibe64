@@ -100,7 +100,7 @@ test("a pytest item runs through the Stack's own runner, its listing first, neve
   assert.deepEqual(runner.runs[0].listArgv, ["pytest", "--collect-only", "-q", "tests/test_threads.py"]);
 });
 
-// PR-PWK9PJG8 (6 Dec 2026, Mercbot Online): a Stack of several parts, each listing only its own files. Every named file
+// A Stack of several parts, each listing only its own files (6 Dec 2026): every named file
 // went to every part in turn, each refused it, and the item said the last part's refusal. Each file now goes to the
 // part whose listing names it (the host's refusal says which it does, `listed`), each part runs once with its own
 // files, and only a file no part lists is refused, by name.

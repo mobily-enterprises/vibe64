@@ -2771,8 +2771,8 @@ entry, else its command), asks the host's check runner (the optional
 answering `{ command, counts, exit, runId }` or a refusal) to run them green on the
 session's tree (each file with the check whose listing names it: a check asked with
 the files no earlier one took and refused with `listed` runs those alone, so each
-check runs once with its own files, and a file no check lists is refused by name,
-PR-PWK9PJG8) and, unless the item is a refactor, red on a worktree of the
+check runs once with its own files, and a file no check lists is refused by name)
+and, unless the item is a refactor, red on a worktree of the
 after-plan base under `.worktrees/<name>` (Git-ignored through `info/exclude`,
 the item's test files put there through Git's own objects, removed after), and
 records the run per item in the plan's `item-checks.json` with the tree's id
