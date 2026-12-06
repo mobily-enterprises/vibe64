@@ -1238,7 +1238,7 @@ test("a staging service starts with its own temporary folder made afresh, and a 
 
 
 // Every unit of a multi-service release has its own folder below the application's app/tmp, and only its own start
-// empties it: Mercbot Online's web start wiped the computers unit's socket folder, and its bots' sandboxes keep their
+// empties it: a web service's start wiped a sandbox service's socket folder, and the sandboxes keep their
 // state and io sockets there too. app/tmp itself is made 0700 and never emptied by a unit's start.
 test("a staging unit's start empties only its own temporary folder, never another unit's", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-staging-units-"));

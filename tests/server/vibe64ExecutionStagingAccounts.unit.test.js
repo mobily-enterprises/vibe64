@@ -898,18 +898,18 @@ test("a daemon names, stops, removes and reads only its own workspace's staging 
 });
 
 // Each unit of a multi-service release has its own temporary folder, app/tmp/<first 8 of its key>, so one service's
-// start never empties another's (Mercbot Online's web start wiped its computers unit's socket folder). Sockets live
+// start never empties another's (a web service's start wiped a sandbox service's socket folder). Sockets live
 // below it, and a socket's path holds at most 107 bytes: the folder adds 13 to the app root, no more.
 test("a staging unit's temporary folder is its own below app/tmp, short enough for sockets below it", () => {
   assert.equal(stagingUnitTemporaryFolder("/area/app", "vibe64-staging-test-shop-0123456789ab.service"), "/area/app/tmp/01234567");
   assert.throws(() => stagingUnitTemporaryFolder("/area/app", "vibe64-staging-test-shop-1.service"), /no staging unit name/u);
-  const appRoot = stagingAccountIdentity({ username: daemonUser("mercmobily") }, "mercbot-online",
+  const appRoot = stagingAccountIdentity({ username: daemonUser("acmeplaces") }, "shop-sandboxes",
     { areaRoot: "/var/lib/vibe64-staging" }).appRoot;
-  const folder = stagingUnitTemporaryFolder(appRoot, "vibe64-staging-mercmobily-mercbot-online-0123456789ab.service");
+  const folder = stagingUnitTemporaryFolder(appRoot, "vibe64-staging-acmeplaces-shop-sandboxes-0123456789ab.service");
   assert.equal(folder.length - appRoot.length, "/tmp/01234567".length);
-  // Mercbot's sandbox: …/mbd-<pid>-<random>/io/gateway.sock, with the largest Linux pid and 8 random characters.
+  // A sandbox's socket: …/mbd-<pid>-<random>/io/gateway.sock, with the largest Linux pid and 8 random characters.
   const socket = path.join(folder, `mbd-${2 ** 22}-abcdefgh`, "io", "gateway.sock");
-  assert.equal(socket, "/var/lib/vibe64-staging/mercmobily/mercbot-online/app/tmp/01234567/mbd-4194304-abcdefgh/io/gateway.sock");
+  assert.equal(socket, "/var/lib/vibe64-staging/acmeplaces/shop-sandboxes/app/tmp/01234567/mbd-4194304-abcdefgh/io/gateway.sock");
   assert.ok(Buffer.byteLength(socket) <= 107, `${socket} is ${Buffer.byteLength(socket)} bytes`);
 });
 
