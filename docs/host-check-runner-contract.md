@@ -135,8 +135,9 @@ For an item that adds behaviour, Vibe64 prepares the red run's worktree itself,
 before calling `runNamedFiles` with `red: true`:
 
 - It is at `<source>/.worktrees/plan-check-<8 hex digits>`, a detached Git
-  worktree of the commit the plan's changes start from (the session's
-  after-plan base, or HEAD when none is recorded).
+  worktree of the commit the plan began at, recorded when it became current,
+  even once a Save or Update rebased the session's work past it (else where
+  the session's work leaves its canonical history, or HEAD).
 - `/.worktrees/` is in the source's `.git/info/exclude`, so Save never records
   it.
 - It holds that commit's files plus, as the session has them now, its Stack

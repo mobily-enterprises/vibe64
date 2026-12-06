@@ -129,6 +129,9 @@ item needs no tests of its own; the plan's full run at its end covers it.
 
 What an item's check guarantees:
 
+- **"Before" is where the plan began.** The run before the plan's changes
+  uses the commit the session was at when the plan started, even after a
+  Save has moved the plan's work onto main.
 - **Both runs go by today's Stack.** The run on the code before the plan uses
   the session's `## Test files` and Verification commands, even when the plan
   added them, so a plan that sets up its own test parts can still prove its

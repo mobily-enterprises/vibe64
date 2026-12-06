@@ -22,7 +22,7 @@ import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { workPlanItems, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { readItemChecks, readPlanVerification, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
-import { afterPlanBase, commitNamed, sourceGit } from "./afterPlanBase.js";
+import { commitNamed, planStartCommit, sourceGit } from "./afterPlanBase.js";
 import { turnSourceStart } from "./planSourceChanges.js";
 
 /** @typedef {import("./types.js").CheckRunner} CheckRunner */
@@ -271,7 +271,7 @@ async function checkPlanItem(context, session, number, { runner = NO_CHECK_RUNNE
   if (green?.refusal) return save({ passed: false, tree, ...green.refusal });
   const ran = { label: green.label, command: green.command, counts: green.counts ?? null, exit: green.exit, runId: green.runId, tree };
   if (green.exit !== 0) return save({ passed: false, ...ran, reason: `Its tests fail: ${green.command} exited ${green.exit}.`, fix: "" });
-  const base = await afterPlanBase(session) || await commitNamed(sourceRoot, "HEAD");
+  const base = await planStartCommit(session) || await commitNamed(sourceRoot, "HEAD");
   const short = base.slice(0, 12);
   // A file new in the plan fails on the base without a run; the others run there, routed as the green run was.
   let before;

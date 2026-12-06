@@ -49,6 +49,19 @@ async function afterPlanBase(session) {
 }
 
 /**
+ * The code as it was before the current plan's changes, for running its items' tests there: the commit recorded when
+ * the plan began, while the source still holds it, even once a Save or Update rebased the session's work past it (7 Dec
+ * 2026: the fallback, where the work leaves the canonical history, already held the plan's saved changes, so every
+ * item's tests passed before the change too); otherwise afterPlanBase's. "" when there is none.
+ * @param {{ sessionId: string, metadata?: Record<string, string> }} session
+ */
+async function planStartCommit(session) {
+  const recorded = String(session.metadata?.[AFTER_PLAN_BASE_METADATA] || "");
+  if (COMMIT_ID.test(recorded) && await commitNamed(sessionSourcePath(session), recorded) === recorded) return recorded;
+  return afterPlanBase(session);
+}
+
+/**
  * Records the session source's HEAD as where the next plan's changes start: when a plan's last
  * step is done, and when a plan becomes current without one recorded (onlyWhenUnset).
  * @param {{ writeMetadataValue: Function, readMetadataValue: Function }} store
@@ -66,6 +79,7 @@ export {
   COMMIT_ID,
   afterPlanBase,
   commitNamed,
+  planStartCommit,
   rememberAfterPlanBase,
   sourceGit
 };

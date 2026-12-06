@@ -2775,7 +2775,8 @@ session's tree (each file with the check whose listing names it: a check asked w
 the files no earlier one took and refused with `listed` runs those alone, so each
 check runs once with its own files, and a file no check lists is refused by name)
 and, unless the item is a refactor, red on a worktree of the
-after-plan base under `.worktrees/<name>` (Git-ignored through `info/exclude`,
+commit the plan began at (`planStartCommit`: the recorded after-plan base while the source holds it, even once a Save
+rebased past it) under `.worktrees/<name>` (Git-ignored through `info/exclude`,
 the session's `genesis/stack.md` and `genesis/version` and the item's test files
 the source holds put there through Git's own objects, removed after, so both runs
 route by the session's Stack), and records the run per item in the plan's

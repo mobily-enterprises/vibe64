@@ -123,6 +123,26 @@ test("a plan whose base has no ## Test files runs red by the session's Stack: a 
   assert.equal((await readWorkPlanPage(f.context)).current.step.tested, 1);
 });
 
+// 7 Dec 2026: a Save that rebased the session's work left the commit the plan began at outside HEAD's history, and the
+// red run fell back to where the work leaves the canonical history, which already held the plan's saved changes.
+test("the run before the change uses the commit the plan began at, even once a Save rebased the work past it", async (t) => {
+  const { f, check } = await world(t, "`tests/form.test.js`", { onBase: ["tests/form.test.js"] });
+  const git = async (...args) => (await promisify(execFile)("git", args, { cwd: f.source.source })).stdout.trim();
+  const started = await git("rev-parse", "HEAD");
+  // The plan's change is saved to the canonical history, and the session's work rebased onto it.
+  await git("commit", "--quiet", "-m", "The plan's change", "--", "form.js");
+  await git("checkout", "--quiet", "--detach", f.source.canonical);
+  await git("cherry-pick", `${f.source.canonical}..main`);
+  await git("branch", "--force", "main", "HEAD");
+  await git("checkout", "--quiet", "main");
+  // The canonical history the session last saw now holds the plan's change.
+  f.source.metadata.canonical_commit = await git("rev-parse", "HEAD");
+  await f.context.runtime.store.writeMetadataValue("session-1", "canonical_commit", f.source.metadata.canonical_commit);
+  const result = await check(1);
+  assert.equal(result.check.passed, true, JSON.stringify(result.check));
+  assert.equal(result.check.red.base, started);
+});
+
 test("a test file new in the plan fails on its base without a run, as the behaviour it tests didn't exist there", async (t) => {
   const { f, check, runner } = await world(t, "`tests/form.test.js`");
   const result = await check(1);
