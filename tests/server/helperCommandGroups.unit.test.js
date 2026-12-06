@@ -39,6 +39,7 @@ Groups:
   session      Session status, Update, Save, setup retry, rename, and listing and messaging project sessions
   services     The project's servers: state, logs, restart, stop, start, and its database connections and locks
   plan         Read and maintain the current plan and archived plans
+  coverage     Which files this session's agents read in full, partly or not at all, at a commit or in the working tree
   raise-problem Raise a problem this session can't fix itself (the platform, a managed service, access) with the host
   secret       Ask the person for a private value (a password, token or key) kept in a file, never the chat
   training     Validate, bundle and pin local teaching content
