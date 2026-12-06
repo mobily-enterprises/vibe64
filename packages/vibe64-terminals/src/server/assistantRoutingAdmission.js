@@ -113,7 +113,7 @@ async function pausedImplementation(planContinue, paused, mode, context) {
 /**
  * What the request the plan's Continue sends at a paused implementation (pausedImplementation) asks: the plan's own
  * implementation, at its revision in Auto as Implement plan sends it, while the chat shows the person's Continue.
- * @param {ReturnType<typeof workPlanStep>} step the plan's implementation: its progress and the items it is on
+ * @param {import("./types.js").WorkPlanStep} step the plan's implementation: its progress and the items it is on
  * @param {string} mode the chat's mode
  * @param {{ revision: string }} plan the current plan
  */

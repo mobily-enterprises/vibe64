@@ -2479,8 +2479,8 @@ Main chat shows one next step above the composer (`Vibe64NextStep.vue`, built
 from the pure `assistantNextStep` in `packages/vibe64-terminals/src/shared/assistantNextStep.js`):
 a tonal card that is one row however it waits or runs: its icon, a title-small
 headline cut with an ellipsis whose tooltip shows the whole of it
-(`useTruncatedTooltip`; a headline leads with its status, "Paused: item 3 of 6,
-…", so the cut takes the work's title, never what waits or runs), More, and its small JSKIT action buttons; nothing on
+(`useTruncatedTooltip`; a headline leads with its status, "Paused: 2 of 6 built,
+0 tested · …", so the cut takes the work's title, never what waits or runs), More, and its small JSKIT action buttons; nothing on
 the row wraps, and an action's error stays in view as one cut line. More opens
 the rest: the supporting line, the plan's freshness line, why an action waits,
 a closed Details (the request's status label and error) with Report a problem
@@ -2748,10 +2748,18 @@ and Deslop proves it,
  never writes the whole-project checks as an item, never leaves a built item empty, ticks each item the moment it is
 built rather than at the end of the turn, walks the whole checklist when work on
 one item builds parts of others, and moves unsupported or regressed
-claims back to `[~]` or `[ ]`. Senior writes a foundation item that others
-build on as its own item, or says so in it. `Vibe64WorkPlanSections` shows `[~]` as the
-indeterminate checkbox labelled Built, not yet proven, `[x]` as the checked one
-labelled Proven and `[ ]` as Not done yet. The plan owner's reads count `built`
+claims back to `[~]` or `[ ]`. Senior writes an indented `Depends on:` line under
+every item (`none`, or the numbers of the items it needs built first) and splits a
+foundation item that others build on. The implementing turn writes `State:
+working`, `State: blocked: <why>` and `Checked: <check and result>` lines under
+items; `workPlanScope` leaves the marks and those lines to Junior and every other
+line, Depends on included, to Senior. `workPlanItems` reads each item's status;
+`Vibe64WorkPlanSections` shows it in words beside an icon (Not started, Waiting,
+Working on, Needs you with its reason, Built, Built, tests pass, Proven by
+review) under a legend of the statuses shown, and hides the State and Checked
+lines from the prose. No line of the plan's text makes an item Built, tests
+pass: a Checked line is the agent's word, so `[~]` reads Built until a test run
+Vibe64 records says otherwise. The plan owner's reads count `built`
 (`[~]` and `[x]`), `checked` (`[x]`) and `total`, which the viewer shows as N
 built · M proven of T requirements and Colleague's plan read returns. Historic
 marks remain visible. work-plan-changed events and a turn's checkpoint refresh open viewers; stable content
@@ -2969,9 +2977,20 @@ item still `- [ ]` (`vibe64_assistant_workflow_plan_items_open`, naming it);
 Auto's Junior never completes (`vibe64_assistant_workflow_completion_senior_only`),
 and a direct chat's complete of an involved plan outside its Review and Deslop
 is refused (`vibe64_assistant_workflow_plan_handoff_required`).
-Implementation turns are told to work the items in the plan's order, doing one
-earlier only when the plan says another depends on it and recording why in
-Progress, and that no step of a plan runs the whole-project checks
+Implementation turns are told to work the plan's independent items at the same
+time (`PLAN_ITEMS_TOGETHER`), one after another only when one depends on another
+or they share files, a database or a Preview; delivery adds a note naming every
+ready item to start now (`workPlanStartNote`: every item it depends on built,
+not blocked, not already working) and any item blocked on the person, which
+holds back only the items that depend on it. The refusal of a finish report
+lists every item still `- [ ]`, blocked ones marked. Delivery also records, as
+each implementation turn starts with an active plan, its items' key
+(`workPlanItemsKey`: marks, State and Checked lines) and the source's
+fingerprint (`sourceFingerprint`, one hash of `git status` and the changed files'
+signatures) as the request's `planTurn`; `refuseUnmovedPlan` refuses that turn's
+continue, handoff or wait on the plan when the fingerprint changed and the key
+did not (`vibe64_assistant_workflow_plan_items_unmoved`), so Progress alone
+never satisfies it. Implementation turns are also told that no step of a plan runs the whole-project checks
 (`PLAN_NO_WHOLE_CHECKS`): each item runs its own focused checks. An outcome whose plan has more items built
 than the request's previous plan resets the request's step allowance, so a plan
 that keeps building items is not stopped after eight automatic steps; turns that
@@ -3227,15 +3246,22 @@ your message is sent", "… once your spoken message is sent").
 
 The plan's line (`workPlanStatusLine`), which the next step and the problem
 report read, comes from the plan itself: the plan summary's `step`
-(`workPlanStep`: implementing the first item not built, its Review and Deslop
-once every item is built, or completed), unless the
+(`workPlanStep`: implementing, with how many items are built and tested and its
+items not built by status, working, ready, blocked or waiting; its Review and
+Deslop once every item is built; or completed), unless the
 chat's routing request waits for the person's answer or shows questions (needs
 you, with their number), or otherwise waits. Only a stopped request (the
 person's Stop) reads as paused; any other waits ("Waiting: …"). Either line
-first says what waits: the item ("Paused: item 2 of 6, Replies join their
-thread"), Review and Deslop or changing the plan, then "Send a message to go
+first says what waits: the plan's progress and the items it is on ("Paused: 2 of
+6 built, 0 tested · Replies join their thread"), Review and Deslop or changing the plan, then "Send a message to go
 on" ("Choose Continue to go on" for a plan the person paused): it never names
-an action, which the next step shows. It
+an action, which the next step shows. Otherwise it shows progress, never a
+position: "Plan: 2 of 6 built, 0 tested · working on: A and B · blocked: C",
+naming the items State lines mark working (else the ready ones, which the
+implementing turn starts together) and those blocked on the person; titles are
+plain words (`plainTitle` strips emphasis, code and links), and "tested" counts
+only items a test run Vibe64 recorded passed. "Plan ready" names the ready items
+Implement plan starts. It
 never says whose turn runs meanwhile: a message the person sends replaces a
 waiting request, or joins the running turn as a steer, so a turn running beside
 one is not a request of theirs. A title its author ended with a full stop keeps
@@ -3289,10 +3315,10 @@ into "Updated 47 min ago · 12 files changed since", which the viewer shows
 beside the plan's progress, out of its live region, and exposes for the status
 line; its minutes move on every 30 s.
 
-Nothing checks the plan at a turn's end: there is no plan check and no
-follow-up note asking the AI to walk its checklist. The plan guidance
-(`workPlanInstructions`) tells every role to keep the marks and Progress current
-itself, the last item too before its turn ends, and an implementation turn that
+No plan check runs at a turn's end and no follow-up note asks the AI to walk its
+checklist; only the report of a turn that changed files without moving an item
+is refused (above). The plan guidance (`workPlanInstructions`) tells every role
+to keep the marks, State lines and Progress current itself, the last item too before its turn ends, and an implementation turn that
 stops short of reporting the plan finished leaves it where it is: the next step
 then reads "Plan: built, ready for Review and Deslop" once every item is built,
 and the plan's Continue starts it. A Junior chat's turn reports the plan

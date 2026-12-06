@@ -1,5 +1,6 @@
-import { parseWorkPlanLines, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
+import { parseWorkPlanLines, workPlanItemsKey, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { readWorkPlan } from "./assistantWorkPlan.js";
+import { sourceFingerprint } from "./planSourceChanges.js";
 import {
   assistantGoalIsActive,
   assistantRoutingOutcomeNotice,
@@ -48,6 +49,40 @@ const reviewRecordNotice = (state, text) => ({ messageId: `assistant-plan-review
  * @param {object} state the saved routing request
  */
 const reportsPlanFinished = (state) => state.stage === "implementation" && (state.mode === "auto" || state.reviewsPlan === true);
+
+/**
+ * A plan's items not built yet, in its order, as a refusal names them: “item 2, “Storage bucket” (blocked on the
+ * person), and item 4, “Upload avatars””.
+ * @param {import("./types.js").WorkPlanImplementation} step
+ */
+function openItems(step) {
+  const named = [...step.working, ...step.ready, ...step.blocked, ...step.waiting].sort((one, other) => one.item - other.item)
+    .map((entry) => `item ${entry.item}, “${entry.title}”${step.blocked.includes(entry) ? " (blocked on the person)" : ""}`);
+  return named.length < 2 ? named.join("") : `${named.slice(0, -1).join(", ")}, and ${named.at(-1)}`;
+}
+
+/**
+ * Refuses the outcome of an implementation turn on the active plan that changed the session's files and moved no item:
+ * its items' marks, State and Checked lines (workPlanItemsKey) are as the turn found them, and the session's source is
+ * not (sourceFingerprint), against what the turn recorded when it started (`planTurn`, assistantRoutingDelivery).
+ * Continue, handoff and wait are refused alike, and Progress alone moves no item. A plan whose every item is built has
+ * nothing left to move, and a turn that recorded nothing (one started before this check) is not compared. Cheap: two
+ * parses of the plan, and one read of the source's status when no item moved.
+ * @param {object} context the routing context
+ * @param {object} state the saved routing request
+ * @param {{ involvesPlan: boolean, planReview: boolean, decision: string, plan: object | null }} report
+ */
+async function refuseUnmovedPlan(context, state, { involvesPlan, planReview, decision, plan }) {
+  const started = state.planTurn;
+  if (!involvesPlan || planReview || state.stage !== "implementation" || assistantRunsWholeChecks(state) || !started?.source ||
+      !["continue", "handoff", "wait"].includes(decision) || plan?.status !== "active" ||
+      workPlanStep(plan)?.step !== "implementation" || workPlanItemsKey(plan.text) !== started.items) return;
+  if (await sourceFingerprint(context.session).catch(() => started.source) === started.source) return;
+  throw failure("The plan is behind this turn's work: the session's files changed during this turn and no item moved " +
+    "(Progress alone moves none). Update its items first with vibe64-helper plan write: State: working on each item you " +
+    "work on, - [~] on each built item with a Checked: line once its own checks pass, State: blocked: <why> on one that " +
+    "needs the person; then report this outcome again.", "vibe64_assistant_workflow_plan_items_unmoved");
+}
 
 /**
  * Refuses an outcome planning may not report: planning alone authorises neither implementation nor a plan's
@@ -169,11 +204,12 @@ function createAssistantRoutingOutcomes({
       // The server, not the marks alone, decides that a plan is finished: every item built when its turn reports it.
       const open = finishReport ? workPlanStep(plan) : null;
       if (open?.step === "implementation") {
-        const message = `The plan stays in Implementation until every item is built: item ${open.item} of ${open.items}, ` +
-          `“${open.title}”, is still - [ ]. Implement it and half-tick it, then report handoff; ` +
-          `report wait with numbered questions if it needs the person. ${PLAN_ITEMS_TOGETHER}`;
+        const message = `The plan stays in Implementation until every item is built: ${open.built} of ${open.items} are; ` +
+          `still - [ ]: ${openItems(open)}. Build each and half-tick it, then report handoff; report wait with numbered ` +
+          `questions for an item that needs the person. ${PLAN_ITEMS_TOGETHER}`;
         throw failure(message, "vibe64_assistant_workflow_plan_items_open");
       }
+      await refuseUnmovedPlan(context, state, { involvesPlan, planReview, decision, plan });
       // The plan's Review and Deslop is Done once the plan is completed: every item proven, then completed with the plan
       // helper, the plan agreed as the turn found it. A change of its wording or items in the same turn is a plan change
       // the turn reports first (continue, or handoff for rework), so the next turn reviews the plan as it then stands.

@@ -269,4 +269,7 @@
 
 /** @typedef {ReturnType<typeof import("./secureRequests/secureRequestsService.js").createSecureRequestsService>} SecureRequestsService */
 
+/** @typedef {ReturnType<typeof import("../shared/assistantWorkPlan.js").workPlanStep>} WorkPlanStep */
+/** @typedef {Extract<WorkPlanStep, { step: "implementation" }>} WorkPlanImplementation */
+
 export {};

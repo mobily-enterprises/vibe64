@@ -462,10 +462,17 @@ composer.
 A plan's steps are Implementation, Review and Deslop, and Completed, and once
 the person approves it, it runs to the end; only a question for the person or
 Stop pauses it, and Continue resumes it from the plan as it now is. It stays in
-Implementation until every item is built: the implementer works
-the items in the plan's order (one earlier only when the plan says another
-depends on it, recorded in Progress), runs each item's focused checks and never
-the whole-project checks, and the server refuses the implementing turn's report
+Implementation until every item is built. Each item names the items it depends
+on (an indented "Depends on: none" or "Depends on: 1, 3" line, which planning
+writes for every item; an item without one depends on every earlier item, so
+older plans keep their order). The implementing turn starts every ready item
+(every item it depends on built, not blocked, not already working) together, as
+parallel helpers or subagents, and Vibe64 names those items in the turn's
+message; only items that share files, a database or test database, or a Preview
+or browser target run one after another. The implementer records each item's
+state under it ("State: working", or "State: blocked: <why>" for an item that
+needs the person, which holds back only the items that depend on it), runs each
+item's focused checks and never the whole-project checks, and the server refuses the implementing turn's report
 that the plan is finished (handoff, or Senior's complete) while an item is not
 built. A plan change saved
 during Implementation, handed to Senior by the implementing turn or asked for
@@ -508,8 +515,10 @@ says why. An item that names the whole run, in a plan made
 before this rule, is never ticked on focused tests: the plan's Review and Deslop
 rewrites it into what the review proves and records in Progress that the run is
 offered once the plan is finished. Chat links to that session's plan
-history. While a plan is open, the next step above the message box says where
-it is, read from the plan itself: implementing item 2 of 6 and its title, its
+history. While a plan is open, the next step above the message box says how far
+it is, read from the plan itself ("Plan: 2 of 6 built, 0 tested · working on:
+A and B · blocked: C", titles as plain words without Markdown; "tested" counts
+only items a test run Vibe64 recorded passed), its
 Review and Deslop (or ready for it, with Continue, when nothing runs it), needs
 you with the number of questions, paused or stopped with Continue, ready with
 Implement plan, or finished. A
@@ -517,8 +526,11 @@ plan behind its work never looks current: the plan says when the AI last brought
 it up to date and how many of the session's files changed since ("Updated 47 min
 ago · 12 files changed since"), and the next step adds the count while files
 changed. The AI ticks each item as it is built, across the whole checklist when
-work on one item builds others; nothing checks the plan at a turn's end, so the
-AI keeps the marks and Progress current itself. In Auto, Junior's work goes on to the plan's Review and Deslop, which
+work on one item builds others, and keeps the marks, State lines and Progress
+current itself: Vibe64 records each implementation turn's item states and a
+fingerprint of the session's source as the turn starts, and refuses the turn's
+continue, handoff or wait on the active plan when the turn changed files and
+moved no item's mark, State or Checked line (Progress alone moves none). In Auto, Junior's work goes on to the plan's Review and Deslop, which
 verifies and ticks every item, once its turn reports the plan finished, and so
 does the work of a Senior, Junior or Custom chat in Main chat; what can't be
 proven in the session becomes the review's Needs you question, numbered with a
@@ -1694,7 +1706,13 @@ secondary actions (View plan, Don't start it) move behind More.
 The visible plan contains readable checklists and evidence. Each
 item is not done yet, built (half-ticked once it is implemented and its own checks
 pass) or proven (ticked once the plan's Review and Deslop proves it), and the plan shows
-how many are built and how many proven. Junior marks work as it proceeds; Senior
+how many are built and how many proven. Each item shows its status in words
+beside an icon, under a short legend of the statuses shown: Not started,
+Waiting (for an item it depends on), Working on, Needs you (with the reason),
+Built, Built, tests pass (only from a test run Vibe64 records, never from an
+agent's Checked line) and Proven by review; its State and Checked lines show as
+that status rather than as text. Junior marks work as it proceeds, changing only the marks and each item's State
+and Checked lines; Senior
 can move unsupported claims back and add missing acceptance checks within the
 agreed scope, and can complete the plan only once every item is proven. Saved edits appear live
 in open viewers without resetting their scroll position.

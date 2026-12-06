@@ -925,7 +925,7 @@ test("in Auto, Junior's refused Plan content write goes to no one: it hears how 
   const current = await readWorkPlan(f.context);
   await assert.rejects(plan({ operation: "write", text: `${current.text}\n- [ ] A requirement nobody agreed\n`, ...await revisions() }), (error) => {
     assert.equal(error.code, "vibe64_work_plan_content_senior_only");
-    assert.match(error.message, /^Only Senior can change Plan content\. Junior may change existing checklist ticks only/);
+    assert.match(error.message, /^Only Senior can change Plan content\. Junior may change existing checklist ticks \(- \[ \], - \[~\] or - \[x\]\) and items' State and Checked lines only/);
     assert.match(error.message, /run vibe64-helper plan handoff instead and end your turn: in Auto, Senior makes the change in its own turn right after yours/);
     return true;
   });

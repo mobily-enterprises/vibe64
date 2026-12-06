@@ -5,7 +5,8 @@ import { assistantNextStep } from "../../packages/vibe64-terminals/src/shared/as
 const request = (stage, delivery, fields = {}) => ({ messageId: "workflow", status: "waiting", stage, workflow: true, delivery,
   resolvedMode: "senior", followup: { messageId: "followup" }, assignments: {}, ...fields });
 const plannedPlan = { status: "active", revision: "saved-plan" };
-const implementing = { step: "implementation", item: 2, items: 3, title: "Replies join their thread" };
+const implementing = { step: "implementation", items: 3, built: 1, tested: 0, working: [], ready: [{ item: 2, title: "Replies join their thread" }],
+  blocked: [], waiting: [{ item: 3, title: "Old messages move over" }] };
 const built = { step: "review" };
 // Times as the person reads them, fixed for the test: "13:32" for any time.
 const clock = () => "13:32";
@@ -78,7 +79,7 @@ test("an implementation stopped by its AI account: it waits for an account, then
     interruptions: [{ at: "2026-11-29T13:32:00.000Z", cause: "account", awaitsAccount: "resume" }] });
   const signedOut = next({ request: owner, step: implementing, accountUsable: false });
   assert.equal(signedOut.state, "account");
-  assert.equal(signedOut.headline, "Waits for an AI account: item 2 of 3, Replies join their thread");
+  assert.equal(signedOut.headline, "Waits for an AI account: 1 of 3 built, 0 tested · Replies join their thread");
   assert.equal(signedOut.supporting, "It continues by itself once an AI account you can use is set in AI Accounts.");
   // Go to AI Accounts is the chat's own while the account can't be used; the step offers Stop.
   assert.equal(signedOut.primary, null);
@@ -86,7 +87,7 @@ test("an implementation stopped by its AI account: it waits for an account, then
   assert.equal(signedOut.details, owner.error);
   const back = next({ request: owner, step: implementing });
   assert.deepEqual([back.state, back.headline, back.supporting],
-    ["account-usable", "Stopped at 13:32: item 2 of 3, Replies join their thread", "The AI account can be used again."]);
+    ["account-usable", "Stopped at 13:32: 1 of 3 built, 0 tested · Replies join their thread", "The AI account can be used again."]);
   assert.deepEqual(back.primary, continueAction());
   assert.deepEqual(back.secondary, { kind: "stop", label: "Stop" });
 });
@@ -96,7 +97,7 @@ test("each state says what waits and when it goes on: interrupted, resuming by i
     interruptions: [{ at: "2026-11-29T13:32:00.000Z", cause: "connection" }] });
   const stopped = next({ request: interrupted, step: implementing });
   assert.deepEqual([stopped.state, stopped.headline, stopped.supporting],
-    ["waiting", "Stopped at 13:32: item 2 of 3, Replies join their thread", "The connection to the AI was lost."]);
+    ["waiting", "Stopped at 13:32: 1 of 3 built, 0 tested · Replies join their thread", "The connection to the AI was lost."]);
   assert.equal(stopped.details, "", "its error is its reason, not repeated under Details");
   // Vibe64 resumes it by itself shortly: plain Continue, and the line says when.
   const resuming = next({ request: { ...interrupted, resumeAt: "2026-11-29T13:35:00.000Z" }, step: implementing });
@@ -125,7 +126,7 @@ test("a request waiting for its AI account's usage limit to reset says so and wh
   });
   const soon = assistantNextStep({ clock: dayClock, request: limited, step: implementing });
   assert.deepEqual([soon.state, soon.headline, soon.supporting, soon.primary.label, soon.secondary],
-    ["resuming", "Waits for the usage limit: item 2 of 3, Replies join their thread", "Vibe64 continues it at 15:31, once the limit resets.",
+    ["resuming", "Waits for the usage limit: 1 of 3 built, 0 tested · Replies join their thread", "Vibe64 continues it at 15:31, once the limit resets.",
       "Continue", { kind: "stop", label: "Stop" }]);
   const weekly = assistantNextStep({ clock: dayClock, request: { ...limited, resumeAt: "2026-12-04T08:01:00.000Z" }, step: implementing });
   assert.equal(weekly.supporting, "Vibe64 continues it at Dec 4, 08:01, once the limit resets.");
@@ -133,19 +134,23 @@ test("a request waiting for its AI account's usage limit to reset says so and wh
 
 test("decisions come first: questions, Implement plan, and the full test suite's Yes and No", () => {
   const questions = next({ request: request("implementation", "pending"), step: implementing, questions: 2 });
-  assert.deepEqual([questions.state, questions.headline, questions.primary], ["needs-you", "Needs you: item 2 of 3, Replies join their thread", null]);
+  assert.deepEqual([questions.state, questions.headline, questions.primary], ["needs-you", "Needs you: 1 of 3 built, 0 tested · Replies join their thread", null]);
   assert.match(questions.supporting, /^It asked 2 questions\. Answer below/u);
-  const ready = next({ request: request("planning", "pending", { workPlan: plannedPlan }), step: { ...implementing, item: 1 }, mode: "auto" });
+  const ready = next({ request: request("planning", "pending", { workPlan: plannedPlan }), step: { ...implementing, built: 0 }, mode: "auto" });
   // The headline carries the item count, so the card closed to its one line still says what Implement plan starts.
   assert.deepEqual([ready.state, ready.headline, ready.supporting, ready.primary.label, ready.secondary],
-    ["plan-ready", "Plan ready: item 1 of 3", "Implement plan starts with Replies join their thread.", "Implement plan", { kind: "view-plan", label: "View plan" }]);
+    ["plan-ready", "Plan ready: 3 items", "Implement plan starts Replies join their thread.", "Implement plan", { kind: "view-plan", label: "View plan" }]);
+  // Independent items start together: Implement plan names every ready one, and a plan partly built says how far it is.
+  const together = next({ request: request("planning", "pending", { workPlan: plannedPlan }), mode: "auto",
+    step: { ...implementing, ready: [{ item: 2, title: "Console message" }, { item: 4, title: "Credit grants" }] } });
+  assert.deepEqual([together.headline, together.supporting], ["Plan ready: 1 of 3 built", "Implement plan starts Console message and Credit grants."]);
   // A plan the person hasn't approved, once what answered since has ended or they stopped it: Implement plan, in Auto.
-  const unstarted = { ...implementing, item: 1 };
+  const unstarted = { ...implementing, built: 0 };
   const awaiting = { ...request("implementation", "accepted", { status: "complete", followup: null, planAwaitsApproval: { revision: "saved-plan" } }) };
   for (const [label, saved] of [["answered", awaiting], ["stopped", { ...awaiting, status: "waiting", stopped: true }]]) {
     const card = next({ request: saved, step: unstarted, mode: "auto" });
     assert.deepEqual([card.state, card.supporting, card.primary?.kind, card.primary?.enabled], ["plan-ready",
-      "Implement plan starts with Replies join their thread.", "implement", true], label);
+      "Implement plan starts Replies join their thread.", "implement", true], label);
   }
   // Not while that answer runs, nor in a direct chat (whose approval is a message), nor once the plan is finished.
   assert.notEqual(next({ request: { ...awaiting, status: "working" }, step: unstarted, mode: "auto", busy: "turn" })?.state, "plan-ready");
@@ -193,7 +198,7 @@ test("what runs is a fact whose only action is Stop, and the precedence keeps on
   assert.deepEqual([running.state, running.headline, running.supporting, running.primary, running.secondary],
     ["running", "Plan: Review and Deslop", "", null, { kind: "stop", label: "Stop" }]);
   assert.equal(next({ request: { status: "working", stage: "implementation" }, step: implementing, running: true }).headline,
-    "Plan: implementing item 2 of 3, Replies join their thread");
+    "Plan: 1 of 3 built, 0 tested · working on: Replies join their thread");
   assert.equal(next({ running: true }), null, "a plain chat's answer has the message box's own status");
   const goal = { status: "paused" };
   const owed = request("review", "pending", { followup: { messageId: "f", owed: true } });
@@ -281,11 +286,11 @@ test("a plan the person stopped stays paused through a message they send, while 
   assert.equal(next({ request: { ...message, status: "waiting", delivery: "pending", followup: { messageId: "f" } }, step: built }).state, "waiting");
   assert.equal(next({ request: { ...message, status: "complete" }, step: built, goal: { status: "paused", objective: "Ship" } }).state, "goal");
   // A plan no longer at the step the person stopped (its items reopened) is not paused there.
-  assert.equal(next({ request: message, step: implementing, running: true }).headline, "Plan: implementing item 2 of 3, Replies join their thread");
+  assert.equal(next({ request: message, step: implementing, running: true }).headline, "Plan: 1 of 3 built, 0 tested · working on: Replies join their thread");
   // An item the person stopped: paused until the plan's Continue, while the message's answer runs too.
   const item = next({ request: { ...message, planPaused: { stage: "implementation" } }, step: implementing, running: true, busy: "turn" });
   assert.deepEqual([item.state, item.headline, item.supporting, item.primary, item.secondary], ["paused",
-    "Paused: item 2 of 3, Replies join their thread", "It was stopped. Continue carries it on.",
+    "Paused: 1 of 3 built, 0 tested · Replies join their thread", "It was stopped. Continue carries it on.",
     plansContinue({ enabled: false, waits: "available when this answer ends" }), { kind: "stop", label: "Stop" }]);
 });
 
@@ -314,9 +319,9 @@ test("a stopped request's card names who or what stopped it, and when, never you
 // The card is one row: its headline is cut with an ellipsis on a phone, so the status comes first and a long item
 // title is what is cut, never the word saying what waits or runs ("Item 3 of 6, Threads re…" said nothing).
 test("each waiting card's headline leads with its status, so a long item title is what the one-row card cuts", () => {
-  const long = { step: "implementation", item: 3, items: 6,
-    title: "Threads report: a panel beside the chats that lists every thread, its state and what it waits for, remembered paused" };
-  const work = `item 3 of 6, ${long.title}`;
+  const title = "Threads report: a panel beside the chats that lists every thread, its state and what it waits for, remembered paused";
+  const long = { step: "implementation", items: 6, built: 2, tested: 1, working: [], ready: [{ item: 3, title }], blocked: [], waiting: [] };
+  const work = `2 of 6 built, 1 tested · ${title}`;
   const awaiting = { followup: { messageId: "resume" }, interruptions: [{ at: "2026-11-29T13:32:00.000Z", cause: "account", awaitsAccount: "resume" }] };
   const limited = { resumeAt: "2026-11-30T15:31:00.000Z",
     interruptions: [{ at: "2026-11-30T14:39:10.000Z", cause: "usage-limit", resumedAt: "2026-11-30T14:39:10.000Z" }] };

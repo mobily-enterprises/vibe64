@@ -10,17 +10,19 @@ const plan = (items, status = "active") => ({
 });
 const work = ["- [x] One thread per contact", "- [ ] Replies join their thread", "- [ ] Old messages move over"];
 
-test("a plan's step is read from the plan: its first item not built, its Review and Deslop once every item is built, or completed", () => {
-  assert.deepEqual(workPlanStep(plan(work)), { step: "implementation", item: 2, items: 3, title: "Replies join their thread" });
+test("a plan's step is read from the plan: its items not built, its Review and Deslop once every item is built, or completed", () => {
+  // A plan written without Depends on lines keeps its order: each item depends on every earlier one.
+  assert.deepEqual(workPlanStep(plan(work)), { step: "implementation", items: 3, built: 1, tested: 0, working: [],
+    ready: [{ item: 2, title: "Replies join their thread" }], blocked: [], waiting: [{ item: 3, title: "Old messages move over" }] });
   // A half-ticked item is built: implementation moves to the next one.
   assert.deepEqual(workPlanStep(plan(["- [x] One thread per contact", "- [~] Replies join their thread", "- [ ] Old messages move over"])),
-    { step: "implementation", item: 3, items: 3, title: "Old messages move over" });
+    { step: "implementation", items: 3, built: 2, tested: 0, working: [], ready: [{ item: 3, title: "Old messages move over" }], blocked: [], waiting: [] });
   // Every item built, proven or not: its Review and Deslop.
   assert.deepEqual(workPlanStep(plan(["- [~] One thread per contact", "- [x] Replies join their thread"])), { step: "review" });
   assert.deepEqual(workPlanStep(plan(["- [x] One thread per contact"])), { step: "review" });
   // A Passes heading is ordinary text now: its items are the plan's items like any other.
   assert.deepEqual(workPlanStep(plan(["- [x] One thread per contact", "## Passes", "- [ ] Security pass"])),
-    { step: "implementation", item: 2, items: 2, title: "Security pass" });
+    { step: "implementation", items: 2, built: 1, tested: 0, working: [], ready: [{ item: 2, title: "Security pass" }], blocked: [], waiting: [] });
   assert.deepEqual(workPlanStep(plan(["- [x] One thread per contact"], "completed")), { step: "completed" });
   // A fenced example is not an item, and a plan without items has no step.
   assert.deepEqual(workPlanStep(plan(["```md", "- [ ] literal example", "```", "- [x] One thread per contact"])), { step: "review" });
@@ -28,12 +30,12 @@ test("a plan's step is read from the plan: its first item not built, its Review 
   assert.equal(workPlanStep(null), null);
 });
 
-test("the chat's status line says where the plan is, or that it needs the person, waits to start or is paused", () => {
+test("the chat's status line says how far the plan is, or that it needs the person, waits to start or is paused", () => {
   const implementing = workPlanStep(plan(work));
   const working = { status: "working", stage: "implementation" };
   const waiting = (fields) => ({ status: "waiting", stage: "implementation", ...fields });
-  assert.equal(workPlanStatusLine(implementing), "Plan: implementing item 2 of 3, Replies join their thread");
-  assert.equal(workPlanStatusLine(implementing, { request: working }), "Plan: implementing item 2 of 3, Replies join their thread");
+  assert.equal(workPlanStatusLine(implementing), "Plan: 1 of 3 built, 0 tested · working on: Replies join their thread");
+  assert.equal(workPlanStatusLine(implementing, { request: working }), "Plan: 1 of 3 built, 0 tested · working on: Replies join their thread");
   assert.equal(workPlanStatusLine({ step: "review" }, { request: { status: "working", stage: "review" } }), "Plan: Review and Deslop");
   // Every item built and nothing running its review: it waits for the plan's Continue.
   for (const request of [{ status: "complete", stage: "review" }, { status: "complete", stage: "implementation", mode: "junior" }, null]) {
@@ -48,7 +50,7 @@ test("the chat's status line says where the plan is, or that it needs the person
   assert.equal(workPlanStatusLine(implementing, { request: waiting({ stage: "planning" }) }),
     "Waiting: changing the plan. Send a message to go on");
   assert.equal(workPlanStatusLine(implementing, { request: waiting({ stopped: true }) }),
-    "Paused: item 2 of 3, Replies join their thread. Choose Continue to go on");
+    "Paused: 1 of 3 built, 0 tested · Replies join their thread. Choose Continue to go on");
   assert.equal(workPlanStatusLine({ step: "completed" }, { request: waiting({}) }), "Plan: completed");
   assert.equal(workPlanStatusLine(null, { questions: 2 }), "");
 });
@@ -57,7 +59,7 @@ test("a plan whose next step a planned restart paused says it starts after the r
   const owed = (stage, fields = {}) => ({ status: "waiting", stage, delivery: "pending", followup: { messageId: "followup", owed: true }, ...fields });
   assert.equal(workPlanStatusLine({ step: "review" }, { request: owed("review") }), "Plan: Review and Deslop starts after the restart");
   assert.equal(workPlanStatusLine(workPlanStep(plan(work)), { request: owed("implementation") }),
-    "Plan: item 2 of 3, Replies join their thread, starts after the restart");
+    "Plan: 1 of 3 built, 0 tested · Replies join their thread, starts after the restart");
   // Stopped, it is the person's: paused.
   assert.equal(workPlanStatusLine({ step: "review" }, { request: owed("review", { stopped: true }) }), "Paused: Review and Deslop. Send a message to go on");
   // The plan's Review and Deslop the person stopped goes on only with the plan's Continue.
@@ -73,20 +75,20 @@ test("a plan the person stopped stays paused through their later messages, while
   // Paused at an item: the plan's implementation, and the Review and Deslop that follows it, until the plan's Continue.
   const atItem = { status: "complete", stage: null, planPaused: { stage: "implementation" } };
   assert.equal(workPlanStatusLine(workPlanStep(plan(work)), { request: atItem }),
-    "Paused: item 2 of 3, Replies join their thread. Choose Continue to go on");
+    "Paused: 1 of 3 built, 0 tested · Replies join their thread. Choose Continue to go on");
   assert.equal(workPlanStatusLine({ step: "review" }, { request: atItem }), "Paused: Review and Deslop. Choose Continue to go on");
   // A plan that is no longer at the step the person stopped is not paused there.
   assert.equal(workPlanStatusLine(workPlanStep(plan(work)), { request: { status: "working", stage: "implementation", planPaused: { stage: "review" } } }),
-    "Plan: implementing item 2 of 3, Replies join their thread");
+    "Plan: 1 of 3 built, 0 tested · working on: Replies join their thread");
 });
 
 test("a plan the person hasn't approved has not started: a Stop pauses nothing of it, and the line says it waits for their approval", () => {
   const unstarted = workPlanStep(plan(["- [ ] One thread per contact", "- [ ] Replies join their thread"]));
   const awaiting = { status: "waiting", stage: "implementation", stopped: true, planAwaitsApproval: { revision: "saved-plan" } };
   assert.equal(workPlanPausedStep(awaiting), null, "nothing of the plan is paused");
-  assert.equal(workPlanStatusLine(unstarted, { request: awaiting }), "Plan ready: approve it to start item 1 of 2, One thread per contact");
+  assert.equal(workPlanStatusLine(unstarted, { request: awaiting }), "Plan ready: approve it to start One thread per contact");
   assert.equal(workPlanStatusLine(unstarted, { request: { ...awaiting, stopped: false, status: "complete" } }),
-    "Plan ready: approve it to start item 1 of 2, One thread per contact");
+    "Plan ready: approve it to start One thread per contact");
   // Auto's planning request that saved it holds it unapproved too; the approval, and a turn that worked it, end that.
   const planning = { mode: "auto", stage: "planning", status: "waiting", delivery: "accepted", workPlan: { status: "active", revision: "saved-plan" } };
   assert.deepEqual([workPlanAwaitsApproval(planning), workPlanAwaitsApproval({ ...planning, mode: "senior" }),
@@ -100,15 +102,15 @@ test("a waiting plan's line names what waits and never an action: the chat's nex
   // Seen on 25 Nov 2026: the plan's implementation paused while the assistant answered a question; the line said
   // "Plan: paused, Continue to resume" above a greyed-out Continue implementation. The line names no action now.
   assert.equal(workPlanStatusLine(implementing, { request: waiting }),
-    "Waiting: item 2 of 3, Replies join their thread. Send a message to go on");
+    "Waiting: 1 of 3 built, 0 tested · Replies join their thread. Send a message to go on");
   assert.equal(workPlanStatusLine({ step: "review" }, { request: { ...waiting, stage: "review" } }), "Waiting: Review and Deslop. Send a message to go on");
   assert.equal(workPlanStatusLine(implementing, { request: { ...waiting, stopped: true, followup: null } }),
-    "Paused: item 2 of 3, Replies join their thread. Choose Continue to go on");
+    "Paused: 1 of 3 built, 0 tested · Replies join their thread. Choose Continue to go on");
   assert.equal(workPlanStatusLine(workPlanStep(plan(["- [ ] One thread per contact"])), { request: { ...waiting, stage: "planning" } }),
     "Waiting: changing the plan. Send a message to go on");
   // Behind its work, the count follows.
   assert.equal(workPlanStatusLine(implementing, { request: waiting, freshness: { behind: true, changed: "2 files changed since" } }),
-    "Waiting: item 2 of 3, Replies join their thread. Send a message to go on · 2 files changed since the plan's last update");
+    "Waiting: 1 of 3 built, 0 tested · Replies join their thread. Send a message to go on · 2 files changed since the plan's last update");
 });
 
 test("only the person's Stop pauses a plan: one that waits for Continue otherwise says Waiting, and never says whose turn runs", () => {
@@ -118,8 +120,8 @@ test("only the person's Stop pauses a plan: one that waits for Continue otherwis
   // in the notice's Details); a message the person sends replaces a waiting request or joins the running turn, so the
   // turn running beside it was never a request of theirs.
   const title = "Referee green; statement sizes and memory measured before and after; browser part timed once on the test machine.";
-  const step = { step: "implementation", item: 6, items: 14, title };
-  const named = "item 6 of 14, Referee green; statement sizes and memory measured before and after; browser part timed once on the test machine";
+  const step = { step: "implementation", items: 14, built: 5, tested: 0, working: [], ready: [{ item: 6, title }], blocked: [], waiting: [] };
+  const named = "5 of 14 built, 0 tested · Referee green; statement sizes and memory measured before and after; browser part timed once on the test machine";
   const waiting = { status: "waiting", stage: "implementation", delivery: "pending", followup: { messageId: "followup" },
     error: "The turn ended without a confirmed workflow outcome. Resume the retained stage to finish it." };
   assert.equal(workPlanStatusLine(step, { request: waiting }), `Waiting: ${named}. Send a message to go on`);
@@ -129,17 +131,17 @@ test("only the person's Stop pauses a plan: one that waits for Continue otherwis
 });
 
 test("a title its author ended with a full stop keeps one stop in every line that goes on after it", () => {
-  const item = { step: "implementation", item: 2, items: 3, title: "Replies join their thread. " };
+  const item = { step: "implementation", items: 3, built: 1, tested: 0, working: [], ready: [{ item: 2, title: "Replies join their thread. " }], blocked: [], waiting: [] };
   const owed = { status: "waiting", stage: "implementation", delivery: "pending", followup: { messageId: "followup", owed: true } };
-  assert.equal(workPlanStatusLine(item), "Plan: implementing item 2 of 3, Replies join their thread");
+  assert.equal(workPlanStatusLine(item), "Plan: 1 of 3 built, 0 tested · working on: Replies join their thread");
   assert.equal(workPlanStatusLine(item, { freshness: { behind: true, changed: "2 files changed since" } }),
-    "Plan: implementing item 2 of 3, Replies join their thread · 2 files changed since the plan's last update");
-  assert.equal(workPlanStatusLine(item, { request: owed }), "Plan: item 2 of 3, Replies join their thread, starts after the restart");
+    "Plan: 1 of 3 built, 0 tested · working on: Replies join their thread · 2 files changed since the plan's last update");
+  assert.equal(workPlanStatusLine(item, { request: owed }), "Plan: 1 of 3 built, 0 tested · Replies join their thread, starts after the restart");
   const stopped = { status: "waiting", stage: "implementation", delivery: "pending", followup: { messageId: "followup" }, stopped: true };
-  assert.equal(workPlanStatusLine(item, { request: stopped }), "Paused: item 2 of 3, Replies join their thread. Choose Continue to go on");
+  assert.equal(workPlanStatusLine(item, { request: stopped }), "Paused: 1 of 3 built, 0 tested · Replies join their thread. Choose Continue to go on");
   // A title that ends with its own question or exclamation mark is a sentence already.
-  assert.equal(workPlanStatusLine({ ...item, title: "Why does sign-in fail?" }, { request: { ...owed, followup: { messageId: "followup" } } }),
-    "Waiting: item 2 of 3, Why does sign-in fail? Send a message to go on");
+  assert.equal(workPlanStatusLine({ ...item, ready: [{ item: 2, title: "Why does sign-in fail?" }] }, { request: { ...owed, followup: { messageId: "followup" } } }),
+    "Waiting: 1 of 3 built, 0 tested · Why does sign-in fail? Send a message to go on");
 });
 
 test("a plan behind its work never looks current: it says when it was last updated and how many files changed since", () => {
@@ -160,11 +162,11 @@ test("a plan behind its work never looks current: it says when it was last updat
   assert.equal(workPlanFreshness(current({ status: "completed" }), now), null);
   assert.equal(workPlanFreshness(null, now), null);
   // The status line, which the person reads first, adds the facts while files changed since; a current plan's line is unchanged.
-  const implementing = { step: "implementation", item: 1, items: 10, title: "Store threads" };
+  const implementing = { step: "implementation", items: 10, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Store threads" }], blocked: [], waiting: [] };
   assert.equal(workPlanStatusLine(implementing, { freshness: workPlanFreshness(current({ changedSince: { files: 12, more: false } }), now) }),
-    "Plan: implementing item 1 of 10, Store threads · 12 files changed since the plan's last update");
+    "Plan: 0 of 10 built, 0 tested · working on: Store threads · 12 files changed since the plan's last update");
   assert.equal(workPlanStatusLine(implementing, { freshness: workPlanFreshness(current({ changedSince: { files: 0, more: false } }), now) }),
-    "Plan: implementing item 1 of 10, Store threads");
+    "Plan: 0 of 10 built, 0 tested · working on: Store threads");
   assert.equal(workPlanStatusLine({ step: "completed" }, { freshness: workPlanFreshness(current({ changedSince: { files: 3 } }), now) }),
     "Plan: completed");
 });

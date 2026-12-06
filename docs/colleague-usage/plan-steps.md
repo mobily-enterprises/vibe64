@@ -1,7 +1,7 @@
 # Follow a plan's steps
 
 Once you approve a plan in a session's Main chat, it runs through its steps on
-its own, and the next step above the message box says where it is. To read the plan
+its own, and the next step above the message box says how far it is. To read the plan
 itself, its progress and its history, see [View a plan and its
 history](plans.md).
 
@@ -16,11 +16,15 @@ A plan has no list of passes, and no pass runs after it: run passes from
 - **Implementation**: the plan stays here until every item is built (`- [~]`).
   The implementer works independent items at the same time (as parallel
   helpers or subagents), and works items one after another only when one
-  depends on another or they share files, a database or a Preview. It
+  depends on another or they share files, a database or a Preview. Each turn
+  starts every ready item together (every item it depends on is built) and
+  marks it **Working on**; an item that needs you shows **Needs you** with the
+  reason and holds back only the items that depend on it. It
   runs each item's own focused checks, never the full test suite: no step of a
   plan runs it. Its turn reports the plan finished once every item is built
   (a handoff, or Senior's own complete), and Vibe64 refuses that report while
-  an item is still not built, naming the item. When the plan changes during
+  an item is still not built, naming each one. It also refuses a turn's
+  report when the turn changed files and moved no item. When the plan changes during
   Implementation, because the implementer hands an item to Senior to correct,
   you ask for a change, or Senior corrects one, the chat says **Senior is
   changing the plan. Implementation continues once the change is saved.**,
@@ -59,7 +63,7 @@ the Review and Deslop of a built plan (every item built, nothing waiting).
 
 ### The next step above the message box
 
-While a plan is open, one card above the message box says where it is, read
+While a plan is open, one card above the message box says how far it is, read
 from the plan itself each time it changes. When something waits, the card says
 what waits and why, and offers the one action that carries it on. It has at
 most one filled button, and that button is **Continue** wherever work waits to
@@ -68,8 +72,8 @@ go on. It is the only **Continue** in the chat: the Passes list and the
 
 The card is one row: its icon, its headline, **More** and its actions. The
 headline never wraps, so a long item never takes over the chat's height: where
-it runs out of room it ends in "…", as in **Plan: implementing item 3 of 6, On
-a computer: a panel beside the …**. It starts with what waits or runs
+it runs out of room it ends in "…", as in **Plan: 2 of 6 built, 0 tested ·
+working on: On a computer: a panel beside the …**. It starts with what waits or runs
 (**Paused:**, **Stopped at 13:32:**, **Needs you:**), so the cut never takes
 that. To read the whole line (the item's full
 title and any **· 17 files changed since the plan's last update**), point at
@@ -86,18 +90,18 @@ step changes. An action's error stays in view on the row, cut to one line, and
 
 | The card says | Its actions | When |
 |---|---|---|
-| **Plan: implementing item 2 of 6, Replies join their thread** | none | Item 2 is the first one not built yet |
+| **Plan: 1 of 6 built, 0 tested · working on: Replies join their thread and Credit grants · blocked: Storage bucket** | none | How far the plan is: how many items are built, how many a test run Vibe64 recorded passed, every item being worked on (or ready to start) and every item that needs you. Titles show as plain words, without Markdown |
 | **Plan: Review and Deslop** | **Stop** | Every item is built and the plan's Review and Deslop runs |
 | **Plan built: ready for Review and Deslop** and **Continue starts it.** | **Continue** | Every item is built and nothing runs or waits for the plan: the request that built the plan ended without reporting it finished, or a new message replaced it. **Continue** starts the Review and Deslop on Senior (a **Custom** chat's on its Custom model). During a goal, in a lesson or in Fix it with AI it isn't offered |
 | **After the restart: Review and Deslop** and **It starts by itself.** | **Don't start it** | A planned restart paused the plan's next step (here its Review and Deslop; also an item): it starts by itself once the restart is over (see [Auto workflow](auto-workflow.md)). **Don't start it** keeps it from starting |
-| **Needs you: item 2 of 6, Replies join their thread** and **It asked 2 questions. Answer below; your reply goes back to it.** | **Stop**, while the work waits for your reply | The chat waits for your answers; your reply moves the plan on. **Stop** ends the waiting work instead of answering it, and **Continue** then carries it on |
-| **Paused: item 2 of 6, Replies join their thread** and **Stopped by Ana at 14:03. Continue carries it on, or send a message to do something else.** | **Continue** | Someone pressed **Stop**. The card names who stopped it, by their display name (never an email; **Stopped by someone** when they have none), and when, on your own clock; **Stopped by the application** when no person did. The card names what is paused: the item, **Review and Deslop** or **changing the plan** |
-| **Paused: Review and Deslop** (or **Paused: item 2 of 6, Replies join their thread**) and **Stopped by Ana at 14:03. Continue carries it on.** | **Continue** | Someone stopped the plan's Review and Deslop, or one of its items, and then sent a message: the message is answered as its own turn, and the plan stays paused until you press **Continue** |
-| **Stopped at 13:32: item 2 of 6, Replies join their thread** and the reason, such as **The connection to the AI was lost.** | **Continue**, **Stop** | Nobody stopped it, but its next step didn't start. It doesn't go on by itself: press **Continue**. **Stop** keeps it from starting |
+| **Needs you: 1 of 6 built, 0 tested · Replies join their thread** and **It asked 2 questions. Answer below; your reply goes back to it.** | **Stop**, while the work waits for your reply | The chat waits for your answers; your reply moves the plan on. **Stop** ends the waiting work instead of answering it, and **Continue** then carries it on |
+| **Paused: 1 of 6 built, 0 tested · Replies join their thread** and **Stopped by Ana at 14:03. Continue carries it on, or send a message to do something else.** | **Continue** | Someone pressed **Stop**. The card names who stopped it, by their display name (never an email; **Stopped by someone** when they have none), and when, on your own clock; **Stopped by the application** when no person did. The card names what is paused: the item, **Review and Deslop** or **changing the plan** |
+| **Paused: Review and Deslop** (or **Paused: 1 of 6 built, 0 tested · Replies join their thread**) and **Stopped by Ana at 14:03. Continue carries it on.** | **Continue** | Someone stopped the plan's Review and Deslop, or one of its items, and then sent a message: the message is answered as its own turn, and the plan stays paused until you press **Continue** |
+| **Stopped at 13:32: 1 of 6 built, 0 tested · Replies join their thread** and the reason, such as **The connection to the AI was lost.** | **Continue**, **Stop** | Nobody stopped it, but its next step didn't start. It doesn't go on by itself: press **Continue**. **Stop** keeps it from starting |
 | **Stopped: …** and **Vibe64 continues it at 13:35.** | **Continue**, **Stop** | Vibe64 continues it by itself at that time; **Continue** does it now |
 | **Waits for an AI account: …** and **It continues by itself once an AI account you can use is set in AI Accounts.** | **Stop** | The AI account stopped it; see [Coding agent recovery](coding-agent-recovery.md#when-a-turn-is-interrupted) |
-| **Did the AI get item 2 of 6, Replies join their thread?** | **Check delivery** | Vibe64 couldn't confirm the AI got the step; **Check delivery** asks again without sending it twice |
-| **Plan ready: item 1 of 6** and **Implement plan starts with Replies join their thread.** | **Implement plan**, **View plan** | Senior made the plan; it waits for your go-ahead, also after other messages you send meanwhile, or an answer you stop: nothing implements it before you approve it |
+| **Did the AI get 1 of 6 built, 0 tested · Replies join their thread?** | **Check delivery** | Vibe64 couldn't confirm the AI got the step; **Check delivery** asks again without sending it twice |
+| **Plan ready: 6 items** and **Implement plan starts Replies join their thread and Credit grants.** (every item ready to start) | **Implement plan**, **View plan** | Senior made the plan; it waits for your go-ahead, also after other messages you send meanwhile, or an answer you stop: nothing implements it before you approve it |
 | **Run the full test suite?** and **The plan is finished. Yes runs the whole suite once.** | **Yes**, **No** | The plan is finished and saved; see [The full test suite](full-test-suite.md) |
 | **Plan finished** | none | The plan is completed and not yet archived |
 
@@ -125,9 +129,9 @@ Colleague to continue that session's plan, which it does only when you ask). A
 message you send meanwhile, whatever it asks, is answered as its own turn, and
 its AI is told the plan stays paused: when its turn ends Vibe64 builds no item
 and starts no review by itself, and the card still says **Paused: Review and
-Deslop** (or the item, such as **Paused: item 2 of 6, Replies join their
-thread**) with **Continue**. **Continue** at a paused item goes on with the
-plan's implementation from its first item not yet built; the chat shows
+Deslop** (or the items, such as **Paused: 1 of 6 built, 0 tested · Replies
+join their thread**) with **Continue**. **Continue** at a paused item goes on
+with the plan's implementation, every ready item together; the chat shows
 **Continue implementing the plan.** A server restart, a reload or reconnecting
 does not continue it either.
 
@@ -140,7 +144,8 @@ turn works the plan. Waits you did not cause (an AI account's usage limit or
 sign-out, an interrupted turn) keep going on as described above.
 
 The card updates as items are ticked. While files changed since the AI last
-brought the plan up to date, it adds that count, such as **Plan: implementing
-item 1 of 10, Store threads · 12 files changed since the plan's last update**:
+brought the plan up to date, it adds that count, such as **Plan: 0 of 10
+built, 0 tested · working on: Store threads · 12 files changed since the
+plan's last update**:
 a plan behind its work never looks current. A plan with no checklist items
 shows no card for the plan.

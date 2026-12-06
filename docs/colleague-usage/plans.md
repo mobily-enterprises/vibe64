@@ -82,18 +82,27 @@ The icon remains available after completion and when only archived plans remain.
 When there is no current plan, the icon opens **History** directly.
 There is no icon when the session has neither a current plan nor history.
 
-### Checklist marks
+### Checklist marks and item statuses
 
-Each checklist item shows one of three boxes, so you can watch the plan fill in
-as items get built instead of waiting for the end:
+Each checklist item shows its status in words beside an icon, so you can watch
+the plan fill in as items get built instead of waiting for the end. A short
+legend above the items says what each status shown means.
 
-| Box | In the plan text | Meaning | When the AI sets it |
-|---|---|---|---|
-| Empty (**Not done yet**) | `- [ ]` | Not done yet | — |
-| A dash in a filled box, the indeterminate checkbox (**Built, not yet proven**) | `- [~]` | Built: implemented, and its own focused checks pass | As soon as that item is implemented |
-| Ticked (**Proven**) | `- [x]` | Proven by the plan's Review and Deslop | When the review proves it: its reading of the changes and their focused tests, or the proof the plan states |
+| Status | In the plan text | Meaning |
+|---|---|---|
+| **Not started** | `- [ ]` | Not built yet, and every item it depends on is built: it starts with the next implementing turn |
+| **Waiting** | `- [ ]` | Not built yet; it waits for an item it depends on |
+| **Working on** | `- [ ]` with `  State: working` under it | Being worked on now; several items can be, when they are independent |
+| **Needs you** · and the reason | `- [ ]` with `  State: blocked: <why>` under it | Waits for your answer or action (binding a storage bucket, say). It holds back only the items that depend on it |
+| **Built** | `- [~]` | Built: implemented, and its own focused checks pass. The AI sets it as soon as the item is implemented |
+| **Built, tests pass** | `- [~]` | Built, and a test run Vibe64 itself recorded passed. A line the AI writes (`  Checked: …`) never shows it |
+| **Proven by review** | `- [x]` | Proven by the plan's Review and Deslop: its reading of the changes and their focused tests, or the proof the plan states |
 
-A screen reader reads each box's label, shown in bold above.
+Each item also names the items it depends on, on a line Senior writes under
+it when making the plan: `  Depends on: none` or `  Depends on: 1, 3` (by
+their numbers in the checklist). An item without one depends on every earlier
+item, so a plan made before this keeps its order. The State and Checked lines
+show as the item's status, not as text.
 
 No item is the full test suite: no step of a plan runs it, and once the plan
 is finished Vibe64 asks you whether to run it (see [Run the full test suite
@@ -117,9 +126,11 @@ the plan's next step once every item is built, Vibe64 saves the work when the
 plan completes, and then asks you about the full test suite itself. When work on one item also builds others (a foundation
 item, say, that the later items use), it walks the whole checklist and
 half-ticks each item that is built, notes in Progress what is only partly built,
-and never holds every tick until the first item is finished. Senior writes a
-foundation that other items build on as its own item, or says so in the item, so
-the marks can move as the work goes.
+and never holds every tick until the first item is finished. Senior splits a
+foundation that other items build on into its own item, so independent items
+can run together. If a turn changed the session's files and moved no item (no
+tick, State or Checked line), Vibe64 refuses its report and tells the AI to
+update the plan first; writing Progress alone doesn't count.
 
 ### When every item is built
 

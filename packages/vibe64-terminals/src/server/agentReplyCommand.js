@@ -3,7 +3,7 @@
 // Claude Code, Codex and OpenCode use it alike. The command line is parsed on the server, so every refusal names what
 // the command takes.
 import { agentControlIdentitySource } from "@local/vibe64-execution/server";
-import { vibe64Error } from "@local/vibe64-core/server/core";
+import { usageError } from "./commandUsageError.js";
 import { STEER_REPLY_MAX_CHARACTERS, recordSteerReply } from "./steerReplies.js";
 
 const REPLY_USAGE = [
@@ -16,7 +16,6 @@ const REPLY_USAGE = [
   "while you were working, or already has your reply, is refused: answer it in your message to the person instead."
 ].join("\n");
 
-const usageError = (message, code) => vibe64Error(message, code, { status: 400 });
 
 /**
  * The command line as `{ to, text }`: the words after the options, joined by spaces.

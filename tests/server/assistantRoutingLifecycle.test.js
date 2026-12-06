@@ -542,7 +542,9 @@ test("steering does not classify, and an unfinished goal rejects Auto", async (t
   f.agent.sessionState = async () => ({ turn: { active: true } });
   await f.service.send("session-1", { ...request, submissionKind: "steer" }, f.context);
   assert.equal(f.helperCalls(), 0);
-  assert.equal(f.sends[0].input.message, request.message);
+  // The steer reaches the AI with its reply line; the chat keeps the typed words.
+  assert.ok(f.sends[0].input.message.startsWith(`${request.message}\n\n[Vibe64: answer this message now with \`vibe64-helper reply --to request-1`));
+  assert.equal(f.sends[0].input.displayMessage, request.message);
   f.agent.sessionState = async () => ({ turn: { active: false } });
   f.agent.readGoal = async () => ({ goal: { status: "active" } });
   await assert.rejects(f.service.send("session-1", { ...request, messageId: "next" }, f.context), /before working on a goal/);

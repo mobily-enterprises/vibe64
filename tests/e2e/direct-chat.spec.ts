@@ -3238,7 +3238,7 @@ for (const viewport of [{ width: 360, phone: true }, { width: 1280, phone: false
         const release = Promise.withResolvers<void>();
         try {
           const title = "Threads report: a panel beside the chats with a tab per open app, resizable and remembered";
-          await routePlan(page, session.sessionId, { step: "implementation", item: 3, items: 6, title });
+          await routePlan(page, session.sessionId, { step: "implementation", items: 6, built: 2, tested: 0, working: [], ready: [{ item: 3, title }], blocked: [], waiting: [] });
           // Waiting: item 3 stopped when Claude signed out, and Claude is signed in again.
           const waiting = { schemaVersion: 8, messageId: "plan-request", mode: "senior", resolvedMode: "senior", status: "waiting",
             delivery: "pending", stage: "implementation", workflow: true, planInvolved: true, input: { message: "Implement the plan." },
@@ -3255,7 +3255,7 @@ for (const viewport of [{ width: 360, phone: true }, { width: 1280, phone: false
           await page.goto(`${server.url}${DEVELOPMENT_PATH}`);
           await expect(page.getByLabel("Message AI assistant")).toBeVisible();
           const card = page.getByTestId("vibe64-next-step");
-          await expect(card.locator(".vibe64-next-step__headline")).toHaveText(/^Stopped at \d\d:\d\d: item 3 of 6, Threads report: /u);
+          await expect(card.locator(".vibe64-next-step__headline")).toHaveText(/^Stopped at \d\d:\d\d: 2 of 6 built, 0 tested · Threads report: /u);
           await expectOneRow(card);
           await expect(card.getByText("The AI account can be used again.", { exact: true })).toBeHidden();
           const continueButton = card.getByRole("button", { name: "Continue", exact: true });
@@ -3284,7 +3284,7 @@ for (const viewport of [{ width: 360, phone: true }, { width: 1280, phone: false
             error: "Paused at your request." };
           session.metadata.assistant_routing_request = JSON.stringify(stopped);
           await page.reload();
-          await expect(card.locator(".vibe64-next-step__headline")).toHaveText(/^Paused: item 3 of 6, Threads report: /u);
+          await expect(card.locator(".vibe64-next-step__headline")).toHaveText(/^Paused: 2 of 6 built, 0 tested · Threads report: /u);
           await expectOneRow(card);
           await expect(card.getByRole("button", { name: "Continue", exact: true })).toBeEnabled();
           await expect(card.getByText(/Continue carries it on/u)).toBeHidden();
@@ -3300,7 +3300,7 @@ for (const viewport of [{ width: 360, phone: true }, { width: 1280, phone: false
             followup: null, interruptions: [], error: "", turnId: "turn-3" });
           session.agentSession.turn = { ...session.agentSession.turn, active: true, id: "turn-3", state: "inProgress" };
           await page.reload();
-          await expect(card.locator(".vibe64-next-step__headline")).toHaveText(/^Plan: implementing item 3 of 6, Threads report/u);
+          await expect(card.locator(".vibe64-next-step__headline")).toHaveText(/^Plan: 2 of 6 built, 0 tested · working on: Threads report/u);
           await expectOneRow(card);
           await expect(card.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -3926,7 +3926,8 @@ for (const width of [390, 1280]) {
         "- [ ] Reply in a thread\n- [ ] Move old messages into threads\n";
       const progressText = "# Progress\n\nImplementation has not started.\n";
       const current = { title: "Contact threads", status: "active", revision: "c".repeat(64), progressRevision: "d".repeat(64),
-        step: { step: "implementation", item: 1, items: 4, title: "Store contact threads" },
+        step: { step: "implementation", items: 4, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Store contact threads" }], blocked: [],
+          waiting: [{ item: 2, title: "List a contact's threads" }, { item: 3, title: "Reply in a thread" }, { item: 4, title: "Move old messages into threads" }] },
         updatedAt: new Date(Date.now() - 47 * 60_000).toISOString(), updatedHow: "updated", changedSince: { files: 12, more: false } };
       const total = Array.from(text).length + Array.from(progressText).length;
       await routeApiEndpoint(page, `/vibe64/sessions/${session.sessionId}/work-plan`, route => fulfillJson(route, {
@@ -3940,7 +3941,7 @@ for (const width of [390, 1280]) {
       await expect(page.getByText(note, { exact: true })).toHaveCount(1);
       // The chat's next step: where the plan is, and the fact that it is behind.
       await expect(page.getByTestId("vibe64-next-step").locator(".vibe64-next-step__headline"))
-        .toHaveText("Plan: implementing item 1 of 4, Store contact threads · 12 files changed since the plan's last update");
+        .toHaveText("Plan: 0 of 4 built, 0 tested · working on: Store contact threads · 12 files changed since the plan's last update");
       await page.getByRole("button", { name: "View active plan", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Plan and history", exact: true });
       await expect(dialog).toBeVisible();
@@ -3974,7 +3975,7 @@ test("@plan-freshness a question while the plan's last item is still open shows 
       "- [~] Reply in a thread\n- [ ] Move old messages into threads\n";
     const progressText = "# Progress\n\nThe migration waits for the contact id.\n";
     const current = { title: "Contact threads", status: "active", revision: "c".repeat(64), progressRevision: "d".repeat(64),
-      step: { step: "implementation", item: 4, items: 4, title: "Move old messages into threads" },
+      step: { step: "implementation", items: 4, built: 3, tested: 0, working: [], ready: [{ item: 4, title: "Move old messages into threads" }], blocked: [], waiting: [] },
       updatedAt: new Date().toISOString(), updatedHow: "updated", changedSince: { files: 0, more: false } };
     const total = Array.from(text).length + Array.from(progressText).length;
     await routeApiEndpoint(page, `/vibe64/sessions/${session.sessionId}/work-plan`, route => fulfillJson(route, {
@@ -3987,7 +3988,7 @@ test("@plan-freshness a question while the plan's last item is still open shows 
     const card = page.getByTestId("vibe64-next-step");
     await expect(card.locator(".vibe64-next-step__headline")).toHaveText("The assistant needs you");
     await expect(card).toContainText("It asked 1 question. Answer below; your reply goes back to it.");
-    await expect(card).not.toContainText("implementing");
+    await expect(card).not.toContainText("working on");
     await expect(card.getByRole("button")).toHaveCount(0);
     expect(server.state.messages).toEqual([]);
   } finally {

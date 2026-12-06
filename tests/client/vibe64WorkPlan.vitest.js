@@ -14,7 +14,6 @@ import WorkPlanSections from "../../src/components/studio/vibe64-session/Vibe64W
 import DeepRunParts from "../../src/components/studio/vibe64-session/Vibe64DeepRunParts.vue";
 import { VIBE64_ASSISTANT_VIEWER_KEY, VIBE64_COLLEAGUE_PLAN_KEY } from "../../src/lib/vibe64AssistantHost.js";
 import { parseWorkPlanLines, workPlanStatusLine } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
-import { parseLongTextReviewBlocks } from "@jskit-ai/assistant-core/shared/conversation";
 
 let app;
 afterEach(() => { app?.unmount(); mocks.request.mockReset(); mocks.report.mockReset(); });
@@ -58,10 +57,10 @@ it("keeps the document open while live ticks and unticks arrive, and keeps compl
 });
 
 it("exposes the current plan's step from its summary read, for the chat's status line, as the plan changes", async () => {
-  const implementing = { step: "implementation", item: 1, items: 1, title: "Prove privacy" };
+  const implementing = { step: "implementation", items: 1, built: 0, tested: 0, working: [{ item: 1, title: "Prove privacy" }], ready: [], blocked: [], waiting: [] };
   const f = mount({ ...active, current: { status: "active", step: implementing } });
   expect(f.exposed().step).toEqual(implementing);
-  expect(workPlanStatusLine(f.exposed().step)).toBe("Plan: implementing item 1 of 1, Prove privacy");
+  expect(workPlanStatusLine(f.exposed().step)).toBe("Plan: 0 of 1 built, 0 tested · working on: Prove privacy");
   mocks.resource.data.value = { ...active, current: { status: "active", step: { step: "review" } } };
   await nextTick();
   expect(workPlanStatusLine(f.exposed().step)).toBe("Plan: built, ready for Review and Deslop");
@@ -74,13 +73,13 @@ it("exposes the current plan's step from its summary read, for the chat's status
 it("exposes how current the plan is from its summary's facts, for the dialog and the status line, as the clock and the plan move", async () => {
   vi.useFakeTimers({ now: Date.parse("2026-11-24T12:00:00Z") });
   try {
-    const step = { step: "implementation", item: 1, items: 1, title: "Prove privacy" };
+    const step = { step: "implementation", items: 1, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Prove privacy" }], blocked: [], waiting: [] };
     const behind = { status: "active", step, updatedAt: "2026-11-24T11:13:00Z", updatedHow: "updated", changedSince: { files: 12, more: false } };
     const f = mount({ ...active, current: behind });
     expect(f.exposed().freshness).toEqual({ text: "Updated 47 min ago · 12 files changed since", updated: "Updated 47 min ago",
       changed: "12 files changed since", behind: true });
     expect(workPlanStatusLine(f.exposed().step, { freshness: f.exposed().freshness }))
-      .toBe("Plan: implementing item 1 of 1, Prove privacy · 12 files changed since the plan's last update");
+      .toBe("Plan: 0 of 1 built, 0 tested · working on: Prove privacy · 12 files changed since the plan's last update");
     vi.advanceTimersByTime(60_000);
     await nextTick();
     expect(f.exposed().freshness.updated).toBe("Updated 48 min ago");
@@ -90,7 +89,7 @@ it("exposes how current the plan is from its summary's facts, for the dialog and
     await nextTick();
     expect(f.exposed().freshness).toEqual({ text: "Checked just now · no files changed since", updated: "Checked just now",
       changed: "no files changed since", behind: false });
-    expect(workPlanStatusLine(f.exposed().step, { freshness: f.exposed().freshness })).toBe("Plan: implementing item 1 of 1, Prove privacy");
+    expect(workPlanStatusLine(f.exposed().step, { freshness: f.exposed().freshness })).toBe("Plan: 0 of 1 built, 0 tested · working on: Prove privacy");
     // A plan read without the facts (an older server) or not active shows none.
     mocks.resource.data.value = { ...active, current: { status: "active", step } };
     await nextTick();
@@ -413,21 +412,42 @@ it("shows a half-ticked item as built but not yet proven, and counts built and p
   expect(f.state().planRequirements).toBe("2 built · 2 proven of 3 requirements");
 });
 
-it("renders each checklist mark as its own state: a built item is an indeterminate checkbox", async () => {
-  const sections = [["Email the report", false, false], ["Export the report", false, true], ["Prove privacy", true, true]]
-    .map(([text, checked, built]) => ({ technical: false, checked, built, blocks: parseLongTextReviewBlocks(text) }));
-  const html = await renderToString(createSSRApp(WorkPlanSections, { sections }));
-  const marks = html.match(/<input[^>]*>/gu);
-  expect(marks).toHaveLength(3);
-  expect(marks[0]).toContain('aria-label="Not done yet"');
-  expect(marks[0]).not.toMatch(/ checked|indeterminate="true"/u);
-  expect(marks[1]).toContain('aria-label="Built, not yet proven"');
-  expect(marks[1]).toContain('indeterminate="true"');
-  expect(marks[1]).not.toMatch(/ checked/u);
-  expect(marks[2]).toContain('aria-label="Proven"');
-  expect(marks[2]).toMatch(/ checked/u);
-  expect(marks[2]).not.toContain('indeterminate="true"');
-  expect(html).toContain("Export the report");
+it("shows each item's status in words beside an icon, never a bare checkbox, under a short legend of the statuses shown", async () => {
+  const text = "Status: active\n# Shop launch\n- [ ] Console message\n  Depends on: none\n  State: working\n" +
+    "- [~] Credit grants\n  Depends on: none\n- [~] Upload avatars\n  Depends on: none\n  Checked: npm test -- tests/server/avatars.test.js, 6 pass\n" +
+    "- [x] Signup form\n  Depends on: none\n- [ ] Storage bucket\n  Depends on: none\n  State: blocked: the owner binds a bucket\n" +
+    "- [ ] Export\n  Depends on: 5\n- [ ] Receipts\n  Depends on: none\n";
+  const f = mount({ ...active, text, built: 3, checked: 1, total: 7 });
+  const items = f.state().sections.filter((row) => row.status);
+  expect(items.map((row) => [row.status, row.detail])).toEqual([["working", ""], ["built", ""],
+    ["built", ""], ["proven", ""], ["blocked", "the owner binds a bucket"], ["waiting", ""], ["ready", ""]]);
+  // The State and Checked lines show as the item's status, not as text of their own.
+  expect(JSON.stringify(f.state().sections)).not.toMatch(/State: |Checked: /u);
+  const page = createSSRApp(WorkPlanSections, { sections: f.state().sections, legend: true });
+  page.use(createVuetify({ ssr: true }));
+  const html = (await renderToString(page)).replace(/<!--[\s\S]*?-->/gu, "").replaceAll("&#39;", "'");
+  expect(html).not.toContain("<input");
+  const statuses = [...html.matchAll(/data-testid="vibe64-plan-item-status"[^>]*>([^<]*)</gu)].map((match) => match[1].replace(/\s+/gu, " ").trim());
+  // An agent's Checked line is its word: only a test run Vibe64 records shows Built, tests pass.
+  expect(statuses).toEqual(["Working on", "Built", "Built", "Proven by review",
+    "Needs you · the owner binds a bucket", "Waiting", "Not started"]);
+  expect(html).toContain('aria-label="Item statuses"');
+  expect(html).not.toContain("Built, tests pass");
+  for (const entry of ["Working on</span>: being worked on now", "Built</span>: the code is written",
+    "Proven by review</span>: the plan's Review and Deslop proved it", "Needs you</span>: waits for your answer or action"]) {
+    expect(html).toContain(entry);
+  }
+});
+
+it("an item the agent marks working on shows as Working on in the view as soon as the plan changes", async () => {
+  const f = mount(active);
+  expect(f.state().sections.filter((row) => row.status).map((row) => row.status)).toEqual(["ready"]);
+  mocks.resource.data.value = { ...active, text: active.text.replace("- [ ] Prove privacy", "- [ ] Prove privacy\n  State: working") };
+  await nextTick();
+  expect(f.state().sections.filter((row) => row.status).map((row) => row.status)).toEqual(["working"]);
+  const page = createSSRApp(WorkPlanSections, { sections: f.state().sections });
+  page.use(createVuetify({ ssr: true }));
+  expect(await renderToString(page)).toMatch(/data-status="working"[\s\S]*Working on/u);
 });
 
 it("names the plan files Vibe64 cannot use above History, which still lists every other archived plan", () => {

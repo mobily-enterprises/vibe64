@@ -92,9 +92,14 @@ test("Junior updates verified checklist ticks without changing scope or completi
     partial.replace("Keep account isolation.", "Bypass account isolation."),
     partial.replace("[ ] Example only", "[x] Example only")
   ]) {
-    await assert.rejects(f.change("write", "junior", { text: changed }), /existing checklist ticks only/);
+    await assert.rejects(f.change("write", "junior", { text: changed }), /existing checklist ticks \(- \[ \], - \[~\] or - \[x\]\) and items' State and Checked lines only/);
     assert.equal((await readWorkPlan(f.context)).revision, updated.revision);
   }
+  // Junior records where each item is, under it: working on it, blocked on the person, or the check that proved it.
+  const marked = partial.replace("- [x] Save the supervisor", "- [x] Save the supervisor\n  Checked: npm test -- tests/server/supervisor.test.js, 3 pass")
+    .replace("- [ ] Prove access restrictions", "- [ ] Prove access restrictions\n  State: working");
+  assert.equal((await f.change("write", "junior", { text: marked })).text.includes("  State: working"), true);
+  await f.change("write", "junior", { text: partial });
   const allChecked = partial.replace("[ ] Prove", "[X] Prove").replace("[ ] Nested", "[x] Nested").replace("[ ] Final", "[x] Final");
   const verified = await f.change("write", "junior", { text: allChecked });
   assert.equal(verified.checked, 4);
@@ -144,7 +149,7 @@ test("Junior moves existing checklist items among not done, built and proven, an
     text.replace("[ ] Example only", "[~] Example only"),
     text.replace("Keep account isolation.", "- [~] Keep account isolation.")
   ]) {
-    await assert.rejects(f.change("write", "junior", { text: changed }), /existing checklist ticks only/);
+    await assert.rejects(f.change("write", "junior", { text: changed }), /existing checklist ticks \(- \[ \], - \[~\] or - \[x\]\) and items' State and Checked lines only/);
     assert.equal((await readWorkPlan(f.context)).revision, regressed.revision);
   }
   assert.equal((await readWorkPlan(f.context)).status, "active");
@@ -213,7 +218,18 @@ test("plan guidance asks for a half tick once an item is built and a full tick o
     assert.match(guidance, /moves back to - \[~\] or - \[ \]/);
     assert.doesNotMatch(guidance, /Leave partial or unverified items unchecked/);
   }
-  assert.match(workPlanInstructions("junior"), /change existing checklist marks among - \[ \], - \[~\] and - \[x\] only/);
+  assert.match(workPlanInstructions("junior"), /change existing checklist marks among - \[ \], - \[~\] and - \[x\], and items' State and Checked lines, only/);
+  for (const role of ["senior", "junior", "review"]) {
+    const guidance = workPlanInstructions(role);
+    // Planning writes every item's dependencies; implementing starts every ready item together and records each item's state.
+    assert.match(guidance, /Under EVERY checklist item write an indented Depends on line/);
+    assert.match(guidance, /' {2}State: working' the moment it starts the item/);
+    assert.match(guidance, /' {2}Checked: <the command or test file, and its result>' once the item's own focused checks pass/);
+    assert.match(guidance, /Implementing a plan starts every ready item together in the same turn/);
+    assert.match(guidance, /A blocked item holds back only the items that depend on it/);
+    assert.match(guidance, /Vibe64 refuses an implementation turn's outcome when the turn changed the session's files and moved no item \(Progress alone moves none\)/);
+    assert.doesNotMatch(guidance, /in the plan's order|Nothing checks the plan at a turn's end/);
+  }
   for (const role of ["senior", "review"]) {
     assert.match(workPlanInstructions(role), /Only the plan's Review and Deslop completes a plan, ONLY when every checklist item is - \[x\]/);
     assert.match(workPlanInstructions(role), /move unsupported or regressed claims back to - \[~\] or - \[ \]/);

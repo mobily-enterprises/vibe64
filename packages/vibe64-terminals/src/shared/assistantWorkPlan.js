@@ -1,9 +1,9 @@
 /**
  * Keep checklist recognition identical in stored progress and the plan viewer.
  * A checklist item carries one of three marks: `[ ]` not done yet, `[~]` built
- * (implemented, and its own focused checks pass) and `[x]` proven by the
- * plan's Review and Deslop. `built` is true for a built or proven item,
- * `checked` only for a proven one.
+ * (implemented; an indented `Checked:` line under it records the focused check
+ * that passed, workPlanItems) and `[x]` proven by the plan's Review and Deslop.
+ * `built` is true for a built or proven item, `checked` only for a proven one.
  */
 function parseWorkPlanLines(text, options = {}) {
   const { markTechnicalDetails = false } = options;
@@ -23,32 +23,205 @@ function parseWorkPlanLines(text, options = {}) {
   });
 }
 
+// An item's own lines, indented under it: the items it needs built first (Senior's), and what the implementing turn
+// records as it goes: its state while it is not built, and the check that proved it once its own checks pass. Its
+// mark says whether it is built.
+const DEPENDS_LINE = /^\s+Depends on:\s*(.*?)\s*$/iu;
+const STATE_LINE = /^\s+State:\s*(.*?)\s*$/iu;
+const CHECKED_LINE = /^\s+Checked:\s*(.*?)\s*$/iu;
+
+// What each item's status reads as, in the plan's view, its legend and its lines: not built yet (ready to start, or
+// waiting for an item it depends on), worked on now, blocked on the person, built (the code is written), built with
+// its tests passing (only from a test run Vibe64 records, never from the plan's text), or proven by the plan's Review
+// and Deslop (- [x]).
+const WORK_PLAN_ITEM_STATUS = Object.freeze({
+  ready: "Not started",
+  waiting: "Waiting",
+  working: "Working on",
+  blocked: "Needs you",
+  built: "Built",
+  tested: "Built, tests pass",
+  proven: "Proven by review"
+});
+
 /**
- * Compare the agreed content while allowing checklist progress and completion.
+ * An item's status, from its mark and its own lines: proven (- [x]), built (- [~]), and, while not built, blocked or
+ * working (its State line), ready (every item it depends on is built) or waiting. Nothing in the plan's text makes an
+ * item "Built, tests pass": its Checked line is the agent's word, not a test run Vibe64 recorded.
+ */
+function itemStatus(entry, items) {
+  if (entry.checked) return "proven";
+  if (entry.built) return "built";
+  if (entry.state) return entry.state;
+  return entry.dependsOn.every((number) => items[number - 1].built) ? "ready" : "waiting";
+}
+
+/**
+ * A plan's checklist items, numbered from 1 as Depends on lines name them, each with the items it depends on, its
+ * State and Checked lines and its status (WORK_PLAN_ITEM_STATUS). An item without a Depends on line depends on every
+ * earlier item, so a plan written before the line keeps its order; "Depends on: none" depends on nothing. A number
+ * that names no other item holds nothing back. An item's own lines follow it, indented, until a line that is not (a
+ * blank line ends nothing). `progressLines` are the indexes of the items' State and Checked lines, which Junior may
+ * change as it changes marks (workPlanScope).
+ * @param {string} text
+ * @returns {{ items: { item: number, title: string, built: boolean, checked: boolean, dependsOn: number[],
+ *   state: "" | "working" | "blocked", reason: string, checkedBy: string,
+ *   status: keyof typeof WORK_PLAN_ITEM_STATUS }[], progressLines: Set<number> }}
+ */
+function workPlanItems(text) {
+  const lines = text.split("\n");
+  const items = [];
+  const progressLines = new Set();
+  let current = null;
+  parseWorkPlanLines(text).forEach((entry, index) => {
+    const line = lines[index];
+    if (entry.checked !== undefined) {
+      current = {
+        item: items.length + 1, title: entry.text, built: entry.built, checked: entry.checked, dependsOn: null, state: "", reason: "", checkedBy: ""
+      };
+      items.push(current);
+      return;
+    }
+    if (!current || !line.trim()) return;
+    if (!/^\s/u.test(line)) {
+      current = null;
+      return;
+    }
+    const depends = DEPENDS_LINE.exec(line);
+    if (depends) {
+      current.dependsOn = /^none\b/iu.test(depends[1]) ? [] : [...depends[1].matchAll(/\d+/gu)].map((number) => Number(number[0]));
+      return;
+    }
+    const checked = CHECKED_LINE.exec(line);
+    if (checked) {
+      progressLines.add(index);
+      current.checkedBy = checked[1];
+      return;
+    }
+    const state = STATE_LINE.exec(line);
+    if (!state) return;
+    progressLines.add(index);
+    const blocked = /^blocked\b[\s:,—-]*(.*)$/iu.exec(state[1]);
+    if (blocked) Object.assign(current, { state: "blocked", reason: blocked[1].trim() });
+    else if (/^working\b/iu.test(state[1])) current.state = "working";
+  });
+  for (const entry of items) {
+    entry.dependsOn = entry.dependsOn === null
+      ? items.slice(0, entry.item - 1).map((earlier) => earlier.item)
+      : entry.dependsOn.filter((number) => number !== entry.item && number >= 1 && number <= items.length);
+  }
+  for (const entry of items) entry.status = itemStatus(entry, items);
+  return { items, progressLines };
+}
+
+/**
+ * What the implementing turn has recorded of each item: its mark, State and Checked lines. Two plans with the same
+ * key have moved no item; anything else in the plan (its wording, Progress) is not part of it.
+ * @param {string} text
+ */
+function workPlanItemsKey(text) {
+  return JSON.stringify(workPlanItems(String(text || "")).items.map((entry) =>
+    [entry.built, entry.checked, entry.state, entry.reason, entry.checkedBy]));
+}
+
+/**
+ * Compare the agreed content while allowing checklist progress and completion: the marks, each item's State and
+ * Checked lines and the plan's completion are the implementing turn's; every other line, Depends on included, is
+ * Senior's.
  * @param {string} text
  */
 function workPlanScope(text) {
   const lines = text.replace(/^Status: completed\r?$/mu, "Status: active").split("\n");
-  return parseWorkPlanLines(lines.join("\n")).map((item, index) =>
-    item.checked === undefined ? lines[index] : lines[index].replace(/^(\s*(?:[-*+]|\d+[.)]) \[)[ xX~]/u, "$1 ")).join("\n");
+  const { progressLines } = workPlanItems(lines.join("\n"));
+  return parseWorkPlanLines(lines.join("\n")).flatMap((item, index) => {
+    if (progressLines.has(index)) return [];
+    return [item.checked === undefined ? lines[index] : lines[index].replace(/^(\s*(?:[-*+]|\d+[.)]) \[)[ xX~]/u, "$1 ")];
+  }).join("\n");
 }
 
 /**
- * Where a plan is, read from the plan itself: implementing its first item not built yet (- [ ]), its Review and Deslop
- * once every item is built, or completed. Null for a plan with no checklist items. Only the plan's Review and Deslop
- * moves it on from its review: the step a plan shows never starts anything by itself.
+ * A title as plain words: its Markdown (emphasis, code, links and images) gone, so a line that shows it never shows
+ * `**`, backticks or a link's address.
+ * @param {string} title
+ */
+function plainTitle(title) {
+  return String(title || "")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, "$1")
+    .replace(/<(https?:[^>\s]+)>/gu, "$1")
+    .replace(/(\*\*|__|~~)(.+?)\1/gu, "$2")
+    .replace(/(^|[^\w*])[*_]([^*_\s](?:[^*_]*[^*_\s])?)[*_](?=$|[^\w*])/gu, "$1$2")
+    .replace(/`+([^`]*)`+/gu, "$1")
+    .replace(/\*\*|`/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+/**
+ * Where a plan is, read from the plan itself: implementing, until every item is built, then its Review and Deslop, or
+ * completed. Null for a plan with no checklist items. While it is implemented it counts its items built and those
+ * whose tests a run Vibe64 recorded passed, and lists its items not built by status (workPlanItems): working, blocked on
+ * the person, ready or waiting. Every ready item starts together (workPlanStartNote), and a blocked item holds back
+ * only the items that depend on it. Titles are plain words. Only the plan's Review and Deslop moves it on from its
+ * review: the step a plan shows never starts anything by itself.
  * @param {{ status?: string, text?: string } | null} plan
- * @returns {{ step: "implementation", item: number, items: number, title: string } | { step: "review" } |
- *   { step: "completed" } | null}
+ * @returns {{ step: "implementation", items: number, built: number, tested: number,
+ *   working: { item: number, title: string }[], ready: { item: number, title: string }[],
+ *   blocked: { item: number, title: string, reason: string }[], waiting: { item: number, title: string }[] } |
+ *   { step: "review" } | { step: "completed" } | null}
  */
 function workPlanStep(plan) {
   if (!plan || typeof plan.text !== "string") return null;
   if (plan.status === "completed") return { step: "completed" };
-  const items = parseWorkPlanLines(plan.text).filter((entry) => entry.checked !== undefined);
+  const { items } = workPlanItems(plan.text);
   if (!items.length) return null;
-  const open = items.findIndex((entry) => !entry.built);
-  if (open >= 0) return { step: "implementation", item: open + 1, items: items.length, title: items[open].text };
-  return { step: "review" };
+  if (items.every((entry) => entry.built)) return { step: "review" };
+  const step = {
+    step: "implementation",
+    items: items.length,
+    built: items.filter((entry) => entry.built).length,
+    tested: items.filter((entry) => entry.status === "tested").length,
+    working: [],
+    ready: [],
+    blocked: [],
+    waiting: []
+  };
+  for (const entry of items.filter((open) => !open.built)) {
+    const named = { item: entry.item, title: plainTitle(entry.title) };
+    step[entry.status].push(entry.status === "blocked" ? { ...named, reason: entry.reason } : named);
+  }
+  return step;
+}
+
+/**
+ * Titles joined as words read them: "A", "A and B", "A, B and C".
+ * @param {string[]} titles
+ */
+function joinedTitles(titles) {
+  return titles.length < 2 ? titles.join("") : `${titles.slice(0, -1).join(", ")} and ${titles.at(-1)}`;
+}
+
+/**
+ * The items an implemented plan is on: those its State lines mark working, otherwise the ready ones its
+ * implementing turn starts together.
+ * @param {{ working: { title: string }[], ready: { title: string }[] }} step
+ */
+const workPlanCurrent = (step) => (step.working.length ? step.working : step.ready);
+
+/**
+ * What the implementing turn starts now, told in its message: every ready item together, as parallel helpers or
+ * subagents, except items that share state, and never held back by a blocked one. Empty when no item is ready.
+ * @param {ReturnType<typeof workPlanStep>} step
+ */
+function workPlanStartNote(step) {
+  if (step?.step !== "implementation" || !step.ready.length) return "";
+  const named = step.ready.map((entry) => `item ${entry.item}, “${entry.title}”`);
+  const list = named.length < 2 ? named[0] : `${named.slice(0, -1).join(", ")}, and ${named.at(-1)}`;
+  const blocked = step.blocked.map((entry) =>
+    ` Item ${entry.item}, “${entry.title}”, is blocked on the person${entry.reason ? ` (${entry.reason})` : ""}: it holds back only the items that depend on it.`);
+  return `Start these plan items now, together: ${list}. Every item they depend on is built. Run them at the same time as ` +
+    "parallel helpers or subagents, except items that share files, a database or test database, or a Preview or browser " +
+    "target, which run one after another. Mark each one State: working with vibe64-helper plan write as you start it, " +
+    `and as items are built start the items they make ready in this same turn.${blocked.join("")}`;
 }
 
 /** "just now", "47 min ago", "3 h ago", "2 days ago". */
@@ -109,27 +282,47 @@ function workPlanStatusLine(step, { questions = 0, request = null, freshness = n
 }
 
 /**
- * A plan's or item's title where words follow it: without the full stop, or spaces, its
+ * A plan's or item's title where words follow it: plain words (plainTitle), without the full stop, or spaces, its
  * author may have ended it with, so what follows keeps one stop ("… on the test machine. Continue …", never
  * "machine.. Continue").
  * @param {string} title
  */
 function workPlanTitleInText(title) {
-  return String(title || "").replace(/[.\s]+$/u, "");
+  return plainTitle(title).replace(/[.\s]+$/u, "");
+}
+
+/**
+ * Titles of a plan's items, in words: "A", "A and B" or "A, B and C".
+ * @param {{ title: string }[]} entries
+ */
+const workPlanTitles = (entries) => joinedTitles(entries.map((entry) => workPlanTitleInText(entry.title)));
+
+/**
+ * An implemented plan's progress and the items it is on, as the person reads them: how many items are built and how
+ * many of those a test run Vibe64 recorded passed, those
+ * being worked on (labelled `working on:` where the line says what runs), and those blocked on the person.
+ * @param {Extract<ReturnType<typeof workPlanStep>, { step: "implementation" }>} step
+ * @param {string} [label]
+ */
+function workPlanProgress(step, label = "") {
+  const current = workPlanTitles(workPlanCurrent(step));
+  const blocked = workPlanTitles(step.blocked);
+  return [`${step.built} of ${step.items} built, ${step.tested} tested`, current && `${label}${current}`, blocked && `blocked: ${blocked}`].filter(Boolean).join(" · ");
 }
 
 // The plan's last step, as the person reads it.
 const REVIEW_NAME = "Review and Deslop";
 
 /**
- * What a plan's step does, in words: the plan's change while a request changes it, the item, or its Review and Deslop.
+ * What a plan's step does, in words: the plan's change while a request changes it, its progress and the items it is
+ * on (workPlanProgress), or its Review and Deslop.
  * @param {ReturnType<typeof workPlanStep>} step
  * @param {{ stage?: string | null } | null} [request]
  */
 function workPlanWork(step, request = null) {
   if (request?.stage === "planning") return "changing the plan";
   if (step.step === "review") return REVIEW_NAME;
-  return `item ${step.item} of ${step.items}, ${workPlanTitleInText(step.title)}`;
+  return workPlanProgress(step);
 }
 
 /**
@@ -189,7 +382,8 @@ function workPlanStepLine(step, { questions, request }) {
   }
   // A plan the person hasn't approved, with nothing running: it starts once they approve it (workPlanAwaitsApproval).
   if (request?.planAwaitsApproval && request.status !== "working" && step.step === "implementation") {
-    return `Plan ready: approve it to start item ${step.item} of ${step.items}, ${workPlanTitleInText(step.title)}`;
+    const ready = workPlanTitles(workPlanCurrent(step));
+    return ready ? `Plan ready: approve it to start ${ready}` : "Plan ready: approve it to start it";
   }
   // The person's Stop paused the plan: only its Continue goes on, never a message, which is answered as its own turn.
   const paused = workPlanPausedStep(request);
@@ -212,11 +406,17 @@ function workPlanStepLine(step, { questions, request }) {
   // The plan's Review and Deslop starts once its implementing turn reports it finished; otherwise the next step's
   // Continue starts it (assistantNextStep).
   if (step.step === "review") return request?.status === "working" ? `Plan: ${REVIEW_NAME}` : `Plan: built, ready for ${REVIEW_NAME}`;
-  return `Plan: implementing item ${step.item} of ${step.items}, ${workPlanTitleInText(step.title)}`;
+  return `Plan: ${workPlanProgress(step, "working on: ")}`;
 }
 
 export {
+  WORK_PLAN_ITEM_STATUS,
   parseWorkPlanLines,
+  workPlanItemsKey,
+  workPlanCurrent,
+  workPlanItems,
+  workPlanStartNote,
+  workPlanTitles,
   workPlanAwaitsApproval,
   workPlanFreshness,
   workPlanPausedAt,

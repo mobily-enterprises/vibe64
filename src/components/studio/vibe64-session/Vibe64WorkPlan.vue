@@ -2,7 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, unref, watch, watchEffect } from "vue";
 import { useShellWebErrorRuntime } from "@jskit-ai/shell-web/client/error";
 import { parseLongTextReviewBlocks } from "@jskit-ai/assistant-core/shared/conversation";
-import { parseWorkPlanLines, workPlanFreshness } from "@local/vibe64-terminals/shared/assistantWorkPlan";
+import { parseWorkPlanLines, workPlanFreshness, workPlanItems } from "@local/vibe64-terminals/shared/assistantWorkPlan";
 import { useEndpointResource } from "@jskit-ai/http-web/client/composables/useEndpointResource";
 import { useRealtimeEvent } from "@jskit-ai/realtime/client/composables/useRealtimeEvent";
 import { getHttpWebClient } from "@jskit-ai/http-web/client/lib/httpClient";
@@ -213,8 +213,12 @@ const sections = computed(() => {
       prose = [];
     }
   };
-  for (const line of parseWorkPlanLines((planDocument.value === "progress" ? plan.value?.progressText : plan.value?.text) || "",
-    { markTechnicalDetails: planDocument.value === "plan" })) {
+  const text = (planDocument.value === "progress" ? plan.value?.progressText : plan.value?.text) || "";
+  // Each item's status (working on, built, built with its tests passing…), read from its mark and the State and Checked
+  // lines under it, which show as its status rather than as text.
+  const { items, progressLines } = workPlanItems(text);
+  let item = 0;
+  for (const [index, line] of parseWorkPlanLines(text, { markTechnicalDetails: planDocument.value === "plan" }).entries()) {
     if (line.technicalDetails) {
       flush();
       technical = true;
@@ -222,8 +226,10 @@ const sections = computed(() => {
     }
     if (line.checked !== undefined) {
       flush();
-      result.push({ technical, checked: line.checked, built: line.built, blocks: parseLongTextReviewBlocks(line.text) });
-    } else if (!/^Status: (active|completed)\s*$/u.test(line.text)) {
+      const { status, reason } = items[item];
+      item += 1;
+      result.push({ technical, checked: line.checked, built: line.built, status, detail: reason, blocks: parseLongTextReviewBlocks(line.text) });
+    } else if (!progressLines.has(index) && !/^Status: (active|completed)\s*$/u.test(line.text)) {
       prose.push(line.text);
     }
   }
@@ -352,7 +358,7 @@ watch(() => props.active, (active) => {
             <v-tab value="progress">Progress</v-tab>
           </v-tabs>
           <p v-if="planDocument === 'progress' && !plan.progressAvailable" class="text-body-medium mb-4">This historical plan has no separate Progress document. Its original evidence remains in Plan.</p>
-          <Vibe64WorkPlanSections :sections="overviewSections" />
+          <Vibe64WorkPlanSections :sections="overviewSections" :legend="planDocument === 'plan'" />
           <v-expansion-panels v-if="technicalSections.length" v-model="technicalPanel" class="mt-4" variant="accordion">
             <v-expansion-panel value="technical" title="Technical details">
               <v-expansion-panel-text>

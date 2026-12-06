@@ -43,8 +43,8 @@ vi.doMock("../../src/components/studio/vibe64-session/Vibe64ComposerDelivery.vue
 } }));
 
 const feedback = { report: vi.fn(() => ({})), dismiss: vi.fn() };
-// A plan whose item 3 of 6 is next, and the same plan built, its Review and Deslop next.
-const BUILDING = { step: "implementation", item: 3, items: 6, title: "Threads report" };
+// A plan with 2 of 6 items built and item 3 next, and the same plan built, its Review and Deslop next.
+const BUILDING = { step: "implementation", items: 6, built: 2, tested: 0, working: [], ready: [{ item: 3, title: "Threads report" }], blocked: [], waiting: [] };
 const BUILT = { step: "review" };
 // The owner's request: item 3 stopped when Claude signed out, and waits for Continue now Claude is back.
 const OWNER = { messageId: "plan-request", status: "waiting", stage: "implementation", workflow: true, delivery: "pending",
@@ -101,7 +101,7 @@ it("shows one Continue for the owner's waiting plan item, and the hints wait", a
   // Seen on 29 Nov 2026: two Continues, on the strip and on the bar under it, for the same waiting step.
   const { html, buttons } = await renderChat({ request: OWNER });
   expect(continues(buttons)).toEqual(["Continue"]);
-  expect(html).toMatch(/Stopped at \d\d:\d\d: item 3 of 6, Threads report/u);
+  expect(html).toMatch(/Stopped at \d\d:\d\d: 2 of 6 built, 0 tested · Threads report/u);
   // Its secondary action stops it starting by itself; the message box offers Send, as nothing runs.
   expect(buttons.filter((label) => label === "Stop")).toHaveLength(1);
   // The prompt hints wait while the step asks for an action, so nothing sits between the conversation and it.

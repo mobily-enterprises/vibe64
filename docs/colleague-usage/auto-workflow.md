@@ -128,8 +128,8 @@ adds a short message after the questions, such as "I'll continue once you've
 answered." The composer and this wait read the same questions: the newest among
 the agent's last ten messages since your latest message. Auto never
 moves to the plan's Review and Deslop, continues or completes past an open question. The next
-step above the message box says what needs you, such as **Needs you: item 2 of 6,
-Replies join their thread** and **It asked you something. Reply below; your
+step above the message box says what needs you, such as **Needs you: 1 of 6 built,
+0 tested · Replies join their thread** and **It asked you something. Reply below; your
 reply goes back to it.**, and offers no **Continue**; reopening the session or
 recovery after a restart sends nothing. Your reply is a new request that Router routes as usual, so answering
 "Yes, fix them" starts implementation, which, for a plan, ends in its Review

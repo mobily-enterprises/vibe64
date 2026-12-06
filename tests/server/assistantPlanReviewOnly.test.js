@@ -56,7 +56,7 @@ test("a finish report while an item is still - [ ] is refused in every mode, and
     await f.service.send("session-1", request, f.context);
     await assert.rejects(reportOutcome(f, "handoff", { involved: true }), (error) => {
       assert.equal(error.code, "vibe64_assistant_workflow_plan_items_open", mode);
-      assert.match(error.message, /item 2 of 3, “Replies join”, is still - \[ \]/u);
+      assert.match(error.message, /1 of 3 are; still - \[ \]: item 2, “Replies join”, and item 3, “Old messages”\./u);
       return true;
     });
     // complete is the finish report only from a Senior implementing its plan; Auto's Junior and a Junior chat never complete.

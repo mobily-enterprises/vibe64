@@ -1,6 +1,6 @@
 import { assistantRoutingRequestCanBeReplaced, assistantRoutingStatusLabel } from "@local/vibe64-runtime/shared/assistantRouting";
 import { WHOLE_CHECKS_QUESTION, assistantAsksWholeChecks, assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
-import { workPlanPausedAt, workPlanStatusLine, workPlanTitleInText, workPlanWork } from "./assistantWorkPlan.js";
+import { workPlanCurrent, workPlanPausedAt, workPlanStatusLine, workPlanTitles, workPlanWork } from "./assistantWorkPlan.js";
 import { TURN_INTERRUPTION_CAUSES, turnInterruptionNamesDay } from "./turnInterruptionText.js";
 import { turnStopSentence } from "./turnStopText.js";
 
@@ -163,7 +163,7 @@ function assistantNextStep({
 } = {}) {
   const options = { busy, pendingAction };
   const own = request ? requestState(request, { mode, selection, busy, pendingAction, step }) : null;
-  // A headline leads with its status ("Paused: item 3 of 6, …"), as the plan's status line does: the card is one row
+  // A headline leads with its status ("Paused: 2 of 6 built, 1 tested · …"), as the plan's status line does: the card is one row
   // whose headline a phone cuts with an ellipsis, so a long title is what is cut, never what waits or runs.
   const work = stepWork(step, request);
   const facts = (state, icon, headline, supporting, next = "") =>
@@ -189,9 +189,13 @@ function assistantNextStep({
     return { ...needsYou, secondary: waits ? STOP : null };
   }
   if (own?.action?.kind === "implement") {
-    // The headline carries what matters, so the card closed to its one line still says it: the item's title is behind More.
-    const at = step?.step === "implementation" ? `: item ${step.item} of ${step.items}` : "";
-    const starts = step?.step === "implementation" ? `Implement plan starts with ${workPlanTitleInText(step.title)}.` : "Implement plan starts it.";
+    // The headline carries what matters, so the card closed to its one line still says it: the items' titles are behind
+    // More. Implement plan starts every ready item together.
+    const implementing = step?.step === "implementation";
+    const count = implementing && (step.built ? `${step.built} of ${step.items} built` : `${step.items} ${step.items === 1 ? "item" : "items"}`);
+    const titles = implementing ? workPlanTitles(workPlanCurrent(step)) : "";
+    const at = count ? `: ${count}` : "";
+    const starts = titles ? `Implement plan starts ${titles}.` : "Implement plan starts it.";
     const viewPlan = { kind: "view-plan", label: "View plan" };
     return { ...card("plan-ready", "$checklist", `Plan ready${at}`, starts, own.action, viewPlan), next: "" };
   }

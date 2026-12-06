@@ -16,7 +16,7 @@
 import { glob, lstat, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
-import { vibe64Error } from "@local/vibe64-core/server/core";
+import { usageError } from "../commandUsageError.js";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { fileLines, rangeHash, scanTranscript, transcriptBrief } from "./readCoverageReads.js";
 import { sourceGit } from "./sourceGit.js";
@@ -31,7 +31,7 @@ const BRIEF_CHARACTERS = 64 * 1024;
 
 const indexQueue = createKeyedQueue();
 
-const coverageError = (message, code) => vibe64Error(message, code, { status: 400 });
+const coverageError = usageError;
 
 async function readIndex(directory) {
   const text = await readFile(path.join(directory, INDEX_NAME), "utf8").catch((error) => error?.code === "ENOENT" ? null : Promise.reject(error));

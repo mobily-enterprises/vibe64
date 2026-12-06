@@ -1,6 +1,8 @@
 import path from "node:path";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { readWorkPlan } from "./assistantWorkPlan.js";
+import { workPlanItemsKey, workPlanStartNote, workPlanStep } from "../shared/assistantWorkPlan.js";
+import { sourceFingerprint } from "./planSourceChanges.js";
 import { workPlanInstructions } from "./assistantWorkPlanInstructions.js";
 import { sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";
 import {
@@ -252,6 +254,19 @@ function createAssistantRoutingDelivery({
     }
     // A message the person sent while they have the plan paused is a request of its own: its turn hears so.
     if (state.planPaused && !followup) request = `[Vibe64: ${PLAN_PAUSED_NOTE}]\n\n${request}`;
+    // An implementation turn starts with the active plan's items as they are and the session's source, so its report
+    // can tell whether it changed files without moving an item (assistantRoutingOutcomes, refuseUnmovedPlan); one that
+    // implements the plan hears which of its items to start now, every ready one together.
+    delete state.planTurn;
+    if (state.stage === "implementation" && !checks) {
+      const plan = await readWorkPlan(context).catch(() => null);
+      const step = plan?.status === "active" ? workPlanStep(plan) : null;
+      if (step?.step === "implementation") {
+        state.planTurn = { items: workPlanItemsKey(plan.text), source: await sourceFingerprint(context.session).catch(() => "") };
+      }
+      const startNote = state.planInvolved === true && !state.planPaused ? workPlanStartNote(step) : "";
+      if (startNote) request = `[Vibe64: ${startNote}]\n\n${request}`;
+    }
     // A message the person typed while Vibe64 asked about the whole-project checks: its turn hears what was asked.
     if (state.wholeChecks?.status === "offered" && !followup) request = `[Vibe64: ${WHOLE_CHECKS_OFFERED_NOTE}]\n\n${request}`;
     let intent = taskPurpose || (state.stage === "review" ? "review" : state.mode === "auto" ? state.reason : "");

@@ -5,6 +5,7 @@
 // over it, when it is changed now and was not then or changed again (another time or size), or when it was changed
 // then and is not now (committed or put back). Vibe64 never reads more into it: which plan item a change belongs
 // to is the AI's to judge.
+import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
@@ -106,6 +107,18 @@ async function readSourceState(session) {
   // Taken before Git reads anything: a file written while the state is read counts as changed after it.
   const at = new Date().toISOString();
   return { at, repositories: await Promise.all(repositories.map(repositoryState)) };
+}
+
+/**
+ * One short text that changes whenever the session's source does: each repository's HEAD and its changed files with
+ * their signatures (readSourceState), hashed. An implementation turn records it when it starts, so its report can tell
+ * whether the turn changed files without keeping the files' list (assistantRoutingOutcomes). Empty for a session
+ * with no source.
+ * @param {{ metadata?: Record<string, string> }} session
+ */
+async function sourceFingerprint(session) {
+  const state = await readSourceState(session);
+  return state ? createHash("sha256").update(JSON.stringify(state.repositories)).digest("hex") : "";
 }
 
 /**
@@ -218,4 +231,4 @@ async function planChangesSinceMark(context) {
   return read;
 }
 
-export { readSourceState, repositoryState, sessionSourceState, sourceChangesSince, planChangesSinceMark, parseStatus };
+export { readSourceState, repositoryState, sessionSourceState, sourceChangesSince, sourceFingerprint, planChangesSinceMark, parseStatus };

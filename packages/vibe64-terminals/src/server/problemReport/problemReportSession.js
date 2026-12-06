@@ -80,7 +80,15 @@ function planFacts(plan, request) {
     revision: text(plan.revision),
     title: text(plan.title),
     items: { total: count(plan.total), built: count(plan.built), proven: count(plan.checked) },
-    step: step ? { step: step.step, item: count(step.item), items: count(step.items), title: text(step.title) } : null,
+    step: step ? {
+      step: step.step,
+      ...(step.step === "implementation" ? {
+        items: count(step.items),
+        built: count(step.built),
+        tested: count(step.tested),
+        ...Object.fromEntries(["working", "ready", "blocked", "waiting"].map((name) => [name, step[name].map((entry) => text(entry.title))]))
+      } : {})
+    } : null,
     waitsFor: step ? workPlanStatusLine(step, { request }) : undefined,
     archivedAt: text(plan.archivedAt)
   };

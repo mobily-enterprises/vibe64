@@ -121,7 +121,7 @@ test("the plan stays in Implementation until every item is built: Junior's hando
   await writePlan(f, (text) => text.replace("- [ ] Replies join", "- [~] Replies join").replace("- [ ] Old messages", "- [~] Old messages"), "junior");
   await assert.rejects(reportOutcome(f, "handoff", { involved: true }), (error) => {
     assert.equal(error.code, "vibe64_assistant_workflow_plan_items_open");
-    assert.match(error.message, /item 1 of 3, “Store threads in Redis”, is still - \[ \]/u);
+    assert.match(error.message, /2 of 3 are; still - \[ \]: item 1, “Store threads in Redis”\./u);
     assert.match(error.message, /Work the plan's independent items at the same time/u);
     return true;
   });

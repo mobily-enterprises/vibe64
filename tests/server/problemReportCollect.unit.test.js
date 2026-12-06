@@ -288,7 +288,9 @@ test("the collect route's bundle carries the session's facts and none of the pla
   assert.equal(plan.title, "Ship the shop");
   assert.deepEqual(plan.items, { total: 2, built: 1, proven: 1 });
   assert.equal(plan.step.step, "implementation");
-  assert.ok(plan.step.title.includes(PROBLEM_REPORT_HIDDEN));
+  assert.deepEqual([plan.step.items, plan.step.built, plan.step.tested, plan.step.working, plan.step.blocked], [2, 1, 0, [], []]);
+  assert.equal(plan.step.ready.length, 1);
+  assert.ok(plan.step.ready[0].includes(PROBLEM_REPORT_HIDDEN));
   assert.equal(turns.length, 1);
   assert.equal(turns[0].actor, "Ada");
   assert.equal(turns[0].answered, true);

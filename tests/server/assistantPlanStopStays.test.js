@@ -145,7 +145,7 @@ for (const mode of ["senior", "auto"]) {
   test(`${mode}: while an ordinary message sent after Stop at a plan's item runs, the bar says the item is paused, with the plan's Continue`, async (t) => {
     const { f } = await messageAfterStop(t, mode, atItem);
     const running = await bar(f, { running: true });
-    assert.deepEqual([running.state, running.headline], ["paused", "Paused: item 1 of 2, Required-name validation"]);
+    assert.deepEqual([running.state, running.headline], ["paused", "Paused: 0 of 2 built, 0 tested · Required-name validation"]);
     // The card names who pressed Stop, and when on the viewer's clock.
     assert.match(running.supporting, /^Stopped by owner at \d\d:\d\d\. Continue carries it on\.$/u);
     assert.deepEqual([running.primary?.kind, running.primary?.label, running.primary?.enabled], ["plan", "Continue", false]);
@@ -157,18 +157,20 @@ for (const mode of ["senior", "auto"]) {
     await answered(f, mode);
     assert.equal(f.sends.length, from + 1, "nothing follows the message's own turn");
     const plan = await readWorkPlan(f.context);
-    assert.deepEqual(workPlanStep(plan), { step: "implementation", item: 1, items: 2, title: "Required-name validation" }, "the plan is as Stop left it");
+    assert.deepEqual(workPlanStep(plan), { step: "implementation", items: 2, built: 0, tested: 0, working: [],
+      ready: [{ item: 1, title: "Required-name validation" }], blocked: [], waiting: [{ item: 2, title: "Blank-name message" }] },
+      "the plan is as Stop left it");
     assert.equal(workPlanStatusLine(workPlanStep(plan), { request: f.state() }),
-      "Paused: item 1 of 2, Required-name validation. Choose Continue to go on");
+      "Paused: 0 of 2 built, 0 tested · Required-name validation. Choose Continue to go on");
     const idle = await bar(f, { running: false });
-    assert.deepEqual([idle.headline, idle.primary?.kind, idle.primary?.enabled], ["Paused: item 1 of 2, Required-name validation", "plan", true]);
+    assert.deepEqual([idle.headline, idle.primary?.kind, idle.primary?.enabled], ["Paused: 0 of 2 built, 0 tested · Required-name validation", "plan", true]);
 
     // A second message keeps it paused too.
     f.context.runtime.store.readConversationTail = conversation;
     await f.service.send("session-1", { ...MESSAGE, messageId: "message-3", message: "Thanks. What changed?" }, f.context);
     await answered(f, mode);
     assert.equal(f.sends.length, from + 2, "still nothing of the plan");
-    assert.equal((await bar(f, { running: false })).headline, "Paused: item 1 of 2, Required-name validation");
+    assert.equal((await bar(f, { running: false })).headline, "Paused: 0 of 2 built, 0 tested · Required-name validation");
 
     // Only the plan's Continue, the button, goes on with the plan's implementation, from its first item not built.
     await f.service.send("session-1", { messageId: "continue-1", message: "Continue the plan.", passAction: "continue", submissionKind: "send" }, f.context);
@@ -176,7 +178,7 @@ for (const mode of ["senior", "auto"]) {
     const resumed = f.sends.at(-1);
     assert.equal(resumed.selection.modelId, f.assignments[mode === "auto" ? "junior" : "senior"].modelId);
     assert.equal(resumed.input.displayMessage, "Continue implementing the plan.");
-    assert.match(resumed.input.message, /Continue implementing the plan \(item 1 of 2, Required-name validation\): read Plan and Progress again and work its remaining items\. Work the plan.s independent items at the same time/u);
+    assert.match(resumed.input.message, /Continue implementing the plan \(0 of 2 built, 0 tested · Required-name validation\)/u);
     assert.match(resumed.input.message, /work its remaining items\. Work the plan's independent items at the same time/u);
     assert.doesNotMatch(resumed.input.message, /stays paused/u);
     assert.deepEqual([f.state().stage, f.state().status, f.state().planInvolved, f.state().planPaused], ["implementation", "working", true, undefined]);
@@ -196,7 +198,7 @@ async function drafted(t) {
   await finish(f, "wait", { explanation: "The saved plan awaits implementation approval." });
   assert.deepEqual([f.state().stage, f.state().status], ["planning", "waiting"]);
   const ready = await bar(f, { running: false });
-  assert.deepEqual([ready.headline, ready.primary?.kind], ["Plan ready: item 1 of 2", "implement"]);
+  assert.deepEqual([ready.headline, ready.primary?.kind], ["Plan ready: 2 items", "implement"]);
   f.router.respond = async () => ({ ok: true, text: '{"mode":"junior","reason":"implementation"}' });
   f.context.runtime.store.readConversationTail = conversation;
   return f;
@@ -212,9 +214,9 @@ test("auto: Stop on an unrelated turn while the plan waits for Implement plan pa
   // The card offers the plan's own approval step, not a Continue that would implement it.
   const stopped = await bar(f, { running: false });
   assert.deepEqual([stopped.state, stopped.headline, stopped.supporting, stopped.primary?.kind, stopped.primary?.enabled],
-    ["plan-ready", "Plan ready: item 1 of 2", "Implement plan starts with Required-name validation.", "implement", true]);
+    ["plan-ready", "Plan ready: 2 items", "Implement plan starts Required-name validation.", "implement", true]);
   assert.equal(workPlanStatusLine(workPlanStep(plan), { request: f.state() }),
-    "Plan ready: approve it to start item 1 of 2, Required-name validation");
+    "Plan ready: approve it to start Required-name validation");
 
   // A message meanwhile is answered as its own turn, which hears nothing of a pause, and the card stays.
   f.context.runtime.store.readConversationTail = conversation;
@@ -223,7 +225,7 @@ test("auto: Stop on an unrelated turn while the plan waits for Implement plan pa
   await finish(f, "handoff", { involved: false });
   assert.equal(f.state().status, "complete");
   const idle = await bar(f, { running: false });
-  assert.deepEqual([idle.headline, idle.primary?.kind, idle.primary?.enabled], ["Plan ready: item 1 of 2", "implement", true]);
+  assert.deepEqual([idle.headline, idle.primary?.kind, idle.primary?.enabled], ["Plan ready: 2 items", "implement", true]);
   assert.equal(f.state().planAwaitsApproval?.revision, plan.revision, "Implement plan sends the plan's revision");
 
   // The plan's Continue never implements it: the plan has not started.
@@ -237,7 +239,7 @@ test("auto: Stop on an unrelated turn while the plan waits for Implement plan pa
   assert.deepEqual([f.state().stage, f.state().status, f.state().planInvolved, f.state().planAwaitsApproval],
     ["implementation", "working", true, undefined]);
   await stopStep(f);
-  assert.equal((await bar(f, { running: false })).headline, "Paused: item 1 of 2, Required-name validation");
+  assert.equal((await bar(f, { running: false })).headline, "Paused: 0 of 2 built, 0 tested · Required-name validation");
 });
 
 test("auto: asking in chat to implement the waiting plan approves it once that turn works the plan; until then a Stop leaves Implement plan", async (t) => {
@@ -249,5 +251,5 @@ test("auto: asking in chat to implement the waiting plan approves it once that t
   assert.deepEqual([f.state().stage, f.state().status, f.state().planAwaitsApproval], ["implementation", "working", undefined]);
   await stopStep(f);
   const paused = await bar(f, { running: false });
-  assert.deepEqual([paused.headline, paused.primary?.kind], ["Paused: item 1 of 2, Required-name validation", "continue"]);
+  assert.deepEqual([paused.headline, paused.primary?.kind], ["Paused: 0 of 2 built, 0 tested · Required-name validation", "continue"]);
 });

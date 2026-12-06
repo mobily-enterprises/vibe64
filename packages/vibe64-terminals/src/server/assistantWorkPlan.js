@@ -548,7 +548,7 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
           const scopes = [current.text, next].map((text) => workPlanScope(text));
           if (scopes[0] !== scopes[1]) {
             throw planError(
-              "Only Senior can change Plan content. Junior may change existing checklist ticks only (- [ ], - [~] or - [x]); record evidence in Progress.",
+              "Only Senior can change Plan content. Junior may change existing checklist ticks (- [ ], - [~] or - [x]) and items' State and Checked lines only; record evidence in Progress.",
               "vibe64_work_plan_content_senior_only"
             );
           }

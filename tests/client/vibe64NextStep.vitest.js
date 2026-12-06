@@ -226,11 +226,11 @@ it("offers Stop for running work, a small JSKIT button that shows Stopping… an
   // The owner's card for running work had no Stop (29 Nov 2026): "Even if the answer is 'Just use the stop button in
   // the chat', we STILL need one here."
   const running = request("implementation", "accepted", { status: "working", followup: undefined });
-  const step = assistantNextStep({ request: running, step: { step: "implementation", item: 1, items: 2, title: "Required-name validation" },
+  const step = assistantNextStep({ request: running, step: { step: "implementation", items: 2, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Required-name validation" }], blocked: [], waiting: [] },
     running: true, mode: "auto" });
   const card = (props) => renderToString(createSSRApp(NextStep, { request: running, step, ...props }).use(vuetify()));
   const html = await card();
-  expect(html).toContain("Plan: implementing item 1 of 2, Required-name validation"); expect(html).toMatch(STOP);
+  expect(html).toContain("Plan: 0 of 2 built, 0 tested · working on: Required-name validation"); expect(html).toMatch(STOP);
   // JSKIT's own small button, which keeps the 48dp touch target on a touch screen.
   expect(html).toMatch(/<button[^>]*v-btn--size-small[^>]*>[\s\S]*?>\s*Stop\s*</u);
   // Pressed: Stopping…, pending rather than disabled, so the button keeps keyboard focus (v-pending).
@@ -251,7 +251,7 @@ it("offers Stop for running work, a small JSKIT button that shows Stopping… an
 // about having only one line and only read the rest if clicked." Running, stopped, paused or waiting, on a phone and a
 // computer, the card is one row; More opens the rest.
 it("is one row whether its work runs, is stopped, paused or waits, with the rest behind More, closed", async () => {
-  const plan = { step: "implementation", item: 3, items: 6, title: LONG_TITLE };
+  const plan = { step: "implementation", items: 6, built: 2, tested: 0, working: [], ready: [{ item: 3, title: LONG_TITLE }], blocked: [], waiting: [] };
   const runningRequest = { messageId: "item-3", status: "working", stage: "implementation", workflow: true, delivery: "accepted", mode: "auto" };
   const cases = [
     ["running", runningRequest, { step: plan, running: true }],
@@ -260,7 +260,7 @@ it("is one row whether its work runs, is stopped, paused or waits, with the rest
       { step: plan, running: true }],
     ["waiting", request("implementation", "pending", { error: "Scheduling disconnected before the handoff was sent." }), { step: plan }],
     ["plan ready", request("planning", "pending", { workflow: false, workPlan: { status: "active", revision: "saved-plan" } }),
-      { step: { ...plan, item: 1 } }]
+      { step: { ...plan, built: 0 } }]
   ];
   for (const width of [360, 1280]) {
     for (const [name, value, input] of cases) {
@@ -348,18 +348,18 @@ const LONG_TITLE = "On a computer: a panel beside the chats with a tab per open 
 it("shows every status on one line, cut with an ellipsis, with a tooltip of the whole of it, which screen readers read too", async () => {
   const running = { messageId: "item-3", status: "working", stage: "implementation", workflow: true, delivery: "accepted",
     resolvedMode: "junior", mode: "auto" };
-  const implementing = assistantNextStep({ request: running, step: { step: "implementation", item: 3, items: 6, title: LONG_TITLE },
+  const implementing = assistantNextStep({ request: running, step: { step: "implementation", items: 6, built: 2, tested: 0, working: [], ready: [{ item: 3, title: LONG_TITLE }], blocked: [], waiting: [] },
     freshness: { behind: true, changed: "17 files changed since" }, running: true, busy: "turn", mode: "auto" });
-  const headline = `Plan: implementing item 3 of 6, ${LONG_TITLE} · 17 files changed since the plan's last update`;
+  const headline = `Plan: 2 of 6 built, 0 tested · working on: ${LONG_TITLE} · 17 files changed since the plan's last update`;
   expect(implementing.headline).toBe(headline);
   // Every card the bar shows has the one status line: running work with its Stop, a plan's line, a paused step with
   // Continue, a step waiting for a restart, and a plan waiting for Implement plan.
   const steps = [implementing,
     { state: "plan", icon: "$checklist", headline, supporting: "", next: "" },
-    { state: "paused", icon: "$pending", headline: `Paused: item 3 of 6, ${LONG_TITLE}`, supporting: "It was stopped. Continue carries it on.",
+    { state: "paused", icon: "$pending", headline: `Paused: 2 of 6 built, 0 tested · ${LONG_TITLE}`, supporting: "It was stopped. Continue carries it on.",
       next: "", primary: { kind: "plan", label: "Continue", enabled: true, waits: "", progress: "" }, secondary: { kind: "stop", label: "Stop" } },
     { state: "owed", icon: "$skipNext", headline: "After the restart: Review and Deslop", supporting: "It starts by itself.", next: "" },
-    { state: "plan-ready", icon: "$checklist", headline: "Plan ready: item 1 of 6", supporting: `Implement plan starts with ${LONG_TITLE}.`, next: "",
+    { state: "plan-ready", icon: "$checklist", headline: "Plan ready: 6 items", supporting: `Implement plan starts ${LONG_TITLE}.`, next: "",
       primary: { kind: "implement", label: "Implement plan", enabled: true, waits: "", progress: "" }, secondary: { kind: "view-plan", label: "View plan" } }];
   for (const step of steps) {
     const html = await renderToString(createSSRApp(NextStep, { request: running, step }).use(createVuetify()));
