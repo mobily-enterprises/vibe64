@@ -1,3 +1,5 @@
+import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
+
 /**
  * Keep checklist recognition identical in stored progress and the plan viewer.
  * A checklist item carries one of three marks: `[ ]` not done yet, `[~]` built
@@ -196,11 +198,13 @@ function workPlanStep(plan, checks = {}) {
   const { items } = workPlanItems(plan.text, checks);
   if (!items.length) return null;
   if (items.every((entry) => entry.built)) return { step: "review" };
+  const passed = new Set(checks.passed || []);
   const step = {
     step: "implementation",
     items: items.length,
     built: items.filter((entry) => entry.built).length,
-    tested: items.filter((entry) => entry.status === "tested").length,
+    // Built items whose recorded check passed, a proven one (- [x]) as much as one built (- [~]).
+    tested: items.filter((entry) => entry.built && passed.has(entry.item)).length,
     working: [],
     ready: [],
     blocked: [],
@@ -229,8 +233,8 @@ function joinedTitles(titles) {
 const workPlanCurrent = (step) => (step.working.length ? step.working : step.ready);
 
 /**
- * What the implementing turn starts now, told in its message: every ready item together, as parallel helpers or
- * subagents, except items that share state, and never held back by a blocked one. Empty when no item is ready.
+ * What the implementing turn starts now, told in its message: every ready item together, split as PLAN_ITEMS_TOGETHER
+ * says, and never held back by a blocked one. Empty when no item is ready.
  * @param {ReturnType<typeof workPlanStep>} step
  */
 function workPlanStartNote(step) {
@@ -239,9 +243,8 @@ function workPlanStartNote(step) {
   const list = named.length < 2 ? named[0] : `${named.slice(0, -1).join(", ")}, and ${named.at(-1)}`;
   const blocked = step.blocked.map((entry) =>
     ` Item ${entry.item}, “${entry.title}”, is blocked on the person${entry.reason ? ` (${entry.reason})` : ""}: it holds back only the items that depend on it.`);
-  return `Start these plan items now, together: ${list}. Every item they depend on is built. Run them at the same time as ` +
-    "parallel helpers or subagents, except items that share files, a database or test database, or a Preview or browser " +
-    "target, which run one after another. Mark each one State: working with vibe64-helper plan write as you start it, " +
+  return `Start these plan items now, together: ${list}. Every item they depend on is built. ${PLAN_ITEMS_TOGETHER} ` +
+    "Mark each one State: working with vibe64-helper plan write as you start it, " +
     `and as items are built start the items they make ready in this same turn.${blocked.join("")}`;
 }
 
@@ -335,6 +338,8 @@ function workPlanProgress(step, label = "", blockedLabel = "blocked: ") {
 
 // The plan's last step, as the person reads it.
 const REVIEW_NAME = "Review and Deslop";
+// Every item built, but the plan's Verification failed: its implementation fixes what failed before the Review.
+const FIXING_NAME = "fixing what its Verification found";
 
 /**
  * What a plan's step does, in words: the plan's change while a request changes it, its progress and the items it is
@@ -344,7 +349,7 @@ const REVIEW_NAME = "Review and Deslop";
  */
 function workPlanWork(step, request = null) {
   if (request?.stage === "planning") return "changing the plan";
-  if (step.step === "review") return REVIEW_NAME;
+  if (step.step === "review") return request?.planVerification?.status === "failed" ? FIXING_NAME : REVIEW_NAME;
   return workPlanProgress(step);
 }
 
@@ -422,7 +427,7 @@ function workPlanStepLine(step, { questions, request }) {
   // The person's Stop paused the plan: only its Continue goes on, never a message, which is answered as its own turn.
   const paused = workPlanPausedStep(request);
   if (workPlanPausedAt(step, paused)) {
-    const held = `Paused: ${workPlanWork(step)}`;
+    const held = `Paused: ${workPlanWork(step, { planVerification: request?.planVerification })}`;
     return `${held}${/[!?…]$/u.test(held) ? "" : "."} Choose Continue to go on`;
   }
   // A step a planned restart paused is owed: it starts by itself once the restart window ends (assistantRoutingOwedSteps.js).
@@ -443,6 +448,7 @@ function workPlanStepLine(step, { questions, request }) {
   if (step.step === "review" && request?.status === "working" && ["running", "ai"].includes(request.planVerification?.status)) {
     return "Plan: running its Verification";
   }
+  if (step.step === "review" && request?.planVerification?.status === "failed") return `Plan: ${FIXING_NAME}`;
   if (step.step === "review") return request?.status === "working" ? `Plan: ${REVIEW_NAME}` : `Plan: built, ready for ${REVIEW_NAME}`;
   return `Plan: ${workPlanProgress(step, "working on: ")}`;
 }

@@ -99,10 +99,19 @@ async function readItemChecks(context) {
     return [];
   }
 }
+// Each records file's writes, one after another: items' checks run together and each rewrites the whole file.
+const itemCheckWrites = new Map();
 /** Records an item's check, replacing the item's earlier one. */
-async function writeItemCheck(context, record) {
-  const records = [record, ...(await readItemChecks(context)).filter((earlier) => earlier.item !== record.item)];
-  await writePlan(itemChecksPath(context), JSON.stringify({ schemaVersion: 1, records }) + "\n");
+function writeItemCheck(context, record) {
+  const file = itemChecksPath(context);
+  const write = (itemCheckWrites.get(file) || Promise.resolve()).catch(() => {}).then(async () => {
+    const records = [record, ...(await readItemChecks(context)).filter((earlier) => earlier.item !== record.item)];
+    await writePlan(file, JSON.stringify({ schemaVersion: 1, records }) + "\n");
+  });
+  itemCheckWrites.set(file, write);
+  return write.finally(() => {
+    if (itemCheckWrites.get(file) === write) itemCheckWrites.delete(file);
+  });
 }
 // The plan's one Verification (planVerification.js): whether it ran for the current plan (passed, reported by the AI's
 // turn, or failed, with the items that failed), so it runs once per plan whichever request reaches the plan's end. A

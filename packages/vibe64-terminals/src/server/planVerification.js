@@ -1,15 +1,17 @@
 // A plan's one Verification, at its end: once every item is built and its implementing turn reports the plan
 // finished, the host's check runner runs the project's whole Verification once (runWhole), before the plan's Review and
 // Deslop, which then sees its results (assistantRoutingOutcomes.js). Each item's result is read from that run by its
-// named test files (its Tests line): it failed when any of them failed, or when the run failed and its report gives
-// none of them a result. An item that failed drops back to Built with the failure named, and the plan can't complete
-// while one has (assistantWorkPlan.js, complete); after the fix only those items' files run again (runNamedFiles),
-// never the whole Verification. Without a host runner one AI turn runs the Verification, and each item stays Built
+// named test files (its Tests line): it failed when any of them failed; when the run failed and its report gives no
+// file a result, each item's own tests run once more to say (attributeFailure), and a run that failed while every
+// item's tests pass failed outside them, so it is fixed and runs whole again. An item that failed drops back to Built
+// with the failure named, and the plan can't complete while one has (assistantWorkPlan.js, complete); after the fix
+// only those items' files run again (runNamedFiles), never the whole Verification. A run of items' files the host
+// refuses hands the Verification to an AI turn. Without a host runner one AI turn runs the Verification, and each item stays Built
 // with the reason.
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { workPlanItems } from "../shared/assistantWorkPlan.js";
 import { readItemChecks, writeItemCheck } from "./assistantWorkPlan.js";
-import { plannedRuns, runNamed } from "./planItemChecks.js";
+import { plannedRuns, redFailed, runNamed } from "./planItemChecks.js";
 
 const NO_RUNNER_REASON = "This host runs no checks for Vibe64.";
 const sameFiles = (one, other) => JSON.stringify(one || []) === JSON.stringify(other || []);
@@ -64,6 +66,21 @@ async function rerunFailed(runner, session, stack, failedItems) {
 }
 
 /**
+ * Which items failed in a whole run that failed without saying which files did (no `files`): each item's own tests run
+ * once more, as a rerun after a fix does, so only the items whose tests fail are failed. Null when the run passed or
+ * said which files failed, or when no item names test files.
+ * @param {import("./types.js").CheckRunner} runner
+ * @param {object} session
+ * @param {(sourceRoot: string) => Promise<object>} stack
+ * @param {{ exit: number, files?: Record<string, string> }} run the whole run
+ * @param {{ item: number, title: string, files: string[] }[]} items
+ */
+async function attributeFailure(runner, session, stack, run, items) {
+  if (run.exit === 0 || (run.files && typeof run.files === "object") || !items?.length) return null;
+  return rerunFailed(runner, session, stack, items);
+}
+
+/**
  * Records each item's Verification result: an item that failed drops back to Built with the failure named (its earlier
  * check kept beside it); one that passes again gets back what its own check proved.
  */
@@ -88,7 +105,7 @@ async function recordResults(context, run, { failed, passed }) {
   for (const entry of passed) {
     const before = earlier(entry);
     if (!before?.verificationFailed) continue;
-    const proven = before.exit === 0 && Boolean(before.red) && !before.red.refusal && before.red.exit !== 0;
+    const proven = before.exit === 0 && redFailed(before.red);
     await writeItemCheck(context, { ...before, passed: proven, verificationFailed: false, reason: "", fix: "", at });
   }
 }
@@ -111,6 +128,25 @@ function failedItemsText(failed, run) {
   }).join("; ");
 }
 
+/**
+ * What the implementation is told of a failed Verification (`told`) and what the chat notes (`notice`): the failed items,
+ * or, when it failed outside every item's own tests, the run itself, which runs whole again after the fix.
+ */
+function verificationFailedTexts(failed, run, outside) {
+  if (outside) {
+    return {
+      told: `The plan's Verification failed (${run.command}, exit ${run.exit}, run ${run.runId}), though every item's own tests pass: ` +
+        "fix what failed and report the plan finished: Vibe64 then runs the whole Verification again.",
+      notice: `The plan's Verification failed outside every item's own tests: ${run.command} (run ${run.runId}).`
+    };
+  }
+  return {
+    told: `The plan's Verification failed for ${failedItemsText(failed, run)}. Fix them, half-tick each again and report ` +
+      "the plan finished: Vibe64 then runs only those items' tests again, never the whole Verification.",
+    notice: `The plan's Verification failed: ${failedItemsText(failed, run)}.`
+  };
+}
+
 /** What the plan's Review and Deslop is told of the Verification it follows. @param {object | undefined} verification */
 function verificationLine(verification) {
   if (!verification) return "";
@@ -122,4 +158,7 @@ function verificationLine(verification) {
   return `The plan's Verification ran once: ${command}, exit ${exit} (run ${runId}).${rerun} Don't run it again.`;
 }
 
-export { NO_RUNNER_REASON, failedItemsText, itemResults, recordNoRunner, recordResults, rerunFailed, runFacts, verificationLine };
+export {
+  NO_RUNNER_REASON, attributeFailure, failedItemsText, itemResults, recordNoRunner, recordResults, rerunFailed, runFacts,
+  verificationFailedTexts, verificationLine
+};

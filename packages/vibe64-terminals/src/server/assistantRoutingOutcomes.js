@@ -1,4 +1,4 @@
-import { parseWorkPlanLines, workPlanItemsKey, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
+import { parseWorkPlanLines, workPlanItems, workPlanItemsKey, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { readPlanVerification, readWorkPlan, writePlanVerification } from "./assistantWorkPlan.js";
 import { turnChangedFiles } from "./planSourceChanges.js";
 import {
@@ -17,7 +17,7 @@ import { createAssistantRoutingInterruptions } from "./assistantRoutingInterrupt
 import { createAssistantRoutingOwedSteps } from "./assistantRoutingOwedSteps.js";
 import { NO_CHECK_RUNNER, readStackChecks } from "./planItemChecks.js";
 import {
-  failedItemsText, itemResults, recordNoRunner, recordResults, rerunFailed, runFacts
+  attributeFailure, itemResults, recordNoRunner, recordResults, rerunFailed, runFacts, verificationFailedTexts
 } from "./planVerification.js";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
@@ -331,7 +331,8 @@ function createAssistantRoutingOutcomes({
     const status = state.planVerification?.status;
     if (["passed", "reported"].includes(status) || !routingState.allowAuto) return "verified";
     if (checkRunner) {
-      const rerun = status === "failed" ? state.planVerification.failed : null;
+      // Only the failed items' tests run again; a run that failed outside them runs whole again.
+      const rerun = status === "failed" && state.planVerification.failed?.length ? state.planVerification.failed : null;
       state.planVerification = { ...state.planVerification, status: "running" };
       state.status = "working";
       await records.save(context, state);
@@ -339,7 +340,10 @@ function createAssistantRoutingOutcomes({
         messageId: `assistant-plan-verification:${state.messageId}:${state.steps || 0}`,
         text: rerun ? "Vibe64 runs the failed items' tests again, only theirs." : "Every item is built: Vibe64 runs the plan's Verification once."
       });
-      return { messageId: state.messageId, session: context.session, rerun, schedule };
+      // Each item naming test files, should a failed whole run need telling which of them failed (planVerification.js).
+      const items = workPlanItems(plan.text).items.filter((entry) => entry.tests?.files?.length)
+        .map(({ item, title, tests }) => ({ item, title, files: tests.files }));
+      return { messageId: state.messageId, session: context.session, rerun, items, schedule };
     }
     await deliverAiVerification(context, state, plan, schedule);
     return "ai";
@@ -383,11 +387,17 @@ function createAssistantRoutingOutcomes({
   async function runPlanVerification(sessionId, pending) {
     if (!pending || typeof pending !== "object") return;
     let answer = null;
+    // The items' own runs that tell which failed in a whole run that failed without saying (attributeFailure).
+    let attributed = null;
     let problem = "";
     try {
       answer = pending.rerun ? await rerunFailed(checkRunner, pending.session, planCheckStack, pending.rerun)
         : await checkRunner.runWhole({ session: pending.session });
       if (answer?.refusal) problem = answer.refusal.reason;
+      else if (!pending.rerun) attributed = await attributeFailure(checkRunner, pending.session, planCheckStack, answer, pending.items);
+      // A run of items' files the host refused proves nothing either way: one AI turn runs the Verification instead.
+      const refused = (attributed || (pending.rerun ? answer : null))?.runs.find((run) => run.refusal);
+      if (refused) problem = refused.refusal.reason;
     } catch (error) {
       problem = error.message;
     }
@@ -406,9 +416,11 @@ function createAssistantRoutingOutcomes({
         return;
       }
       const whole = pending.rerun ? state.planVerification.run : runFacts(answer);
-      const results = pending.rerun ? answer : itemResults(plan.text, answer);
+      const results = pending.rerun ? answer : attributed || itemResults(plan.text, answer);
       await recordResults(context, whole, results);
-      if (results.failed.length) {
+      // A whole run that failed while every item's own tests pass failed outside them: it is fixed and runs whole again.
+      const outside = !pending.rerun && whole.exit !== 0 && results.failed.length === 0;
+      if (results.failed.length || outside) {
         const failed = results.failed.map(({ item, title, files, failing, run }) =>
           ({ item, title, files, failing, ...(run ? { run } : {}) }));
         state.planVerification = { status: "failed", run: whole, failed };
@@ -417,12 +429,11 @@ function createAssistantRoutingOutcomes({
         if (state.mode === "auto") state.resolvedMode = "junior";
         state.steps = (state.steps || 0) + 1;
         await records.prepareFollowup(context, state, "implementation");
-        const told = `The plan's Verification failed for ${failedItemsText(failed, whole)}. Fix them, half-tick each again and report ` +
-          "the plan finished: Vibe64 then runs only those items' tests again, never the whole Verification.";
+        const { told, notice } = verificationFailedTexts(failed, whole, outside);
         state.followup = { ...state.followup, displayMessage: "Fix what the plan's Verification found.", message: `${told}\n\n${state.followup.message}` };
         state.status = "working";
         await records.save(context, state);
-        await records.writeNotice(context, state, { messageId: `assistant-plan-verification-failed:${state.followup.messageId}`, text: `The plan's Verification failed: ${failedItemsText(failed, whole)}.` });
+        await records.writeNotice(context, state, { messageId: `assistant-plan-verification-failed:${state.followup.messageId}`, text: notice });
         try {
           await delivery.deliver(sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
         } catch (error) {

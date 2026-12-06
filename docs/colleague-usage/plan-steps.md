@@ -14,9 +14,12 @@ A plan has no list of passes, and no pass runs after it: run passes from
 [Passes](passes.md) when you want them.
 
 - **Implementation**: the plan stays here until every item is built (`- [~]`).
-  The implementer works independent items at the same time (as parallel
-  helpers or subagents), and works items one after another only when one
-  depends on another or they share files, a database or a Preview. Each turn
+  A plan is split finely: its items are small and name their real
+  dependencies, so as many as possible are ready together. The implementer
+  works every ready item at the same time, each with its own helper or
+  subagent, and splits each item again into subagents; pieces that share
+  files, a database or a Preview, or need another's result, run one after
+  another. Each turn
   starts every ready item together (every item it depends on is built) and
   marks it **Working on**; an item that needs you shows **Needs you** with the
   reason and holds back only the items that depend on it. Once an item is

@@ -111,11 +111,10 @@ for an item that changes no behaviour. Once an item is built, the AI asks
 Vibe64 to check it (`vibe64-helper plan check --item N`). Vibe64 runs exactly
 those files with the project's own test runner (in a project of several test
 parts, each file with the part whose runner lists it, each part once), first
-on the code as it was
-before the plan's changes, where they must fail, then on the session's code,
-where they must pass. Only that run shows the item as **Built, tests pass**,
-with the command that ran. When it can't prove the item, the item stays
-**Built** and says why and how to fix it, for example:
+on the session's code, where they must pass, then on the code as it was
+before the plan's changes, where they must fail. Only that run shows the item
+as **Built, tests pass**, with the command that ran. When it can't prove the
+item, the item stays **Built** and says why and how to fix it, for example:
 
 - the tests pass before the change too, so they prove nothing: make them fail
   without the change;
@@ -126,7 +125,33 @@ with the command that ran. When it can't prove the item, the item stays
   [the host check runner contract](../host-check-runner-contract.md)).
 
 A check that already passed on the same code is not run again. A refactor
-item needs no tests of its own; the plan's full run at its end covers it. The
+item needs no tests of its own; the plan's full run at its end covers it.
+
+What an item's check guarantees:
+
+- **Both runs go by today's Stack.** The run on the code before the plan uses
+  the session's `## Test files` and Verification commands, even when the plan
+  added them, so a plan that sets up its own test parts can still prove its
+  items.
+- **A test file the plan adds counts as failing before it.** It isn't run
+  there: the behaviour it tests didn't exist either. A test file that already
+  existed runs there and must fail.
+- **Every file runs with the part that takes it.** In a project of several
+  test parts, each file goes to the part whose runner lists it (or, for go and
+  cargo, the part whose runner takes that kind of file), and each part runs
+  once.
+- **Nothing leaves an item silently untested.** A check that can't prove the
+  item says why on it: a refused run (with the host's reason), a Stack that
+  can't be read, a run that failed to start, a test file that's gone.
+- **The counts match the records.** "N of M built, T tested" counts as tested
+  each built item (proven or not) whose recorded check passed. An item with no
+  tests of its own (a refactor) is built but never tested.
+
+What it can't prove: a runner script the plan itself added doesn't exist on
+the code before the plan, so a test file that already existed can't run there,
+and its item says so. The base's dependencies aren't installed separately:
+where the check runs without a Workspace setup, the run before the plan uses
+the session's installed dependencies. The
 AI never runs the whole test suite while the plan is being implemented: a turn
 that does has its report refused, naming the command.
 
@@ -134,7 +159,13 @@ No item is the full test suite: Vibe64 runs it once, as the plan's
 Verification, when every item is built and before the plan's Review and Deslop
 (see [The plan's Verification](full-test-suite.md)). An item whose tests fail
 there shows **Built** with the failure named, the plan can't complete until
-they pass, and after the fix only that item's tests run again.
+they pass, and after the fix only that item's tests run again. When the run
+doesn't say which files failed, Vibe64 runs each item's tests once to find out,
+so only the items whose tests fail are sent back. When every item's tests pass
+but the run failed (lint, say), the failure is fixed and the whole run goes
+again. Meanwhile the plan's line reads "Plan: fixing what its Verification
+found", and the whole Verification is refused to the AI: Vibe64 runs it again
+itself.
 
 Checklist wording stays stable while the marks update during development. The AI
 never leaves a built item empty, and a partly done item stays empty. Review moves
@@ -155,8 +186,8 @@ ran, and Vibe64 saves the work when the plan completes. When work on one item al
 item, say, that the later items use), it walks the whole checklist and
 half-ticks each item that is built, notes in Progress what is only partly built,
 and never holds every tick until the first item is finished. Senior splits a
-foundation that other items build on into its own item, so independent items
-can run together. If a turn changed the session's files and moved no item (no
+foundation that other items build on into its own item, and keeps items small,
+so as many as possible can run together. If a turn changed the session's files and moved no item (no
 tick, State or Checked line), Vibe64 refuses its report and tells the AI to
 update the plan first; writing Progress alone doesn't count.
 

@@ -92,9 +92,10 @@ outcomes:
   done once every item is proven and it has completed the plan; Vibe64 then
   archives the plan and saves the work. No pass runs after it.
 
-Once you approve a plan, it runs to the end. Junior works independent items at
-the same time, and works items one after another only when one depends on
-another or they share files, a database or a Preview. It runs each item's own focused checks, never
+Once you approve a plan, it runs to the end. Junior works every ready item at
+the same time, each split again into subagents, and works items one after
+another only when one needs another's result or they share files, a database
+or a Preview. It runs each item's own focused checks, never
 the full test suite: once every item is built, Vibe64 runs it once itself,
 before the plan's Review and Deslop (see [The plan's
 Verification](full-test-suite.md)).

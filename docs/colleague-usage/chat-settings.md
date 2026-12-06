@@ -60,9 +60,9 @@ desktop and mobile.
   turns after **Continue** always report.
 - **With a plan**: the work is finished when the plan is completed. A plan's
   steps are **Implementation**, **Review and Deslop** and **Completed**. The
-  implementer works every item (independent items at the same time; one after
-  another only when one depends on another or they share files, a database or
-  a Preview) and reports the plan
+  implementer works every item (every ready item at the same time, each split
+  again into subagents; one after another only when one needs another's result
+  or they share files, a database or a Preview) and reports the plan
   finished once every item is built; Vibe64 refuses that report while an item
   is still open. Then Vibe64 starts the plan's **Review and Deslop**, one turn
   on Senior (a **Custom** chat's on its own Custom model): it reads the plan's
@@ -156,21 +156,27 @@ connected repositories it saves their copies too, as **Save** does.
 ## Work in parallel
 
 Under **Automatically save changes**, **Chat settings** shows **Work in
-parallel**, on for new chats, with the line **Each request asks the AI to run
-independent work at the same time, never steps that depend on each other or
-share state. For your next request: a running turn keeps what it started
-with.**
+parallel**, on for new chats, with the line **Each request asks the AI to split
+all its work into the smallest independent pieces, one helper or subagent each,
+without compromising quality. For your next request: a running turn keeps what
+it started with.**
 
 While it is on, every request Vibe64 sends to the agent in this chat ends with
 one line asking it to work in parallel without compromising quality: your
-messages, every workflow and plan step, passes (one, several or the Master
-pass) and the plan's Review and Deslop. The line asks the agent to run
-independent pieces of work at the same time (helpers or subagents for
-independent parts, tool calls together, test files in parallel within the
-machine's test budget), never steps that depend on each other or share state
-(the same files, the same database or test database, the same Preview or
-browser target), and to run every required check, each test with its own data.
-Off, the requests carry nothing about it.
+messages and questions, fixes, reviews, every workflow and plan step, passes
+(one, several or the Master pass) and the plan's Review and Deslop. Before it
+starts, the agent splits everything there is to do into its smallest
+independent pieces (reading and research by area, each part of the change, each
+test file or suite, each review lens, each proof) and gives each piece its own
+helper or subagent, all at once; it only splits, joins and checks. Pieces that
+share files, a database or test database, or a Preview or browser target, or
+that need another piece's result, still run one after another, or in their own
+worktree where the source allows. Every required check still runs, each test
+keeps its own data, and the agent reads and checks each helper's work before it
+counts. A plan's steps add that its items are small, with their real
+dependencies, so as many as possible are ready together, and that inside each
+item the implementer splits again into subagents. Off, the requests carry
+nothing about it.
 
 A change applies from the next request: a turn already running keeps what it
 started with, and a message you send into a running turn adds nothing. Like

@@ -2350,7 +2350,9 @@ person's messages, workflow and plan steps, passes and the plan's Review and
 Deslop), which sets `workInParallel` on it from the chat's switch
 (`worksInParallel`, the default when it has no saved preferences). Each engine
 (Codex, Claude Code, OpenCode, `mainConversationMessages.js`) ends a new turn's
-prompt with `WORK_IN_PARALLEL_LINE` after Genesis renders its own
+prompt with `WORK_IN_PARALLEL_LINE` (split everything first into its smallest
+independent pieces, one helper or subagent each, all at once, without giving up
+quality) after Genesis renders its own
 (`withParallelWork`): Genesis finds a pass's run by the request's last
 paragraph, so the line never goes inside the request. A steer joins its running
 turn as it is, and a slash command goes as typed.
@@ -2774,18 +2776,26 @@ the files no earlier one took and refused with `listed` runs those alone, so eac
 check runs once with its own files, and a file no check lists is refused by name)
 and, unless the item is a refactor, red on a worktree of the
 after-plan base under `.worktrees/<name>` (Git-ignored through `info/exclude`,
-the item's test files put there through Git's own objects, removed after), and
-records the run per item in the plan's `item-checks.json` with the tree's id
-(each repository's HEAD and changed files' contents). Only a passed record of the
-item's current title and files makes `[~]` read Built, tests pass (the summary's
-`step.tested`, the read's `itemChecks`); a red run that passes, an unknown
-runner or no host runner leaves it Built with the reason and fix, and a check
-that passed on the same tree returns its record. For the host's own check, the
+the session's `genesis/stack.md` and `genesis/version` and the item's test files
+the source holds put there through Git's own objects, removed after, so both runs
+route by the session's Stack), and records the run per item in the plan's
+`item-checks.json` with the tree's id (each repository's HEAD and changed files'
+contents). A named file the source holds and the base doesn't is new in the plan
+and counts as failing there without a run (`red.newOnBase`). A check whose runner
+takes only some kinds of file is asked with those alone. Only a passed record of
+the item's current title and files makes `[~]` or `[x]` count as tested (the
+summary's `step.tested`, the read's `itemChecks`); a red run that passes, a run
+that ran nothing (its host's reason, a red one prefixed "Its run before the
+change (on <commit>) ran nothing"), an unreadable Stack, a run that threw, an
+unknown runner or no host runner leaves it Built with the reason and fix, and a
+check that passed on the same tree returns its record. Records are written one
+check at a time, so items checked together each keep theirs. For the host's own check, the
 terminals feature provides the check policy (`vibe64.terminals.check-policy`,
 `createCheckPolicy` in `hostChecks.js`, exported as
 `@local/vibe64-terminals/server/hostChecks` with the runner's token), keyed by
 session id: `wholeCheckRefusal(sessionId)` refuses the whole Verification while
-the plan is in Implementation, and `namedCheckRecord`/`recordNamedCheck` keep
+the plan is in Implementation or its Verification failed (Vibe64 runs it again
+itself), and `namedCheckRecord`/`recordNamedCheck` keep
 named-files runs per tree, the tree worked out by Vibe64 itself, so a passed one
 is not rerun ([host contract](../../../docs/host-check-runner-contract.md)). Delivery also records where the turn's
 transcripts end (`turnShellRuns.start`, `wholeSuiteRuns.js`); a report during
@@ -3011,9 +3021,12 @@ item still `- [ ]` (`vibe64_assistant_workflow_plan_items_open`, naming it);
 Auto's Junior never completes (`vibe64_assistant_workflow_completion_senior_only`),
 and a direct chat's complete of an involved plan outside its Review and Deslop
 is refused (`vibe64_assistant_workflow_plan_handoff_required`).
-Implementation turns are told to work the plan's independent items at the same
-time (`PLAN_ITEMS_TOGETHER`), one after another only when one depends on another
-or they share files, a database or a Preview; delivery adds a note naming every
+Plan guidance and implementation turns carry `PLAN_ITEMS_TOGETHER`: items are
+small with their real dependencies, every ready item runs at the same time with
+its own helper or subagent and is split again into subagents, and pieces that
+share files, a database or a Preview, or need another's result, run in turn (the
+same words as `WORK_IN_PARALLEL_LINE`, from `PARALLEL_WORK_SHARED_STATE`);
+delivery adds a note naming every
 ready item to start now (`workPlanStartNote`: every item it depends on built,
 not blocked, not already working) and any item blocked on the person, which
 holds back only the items that depend on it. The refusal of a finish report
@@ -3163,9 +3176,11 @@ its Review and Deslop, which then sees the results (`planVerification.js`;
 `vibe64.terminals.check-runner` capability; [host contract](../../../docs/host-check-runner-contract.md))
 runs it after the lock, `ai` while an AI turn runs it, then `passed`,
 `failed` or `reported`. With a host runner, `runWhole` runs once; each item's
-result is read by its Tests line's files from the answer's `files` (a file the
-answer gives no result fails with a failed run), and recorded per item
-(`recordResults`): a failed item's record keeps its earlier check, is marked
+result is read by its Tests line's files from the answer's `files`, or, when a
+failed run gives none, from each item's own files run once more through
+`runNamedFiles` (`attributeFailure`); a failed run while every item's tests pass
+failed outside them, blames no item and runs whole again after the fix. Results
+are recorded per item (`recordResults`): a failed item's record keeps its earlier check, is marked
 `verificationFailed` with the failure named, and the plan helper's `complete`
 refuses while one is (`vibe64_work_plan_verification_failed`). A failure
 returns the request to implementation (Junior in Auto) with a follow-up naming
@@ -3174,7 +3189,9 @@ finished report reruns only those items' files through `runNamedFiles`
 (`rerunFailed`, the runner each Verification check's `namedFilesPlan` gives),
 never `runWhole`. Nothing failed starts the plan's Review and Deslop, whose
 message says how the Verification went (`verificationLine`). A runner that
-refuses or throws hands it to the AI turn. Without a host runner, the AI turn
+refuses or throws, `runWhole` or a `runNamedFiles` of items' files, hands it to
+the AI turn. While a failed Verification is being fixed, the plan's line reads
+**Plan: fixing what its Verification found**. Without a host runner, the AI turn
 (`deliverAiVerification`) runs on Senior (a Custom chat's own agent) with
 `wholeChecks: { status: "run" }`, which delivery gives the `checks` intent
 (`ASSISTANT_WHOLE_CHECKS_INSTRUCTION`) and `assistantWholeChecksInstructions`

@@ -25,12 +25,18 @@ const ASSISTANT_NO_FINISHING = Object.freeze({
 });
 const AUTO_SAVE_SETTING = "Automatically save changes";
 const WORK_IN_PARALLEL_SETTING = "Work in parallel";
-// The line every request of a chat with Work in parallel on ends with.
-const WORK_IN_PARALLEL_LINE = "Work in parallel without compromising quality: run independent pieces of work at the same "
-  + "time (helpers or subagents for independent parts, tool calls together, test files in parallel within the machine's "
-  + "test budget). Never run in parallel steps that depend on each other or share state: the same files, the same "
-  + "database or test database, the same Preview or browser target. Every required check still runs, and each test "
-  + "keeps its own data.";
+// What keeps split work as good as work done in turn: the Work in parallel line and every plan step
+// (PLAN_ITEMS_TOGETHER) say it in these words.
+const PARALLEL_WORK_SHARED_STATE = "Pieces that share files, a database or test database, or a Preview or browser "
+  + "target, or that need another piece's result, still run one after another, or each in its own worktree where the "
+  + "source allows.";
+// The line every request of a chat with Work in parallel on ends with, whatever it asks: split everything first, one
+// helper or subagent per piece, and nothing given up for it.
+const WORK_IN_PARALLEL_LINE = "Work in parallel without compromising quality. Before starting, split everything there "
+  + "is to do into its smallest independent pieces: reading and research by area, each part of the change, each test "
+  + "file or suite, each review lens, each proof. Give each piece its own helper or subagent, as many as there are "
+  + `pieces, all at once; you only split, join and check. ${PARALLEL_WORK_SHARED_STATE} Every required check still `
+  + "runs, and each test keeps its own data. Read and check each helper's work before it counts.";
 
 /**
  * A new turn's prompt, ending with the Work in parallel line when its request carries the chat's choice
@@ -102,8 +108,11 @@ function assistantWorkflowEnding(request, autoSave) {
   return [assistantContinuationInstruction(request), assistantSaveInstruction(autoSave)].filter(Boolean).map(line => `\n${line}`).join("");
 }
 
-// How an implementing turn works a plan's items: every turn that implements or continues a plan reads it.
-const PLAN_ITEMS_TOGETHER = "Work the plan's independent items at the same time, as parallel helpers or subagents; work items one after another only when one depends on another or they share files, a database or a Preview.";
+// How a plan is split and worked, item by item: the plan guidance, and every turn that implements or continues a plan,
+// reads it. The Work in parallel line says how any work splits; this adds the plan's items.
+const PLAN_ITEMS_TOGETHER = "Split the plan finely: its items are small and name their real dependencies, so as many "
+  + "as possible are ready together. Work every ready item at the same time, each with its own helper or subagent, and "
+  + `inside each item split again into subagents. ${PARALLEL_WORK_SHARED_STATE}`;
 
 // What a plan may leave undone: only what this session can't do. Every implementing role and every step reads it.
 const PLAN_LEFTOVERS_RULE = "What this session can fix is fixed before the plan completes, whether or not it is in this step's scope: development data and files you created, small defects you found (a barely visible focus ring), a step that fails (a compose that fails while Preview runs). A failing or flaky test is a defect to fix until it passes every run, never a Leftover. The plan's one Leftovers list in Progress holds only what needs the person (a choice, a real device, an account, a click) or what this session can't reach (another repository, a setting only the owner can change), each with its reason; a choice becomes a numbered question with a recommended answer. Never offer to make a plan for what is left.";

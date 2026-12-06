@@ -2,15 +2,17 @@
 // item's Tests line names, through the runner the Stack declares for them (the Verification command, or its `## Test
 // files` entry: namedFilesPlan, the runner's own listing first), on the host's check runner. An item that adds
 // behaviour runs red first: the same files on a worktree of the commit the plan's changes start from (the after-plan
-// base), inside the source under .worktrees/<name>, Git-ignored and removed after, where they must fail; then green on
-// the session's tree. Only that record makes the item "Built, tests pass"; an agent's word never does. A runner Vibe64
+// base), inside the source under .worktrees/<name>, Git-ignored and removed after, with the session's Stack so both runs
+// route alike, where they must fail; a file new in the plan fails there without a run. Green runs first, on the
+// session's tree. A red run that ran nothing says why on the item. Only that record makes the item "Built, tests pass";
+// an agent's word never does. A runner Vibe64
 // doesn't know, or a host with no check runner, leaves the item Built with the reason and the fix. A check that passed
 // on the same tree is never run again: its record comes back.
 //
 // The host runs the checks (its `vibe64-helper check` machinery, on a test machine or where the session is); Vibe64
 // supplies the host's check with what it must refuse: the whole Verification while a plan is in Implementation
 // (wholeCheckRefusal), and a named-files check that already passed on the same tree (namedCheckRecord).
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { inspectGenesisVerification, inspectVibe64TestFiles, namedFilesPlan } from "@local/vibe64-genesis/server";
@@ -19,7 +21,7 @@ import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { workPlanItems, workPlanStep } from "../shared/assistantWorkPlan.js";
-import { readItemChecks, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
+import { readItemChecks, readPlanVerification, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
 import { afterPlanBase, commitNamed, sourceGit } from "./afterPlanBase.js";
 import { turnSourceStart } from "./planSourceChanges.js";
 
@@ -68,7 +70,8 @@ async function treeIdentity(session) {
 
 /**
  * How each Verification check would run the files, or why it can't: the runner's own command and listing, and
- * `plan(files)` for the same check of fewer of them.
+ * `plan(files)` for the same check of fewer of them. A check whose runner takes only some of the files (go test takes
+ * only _test.go files) is kept for those: runNamed asks it with them alone.
  */
 function plannedRuns(stack, files) {
   const runs = [];
@@ -79,8 +82,8 @@ function plannedRuns(stack, files) {
     const listWith = entry?.listWith || null;
     const plan = (named) => namedFilesPlan({ argv: command, files: named, scripts: stack.scripts || {}, listWith });
     const planned = plan(files);
-    if (planned.refusal) refusals.push(planned.refusal);
-    else runs.push({ label, argv: command, plan });
+    if (!planned.refusal || files.some((file) => !plan([file]).refusal)) runs.push({ label, argv: command, plan });
+    else refusals.push(planned.refusal);
   }
   return { runs, refusal: refusals[0] || { reason: "The Stack declares no Verification check to run them with.", fix: "declare the project's checks under ## Verification" } };
 }
@@ -99,34 +102,36 @@ function countsOf(ran) {
 /**
  * Runs each file with the Verification check whose runner lists it, each check once with its own files (6 Dec 2026):
  * a check is asked with the files no earlier one took; when its listing names only some of them, the host's refusal
- * says which (`listed`) and the check runs those alone. A file no check lists is refused by name; a host that never says
- * which, by the last check's refusal, as before. One check's answer is
+ * says which (`listed`) and the check runs those alone. A file no check lists is refused by name; files a check refused
+ * for a reason of its own (it listed them and ran nothing, or never said which it lists), by that refusal. One check's answer is
  * as the host gave it; several are one: their commands, the first failing exit, their counts and their run ids.
  */
 async function runNamed(runner, session, runs, files, cwd, red) {
   const ask = (run, named) => {
     const planned = run.plan(named);
+    // Files the check's runner doesn't take are refused here, as a host's listing would, saying which it does take.
+    if (planned.refusal) return { refusal: { ...planned.refusal, listed: named.filter((file) => !run.plan([file]).refusal) } };
     return runner.runNamedFiles({
       session, label: run.label, argv: run.argv, files: named, runArgv: planned.runArgv, listArgv: planned.listArgv, cwd, red
     });
   };
   const ran = [];
   let left = [...files];
-  let refused = null;
-  // Whether any host's refusal said which files its listing names: one that never does answers as before, its refusal.
-  let listings = false;
+  // Why files were left, when a check refused them for a reason of its own: a check that listed them and then ran
+  // nothing (`failed`), or a host's refusal that didn't say which files its listing names (`unlisted`).
+  let failed = null;
+  let unlisted = null;
   for (const run of runs) {
     if (left.length === 0) break;
     let named = left;
     let answer = await ask(run, named);
     if (answer?.refusal) {
-      refused = answer;
-      listings ||= Array.isArray(answer.refusal.listed);
+      if (!Array.isArray(answer.refusal.listed)) unlisted = answer;
       named = left.filter((file) => (answer.refusal.listed || []).includes(file));
       if (named.length === 0) continue;
       answer = await ask(run, named);
       if (answer?.refusal) {
-        refused = answer;
+        failed = answer;
         continue;
       }
     }
@@ -134,7 +139,7 @@ async function runNamed(runner, session, runs, files, cwd, red) {
     left = left.filter((file) => !named.includes(file));
   }
   if (left.length > 0) {
-    if (ran.length === 0 && !listings) return refused;
+    if (failed || unlisted) return failed || unlisted;
     return {
       refusal: {
         reason: `${left.join(", ")} ${left.length === 1 ? "is no file" : "are no files"} of the Stack's checks: no part's runner `
@@ -162,18 +167,42 @@ async function ignoreWorktrees(sourceRoot) {
   if (!text.split("\n").includes(`/${WORKTREES}/`)) await writeFileAtomic(exclude, `${text}${text && !text.endsWith("\n") ? "\n" : ""}/${WORKTREES}/\n`);
 }
 
+// The Stack as the session has it now, which routes the red run as it does the green (7 Dec 2026: a base older than its
+// `## Test files` section refused every red run, so no item could ever count as tested).
+const CURRENT_STACK = ["genesis/stack.md", "genesis/version"];
+
+const isSourceFile = (sourceRoot, file) => stat(path.join(sourceRoot, file)).then((found) => found.isFile(), () => false);
+
+/**
+ * The named files the session's source holds and the base commit doesn't: new in the plan, so what they test didn't
+ * exist there either. A name the source doesn't hold (a runner's name for another checkout's file) runs on the base.
+ */
+async function newOnBase(sourceRoot, base, files) {
+  const absent = [];
+  for (const file of files) {
+    if (await isSourceFile(sourceRoot, file) && !(await sourceGit(sourceRoot, ["cat-file", "-e", `${base}:${file}`])).ok) absent.push(file);
+  }
+  return absent;
+}
+
+/** Whether an item's red record shows its tests failing before the change: a run that failed, or a file new in the plan. */
+const redFailed = (red) => Boolean(red) && !red.refusal && (red.newOnBase?.length > 0 || (Number.isInteger(red.exit) && red.exit !== 0));
+
 /**
  * Runs `run` in a worktree of `base` inside the source (.worktrees/<name>, Git-ignored) that holds the item's test files
- * as the session has them now, and removes it after. The files reach it through Git's own objects, so it holds exactly
- * their content, made as every worktree file is.
+ * and the Stack as the session has them now, and removes it after. The files reach it through Git's own objects, so it
+ * holds exactly their content, made as every worktree file is.
  */
 async function withPreChangeWorktree(sourceRoot, base, files, run) {
   await ignoreWorktrees(sourceRoot);
   const folder = path.join(sourceRoot, WORKTREES, `plan-check-${randomUUID().slice(0, 8)}`);
   const added = await sourceGit(sourceRoot, ["worktree", "add", "--detach", folder, base]);
   if (!added.ok) throw new Error(`Git could not make a worktree of ${base}: ${added.stdout}`.trim());
+  // Only what the source holds: a runner's name for another checkout's file is that runner's to find.
+  const held = [];
+  for (const file of [...CURRENT_STACK, ...files]) if (await isSourceFile(sourceRoot, file)) held.push(file);
   try {
-    for (const file of files) {
+    for (const file of held) {
       const blob = await sourceGit(sourceRoot, ["hash-object", "-w", "--", file]);
       if (!blob.ok) throw new Error(`Git could not read ${file}.`);
       const staged = await sourceGit(folder, ["update-index", "--add", "--cacheinfo", `100644,${blob.stdout.trim()},${file}`]);
@@ -218,7 +247,13 @@ async function checkPlanItem(context, session, number, { runner = NO_CHECK_RUNNE
     await writeItemCheck(context, saved);
     return { item: number, check: saved };
   };
-  const { runs, refusal } = plannedRuns(await stack(sourceRoot), files);
+  let declared;
+  try {
+    declared = await stack(sourceRoot);
+  } catch (error) {
+    return save({ passed: false, reason: `The Stack's checks can't be read: ${error?.message || error}`, fix: "make genesis/stack.md read again (genesis check)" });
+  }
+  const { runs, refusal } = plannedRuns(declared, files);
   if (!runs.length) return save({ passed: false, ...refusal });
   if (!runner) {
     return save({ passed: false, reason: "This host runs no checks for Vibe64, so no recorded run can prove the item.", fix: "a host that runs checks (vibe64-helper check) records them" });
@@ -227,21 +262,40 @@ async function checkPlanItem(context, session, number, { runner = NO_CHECK_RUNNE
   const earlier = (await readItemChecks(context)).find((check) => check.item === number && check.title === entry.title &&
     JSON.stringify(check.files) === JSON.stringify(files) && check.tree === tree && check.passed === true);
   if (earlier) return { item: number, check: earlier, already: true };
-  const green = await runNamed(runner, session, runs, files, sourceRoot, false);
+  let green;
+  try {
+    green = await runNamed(runner, session, runs, files, sourceRoot, false);
+  } catch (error) {
+    return save({ passed: false, tree, reason: `Its run on the session's tree could not be made: ${error?.message || error}`, fix: "run the item's check again" });
+  }
   if (green?.refusal) return save({ passed: false, tree, ...green.refusal });
   const ran = { label: green.label, command: green.command, counts: green.counts ?? null, exit: green.exit, runId: green.runId, tree };
   if (green.exit !== 0) return save({ passed: false, ...ran, reason: `Its tests fail: ${green.command} exited ${green.exit}.`, fix: "" });
   const base = await afterPlanBase(session) || await commitNamed(sourceRoot, "HEAD");
-  const red = await withPreChangeWorktree(sourceRoot, base, files, (folder) => runNamed(runner, session, runs, files, folder, true));
-  const before = red?.refusal ? { refusal: red.refusal }
-    : { command: red.command, counts: red.counts ?? null, exit: red.exit, runId: red.runId, base };
-  if (red?.refusal) return save({ passed: false, ...ran, red: before, ...red.refusal });
-  if (red.exit === 0) {
+  const short = base.slice(0, 12);
+  // A file new in the plan fails on the base without a run; the others run there, routed as the green run was.
+  let before;
+  try {
+    const absent = await newOnBase(sourceRoot, base, files);
+    const existing = files.filter((file) => !absent.includes(file));
+    const red = existing.length === 0 ? null
+      : await withPreChangeWorktree(sourceRoot, base, existing, (folder) => runNamed(runner, session, runs, existing, folder, true));
+    if (red?.refusal) {
+      const { reason, fix } = red.refusal;
+      return save({ passed: false, ...ran, red: { refusal: red.refusal }, reason: `Its run before the change (on ${short}) ran nothing: ${reason}`, fix });
+    }
+    const ranRed = red ? { command: red.command, counts: red.counts ?? null, exit: red.exit, runId: red.runId } : {};
+    before = { ...ranRed, ...(absent.length ? { newOnBase: absent } : {}), base };
+  } catch (error) {
+    const reason = `Its run before the change (on ${short}) could not be made: ${error?.message || error}`;
+    return save({ passed: false, ...ran, reason, fix: "run the item's check again" });
+  }
+  if (!redFailed(before)) {
     return save({
       passed: false,
       ...ran,
       red: before,
-      reason: `Its tests pass before the change too (on ${base.slice(0, 12)}), so they prove nothing about it.`,
+      reason: `Its tests pass before the change too (on ${short}), so they prove nothing about it.`,
       fix: "make the item's tests fail without its change"
     });
   }
@@ -255,9 +309,18 @@ async function checkPlanItem(context, session, number, { runner = NO_CHECK_RUNNE
  */
 async function wholeCheckRefusal(context) {
   const plan = await readWorkPlan(context).catch(() => null);
-  if (plan?.status !== "active" || workPlanStep(plan)?.step !== "implementation") return null;
-  return "The whole Verification runs once, at the plan's end, once every item is built: during Implementation, run an item's own " +
-    "tests with vibe64-helper plan check --item N.";
+  if (plan?.status !== "active") return null;
+  if (workPlanStep(plan)?.step === "implementation") {
+    return "The whole Verification runs once, at the plan's end, once every item is built: during Implementation, run an item's own " +
+      "tests with vibe64-helper plan check --item N.";
+  }
+  // Every item built, but its Verification failed: Vibe64 runs it again (or only the failed items' tests) once the fix
+  // is reported finished.
+  if ((await readPlanVerification(context).catch(() => null))?.status === "failed") {
+    return "The plan's Verification failed and Vibe64 runs it again itself once the fix is reported finished: run the failed items' own " +
+      "tests with vibe64-helper plan check --item N.";
+  }
+  return null;
 }
 
 function namedChecksPath(context) {
@@ -309,5 +372,5 @@ async function recordNamedCheck(context, session, check) {
 
 export {
   NO_CHECK_RUNNER, TERMINALS_CHECK_RUNNER_TOKEN, assertCheckRunner, checkPlanItem, namedCheckRecord, plannedRuns, readStackChecks,
-  recordNamedCheck, runNamed, wholeCheckRefusal
+  recordNamedCheck, redFailed, runNamed, wholeCheckRefusal
 };

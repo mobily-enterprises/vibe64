@@ -375,9 +375,10 @@ changes, on for new chats, which runs Save once finished work ends, in every
 main-chat mode. Turning it off asks first through a confirmation that names what
 is lost; Cancel keeps it on. Under it, Work in parallel, also on for new chats,
 ends every request the chat sends its agent (the person's messages, workflow and
-plan steps, passes and the plan's Review and Deslop) with one line asking it to
-run independent work at the same time without compromising quality, never steps
-that depend on each other or share state; it applies from the next request, and
+plan steps, passes and the plan's Review and Deslop) with one line asking it,
+without compromising quality, to split everything first into its smallest
+independent pieces and give each its own helper or subagent at once, keeping in
+turn the pieces that share state or need another's result; it applies from the next request, and
 chats without Chat settings (temporary chats, AI tasks, Fix it with AI and
 lessons) always carry it. No pass ever runs by itself: a finished plan's one
 automatic step is its Review and Deslop (see Plans and Passes below).
@@ -466,10 +467,12 @@ Implementation until every item is built. Each item names the items it depends
 on (an indented "Depends on: none" or "Depends on: 1, 3" line, which planning
 writes for every item; an item without one depends on every earlier item, so
 older plans keep their order). The implementing turn starts every ready item
-(every item it depends on built, not blocked, not already working) together, as
-parallel helpers or subagents, and Vibe64 names those items in the turn's
-message; only items that share files, a database or test database, or a Preview
-or browser target run one after another. The implementer records each item's
+(every item it depends on built, not blocked, not already working) together,
+each with its own helper or subagent and split again into subagents inside, and
+Vibe64 names those items in the turn's message; only items that share files, a
+database or test database, or a Preview or browser target, or need another's
+result, run one after another. Planning keeps items small so as many as
+possible are ready together. The implementer records each item's
 state under it ("State: working", or "State: blocked: <why>" for an item that
 needs the person, which holds back only the items that depend on it), runs each
 item's focused checks and never the whole-project checks, and the server refuses the implementing turn's report

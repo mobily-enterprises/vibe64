@@ -180,3 +180,21 @@ test("while the plan's Verification runs, before its Review and Deslop, the line
   assert.equal(workPlanStatusLine({ step: "review" }, { request: { status: "working", stage: "review", planVerification: { status: "passed" } } }),
     "Plan: Review and Deslop");
 });
+
+// 6 Dec 2026: a plan whose Verification failed read "Plan: Review and Deslop" while its implementation fixed it.
+test("while the implementation fixes what the plan's Verification found, the line says so, working, waiting or paused", () => {
+  const failed = { planVerification: { status: "failed" } };
+  assert.equal(workPlanStatusLine({ step: "review" }, { request: { status: "working", stage: "implementation", ...failed } }),
+    "Plan: fixing what its Verification found");
+  assert.equal(workPlanStatusLine({ step: "review" }, { request: { status: "waiting", stage: "implementation", ...failed } }),
+    "Waiting: fixing what its Verification found. Send a message to go on");
+  assert.equal(workPlanStatusLine({ step: "review" }, { request: { status: "done", stage: "implementation", ...failed } }),
+    "Plan: fixing what its Verification found");
+});
+
+test("tested counts every built item whose recorded check passed, proven ones included, and never one not built", () => {
+  const text = "Status: active\n# Plan\n\n- [x] One\n  Depends on: none\n- [~] Two\n  Depends on: none\n- [ ] Three\n  Depends on: none\n";
+  const step = workPlanStep({ status: "active", text }, { passed: [1, 2, 3] });
+  assert.deepEqual([step.built, step.tested], [2, 2]);
+  assert.equal(workPlanStatusLine(step), "Plan: 2 of 3 built, 2 tested · working on: Three");
+});

@@ -179,7 +179,7 @@ for (const mode of ["senior", "auto"]) {
     assert.equal(resumed.selection.modelId, f.assignments[mode === "auto" ? "junior" : "senior"].modelId);
     assert.equal(resumed.input.displayMessage, "Continue implementing the plan.");
     assert.match(resumed.input.message, /Continue implementing the plan \(0 of 2 built, 0 tested · Required-name validation\)/u);
-    assert.match(resumed.input.message, /work its remaining items\. Work the plan's independent items at the same time/u);
+    assert.match(resumed.input.message, /work its remaining items\. Split the plan finely: its items are small and name their real dependencies/u);
     assert.doesNotMatch(resumed.input.message, /stays paused/u);
     assert.deepEqual([f.state().stage, f.state().status, f.state().planInvolved, f.state().planPaused], ["implementation", "working", true, undefined]);
   });

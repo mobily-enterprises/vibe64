@@ -38,7 +38,7 @@ test("Implement plan starts every ready item in one turn; a blocked item holds b
   await implement(f, PARALLEL_PLAN);
   const message = f.sends[0].input.message;
   assert.match(message, /Start these plan items now, together: item 1, “Console message”, item 2, “Storage bucket”, and item 3, “Credit grants”\./u);
-  assert.match(message, /Work the plan's independent items at the same time/u);
+  assert.match(message, /Every item they depend on is built\. Split the plan finely: .* each with its own helper or subagent, and inside each item split again into subagents\./u);
   assert.doesNotMatch(message, /in the plan's order/u);
   // Junior records each item's state in the plan, as it records its ticks.
   await writePlan(f, (text) => text.replace("- [ ] Console message\n  Depends on: none", "- [ ] Console message\n  Depends on: none\n  State: working")

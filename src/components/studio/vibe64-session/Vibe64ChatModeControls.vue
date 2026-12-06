@@ -237,8 +237,8 @@ function configure() {
                 :label="WORK_IN_PARALLEL_SETTING" hide-details color="primary" density="compact" @update:model-value="save(mode, { workInParallel: $event })"
               />
               <p class="text-body-small">
-                Each request asks the AI to run independent work at the same time, never steps that depend on each other or
-                share state. For your next request: a running turn keeps what it started with.
+                Each request asks the AI to split all its work into the smallest independent pieces, one helper or subagent
+                each, without compromising quality. For your next request: a running turn keeps what it started with.
               </p>
               <p v-if="switchesDescription" class="text-body-small">{{ switchesDescription }}</p>
             </template>

@@ -9,6 +9,7 @@ import { enterTrustedRecordsFormerPlace } from "../../packages/vibe64-core/src/s
 import { promisify } from "node:util";
 import { __testables as assistantWorkPlanTestables, manageWorkPlan, readWorkPlan, readWorkPlanPage, planProgressUpgradeChanges } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { workPlanInstructions } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js";
+import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { parseWorkPlanLines, workPlanScope } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { createAgentSessionCommandService, prepareAgentSessionCommand } from "../../packages/vibe64-terminals/src/server/agentSessionCommand.js";
 import { upgradePlanProgress } from "../../packages/vibe64-terminals/src/server/assistantPlanProgressUpgrade.js";
@@ -229,6 +230,8 @@ test("plan guidance asks for a half tick once an item is built and a full tick o
     assert.match(guidance, /never a Checked line, which Vibe64 refuses\. Once an item is built and its named tests are written, run vibe64-helper plan check --item N/);
     assert.match(guidance, /Never run the whole suite \(the Stack's Verification, or a runner given no files\) during Implementation/);
     assert.match(guidance, /Implementing a plan starts every ready item together in the same turn/);
+    assert.ok(guidance.includes(PLAN_ITEMS_TOGETHER), "planning and implementing split the plan finely, in the one owner's words");
+    assert.doesNotMatch(guidance, /as parallel helpers or subagents; only items that share/u);
     assert.match(guidance, /A blocked item holds back only the items that depend on it/);
     assert.match(guidance, /Vibe64 refuses an implementation turn's outcome when the turn changed the session's files and moved no item \(Progress alone moves none\)/);
     assert.doesNotMatch(guidance, /in the plan's order|Nothing checks the plan at a turn's end/);

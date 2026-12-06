@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
 import {
   WORK_PLAN_ITEM_STATUS, workPlanItems, workPlanItemsKey, workPlanScope, workPlanStartNote, workPlanStatusLine, workPlanStep
 } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
@@ -27,8 +28,8 @@ test("two independent ready items both start: the plan's step names both, and th
     "Plan: 0 of 2 built, 0 tested · working on: Console message and Credit grants");
   const note = workPlanStartNote(step);
   assert.match(note, /Start these plan items now, together: item 1, “Console message”, and item 2, “Credit grants”\./u);
-  assert.match(note, /as parallel helpers or subagents/u);
-  assert.match(note, /share files, a database or test database, or a Preview or browser target/u);
+  assert.ok(note.includes(PLAN_ITEMS_TOGETHER), "the start note carries the plan's split, in its owner's words");
+  assert.doesNotMatch(note, /Run them at the same time as parallel helpers or subagents/u);
   // Once the turn marks them, the plan records both as working, in the plan itself.
   const started = workPlanStep(plan([
     "- [ ] Console message", "  Depends on: none", "  State: working",

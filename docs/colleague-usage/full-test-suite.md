@@ -60,9 +60,20 @@ is the runner's ordinary command.
     named (**… failed in the plan's Verification (…)**), the chat notes **The
     plan's Verification failed: …**, and the implementation goes on to fix it
     (**Fix what the plan's Verification found.**). The plan can't complete
-    while an item failed. Once the implementation reports the plan finished
-    again, Vibe64 runs only the failed items' tests again, never the whole
-    Verification, and the Review and Deslop starts when they pass.
+    while an item failed. Meanwhile the line above the message box reads
+    **Plan: fixing what its Verification found**. Once the implementation
+    reports the plan finished again, Vibe64 runs only the failed items' tests
+    again, never the whole Verification, and the Review and Deslop starts when
+    they pass;
+  - when the run failed without saying which test files did, Vibe64 runs each
+    item's tests once to find out, so only items whose own tests fail are sent
+    back;
+  - when the run failed but every item's tests pass (lint, say, or a test no
+    item names), no item is blamed: the chat notes **The plan's Verification
+    failed outside every item's own tests: …**, the implementation fixes it,
+    and the whole Verification runs again;
+  - when the host can't run an item's tests (a machine lost, say), one AI turn
+    runs the Verification instead, as below, told why.
 - **Where the host runs no checks**, one AI turn on Senior (**Run the plan's
   Verification.**, labelled **The plan's Verification**) runs each entry of the
   project's Verification once, fixes what it finds, each fix proven by a test

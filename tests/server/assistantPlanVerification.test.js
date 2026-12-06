@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { fixture, publishPlanFixture } from "../fixtures/assistantRouting.js";
 import { completePlan, end, finish, noticeTexts, request, writePlan } from "../fixtures/assistantPlanFlow.js";
-import { readWorkPlan, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { readItemChecks, readWorkPlan, readWorkPlanPage, writeItemCheck } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { assistantNextStep } from "@local/vibe64-terminals/shared/assistantNextStep";
 
 // Tests run once, at a plan's end: once every item is built and its implementing turn reports the plan finished,
@@ -71,6 +71,75 @@ test("after the fix only the failed parts run again, never the whole Verificatio
   assert.deepEqual([runner.calls.whole, runner.calls.named], [1, [["tests/console.test.js"]]]);
   assert.deepEqual([f.state().stage, f.state().planVerification.status], ["review", "passed"]);
   assert.deepEqual((await readWorkPlanPage(f.context)).itemChecks.filter((entry) => !entry.passed && /Verification/u.test(entry.reason)), []);
+});
+
+/**
+ * A host that, like some, never says which files failed in its whole run (no `files`): `whole` gives each whole run's
+ * exit in turn, and `named` each named file's own run, or a refusal.
+ */
+function plainRunner({ whole, named }) {
+  const calls = { whole: 0, named: [] };
+  return {
+    calls,
+    async runWhole() {
+      const exit = whole[Math.min(calls.whole, whole.length - 1)];
+      calls.whole += 1;
+      return { command: "npm run verify", counts: { passed: 2, failed: exit ? 1 : 0 }, exit, runId: `whole-${calls.whole}` };
+    },
+    async runNamedFiles({ files, runArgv }) {
+      calls.named.push(files);
+      const result = named(files);
+      if (result === "refused") return { refusal: { reason: "the test machine is gone", fix: "" } };
+      return { command: runArgv.join(" "), counts: null, exit: result === "failed" ? 1 : 0, runId: `named-${calls.named.length}` };
+    }
+  };
+}
+
+// 6 Dec 2026: a host's whole run that failed without naming files failed every item that names tests, and a plan whose
+// items name none passed though its run failed.
+test("a whole run that fails without naming its failed files: each item's own tests say which items failed", async (t) => {
+  const runner = plainRunner({ whole: [1], named: (files) => (files.includes("tests/console.test.js") ? "failed" : "passed") });
+  const f = await built(t, runner);
+  assert.deepEqual(runner.calls.named, [["tests/console.test.js"], ["tests/credits.test.js"]]);
+  assert.deepEqual([f.state().stage, f.state().planVerification.status], ["implementation", "failed"]);
+  assert.deepEqual(f.state().planVerification.failed.map((entry) => entry.item), [1]);
+  assert.match(f.sends.at(-1).input.message, /item 1, “Console message”: tests\/console\.test\.js failed in node --test tests\/console\.test\.js \(run named-1\)/u);
+});
+
+test("a whole run that fails while every item's tests pass failed outside them: it is fixed, then runs whole again", async (t) => {
+  const runner = plainRunner({ whole: [1, 0], named: () => "passed" });
+  const f = await built(t, runner);
+  assert.deepEqual([f.state().stage, f.state().planVerification.status, f.state().planVerification.failed], ["implementation", "failed", []]);
+  assert.match(f.sends.at(-1).input.message, /The plan's Verification failed \(npm run verify, exit 1, run whole-1\), though every item's own tests pass/u);
+  assert.deepEqual((await readWorkPlanPage(f.context)).itemChecks.filter((entry) => entry.verificationFailed), [], "no item is blamed");
+  await finish(f, "handoff");
+  assert.equal(runner.calls.whole, 2, "the fix runs the whole Verification again");
+  assert.deepEqual([f.state().stage, f.state().planVerification.status], ["review", "passed"]);
+});
+
+test("a rerun of the failed items the host refuses hands the Verification to one AI turn, saying why", async (t) => {
+  let refuse = false;
+  const runner = plainRunner({ whole: [1], named: (files) => (refuse ? "refused" : files.includes("tests/console.test.js") ? "failed" : "passed") });
+  const f = await built(t, runner);
+  refuse = true;
+  await finish(f, "handoff");
+  assert.deepEqual([f.state().stage, f.state().planVerification.status], ["implementation", "ai"]);
+  assert.match(f.sends.at(-1).input.message, /The host's check runner could not run it: the test machine is gone/u);
+});
+
+test("an item's own check comes back once its tests pass again after a failed Verification, a file new in the plan included", async (t) => {
+  const runner = hostRunner({ "tests/console.test.js": "failed", "tests/credits.test.js": "passed" });
+  const f = await fixture(t, { mode: "auto" }, { readyPlan: false, checkRunner: runner, planCheckStack: STACK });
+  await publishPlanFixture(f.context, PLAN);
+  await f.service.send("session-1", request, f.context);
+  // Its own check passed: green on the session's tree, its test file new in the plan.
+  await writeItemCheck(f.context, { item: 1, title: "Console message", files: ["tests/console.test.js"], at: new Date().toISOString(),
+    passed: true, command: "node --test tests/console.test.js", exit: 0, runId: "own-1", red: { newOnBase: ["tests/console.test.js"], base: "a".repeat(40) } });
+  await finish(f, "handoff");
+  assert.deepEqual((await readWorkPlanPage(f.context)).itemChecks.map((entry) => [entry.item, entry.passed]), [[1, false]]);
+  await finish(f, "handoff");
+  assert.deepEqual((await readItemChecks(f.context)).map((entry) => [entry.item, entry.passed, entry.verificationFailed]), [[1, true, false]]);
+  assert.equal((await readWorkPlanPage(f.context)).itemChecks[0].passed, true);
 });
 
 test("without a host runner one AI turn runs the Verification once, items stay Built with the reason, then the Review and Deslop", async (t) => {

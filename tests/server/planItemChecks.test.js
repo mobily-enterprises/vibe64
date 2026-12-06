@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
-import { readFile, readdir, writeFile, mkdir } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import { fixture, planCommands, publishPlanFixture } from "../fixtures/assistantRouting.js";
-import { readWorkPlan, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import {
+  readItemChecks, readWorkPlan, readWorkPlanPage, writeItemCheck, writePlanVerification
+} from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import {
   NO_CHECK_RUNNER, assertCheckRunner, namedCheckRecord, recordNamedCheck, wholeCheckRefusal
 } from "../../packages/vibe64-terminals/src/server/planItemChecks.js";
@@ -17,12 +21,19 @@ const PLAN = (tests) => "Status: active\n# Required name\n\nA blank name is refu
   `- [~] Refuse a blank name\n  Depends on: none\n  Tests: ${tests}\n- [ ] Show the refusal\n  Depends on: 1\n\n## Technical details\nCheck in form.js.\n`;
 const NODE = { verification: [{ label: "unit", argv: ["node", "--test"] }], testFiles: [], scripts: {} };
 
-/** The host's check runner: a named file passes where form.js refuses a blank name. */
+/**
+ * The host's check runner: a named file passes where form.js refuses a blank name. Like a host's, it routes named files
+ * by the Stack in the folder it runs in: one whose genesis/stack.md declares no `## Test files` runs nothing.
+ */
 function fakeRunner({ always = null } = {}) {
   const runs = [];
   return {
     runs,
     async runNamedFiles({ runArgv, listArgv, cwd, files, red }) {
+      const stack = await readFile(path.join(cwd, "genesis", "stack.md"), "utf8").catch(() => null);
+      if (stack !== null && !stack.includes("## Test files")) {
+        return { refusal: { reason: "nothing was run: the Stack declares no Test files to route the named files by", fix: "" } };
+      }
       const form = await readFile(path.join(cwd, "form.js"), "utf8");
       for (const file of files) await readFile(path.join(cwd, file), "utf8");
       runs.push({ runArgv, listArgv, red, worktree: cwd.includes(`${path.sep}.worktrees${path.sep}`) });
@@ -35,7 +46,7 @@ function fakeRunner({ always = null } = {}) {
   };
 }
 
-async function world(t, tests, { runner = fakeRunner(), stack = NODE } = {}) {
+async function world(t, tests, { runner = fakeRunner(), stack = NODE, onBase = [] } = {}) {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
   await publishPlanFixture(f.context, PLAN(tests));
   // The item's change and its test, not committed yet: the commit before the plan's changes has neither.
@@ -43,12 +54,20 @@ async function world(t, tests, { runner = fakeRunner(), stack = NODE } = {}) {
   await mkdir(path.join(f.source.source, "tests"), { recursive: true });
   await writeFile(path.join(f.source.source, "tests", "form.test.js"), "// the blank name is refused\n");
   await writeFile(path.join(f.source.source, "tests", "test_threads.py"), "def test_threads(): pass\n");
+  if (onBase.length) await commitBase(f, onBase);
   // Junior implements the plan: the turn the plan commands run in.
   const saved = await readWorkPlan(f.context);
   await f.service.send("session-1", { messageId: "implement-1", message: "Implement the plan.", submissionKind: "send", planRevision: saved.revision }, f.context);
-  const { plan } = await planCommands(f, { checkRunner: runner, planCheckStack: async () => stack });
+  const { plan } = await planCommands(f, { checkRunner: runner, planCheckStack: async () => (typeof stack === "function" ? stack() : stack) });
   const check = (item) => plan({ operation: "check", item });
   return { f, plan, check, runner };
+}
+/** Commits `files` as they are now and makes that commit where the plan's changes start: they exist on its base. */
+async function commitBase(f, files) {
+  const git = async (...args) => (await promisify(execFile)("git", args, { cwd: f.source.source })).stdout.trim();
+  await git("add", "--", ...files);
+  await git("commit", "--quiet", "-m", "Before the plan", "--", ...files);
+  await f.context.runtime.store.writeMetadataValue("session-1", "after_plan_base", await git("rev-parse", "HEAD"));
 }
 const itemStatus = async (f) => (await readWorkPlan(f.context)) && (await readWorkPlanPage(f.context)).itemChecks;
 
@@ -62,7 +81,7 @@ test("a claimed pass with no Vibe64 run is refused: an agent's Checked line move
 });
 
 test("plan check runs the item's test files red on the commit before the plan's changes, then green, and only that record makes it Built, tests pass", async (t) => {
-  const { f, check, runner } = await world(t, "`tests/form.test.js`");
+  const { f, check, runner } = await world(t, "`tests/form.test.js`", { onBase: ["tests/form.test.js"] });
   const result = await check(1);
   assert.equal(result.check.passed, true, JSON.stringify(result.check));
   assert.deepEqual(runner.runs.map((run) => [run.red, run.worktree, run.runArgv.join(" ")]),
@@ -78,11 +97,51 @@ test("plan check runs the item's test files red on the commit before the plan's 
 });
 
 test("a test that passes before the change too proves nothing: the item stays Built and says so", async (t) => {
-  const { f, check } = await world(t, "`tests/form.test.js`", { runner: fakeRunner({ always: true }) });
+  const { f, check } = await world(t, "`tests/form.test.js`", { runner: fakeRunner({ always: true }), onBase: ["tests/form.test.js"] });
   const result = await check(1);
   assert.equal(result.check.passed, false);
   assert.match(result.check.reason, /pass before the change too/u);
   assert.equal((await readWorkPlanPage(f.context)).current.step.tested, 0);
+});
+
+// A plan whose base predates the project's `## Test files` section (7 Dec 2026): the red run went by the base's Stack,
+// which had no list to route the files by, so every red run was refused and no item could ever count as tested. Both
+// runs now go by the session's Stack, its Test files and Verification command.
+test("a plan whose base has no ## Test files runs red by the session's Stack: a file that existed there fails, and the item is tested", async (t) => {
+  const { f, check, runner } = await world(t, "`tests/form.test.js`");
+  await mkdir(path.join(f.source.source, "genesis"), { recursive: true });
+  await writeFile(path.join(f.source.source, "genesis", "stack.md"), "# Stack\n\n## Verification\n\n- `unit`: `node` `--test`\n");
+  await commitBase(f, ["genesis/stack.md", "tests/form.test.js"]);
+  await writeFile(path.join(f.source.source, "genesis", "stack.md"),
+    "# Stack\n\n## Verification\n\n- `unit`: `node` `--test`\n\n## Test files\n\n- Files of `unit`: `node` `--test`\n");
+  const result = await check(1);
+  assert.equal(result.check.passed, true, JSON.stringify(result.check));
+  assert.deepEqual(runner.runs.map((run) => [run.red, run.worktree]), [[false, false], [true, true]]);
+  assert.equal(result.check.red.exit, 1);
+  // The session's own Stack is untouched, and its base still lacks the section.
+  assert.match(await readFile(path.join(f.source.source, "genesis", "stack.md"), "utf8"), /## Test files/u);
+  assert.equal((await readWorkPlanPage(f.context)).current.step.tested, 1);
+});
+
+test("a test file new in the plan fails on its base without a run, as the behaviour it tests didn't exist there", async (t) => {
+  const { f, check, runner } = await world(t, "`tests/form.test.js`");
+  const result = await check(1);
+  assert.equal(result.check.passed, true, JSON.stringify(result.check));
+  assert.deepEqual(runner.runs.map((run) => run.red), [false], "only green ran");
+  assert.deepEqual(result.check.red.newOnBase, ["tests/form.test.js"]);
+  assert.equal((await readWorkPlanPage(f.context)).current.step.tested, 1);
+});
+
+test("a red run that ran nothing says why on the item, naming the run before the change", async (t) => {
+  const base = fakeRunner();
+  const runner = { runs: base.runs, runWhole: base.runWhole,
+    runNamedFiles: async (request) => (request.red ? { refusal: { reason: "the test machine is gone", fix: "start one" } } : base.runNamedFiles(request)) };
+  const { f, check } = await world(t, "`tests/form.test.js`", { runner, onBase: ["tests/form.test.js"] });
+  const result = await check(1);
+  assert.equal(result.check.passed, false);
+  assert.match(result.check.reason, /^Its run before the change \(on [a-f0-9]{12}\) ran nothing: the test machine is gone$/u);
+  assert.equal(result.check.fix, "start one");
+  assert.deepEqual((await itemStatus(f)).map((entry) => [entry.item, entry.passed, entry.reason]), [[1, false, result.check.reason]]);
 });
 
 test("a refactor item has no red run of its own: Tests: refactor is exempt, and the plan's end proves it", async (t) => {
@@ -125,9 +184,10 @@ test("an item's files of several parts each run with the part whose listing name
       return base.runNamedFiles(request);
     }
   };
-  const { f, check } = await world(t, "`tests/form.test.js`, `tests/e2e/form.spec.js`", { runner, stack: parts });
+  const { f, check } = await world(t, "`tests/form.test.js`, `tests/e2e/form.spec.js`", { runner, stack: parts, onBase: ["tests/form.test.js"] });
   await mkdir(path.join(f.source.source, "tests", "e2e"), { recursive: true });
   await writeFile(path.join(f.source.source, "tests", "e2e", "form.spec.js"), "// the refusal shows\n");
+  await commitBase(f, ["tests/e2e/form.spec.js"]);
   const result = await check(1);
   assert.equal(result.check.passed, true, JSON.stringify(result.check));
   assert.deepEqual(base.runs.map((run) => [run.red, run.runArgv.join(" ")]), [
@@ -146,6 +206,58 @@ test("an item's files of several parts each run with the part whose listing name
   assert.equal(refused.reason, "tests/e2e/form.spec.js is no file of the Stack's checks: no part's runner lists it");
 });
 
+// 6 Dec 2026: a part whose runner takes only some kinds of file (go test, only _test.go files) was dropped for an item
+// that names others too, so its files ran nowhere.
+test("a part whose runner takes only some of an item's files runs those, and the rest run with the part that takes them", async (t) => {
+  const parts = { verification: [{ label: "go", argv: ["go", "test"] }, { label: "unit", argv: ["node", "--test"] }], testFiles: [], scripts: {} };
+  const { f, check, runner } = await world(t, "`svc/a_test.go`, `tests/form.test.js`", { stack: parts, onBase: ["tests/form.test.js"] });
+  await mkdir(path.join(f.source.source, "svc"), { recursive: true });
+  await writeFile(path.join(f.source.source, "svc", "a_test.go"), "package svc\n");
+  await commitBase(f, ["svc/a_test.go"]);
+  const result = await check(1);
+  assert.equal(result.check.passed, true, JSON.stringify(result.check));
+  assert.deepEqual(runner.runs.filter((run) => !run.red).map((run) => run.runArgv.join(" ")), ["go test ./svc", "node --test tests/form.test.js"]);
+});
+
+test("files a part listed and then ran nothing are refused with that part's own reason, never as files no part lists", async (t) => {
+  const parts = { verification: [{ label: "unit", argv: ["node", "--test"] }, { label: "browser", argv: ["npx", "playwright", "test"] }], testFiles: [], scripts: {} };
+  const base = fakeRunner();
+  let browser = (files) => ({ refusal: { reason: "the test machine is gone", fix: "start one", listed: files } });
+  const runner = { runs: base.runs, runWhole: base.runWhole,
+    runNamedFiles: async (request) => (request.label === "browser" ? browser(request.files)
+      : request.files.every((file) => file.endsWith(".test.js")) ? base.runNamedFiles(request)
+        : { refusal: { reason: "unit lists fewer", fix: "", listed: request.files.filter((file) => file.endsWith(".test.js")) } }) };
+  const { f, check } = await world(t, "`tests/form.test.js`, `tests/e2e/form.spec.js`", { runner, stack: parts });
+  await mkdir(path.join(f.source.source, "tests", "e2e"), { recursive: true });
+  await writeFile(path.join(f.source.source, "tests", "e2e", "form.spec.js"), "// the refusal shows\n");
+  assert.equal((await check(1)).check.reason, "the test machine is gone");
+  // A host that doesn't say which files its listing names: its own reason too, though another part ran.
+  browser = () => ({ refusal: { reason: "nothing was run: the browser suite can't list here", fix: "" } });
+  await writeFile(path.join(f.source.source, "tests", "e2e", "form.spec.js"), "// the refusal shows, again\n");
+  assert.equal((await check(1)).check.reason, "nothing was run: the browser suite can't list here");
+});
+
+test("a check that can't read the Stack, or whose run throws, says why on the item: none leaves it silently untested", async (t) => {
+  let stack = () => {
+    throw new Error("genesis/stack.md: ## Test files line 2 is malformed");
+  };
+  const { f, check } = await world(t, "`tests/form.test.js`", { stack: () => stack() });
+  assert.equal((await check(1)).check.reason, "The Stack's checks can't be read: genesis/stack.md: ## Test files line 2 is malformed");
+  stack = () => NODE;
+  // A test file deleted in the plan: the runner can't read it.
+  await rm(path.join(f.source.source, "tests", "form.test.js"));
+  const gone = (await check(1)).check;
+  assert.equal(gone.passed, false);
+  assert.match(gone.reason, /^Its run on the session's tree could not be made: ENOENT/u);
+  assert.deepEqual((await itemStatus(f)).map((entry) => [entry.item, entry.reason]), [[1, gone.reason]]);
+});
+
+test("items checked together each keep their record: the records file is written one check at a time", async (t) => {
+  const { f } = await world(t, "`tests/form.test.js`");
+  await Promise.all(Array.from({ length: 8 }, (_, index) => writeItemCheck(f.context, { item: index + 1, title: `Item ${index + 1}`, files: [], passed: false })));
+  assert.deepEqual((await readItemChecks(f.context)).map((record) => record.item).sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8]);
+});
+
 test("a runner Vibe64 doesn't know leaves the item Built with the reason and the fix, and runs nothing", async (t) => {
   const make = { verification: [{ label: "unit", argv: ["make", "test"] }], testFiles: [], scripts: {} };
   const { f, check, runner } = await world(t, "`tests/form.test.js`", { stack: make });
@@ -159,7 +271,7 @@ test("a runner Vibe64 doesn't know leaves the item Built with the reason and the
 });
 
 test("a check that passed on the same tree is never run again: its record comes back", async (t) => {
-  const { check, runner } = await world(t, "`tests/form.test.js`");
+  const { check, runner } = await world(t, "`tests/form.test.js`", { onBase: ["tests/form.test.js"] });
   const first = await check(1);
   const again = await check(1);
   assert.deepEqual([again.already, again.check.runId, runner.runs.length], [true, first.check.runId, 2]);
@@ -201,4 +313,7 @@ test("the host's check reaches the rules by session id through the check policy,
   await (await import("../../packages/vibe64-terminals/src/server/assistantWorkPlan.js")).manageWorkPlan(f.context, { operation: "write",
     text: plan.text.replace("- [ ] Show the refusal", "- [~] Show the refusal"), expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "junior");
   assert.equal(await policy.wholeCheckRefusal("session-1"), null);
+  // Its Verification failed: Vibe64 runs it again itself once the fix is reported, so the fix runs only items' tests.
+  await writePlanVerification(f.context, { status: "failed", run: { command: "npm run verify", exit: 1, runId: "whole-1" }, failed: [] });
+  assert.match((await policy.wholeCheckRefusal("session-1")).refusal.reason, /Verification failed and Vibe64 runs it again itself/u);
 });
