@@ -5,7 +5,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema, isInitializeRequest } fr
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { createMcpAccessStore } from "./mcpAccessStore.js";
 import { createConnectedAgents } from "./connectedAgents.js";
-import { createMcpTools } from "./mcpTools.js";
+import { ELICIT_TIMEOUT_MS, createMcpTools } from "./mcpTools.js";
 import { createMcpWatches } from "./mcpWatches.js";
 import { PROTECTED_RESOURCE_PATH, MCP_PATH, requestOrigin } from "./mcpOAuth.js";
 
@@ -72,6 +72,7 @@ const hostPerson = access => (access.person.key === "local" ? null : { username:
  * @param {() => string | null} dependencies.projectsListScope the project the list runs in; null for none
  * @param {object} dependencies.secureRequests the secure requests owner (vibe64.secure-requests)
  * @param {number} [dependencies.watchDebounceMs]
+ * @param {number} [dependencies.elicitTimeoutMs] how long a client may take to show a secure request's link (mcpTools.js)
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
  */
 function createColleagueMcp({
@@ -86,6 +87,7 @@ function createColleagueMcp({
   projectsListScope,
   secureRequests,
   watchDebounceMs = 250,
+  elicitTimeoutMs = ELICIT_TIMEOUT_MS,
   logger
 }) {
   const store = createMcpAccessStore({ systemRoot });
@@ -111,7 +113,16 @@ function createColleagueMcp({
 
   const watches = createMcpWatches({ watchReading, watchSources, events, personContext, debounceMs: watchDebounceMs, logger });
   const tools = createMcpTools({
-    actions, watchReading, watches, personContext, personActor, projectsListAction, projectsListScope, secureRequests, logger
+    actions,
+    watchReading,
+    watches,
+    personContext,
+    personActor,
+    projectsListAction,
+    projectsListScope,
+    secureRequests,
+    elicitTimeoutMs,
+    logger
   });
 
   function closeConnection(sessionId) {

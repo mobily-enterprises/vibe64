@@ -109,7 +109,9 @@ making the plan, so you see them before you approve it: ``  Tests:
 `tests/server/threads.test.js` `` (one or more files), or `  Tests: refactor`
 for an item that changes no behaviour. Once an item is built, the AI asks
 Vibe64 to check it (`vibe64-helper plan check --item N`). Vibe64 runs exactly
-those files with the project's own test runner, first on the code as it was
+those files with the project's own test runner (in a project of several test
+parts, each file with the part whose runner lists it, each part once), first
+on the code as it was
 before the plan's changes, where they must fail, then on the session's code,
 where they must pass. Only that run shows the item as **Built, tests pass**,
 with the command that ran. When it can't prove the item, the item stays

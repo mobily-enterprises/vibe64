@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import test, { after, before } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -21,6 +22,9 @@ before(async () => {
   temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe64-colleague-mcp-server-"));
   process.env.VIBE64_RUNTIME_NAMESPACE = `colleague-mcp-${process.pid}`;
   app = await createServer({
+    // This editor's own app, whatever VIBE64_APP_ROOT the caller's environment names (a Vibe64 session's names its
+    // host's installed editor, which made /mcp a 404 here).
+    appRoot: fileURLToPath(new URL("../..", import.meta.url)),
     managedSourceRoot: path.join(temporaryRoot, "managed"),
     projectsRoot: path.join(temporaryRoot, "projects"),
     systemRoot: path.join(temporaryRoot, "state")

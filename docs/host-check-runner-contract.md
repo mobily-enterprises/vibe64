@@ -66,10 +66,17 @@ It answers one of:
   - `exit` (integer): the run's exit status. `0` is a pass; anything else fails.
   - `runId` (string): the host's id of the run, which the person can follow
     (`vibe64-helper check follow <id>`).
-- `{ refusal: { reason, fix } }`, nothing ran: the listing did not list exactly
-  `files`, a file is missing, or the host can't run the check. Vibe64 tries the
-  item's files with the next Verification check, if one takes them. When none
-  runs them, it records the refusal on the item, which stays **Built** with the
+- `{ refusal: { reason, fix, listed } }`, nothing ran: the listing did not list
+  exactly `files`, a file is missing, or the host can't run the check. When the
+  listing names only some of `files`, `listed` (optional, string[]) names those
+  it does, as they were given. Each file goes to the check whose listing names
+  it: Vibe64 asks each Verification check with the files no earlier one took,
+  runs a check that refused with `listed` again with exactly those, so each
+  check runs once with its own files, and refuses a file no check lists by name
+  ("… is no file of the Stack's checks: no part's runner lists it"). An item of
+  several checks' files answers their commands joined by `; `, the first failing
+  exit, their counts summed and their run ids. A host that never sends `listed`
+  gets its last refusal recorded on the item, which stays **Built** with the
   `reason` and the `fix` shown.
 
 ### `runWhole(request)`

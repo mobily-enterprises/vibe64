@@ -66,30 +66,91 @@ async function treeIdentity(session) {
   return sha256Hex(JSON.stringify(await turnSourceStart(session)));
 }
 
-/** How each Verification check would run the files, or why it can't: the runner's own command and listing. */
+/**
+ * How each Verification check would run the files, or why it can't: the runner's own command and listing, and
+ * `plan(files)` for the same check of fewer of them.
+ */
 function plannedRuns(stack, files) {
   const runs = [];
   const refusals = [];
   for (const { label, argv } of stack.verification || []) {
     const entry = (stack.testFiles || []).find((candidate) => candidate.label === label);
     const command = entry?.argv || argv;
-    const planned = namedFilesPlan({ argv: command, files, scripts: stack.scripts || {}, listWith: entry?.listWith || null });
+    const listWith = entry?.listWith || null;
+    const plan = (named) => namedFilesPlan({ argv: command, files: named, scripts: stack.scripts || {}, listWith });
+    const planned = plan(files);
     if (planned.refusal) refusals.push(planned.refusal);
-    else runs.push({ label, argv: command, planned });
+    else runs.push({ label, argv: command, plan });
   }
   return { runs, refusal: refusals[0] || { reason: "The Stack declares no Verification check to run them with.", fix: "declare the project's checks under ## Verification" } };
 }
 
-/** Runs the files with the first check whose runner takes them (the host's listing lists exactly them). */
-async function runNamed(runner, session, runs, files, cwd, red) {
-  let answer = null;
-  for (const run of runs) {
-    answer = await runner.runNamedFiles({
-      session, label: run.label, argv: run.argv, files, runArgv: run.planned.runArgv, listArgv: run.planned.listArgv, cwd, red
-    });
-    if (!answer?.refusal) return { ...answer, label: run.label };
+/** Sums the runs' numeric counts by name; null when none counted. */
+function countsOf(ran) {
+  const counted = ran.map((run) => run.counts).filter((counts) => counts && typeof counts === "object");
+  if (counted.length === 0) return null;
+  const sum = {};
+  for (const counts of counted) {
+    for (const [name, value] of Object.entries(counts)) if (Number.isFinite(value)) sum[name] = (sum[name] ?? 0) + value;
   }
-  return answer;
+  return sum;
+}
+
+/**
+ * Runs each file with the Verification check whose runner lists it, each check once with its own files (PR-PWK9PJG8):
+ * a check is asked with the files no earlier one took; when its listing names only some of them, the host's refusal
+ * says which (`listed`) and the check runs those alone. A file no check lists is refused by name; a host that never says
+ * which, by the last check's refusal, as before. One check's answer is
+ * as the host gave it; several are one: their commands, the first failing exit, their counts and their run ids.
+ */
+async function runNamed(runner, session, runs, files, cwd, red) {
+  const ask = (run, named) => {
+    const planned = run.plan(named);
+    return runner.runNamedFiles({
+      session, label: run.label, argv: run.argv, files: named, runArgv: planned.runArgv, listArgv: planned.listArgv, cwd, red
+    });
+  };
+  const ran = [];
+  let left = [...files];
+  let refused = null;
+  // Whether any host's refusal said which files its listing names: one that never does answers as before, its refusal.
+  let listings = false;
+  for (const run of runs) {
+    if (left.length === 0) break;
+    let named = left;
+    let answer = await ask(run, named);
+    if (answer?.refusal) {
+      refused = answer;
+      listings ||= Array.isArray(answer.refusal.listed);
+      named = left.filter((file) => (answer.refusal.listed || []).includes(file));
+      if (named.length === 0) continue;
+      answer = await ask(run, named);
+      if (answer?.refusal) {
+        refused = answer;
+        continue;
+      }
+    }
+    ran.push({ ...answer, label: run.label });
+    left = left.filter((file) => !named.includes(file));
+  }
+  if (left.length > 0) {
+    if (ran.length === 0 && !listings) return refused;
+    return {
+      refusal: {
+        reason: `${left.join(", ")} ${left.length === 1 ? "is no file" : "are no files"} of the Stack's checks: no part's runner `
+          + `lists ${left.length === 1 ? "it" : "them"}`,
+        fix: "name only test files one of the Stack's Verification checks runs"
+      }
+    };
+  }
+  if (ran.length === 1) return ran[0];
+  return {
+    label: ran.map((run) => run.label).join(", "),
+    command: ran.map((run) => run.command).join("; "),
+    counts: countsOf(ran),
+    exit: ran.find((run) => run.exit !== 0)?.exit ?? 0,
+    runId: ran.map((run) => run.runId).join(" ")
+  };
 }
 
 /** Makes sure Git ignores the source's helper worktrees (`/.worktrees/` in its info/exclude). */

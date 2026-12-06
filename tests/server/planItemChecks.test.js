@@ -100,6 +100,52 @@ test("a pytest item runs through the Stack's own runner, its listing first, neve
   assert.deepEqual(runner.runs[0].listArgv, ["pytest", "--collect-only", "-q", "tests/test_threads.py"]);
 });
 
+// PR-PWK9PJG8 (6 Dec 2026, Mercbot Online): a Stack of several parts, each listing only its own files. Every named file
+// went to every part in turn, each refused it, and the item said the last part's refusal. Each file now goes to the
+// part whose listing names it (the host's refusal says which it does, `listed`), each part runs once with its own
+// files, and only a file no part lists is refused, by name.
+test("an item's files of several parts each run with the part whose listing names them, and a file no part lists is refused", async (t) => {
+  const parts = {
+    verification: [{ label: "unit", argv: ["node", "--test"] }, { label: "browser", argv: ["npx", "playwright", "test"] }],
+    testFiles: [],
+    scripts: {}
+  };
+  const owns = { unit: ["tests/form.test.js"], browser: ["tests/e2e/form.spec.js"] };
+  const base = fakeRunner();
+  const asked = [];
+  const runner = {
+    runs: base.runs,
+    runWhole: base.runWhole,
+    async runNamedFiles(request) {
+      asked.push([request.label, request.red, request.files.join(" ")]);
+      const listed = request.files.filter((file) => owns[request.label].includes(file));
+      if (listed.length < request.files.length) {
+        return { refusal: { reason: `${request.label} lists ${listed.length} files for the ${request.files.length} named`, fix: "", listed } };
+      }
+      return base.runNamedFiles(request);
+    }
+  };
+  const { f, check } = await world(t, "`tests/form.test.js`, `tests/e2e/form.spec.js`", { runner, stack: parts });
+  await mkdir(path.join(f.source.source, "tests", "e2e"), { recursive: true });
+  await writeFile(path.join(f.source.source, "tests", "e2e", "form.spec.js"), "// the refusal shows\n");
+  const result = await check(1);
+  assert.equal(result.check.passed, true, JSON.stringify(result.check));
+  assert.deepEqual(base.runs.map((run) => [run.red, run.runArgv.join(" ")]), [
+    [false, "node --test tests/form.test.js"], [false, "npx playwright test tests/e2e/form.spec.js"],
+    [true, "node --test tests/form.test.js"], [true, "npx playwright test tests/e2e/form.spec.js"]
+  ], "each part ran once, green then red, with its own files");
+  assert.deepEqual([result.check.label, result.check.exit, result.check.runId], ["unit, browser", 0, "run-1 run-2"]);
+  assert.equal(result.check.command, "node --test tests/form.test.js; npx playwright test tests/e2e/form.spec.js");
+
+  // A file no part lists is refused by name, whatever the other parts ran (on a changed tree: a passed check of the
+  // same tree is not run again).
+  owns.browser = [];
+  await writeFile(path.join(f.source.source, "tests", "e2e", "form.spec.js"), "// the refusal shows, in red\n");
+  const refused = (await check(1)).check;
+  assert.equal(refused.passed, false, JSON.stringify(refused));
+  assert.equal(refused.reason, "tests/e2e/form.spec.js is no file of the Stack's checks: no part's runner lists it");
+});
+
 test("a runner Vibe64 doesn't know leaves the item Built with the reason and the fix, and runs nothing", async (t) => {
   const make = { verification: [{ label: "unit", argv: ["make", "test"] }], testFiles: [], scripts: {} };
   const { f, check, runner } = await world(t, "`tests/form.test.js`", { stack: make });

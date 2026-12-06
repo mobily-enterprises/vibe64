@@ -58,8 +58,12 @@ same page, and you approve it.
   answer, as [Secrets and confirmations an assistant asks you for](secure-requests.md)
   describes. The agent learns only the outcome (set, confirmed, declined,
   refused, failed or expired), never the value. A client without URL
-  elicitation gets the same link in its error, and can watch the request's
-  outcome with the `secure-request` watch source.
+  elicitation gets the same link in its error, and one that doesn't show the
+  link within a minute gets it in its answer (state `pending`): either gives
+  you the link. When you answer later, the agent is told if it watches the
+  request (the `secure-request` watch source), and **read_request** reads its
+  state by its id at any time. A tool that fails says why after "Vibe64
+  could not complete this:".
 - **wait_for_events**: the same events for a client that does not show MCP
   notifications. Claude Code today does not show a server's notifications to its
   model, so ask it to call `wait_for_events` after setting a watch.

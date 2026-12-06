@@ -66,6 +66,7 @@ let secureRequests;
 let clock = Date.parse("2026-12-05T10:00:00.000Z");
 const saves = [];
 const staging = new Map();
+const ELICIT_TIMEOUT_MS = 1500;
 const workReads = { total: 0, inFlight: 0, most: 0 };
 // Everything a model, a client, a log or a listener could see: searched for a secret's value.
 const seen = { traffic: [], events: [], logs: [] };
@@ -311,6 +312,8 @@ before(async () => {
     resolvePerson: async person => people.get(person?.username || "") || null,
     secureRequests,
     watchDebounceMs: 10,
+    // A client that never answers a link's elicitation is waited for this long (the SDK's own 60 s in the editor).
+    elicitTimeoutMs: ELICIT_TIMEOUT_MS,
     logger
   });
   actions.register({ contributorId: "test.sessions", domain: "test", actions: standInActions() });
@@ -569,6 +572,68 @@ test("a Staging secret through URL elicitation: its value reaches Staging Env al
   };
   assert.ok(places.traffic.includes("STRIPE_SECRET_KEY is set in Staging Env."), "the client's traffic was recorded");
   for (const [place, text] of Object.entries(places)) assert.equal(text.includes(SENTINEL), false, `the value appears in ${place}`);
+});
+
+// 6 Dec 2026, mercmobily: request_secret failed twice in a row with only "Vibe64 could not complete this" when the
+// orchestrator's client, which declares URL elicitation, did not answer the link's elicitation within the SDK's 60 s
+// ("MCP error -32001: Request timed out"), though the request was made and waited on its page. A client that doesn't
+// show the link in time gets the link to give the person, and the request is answered there as any other; when the
+// person answers later, the agent is told (a watch of the request) and can read its state by id.
+test("a client that doesn't answer the link's elicitation in time is given the link, the request waits on its page, and a late answer reaches the agent", { timeout: 30000 }, async t => {
+  const { client } = await signIn("Silent asker", "ada", { elicitation: true });
+  t.after(() => client.close());
+  client.setRequestHandler(ElicitRequestSchema, () => new Promise(() => {}));
+  const asked = await call(client, "request_secret", { projectSlug: "shop", name: "MAIL_PASSWORD", purpose: "Outgoing mail",
+    destination: "staging" });
+  assert.equal(asked.isError, undefined, asked.value);
+  const link = `${origin}/app/requests/${asked.value.requestId}`;
+  assert.deepEqual(asked.value, {
+    requestId: asked.value.requestId,
+    state: "pending",
+    url: link,
+    outcome: `Silent asker didn't show the person the link within 1.5 s, so the request waits on its page until it expires: give the person ${link}. `
+      + "Its outcome: watch it (source secure-request, input requestId) or read_request."
+  });
+  const { requests } = await secureRequests.listPending({ actor: people.get("ada") });
+  assert.ok(requests.some(request => request.id === asked.value.requestId), "the request waits for its person");
+  const pending = await call(client, "read_request", { requestId: asked.value.requestId });
+  assert.deepEqual(pending.value, { requestId: asked.value.requestId, state: "pending", outcome: "Waiting for the person." });
+
+  // The person answers while the agent watches: it is told, and the request reads set.
+  const told = new Promise(resolve => client.setNotificationHandler(LoggingMessageNotificationSchema, n => resolve(n.params.data)));
+  await call(client, "watch", { projectSlug: "shop", source: "secure-request", input: { requestId: asked.value.requestId }, condition: "answered" });
+  await answerAs("give", "s3ntinel-late-answer")(asked.value.requestId, "ada");
+  const event = await told;
+  assert.deepEqual([event.source, event.summary], ["secure-request", "MAIL_PASSWORD is set in Staging Env."]);
+  assert.deepEqual((await call(client, "read_request", { requestId: asked.value.requestId })).value,
+    { requestId: asked.value.requestId, state: "set", outcome: "MAIL_PASSWORD is set in Staging Env." });
+  assert.deepEqual(staging.get("MAIL_PASSWORD"), { value: "s3ntinel-late-answer", secret: true, by: "ada" });
+  // Another person's request is not theirs to read.
+  const { client: bob } = await signIn("Bob's agent", "bob");
+  t.after(async () => {
+    await bob.close();
+    // Bob's grant goes with this test: the files' tests share the agents' store.
+    const { agents } = await actions.execute({ actionId: ACTION_AGENTS_READ, input: {}, context: asBrowser("bob") });
+    for (const agent of agents) {
+      await actions.execute({ actionId: ACTION_AGENT_REVOKE, input: { grantId: agent.grantId }, context: asBrowser("bob") });
+    }
+  });
+  const other = await call(bob, "read_request", { requestId: asked.value.requestId });
+  assert.equal(other.isError, true);
+  assert.match(other.value, /another person/u);
+});
+
+// A tool that fails says why, so the next failure explains itself.
+test("a tool that fails says why in its error", { timeout: 30000 }, async t => {
+  const { client } = await signIn("Broken client", "ada", { elicitation: true });
+  t.after(() => client.close());
+  client.setRequestHandler(ElicitRequestSchema, () => {
+    throw new Error("the client's link prompt crashed");
+  });
+  const failed = await call(client, "request_secret", { projectSlug: "shop", name: "MAIL_PASSWORD", purpose: "Outgoing mail",
+    destination: "staging" });
+  assert.equal(failed.isError, true);
+  assert.match(failed.value, /^Vibe64 could not complete this: .*the client's link prompt crashed.*\. Try again; if it keeps failing, tell the person\.$/u);
 });
 
 test("list_sessions reads a few sessions at a time, with 3 sessions and with 30", { timeout: 30000 }, async t => {

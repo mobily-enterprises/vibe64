@@ -5,7 +5,7 @@ import {
   parseAnswerChoicePrompt,
   parseNumberedQuestionPrompt
 } from "@jskit-ai/assistant-core/shared/conversation";
-import { UrlElicitationRequiredError } from "@modelcontextprotocol/sdk/types.js";
+import { ErrorCode, UrlElicitationRequiredError } from "@modelcontextprotocol/sdk/types.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { secretArgumentRefusal } from "@local/vibe64-terminals/shared/secureRequests";
 
@@ -140,6 +140,15 @@ function chatState(observation) {
   return observation.settled ? "finished" : "idle";
 }
 
+// How long a client may take to show a secure request's link (MCP URL elicitation): the SDK's own default.
+const ELICIT_TIMEOUT_MS = 60_000;
+
+/** Why a tool failed, in one line the agent can pass on: the error's own message, never its stack. */
+function failureReason(error) {
+  const reason = String(error?.message || "").replace(/\s+/gu, " ").trim().replace(/[.!]+$/u, "");
+  return (reason || "an unexpected error").slice(0, 300);
+}
+
 /**
  * @param {object} dependencies
  * @param {import("@jskit-ai/kernel/server/types").ActionCatalogue} dependencies.actions
@@ -150,6 +159,7 @@ function chatState(observation) {
  * @param {string} dependencies.projectsListAction the host's list of the projects a person may open
  * @param {() => string | null} dependencies.projectsListScope the project that list runs in (null: none, "": no project yet)
  * @param {object} dependencies.secureRequests the secure requests owner (vibe64.secure-requests)
+ * @param {number} [dependencies.elicitTimeoutMs] how long a client may take to show a secure request's link
  * @param {import("@jskit-ai/kernel/server/types").RuntimeLogger} dependencies.logger
  */
 function createMcpTools({
@@ -161,6 +171,7 @@ function createMcpTools({
   projectsListAction,
   projectsListScope,
   secureRequests,
+  elicitTimeoutMs = ELICIT_TIMEOUT_MS,
   logger
 }) {
   async function run(call, actionId, input, { projectSlug = "", orchestrator = false } = {}) {
@@ -248,7 +259,23 @@ function createMcpTools({
     if (!call.server.getClientCapabilities()?.elicitation?.url) {
       throw new UrlElicitationRequiredError([{ mode: "url", message, url, elicitationId: request.id }]);
     }
-    const shown = await call.server.elicitInput({ mode: "url", message, url, elicitationId: request.id }, { signal: call.signal });
+    let shown;
+    try {
+      const elicitation = { mode: "url", message, url, elicitationId: request.id };
+      shown = await call.server.elicitInput(elicitation, { signal: call.signal, timeout: elicitTimeoutMs });
+    } catch (error) {
+      // A client that declares URL elicitation but doesn't show the link in time (6 Dec 2026, an orchestrator's): the
+      // request was made and waits on its page, so the agent gives the person the link, as a client without it does.
+      if (error?.code !== ErrorCode.RequestTimeout) throw error;
+      const seconds = String(Math.round(elicitTimeoutMs / 100) / 10);
+      return {
+        requestId: request.id,
+        state: "pending",
+        url,
+        outcome: `${call.access.clientName} didn't show the person the link within ${seconds} s, so the request waits on its page `
+          + `until it expires: give the person ${url}. Its outcome: watch it (source secure-request, input requestId) or read_request.`
+      };
+    }
     if (shown.action !== "accept") {
       return { requestId: request.id, state: "pending", outcome: "The link was not opened; the request waits on its page until it expires." };
     }
@@ -497,6 +524,18 @@ function createMcpTools({
       }
     },
     {
+      name: "read_request",
+      title: "Read a request",
+      description: "A secure request's state by the requestId save_session or request_secret answered: pending, set, confirmed, " +
+        "declined, refused, failed or expired, with its one-line outcome; never a value. Only the person it asks can read it.",
+      inputSchema: object({ requestId: stringField("The requestId the request answered.", { minLength: 1, maxLength: 100 }) }, ["requestId"]),
+      annotations: { readOnlyHint: true },
+      async run(call, args) {
+        const { request } = await secureRequests.read(text(args, "requestId", { max: 100 }), { actor: await personActor(call.access) });
+        return { requestId: request.id, state: request.state, outcome: request.outcome || "" };
+      }
+    },
+    {
       name: "request_secret",
       title: "Request a secret",
       description: "Ask the person for a secret value (an API key, a password): they enter it on a one-time Vibe64 page this " +
@@ -563,7 +602,7 @@ function createMcpTools({
         return textResult(String(error.message || "Vibe64 refused this."), true);
       }
       logger.warn({ error, tool: name }, "A Colleague MCP tool failed.");
-      return textResult("Vibe64 could not complete this. Try again; if it keeps failing, tell the person.", true);
+      return textResult(`Vibe64 could not complete this: ${failureReason(error)}. Try again; if it keeps failing, tell the person.`, true);
     }
   }
 
@@ -574,4 +613,4 @@ function createMcpTools({
   });
 }
 
-export { createMcpTools, chatState, pendingQuestions, questionsIn, REFUSED_TOOLS };
+export { ELICIT_TIMEOUT_MS, createMcpTools, chatState, pendingQuestions, questionsIn, REFUSED_TOOLS };
