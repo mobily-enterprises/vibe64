@@ -7,7 +7,7 @@ import Fastify from "fastify";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
-import { ElicitRequestSchema, ErrorCode, LoggingMessageNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { ElicitationCompleteNotificationSchema, ElicitRequestSchema, ErrorCode, LoggingMessageNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { createActionCatalogue } from "@jskit-ai/kernel/server/actions";
 import { AppError, createEventRuntime } from "@jskit-ai/kernel/server/runtime";
 import { createSchema } from "@jskit-ai/kernel/shared/validators";
@@ -599,12 +599,15 @@ test("a client that doesn't answer the link's elicitation in time is given the l
   const pending = await call(client, "read_request", { requestId: asked.value.requestId });
   assert.deepEqual(pending.value, { requestId: asked.value.requestId, state: "pending", outcome: "Waiting for the person." });
 
-  // The person answers while the agent watches: it is told, and the request reads set.
+  // The person answers while the agent watches: it is told, and the request reads set; its client, still showing the
+  // link, is told the elicitation is complete (notifications/elicitation/complete), so it stops waiting for the page.
+  const completed = new Promise(resolve => client.setNotificationHandler(ElicitationCompleteNotificationSchema, n => resolve(n.params)));
   const told = new Promise(resolve => client.setNotificationHandler(LoggingMessageNotificationSchema, n => resolve(n.params.data)));
   await call(client, "watch", { projectSlug: "shop", source: "secure-request", input: { requestId: asked.value.requestId }, condition: "answered" });
   await answerAs("give", "s3ntinel-late-answer")(asked.value.requestId, "ada");
   const event = await told;
   assert.deepEqual([event.source, event.summary], ["secure-request", "MAIL_PASSWORD is set in Staging Env."]);
+  assert.deepEqual(await completed, { elicitationId: asked.value.requestId });
   assert.deepEqual((await call(client, "read_request", { requestId: asked.value.requestId })).value,
     { requestId: asked.value.requestId, state: "set", outcome: "MAIL_PASSWORD is set in Staging Env." });
   assert.deepEqual(staging.get("MAIL_PASSWORD"), { value: "s3ntinel-late-answer", secret: true, by: "ada" });
@@ -621,6 +624,36 @@ test("a client that doesn't answer the link's elicitation in time is given the l
   const other = await call(bob, "read_request", { requestId: asked.value.requestId });
   assert.equal(other.isError, true);
   assert.match(other.value, /another person/u);
+});
+
+// A client that keeps the link's elicitation open until the out-of-band step is done (MCP 2025-11-25: the server sends
+// notifications/elicitation/complete with the elicitation's id), as a person's client that shows the link and waits
+// does: the person's answer on the page completes it, the client answers accept, and the tool answers set, with no
+// time running out on either side. Before, the server sent completion only after the client's accept, and each waited
+// for the other until the person skipped the client's wait.
+test("a client that waits for the page to be done is told it is complete, and the tool answers set", { timeout: 30000 }, async t => {
+  const { client } = await signIn("Waiting asker", "ada", { elicitation: true });
+  t.after(() => client.close());
+  const completions = [];
+  let complete = () => {};
+  client.setNotificationHandler(ElicitationCompleteNotificationSchema, n => {
+    completions.push(n.params.elicitationId);
+    complete(n.params.elicitationId);
+  });
+  client.setRequestHandler(ElicitRequestSchema, request => {
+    const requestId = new URL(request.params.url).pathname.split("/").pop();
+    assert.equal(request.params.elicitationId, requestId);
+    const done = new Promise(resolve => { complete = id => { if (id === requestId) resolve(); }; });
+    setImmediate(() => void answerAs("give", "s3ntinel-waited-for")(requestId, "ada"));
+    return done.then(() => ({ action: "accept" }));
+  });
+  const started = Date.now();
+  const set = await call(client, "request_secret", { projectSlug: "shop", name: "SMTP_TOKEN", purpose: "Outgoing mail",
+    destination: "staging" });
+  assert.deepEqual(set.value, { requestId: set.value.requestId, state: "set", outcome: "SMTP_TOKEN is set in Staging Env." });
+  assert.ok(Date.now() - started < ELICIT_TIMEOUT_MS, "no wait ran out");
+  assert.deepEqual(completions, [set.value.requestId], "told once");
+  assert.deepEqual(staging.get("SMTP_TOKEN"), { value: "s3ntinel-waited-for", secret: true, by: "ada" });
 });
 
 // A tool that fails says why, so the next failure explains itself.

@@ -49,7 +49,11 @@ secret is refused with the secure requests' own `secretArgumentRefusal`, and ope
 `request_secret` ask through the `vibe64.secure-requests` capability: `create` as the person (the assistant host's
 `resolvePerson`) with their action context, then MCP's URL elicitation of the request's page (`elicitation/create` with
 `mode: "url"`, or the URL elicitation required error for a client without it), then `waitForOutcome`, which resolves
-when the request ends, and only its state and one-line outcome are returned. A client that declares URL elicitation
+when the request ends, and only its state and one-line outcome are returned. A client with URL elicitation is sent
+MCP's `notifications/elicitation/complete` (protocol 2025-11-25, `{ elicitationId }` the request's id) once the request
+ends, set, refused, declined or expired, whether the tool call still waits or has answered: a client that shows the
+link until the page is done then stops waiting by itself (6 Dec 2026: completion went only after the client's accept,
+and a client waiting for completion waited until the person skipped it). A client that declares URL elicitation
 but doesn't answer it within `elicitTimeoutMs` (the SDK's own 60 s) is answered `pending` with the request's `url`, which
 the agent gives the person: the request waits on its page as any other (6 Dec 2026, an orchestrator's client timed out,
 `request_secret` failed, and the owner's later answer reached no agent). The `secure-request` watch source, which reads

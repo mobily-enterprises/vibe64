@@ -244,7 +244,10 @@ function createMcpTools({
    * A tool that needs the person (a secret, or a confirmation) answers with MCP's URL elicitation: the secure
    * requests owner opens a one-time Vibe64 page for the person this call acts for, the client shows its link, the
    * person answers there, and the result tells only the request's state and its one-line outcome, never a value.
-   * A client without URL elicitation gets MCP's URL elicitation required error carrying the same link.
+   * A client without URL elicitation gets MCP's URL elicitation required error carrying the same link. A client with it
+   * is told when the request ends (set, refused, declined or expired), whenever that is: MCP's
+   * notifications/elicitation/complete with the elicitation's id, so a client that shows the link until the page is
+   * done stops waiting, whether this call still waits or has answered pending.
    * @param {object} call
    * @param {object} ask the secure request: kind, projectSlug, purpose, and its secret or confirmation
    * @param {string} message what the client shows beside the link
@@ -259,6 +262,11 @@ function createMcpTools({
     if (!call.server.getClientCapabilities()?.elicitation?.url) {
       throw new UrlElicitationRequiredError([{ mode: "url", message, url, elicitationId: request.id }]);
     }
+    // Not this call's signal: the request outlives a call that answers pending. A connection closed meanwhile is told
+    // nothing, which is no failure.
+    void secureRequests.waitForOutcome(request.id, { actor })
+      .then(() => call.server.createElicitationCompletionNotifier(request.id)())
+      .catch(() => {});
     let shown;
     try {
       const elicitation = { mode: "url", message, url, elicitationId: request.id };
@@ -280,7 +288,6 @@ function createMcpTools({
       return { requestId: request.id, state: "pending", outcome: "The link was not opened; the request waits on its page until it expires." };
     }
     const { request: answered } = await secureRequests.waitForOutcome(request.id, { actor, signal: call.signal });
-    await call.server.createElicitationCompletionNotifier(request.id)().catch(() => {});
     audit(call, `secure-request.${ask.kind}`, { projectSlug: ask.projectSlug, state: answered.state }, `Secure request ${answered.state}`);
     return { requestId: request.id, state: answered.state, outcome: answered.outcome || "" };
   }

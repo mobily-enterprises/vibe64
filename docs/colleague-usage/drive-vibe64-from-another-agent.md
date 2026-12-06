@@ -60,7 +60,9 @@ same page, and you approve it.
   refused, failed or expired), never the value. A client without URL
   elicitation gets the same link in its error, and one that doesn't show the
   link within a minute gets it in its answer (state `pending`): either gives
-  you the link. When you answer later, the agent is told if it watches the
+  you the link. When you finish on the page, Vibe64 tells the agent's client
+  the request is done, so a client still showing the link closes it by
+  itself. When you answer later, the agent is told if it watches the
   request (the `secure-request` watch source), and **read_request** reads its
   state by its id at any time. A tool that fails says why after "Vibe64
   could not complete this:".
