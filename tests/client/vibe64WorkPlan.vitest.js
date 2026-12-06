@@ -1,5 +1,6 @@
 import { createRenderer, createSSRApp, h, nextTick, ref, shallowRef, ssrContextKey } from "vue";
 import { renderToString } from "@vue/server-renderer";
+import { createVuetify } from "vuetify";
 import { afterEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ options: null, reads: [], realtime: null, resource: null, request: vi.fn(), report: vi.fn() }));
@@ -10,6 +11,7 @@ vi.mock("@jskit-ai/shell-web/client/error", () => ({ useShellWebErrorRuntime: ()
 vi.mock("@/composables/useVibe64ProjectScope.js", () => ({ useVibe64ProjectSlug: () => ({ value: "fixture" }) }));
 import WorkPlan from "../../src/components/studio/vibe64-session/Vibe64WorkPlan.vue";
 import WorkPlanSections from "../../src/components/studio/vibe64-session/Vibe64WorkPlanSections.vue";
+import DeepRunParts from "../../src/components/studio/vibe64-session/Vibe64DeepRunParts.vue";
 import { VIBE64_ASSISTANT_VIEWER_KEY, VIBE64_COLLEAGUE_PLAN_KEY } from "../../src/lib/vibe64AssistantHost.js";
 import { parseWorkPlanLines, workPlanStatusLine } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 import { parseLongTextReviewBlocks } from "@jskit-ai/assistant-core/shared/conversation";
@@ -439,4 +441,39 @@ it("names the plan files Vibe64 cannot use above History, which still lists ever
   expect(f.state().history.map(item => item.title)).toEqual(["Archived"]);
   mocks.resource.data.value = { available: false, current: null, history: [] };
   expect(f.state().planFileWarning).toBe("");
+});
+
+// A deep run's parts as Vibe64 counts them from its agents' recorded reads, and the person's Accept as is.
+const deepRun = { request: "Review the whole app deeply.", inventory: 30, unmeasured: [], parts: [
+  { item: 0, title: "Part 1: screens", files: 28, readInFull: 20, missing: 8, missingFiles: ["src/pages/home.vue"], key: "a", accepted: null },
+  { item: 1, title: "Part 2: server", files: 2, readInFull: 1, missing: 1, missingFiles: ["server/index.js"], key: "b",
+    accepted: { reason: "Generated code.", by: "Ada", at: "2026-12-06T10:00:00Z" } }
+] };
+
+it("shows each deep run part's files, read in full and missing, and who accepted one as it is and why", async () => {
+  const deepRunApp = createSSRApp(DeepRunParts, { deepRun, canAccept: true });
+  deepRunApp.use(createVuetify({ ssr: true }));
+  const html = (await renderToString(deepRunApp)).replace(/<!--[\s\S]*?-->/gu, "");
+  expect(html).toContain("30 files in its inventory");
+  expect(html).toContain("8 not read in full");
+  expect(html).toMatch(/Files 28<\/span>.*Read in full 20<\/span>.*Missing 8/su);
+  expect(html).toContain("src/pages/home.vue");
+  expect(html).toContain("Accepted by Ada: Generated code.");
+  // Only a part with files missing and not yet accepted offers Accept as is.
+  expect(html.match(/aria-label="Accept [^"]+ as it is"/gu)).toEqual(['aria-label="Accept Part 1: screens as it is"']);
+});
+
+it("accepts a part as it is at the shown revision, with the person's reason, and reports a refusal", async () => {
+  const revision = "c".repeat(64);
+  const f = mount({ ...active, deepRun, current: { status: "active", revision, progressRevision: "d".repeat(64) } });
+  f.state().open = true;
+  mocks.request.mockResolvedValueOnce({ ok: true, notice: "Accepted “Part 1: screens” as it is." });
+  await f.state().acceptPart({ item: 0, reason: "Generated screens." });
+  expect(mocks.request).toHaveBeenLastCalledWith("/api/projects/fixture/sessions/one/work-plan/accept-part", { method: "POST",
+    body: { item: 0, reason: "Generated screens.", expectedRevision: revision, expectedProgressRevision: "d".repeat(64) } });
+  expect(f.state().notice).toBe("Accepted “Part 1: screens” as it is.");
+  mocks.request.mockRejectedValueOnce(new Error("The plan changed. Look at it again before accepting the part."));
+  await f.state().acceptPart({ item: 0, reason: "Generated screens." });
+  expect(mocks.report).toHaveBeenCalledWith(expect.objectContaining({ source: "vibe64.work-plan.accept-part",
+    message: "The plan changed. Look at it again before accepting the part." }));
 });

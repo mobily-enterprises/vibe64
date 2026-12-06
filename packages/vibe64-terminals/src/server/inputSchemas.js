@@ -266,6 +266,14 @@ const workPlanRestoreInputValidator = validator({
   sessionId: sessionIdField,
   archiveId: { ...requiredText, minLength: 64, maxLength: 64 }
 });
+// The person's acceptance of a deep run's part as it is: the item, and the reason the plan shows.
+const workPlanAcceptPartInputValidator = validator({
+  sessionId: sessionIdField,
+  item: { type: "integer", min: 0, max: 10000, required: true },
+  reason: { ...requiredText, maxLength: 500 },
+  expectedRevision: { ...requiredText, minLength: 64, maxLength: 64 },
+  expectedProgressRevision: { ...workPlanProgressRevision, required: true }
+});
 // A pass suggestion's Later (snooze) or Dismiss.
 const passRecommendationInputValidator = validator({
   sessionId: sessionIdField,
@@ -331,6 +339,7 @@ export {
   workPlanReadInputValidator,
   workPlanArchiveInputValidator,
   workPlanRestoreInputValidator,
+  workPlanAcceptPartInputValidator,
   emptyInputValidator,
   projectRuntimeInputValidator,
   sessionInputValidator,

@@ -1,6 +1,8 @@
 import { AppError } from "@jskit-ai/kernel/server/runtime";
 import { nativeConversationBindings } from "./nativeConversationRetirement.js";
-import { manageWorkPlan, readWorkPlanPage } from "./assistantWorkPlan.js";
+import { acceptDeepRunPartAsIs, manageWorkPlan, readDeepRunStatus, readWorkPlanPage } from "./assistantWorkPlan.js";
+import { deepRunSources } from "./deepRunSources.js";
+import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
 import { planChangesSinceMark } from "./planSourceChanges.js";
 import {
@@ -60,6 +62,7 @@ function ephemeralInput(input = {}) {
  *   archived plan's steps, under the lock the archive holds (assistantRoutingPlanPasses.js).
  */
 function createServiceAgentConversations({
+  deepRunHomes = { claudeConfigRoot: () => "", codexHome: "" },
   sessionAccess,
   assistantContext,
   mainConversations,
@@ -351,7 +354,29 @@ function createServiceAgentConversations({
       if (page.current?.status === "active" && !(Number(input?.offset) > 0)) {
         page.current.changedSince = await planChangesSinceMark(context).catch(() => null);
       }
+      // The current deep run's counts, computed by Vibe64 from its agents' recorded reads.
+      if (page.available && !input?.archiveId && !input?.summary && !(Number(input?.offset) > 0)) {
+        page.deepRun = await readDeepRunStatus(context, async () => deepRunSources(context.session, deepRunHomes));
+      }
       return { ok: true, sessionId, ...page };
+    });
+  }
+
+  /**
+   * The person accepts a deep run's part as it is, from the plan, with a reason the plan shows. Agents have no such
+   * action: a part's tick is otherwise Vibe64's proof that its files were read in full.
+   * @param {string} sessionId
+   * @param {{ item: number, reason: string, expectedRevision: string, expectedProgressRevision: string }} input
+   */
+  function acceptSessionDeepRunPart(sessionId, input) {
+    return vibe64Result(async () => {
+      const person = currentProjectRequestContext()?.vibe64User || {};
+      const by = [person.preferredName, person.displayName, person.name, person.username]
+        .map((value) => String(value || "").trim()).find(Boolean) || "the person";
+      const context = await assistantContext.assistantSessionOptions(sessionId);
+      const result = await acceptDeepRunPartAsIs(context, input, by, async () => deepRunSources(context.session, deepRunHomes));
+      await publishAgentSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: result.notice } });
+      return { ok: true, sessionId, notice: result.notice, revision: result.revision, progressRevision: result.progressRevision };
     });
   }
 
@@ -462,6 +487,7 @@ function createServiceAgentConversations({
     replaceAgentConversation,
     resolveEphemeralAgentExecutionProfile,
     restoreSessionWorkPlan,
+    acceptSessionDeepRunPart,
     retireAgentConversationHistory,
     runDetachedAgentChatTurn,
     runEphemeralAgentChatTurn,

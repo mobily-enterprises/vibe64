@@ -1,0 +1,333 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import {
+  acceptDeepRunPartAsIs,
+  manageWorkPlan,
+  readDeepRunStatus,
+  readWorkPlan,
+  readWorkPlanPage
+} from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { claudeTranscripts, codexTranscripts } from "../../packages/vibe64-terminals/src/server/deepRunReads.js";
+
+// Live, 5 Dec 2026: in a "run all passes" deep run, helper agents only searched a part's 28 screen files (~4,400 lines),
+// said so, and the session agent ticked the part anyway. Measured from the agents' recorded tool calls, Security had read
+// 165 of 623 files in full, yet every part was ticked. A tick is now Vibe64's proof, never the agent's word.
+const REQUEST = "Review the whole app deeply.";
+const BIG_LINES = 2500;
+const FILES = {
+  "README.md": "# Shop\n",
+  "src/server/orders.js": "export function orders() {\n  return [];\n}\n",
+  "src/server/users.js": "export const users = [];\n",
+  "src/client/app.js": Array.from({ length: 40 }, (_, index) => `const line${index + 1} = ${index + 1};`).join("\n") + "\n",
+  "src/client/big.js": Array.from({ length: BIG_LINES }, (_, index) => `// line ${index + 1}`).join("\n") + "\n",
+  // Not the project's own source: Genesis's files, a lockfile and a binary file.
+  "genesis/blueprint.md": "# Blueprint\n",
+  "package-lock.json": "{}\n",
+  "src/client/logo.png": "\u0000PNG"
+};
+const PLAN = [
+  "# Review deeply",
+  "",
+  `Deep run: ${REQUEST}`,
+  "",
+  "- [ ] Part 1: server",
+  "  Files: `src/server/`, `README.md`",
+  "- [ ] Part 2: client",
+  "  Files: `src/client/`",
+  "- [ ] Cross-subsystem pass",
+  ""
+].join("\n");
+
+const git = async (root, args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+
+async function fixture(t, { files = FILES, unmeasured = [] } = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-deep-run-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, "source");
+  for (const [name, text] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(source, name)), { recursive: true });
+    await writeFile(path.join(source, name), text);
+  }
+  execFileSync("git", ["init", "-q", source]);
+  const sessionId = "deep-run-session";
+  const context = { session: { sessionId }, runtime: { store: {
+    paths: () => ({ sessionRoot: path.join(root, sessionId), conversationsRoot: path.join(root, sessionId, "conversations") })
+  } } };
+  const main = path.join(root, "claude", "main.jsonl");
+  const helpers = path.join(root, "claude", "main", "subagents");
+  await mkdir(helpers, { recursive: true });
+  await writeFile(main, JSON.stringify({ type: "user", message: { role: "user", content: "Run every pass deeply." } }) + "\n");
+  const transcripts = { main: [main], helpers: [], unmeasured };
+  const sources = {
+    sourceRoot: source,
+    connectedRoots: [],
+    transcripts: async () => transcripts,
+    requestText: "Run every pass deeply.",
+    git
+  };
+  let calls = 0;
+  // One recorded tool call in a Claude Code transcript: the call, then its result as the model received it.
+  const call = async (file, name, input, content, extra = {}) => {
+    const id = `toolu_${++calls}`;
+    await appendFile(file, JSON.stringify({ type: "assistant", cwd: source,
+      message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] } }) + "\n");
+    await appendFile(file, JSON.stringify({ type: "user", ...(extra.toolUseResult ? { toolUseResult: extra.toolUseResult } : {}),
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, ...(extra.isError ? { is_error: true } : {}) }] } }) + "\n");
+  };
+  // Claude Code's Read of lines start..start+limit-1, as its transcript records it.
+  const read = async (name, { start = 1, limit = 2000, file = main } = {}) => {
+    const full = path.isAbsolute(name) ? name : path.join(source, name);
+    const lines = (await readFile(full, "utf8")).split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    const returned = lines.slice(start - 1, start - 1 + limit);
+    await call(file, "Read", { file_path: full, offset: start, limit }, returned.map((line, index) => `${start + index}\t${line}`).join("\n"),
+      { toolUseResult: { type: "text", file: { filePath: full, content: returned.join("\n"), numLines: returned.length, startLine: start, totalLines: lines.length } } });
+  };
+  const bash = (command, output, file = main) => call(file, "Bash", { command }, output);
+  const helper = async (name, brief) => {
+    const file = path.join(helpers, `agent-${name}.jsonl`);
+    await writeFile(file, JSON.stringify({ type: "user", isSidechain: true, message: { role: "user", content: brief } }) + "\n");
+    transcripts.helpers.push(file);
+    return file;
+  };
+  await manageWorkPlan(context, { operation: "new", text: PLAN }, "senior", { deepRun: async () => sources });
+  // The agent's plan command, from a read of the whole pair.
+  const agent = async (operation, role, extra = {}) => {
+    const page = await readWorkPlanPage(context);
+    return manageWorkPlan(context, { operation, expectedRevision: page.revision, expectedProgressRevision: page.progressRevision,
+      ...(["write", "progress-write"].includes(operation) ? { readThrough: page.readThrough } : {}), ...extra }, role,
+    { agent: true, deepRun: async () => sources });
+  };
+  const tick = (part, mark = "~", role = "junior") => agent("write", role, {
+    text: PLAN.replace(`- [ ] Part ${part}:`, `- [${mark}] Part ${part}:`)
+  });
+  const status = () => readDeepRunStatus(context, async () => sources);
+  return { root, source, context, sources, main, read, bash, helper, agent, tick, status, transcripts };
+}
+
+const content = (f, name) => readFile(path.join(f.source, name), "utf8");
+const numbered = (text) => text.replace(/\n$/u, "").split("\n").map((line, index) => `${String(index + 1).padStart(6)}\t${line}`).join("\n");
+
+test("a part whose file was only searched is refused, naming the file, and nothing is saved", async (t) => {
+  const f = await fixture(t);
+  await f.read("src/server/orders.js");
+  await f.read("README.md");
+  // Searched, never read: grep, rg and head prove nothing.
+  await f.bash("grep -n users src/server/users.js", "1:export const users = [];");
+  await f.bash("rg users src/server", "src/server/users.js:1:export const users = [];");
+  await f.bash("head -n 5 src/server/users.js", "export const users = [];");
+  await f.bash("cat src/server/users.js | head -n 5", "export const users = [];");
+  const before = await readWorkPlan(f.context);
+  await assert.rejects(f.tick(1), (error) => {
+    assert.equal(error.code, "vibe64_deep_run_unread");
+    assert.match(error.message, /“Part 1: server”: 1 of 3 file\(s\) not read in full: `src\/server\/users\.js`/u);
+    assert.match(error.message, /split into smaller parts, never searched/u);
+    assert.match(error.message, /Only the person can accept a part as it is/u);
+    return true;
+  });
+  assert.equal((await readWorkPlan(f.context)).revision, before.revision, "nothing was written");
+  // Read whole, the part is ticked; proven too.
+  await f.bash("cat src/server/users.js", await content(f, "src/server/users.js"));
+  await f.tick(1);
+  assert.match((await readWorkPlan(f.context)).text, /- \[~\] Part 1: server/u);
+  const [server] = (await f.status()).parts;
+  assert.deepEqual({ files: server.files, readInFull: server.readInFull, missing: server.missing }, { files: 3, readInFull: 3, missing: 0 });
+});
+
+test("reads spread across helper agents' transcripts count, only from helpers whose brief names the run", async (t) => {
+  const f = await fixture(t);
+  const security = await f.helper("security", "Security pass. Deep run: Make the app secure deeply. Read src/server/.");
+  const review = await f.helper("review", `Read every file of the server part in full.\n\nDeep run: ${REQUEST}`);
+  // Another pass's helper read users.js: it never vouches for this run.
+  await f.read("src/server/users.js", { file: security });
+  await f.read("src/server/orders.js", { file: review });
+  await f.read("README.md", { file: f.main });
+  await assert.rejects(f.tick(1), /not read in full: `src\/server\/users\.js`/u);
+  await f.read("src/server/users.js", { file: review });
+  await f.tick(1);
+});
+
+test("a partial Read range does not count, ranges that join up to the last line do, and a failed Read counts for nothing", async (t) => {
+  const f = await fixture(t);
+  await f.read("src/client/app.js");
+  // Read's default limit is 2000 lines: the first read of big.js stops at line 2000.
+  await f.read("src/client/big.js");
+  await assert.rejects(f.tick(2), /1 of 2 file\(s\) not read in full: `src\/client\/big\.js`/u);
+  // A failed Read (too large, missing) proves nothing, whatever it says.
+  const failed = path.join(f.source, "src/client/big.js");
+  await appendFile(f.main, JSON.stringify({ type: "assistant", cwd: f.source, message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_failed", name: "Read", input: { file_path: failed } }] } }) + "\n");
+  await appendFile(f.main, JSON.stringify({ type: "user", toolUseResult: { type: "text", file: { filePath: failed, content: (await content(f, "src/client/big.js")).replace(/\n$/u, ""), numLines: BIG_LINES, startLine: 1, totalLines: BIG_LINES } },
+    message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_failed", is_error: true, content: "File content exceeds maximum allowed tokens" }] } }) + "\n");
+  await assert.rejects(f.tick(2), /not read in full: `src\/client\/big\.js`/u);
+  // A range that leaves a gap is not enough; the ranges joining up to the end are.
+  await f.read("src/client/big.js", { start: 2002, limit: 2000 });
+  await assert.rejects(f.tick(2), /not read in full: `src\/client\/big\.js`/u);
+  await f.read("src/client/big.js", { start: 2001, limit: 1 });
+  await f.tick(2);
+});
+
+test("a file changed since its read is read again", async (t) => {
+  const f = await fixture(t);
+  await f.read("src/server/orders.js");
+  await f.read("src/server/users.js");
+  await f.read("README.md");
+  await writeFile(path.join(f.source, "src/server/orders.js"), "export function orders() {\n  return [1];\n}\n");
+  await assert.rejects(f.tick(1), /1 of 3 file\(s\) not read in full: `src\/server\/orders\.js`/u);
+  await f.read("src/server/orders.js");
+  await f.tick(1);
+  // An edit after the tick shows in the counts.
+  await writeFile(path.join(f.source, "README.md"), "# Shop\n\nNow with a second line.\n");
+  const [server] = (await f.status()).parts;
+  assert.deepEqual({ readInFull: server.readInFull, missing: server.missing, missingFiles: server.missingFiles }, { readInFull: 2, missing: 1, missingFiles: ["README.md"] });
+});
+
+test("shell reads count when their output is exactly the files: cat -n globs, for loops, sed ranges and nl", async (t) => {
+  const f = await fixture(t);
+  const orders = await content(f, "src/server/orders.js");
+  const users = await content(f, "src/server/users.js");
+  // cat -n numbers its whole output, across files.
+  await f.bash("cd src/server && cat -n *.js", numbered(orders + users));
+  // A loop printing each file with a header.
+  await f.bash("for f in README.md; do echo \"== $f ==\"; cat -n \"$f\"; done", `== README.md ==\n${numbered(await content(f, "README.md"))}`);
+  await f.tick(1);
+  // sed and nl ranges join up; a range piped into head does not count.
+  const big = await content(f, "src/client/big.js");
+  const lines = big.split("\n");
+  await f.bash("sed -n '1,1200p' src/client/big.js", lines.slice(0, 1200).join("\n"));
+  await f.bash("nl -ba src/client/big.js | sed -n '1201,2400p'", numbered(big).split("\n").slice(1200, 2400).join("\n"));
+  await f.bash("sed -n '2401,$p' src/client/big.js | head -n 200", lines.slice(2400, 2600).join("\n"));
+  await f.bash("cat src/client/app.js", await content(f, "src/client/app.js"));
+  await assert.rejects(f.tick(2), /not read in full: `src\/client\/big\.js`/u);
+  await f.bash("sed -n '2401,$p' src/client/big.js", lines.slice(2400).join("\n"));
+  await f.tick(2);
+});
+
+test("an output too large for the conversation counts only once its saved file is Read to its end", async (t) => {
+  const f = await fixture(t);
+  const saved = path.join(f.root, "claude", "main", "tool-results", "b1.txt");
+  await mkdir(path.dirname(saved), { recursive: true });
+  const printed = `${await content(f, "src/server/orders.js")}${await content(f, "src/server/users.js")}${await content(f, "README.md")}`;
+  await writeFile(saved, printed);
+  await f.bash("cat src/server/orders.js src/server/users.js README.md",
+    `<persisted-output>\nOutput too large (35.7KB). Full output saved to: ${saved}\n\nPreview (first 2KB):\n${printed.slice(0, 20)}\n</persisted-output>`);
+  await assert.rejects(f.tick(1), /3 of 3 file\(s\) not read in full/u);
+  await f.read(saved, { start: 1, limit: 3 });
+  await assert.rejects(f.tick(1), /3 of 3 file\(s\) not read in full/u);
+  await f.read(saved, { start: 4, limit: 2000 });
+  await f.tick(1);
+});
+
+test("a plan whose parts miss an inventory file, or name one that is not there, is refused naming the files", async (t) => {
+  const f = await fixture(t);
+  const missing = PLAN.replace("`src/server/`, `README.md`", "`src/server/orders.js`, `README.md`");
+  await assert.rejects(f.agent("write", "senior", { text: missing }), (error) => {
+    assert.equal(error.code, "vibe64_deep_run_inventory_mismatch");
+    assert.match(error.message, /cover its inventory of 5 files exactly: no part names 1 inventory file\(s\): `src\/server\/users\.js`/u);
+    return true;
+  });
+  const invented = PLAN.replace("`src/client/`", "`src/client/`, `src/client/router.js`");
+  await assert.rejects(f.agent("write", "senior", { text: invented }), /1 name\(s\) are no inventory file or folder: `src\/client\/router\.js`/u);
+  const doubled = PLAN.replace("- [ ] Cross-subsystem pass", "- [ ] Part 3: readme again\n  Files: `README.md`");
+  await assert.rejects(f.agent("write", "senior", { text: doubled }), /two parts name 1 file\(s\) equally: `README\.md`/u);
+  // A new deep run's plan is refused the same way, and one that reads like a deep run must say which.
+  await assert.rejects(manageWorkPlan(f.context, { operation: "new", text: missing, archiveCurrent: true,
+    ...await revisions(f.context) }, "senior", { agent: true, deepRun: async () => f.sources }), { code: "vibe64_deep_run_inventory_mismatch" });
+  await assert.rejects(manageWorkPlan(f.context, { operation: "new", archiveCurrent: true, ...await revisions(f.context),
+    text: "# Review\n\nReview the whole app deeply.\n\n- [ ] Part 1\n" }, "senior", { agent: true, deepRun: async () => f.sources }), { code: "vibe64_deep_run_undeclared" });
+  // Splitting a big file out of its folder's part is how a part too big to read gets smaller.
+  const split = PLAN.replace("- [ ] Cross-subsystem pass", "- [ ] Part 3: the big file\n  Files: `src/client/big.js`");
+  await f.agent("write", "senior", { text: split });
+  assert.deepEqual((await f.status()).parts.map((part) => [part.title, part.files]),
+    [["Part 1: server", 3], ["Part 2: client", 1], ["Part 3: the big file", 1]]);
+});
+
+async function revisions(context) {
+  const page = await readWorkPlanPage(context);
+  return { expectedRevision: page.revision, expectedProgressRevision: page.progressRevision };
+}
+
+test("only the person accepts a part as it is, with a reason the plan shows; completion needs every part read or accepted", async (t) => {
+  const f = await fixture(t);
+  await f.read("src/client/app.js");
+  await assert.rejects(f.tick(2), { code: "vibe64_deep_run_unread" });
+  await assert.rejects(acceptDeepRunPartAsIs(f.context, { item: 1, reason: " ", ...await revisions(f.context) }, "Ada", async () => f.sources),
+    { code: "vibe64_deep_run_reason_required" });
+  const accepted = await acceptDeepRunPartAsIs(f.context, { item: 1, reason: "Generated client code; the person reviewed it.",
+    ...await revisions(f.context) }, "Ada", async () => f.sources);
+  assert.equal(accepted.notice, "Accepted “Part 2: client” as it is.");
+  assert.match(accepted.progressText, /## Accepted as is\n\n- “Part 2: client”: accepted as is by Ada on \d{4}-\d\d-\d\d, 1 of 2 files read in full\. Reason: Generated client code; the person reviewed it\./u);
+  const [, client] = (await f.status()).parts;
+  assert.equal(client.accepted.reason, "Generated client code; the person reviewed it.");
+  assert.equal(client.accepted.by, "Ada");
+  await f.tick(2);
+  // A part split off is judged again: the acceptance was for the part as it was.
+  await assert.rejects(f.agent("write", "senior", { text: PLAN.replace("- [ ] Part 2: client", "- [~] Part 2: client")
+    .replace("- [ ] Cross-subsystem pass", "- [~] Part 3: the big file\n  Files: `src/client/big.js`") }), { code: "vibe64_deep_run_unread" });
+  // Completing the plan needs every part read in full or accepted.
+  for (const name of ["src/server/orders.js", "src/server/users.js", "README.md"]) await f.read(name);
+  const proven = PLAN.replaceAll("- [ ] ", "- [x] ");
+  await f.agent("write", "review", { text: proven });
+  await f.agent("complete", "review");
+  assert.equal((await readWorkPlan(f.context)).status, "completed");
+});
+
+test("an engine whose reads Vibe64 cannot measure is refused, saying so", async (t) => {
+  const f = await fixture(t, { unmeasured: ["OpenCode"] });
+  await assert.rejects(f.tick(1), /Vibe64 cannot measure what OpenCode reads, so it cannot prove any read in this conversation\./u);
+});
+
+test("Codex: a thread's rollout and its spawned threads' are found and their shell reads count", async (t) => {
+  const f = await fixture(t);
+  const home = path.join(f.root, "codex");
+  await mkdir(path.join(home, "sessions"), { recursive: true });
+  const rollout = (id) => path.join(home, "sessions", `rollout-2026-12-06T10-00-00-${id}.jsonl`);
+  const database = new DatabaseSync(path.join(home, "state_5.sqlite"));
+  database.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL); " +
+    "CREATE TABLE thread_spawn_edges (parent_thread_id TEXT NOT NULL, child_thread_id TEXT NOT NULL PRIMARY KEY, status TEXT NOT NULL);");
+  for (const id of ["main", "child", "grandchild", "other"]) database.prepare("INSERT INTO threads VALUES (?, ?)").run(id, rollout(id));
+  database.prepare("INSERT INTO thread_spawn_edges VALUES (?, ?, ?)").run("main", "child", "open");
+  database.prepare("INSERT INTO thread_spawn_edges VALUES (?, ?, ?)").run("child", "grandchild", "open");
+  database.close();
+  assert.deepEqual(await codexTranscripts({ codexHome: home, threadId: "main" }),
+    { main: [rollout("main")], helpers: [rollout("child"), rollout("grandchild")] });
+
+  await writeFile(rollout("grandchild"), JSON.stringify({ type: "response_item", payload: { type: "message", role: "user",
+    content: [{ type: "input_text", text: `Deep run: ${REQUEST}\nRead the server part.` }] } }) + "\n");
+  f.transcripts.helpers.push(rollout("grandchild"));
+  let call = 0;
+  const exec = async (cmd, output, code = 0) => {
+    const id = `call_${++call}`;
+    await appendFile(rollout("grandchild"), JSON.stringify({ type: "response_item", payload: { type: "function_call", name: "exec_command", call_id: id,
+      arguments: JSON.stringify({ cmd, workdir: f.source }) } }) + "\n");
+    await appendFile(rollout("grandchild"), JSON.stringify({ type: "response_item", payload: { type: "function_call_output", call_id: id,
+      output: `Chunk ID: 1\nWall time: 0.0 seconds\nProcess exited with code ${code}\nOriginal token count: 9\nOutput:\n${output}` } }) + "\n");
+  };
+  await exec("sed -n '1,200p' src/server/orders.js", await content(f, "src/server/orders.js"));
+  await exec("nl -ba src/server/users.js", numbered(await content(f, "src/server/users.js")));
+  // Output cut short is no proof.
+  await exec("cat README.md", "…1 tokens truncated…");
+  await assert.rejects(f.tick(1), /not read in full: `README\.md`/u);
+  await exec("cat README.md", await content(f, "README.md"));
+  await f.tick(1);
+});
+
+test("Claude Code: a conversation's transcript and its helper agents' are found where Claude Code keeps them", async (t) => {
+  const f = await fixture(t);
+  const configRoot = path.join(f.root, "claude-config");
+  const id = "6f1d9a52-3c1b-4e43-9a7e-2f8f4c1b0a11";
+  const project = path.join(configRoot, "projects", f.source.replace(/[^a-zA-Z0-9]/gu, "-"));
+  await mkdir(path.join(project, id, "subagents"), { recursive: true });
+  await writeFile(path.join(project, `${id}.jsonl`), "{}\n");
+  await writeFile(path.join(project, id, "subagents", "agent-b.jsonl"), "{}\n");
+  await writeFile(path.join(project, id, "subagents", "agent-a.jsonl"), "{}\n");
+  await writeFile(path.join(project, id, "subagents", "agent-a.meta.json"), "{}\n");
+  assert.deepEqual(await claudeTranscripts({ configRoot, workdir: f.source, conversationId: id }), {
+    main: [path.join(project, `${id}.jsonl`)],
+    helpers: [path.join(project, id, "subagents", "agent-a.jsonl"), path.join(project, id, "subagents", "agent-b.jsonl")]
+  });
+});

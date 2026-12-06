@@ -1764,6 +1764,19 @@ and the UI masterclass pass, is never suggested and never runs with other
 passes: it is listed apart, under One-off passes, with its own Run instead of a
 tick, or runs from a message that names it.
 
+A deep run, asked for in the chat, works through its scope part by part in a
+plan that names the run and each part's files. Vibe64 records the run's
+inventory when the plan is made (the files Git shows over its scope, connected
+copies included) and refuses parts that do not cover it exactly, naming the
+files. A part is ticked only on Vibe64's proof that every one of its files was
+read in full, computed from the tool calls the session agent and the run's
+helper agents actually made, in Claude Code and Codex alike: what the agent was
+shown must be every line of the file as it is now. Searches, head and tail and
+output cut short never count, a file changed since its read is read again, and
+an engine Vibe64 cannot measure has its ticks refused. The plan shows each
+part's files, read in full and missing. Only the person can accept a part as it
+is, from the plan, with a reason the plan shows.
+
 Review and Deslop show Mark done only when the server proves that a finished
 plan's Review and Deslop covered exactly what Genesis's own run since their last
 recorded run would have (the same Git proof that records them once the full

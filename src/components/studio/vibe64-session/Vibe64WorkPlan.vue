@@ -11,6 +11,7 @@ import { VIBE64_SESSION_CHANGED_EVENT, vibe64SessionPath } from "@/lib/vibe64Ses
 import { readRefOrGetterValue } from "@/lib/vueRefOrGetterValue.js";
 import { LOCAL_ASSISTANT_VIEWER, VIBE64_ASSISTANT_VIEWER_KEY, VIBE64_COLLEAGUE_PLAN_KEY } from "@/lib/vibe64AssistantHost.js";
 import Vibe64WorkPlanSections from "./Vibe64WorkPlanSections.vue";
+import Vibe64DeepRunParts from "./Vibe64DeepRunParts.vue";
 
 const props = defineProps({ active: Boolean, busy: Boolean, session: { type: Object, default: null },
   sessionsApiPath: { type: [Function, Object, String], default: "" } });
@@ -178,6 +179,29 @@ async function changePlan(operation) {
     if (target === endpoint.value && actor === actorKey.value) pendingOperation.value = "";
   }
 }
+// The person accepts a deep run's part as it is, with a reason the plan then shows.
+async function acceptPart({ item, reason }) {
+  if (!canChangePlan.value || !plan.value?.current || archiveId.value) return;
+  const target = endpoint.value;
+  const actor = actorKey.value;
+  pendingOperation.value = "accept-part";
+  try {
+    const result = await getHttpWebClient().request(target + "/accept-part", {
+      method: "POST",
+      body: { item, reason, expectedRevision: plan.value.current.revision, expectedProgressRevision: plan.value.current.progressRevision || "" }
+    });
+    if (result?.ok === false) throw new Error(result.error || "The part could not be accepted.");
+    if (target !== endpoint.value || actor !== actorKey.value) return;
+    notice.value = result.notice || "The part is accepted as it is.";
+    await reloadPlan();
+  } catch (error) {
+    if (target === endpoint.value && actor === actorKey.value) feedback.report({
+      source: "vibe64.work-plan.accept-part", intent: "action-feedback", severity: "error", message: error.message
+    });
+  } finally {
+    if (target === endpoint.value && actor === actorKey.value) pendingOperation.value = "";
+  }
+}
 const technicalPanel = ref(null);
 const sections = computed(() => {
   const result = [];
@@ -319,6 +343,10 @@ watch(() => props.active, (active) => {
               </v-chip>
             </span>
           </div>
+          <Vibe64DeepRunParts
+            v-if="!archiveId && plan.deepRun" :deep-run="plan.deepRun" :can-accept="plan.status === 'active'"
+            :pending="!canChangePlan" @accept="acceptPart"
+          />
           <v-tabs v-model="planDocument" grow height="48" aria-label="Plan documents" class="mb-4">
             <v-tab value="plan">Plan</v-tab>
             <v-tab value="progress">Progress</v-tab>

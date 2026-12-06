@@ -6,6 +6,7 @@ import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { readThroughOf, refuseUnprovenAgentWrite } from "./assistantWorkPlanAgentWrites.js";
+import { acceptDeepRunPart, deepRunStatus, gateDeepRunChange, removeRecord, writeRecord } from "./deepRunCoverage.js";
 import { PLAN_LIMIT, planError, planFileError, planFileProblem, readPlanFile, withPlanFileProblems } from "./assistantWorkPlanFiles.js";
 
 // Process-wide: whole pair reads and publication/cleanup of a plan file run
@@ -467,13 +468,15 @@ function refuseUnreadInput(input) {
  * Progress; Senior may change the plan's scope, create, reopen and archive it; only the plan's Review and Deslop
  * ("review") completes it. With `sourceState`, the AI's change records the session's source as it is now as the plan's
  * mark (MARKING_OPERATIONS); a plan replaced or archived drops it. With `agent` (the agent's plan command), a change
- * must prove what refuseUnprovenAgentWrite checks.
+ * must prove what refuseUnprovenAgentWrite checks. With `deepRun` (the session's source and transcripts), a deep run's
+ * plan passes its gate (gateDeepRunChange): its parts cover its inventory, and a part is ticked only once read in full.
  * @param {object} context
  * @param {object} input
  * @param {string} role senior, review, junior or user
- * @param {{ sourceState?: () => Promise<object | null>, agent?: boolean }} [options]
+ * @param {{ sourceState?: () => Promise<object | null>, agent?: boolean,
+ *   deepRun?: () => Promise<import("./deepRunCoverage.js").DeepRunSources> }} [options]
  */
-async function manageWorkPlan(context, input, role, { sourceState, agent = false } = {}) {
+async function manageWorkPlan(context, input, role, { sourceState, agent = false, deepRun = null } = {}) {
   // Read before the plan's queue: Git's status of the source takes longer than the plan's own reads.
   const marking = Boolean(sourceState) && MARKING_OPERATIONS.includes(input.operation);
   const source = marking ? await sourceState().catch(() => null) : null;
@@ -574,6 +577,16 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
       }
     }
     const replacing = operation === "new" || (operation === "reopen" && Boolean(archiveId));
+    // A deep run's part is ticked only once Vibe64 proves its files were read in full.
+    const deepRunRecord = deepRun && ["new", "write", "complete"].includes(operation)
+      ? await gateDeepRunChange({
+        operation,
+        current: operation === "new" ? null : current,
+        nextText: next,
+        directory: planDirectory(context),
+        sources: deepRun
+      })
+      : null;
     if (replacing && current && !acknowledgeArchive) {
       throw planError(
         `Ask the user whether to update “${current.title}” or archive it and replace it. Explain that the archive remains accessible. Once the user has authorized replacement, repeat with archiveCurrent: true.`,
@@ -584,9 +597,13 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
     // Save the exact record before replacement. Content identity makes retry safe.
     if (current && (replacing || operation === "archive")) await archiveCurrent(context, current);
     // The mark belongs to the plan it was made for.
-    if (replacing || operation === "archive") await rm(markPath(context), { force: true });
+    if (replacing || operation === "archive") {
+      await rm(markPath(context), { force: true });
+      await removeRecord(planDirectory(context));
+    }
     if (operation === "archive") await rm(pairPath(context));
     else await publishPair(context, next, progressText);
+    if (deepRunRecord) await writeRecord(planDirectory(context), deepRunRecord);
     if (marking) await writeMark(context, "updated", source);
     // Keep the original safe until the reopened current document is written.
     if (operation === "reopen" && archiveId) await rm(pairPath(context, archiveId));
@@ -664,6 +681,47 @@ function planProgressUpgradeChanges(files) {
   return Array.from(changes, ([name, text]) => ({ name, text }));
 }
 
+/**
+ * The current deep run's counts (deepRunStatus), read in the plan's queue: null without a current deep run.
+ * @param {object} context
+ * @param {() => Promise<import("./deepRunCoverage.js").DeepRunSources>} sources read only for a deep run
+ */
+function readDeepRunStatus(context, sources) {
+  return withWorkPlan(context, async () => {
+    const current = await readWorkPlanUnlocked(context);
+    return current?.status === "active" ? deepRunStatus(current, planDirectory(context), sources) : null;
+  });
+}
+
+/**
+ * The person accepts a deep run's part as it is, from the plan: the record keeps it, so its tick goes through, and
+ * Progress says so with the reason, on the plan and in its history. Only the person does this, never an agent.
+ * @param {object} context
+ * @param {{ item: number, reason: string, expectedRevision: string, expectedProgressRevision: string }} input
+ * @param {string} by who accepted it, as the plan shows
+ * @param {() => Promise<import("./deepRunCoverage.js").DeepRunSources>} sources
+ */
+function acceptDeepRunPartAsIs(context, input, by, sources) {
+  return withWorkPlan(context, async () => {
+    const reason = String(input.reason || "").replace(/\s+/gu, " ").trim();
+    if (!reason) throw planError("Say why this part is accepted as it is: the plan shows the reason.", "vibe64_deep_run_reason_required");
+    if (reason.length > 500) throw planError("Keep the reason under 500 characters.", "vibe64_deep_run_reason_too_long");
+    const current = await readWorkPlanUnlocked(context);
+    if (!current || current.status !== "active") throw planError("There is no active plan.", "vibe64_work_plan_missing");
+    if (input.expectedRevision !== current.revision || input.expectedProgressRevision !== (current.progressRevision || "")) {
+      throw planError("The plan changed. Look at it again before accepting the part.", "vibe64_work_plan_changed");
+    }
+    const part = await acceptDeepRunPart(current, planDirectory(context), { item: input.item, reason, by }, sources);
+    const heading = "## Accepted as is";
+    const line = `- “${part.title}”: accepted as is by ${by} on ${part.accepted.at.slice(0, 10)}, ` +
+      `${part.readInFull} of ${part.files} files read in full. Reason: ${reason}`;
+    const progress = (current.progressText || "# Progress\n\n").replace(/\s*$/u, "");
+    const progressText = progress.includes(`\n${heading}\n`) ? `${progress}\n${line}\n` : `${progress}\n\n${heading}\n\n${line}\n`;
+    await publishPair(context, current.text, progressText);
+    return { ...await readWorkPlanPageUnlocked(context), notice: `Accepted “${part.title}” as it is.` };
+  });
+}
+
 const __testables = Object.freeze({ workPlanPath });
 
 /** The current plan's mark (see readMark), read in the plan's queue. */
@@ -672,6 +730,8 @@ function readWorkPlanMark(context) {
 }
 
 export {
+  acceptDeepRunPartAsIs,
+  readDeepRunStatus,
   readWorkPlan,
   readWorkPlanMark,
   readWorkPlanPage,

@@ -47,6 +47,7 @@ import {
   ACTION_READ_WORK_PLAN,
   ACTION_RECORD_PREVIEW_DIAGNOSTIC,
   ACTION_RESTORE_WORK_PLAN,
+  ACTION_ACCEPT_DEEP_RUN_PART,
   ACTION_SELECT_PREVIEW_IDENTITY,
   ACTION_START_AGENT_TERMINAL,
   ACTION_START_GLOBAL_TERMINAL,
@@ -243,6 +244,11 @@ function registerRoutes(http, { fastify, localhostCheckBypassed, projectContext,
     actionId: ACTION_RESTORE_WORK_PLAN,
     buildInput: (request) => withoutVibe64User(bodyWithSessionId(request)),
     summary: "Reopen an archived plan as active when there is no current plan."
+  });
+  routes.actionRoute("POST", "/sessions/:sessionId/work-plan/accept-part", {
+    actionId: ACTION_ACCEPT_DEEP_RUN_PART,
+    buildInput: (request) => withoutVibe64User(bodyWithSessionId(request)),
+    summary: "The person accepts a deep run's part as it is, with a reason the plan shows."
   });
 
   routes.actionRoute("POST", "/sessions/:sessionId/agent-session", {

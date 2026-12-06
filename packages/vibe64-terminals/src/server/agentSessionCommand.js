@@ -5,7 +5,8 @@ import {
 } from "@local/vibe64-core/server/projectRequestContext";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { manageWorkPlan } from "./assistantWorkPlan.js";
+import { manageWorkPlan, readDeepRunStatus } from "./assistantWorkPlan.js";
+import { deepRunSources } from "./deepRunSources.js";
 import { planCommandSource } from "./agentPlanCommand.js";
 import { createAgentRaiseProblemCommand, raiseProblemCommandSource } from "./problemReport/agentRaiseProblemCommand.js";
 import { createAgentSecretCommand, secretCommandSource } from "./secretQuestions/agentSecretCommand.js";
@@ -208,7 +209,8 @@ function createAgentSessionCommandService({
   commandRepeats = createAgentCommandRepeats(),
   now = Date.now,
   databaseServerScan = {},
-  commandTimeoutMs = AGENT_SESSION_COMMAND_TIMEOUT_MS
+  commandTimeoutMs = AGENT_SESSION_COMMAND_TIMEOUT_MS,
+  deepRunHomes = { claudeConfigRoot: () => "", codexHome: "" }
 }) {
   const projectBinding = createAgentCommandProjectBinding(project, {
     sessionRequired: ["Vibe64 session command binding is incomplete.", "vibe64_agent_session_command_binding_required"],
@@ -440,12 +442,20 @@ function createAgentSessionCommandService({
         return { ok: true, ...handed };
       }
       const role = assistantPlanRole(request);
+      const context = { runtime: { store }, session: { sessionId } };
+      // A deep run's tick is Vibe64's proof: checked against the session's source and its agents' transcripts.
+      const deepRun = async () => deepRunSources(
+        { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId },
+        deepRunHomes,
+        request
+      );
       let result;
       try {
         // The AI's change records the session's source as it is now: the plan view counts the files changed since.
-        result = await manageWorkPlan({ runtime: { store }, session: { sessionId } }, input, role, {
+        result = await manageWorkPlan(context, input, role, {
           sourceState: () => sessionSourceState(store, sessionId, descriptor),
-          agent: true
+          agent: true,
+          deepRun
         });
       } catch (error) {
         throw await refusedPlanChange({ sessionId, request, input, error, handPlanToSenior, logger });
@@ -453,6 +463,10 @@ function createAgentSessionCommandService({
       // A plan becoming current marks where its changes start, unless a base is recorded.
       if (["new", "reopen"].includes(input.operation)) await rememberAfterPlanBase(store, { ...descriptor, sessionId }, { onlyWhenUnset: true });
       if (!["read", "history"].includes(input.operation)) await publishSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: result.notice || "" } });
+      // A read's first page carries the deep run's counts, computed by Vibe64.
+      if (input.operation === "read" && !input.archiveId && !(Number(input.offset) > 0) && result.available) {
+        result.deepRun = await readDeepRunStatus(context, deepRun);
+      }
       return {
         ok: true,
         ...result,

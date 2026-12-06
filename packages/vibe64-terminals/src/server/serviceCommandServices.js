@@ -60,6 +60,8 @@ import { sessionTerminalAdmissionFailure } from "./serviceSessionTerminals.js";
  * @param {ServiceSessionAccess} dependencies.sessionAccess
  * @param {ServiceState} dependencies.state
  * @param {ServiceWorkspacePreparation} dependencies.workspacePreparation
+ * @param {{ claudeConfigRoot: () => string, codexHome: string }} dependencies.deepRunHomes where Claude Code and Codex
+ *   keep the conversations a deep run's reads are measured from
  */
 function createServiceCommandServices({
   env,
@@ -83,7 +85,8 @@ function createServiceCommandServices({
   noteMainChat,
   sessionAccess,
   state,
-  workspacePreparation
+  workspacePreparation,
+  deepRunHomes
 }) {
   const codexGitCommand = createCodexGitCommandService({
     env,
@@ -162,6 +165,7 @@ function createServiceCommandServices({
   }
 
   const agentSessionCommand = createAgentSessionCommandService({
+    deepRunHomes,
     retryWorkspaceSetup: sessionId => workspacePreparation.prepareWorkspaceSetup(sessionId, {
       publish: true,
       retry: true

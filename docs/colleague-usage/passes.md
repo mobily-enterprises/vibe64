@@ -113,6 +113,44 @@ If a pass is refused anyway, for example because a turn started at the same
 moment, the dialog shows the reason. Nothing starts; select **Run** again once
 the chat is free.
 
+## A deep run reads every file in full
+
+A deep run, which you ask for in the chat (for example **Run every pass
+deeply**, or **Review the whole app deeply**), works through the whole app, or
+the changes since a commit you name, part by part. The AI saves it as a plan:
+its first line names the run (`Deep run: …`), and each part lists its files.
+When the plan is made, Vibe64 records the run's **inventory**: every file the
+run covers, from Git, connected repositories included, without lockfiles,
+Genesis's own files and binary files. The parts must cover the inventory
+exactly: Vibe64 refuses a plan that leaves a file out, names a file that is not
+there, or puts one file in two parts, and names the files.
+
+A part is ticked only when Vibe64 has proven every one of its files was **read
+in full**. Vibe64 works this out from the tool calls the AI and its helper
+agents actually made, never from what they report: a file counts when what the
+AI was shown is every line of the file as it is now, whether it read it with
+Read or printed it with commands such as `cat`, `nl -ba` or `sed -n`. Searches
+(`grep`, `rg`), `head`, `tail` and output cut short never count, and a file
+changed after it was read must be read again. A helper agent's reads count
+when its brief names the run. A part too big to read is split into smaller
+parts, never searched. Vibe64 measures Claude Code and Codex; with OpenCode it
+can't measure reads, so it refuses the ticks and says so.
+
+To see where a deep run stands, open the plan (the document button beside the
+usage percentage). Above **Plan** and **Progress**, **Deep run** shows the
+inventory's size and, for each part, **Files**, **Read in full** and
+**Missing**; open **Files not read in full** to see which.
+
+### Accept a part as it is
+
+Only you can let a part through without its files read in full. In the plan,
+select **Accept as is** on that part, write why in **Reason**, and select
+**Accept as is**. The part's tick then goes through, the part shows **Accepted
+as is** with your reason, and Progress records it under **Accepted as is**, so
+it stays on the plan in History. The AI can't accept a part, and neither can
+Colleague. If the part's files change (the AI splits it, say), the new part is
+judged again.
+
 ## Mark Review and Deslop done after a plan
 
 A finished plan's **Review and Deslop** reviews and deslops the plan's changes.
@@ -192,7 +230,8 @@ any other message.
 ## Ask Colleague
 
 Colleague can explain the passes, selecting and running them, a
-plan's steps and its Review and Deslop, Mark done and how suggestions work. It
+plan's steps and its Review and Deslop, Mark done, how a deep run's parts are
+counted and how suggestions work. Accepting a part as it is stays yours. It
 can start passes for you by sending them to main chat, one or several with a
 run, each as a request of its own, and it can press the plan's **Continue** at
 your word.

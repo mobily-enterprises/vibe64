@@ -1,7 +1,9 @@
+import path from "node:path";
 import { GENESIS_USER_PATH_TIMEOUT_MS, inspectGenesisSkills } from "@local/vibe64-genesis/server";
 import { createCodexProviderConnectionStore } from "@local/vibe64-core/server/codexProviderConnections";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { readClaudeCodeAuthStatus } from "@local/studio-terminal-core/server/claudeRuntime";
+import { claudeConfigRoot } from "./claudeCodeProcess.js";
 import { codexRuntimeContext } from "@local/studio-terminal-core/server/codexRuntimeContext";
 import { throwIfAgentWriteBusy } from "@local/vibe64-runtime/server/agentWriteLock";
 import { vibe64AssistantSelectionFromMetadata } from "@local/vibe64-runtime/shared";
@@ -260,7 +262,13 @@ function createService({
     workspacePreparation,
     conversationTurns
   });
+  // Where Claude Code and Codex keep the conversations a deep run's reads are measured from.
+  const deepRunHomes = {
+    claudeConfigRoot: () => claudeConfigRoot({ env }),
+    codexHome: codexProviderOptions.toolHomeSource ? path.join(codexProviderOptions.toolHomeSource, ".codex") : ""
+  };
   const commands = createServiceCommandServices({
+    deepRunHomes,
     env,
     inspectAssistantAccess: (sessionId, options) => assistant.inspectAssistantAccess(sessionId, options),
     logger,
@@ -498,6 +506,7 @@ function createService({
     sessionConversations
   });
   const agentConversations = createServiceAgentConversations({
+    deepRunHomes,
     sessionAccess,
     assistantContext,
     mainConversations,
@@ -681,6 +690,7 @@ function createService({
     markPassesDone: passes.markPassesDone,
     archiveSessionWorkPlan: agentConversations.archiveSessionWorkPlan,
     restoreSessionWorkPlan: agentConversations.restoreSessionWorkPlan,
+    acceptSessionDeepRunPart: agentConversations.acceptSessionDeepRunPart,
     ensureAgentSession,
     prepareAgentSession: createHeldAgentSessionPreparation({ ensureAgentSession, putFirst, logger }),
     assertSessionRenewalIdle: agentConversations.assertSessionRenewalIdle,

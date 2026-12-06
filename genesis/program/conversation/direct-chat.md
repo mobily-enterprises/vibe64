@@ -1759,6 +1759,11 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-terminals/src/server/assistantWorkPlanAgentWrites.js`
 - `packages/vibe64-terminals/src/server/assistantWorkPlanInstructions.js`
 - `packages/vibe64-terminals/src/server/planLeftovers.js`
+- `packages/vibe64-terminals/src/server/deepRunParts.js`
+- `packages/vibe64-terminals/src/server/deepRunInventory.js`
+- `packages/vibe64-terminals/src/server/deepRunReads.js`
+- `packages/vibe64-terminals/src/server/deepRunCoverage.js`
+- `packages/vibe64-terminals/src/server/deepRunSources.js`
 - `packages/vibe64-terminals/src/server/assistantPlanProgressUpgrade.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261008-plan-progress.js`
 - `packages/vibe64-core/src/server/stateUpgrades/20261010-assistant-workflow.js`
@@ -1767,6 +1772,7 @@ sheet, the owner's header chip, title count and Review snackbar.
 - `packages/vibe64-core/src/server/commandInput.js`
 - `packages/vibe64-terminals/src/server/assistantPlanUpgrade.js`
 - `src/components/studio/vibe64-session/Vibe64WorkPlan.vue`
+- `src/components/studio/vibe64-session/Vibe64DeepRunParts.vue`
 - `src/components/studio/vibe64-session/Vibe64WorkPlanSections.vue`
 - `packages/vibe64-terminals/src/server/terminalActions.js`
 - `packages/vibe64-terminals/src/server/mainGoalControl.js`
@@ -2559,6 +2565,42 @@ has one: the guidance's `PLAN_LEFTOVERS_RULE` (`assistantFinishing.js`, read by
 every role's plan guidance and every step's endings) says such a test is a
 defect to fix, and the last step (`PLAN_FINISHING_STEP`) fixes what the session
 can before the closing message, which offers no plan for what is left.
+
+Deep run coverage. A part of a deep run is ticked only on Vibe64's proof that
+its files were read in full, never on the agent's word. A deep run's plan names
+its run on a `Deep run: <request>` line, Genesis's deep request word for word
+(`deepRunParts.js`): the whole app (`… deeply.`) or the changes since a commit
+the person's own request names. Each part is a checklist item with an indented
+`Files:` line of backticked paths, a folder ending in `/`; a file belongs to
+the part naming it most specifically. When the plan is made
+(`deepRunCoverage.js`), Vibe64 records the run's inventory in
+`deep-run.json` beside the plan: the files Git shows in the source and each
+connected copy (`../connected/<name>/…`), without Genesis's own files,
+lockfiles, links and binaries, or the files changed since the commit
+(`deepRunInventory.js`). Every agent new, write and complete refuses
+(vibe64_deep_run_inventory_mismatch) parts that leave an inventory file out,
+name a file that is not there or name one file twice, and a plan worded like a
+deep run without the line (vibe64_deep_run_undeclared). Reads come from the
+recorded tool calls (`deepRunReads.js`, located by `deepRunSources.js` from
+the session's native conversation bindings): the Claude Code conversation's
+transcript and its `subagents/agent-*.jsonl`, and the Codex thread's rollout
+and those of the threads it spawned (`thread_spawn_edges`), read from the
+run's start by byte cursors. A helper agent counts once its brief carries the
+`Deep run:` request. A read counts when the output the model got is exactly
+lines of the file as it is: Read results (ranges join up; a failed Read counts
+for nothing) and `cat`, `cat -n`, `nl -ba`, `sed -n 'A,Bp'`, globs and
+`for` loops of them, whose printed output Vibe64 works out from the files.
+grep, rg, head, tail and truncated output never count; a saved output counts
+once the agent Reads the saved file to its end. Each read is kept as its range,
+the file's line count and a hash of its lines, so a file changed since is read
+again. A part whose mark rises, and every part at complete, is refused
+(vibe64_deep_run_unread) naming its files without a full read, saying a part
+too big to read is split, never searched; an engine Vibe64 cannot measure
+(OpenCode) is named. Only the person accepts a part as it is: the plan viewer's
+Accept as is (`work-plan/accept-part`, no assistant tool) records the reason in
+the run's record and in Progress under "Accepted as is". The agent's plan read
+and the viewer get each part's counts (files, read in full, missing) as
+`deepRun`.
 Legacy current.md and archive/<planRevision>.md remain readable unchanged. Mutation
 requires the stopped-writer 20261008-plan-progress upgrade, which reuses the original
 Runtime session/archive/prepared-renewal inventory and Core verified backup publisher.

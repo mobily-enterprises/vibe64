@@ -21,6 +21,7 @@ import {
   workPlanReadInputValidator,
   workPlanArchiveInputValidator,
   workPlanRestoreInputValidator,
+  workPlanAcceptPartInputValidator,
   passRecommendationInputValidator,
   passesDoneInputValidator,
   outputStatusInputValidator,
@@ -68,6 +69,7 @@ const ACTION_MARK_PASSES_DONE = "vibe64.terminals.passes.mark-done";
 const ACTION_READ_WORK_PLAN = "vibe64.terminals.work-plan.read";
 const ACTION_ARCHIVE_WORK_PLAN = "vibe64.terminals.work-plan.archive";
 const ACTION_RESTORE_WORK_PLAN = "vibe64.terminals.work-plan.restore";
+const ACTION_ACCEPT_DEEP_RUN_PART = "vibe64.terminals.work-plan.accept-part";
 const ACTION_PREPARE_AGENT_SESSION = "vibe64.terminals.agent-session.prepare";
 const ACTION_READ_AGENT_ATTACHMENT = "vibe64.terminals.agent-attachment.read";
 const ACTION_READ_OUTPUT_TERMINAL = "vibe64.terminals.output-terminal.read";
@@ -299,6 +301,14 @@ function createTerminalActions({ terminals }) {
         vibe64: PROJECT_OPERATION
       },
       execute: (input) => terminals.restoreSessionWorkPlan(input.sessionId, input)
+    }),
+    // Only the person accepts a deep run's part as it is: no assistant, Colleague included, has this tool.
+    Object.freeze({
+      ...VIBE64_COMMAND,
+      id: ACTION_ACCEPT_DEEP_RUN_PART,
+      input: workPlanAcceptPartInputValidator,
+      extensions: { ...NOT_A_TOOL, vibe64: PROJECT_OPERATION },
+      execute: (input) => terminals.acceptSessionDeepRunPart(input.sessionId, input)
     }),
     Object.freeze({
       ...VIBE64_COMMAND,
@@ -618,6 +628,7 @@ export {
   ACTION_READ_WORK_PLAN,
   ACTION_RECORD_PREVIEW_DIAGNOSTIC,
   ACTION_RESTORE_WORK_PLAN,
+  ACTION_ACCEPT_DEEP_RUN_PART,
   ACTION_SELECT_PREVIEW_IDENTITY,
   ACTION_START_AGENT_TERMINAL,
   ACTION_START_GLOBAL_TERMINAL,

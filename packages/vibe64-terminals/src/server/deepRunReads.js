@@ -1,0 +1,535 @@
+// What the agents of a deep run actually read, from the tool calls their engines record: the session agent's
+// conversation and the helper agents working for the run. Claude Code keeps a conversation in
+// `<config>/projects/<workdir>/<id>.jsonl` and its helper agents beside it in `<id>/subagents/agent-*.jsonl`; Codex keeps
+// each thread's rollout where its state database says (`threads.rollout_path`), and the threads it spawned in
+// `thread_spawn_edges`, at any depth. A helper agent works for the run when its brief carries the run's `Deep run:`
+// request word for word; another pass's helpers never vouch for this run's parts.
+//
+// A read counts only on unambiguous evidence of the lines the model received:
+// - Claude Code's Read result: where it starts, how many lines, their content and the file's line count. Reads by range
+//   join up; a Read that failed counts for nothing.
+// - A shell command whose output, as the model got it, is exactly what Vibe64 works out the command prints from the
+//   files as they are: `cat`, `cat -n` and `nl -ba` of files (globs included), `sed -n 'A,Bp'`, either piped into
+//   `sed -n 'A,Bp'`, and `for f in …; do …; done` loops of those and `echo`, after `cd <dir> &&`. Anything else, such as
+//   grep, rg, head or tail, proves nothing, nor does output cut short.
+// - Output too large for the conversation (Claude Code saves it as `tool-results/<id>.txt` and shows a preview) proves
+//   its command's reads only once the agent has Read that saved file to its end.
+// Each read is checked against the file as it is when Vibe64 reads the transcript and kept as its line range, the
+// file's line count and a hash of those lines, so a later change to the file voids it (deepRunCoverage).
+import { glob, lstat, open, readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { claudeHistoryPath } from "@jskit-ai/assistant-core/server/claude-history";
+import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
+
+// Calls a transcript has started but not yet answered, and saved outputs not yet read through, kept per transcript.
+const PENDING_LIMIT = 200;
+// How much of a helper agent's transcript holds its brief.
+const BRIEF_BYTES = 256 * 1024;
+const SHELL_TOOLS = new Set(["exec_command", "shell", "shell_command", "local_shell"]);
+// Claude Code's preview of an output it saved: the agent saw only the preview.
+const SAVED_OUTPUT = /^<persisted-output>\s*Output too large[^\n]*Full output saved to: (\S+)/u;
+
+/** A file's lines, as a reader numbers them (a final newline ends the last line, it opens none). */
+function fileLines(text) {
+  const lines = text.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
+}
+
+/** The hash a read keeps of lines start..end of a file: trailing whitespace aside, as tools trim their output. */
+function rangeHash(lines, start, end) {
+  return sha256Hex(lines.slice(start - 1, end).join("\n").trimEnd());
+}
+
+async function readText(full) {
+  const info = await lstat(full).catch(() => null);
+  return info?.isFile() ? readFile(full, "utf8") : null;
+}
+
+const trimEnd = (text) => text.replace(/\s+$/u, "");
+
+// ---- Shell commands ----------------------------------------------------------------------------------------------
+
+// Shell words and the operators `&&`, `|`, `;` and newline. A word is its parts: text (with `glob` when unquoted and
+// holding * ? or [) or a variable. Anything else (substitutions, redirections, backgrounding, escapes) is null.
+function shellTokens(command) {
+  const tokens = [];
+  let word = null;
+  const add = (part) => {
+    word ||= { parts: [] };
+    word.parts.push(part);
+  };
+  const end = () => {
+    if (word) tokens.push(word);
+    word = null;
+  };
+  const variable = (text, index) => /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/u.exec(text.slice(index));
+  for (let index = 0; index < command.length; index += 1) {
+    const character = command[index];
+    if (character === "\n" || character === ";") {
+      end();
+      tokens.push(character === ";" ? ";" : "\n");
+    } else if (/\s/u.test(character)) {
+      end();
+    } else if (character === "'") {
+      const close = command.indexOf("'", index + 1);
+      if (close < 0) return null;
+      add({ text: command.slice(index + 1, close) });
+      index = close;
+    } else if (character === "\"") {
+      const close = command.indexOf("\"", index + 1);
+      if (close < 0) return null;
+      const quoted = command.slice(index + 1, close);
+      add({ text: "" });
+      for (let at = 0; at < quoted.length; at += 1) {
+        if (quoted[at] === "$") {
+          const name = variable(quoted, at);
+          if (!name) return null;
+          add({ variable: name[1] || name[2] });
+          at += name[0].length - 1;
+        } else if (/[\\`]/u.test(quoted[at])) {
+          return null;
+        } else {
+          add({ text: quoted[at] });
+        }
+      }
+      index = close;
+    } else if (character === "$") {
+      const name = variable(command, index);
+      if (!name) return null;
+      add({ variable: name[1] || name[2] });
+      index += name[0].length - 1;
+    } else if (character === "&" && command[index + 1] === "&") {
+      end();
+      tokens.push("&&");
+      index += 1;
+    } else if (character === "|" && command[index + 1] !== "|") {
+      end();
+      tokens.push("|");
+    } else if (/[<>()`&|{}~\\!#]/u.test(character)) {
+      return null;
+    } else {
+      add({ text: character, glob: /[*?[\]]/u.test(character) });
+    }
+  }
+  end();
+  return tokens;
+}
+
+const isWord = (token) => typeof token === "object";
+// A word's literal text, when it is one: no variable and no glob.
+const literal = (token) => isWord(token) && token.parts.every((part) => part.text !== undefined && !part.glob)
+  ? token.parts.map((part) => part.text).join("") : null;
+
+/**
+ * A shell command as the reads it makes, or null for any other command: its directory after `cd … &&`, then a
+ * pipeline (one command, optionally piped into `sed -n 'A,Bp'`) or a `for` loop over words whose body is such
+ * commands and `echo`.
+ * @param {string} command
+ * @param {string} cwd the directory it ran in
+ */
+function parseShellRead(command, cwd) {
+  const tokens = shellTokens(String(command || "").trim());
+  if (!tokens?.length) return null;
+  while (tokens.at(-1) === "\n" || tokens.at(-1) === ";") tokens.pop();
+  let directory = cwd;
+  while (literal(tokens[0]) === "cd" && literal(tokens[1]) !== null && tokens[2] === "&&") {
+    directory = path.resolve(directory, literal(tokens[1]));
+    tokens.splice(0, 3);
+  }
+  if (literal(tokens[0]) === "for") {
+    const name = literal(tokens[1]);
+    const doAt = tokens.findIndex((token) => literal(token) === "do");
+    if (!name || !/^[A-Za-z_]\w*$/u.test(name) || literal(tokens[2]) !== "in" || doAt < 4 ||
+        ![";", "\n"].includes(tokens[doAt - 1]) || literal(tokens.at(-1)) !== "done") return null;
+    const words = tokens.slice(3, doAt - 1);
+    const body = split(tokens.slice(doAt + 1, -1), [";", "\n"]).filter((step) => step.length);
+    if (!words.length || words.some((token) => !isWord(token)) || !body.length) return null;
+    const steps = body.map(pipeline);
+    return steps.every(Boolean) ? { directory, loop: { name, words, steps } } : null;
+  }
+  const step = pipeline(tokens);
+  return step ? { directory, steps: [step] } : null;
+}
+
+function split(tokens, operators) {
+  return tokens.reduce((groups, token) => {
+    if (operators.includes(token)) groups.push([]);
+    else groups.at(-1).push(token);
+    return groups;
+  }, [[]]);
+}
+
+// `sed -n 'A,Bp'` or `sed -n 'Ap'`: the range it prints, or null.
+function sedRange(words) {
+  if (literal(words[0]) !== "sed" || literal(words[1]) !== "-n") return null;
+  const range = /^(\d+)(?:,(\d+|\$))?p$/u.exec(literal(words[2]) || "");
+  if (!range || Number(range[1]) < 1) return null;
+  return { start: Number(range[1]), end: range[2] === "$" ? Infinity : Number(range[2] ?? range[1]) };
+}
+
+// One step: `echo …`, or a command that prints files, optionally piped into `sed -n 'A,Bp'`.
+function pipeline(tokens) {
+  if (tokens.some((token) => !isWord(token) && token !== "|")) return null;
+  const stages = split(tokens, ["|"]);
+  if (stages.length > 2 || stages.some((stage) => !stage.length)) return null;
+  const [first, filter] = stages;
+  const range = filter ? sedRange(filter) : null;
+  if (filter && (!range || filter.length !== 3)) return null;
+  const command = literal(first[0]);
+  if (command === "echo" && !filter) return { echo: first.slice(1) };
+  if (command === "cat" && literal(first[1]) === "-n") return files(first.slice(2), { numbered: true, range });
+  if (command === "nl" && literal(first[1]) === "-ba") return files(first.slice(2), { numbered: true, range });
+  if (command === "cat") return files(first.slice(1), { numbered: false, range });
+  const sed = sedRange(first);
+  if (sed && !filter && first.length > 3) return files(first.slice(3), { numbered: false, range: sed });
+  return null;
+}
+
+function files(words, { numbered, range }) {
+  if (!words.length || words.some((word) => (literal(word) ?? "").startsWith("-"))) return null;
+  return { files: words, numbered, range };
+}
+
+// A word's values: its variable replaced, its glob expanded against the directory, sorted as a C locale sorts.
+async function expand(word, directory, variables) {
+  let text = "";
+  let pattern = "";
+  for (const part of word.parts) {
+    const value = part.variable !== undefined ? variables[part.variable] : part.text;
+    if (value === undefined) return null;
+    text += value;
+    pattern += part.glob ? value : value.replace(/[*?[\]{}]/gu, "\\$&");
+  }
+  if (!word.parts.some((part) => part.glob)) return [text];
+  const matches = [];
+  for await (const match of glob(pattern, { cwd: directory })) matches.push(match);
+  return matches.length ? matches.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)) : [text];
+}
+
+/**
+ * What a parsed command prints from the files as they are now: its lines, each with the file line it shows (or none
+ * for an `echo`), or null when it reads a file that is not there.
+ */
+async function expectedOutput(read) {
+  const rows = [];
+  const run = async (step, variables) => {
+    if (step.echo) {
+      const words = [];
+      for (const word of step.echo) {
+        const values = await expand(word, read.directory, variables);
+        if (!values) return false;
+        words.push(...values);
+      }
+      rows.push({ text: words.join(" ") });
+      return true;
+    }
+    const stream = [];
+    let endsWithNewline = true;
+    for (const word of step.files) {
+      const names = await expand(word, read.directory, variables);
+      if (!names) return false;
+      for (const name of names) {
+        const file = path.resolve(read.directory, name);
+        const text = await readText(file);
+        // A file whose last line has no newline runs into the next one: what that line shows is not one file's line.
+        if (text === null || !endsWithNewline) return false;
+        fileLines(text).forEach((line, index) => stream.push({ text: line, file, line: index + 1 }));
+        endsWithNewline = text === "" || text.endsWith("\n");
+      }
+    }
+    const shown = stream.map((row, index) => step.numbered ? { ...row, text: `${String(index + 1).padStart(6)}\t${row.text}` } : row);
+    rows.push(...(step.range ? shown.slice(step.range.start - 1, step.range.end) : shown));
+    return true;
+  };
+  if (read.loop) {
+    for (const word of read.loop.words) {
+      const values = await expand(word, read.directory, {});
+      if (!values) return null;
+      for (const value of values) {
+        for (const step of read.loop.steps) if (!await run(step, { [read.loop.name]: value })) return null;
+      }
+    }
+  } else if (!await run(read.steps[0], {})) {
+    return null;
+  }
+  return rows;
+}
+
+/**
+ * The line ranges a shell command proved: its output, as the model got it, exactly what it prints from the files now.
+ * @param {string} command
+ * @param {string} cwd
+ * @param {string} output
+ * @returns {Promise<{ file: string, start: number, end: number }[]>}
+ */
+async function provenShellRanges(command, cwd, output) {
+  const read = path.isAbsolute(cwd) ? parseShellRead(command, cwd) : null;
+  const rows = read ? await expectedOutput(read) : null;
+  if (!rows || trimEnd(rows.map((row) => row.text).join("\n")) !== trimEnd(output)) return [];
+  const shown = new Map();
+  for (const row of rows) {
+    if (!row.file) continue;
+    if (!shown.has(row.file)) shown.set(row.file, new Set());
+    shown.get(row.file).add(row.line);
+  }
+  const ranges = [];
+  for (const [file, lines] of shown) {
+    const sorted = [...lines].sort((a, b) => a - b);
+    let start = sorted[0];
+    sorted.forEach((line, index) => {
+      if (sorted[index + 1] === line + 1) return;
+      ranges.push({ file, start, end: line });
+      start = sorted[index + 1];
+    });
+  }
+  // An empty file printed whole: nothing to show, everything shown.
+  if (!read.loop) {
+    for (const word of read.steps[0].files || []) {
+      for (const name of await expand(word, read.directory, {}) || []) {
+        const file = path.resolve(read.directory, name);
+        if (!shown.has(file) && !read.steps[0].range && await readText(file) === "") ranges.push({ file, start: 1, end: 0 });
+      }
+    }
+  }
+  return ranges;
+}
+
+// ---- Transcripts -------------------------------------------------------------------------------------------------
+
+// Claude Code's Read result, checked against the file now: the range it returned.
+async function readResultRange(result) {
+  const file = result?.file;
+  if (!file || typeof file.filePath !== "string" || !path.isAbsolute(file.filePath) || typeof file.content !== "string") return null;
+  const text = await readText(file.filePath);
+  if (text === null) return null;
+  const lines = fileLines(text);
+  const returned = file.content === "" ? [] : fileLines(file.content);
+  const start = Number(file.startLine);
+  if (!Number.isSafeInteger(start) || start < 1 || returned.length !== Number(file.numLines) ||
+      Number(file.totalLines) !== lines.length) return null;
+  const end = start + returned.length - 1;
+  if (lines.slice(start - 1, end).join("\n") !== returned.join("\n")) return null;
+  return { file: file.filePath, start, end };
+}
+
+const textOf = (content) => typeof content === "string" ? content
+  : Array.isArray(content) ? content.filter((part) => ["text", "input_text"].includes(part?.type)).map((part) => part.text).join("\n") : "";
+
+// Codex's shell output as the model got it: what follows "Output:", only for a command that ended with code 0.
+function codexShellOutput(output) {
+  const text = textOf(output);
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed.output === "string") return parsed.metadata?.exit_code === 0 ? parsed.output : null;
+  } catch {
+    // Not JSON: unified exec's text, read below.
+  }
+  const marker = text.indexOf("\nOutput:\n");
+  if (marker < 0 || !/^Process exited with code 0$/mu.test(text.slice(0, marker))) return null;
+  return text.slice(marker + "\nOutput:\n".length);
+}
+
+function codexShellCommand(args) {
+  let parsed;
+  try {
+    parsed = JSON.parse(args);
+  } catch {
+    return null;
+  }
+  let command = parsed?.cmd ?? parsed?.command;
+  if (Array.isArray(command)) {
+    command = command.length === 3 && /^(?:ba|z)?sh$/u.test(path.basename(command[0])) && ["-c", "-lc"].includes(command[1])
+      ? command[2] : null;
+  }
+  return typeof command === "string" ? { command, cwd: typeof parsed.workdir === "string" ? parsed.workdir : "" } : null;
+}
+
+// The ranges of a saved output Read so far join up to its end: its command's reads are then proven from the saved file.
+async function savedOutputRanges(saved, range) {
+  saved.read.push([range.start, range.end]);
+  const text = await readText(saved.path);
+  if (text === null) return [];
+  const total = fileLines(text).length;
+  const covered = new Set();
+  for (const [start, end] of saved.read) for (let line = start; line <= end; line += 1) covered.add(line);
+  if (covered.size < total) return [];
+  saved.done = true;
+  return provenShellRanges(saved.command, saved.cwd, text);
+}
+
+/**
+ * The ranges one transcript line proves, given what its transcript started: `pending` calls by id and `saved` outputs
+ * by path, both updated here.
+ * @param {object} entry one parsed transcript line
+ * @param {{ calls: Record<string, object>, saved: Record<string, object> }} pending
+ */
+async function entryRanges(entry, pending) {
+  const ranges = [];
+  // Codex: a shell call, then its output.
+  const payload = entry?.payload;
+  if (payload?.type === "function_call" && SHELL_TOOLS.has(payload.name)) {
+    const call = codexShellCommand(payload.arguments);
+    if (call && payload.call_id) pending.calls[payload.call_id] = { tool: "shell", ...call };
+  } else if (payload?.type === "function_call_output" && pending.calls[payload.call_id]) {
+    const call = pending.calls[payload.call_id];
+    delete pending.calls[payload.call_id];
+    const output = codexShellOutput(payload.output);
+    if (output !== null) ranges.push(...await provenShellRanges(call.command, call.cwd, output));
+  }
+  // Claude Code: a tool use in an assistant message, its result in the next user message.
+  const content = entry?.message?.content;
+  if (!Array.isArray(content)) return ranges;
+  for (const part of content) {
+    if (part?.type === "tool_use" && ["Read", "Bash"].includes(part.name) && part.id) {
+      pending.calls[part.id] = { tool: part.name, command: part.input?.command, cwd: typeof entry.cwd === "string" ? entry.cwd : "" };
+    } else if (part?.type === "tool_result" && pending.calls[part.tool_use_id]) {
+      const call = pending.calls[part.tool_use_id];
+      delete pending.calls[part.tool_use_id];
+      if (part.is_error) continue;
+      if (call.tool === "Bash") {
+        const output = textOf(part.content);
+        const saved = SAVED_OUTPUT.exec(output);
+        if (saved && path.isAbsolute(saved[1])) {
+          pending.saved[saved[1]] = { path: saved[1], command: call.command, cwd: call.cwd, read: [] };
+        } else {
+          ranges.push(...await provenShellRanges(call.command, call.cwd, output));
+        }
+        continue;
+      }
+      const range = await readResultRange(entry.toolUseResult);
+      if (!range) continue;
+      const saved = pending.saved[range.file];
+      if (!saved) {
+        ranges.push(range);
+      } else {
+        ranges.push(...await savedOutputRanges(saved, range));
+        if (saved.done) delete pending.saved[range.file];
+      }
+    }
+  }
+  return ranges;
+}
+
+// The text of the user messages that open a helper agent's transcript: its brief.
+async function transcriptBrief(file) {
+  const handle = await open(file, "r");
+  let text;
+  try {
+    const bytes = Buffer.alloc(BRIEF_BYTES);
+    const { bytesRead } = await handle.read(bytes, 0, BRIEF_BYTES, 0);
+    text = bytes.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
+  }
+  const brief = [];
+  for (const line of text.split("\n")) {
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (entry?.type === "user" && entry.message?.role === "user") brief.push(textOf(entry.message.content));
+    if (entry?.payload?.type === "message" && entry.payload.role === "user") brief.push(textOf(entry.payload.content));
+  }
+  return brief.join("\n");
+}
+
+/**
+ * Reads what each transcript recorded since its cursor and passes each proven range to `onRange`. The session agent's
+ * own transcripts (`main`) always count; a helper agent's counts once its brief carries `request`. Cursors, which
+ * helpers work for the run, and the calls still waiting for a result are kept in `state` by transcript path, which the
+ * caller saves; only whole lines are read, so a line being written is read next time.
+ * @param {{ main: string[], helpers: string[] }} transcripts
+ * @param {string} request the run's `Deep run:` request
+ * @param {{ cursors: Record<string, { offset: number, ino: number }>, helpers: Record<string, boolean>,
+ *   pending: Record<string, { calls: object, saved: object }> }} state
+ * @param {(range: { file: string, start: number, end: number }) => void} onRange
+ */
+async function scanTranscripts({ main, helpers }, request, state, onRange) {
+  for (const file of helpers) {
+    if (state.helpers[file] === undefined) state.helpers[file] = (await transcriptBrief(file).catch(() => "")).includes(request);
+  }
+  for (const file of [...main, ...helpers.filter((helper) => state.helpers[helper])]) {
+    const info = await lstat(file).catch(() => null);
+    if (!info?.isFile()) continue;
+    const cursor = state.cursors[file];
+    // A transcript replaced or cut is read again from its start: every read in it is checked against the files now.
+    const offset = cursor && cursor.ino === info.ino && cursor.offset <= info.size ? cursor.offset : 0;
+    if (offset === info.size) {
+      state.cursors[file] = { offset, ino: info.ino };
+      continue;
+    }
+    const handle = await open(file, "r");
+    const bytes = Buffer.alloc(info.size - offset);
+    try {
+      await handle.read(bytes, 0, bytes.length, offset);
+    } finally {
+      await handle.close();
+    }
+    const end = bytes.lastIndexOf(10);
+    if (end < 0) continue;
+    const pending = { calls: {}, saved: {}, ...state.pending[file] };
+    for (const line of bytes.subarray(0, end).toString("utf8").split("\n")) {
+      if (!line.trim()) continue;
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      for (const range of await entryRanges(entry, pending)) onRange(range);
+    }
+    const calls = Object.entries(pending.calls).slice(-PENDING_LIMIT);
+    const saved = Object.entries(pending.saved).slice(-PENDING_LIMIT);
+    if (calls.length || saved.length) state.pending[file] = { calls: Object.fromEntries(calls), saved: Object.fromEntries(saved) };
+    else delete state.pending[file];
+    state.cursors[file] = { offset: offset + end + 1, ino: info.ino };
+  }
+}
+
+/** Where each transcript ends now: a run counts only what its agents read from its start. */
+async function transcriptEnds(files) {
+  const cursors = {};
+  for (const file of files) {
+    const info = await lstat(file).catch(() => null);
+    if (info?.isFile()) cursors[file] = { offset: info.size, ino: info.ino };
+  }
+  return cursors;
+}
+
+/** A Claude Code conversation's transcript and its helper agents'. @param {{ configRoot: string, workdir: string, conversationId: string }} binding */
+async function claudeTranscripts({ configRoot, workdir, conversationId }) {
+  const main = await claudeHistoryPath({ configRoot, workdir, conversationId }).catch(() => null);
+  if (!main) return { main: [], helpers: [] };
+  const directory = path.join(main.path.replace(/\.jsonl$/u, ""), "subagents");
+  const names = await readdir(directory).catch(() => []);
+  return { main: [main.path], helpers: names.filter((name) => name.endsWith(".jsonl")).sort().map((name) => path.join(directory, name)) };
+}
+
+/** A Codex thread's rollout and those of the threads it spawned, at any depth. @param {{ codexHome: string, threadId: string }} binding */
+async function codexTranscripts({ codexHome, threadId }) {
+  const databases = (await readdir(codexHome).catch(() => [])).filter((name) => /^state_\d+\.sqlite$/u.test(name))
+    .sort((a, b) => Number(/\d+/u.exec(b)[0]) - Number(/\d+/u.exec(a)[0]));
+  if (!databases.length) return { main: [], helpers: [] };
+  let database;
+  try {
+    database = new DatabaseSync(path.join(codexHome, databases[0]), { readOnly: true });
+    const rows = database.prepare(`WITH RECURSIVE family(id) AS (
+        SELECT ? UNION SELECT edges.child_thread_id FROM thread_spawn_edges edges JOIN family ON edges.parent_thread_id = family.id
+      ) SELECT threads.id AS id, threads.rollout_path AS rolloutPath FROM threads JOIN family ON threads.id = family.id`).all(threadId);
+    const rollouts = rows.filter((row) => typeof row.rolloutPath === "string" && row.rolloutPath.endsWith(".jsonl"));
+    return {
+      main: rollouts.filter((row) => row.id === threadId).map((row) => row.rolloutPath),
+      helpers: rollouts.filter((row) => row.id !== threadId).map((row) => row.rolloutPath).sort()
+    };
+  } catch {
+    return { main: [], helpers: [] };
+  } finally {
+    database?.close();
+  }
+}
+
+export { claudeTranscripts, codexTranscripts, fileLines, provenShellRanges, rangeHash, scanTranscripts, transcriptEnds };

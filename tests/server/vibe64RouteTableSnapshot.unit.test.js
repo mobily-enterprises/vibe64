@@ -321,6 +321,7 @@ POST /api/app/:slug/vibe64/sessions/:sessionId/temporary-conversations/:conversa
 POST /api/app/:slug/vibe64/sessions/:sessionId/temporary-conversations/:conversationId/turns public app - vibe64.terminals.temporary-conversation.turn.start
 POST /api/app/:slug/vibe64/sessions/:sessionId/updates/apply public app - vibe64.sessions.updates.start
 POST /api/app/:slug/vibe64/sessions/:sessionId/updates/check public app - vibe64.sessions.updates.check
+POST /api/app/:slug/vibe64/sessions/:sessionId/work-plan/accept-part public app - vibe64.terminals.work-plan.accept-part
 POST /api/app/:slug/vibe64/sessions/:sessionId/work-plan/archive public app - vibe64.terminals.work-plan.archive
 POST /api/app/:slug/vibe64/sessions/:sessionId/work-plan/restore public app - vibe64.terminals.work-plan.restore
 POST /api/app/:slug/vibe64/sessions/:sessionId/workspace-setup/retry public app - vibe64.sessions.workspace-setup.retry
