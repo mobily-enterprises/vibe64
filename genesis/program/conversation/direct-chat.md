@@ -2985,12 +2985,15 @@ not blocked, not already working) and any item blocked on the person, which
 holds back only the items that depend on it. The refusal of a finish report
 lists every item still `- [ ]`, blocked ones marked. Delivery also records, as
 each implementation turn starts with an active plan, its items' key
-(`workPlanItemsKey`: marks, State and Checked lines) and the source's
-fingerprint (`sourceFingerprint`, one hash of `git status` and the changed files'
-signatures) as the request's `planTurn`; `refuseUnmovedPlan` refuses that turn's
-continue, handoff or wait on the plan when the fingerprint changed and the key
-did not (`vibe64_assistant_workflow_plan_items_unmoved`), so Progress alone
-never satisfies it. Implementation turns are also told that no step of a plan runs the whole-project checks
+(`workPlanItemsKey`: marks, State and Checked lines) and the source as it is
+(`turnSourceStart`: each repository's HEAD and each changed file's content id)
+as the request's `planTurn`; `refuseUnmovedPlan` refuses that turn's continue,
+handoff or wait on the plan when the key did not move and a file's content
+changed during the turn (`turnChangedFiles`: a file changed now whose content
+differs from its recorded one, or from the HEAD of then), naming the files
+(`vibe64_assistant_workflow_plan_items_unmoved`). A person's Save during the
+turn, and HEAD moved by Save or Update, change no file's content, so they are
+never the turn's change, and Progress alone never satisfies it. Implementation turns are also told that no step of a plan runs the whole-project checks
 (`PLAN_NO_WHOLE_CHECKS`): each item runs its own focused checks. An outcome whose plan has more items built
 than the request's previous plan resets the request's step allowance, so a plan
 that keeps building items is not stopped after eight automatic steps; turns that

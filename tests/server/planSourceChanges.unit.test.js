@@ -6,7 +6,9 @@ import path from "node:path";
 import process from "node:process";
 import test from "node:test";
 import { promisify } from "node:util";
-import { parseStatus, planChangesSinceMark, readSourceState, sourceChangesSince } from "../../packages/vibe64-terminals/src/server/planSourceChanges.js";
+import {
+  parseStatus, planChangesSinceMark, readSourceState, sourceChangesSince, turnChangedFiles, turnSourceStart
+} from "../../packages/vibe64-terminals/src/server/planSourceChanges.js";
 import { manageWorkPlan, readWorkPlan, readWorkPlanMark, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { recordChildProcessStarts } from "./childProcessStarts.js";
 
@@ -200,4 +202,32 @@ test("the plan's update record: each AI change records when and the source then;
   // Archiving the plan drops its record: the next plan starts without one.
   await manageWorkPlan(f.context, { operation: "archive", ...await revisions() }, "senior");
   assert.equal(await readWorkPlanMark(f.context), null);
+});
+
+test("a turn's own changes are files whose content changed during it: never what a Save committed, nor HEAD moved by Save or Update", async (t) => {
+  const s = await session(t);
+  const { git } = s.repositories.source;
+  // An earlier turn's work, not saved yet, as the turn starts, in the source and in a connected copy.
+  await write(s.source, "feature.txt", "an earlier turn's work\n");
+  await write(s.copy, "kit.js", "export const kit = 1;\n");
+  const started = await turnSourceStart(s.session);
+  assert.deepEqual(await turnChangedFiles(started, s.session), { files: [], more: false });
+  // The person's Save commits that work unchanged.
+  await git("add", "-A");
+  await git("commit", "--quiet", "-m", "Save");
+  // Update brings another session's commit: HEAD moves over a file the turn never touched.
+  await write(s.source, "README.md", "Start, updated elsewhere\n");
+  await git("commit", "--quiet", "-am", "Another session's work");
+  // Update carries an unsaved file across, rewriting it with the same content.
+  await write(s.copy, "kit.js", "export const kit = 1;\n");
+  assert.deepEqual(await turnChangedFiles(started, s.session), { files: [], more: false }, "Save and Update are not the turn's");
+  // The turn's own edits count: a new file, an edit of a file the Save committed, and one in a connected copy.
+  await write(s.source, "src/threads.js", "export const threads = [];\n");
+  await write(s.source, "feature.txt", "the turn's own change\n");
+  await write(s.copy, "kit.js", "export const kit = 2;\n");
+  assert.deepEqual(await turnChangedFiles(started, s.session),
+    { files: ["connected/shared-kit/kit.js", "feature.txt", "src/threads.js"], more: false });
+  // A session with no source has nothing to compare.
+  assert.equal(await turnSourceStart({ sessionId: "none", metadata: {} }), null);
+  assert.equal(await turnChangedFiles(null, s.session), null);
 });

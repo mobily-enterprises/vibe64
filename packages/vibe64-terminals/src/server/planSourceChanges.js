@@ -5,7 +5,6 @@
 // over it, when it is changed now and was not then or changed again (another time or size), or when it was changed
 // then and is not now (committed or put back). Vibe64 never reads more into it: which plan item a change belongs
 // to is the AI's to judge.
-import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { sessionConnectedCopies } from "@local/vibe64-core/server/projectRepository";
@@ -109,16 +108,101 @@ async function readSourceState(session) {
   return { at, repositories: await Promise.all(repositories.map(repositoryState)) };
 }
 
+// A turn's record keeps each content id this long: enough to tell one file's contents apart, small in the request.
+const CONTENT_ID_LENGTH = 16;
+// Paths per Git call, well under any command line's limit.
+const PATHS_PER_CALL = 200;
+const chunks = (list) => Array.from({ length: Math.ceil(list.length / PATHS_PER_CALL) }, (_, index) =>
+  list.slice(index * PATHS_PER_CALL, (index + 1) * PATHS_PER_CALL));
+
 /**
- * One short text that changes whenever the session's source does: each repository's HEAD and its changed files with
- * their signatures (readSourceState), hashed. An implementation turn records it when it starts, so its report can tell
- * whether the turn changed files without keeping the files' list (assistantRoutingOutcomes). Empty for a session
- * with no source.
+ * What each file of a repository's working tree holds now, by content: Git's blob id for a regular file (shortened),
+ * "deleted" for one that is gone, its signature for anything else (a symbolic link).
+ * @param {string} root @param {string[]} files
+ * @returns {Promise<Record<string, string>>}
+ */
+async function workingContents(root, files) {
+  const kinds = await Promise.all(files.map((file) => lstat(path.join(root, file))
+    .then((info) => (info.isFile() ? "file" : `${info.mtimeMs}:${info.size}`))
+    .catch((error) => (error?.code === "ENOENT" ? "deleted" : Promise.reject(error)))));
+  const contents = Object.fromEntries(files.map((file, index) => [file, kinds[index]]));
+  for (const group of chunks(files.filter((file) => contents[file] === "file"))) {
+    const result = await git(root, ["hash-object", "--no-filters", "--", ...group]);
+    if (!result.ok) throw new Error(`Git could not read ${group.length} changed files of the session's source.`);
+    result.stdout.trim().split("\n").forEach((id, index) => {
+      contents[group[index]] = id.slice(0, CONTENT_ID_LENGTH);
+    });
+  }
+  return contents;
+}
+
+/** What each of `files` held at commit `head`, by blob id (shortened), or "deleted" for a file the commit has not. */
+async function committedContents(root, head, files) {
+  const contents = Object.fromEntries(files.map((file) => [file, "deleted"]));
+  if (!head) return contents;
+  for (const group of chunks(files)) {
+    const result = await git(root, ["ls-tree", "-r", "-z", "--full-tree", head, "--", ...group]);
+    if (!result.ok) throw new Error(`Git could not read commit ${head} of the session's source.`);
+    for (const entry of result.stdout.split("\0").filter(Boolean)) {
+      const [meta, file] = entry.split("\t");
+      contents[file] = meta.split(" ")[2].slice(0, CONTENT_ID_LENGTH);
+    }
+  }
+  return contents;
+}
+
+/**
+ * The session's source as an implementation turn starts, for telling afterwards which files the turn itself changed
+ * (turnChangedFiles): each repository's HEAD and what each changed or untracked file holds, by content. Null for a
+ * session with no source.
  * @param {{ metadata?: Record<string, string> }} session
  */
-async function sourceFingerprint(session) {
-  const state = await readSourceState(session);
-  return state ? createHash("sha256").update(JSON.stringify(state.repositories)).digest("hex") : "";
+async function turnSourceStart(session) {
+  const repositories = sourceRepositories(session);
+  if (!repositories.length) return null;
+  return {
+    repositories: await Promise.all(repositories.map(async ({ name, root }) => {
+      const result = await git(root, ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--no-renames"]);
+      if (!result.ok) return { name, unreadable: true };
+      const { head, paths } = parseStatus(result.stdout);
+      const recorded = paths.slice(0, RECORDED_FILES);
+      const cut = paths.length > recorded.length ? { cut: true } : {};
+      return { name, head, files: await workingContents(root, recorded), ...cut };
+    }))
+  };
+}
+
+/**
+ * The files an implementation turn changed itself, since its start (turnSourceStart): each file changed now whose
+ * content differs from what it held as the turn started (its recorded content, or its content at the HEAD of then).
+ * A Save that committed files the turn found, and HEAD moved by Save or Update, change no file's content, so they are
+ * never the turn's; a file that is no longer changed is not either. `more`: a repository could not be read, or a file
+ * the start did not record (past its limit) changed. Null when there is nothing to compare.
+ * @param {Awaited<ReturnType<typeof turnSourceStart>>} start
+ * @param {{ metadata?: Record<string, string> }} session
+ * @returns {Promise<{ files: string[], more: boolean } | null>}
+ */
+async function turnChangedFiles(start, session) {
+  if (!Array.isArray(start?.repositories)) return null;
+  const changed = [];
+  let more = false;
+  for (const { name, root } of sourceRepositories(session)) {
+    const earlier = start.repositories.find((repository) => repository.name === name);
+    const result = await git(root, ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--no-renames"]);
+    if (!earlier || earlier.unreadable || !result.ok) {
+      more = true;
+      continue;
+    }
+    const paths = parseStatus(result.stdout).paths.slice(0, RECORDED_FILES);
+    const unrecorded = paths.filter((file) => !(file in earlier.files));
+    const [now, committed] = await Promise.all([workingContents(root, paths), committedContents(root, earlier.head, unrecorded)]);
+    for (const file of paths) {
+      if (now[file] === (earlier.files[file] ?? committed[file])) continue;
+      if (earlier.cut && !(file in earlier.files)) more = true;
+      else changed.push(name ? `connected/${name}/${file}` : file);
+    }
+  }
+  return { files: changed.sort(), more };
 }
 
 /**
@@ -231,4 +315,7 @@ async function planChangesSinceMark(context) {
   return read;
 }
 
-export { readSourceState, repositoryState, sessionSourceState, sourceChangesSince, sourceFingerprint, planChangesSinceMark, parseStatus };
+export {
+  parseStatus, planChangesSinceMark, readSourceState, repositoryState, sessionSourceState, sourceChangesSince, turnChangedFiles,
+  turnSourceStart
+};

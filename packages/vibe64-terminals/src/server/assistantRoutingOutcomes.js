@@ -1,6 +1,6 @@
 import { parseWorkPlanLines, workPlanItemsKey, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { readWorkPlan } from "./assistantWorkPlan.js";
-import { sourceFingerprint } from "./planSourceChanges.js";
+import { turnChangedFiles } from "./planSourceChanges.js";
 import {
   assistantGoalIsActive,
   assistantRoutingOutcomeNotice,
@@ -63,23 +63,26 @@ function openItems(step) {
 
 /**
  * Refuses the outcome of an implementation turn on the active plan that changed the session's files and moved no item:
- * its items' marks, State and Checked lines (workPlanItemsKey) are as the turn found them, and the session's source is
- * not (sourceFingerprint), against what the turn recorded when it started (`planTurn`, assistantRoutingDelivery).
- * Continue, handoff and wait are refused alike, and Progress alone moves no item. A plan whose every item is built has
- * nothing left to move, and a turn that recorded nothing (one started before this check) is not compared. Cheap: two
- * parses of the plan, and one read of the source's status when no item moved.
+ * its items' marks, State and Checked lines (workPlanItemsKey) are as the turn found them, and a file's content changed
+ * since (turnChangedFiles), against what the turn recorded when it started (`planTurn`, assistantRoutingDelivery). A
+ * person's Save during the turn, and HEAD moved by Save or Update, change no file's content, so they are never the
+ * turn's change. Continue, handoff and wait are refused alike, and Progress alone moves no item. A plan whose every
+ * item is built has nothing left to move, and a turn that recorded nothing (one started before this check) is not
+ * compared. Cheap: two parses of the plan, and, when no item moved, one status and the changed files' contents.
  * @param {object} context the routing context
  * @param {object} state the saved routing request
  * @param {{ involvesPlan: boolean, planReview: boolean, decision: string, plan: object | null }} report
  */
 async function refuseUnmovedPlan(context, state, { involvesPlan, planReview, decision, plan }) {
   const started = state.planTurn;
-  if (!involvesPlan || planReview || state.stage !== "implementation" || assistantRunsWholeChecks(state) || !started?.source ||
+  if (!involvesPlan || planReview || state.stage !== "implementation" || assistantRunsWholeChecks(state) || typeof started?.source !== "object" ||
       !["continue", "handoff", "wait"].includes(decision) || plan?.status !== "active" ||
       workPlanStep(plan)?.step !== "implementation" || workPlanItemsKey(plan.text) !== started.items) return;
-  if (await sourceFingerprint(context.session).catch(() => started.source) === started.source) return;
-  throw failure("The plan is behind this turn's work: the session's files changed during this turn and no item moved " +
-    "(Progress alone moves none). Update its items first with vibe64-helper plan write: State: working on each item you " +
+  const changes = await turnChangedFiles(started.source, context.session).catch(() => null);
+  if (!changes?.files.length) return;
+  const named = `${changes.files.slice(0, 3).join(", ")}${changes.files.length > 3 ? `, and ${changes.files.length - 3} more` : ""}`;
+  throw failure(`The plan is behind this turn's work: the session's files changed during this turn and no item moved ` +
+    `(${named}; Progress alone moves none). ` + "Update its items first with vibe64-helper plan write: State: working on each item you " +
     "work on, - [~] on each built item with a Checked: line once its own checks pass, State: blocked: <why> on one that " +
     "needs the person; then report this outcome again.", "vibe64_assistant_workflow_plan_items_unmoved");
 }

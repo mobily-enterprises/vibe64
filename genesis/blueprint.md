@@ -527,10 +527,12 @@ it up to date and how many of the session's files changed since ("Updated 47 min
 ago · 12 files changed since"), and the next step adds the count while files
 changed. The AI ticks each item as it is built, across the whole checklist when
 work on one item builds others, and keeps the marks, State lines and Progress
-current itself: Vibe64 records each implementation turn's item states and a
-fingerprint of the session's source as the turn starts, and refuses the turn's
-continue, handoff or wait on the active plan when the turn changed files and
-moved no item's mark, State or Checked line (Progress alone moves none). In Auto, Junior's work goes on to the plan's Review and Deslop, which
+current itself: Vibe64 records each implementation turn's item states and what
+each changed file of the session's source holds as the turn starts, and refuses
+the turn's continue, handoff or wait on the active plan when a file's content
+changed during the turn and no item's mark, State or Checked line moved
+(Progress alone moves none). A person's Save during the turn, and HEAD moved by
+Save or Update, change no file's content, so they are never the turn's change. In Auto, Junior's work goes on to the plan's Review and Deslop, which
 verifies and ticks every item, once its turn reports the plan finished, and so
 does the work of a Senior, Junior or Custom chat in Main chat; what can't be
 proven in the session becomes the review's Needs you question, numbered with a

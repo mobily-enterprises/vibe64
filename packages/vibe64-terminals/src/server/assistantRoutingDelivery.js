@@ -2,7 +2,7 @@ import path from "node:path";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { readWorkPlan } from "./assistantWorkPlan.js";
 import { workPlanItemsKey, workPlanStartNote, workPlanStep } from "../shared/assistantWorkPlan.js";
-import { sourceFingerprint } from "./planSourceChanges.js";
+import { turnSourceStart } from "./planSourceChanges.js";
 import { workPlanInstructions } from "./assistantWorkPlanInstructions.js";
 import { sessionConnectedRoots } from "@local/vibe64-core/server/projectRepository";
 import {
@@ -262,7 +262,7 @@ function createAssistantRoutingDelivery({
       const plan = await readWorkPlan(context).catch(() => null);
       const step = plan?.status === "active" ? workPlanStep(plan) : null;
       if (step?.step === "implementation") {
-        state.planTurn = { items: workPlanItemsKey(plan.text), source: await sourceFingerprint(context.session).catch(() => "") };
+        state.planTurn = { items: workPlanItemsKey(plan.text), source: await turnSourceStart(context.session).catch(() => null) };
       }
       const startNote = state.planInvolved === true && !state.planPaused ? workPlanStartNote(step) : "";
       if (startNote) request = `[Vibe64: ${startNote}]\n\n${request}`;
