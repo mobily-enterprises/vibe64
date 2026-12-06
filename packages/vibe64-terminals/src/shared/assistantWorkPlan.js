@@ -323,12 +323,14 @@ const workPlanTitles = (entries) => joinedTitles(entries.map((entry) => workPlan
  * many of those a test run Vibe64 recorded passed, those
  * being worked on (labelled `working on:` where the line says what runs), and those blocked on the person.
  * @param {Extract<ReturnType<typeof workPlanStep>, { step: "implementation" }>} step
- * @param {string} [label]
+ * @param {string} [label] what the items worked on are called
+ * @param {string} [blockedLabel] what the items blocked on the person are called
  */
-function workPlanProgress(step, label = "") {
+function workPlanProgress(step, label = "", blockedLabel = "blocked: ") {
   const current = workPlanTitles(workPlanCurrent(step));
   const blocked = workPlanTitles(step.blocked);
-  return [`${step.built} of ${step.items} built, ${step.tested} tested`, current && `${label}${current}`, blocked && `blocked: ${blocked}`].filter(Boolean).join(" · ");
+  return [`${step.built} of ${step.items} built, ${step.tested} tested`, current && `${label}${current}`, blocked && `${blockedLabel}${blocked}`]
+    .filter(Boolean).join(" · ");
 }
 
 // The plan's last step, as the person reads it.
@@ -347,20 +349,14 @@ function workPlanWork(step, request = null) {
 }
 
 /**
- * What an implemented plan waits on the person for, as a line names it: the first item blocked on them, by its number of
- * all, its title and what it needs ("item 3 of 12, Staging has a shared files bucket: run …"), with how many more wait;
- * a number or reason it lacks is left out, never printed missing. "" when no item waits on them.
+ * What an implemented plan waits on the person for, as its progress line reads with each item blocked on them named
+ * ("11 of 12 built, 9 tested · waits for you on: Staging has a shared files bucket"), the shape of the plan's own
+ * line; "" when no item waits on them.
  * @param {ReturnType<typeof workPlanStep>} step
  */
 function workPlanWaitingWork(step) {
   if (step?.step !== "implementation" || !Array.isArray(step.blocked) || step.blocked.length === 0) return "";
-  const [first] = step.blocked;
-  const title = workPlanTitleInText(String(first?.title || ""));
-  const reason = String(first?.reason || "").trim().replace(/[.\s]+$/u, "");
-  const number = Number.isInteger(first?.item) && Number.isInteger(step.items) ? `item ${first.item} of ${step.items}` : "";
-  const named = [number, title].filter(Boolean).join(", ");
-  const more = step.blocked.length > 1 ? ` (and ${step.blocked.length - 1} more)` : "";
-  return named ? `${named}${reason ? `: ${reason}` : ""}${more}` : "";
+  return workPlanProgress(step, "working on: ", "waits for you on: ");
 }
 
 /**
