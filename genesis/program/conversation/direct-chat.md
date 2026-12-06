@@ -1818,7 +1818,9 @@ sheet, the owner's header chip, title count and Review snackbar.
 
 - `tests/server/assistantPlanImplementation.test.js`
 - `tests/server/assistantPlanWholeChecks.test.js`
-- `packages/vibe64-terminals/src/server/assistantWholeChecks.js`
+- `packages/vibe64-terminals/src/server/planVerification.js`
+- `packages/vibe64-terminals/src/server/hostChecks.js`
+- `tests/server/assistantPlanVerification.test.js`
 - `tests/server/planStatusLine.unit.test.js`
 - `tests/server/assistantNextStep.unit.test.js`
 - `tests/server/afterPlanPassesUpgrade.unit.test.js`
