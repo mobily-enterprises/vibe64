@@ -574,7 +574,7 @@ test("a Staging secret through URL elicitation: its value reaches Staging Env al
   for (const [place, text] of Object.entries(places)) assert.equal(text.includes(SENTINEL), false, `the value appears in ${place}`);
 });
 
-// 6 Dec 2026, mercmobily: request_secret failed twice in a row with only "Vibe64 could not complete this" when the
+// 6 Dec 2026: request_secret failed twice in a row with only "Vibe64 could not complete this" when the
 // orchestrator's client, which declares URL elicitation, did not answer the link's elicitation within the SDK's 60 s
 // ("MCP error -32001: Request timed out"), though the request was made and waited on its page. A client that doesn't
 // show the link in time gets the link to give the person, and the request is answered there as any other; when the
