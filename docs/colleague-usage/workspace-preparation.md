@@ -122,6 +122,42 @@ operation ends; nothing has changed. Colleague can explain these messages and
 the current preparation result; starting preparation again needs the person's
 request.
 
+## A setup cache that lasts
+
+Every Workspace setup step gets `VIBE64_SETUP_CACHE_DIR`, a folder of this
+project's own that outlives the working copy and every Staging release, on a
+filesystem where programs may run. In a session it is the project's
+`setup-cache` folder beside its sessions, made when a preparation first needs
+it and shared by every session of the project; on Staging it is the project's
+own `cache` folder beside its Staging account's home, and Prepare and Build
+get it too. So a session's preparation and every Staging publish can reuse
+what an earlier one downloaded or built instead of doing it again.
+
+A step may keep downloads, package-manager caches (npm, composer, pip,
+cargo…) and built tools there, keyed by their exact versions or input hashes;
+it must check what it finds before using it, write each entry atomically, and
+work when the folder is empty: Vibe64 may empty it between runs, never during
+one. Never keep secrets or project data in it; a project archive leaves it
+out. A release must not depend on it at run time: link or copy what it needs
+into the working copy.
+
+Steps run without a shell, so a script of the project's that a step runs sets
+each tool's own setting from it, for example:
+
+- npm: `npm_config_cache=$VIBE64_SETUP_CACHE_DIR/npm` (`npm ci` still checks
+  every package against the lockfile's integrity).
+- Composer: `COMPOSER_CACHE_DIR=$VIBE64_SETUP_CACHE_DIR/composer`.
+- pip: `PIP_CACHE_DIR=$VIBE64_SETUP_CACHE_DIR/pip`.
+- Cargo: `CARGO_HOME=$VIBE64_SETUP_CACHE_DIR/cargo`.
+- A downloaded or built tool:
+  `$VIBE64_SETUP_CACHE_DIR/tools/<name>-<sha256 of its inputs>`, built in a
+  temporary folder beside it and renamed into place, then linked or copied
+  into the working copy.
+
+`vibe64-helper spec workspace-setup` (`npx vibe64 spec workspace-setup`
+outside a session) prints the contract. Colleague can explain it; changing the
+project's steps or scripts belongs to the coding assistant or the person.
+
 ## Retrying a failed setup
 
 Only a successful setup is reused. A failed one is never treated as done:

@@ -93,11 +93,28 @@ function sessionTempPath(sourcePath = "") {
   return path.join(sessionTempRoot(), `${SESSION_TEMP_FOLDER_PREFIX}${key}`);
 }
 
+// The project's setup cache, beside its sessions in the folder that holds their
+// sources: the VIBE64_SETUP_CACHE_DIR of its Workspace setup steps, which
+// outlives every session, on the filesystem where their programs run. Nothing
+// in it is the project's: a project archive leaves it out.
+const PROJECT_SETUP_CACHE_FOLDER = "setup-cache";
+
+/**
+ * The project's setup cache, or "" without the folder of its sessions' sources.
+ * @param {string} projectSessionSourceRoot
+ */
+function projectSetupCachePath(projectSessionSourceRoot = "") {
+  const root = normalizedSessionPath(projectSessionSourceRoot);
+  return root ? path.join(root, PROJECT_SETUP_CACHE_FOLDER) : "";
+}
+
 const __testables = Object.freeze({ explicitSessionSourcePath });
 
 export {
   explicitPathIsManagedSessionSource,
   managedSessionSourcePath,
+  PROJECT_SETUP_CACHE_FOLDER,
+  projectSetupCachePath,
   SESSION_SOURCE_PATH_AUTHORITY_MANAGED,
   SESSION_TEMP_FOLDER_KEY_LENGTH,
   SESSION_TEMP_FOLDER_PREFIX,

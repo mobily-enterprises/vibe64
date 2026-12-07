@@ -233,6 +233,12 @@ argv through the managed execution gateway and records setup success against
 that exact recipe. Merely reading output status never starts setup or a
 process. Outputs remain pending until the current setup recipe has succeeded;
 a Stack with no setup recipe is simply unconfigured rather than failed.
+Every setup step gets `VIBE64_SETUP_CACHE_DIR`, a folder of the project's own
+that outlives the working copy and every Staging release (in a session, the
+project's `setup-cache` beside its sessions; on Staging, `app/cache` beside the
+Staging account's home, which Prepare and Build get too), for content-keyed
+downloads, package-manager caches and built tools that a step checks before
+use and works without.
 Component conflicts are reported instead of interleaving competing commands.
 The exact grammars, limits and examples of every Vibe64-owned Stack section are
 printed by `npx vibe64 spec <name>` (`vibe64-helper spec <name>` in a session);

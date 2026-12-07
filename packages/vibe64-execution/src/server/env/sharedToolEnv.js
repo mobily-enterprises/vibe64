@@ -10,6 +10,9 @@ import {
 } from "../runtime/runtimePacks.js";
 
 const VIBE64_SHARED_CACHE_ROOT_ENV = "VIBE64_SHARED_CACHE_ROOT";
+// The project's own setup cache, which the Workspace setup contract gives every step: the gateway names it from the
+// command's request, the host helper a staging account's.
+const VIBE64_SETUP_CACHE_DIR_ENV = "VIBE64_SETUP_CACHE_DIR";
 // The variable a host's runtime pack tools find their packs by: the wrappers every command's PATH names first
 // (policy-bin's npm, npx and the rest) run the pack's own program below it.
 const VIBE64_RUNTIME_PACK_ROOT_ENV = "VIBE64_RUNTIME_PACK_ROOT";
@@ -73,6 +76,7 @@ export {
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD_ENV,
   VIBE64_PLAYWRIGHT_VERSION_ENV,
   VIBE64_RUNTIME_PACK_ROOT_ENV,
+  VIBE64_SETUP_CACHE_DIR_ENV,
   VIBE64_SHARED_CACHE_ROOT_ENV,
   sharedToolEnv
 };

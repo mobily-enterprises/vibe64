@@ -25,6 +25,7 @@ import {
   inspectVibe64WorkspaceSetup
 } from "../../packages/vibe64-genesis/src/server/index.js";
 import {
+  managedSessionSourceRoot,
   projectRuntimeRoot,
   sourceMetadata,
   sourcePath,
@@ -37,7 +38,10 @@ const { WORKSPACE_SETUP_TRANSCRIPT_MAX_LENGTH, WORKSPACE_SETUP_TRANSCRIPT_TRUNCA
 const execFileAsync = promisify(execFile);
 
 // storeDoubles(store) names the store operations a test replaces; the rest stay real.
-async function workspaceSession(targetRoot, sessionId = "workspace-session", { storeDoubles = () => ({}) } = {}) {
+async function workspaceSession(targetRoot, sessionId = "workspace-session", {
+  projectSessionSourceRoot = "",
+  storeDoubles = () => ({})
+} = {}) {
   const sourceRoot = sourcePath(targetRoot, sessionId);
   await mkdir(path.join(sourceRoot, "web"), {
     recursive: true
@@ -49,6 +53,7 @@ async function workspaceSession(targetRoot, sessionId = "workspace-session", { s
     },
     projectContextRoot: targetRoot,
     projectRuntimeRoot: projectRuntimeRoot(targetRoot),
+    projectSessionSourceRoot,
     store: Object.freeze({ ...store, ...storeDoubles(store) })
   });
   await runtime.store.createSession({
@@ -200,6 +205,40 @@ test("workspace preparation executes declared argv in order through the managed 
   });
 });
 
+
+test("every Workspace setup step gets its project's setup cache, made on demand outside the session and kept", async () => {
+  await withTemporaryRoot(async (targetRoot) => {
+    const projectRoot = managedSessionSourceRoot(targetRoot);
+    const cache = path.join(projectRoot, "setup-cache");
+    const calls = [];
+    const runnerFor = () => createWorkspaceSetupRunner({
+      async startWorkflow() { return { ok: true, workflow: { id: "7abcf25f-8c93-4965-91ac-7f6c866ad39b" } }; },
+      async finishWorkflow() {},
+      project: {
+        inspectWorkspaceSetup: () => readySetup({
+          steps: [{ argv: ["composer", "install"], label: "Install PHP dependencies", runtimeRequirements: ["php"], workdir: "." },
+            { argv: ["npm", "ci"], label: "Install JavaScript dependencies", runtimeRequirements: ["nodejs"], workdir: "." }]
+        }),
+        ...readyProject(),
+        async projectExecutionEnvironment() { return { environment: {}, resourceConfigurationFingerprint: "b".repeat(64) }; }
+      },
+      async runCommand(request) {
+        calls.push(request);
+        await writeFile(path.join(request.setupCacheDirectory, request.command), "kept\n");
+        return { exitCode: 0, ok: true, output: "" };
+      }
+    });
+
+    for (const sessionId of ["first-session", "second-session"]) {
+      const { runtime, session } = await workspaceSession(targetRoot, sessionId, { projectSessionSourceRoot: projectRoot });
+      const started = await runnerFor().start({ runtime, session });
+      await started.completion;
+      assert.equal(workspaceSetupStateFromMetadata((await runtime.store.readSession(session.sessionId)).metadata).status, "succeeded");
+    }
+    assert.deepEqual(calls.map(({ setupCacheDirectory }) => setupCacheDirectory), [cache, cache, cache, cache]);
+    assert.equal(await readFile(path.join(cache, "npm"), "utf8"), "kept\n");
+  });
+});
 
 // On 24 Nov 2026 a hosted session's preparation after a restart ran for minutes ("Keep connected JSKIT AI in effect
 // (npm)") while a message waited for it, and the server's log had no line about the preparation at all.

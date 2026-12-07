@@ -157,6 +157,19 @@ test("printed entry forms are the parsers' own tables, and unknown entries list 
   assert.match(identities, /an invalid one is refused, naming it and the reason/u);
 });
 
+test("the Workspace setup spec gives every step a lasting setup cache, Stack-neutral, with its rules and one example per ecosystem", async () => {
+  const spec = (await cli(["workspace-setup"])).stdout;
+  assert.match(spec, /Every step gets `VIBE64_SETUP_CACHE_DIR`, a folder of this project's own that outlives the working copy and every Staging release, on a filesystem where programs may run\./u);
+  assert.match(spec, /A step may keep downloads, package-manager caches \(npm, composer, pip, cargo…\) and built tools there, keyed by their exact versions or input hashes; it must check what it finds before using it, write each entry atomically, and work when the folder is empty: Vibe64 may empty it between runs, never during one\./u);
+  assert.match(spec, /Never keep secrets or project data in it\. A release must not depend on it at run time: link or copy what it needs into the working copy\./u);
+  for (const example of [/npm_config_cache=\$VIBE64_SETUP_CACHE_DIR\/npm/u, /COMPOSER_CACHE_DIR=\$VIBE64_SETUP_CACHE_DIR\/composer/u,
+    /PIP_CACHE_DIR=\$VIBE64_SETUP_CACHE_DIR\/pip/u, /CARGO_HOME=\$VIBE64_SETUP_CACHE_DIR\/cargo/u,
+    /\$VIBE64_SETUP_CACHE_DIR\/tools\/<name>-<sha256 of its inputs>/u]) {
+    assert.match(spec, example);
+  }
+  assert.doesNotMatch(spec, /JSKIT|jskit/u, "the contract names no Stack");
+});
+
 test("the Deployment spec states the APP_ENV contract and keeps Prepare and Build free of the database", async () => {
   const deployment = (await cli(["deployment"])).stdout;
   assert.match(deployment, /The host gives every step `APP_ENV`, the environment it deploys to: `staging` or `production`\./u);

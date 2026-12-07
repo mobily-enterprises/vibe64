@@ -118,6 +118,7 @@ test("each project of a workspace gets its own registered account and area", asy
   assert.match(account.username, new RegExp(`^${STAGING_ACCOUNT_USERNAME_PREFIX}[a-f0-9]{12}$`, "u"));
   assert.deepEqual(account, {
     appRoot: path.join(host.options.areaRoot, "test", "shop", "app"),
+    cache: path.join(host.options.areaRoot, "test", "shop", "app", "cache"),
     databaseRoot: path.join(host.options.areaRoot, "test", "shop", "database"),
     handoverRoot: path.join(host.options.areaRoot, "test", "shop", "handover"),
     home: path.join(host.options.areaRoot, "test", "shop", "app", "home"),
@@ -134,13 +135,16 @@ test("each project of a workspace gets its own registered account and area", asy
   }
   assert.deepEqual(await directory(account.handoverRoot), { directory: true, gid: GID, mode: 0o2750, uid: UID });
   // Its temporary folder, its TMPDIR, is its own too, beside its home in its area, where programs may start.
-  for (const own of [account.appRoot, account.home, path.join(account.appRoot, "tmp"), account.databaseRoot]) {
+  // So is its setup cache, which Workspace setup keeps across releases, on the same filesystem as its releases.
+  for (const own of [account.appRoot, account.home, path.join(account.appRoot, "tmp"), account.cache, account.databaseRoot]) {
     assert.deepEqual(await directory(own), { directory: true, gid: GID, mode: 0o700, uid: UID }, own);
   }
   assert.equal(host.grants.length, 1, "the daemon may search the database directory");
+  await writeFile(path.join(account.cache, "kept"), "built once\n");
 
-  // The same project again is the same account, checked, not made again.
+  // The same project again (its next release) is the same account, checked, not made again, its cache kept.
   assert.deepEqual(host.ensure("shop"), account);
+  assert.equal(await readFile(path.join(account.cache, "kept"), "utf8"), "built once\n");
   assert.deepEqual(host.created, [account.username]);
   assert.equal(host.grants.length, 1);
 
@@ -375,8 +379,8 @@ test("an area entry the helper did not make is refused, never followed or repair
     await rename(`${entry}.moved`, entry);
   }
   assert.deepEqual(await readdir(elsewhere), []);
-  // The application may make its own home and temporary folder whatever it likes.
-  for (const own of [account.home, path.join(account.appRoot, "tmp")]) {
+  // The application may make its own home, temporary folder and setup cache whatever it likes.
+  for (const own of [account.home, path.join(account.appRoot, "tmp"), account.cache]) {
     await rm(own, { recursive: true });
     await symlink(elsewhere, own);
     assert.doesNotThrow(() => host.ensure("shop"), own);
@@ -592,6 +596,9 @@ test("an application's execution runs as itself in its sandbox, with its own tem
     daemonUser("test"), "vibe64-command");
   assert.equal(env.HOME, account.home);
   assert.equal(env.TMPDIR, temporaryFolder);
+  // Its setup cache, which no caller names, is every one of its commands' (Workspace setup, Prepare and Build alike).
+  assert.equal(helperChildEnv({ VIBE64_SETUP_CACHE_DIR: "/elsewhere" }, user, daemonUser("test"), "vibe64-command")
+    .VIBE64_SETUP_CACHE_DIR, account.cache);
   assert.equal(env.JAVA_TOOL_OPTIONS, `-Djava.io.tmpdir=${temporaryFolder} -Djna.tmpdir=${temporaryFolder} -Xmx256m`);
 
   // The runner loads the staging environment as the application, keeping its
@@ -599,11 +606,12 @@ test("an application's execution runs as itself in its sandbox, with its own tem
   const root = await mkdtemp(path.join(os.tmpdir(), "v64-application-runner-"));
   t.after(() => rm(root, { force: true, recursive: true }));
   const environmentFile = path.join(root, "environment");
-  await writeFile(environmentFile, "RELEASE_KEY=from-file\nTMPDIR=/from-file\nJAVA_TOOL_OPTIONS=-Xmx64m\n", { mode: 0o640 });
+  await writeFile(environmentFile, "RELEASE_KEY=from-file\nTMPDIR=/from-file\nVIBE64_SETUP_CACHE_DIR=/from-file\nJAVA_TOOL_OPTIONS=-Xmx64m\n", { mode: 0o640 });
   const payloadPath = path.join(root, "command.json");
   await writeFile(payloadPath, JSON.stringify({
     stagingAccount: true,
-    args: ["-e", "process.stdout.write(JSON.stringify({java:process.env.JAVA_TOOL_OPTIONS,key:process.env.RELEASE_KEY," +
+    args: ["-e", "process.stdout.write(JSON.stringify({cache:process.env.VIBE64_SETUP_CACHE_DIR," +
+      "java:process.env.JAVA_TOOL_OPTIONS,key:process.env.RELEASE_KEY," +
       "tmp:process.env.TMPDIR,umask:process.umask()}))"],
     command: process.execPath,
     cwd: root,
@@ -618,7 +626,7 @@ test("an application's execution runs as itself in its sandbox, with its own tem
     cwd: root, env: {}, timeout: 5000
   });
   // Its files are its own alone, as its unit's UMask= says.
-  assert.deepEqual(JSON.parse(stdout), { java: `-Djava.io.tmpdir=${temporaryFolder} -Djna.tmpdir=${temporaryFolder} -Xmx64m`,
+  assert.deepEqual(JSON.parse(stdout), { cache: account.cache, java: `-Djava.io.tmpdir=${temporaryFolder} -Djna.tmpdir=${temporaryFolder} -Xmx64m`,
     key: "from-file", tmp: temporaryFolder, umask: 0o077 });
 });
 

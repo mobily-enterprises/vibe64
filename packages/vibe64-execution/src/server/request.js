@@ -438,6 +438,16 @@ function normalizeVibe64CommandRequest(input = {}) {
       "vibe64_command_temp_directory_invalid"
     );
   }
+  // The project's setup cache (VIBE64_SETUP_CACHE_DIR), which the editor names for a session's Workspace setup steps;
+  // a staging account's is its own area's, which the host helper names.
+  const setupCacheDirectory = request.setupCacheDirectory ?? "";
+  if (typeof setupCacheDirectory !== "string" || (setupCacheDirectory && (!setupCacheDirectory.startsWith("/") ||
+      /[\r\n\0]/u.test(setupCacheDirectory) || stagingAccount || request.envPolicy === "staging"))) {
+    throw commandRequestError(
+      "A setup cache belongs only to a session's own commands and must be an absolute path.",
+      "vibe64_command_setup_cache_directory_invalid"
+    );
+  }
   // Where the command's runtimes are declared (a Workspace setup step's `with` runtimes in genesis/stack.md), which
   // its failure names as the fix when the host's runtime guard refused it a tool; Vibe64's own commands name none.
   const runtimeDeclaration = request.runtimeDeclaration ?? "";
@@ -475,6 +485,7 @@ function normalizeVibe64CommandRequest(input = {}) {
     stagingEnvironmentFile,
     sandboxAllowances: [...sandboxAllowances],
     tempDirectory: normalizeAbsolutePath(tempDirectory),
+    setupCacheDirectory: normalizeAbsolutePath(setupCacheDirectory),
     execution: normalizeExecutionDescriptor(request.execution, {
       mode,
       project,

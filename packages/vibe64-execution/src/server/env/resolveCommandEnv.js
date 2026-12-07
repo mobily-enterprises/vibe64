@@ -31,7 +31,8 @@ import {
   GIT_COMMITTER_NAME_ENV
 } from "./gitIdentityEnv.js";
 import {
-  sharedToolEnv
+  sharedToolEnv,
+  VIBE64_SETUP_CACHE_DIR_ENV
 } from "./sharedToolEnv.js";
 import { connectedGradleEnv, withoutStaleConnectedGradleHome } from "./connectedGradleEnv.js";
 import {
@@ -295,6 +296,8 @@ function commandEnvWithoutGitIdentity({
     ...sharedEnv,
     // A session's own temporary folder, which the gateway owns as it owns HOME.
     ...(request.tempDirectory ? { TMPDIR: request.tempDirectory } : {}),
+    // The project's setup cache, which the gateway owns as it owns TMPDIR: no Env or caller names it.
+    ...(request.setupCacheDirectory ? { [VIBE64_SETUP_CACHE_DIR_ENV]: request.setupCacheDirectory } : {}),
     ...sessionAppEnv(request)
   });
   const finalEnv = {

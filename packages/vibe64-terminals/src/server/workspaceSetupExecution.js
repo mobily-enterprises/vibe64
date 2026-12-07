@@ -1,8 +1,10 @@
+import { mkdir } from "node:fs/promises";
 import path from "node:path";
 
 import { currentProjectRequestContext } from "@local/vibe64-core/server/projectRequestContext";
+import { projectSetupCachePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { connectedSyncRunning, stopConnectedSync } from "@local/vibe64-project/server/connectedSync";
-import { executionCleanupRequired } from "@local/vibe64-execution/server";
+import { executionCleanupRequired, vibe64SharedModes } from "@local/vibe64-execution/server";
 import { logOperationalEvent, sanitizeOperationText } from "@local/vibe64-core/server/logging";
 import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import {
@@ -37,6 +39,16 @@ const WORKSPACE_SETUP_CANCELLED = "Workspace preparation was cancelled. Prepare 
 const STEP_RUNTIME_DECLARATION = "this step's `with` runtimes in genesis/stack.md";
 const RECIPE_RUNTIME_DECLARATION = "a `## Workspace setup` step's `with` runtimes in genesis/stack.md";
 const STEP_SKIPPED = "Skipped: what it reads and runs is unchanged since it last succeeded";
+
+/**
+ * The project's setup cache, every step's VIBE64_SETUP_CACHE_DIR, made when missing: it outlives the session, and a
+ * step works when it is empty. "" for a runtime without the folder of its sessions' sources.
+ */
+async function setupCacheDirectory(runtime) {
+  const folder = projectSetupCachePath(toText(runtime?.projectSessionSourceRoot));
+  if (folder) await mkdir(folder, { mode: vibe64SharedModes().inheritingDirectory, recursive: true });
+  return folder;
+}
 
 /** The transcript without its last line when that line is `line`. */
 function withoutLastLine(transcript, line) {
@@ -297,6 +309,7 @@ function createWorkspaceSetupExecution({
     }
     let outcome = "failed";
     try {
+      const setupCache = await setupCacheDirectory(runtime);
       const admittedSetup = await runnerState.inspect({ environment, projectRoot: sourcePath, session });
       if (admittedSetup?.status !== "ready" || admittedSetup.recipeHash !== recipe.recipeHash ||
           admittedSetup.stackHash !== currentSetup.stackHash) {
@@ -362,6 +375,7 @@ function createWorkspaceSetupExecution({
           purpose: "source",
           runtimeDeclaration: STEP_RUNTIME_DECLARATION,
           runtimes: recipe.runtimes,
+          ...(setupCache ? { setupCacheDirectory: setupCache } : {}),
           ...(signal ? { signal } : {}),
           timeout: WORKSPACE_SETUP_COMMAND_TIMEOUT_MS,
           ...request

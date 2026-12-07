@@ -57,6 +57,10 @@ const SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 // and where its service units and sudo rules go (hostSettings.js). A missing file names none of them.
 const HELPER_SETTINGS_FILE = path.join(HOST_SETTINGS_ROOT, "exec-helper.env");
 const HELPER_SETTINGS_LIMIT_BYTES = 16384;
+// A staging account's setup cache, `app/cache` beside its home and temporary folder, which every one of its commands
+// gets as VIBE64_SETUP_CACHE_DIR.
+const SETUP_CACHE_ENV = "VIBE64_SETUP_CACHE_DIR";
+const STAGING_SETUP_CACHE_FOLDER = "cache";
 
 function runUserCommand(targetUser, command, args, options) {
   // The caller's command PATH must only take effect after runuser drops root.
@@ -449,6 +453,9 @@ function helperChildEnv(input = {}, targetUser = {}, ownerUsername = "", operati
   env.TMPDIR = targetUser.stagingAccount
     ? path.join(path.dirname(targetUser.home), "tmp")
     : sessionTempDirectory(input.TMPDIR, targetUser, ownerUsername) || workspaceTempRoot(ownerUsername);
+  // Its setup cache, beside them, outlives every release: Workspace setup, Prepare and Build keep content-keyed
+  // downloads and tools there (the Workspace setup contract). A session's commands have the one the editor names.
+  if (targetUser.stagingAccount) env[SETUP_CACHE_ENV] = path.join(path.dirname(targetUser.home), STAGING_SETUP_CACHE_FOLDER);
   env.JAVA_TOOL_OPTIONS = javaTemporaryOptions(env);
   return env;
 }
@@ -480,5 +487,6 @@ export {
   runUserCommand,
   sessionTempDirectory,
   sessionTempFolderCwd,
+  STAGING_SETUP_CACHE_FOLDER,
   usageRecordingNodeOptions
 };

@@ -205,6 +205,14 @@ ${list([WORKSPACE_SETUP_ENTRY_FORM])}
 - \`\` if \`path\` exists \`\` skips the step while the path is missing.
 - \`\` from \`path\`... \`\` names every file the command reads: project files or folders (a folder covers every file below it), where \`*\` matches within one path segment and \`**\` across segments. Ignored files are never seen. After the step succeeds Vibe64 records what those files held and the command; a later preparation skips the step while both are unchanged and the session's resources are the ones it ran on. Name the lockfile too, and leave \`from\` out when unsure: a step without it runs whenever preparation runs.
 - Steps run in order through managed execution with the session's development Env. Vibe64 records success against the exact recipe; changing any step runs setup again, and Outputs stay pending until it succeeds. Prepare workspace runs every step. Keep every step repeatable and non-destructive.
+- Every step gets \`VIBE64_SETUP_CACHE_DIR\`, a folder of this project's own that outlives the working copy and every Staging release, on a filesystem where programs may run. A step may keep downloads, package-manager caches (npm, composer, pip, cargo…) and built tools there, keyed by their exact versions or input hashes; it must check what it finds before using it, write each entry atomically, and work when the folder is empty: Vibe64 may empty it between runs, never during one. Never keep secrets or project data in it. A release must not depend on it at run time: link or copy what it needs into the working copy.
+
+Steps run without a shell, so a script of the project's that a step runs sets each tool's own setting from it, for example:
+- npm: \`npm_config_cache=$VIBE64_SETUP_CACHE_DIR/npm\` (\`npm ci\` checks every package against the lockfile's integrity).
+- Composer: \`COMPOSER_CACHE_DIR=$VIBE64_SETUP_CACHE_DIR/composer\`.
+- pip: \`PIP_CACHE_DIR=$VIBE64_SETUP_CACHE_DIR/pip\`.
+- Cargo: \`CARGO_HOME=$VIBE64_SETUP_CACHE_DIR/cargo\` (its registry and Git caches).
+- A downloaded or built tool: \`$VIBE64_SETUP_CACHE_DIR/tools/<name>-<sha256 of its inputs>\`, built in a temporary folder beside it and renamed into place, then linked or copied into the working copy.
 `,
     example: `
 - Prepare \`Install dependencies\` from \`package.json\` \`package-lock.json\` with \`nodejs\`: \`npm\` \`ci\`

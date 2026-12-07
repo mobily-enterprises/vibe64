@@ -18,6 +18,7 @@ import { pathExists, pathInsideOrEqual } from "@local/vibe64-core/server/core";
 // a slug resolves to catalogue paths while its record is shared, so the
 // archiver refuses it before writing any deletion marker.
 import { PRACTICE_SLUG_PATTERN } from "@local/vibe64-core/server/learningSpace";
+import { PROJECT_SETUP_CACHE_FOLDER } from "@local/vibe64-core/server/sessionSourcePath";
 import { runVibe64Command } from "@local/vibe64-execution/server";
 import {
   createBundleManifest,
@@ -67,10 +68,12 @@ const SESSION_SOURCE_DISPOSABLE_PATHS = Object.freeze([
   "out",
   "vendor"
 ]);
-// Rebuildable output at the root of every session source in the namespace.
-const PROJECT_NAMESPACE_DISPOSABLE_PATHS = Object.freeze(
-  SESSION_SOURCE_DISPOSABLE_PATHS.map((entry) => `sessions/*/*/source/${entry}`)
-);
+// Rebuildable output at the root of every session source in the namespace, and the project's setup cache, which
+// Workspace setup works without.
+const PROJECT_NAMESPACE_DISPOSABLE_PATHS = Object.freeze([
+  ...SESSION_SOURCE_DISPOSABLE_PATHS.map((entry) => `sessions/*/*/source/${entry}`),
+  PROJECT_SETUP_CACHE_FOLDER
+]);
 const NO_HOST_RESOURCES = Object.freeze({
   archive: async () => [],
   remove: async () => {},

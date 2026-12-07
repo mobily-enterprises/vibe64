@@ -243,6 +243,9 @@ test("the namespace archive leaves out rebuildable output at each session source
     const source = path.join(root, "sessions", "active", "s1", "source");
     for (const dir of ["node_modules/pkg", "src/build", "dist"]) await mkdir(path.join(source, dir), { recursive: true });
     for (const file of ["node_modules/pkg/index.js", "src/build/keep.js", "dist/app.js"]) await writeFile(path.join(source, file), "x\n");
+    // The project's setup cache is rebuildable too: Workspace setup works when it is empty.
+    await mkdir(path.join(root, "setup-cache", "npm"), { recursive: true });
+    await writeFile(path.join(root, "setup-cache", "npm", "index-v5"), "x\n");
     let createArgs = [];
     const service = createProjectArchiveService({
       closeProjectRuntime: async () => ({ ok: true }),
@@ -254,15 +257,17 @@ test("the namespace archive leaves out rebuildable output at each session source
     });
     const completed = await service.archiveProject({ slug: "lean" });
     const excludes = createArgs.flatMap((entry, index) => (createArgs[index - 1] === "--exclude" ? [entry] : []));
-    assert.equal(excludes.length, 20);
+    assert.equal(excludes.length, 22);
+    assert.deepEqual(excludes.slice(-2), ["lean/setup-cache", "lean/setup-cache/*"]);
     assert.deepEqual(excludes.slice(0, 2), ["lean/sessions/*/*/source/.jskit/cache", "lean/sessions/*/*/source/.jskit/cache/*"]);
     assert.ok(excludes.includes("lean/sessions/*/*/source/node_modules"));
-    assert.ok(excludes.every((pattern) => pattern.startsWith("lean/sessions/*/*/source/") &&
+    assert.ok(excludes.slice(0, -2).every((pattern) => pattern.startsWith("lean/sessions/*/*/source/") &&
       !pattern.slice("lean/".length).includes("sessions/*/*/source/sessions")), "the session prefix appears once");
     const { stdout } = await execFileAsync("tar", ["-tzf", path.join(completed.bundlePath, "source.tgz")]);
     assert.ok(stdout.includes("lean/sessions/active/s1/source/src/build/keep.js"), "nested source directories are kept");
     assert.ok(!stdout.includes("node_modules"));
     assert.ok(!stdout.includes("source/dist"));
+    assert.ok(!stdout.includes("setup-cache"));
   });
 });
 

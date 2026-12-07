@@ -45,7 +45,7 @@ import {
   readOwnedFile,
   relativePathParts
 } from "./hostFiles.js";
-import { helperSettings } from "./commandEnvironment.js";
+import { helperSettings, STAGING_SETUP_CACHE_FOLDER } from "./commandEnvironment.js";
 import {
   hostLoginUids,
   openRegistry,
@@ -129,7 +129,8 @@ function stagingAccountWorkspace(owner = {}) {
 
 // The area below `areaRoot`: root's directories down to the project's, the
 // daemon's handover directory its application's group may read, the
-// application's own directory with its home, and its staging databases.
+// application's own directory with its home and its setup cache, and its
+// staging databases.
 // The daemon names the project by its folder below the workspace's projects,
 // a catalogue project's own or a learner's practice project's; its
 // application, area and units are named by the project's slug either way.
@@ -146,6 +147,7 @@ function stagingAccountIdentity(owner = {}, project = "", { areaRoot = stagingAr
   return {
     appRoot: path.join(projectRoot, "app"),
     areaRoot,
+    cache: path.join(projectRoot, "app", STAGING_SETUP_CACHE_FOLDER),
     databaseRoot: path.join(projectRoot, "database"),
     folder,
     handoverRoot: path.join(projectRoot, "handover"),
@@ -334,6 +336,8 @@ function ensureStagingArea(identity = {}, owner = {}, user = {}, {
     // them) may be anything it made of them.
     opened.push(openAreaDirectory(app, "home", application, { verify: false }).descriptor);
     opened.push(openAreaDirectory(app, "tmp", application, { verify: false }).descriptor);
+    // Its setup cache (VIBE64_SETUP_CACHE_DIR), which outlives every release, beside them where programs may start.
+    opened.push(openAreaDirectory(app, STAGING_SETUP_CACHE_FOLDER, application, { verify: false }).descriptor);
     const database = openAreaDirectory(project, "database", application);
     opened.push(database.descriptor);
     // The daemon may look up a database there by name, never list or read it.
@@ -413,6 +417,7 @@ function ensureStagingAccount(owner = {}, project = "", {
   ensureStagingArea(identity, owner, user, area);
   return {
     appRoot: identity.appRoot,
+    cache: identity.cache,
     databaseRoot: identity.databaseRoot,
     handoverRoot: identity.handoverRoot,
     home: identity.home,

@@ -217,6 +217,31 @@ test("the gateway gives a session's command its temporary folder as TMPDIR, whic
   assert.throws(() => env({ env: { TMPDIR: temp } }), { code: "vibe64_command_env_policy_reserved" });
 });
 
+test("the gateway gives a Workspace setup step its project's setup cache, which neither a caller nor the project's Env names", async (t) => {
+  const root = await withRoot(t);
+  const cache = path.join(root, "project", "setup-cache");
+  const actor = { actor: "app", requiresRealUser: false, user: { home: root, username: os.userInfo().username } };
+  const env = (request) => resolveCommandEnv({ actor, baseEnv: { PATH: process.env.PATH }, request: normalizeVibe64CommandRequest({
+    actor: "app", args: [], command: "true", cwd: root, ...request
+  }) });
+
+  assert.equal(env({ setupCacheDirectory: cache }).VIBE64_SETUP_CACHE_DIR, cache);
+  assert.equal(env({
+    env: { VIBE64_SETUP_CACHE_DIR: "/elsewhere" },
+    envPolicy: "project",
+    project: { runtimeConfigEnv: { VIBE64_SETUP_CACHE_DIR: "/elsewhere" } },
+    setupCacheDirectory: cache
+  }).VIBE64_SETUP_CACHE_DIR, cache);
+  assert.equal(Object.hasOwn(env({ env: { VIBE64_SETUP_CACHE_DIR: "/elsewhere" } }), "VIBE64_SETUP_CACHE_DIR"), false);
+  for (const setupCacheDirectory of ["relative/cache", `${cache}\n`, 7]) {
+    assert.throws(() => env({ setupCacheDirectory }), { code: "vibe64_command_setup_cache_directory_invalid" },
+      String(setupCacheDirectory));
+  }
+  // A staging account's comes from the host helper, from its own area.
+  assert.throws(() => env({ envPolicy: "staging", setupCacheDirectory: cache }),
+    { code: "vibe64_command_setup_cache_directory_invalid" });
+});
+
 test("plain local Git keeps its own identity and reaches remotes with no credential helper; every other command names the session's person", async (t) => {
   const root = await withRoot(t);
   const actor = { actor: "app", requiresRealUser: false, user: { home: root, username: os.userInfo().username } };
