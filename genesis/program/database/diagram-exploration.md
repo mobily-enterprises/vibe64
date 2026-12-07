@@ -169,13 +169,19 @@ exact positions, even if cards overlap; automatic placement only moves new
 tables unless Reset positions was requested. Writes are serialized and assigned
 increasing revisions; older refreshes cannot replace newer acknowledged layouts,
 and acknowledging a viewer's own save never undoes a change that viewer made since.
+A viewer's save names the revision the server last acknowledged to it; one made
+while another viewer or an agent changed the layout is refused
+(`vibe64_database_erd_layout_conflict`, "The diagram changed meanwhile…") and the
+viewer takes the newer layout, so no save overwrites a change it did not see.
 Reading the layout only reads and normalises that shared artifact; it never writes.
 SQL history and snippets remain user-specific. Fullscreen keeps
 controls, menus, and dialogs inside the fullscreen element.
 
 Diagram controls use one compact search/Fit/options toolbar in the shared ERD.
 The options surface retains column modes, table filtering, reset, undo/redo,
-saved views, named groups and fullscreen. Filter labels distinguish all tables,
+saved views, named groups and fullscreen; choosing a saved view closes Saved
+views and the options at once (Vuetify's own nested close would shut options
+again 80 ms later, even when reopened meanwhile). Filter labels distinguish all tables,
 automatic clusters around named tables, named groups, connected tables and
 unconnected tables. Only active filters occupy a chip row. The overview hides
 its toolbar while a concept is expanded, and puts occasional overview actions

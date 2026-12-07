@@ -253,9 +253,10 @@ async function readErdLayout(store, sessionId) {
  * @param {object} layout
  * @param {object} [options]
  * @param {number} [options.expectedRevision]
+ * @param {string} [options.conflictMessage] what a refused save says, when the caller is not an agent's inspected move
  */
 async function saveErdLayout(store, sessionId, layout, options = {}) {
-  const { expectedRevision } = options;
+  const { expectedRevision, conflictMessage = "The ERD changed since you inspected it. Read it again before moving tables." } = options;
   const normalized = normalizedLayout(layout);
   if (Buffer.byteLength(JSON.stringify(normalized)) > ERD_LAYOUT_MAX_BYTES) {
     throw vibe64Error("The ERD layout is too large.", "vibe64_database_erd_layout_too_large");
@@ -263,10 +264,7 @@ async function saveErdLayout(store, sessionId, layout, options = {}) {
   return writes.run(`${sessionId}\u0000${ERD_LAYOUT_ARTIFACT_PATH}`, async () => {
     const previous = parseArtifact(await store.readArtifact(sessionId, ERD_LAYOUT_ARTIFACT_PATH), "The database ERD layout");
     if (expectedRevision !== undefined && expectedRevision !== (previous?.revision || 0)) {
-      throw vibe64Error(
-        "The ERD changed since you inspected it. Read it again before moving tables.",
-        "vibe64_database_erd_layout_conflict"
-      );
+      throw vibe64Error(conflictMessage, "vibe64_database_erd_layout_conflict");
     }
     normalized.revision = (previous?.revision || 0) + 1;
     normalized.updatedAt = new Date().toISOString();

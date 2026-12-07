@@ -31,7 +31,7 @@ const GIT_IDENTITY_COMMANDS = [
 ].join("\n");
 
 // A label of the stand-in's address. The workspace's is a domain label (letters, digits, hyphens); the account's is the
-// address's local part, where an underscore is kept, so a Unix account such as v64d_mercmobily keeps its own name.
+// address's local part, where an underscore is kept, so an account such as sam_shop keeps its own name.
 function sanitizeEmailLabel(value = "", fallback = "vibe64", { localPart = false } = {}) {
   return normalizeText(value)
     .toLowerCase()

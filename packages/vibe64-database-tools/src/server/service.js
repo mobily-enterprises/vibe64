@@ -390,7 +390,13 @@ function createService({
   async function saveLayout(input) {
     return databaseResult(async () => {
       const context = await sessionDatabase.sessionContext(input);
-      const layout = await saveErdLayout(context.store, context.sessionId, input.layout);
+      // A save names the revision it was based on: once another save or an agent's move replaced it, it is refused, so
+      // it never overwrites what it did not see (7 Dec 2026: an agent's move vanished under a stale save).
+      const based = input.layout?.revision;
+      const layout = await saveErdLayout(context.store, context.sessionId, input.layout, Number.isSafeInteger(based) ? {
+        expectedRevision: based,
+        conflictMessage: "The diagram changed meanwhile, so this change was not saved. It now shows the latest arrangement."
+      } : {});
       await publishLayoutChanged(context.sessionId, context.session);
       return {
         layout,

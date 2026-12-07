@@ -143,6 +143,42 @@ test("revision checks happen inside the serialized layout write", async () => {
   assert.equal(results.find((result) => result.status === "rejected").reason.code, "vibe64_database_erd_layout_conflict");
 });
 
+// 7 Dec 2026: a viewer's save based on revision 1 was accepted after an agent's move had made it 2, and the move vanished.
+// A save carrying the revision it was based on is refused once that is no longer the stored one; the stored layout stays.
+test("a browser save based on a revision since replaced is refused, keeping the newer layout", async () => {
+  const store = stateStore();
+  store.readSession = async (sessionId) => ({ sessionId, projectSlug: "project" });
+  const service = createService({
+    logger: { info() {}, warn() {} },
+    sourceEditor: {},
+    terminals: {},
+    project: {
+      createSessionStore: async () => store,
+      localDatabaseServers: async () => ({ managed: true, databases: [] }),
+      sessionDatabaseEnvironment: async () => ({ databaseToolEnvironment: {
+        contract: "vibe64.database-tool-environment.v1", kind: "postgresql",
+        read: { host: "127.0.0.1", port: 5432, database: "test", username: "reader" },
+        write: { host: "127.0.0.1", port: 5432, database: "test", username: "writer" }
+      } })
+    },
+    withKnex: () => assert.fail("ERD persistence must not execute SQL"),
+    publishLayoutChanged: async () => {}
+  });
+  const owner = { username: "alice", role: "owner" };
+  const save = (layout) => runWithProjectRequestContext({ slug: "project" }, () => service.saveLayout({ sessionId: "session", vibe64User: owner, layout }));
+  const first = await save({ nodes: [{ table: "orders", x: 450, y: 50 }], revision: 0 });
+  assert.equal(first.layout.revision, 1);
+  // The agent's move, on revision 1.
+  await saveErdLayout(store, "session", { ...first.layout, nodes: [{ table: "orders", x: 750, y: 180 }] }, { expectedRevision: 1 });
+  const stale = await save({ nodes: [{ table: "orders", x: 450, y: 50 }], revision: 1 });
+  assert.equal(stale.ok, false);
+  assert.equal(stale.code, "vibe64_database_erd_layout_conflict");
+  assert.deepEqual((await readErdLayout(store, "session")).nodes.map(({ x, y }) => [x, y]), [[750, 180]], "the agent's move stays");
+  const current = await save({ nodes: [{ table: "orders", x: 760, y: 190 }], revision: 2 });
+  assert.equal(current.ok, true);
+  assert.equal(current.layout.revision, 3);
+});
+
 test("service publishes a scoped hint only after a successful shared save, without executing SQL", async () => {
   const store = stateStore();
   store.readSession = async (sessionId) => ({ sessionId, projectSlug: "ignored-session-slug" });

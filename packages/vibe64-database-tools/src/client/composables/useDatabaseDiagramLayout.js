@@ -18,8 +18,12 @@ function useDatabaseDiagramLayout({ active, saveLayout, sessionId, state }) {
   let disposed = false;
   let diagramSaveQueue = Promise.resolve();
   let diagramSaveRevision = 0;
+  // The last revision the server acknowledged, which each save is sent on: the server refuses a save based on one it
+  // no longer holds, so two saves in a row never refuse each other, and one that missed another's change is refused.
+  let acknowledgedRevision = 0;
 
   watch([() => state.value?.layout, active, diagramSavesPending], ([layout, isActive, pending]) => {
+    if (layout && layout.revision > acknowledgedRevision) acknowledgedRevision = layout.revision;
     if (isActive && !pending && layout && layout.revision > (erdLayout.value.revision || 0)) {
       erdLayout.value = layout;
     }
@@ -43,7 +47,9 @@ function useDatabaseDiagramLayout({ active, saveLayout, sessionId, state }) {
     diagramSaveQueue = diagramSaveQueue.catch(() => null).then(async () => {
       try {
         if (disposed || sessionId() !== savedSessionId) return;
+        pending.revision = acknowledgedRevision;
         const result = await saveLayout(pending);
+        if (result?.layout?.revision > acknowledgedRevision) acknowledgedRevision = result.layout.revision;
         if (!disposed && sessionId() === savedSessionId && revision === diagramSaveRevision) {
           erdLayout.value = result?.layout || previousLayout;
         }

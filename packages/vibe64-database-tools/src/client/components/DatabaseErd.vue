@@ -47,10 +47,12 @@
             </div>
             <v-divider />
             <div class="database-erd__option-actions">
-              <v-menu :attach="erdRoot">
+              <!-- Closed by closeOptions, at once: Vuetify's own close on a click closes the parent menu 80 ms later,
+                   which shut Diagram options when it was opened again meanwhile. -->
+              <v-menu v-model="savedViewsOpen" :attach="erdRoot" :close-on-content-click="false">
                 <template #activator="{ props: menuProps }"><v-btn v-bind="menuProps" size="small" variant="text">Saved views</v-btn></template>
                 <v-list density="compact">
-                  <v-list-item title="Save view…" @click="optionsOpen = false; viewName = ''; viewDialog = true" />
+                  <v-list-item title="Save view…" @click="closeOptions(); viewName = ''; viewDialog = true" />
                   <v-list-item v-for="view in views" :key="view.id" :title="view.name" @click="loadView(view)">
                     <template #append><v-btn icon="$close" :aria-label="'Delete view ' + view.name" size="x-small" variant="text" @click.stop="removeView(view.id)" /></template>
                   </v-list-item>
@@ -188,6 +190,7 @@ const props = defineProps({
 const emit = defineEmits(["save-layout", "select-table", "inspect-table"]);
 const erdRoot = ref(null);
 const optionsOpen = ref(false);
+const savedViewsOpen = ref(false);
 const fullscreen = ref(false);
 const fullscreenAvailable = ref(false);
 const searchText = ref("");
@@ -298,7 +301,11 @@ function saveView() {
   viewDialog.value = false;
   storeView(viewName.value.trim(), matchingView.value?.id);
 }
-async function loadView(view) { optionsOpen.value = false; await restoreView(view); }
+function closeOptions() {
+  savedViewsOpen.value = false;
+  optionsOpen.value = false;
+}
+async function loadView(view) { closeOptions(); await restoreView(view); }
 function onFullscreenChange() {
   fullscreen.value = document.fullscreenElement === erdRoot.value;
   void nextTick().then(() => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(fitDiagram)));
