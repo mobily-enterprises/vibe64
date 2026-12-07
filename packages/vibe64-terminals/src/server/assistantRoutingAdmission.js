@@ -250,7 +250,7 @@ function createAssistantRoutingAdmission({
       await interrupt(sessionId, context).catch((error) => logInterruptFailure(sessionId, error));
     }
     // A message steered into the plan's running turn reaches it and stops the plan, so that turn's report moves nothing on.
-    if (result?.delivered === true && worksPlan(steered)) await records.stopPlan(context, MESSAGE_STOP);
+    if (result?.delivered === true && worksPlan(steered)) await records.stopPlan(context, { ...MESSAGE_STOP, request: steered.messageId });
     let persisted = null;
     if (result?.delivered === true && steered?.workflow === true) {
       await store.mutateSession(sessionId, async () => {
@@ -634,7 +634,9 @@ function createAssistantRoutingAdmission({
         if (result?.delivered === true && records.isCancelling(sessionId, current, input.messageId)) {
           await interrupt(sessionId, current).catch((error) => logInterruptFailure(sessionId, error));
         }
-        if (result?.delivered === true && task.stopsPlan) await records.stopPlan(current, MESSAGE_STOP);
+        if (result?.delivered === true && task.stopsPlan) {
+          await records.stopPlan(current, { ...MESSAGE_STOP, request: task.steeringRequestId });
+        }
         if (result?.delivered === true && task.steeringRequestId) {
           const persisted = await read(current.runtime.store, sessionId);
           if (persisted?.messageId === task.steeringRequestId &&

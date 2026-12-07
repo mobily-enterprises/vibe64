@@ -28,9 +28,9 @@ const checkLog = (checkId) => checkId ? `vibe64-helper check follow ${checkId}` 
  * own), the one message the person reads, the state Retry re-enters, and for a final check the part, its first error
  * lines and where its full log is.
  * @param {{ reason: string, message: string, stoppedIn?: "building" | "checking", summary?: string, part?: string,
- *   firstLines?: string[], checkId?: string }} stop
+ *   firstLines?: string[], checkId?: string, request?: string }} stop
  */
-function planStopRecord({ reason, message, stoppedIn = "building", summary = "", part = "", firstLines = [], checkId = "" }) {
+function planStopRecord({ reason, message, stoppedIn = "building", summary = "", part = "", firstLines = [], checkId = "", request = "" }) {
   const lines = Array.isArray(firstLines) ? firstLines.filter((line) => typeof line === "string").slice(0, 20) : [];
   return {
     reason,
@@ -39,7 +39,9 @@ function planStopRecord({ reason, message, stoppedIn = "building", summary = "",
     stoppedIn,
     ...(part ? { part } : {}),
     ...(lines.length ? { firstLines: lines } : {}),
-    ...(checkId ? { checkId, log: checkLog(checkId) } : {})
+    ...(checkId ? { checkId, log: checkLog(checkId) } : {}),
+    // The request whose turn was running when the person's message stopped the plan: that turn's report moves nothing.
+    ...(request ? { request } : {})
   };
 }
 

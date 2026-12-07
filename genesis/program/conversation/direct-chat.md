@@ -3254,7 +3254,9 @@ builds or checks (`worksPlan`: the replaced request worked it, Senior's
 `resumeImplementation` plan change too) stops it ("you sent a message",
 aborting a running check) and goes to the AI as a request of its own; one
 steered into the plan's running turn reaches that turn and stops the plan, so the
-turn's report moves nothing on. Retry or Fix it sent while the plan builds or
+turn's report moves nothing on. The stop record names that request (`request`),
+and when its turn ends the request just ends: no review, no check and no
+automatic Save of the plan's unchecked work follow it, whatever it reports. Retry or Fix it sent while the plan builds or
 checks starts nothing (`vibe64_assistant_routing_plan_running`): never a second
 final check beside the running one (7 Dec 2026). While the
 plan is stopped, a message's turn hears so (`PLAN_STOPPED_NOTE`) and its report

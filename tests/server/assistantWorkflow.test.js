@@ -576,59 +576,63 @@ const receipt = {
   messages: [{ role: "system", text: "Message to other-app: delivered\n\nThe check passes." }]
 };
 
-test("Senior's check of the plan, steered by the person, completes and saves once it reports complete and ends", async t => {
+// The simple plan machine (7 Dec 2026, the owner: "a message while the plan runs stops it, and the person presses
+// Continue"): a steer is the person's message. It reaches the running turn, and the plan stops; what the turn reports
+// afterwards moves nothing on, and nothing completes or saves until the person's Retry.
+test("a person's steer into Senior's Review and Deslop stops the plan: the turn's later complete moves nothing and nothing saves", async t => {
   const f = await checking(t);
   await completePlan(f);
   await report(f, "complete");
   await steer(f);
-  assert.equal(f.state().outcome, undefined, "steering invalidates the earlier outcome");
+  assert.equal(await stopReason(f), "message", "the steer stops the plan");
   await report(f, "complete");
   steeredTail(f, "status", "Plan complete: the form rejects a blank name and its tests pass.");
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal(f.state().status, "complete", f.state().error);
-  assert.equal((await planHistory(f.context)).length, 1);
-  assert.deepEqual(f.saves, [0], "Save runs once, as without steering");
-  assert.deepEqual(started(f), [AUTO_SAVE_STARTED]);
+  assert.equal(await stopReason(f), "message", "still stopped: only the person's Retry goes on");
+  assert.equal((await planHistory(f.context)).length, 0, "the plan is not completed");
+  assert.deepEqual(f.saves, [], "nothing saves");
+  assert.deepEqual(started(f), []);
 });
 
-for (const [name, steered, final, error] of [
-  ["its final reply is missing", "status", "", /final explanation was not confirmed/],
-  ["the reply follows a message that is not this turn's", "another-request", "Unrelated answer.", /final explanation was not confirmed/]
-]) test(`a steered check of the plan still waits when ${name}`, async t => {
+for (const [name, steered, final] of [
+  ["its final reply is missing", "status", ""],
+  ["the reply follows a message that is not this turn's", "another-request", "Unrelated answer."]
+]) test(`a steered check of the plan stays stopped by the person's message when ${name}: nothing completes or saves`, async t => {
   const f = await checking(t);
   await completePlan(f);
   await steer(f);
   await report(f, "complete");
   steeredTail(f, steered, final);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal(f.state().status, "waiting"); assert.match(f.state().error, error);
+  assert.equal(await stopReason(f), "message");
+  assert.equal((await planHistory(f.context)).length, 0, "the plan is not completed");
   assert.deepEqual(f.saves, []);
 });
 
-test("a check of the plan steered after its outcome, that never reports again, stops the plan: it ended without finishing", async t => {
+test("a check of the plan steered after its outcome, that never reports again, stays stopped by the person's message", async t => {
   const f = await checking(t);
   await completePlan(f);
   await report(f, "complete");
   await steer(f);
   steeredTail(f, "status", "Plan complete.");
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal(await stopReason(f), "ended"); assert.match((await readPlanState(f.context)).stopped.message, /ended without reporting/);
-  assert.equal(f.state().stage, "review"); assert.deepEqual(f.saves, []);
+  assert.equal(await stopReason(f), "message", "the steer stopped it first; the turn's end doesn't replace why");
+  assert.deepEqual(f.saves, []);
 });
 
-test("Junior's implementation of a plan, steered by the person, starts Senior's check once it reports handoff and ends", async t => {
+test("a person's steer into Junior's implementation stops the plan: its later handoff starts no Review and nothing runs", async t => {
   const f = await savingFixture(t, { mode: "auto" });
   await publishPlanFixture(f.context, checkedPlan);
   await f.service.send("session-1", request, f.context);
   await report(f, "handoff");
   await steer(f);
+  assert.equal(await stopReason(f), "message", "the steer stops the plan");
   await report(f, "handoff");
   steeredTail(f, "status", "Implemented the blank-name check and its tests.");
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal(f.state().status, "working", f.state().error); assert.equal(f.state().stage, "review");
+  assert.equal(await stopReason(f), "message");
   assert.deepEqual(started(f), []);
-  assert.equal(f.sends.length, 3, "the request, the steer and Senior's check of the plan");
-  assert.match(f.sends.at(-1).input.message, /Accepted steering: .*status\?/);
+  assert.equal(f.sends.length, 2, "the request and the steer; no Senior's Review starts by itself");
 });
 
 for (const stage of ["implementation", "review"]) test(`a ${stage} turn whose final reply follows its own project message's receipt completes`, async t => {
@@ -643,7 +647,7 @@ for (const stage of ["implementation", "review"]) test(`a ${stage} turn whose fi
   assert.deepEqual(started(f), stage === "review" ? [AUTO_SAVE_STARTED] : []);
 });
 
-test("a check of the plan steered twice completes and saves once with its final reply under the second steer", async t => {
+test("a check of the plan steered twice stays stopped by the person's first message: its complete moves nothing and nothing saves", async t => {
   const f = await checking(t);
   await completePlan(f);
   await steer(f, "status", "status?");
@@ -651,8 +655,9 @@ test("a check of the plan steered twice completes and saves once with its final 
   await report(f, "complete");
   transcript(f, [entry(f.state().followup.messageId), entry("status"), entry("eta", "Plan complete.")]);
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal(f.state().status, "complete", f.state().error);
-  assert.deepEqual(f.saves, [0]);
+  assert.equal(await stopReason(f), "message");
+  assert.equal((await planHistory(f.context)).length, 0, "the plan is not completed");
+  assert.deepEqual(f.saves, []);
 });
 
 test("a steered implementation turn that changed nothing completes with nothing after it and no Save", async t => {

@@ -439,6 +439,15 @@ function createAssistantRoutingOutcomes({
         await records.save(context, state);
         return;
       }
+      // A turn of the plan whose plan stopped while it ran (the person's message, steered into it): its report moves
+      // nothing on and nothing follows it, not even the automatic Save of a plan's unchecked work; only the person's
+      // Fix it or Retry goes on (the simple plan machine, 7 Dec 2026: nothing happens automatically after a stop).
+      const stoppedPlan = await readPlanState(context).catch(() => null);
+      if (stoppedPlan?.state === "stopped" && stoppedPlan.stopped?.request === state.messageId) {
+        state.status = "complete";
+        await records.save(context, state);
+        return;
+      }
       if (outcome.decision === "complete") {
         const steered = (state.steering || []).map(({ messageId }) => messageId);
         const entries = await context.runtime.store.readConversationTail(sessionId, { userLimit: 2 + steered.length });

@@ -29,7 +29,7 @@ import { createSessionSource } from "../../packages/vibe64-terminals/src/server/
 import { sessionHelper } from "./agentSessionUpdateTestHelpers.js";
 import { commandRunner, git } from "./connectedCopiesTestHelpers.js";
 import { fixture as routingFixture, reportOutcome } from "../fixtures/assistantRouting.js";
-import { manageWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { manageWorkPlan, readPlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { readSourceState } from "../../packages/vibe64-terminals/src/server/planSourceChanges.js";
 
 const execFileAsync = promisify(execFile);
@@ -389,5 +389,9 @@ test("a person's Save while the session's turn runs, through the real Save, is n
   session.agentRuns = [];
   await f.service.afterTurn("session-1", { payload: { agentRun: { active: false, state: "completed", providerTurnId: f.state().turnId } } },
     f.context);
-  assert.deepEqual([f.sends.length, f.state().status], [1, "waiting"], "the Save's commit is not the turn's change");
+  // The simple plan machine (7 Dec 2026): the turn that waited stops the plan in Building with its words, and its
+  // request ends; nothing else runs, so the Save's commit started no plan check and no Senior's review.
+  assert.equal(f.sends.length, 1, "the Save's commit is not the turn's change");
+  const { state, stopped } = await readPlanState(f.context);
+  assert.deepEqual([state, stopped.reason, stopped.stoppedIn, stopped.message], ["stopped", "ended", "building", "Which store should the threads use?"]);
 });
