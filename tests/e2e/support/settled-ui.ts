@@ -49,16 +49,31 @@ async function expandPanel(title: Locator) {
 }
 
 /**
- * Closes a Vuetify menu with Escape when it is open, so that its activator opens it again on the next click. For 50 ms
- * after a menu closes, Vuetify ignores clicks on its activator (useActivator's reopen lock, which keeps the click
- * outside that closed it from opening it again at once). A person never clicks again that soon; a test does, and the
- * menu stays shut. The lock ends on a page timer set as the menu closes, which the activator's aria-expanded="false"
- * follows, so a page timer of the same length set after that ends after it. (A test that pauses the page clock moves
- * it past the lock instead.)
+ * Closes a Vuetify menu with Escape when it is open, so that its activator opens it again on the next click. A menu
+ * answers Escape only once Vuetify has made it the top overlay, which it records on a 0 ms page timer set as the menu
+ * opens. With reduced motion a menu shows in the frame that opens it, so a key pressed as soon as it shows can come
+ * first and be dropped, as a slow runner made; a page timer set after the menu shows ends after Vuetify's. Then the
+ * menu waits out the reopen lock (`waitForReopenLock`).
  */
 async function closeMenu(page: Page, activator: Locator) {
-  if (await activator.getAttribute("aria-expanded") === "true") await page.keyboard.press("Escape");
+  if (await activator.getAttribute("aria-expanded") === "true") {
+    // jskit-test: fixed-wait - Vuetify's 0 ms top-of-stack timer, unreadable from the page: a page timer set after it ends after it
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
+    await page.keyboard.press("Escape");
+  }
   await expect(activator).toHaveAttribute("aria-expanded", "false");
+  await waitForReopenLock(page);
+}
+
+/**
+ * Waits until the activator of a Vuetify menu, dialog or bottom sheet that has just closed opens it again on the next
+ * click. For 50 ms after an overlay closes, Vuetify ignores clicks on its activator (useActivator's reopen lock, which
+ * keeps the click outside that closed it from opening it again at once). A person never clicks again that soon; a test
+ * does, and the overlay stays shut. The lock ends on a page timer set as the overlay closes, so the caller first sees
+ * it closed (a menu's aria-expanded="false", or focus back on the activator) and a page timer of the same length set
+ * after that ends after it. (A test that pauses the page clock moves it past the lock instead.)
+ */
+async function waitForReopenLock(page: Page) {
   // The lock leaves nothing in the page to read, so the page's own timer queue orders the wait after it instead.
   // jskit-test: fixed-wait - Vuetify's 50 ms reopen lock, unreadable from the page: a page timer as long, set after it, ends after it
   await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)));
@@ -78,4 +93,4 @@ async function expectSteady<T>(read: () => T | Promise<T>, expected: T, duration
   expect(await read()).toEqual(expected);
 }
 
-export { closeMenu, dismissFeedbackIfShown, expandPanel, expectSteady, openMenu, waitForFeedbackToClear };
+export { closeMenu, dismissFeedbackIfShown, expandPanel, expectSteady, openMenu, waitForFeedbackToClear, waitForReopenLock };
