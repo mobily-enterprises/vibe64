@@ -118,7 +118,11 @@ function useVibe64OutputControls({
     outputExecution: outputs.outputExecution,
     outputResults: outputs.outputResults,
     outputRuns: outputs.outputRuns,
-    loading: outputs.outputTargetsResource.isLoading,
+    // Checking shows only while the status is unknown: the first read, or a read after a failed one. A quiet recheck of
+    // a known status (the idle recovery's, every few seconds) leaves what is shown as it is, so an idle Preview stays
+    // still instead of pulsing and swapping its words on each read.
+    loading: computed(() => Boolean(outputs.outputTargetsResource.isInitialLoading.value ||
+      (outputs.outputTargetsResource.isFetching.value && outputs.outputTargetsResource.query.error.value))),
     loadError: outputs.launchStatusLoadError,
     minimizeTerminal: outputTerminal.minimizeTerminal,
     openAction: preview.openAction,
