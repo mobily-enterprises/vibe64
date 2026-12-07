@@ -2,7 +2,7 @@ import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -1308,6 +1308,91 @@ test("the AI's Git refuses repositories outside the session, whatever -C, --git-
     for (const made of [path.join(temp, "stolen"), path.join(otherSource, "made-elsewhere"), path.join(source, "nested")]) {
       assert.equal(await stat(made).then(() => true, () => false), false, made);
     }
+  }));
+});
+
+// The probe of what Git finds in the temporary folder is a whole run in the gateway (7 Dec 2026: about 500 ms of each
+// such call). Its answer is reused only while everything Git's discovery reads is the same, by identity and content
+// (codexGitProbeCache.js), never by size or time, which whoever writes the files can put back: an unchanged
+// repository is probed once however often it is used, and any change, a link swapped or a file rewritten to the same
+// length with its times put back, is probed again and refused as before. A repository named by a .git file, a link or
+// a worktree's commondir is probed every time.
+test("the temporary folder's probe is reused only while what Git's discovery reads is unchanged, by identity and content", async () => {
+  await withTemporaryRoot(async (root) => withEditorTemp(async (editorTemp) => {
+    const { calls, git, otherSource, temp } = await temporaryFolderFixture(root, editorTemp);
+    const probes = () => calls.filter((request) => request.args.includes("--path-format=absolute")).length;
+    const ok = async (args, options) => {
+      const result = await git(args, options);
+      assert.equal(result.exitCode, 0, `git ${args.join(" ")}: ${result.stderr}`);
+    };
+    const refused = async (args) => {
+      const result = await git(args);
+      assert.notEqual(result.exitCode, 0, `git ${args.join(" ")} ran`);
+      assert.match(result.stderr, /vibe64_codex_git_command_place_invalid:/u, result.stderr);
+    };
+    // An unchanged repository: one probe, whatever the number of calls.
+    for (const times of [2, 8]) {
+      await ok(["init", "--quiet", `plain-${times}`]);
+      const before = probes();
+      for (let index = 0; index < times; index += 1) await ok(["-C", `plain-${times}`, "status", "--short"]);
+      assert.equal(probes() - before, 1, `${times} calls on an unchanged repository probe once`);
+    }
+
+    // Its config rewritten to the same length, its times put back: probed again, and refused.
+    await ok(["init", "--quiet", "rewritten"]);
+    const config = path.join(temp, "rewritten", ".git", "config");
+    const worktree = `\tworktree = ${otherSource}\n`;
+    await writeFile(config, `${await readFile(config, "utf8")}# ${"x".repeat(worktree.length - 3)}\n`);
+    await ok(["-C", "rewritten", "status", "--short"]);
+    const kept = await stat(config);
+    const text = await readFile(config, "utf8");
+    const attacked = text.replace(/# x+\n$/u, "").replace("[core]\n", `[core]\n${worktree}`);
+    assert.equal(attacked.length, text.length);
+    await writeFile(config, attacked);
+    await utimes(config, kept.atime, kept.mtime);
+    let before = probes();
+    await refused(["-C", "rewritten", "status"]);
+    assert.equal(probes() - before, 1, "probed again");
+
+    // A link swapped: probed again; swapped out of the session: refused.
+    await ok(["init", "--quiet", "first"]);
+    await ok(["init", "--quiet", "second"]);
+    await symlink(path.join(temp, "first"), path.join(temp, "swap"));
+    await ok(["-C", "swap", "status", "--short"]);
+    before = probes();
+    await ok(["-C", "swap", "status", "--short"]);
+    assert.equal(probes() - before, 0, "reused while the link is the same");
+    await rm(path.join(temp, "swap"));
+    await symlink(path.join(temp, "second"), path.join(temp, "swap"));
+    await ok(["-C", "swap", "status", "--short"]);
+    assert.equal(probes() - before, 1, "probed again once the link leads elsewhere");
+    await rm(path.join(temp, "swap"));
+    await symlink(otherSource, path.join(temp, "swap"));
+    await refused(["-C", "swap", "status"]);
+
+    // A .git file: probed every time; retargeted to the same length with its times put back, refused.
+    await ok(["init", "--quiet", "inner"]);
+    await mkdir(path.join(temp, "pointer"));
+    // The same length both ways: the shorter is padded with ./ (or a doubled /) before .git, which Git reads as the same.
+    const width = Math.max(path.join(temp, "inner").length, otherSource.length);
+    const padded = (folder) => {
+      let pad = "";
+      while (folder.length + 1 + pad.length < width + 1) pad += width + 1 - (folder.length + 1 + pad.length) >= 2 ? "./" : "/";
+      return `gitdir: ${folder}/${pad}.git`;
+    };
+    const inner = padded(path.join(temp, "inner"));
+    const outside = padded(otherSource);
+    assert.equal(inner.length, outside.length);
+    const gitFile = path.join(temp, "pointer", ".git");
+    await writeFile(gitFile, `${inner}\n`);
+    before = probes();
+    await ok(["-C", "pointer", "status", "--short"]);
+    await ok(["-C", "pointer", "status", "--short"]);
+    assert.equal(probes() - before, 2, "a .git file is probed every time");
+    const pointerTimes = await stat(gitFile);
+    await writeFile(gitFile, `${outside}\n`);
+    await utimes(gitFile, pointerTimes.atime, pointerTimes.mtime);
+    await refused(["-C", "pointer", "status"]);
   }));
 });
 

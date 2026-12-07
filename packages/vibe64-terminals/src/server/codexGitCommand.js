@@ -45,6 +45,7 @@ import { createSessionGitIdentities } from "./codexGitCommandIdentity.js";
 import { localGitPlan } from "./codexGitCommandLocal.js";
 import { createSessionGitPlaces, forwardedGitEnv, placeGitCommand, placeGithubCommand } from "./codexGitCommandPlaces.js";
 import { commandRequiresGithubToken, githubTokenCommandRefusal } from "./codexGitCommandToken.js";
+import { createProbeCache } from "./codexGitProbeCache.js";
 import { GITHUB_TOKEN_COMMAND_ENV, githubTokenConfigRefusal } from "./githubTokenGit.js";
 import { parseGitInvocation } from "./gitInvocation.js";
 import { PUSH_CHECK_ENV, PUSH_CHECK_HOOKS_DIR, PUSH_CHECK_SCRIPT, PUSH_IDENTITY_REFUSED_CODE } from "./gitPushCheck.js";
@@ -232,6 +233,8 @@ function createCodexGitCommandService({
   runGatewayCommand: gatewayCommandRunner = runVibe64Command
 }) {
   const actorCredentials = createActorCredentialCache({ now });
+  // The temporary folder's probe, reused while what Git's discovery reads is unchanged (codexGitProbeCache.js).
+  const probeCache = createProbeCache();
   // Each person's last answered Git identity read, used only when a read fails.
   // It lives in this process's memory, one entry per person and tool home.
   const answeredAuthors = new Map();
@@ -509,6 +512,7 @@ function createCodexGitCommandService({
           cwd: commandCwd,
           env: forwardedGitEnv(input.env),
           places,
+          probeCache,
           runPlainGit: async (probeArgs, probeEnv) => runWithinBudget({
             ...plainGitRequest({ args: probeArgs, env: probeEnv }),
             allowedRoots: await cwdRoots()

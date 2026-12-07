@@ -341,6 +341,13 @@ folder that holds the temporary folder and, while it reads the source or a copy,
 `GIT_OPTIONAL_LOCKS=0`. A `rev-parse` probe, run by the editor with
 `gitTransport: "anonymous"` and `gitIdentity: "none"`, follows what Git itself finds there
 (a `.git` file or `core.worktree`) and the local remotes push and fetch reach;
+the probe's answer is reused (`codexGitProbeCache.js`) only while everything Git's
+discovery reads for it is unchanged by identity and content: each folder from the
+start's real path to the first ceiling with its `.git`, `HEAD`, `objects`, `refs`
+and `commondir` (device, inode, owner, mode), and the repository's `HEAD`, `config`
+and `config.worktree` content; a `.git` file or link, a `commondir`, a config
+naming an include or options other than `-C` are probed every call (on 7 Dec 2026
+each probe was a gateway run of about half a second);
 a change to the source or a copy from the temporary folder is refused
 (`vibe64_codex_git_command_place_mixed`), and anything outside the session
 (another session or project, a shared temporary folder) is refused with a

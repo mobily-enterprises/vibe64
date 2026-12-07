@@ -30,10 +30,12 @@ const GIT_IDENTITY_COMMANDS = [
   "git config --global user.email \"you@example.com\""
 ].join("\n");
 
-function sanitizeEmailLabel(value = "", fallback = "vibe64") {
+// A label of the stand-in's address. The workspace's is a domain label (letters, digits, hyphens); the account's is the
+// address's local part, where an underscore is kept, so a Unix account such as v64d_mercmobily keeps its own name.
+function sanitizeEmailLabel(value = "", fallback = "vibe64", { localPart = false } = {}) {
   return normalizeText(value)
     .toLowerCase()
-    .replace(/[^a-z0-9-]+/gu, "-")
+    .replace(localPart ? /[^a-z0-9_-]+/gu : /[^a-z0-9-]+/gu, "-")
     .replace(/^-+|-+$/gu, "")
     .slice(0, 63) || fallback;
 }
@@ -95,7 +97,7 @@ function fallbackGitIdentity({
   workspace = "",
   userKey = ""
 } = {}) {
-  const safeUser = sanitizeEmailLabel(userKey, "user");
+  const safeUser = sanitizeEmailLabel(userKey, "user", { localPart: true });
   const safeWorkspace = sanitizeEmailLabel(workspace, "local");
   return {
     authorEmail: `${safeUser}@${safeWorkspace}${FALLBACK_EMAIL_DOMAIN}`,

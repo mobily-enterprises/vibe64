@@ -325,10 +325,12 @@ function parseRemotes(stdout = "") {
  * @param {string} request.cwd the command's physical working directory
  * @param {Record<string, string>} request.env what the wrapper forwarded (forwardedGitEnv)
  * @param {ReturnType<typeof createSessionGitPlaces>} request.places
+ * @param {ReturnType<typeof import("./codexGitProbeCache.js").createProbeCache> | null} [request.probeCache] the
+ *   service's reuse of the temporary folder's probe while what Git's discovery reads is unchanged
  * @param {(args: string[], env: Record<string, string>) => Promise<{ ok?: boolean, stdout?: string, outputEncoding?: string }>} request.runPlainGit
  *   runs plain local Git, as the temporary folder's commands run, from the command's working directory
  */
-async function placeGitCommand({ args, cwd, env, places, runPlainGit }) {
+async function placeGitCommand({ args, cwd, env, places, probeCache = null, runPlainGit }) {
   const values = Array.isArray(args) ? args.map((arg) => String(arg)) : [];
   const invocation = parseGitInvocation(values);
   const explicit = invocation.chdirs.length > 0 || invocation.gitDir !== null || invocation.workTree !== null ||
@@ -357,7 +359,7 @@ async function placeGitCommand({ args, cwd, env, places, runPlainGit }) {
   // computer it reaches must stay in the session too.
   const globalArgs = values.slice(0, invocation.operationIndex);
   const lookupEnv = plainEnv(env, locations.env, { ceiling: await places.discoveryCeilings() });
-  const found = await classify(await probeRepository({ globalArgs, invocation, lookupEnv, runPlainGit, writes }));
+  const found = await classify(await probeRepository({ cwd, globalArgs, invocation, lookupEnv, probeCache, runPlainGit, writes }));
   const remotes = await remoteLocations({
     listRemotes: async () => {
       const result = await runPlainGit([...globalArgs, "remote", "-v"], lookupEnv);
@@ -412,15 +414,20 @@ function plainEnv(forwarded, locationEnv, { ceiling = "", readsSession = false }
  * folder, common folder and work tree), or none: init and clone make theirs,
  * and a folder that is no repository has none to follow.
  */
-async function probeRepository({ globalArgs, invocation, lookupEnv, runPlainGit, writes }) {
+async function probeRepository({ cwd, globalArgs, invocation, lookupEnv, probeCache, runPlainGit, writes }) {
   if (invocation.operation === "clone" || !invocation.operation) return [];
   const target = invocation.operation === "init" ? writes[0]?.path : "";
   if (target && !await lstat(target).then(() => true, () => false)) return [];
-  const result = await runPlainGit([...globalArgs, ...(target ? ["-C", target] : []), ...PROBE_TOPLEVEL_ARGS], lookupEnv);
-  const lines = commandText(result || {}).split("\n").filter(Boolean);
-  const bare = lines[2] === "true";
-  if (result?.ok !== true && !(bare && lines.length >= 3)) return [];
-  return [lines[0], lines[1], bare ? "" : lines[3]].filter((line) => line && path.isAbsolute(line));
+  const probe = async () => {
+    const result = await runPlainGit([...globalArgs, ...(target ? ["-C", target] : []), ...PROBE_TOPLEVEL_ARGS], lookupEnv);
+    const lines = commandText(result || {}).split("\n").filter(Boolean);
+    const bare = lines[2] === "true";
+    if (result?.ok !== true && !(bare && lines.length >= 3)) return { ok: false, found: [] };
+    return { ok: result?.ok === true, found: [lines[0], lines[1], bare ? "" : lines[3]].filter((line) => line && path.isAbsolute(line)) };
+  };
+  // Reused only while what Git's discovery reads is unchanged (codexGitProbeCache.js); an init's target never.
+  if (!probeCache || target) return (await probe()).found;
+  return probeCache({ cwd, globalArgs, lookupEnv }, probe);
 }
 
 export {

@@ -76,6 +76,17 @@ test("an unconfigured person gets the marked stand-in identity", async (t) => {
   assert.equal(isFallbackGitIdentityEmail(identity.authorEmail), true);
 });
 
+// The stand-in names the person's own account, as it is: Unix accounts such as v64d_mercmobily have underscores, which
+// a Git name and an email's local part take. Only the workspace becomes a domain label, where an underscore can't be.
+test("the stand-in keeps the account's own name, underscore included; only the workspace becomes a domain label", async (t) => {
+  const { env } = await freshHome(t);
+  const identity = await resolveIdentity({ gitConfig: { env }, project: { workspace: "merc_mobily" }, userKey: "v64d_mercmobily" });
+  assert.equal(identity.authorName, "v64d_mercmobily via Vibe64");
+  assert.equal(identity.authorEmail, "v64d_mercmobily@merc-mobily.users.vibe64.invalid");
+  assert.equal(identity.committerEmail, "vibe64@merc-mobily.users.vibe64.invalid");
+  assert.equal(isFallbackGitIdentityEmail(identity.authorEmail), true);
+});
+
 test("the person's global Git identity is used before GitHub and the stand-in", async (t) => {
   const { env, gitConfig } = await freshHome(t);
   await gitConfig(["--global", "user.name", "Ana Diaz"]);
