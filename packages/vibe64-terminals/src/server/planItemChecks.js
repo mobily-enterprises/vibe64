@@ -289,13 +289,30 @@ async function withPreChangeWorktree(sourceRoot, base, files, run, readStack) {
 }
 
 /**
- * Checks item `number` of the active plan: runs its named test files red, then green, and records the run.
+ * Checks item `number` of the active plan: runs its named test files red, then green, and records the run. A host's
+ * runner with `endPlanCheck` hears when the check ends, once, after its runs, however it ends, and its runs say they
+ * are an item's own check (`itemCheck`): it may keep a run's place (its machine, its turn) for the check's next run
+ * until then, so the run before the change never queues again behind other checks (7 Dec 2026: each run of one item
+ * was placed and waited apart).
  * @param {object} context the plan's context
  * @param {{ sessionId: string, metadata?: Record<string, string> }} session the session, with its metadata
  * @param {number} number the item, numbered from 1
  * @param {{ runner?: CheckRunner | null, stack?: (sourceRoot: string) => Promise<object>, now?: () => Date }} [options]
  */
-async function checkPlanItem(context, session, number, { runner = NO_CHECK_RUNNER, stack = readStackChecks, now = () => new Date() } = {}) {
+async function checkPlanItem(context, session, number, options = {}) {
+  const runner = options.runner ?? NO_CHECK_RUNNER;
+  // readable-check: allow method-probe - optional operation: a host's runner may hear when an item's check ends
+  if (typeof runner?.endPlanCheck !== "function") return checkItem(context, session, number, options);
+  const itemRuns = { ...runner, runNamedFiles: (request) => runner.runNamedFiles({ ...request, itemCheck: true }) };
+  try {
+    return await checkItem(context, session, number, { ...options, runner: itemRuns });
+  } finally {
+    await runner.endPlanCheck({ session });
+  }
+}
+
+/** checkPlanItem's check of the item, with the runner its runs go to. */
+async function checkItem(context, session, number, { runner = NO_CHECK_RUNNER, stack = readStackChecks, now = () => new Date() } = {}) {
   const plan = await readWorkPlan(context);
   if (plan?.status !== "active") throw checkError("There is no active plan to check an item of.", "vibe64_plan_check_plan_inactive");
   const entry = workPlanItems(plan.text).items[Number(number) - 1];

@@ -3,7 +3,7 @@ import { rm, writeFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { test } from "node:test";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
-import { readBootId } from "@local/vibe64-core/server/plannedRestartNotice";
+import { PLANNED_RESTART_CANCELLED_NOTE, readBootId } from "@local/vibe64-core/server/plannedRestartNotice";
 import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
 import { goalHarness } from "./claudeGoalTestHelpers.js";
 
@@ -34,6 +34,13 @@ async function giveNotice(h, id) {
   assert.equal(plannedRestart().current()?.id, id, "the notice is in force");
 }
 
+/** The host removes the notice before the restart time: the restart was cancelled, and the server reads that now. */
+async function cancelNotice(h) {
+  await rm(h.noticeFile, { force: true });
+  await plannedRestart().poll();
+  assert.equal(plannedRestart().current(), null, "the notice is no longer in force");
+}
+
 /** The editor stops for the restart, and the host removes the notice as the machine comes back. */
 function restartForTheNotice(h) {
   return h.restart({ beforeStart: () => rm(h.noticeFile, { force: true }) });
@@ -45,6 +52,9 @@ async function messages(h) {
 }
 
 const resumes = async h => (await messages(h)).filter(text => text.includes(RESUME_NOTE));
+const carryOns = async h => (await messages(h)).filter(text => text.includes(PLANNED_RESTART_CANCELLED_NOTE));
+/** The note Main chat keeps for the next message sent to it, or "". */
+const waitingNote = async h => String((await h.store.readSession("test")).metadata?.main_chat_note || "");
 const request = async h => assistantRoutingRequestForDisplay((await h.store.readSession("test")).metadata);
 const temporaryRequest = async (h, conversationId) =>
   assistantRoutingRequestForDisplay((await h.store.readSessionConversation("test", conversationId))?.routingMetadata || {});
@@ -137,7 +147,7 @@ test("a turn the person stopped during the notice is not resumed after the resta
     await giveNotice(h, "stopped-by-person");
     // A turn that starts in the window is led by the note, then the person stops it.
     await sendWork(h, "in-window");
-    assert.ok((await messages(h)).some(text => text.includes("this workspace restarts at") && text.includes("Keep working")),
+    assert.ok((await messages(h)).some(text => text.includes("this workspace restarts at") && text.includes("Keep working on the report")),
       "the note leads the turn");
     await h.service.interruptAgentTurn("test", {}, h.options);
     await h.waitFor(async () => !await h.turnActive() && (await request(h))?.stopped === true, "the person's Stop ends the turn");
@@ -203,5 +213,80 @@ test("a turn the notice led that was still running at the restart is resumed onc
       held?.resolve();
       Object.assign(h.project, { listProjects, runInProjectContext });
     }
+  });
+});
+
+// A told AI may still end its turn before the restart, as it did on 7 Dec 2026. When the restart then doesn't happen
+// (the host cancels it, or it comes after the notice ran out), nothing restarts to resume the turn: the chat goes on
+// once now, with "carry on" leading its resume, instead of waiting for the person's next message.
+test("a steered turn that ended before a restart that didn't happen goes on once with 'carry on'", { timeout: 60_000 }, async t => {
+  const h = await preparedHarness(t);
+  if (!h) return t.skip("this machine has no boot id, so no planned restart notice is obeyed");
+  await h.inProject(async () => {
+    await sendWork(h, "before-notice");
+    await giveNotice(h, "steered-then-cancelled");
+    await h.waitFor(() => h.warnings.some(record => record?.event === "vibe64.planned_restart.steered" && record.steered === 1),
+      () => JSON.stringify(h.warnings));
+    await h.waitFor(async () => !await h.turnActive() && (await request(h))?.status !== "working", "the steered turn ends");
+
+    await cancelNotice(h);
+    await h.waitFor(async () => (await carryOns(h)).length === 1,
+      async () => JSON.stringify({ messages: await messages(h), waitingNote: await waitingNote(h), warnings: h.warnings }));
+    await h.waitFor(() => h.turnActive(), "Claude works on the request again");
+    const [carriedOn, ...again] = await carryOns(h);
+    assert.deepEqual(again, [], "it goes on once");
+    assert.match(carriedOn, /\[Vibe64: the planned restart didn't happen; carry on\.\]/u);
+    assert.match(carriedOn, /Original request: Keep working on the report/u, "the request it ran goes on");
+    assert.deepEqual(await resumes(h), [], "no restart's note: nothing restarted");
+    assert.equal((await request(h)).submittedBy?.username, h.actor.username, "as the person it ran for");
+    assert.equal(await waitingNote(h), "", "the note is not kept for the next message too");
+    const entries = (await h.store.readConversationLog("test")).filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:"));
+    assert.deepEqual(entries, [], "nothing interrupted the turn, so the chat shows no interruption");
+  });
+});
+
+test("a turn the person stopped is not carried on when the restart doesn't happen: the note waits for their next message", { timeout: 60_000 }, async t => {
+  const h = await preparedHarness(t);
+  if (!h) return t.skip("this machine has no boot id, so no planned restart notice is obeyed");
+  await h.inProject(async () => {
+    await giveNotice(h, "stopped-then-cancelled");
+    // A turn that starts in the window is led by the note, then the person stops it.
+    await sendWork(h, "in-window");
+    await h.service.interruptAgentTurn("test", {}, h.options);
+    await h.waitFor(async () => !await h.turnActive() && (await request(h))?.stopped === true, "the person's Stop ends the turn");
+
+    await cancelNotice(h);
+    await h.waitFor(async () => (await waitingNote(h)).includes(PLANNED_RESTART_CANCELLED_NOTE),
+      async () => JSON.stringify({ waitingNote: await waitingNote(h), warnings: h.warnings }));
+    assert.deepEqual(await carryOns(h), [], "nothing is sent");
+    assert.equal(await h.turnActive(), false);
+    assert.equal((await request(h)).stopped, true);
+  });
+});
+
+test("a temporary chat's steered turn that ended before a restart that didn't happen goes on once with 'carry on'", { timeout: 60_000 }, async t => {
+  const h = await preparedHarness(t);
+  if (!h) return t.skip("this machine has no boot id, so no planned restart notice is obeyed");
+  await h.inProject(async () => {
+    await h.service.createTemporaryConversation("test", { conversationId: "side-1" }, h.options);
+    const sent = await h.service.startTemporaryConversationTurn("test",
+      { conversationId: "side-1", messageId: "side-before-notice", message: "Keep working on the side report", vibe64User: h.actor }, h.options);
+    assert.notEqual(sent?.ok, false, JSON.stringify(sent));
+    await h.waitFor(async () => (await temporaryRequest(h, "side-1"))?.delivery === "accepted" &&
+      (await temporaryRequest(h, "side-1")).status === "working", async () => JSON.stringify(await temporaryRequest(h, "side-1")));
+    await giveNotice(h, "temporary-steered-then-cancelled");
+    await h.waitFor(() => h.warnings.some(record => record?.event === "vibe64.planned_restart.steered" && record.steered === 1),
+      () => JSON.stringify(h.warnings));
+    await h.waitFor(async () => (await temporaryRequest(h, "side-1"))?.status !== "working",
+      async () => JSON.stringify(await temporaryRequest(h, "side-1")));
+
+    await cancelNotice(h);
+    await h.waitFor(async () => (await carryOns(h)).length === 1,
+      async () => JSON.stringify({ messages: await messages(h), warnings: h.warnings }));
+    const [carriedOn] = await carryOns(h);
+    assert.match(carriedOn, /Original request: Keep working on the side report/u, "the request it ran goes on");
+    await h.waitFor(async () => (await temporaryRequest(h, "side-1"))?.status === "working" &&
+      (await temporaryRequest(h, "side-1")).delivery === "accepted", async () => JSON.stringify(await temporaryRequest(h, "side-1")));
+    assert.equal((await temporaryRequest(h, "side-1")).submittedBy?.username, h.actor.username, "as the person it ran for");
   });
 });

@@ -1,4 +1,5 @@
 import { agentControlIdentitySource } from "@local/vibe64-execution/server";
+import { AGENT_COMMAND_LIMIT_MINUTES, PLAN_CHECK_ANSWER_MINUTES, PLAN_CHECK_ANSWER_MS, PLAN_CHECK_GOES_ON_EXIT_CODE } from "./planCheckRuns.js";
 
 /**
  * This client uses the existing session control socket and identity: the control environment variable's, else the
@@ -16,7 +17,7 @@ const [operation, ...extra] = process.argv.slice(2);
 if (!operation || ["--help", "-h"].includes(operation)) {
   console.log('Usage: vibe64-helper plan <read|history|new|write|progress-write|complete|archive|reopen|outcome|handoff|act>\\n'
     + '       vibe64-helper plan check --item <N>\\n'
-    + 'check --item N: Vibe64 runs the test files item N names on its Tests line, with the runner the Stack declares for them, red on the commit the plan\\'s changes start from, then green on the session\\'s tree, and records the run. Only that record makes the item Built, tests pass: never write a Checked line. Tests: refactor needs no run; a runner Vibe64 doesn\\'t know leaves the item Built with the reason and the fix; a check that passed on the same tree returns its record without running again.\\n'
+    + 'check --item N: Vibe64 runs the test files item N names on its Tests line, with the runner the Stack declares for them, and records the run: an item\\'s check runs its tests twice (before and after the change), on the session\\'s tree, where they must pass, then on the commit the plan\\'s changes start from, where they must fail. A session\\'s checks run one at a time, so starting several at once saves nothing: check one item, then the next. plan check answers within ${PLAN_CHECK_ANSWER_MINUTES} minutes, under an agent command\\'s ${AGENT_COMMAND_LIMIT_MINUTES}-minute limit: when the item\\'s check is still going, it prints the ids of the checks it runs and exits ${PLAN_CHECK_GOES_ON_EXIT_CODE}: the item\\'s check goes on, and running vibe64-helper plan check --item N again waits for it and gives its result, never starting a second one. Only the check\\'s record makes the item Built, tests pass: never write a Checked line. Tests: refactor needs no run; a runner Vibe64 doesn\\'t know leaves the item Built with the reason and the fix; a check that passed on the same tree returns its record without running again.\\n'
     + 'Mutations take JSON input on stdin. new/write require text (Markdown title and checklists: - [ ] not done yet, - [~] built, - [x] proven). progress-write requires progressText: the whole new Progress, under the name read returns it. A field an operation does not read, or a missing one it needs, is refused, never ignored, and changes nothing: the refusal names the fields the operation takes. The operation is the argument, never a field.\\n'
     + 'write and progress-write replace the whole Plan or Progress, so they also require readThrough: the last page of a read (hasMore false) returns it, and so does the answer of each write.\\n'
     + 'For read pagination or archive selection, use read --input with JSON on stdin. Bare read/history never wait for stdin.\\n'
@@ -51,7 +52,7 @@ try {
   if (!control?.socketPath || !control.token || !control.sessionId || !control.generationId) throw new Error('Plan controls are unavailable. Reconnect the assistant.');
   const body = JSON.stringify({ ...input, operation, token: control.token, sessionId: control.sessionId, generationId: control.generationId });
   const result = await new Promise((resolve, reject) => {
-    const request = http.request({ socketPath: control.socketPath, method: 'POST', path: '/agent-session-command/plan', timeout: checking ? 3600000 : 15000,
+    const request = http.request({ socketPath: control.socketPath, method: 'POST', path: '/agent-session-command/plan', timeout: checking ? ${PLAN_CHECK_ANSWER_MS + 60_000} : 15000,
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } }, response => {
       let data = '';
       response.setEncoding('utf8');
@@ -60,12 +61,17 @@ try {
       response.on('end', () => { try { resolve(JSON.parse(data)); } catch (error) { reject(error); } });
     });
     request.on('error', reject);
-    request.on('timeout', () => request.destroy(new Error('Plan command timed out. Read the current plan before retrying.')));
+    // A check's answer comes by its answer time: past that the item's check still goes on (planCheckRuns.js).
+    request.on('timeout', () => request.destroy(checking ? Object.assign(new Error('Item ' + extra[1] + '\\'s check goes on. Run vibe64-helper plan check --item ' + extra[1]
+      + ' again: it waits for that check and gives its result, and starts no second one.'), { goesOn: true })
+      : new Error('Plan command timed out. Read the current plan before retrying.')));
     request.end(body);
   });
   if (result.ok !== true) throw new Error(result.error || 'The plan command failed.');
   console.log(JSON.stringify(result));
-} catch (error) { console.error(error.message); process.exitCode = 1; }
+  // The item's check goes on past this command: the exit a host's check gives when its check outlives its call.
+  if (checking && result.running === true) process.exitCode = ${PLAN_CHECK_GOES_ON_EXIT_CODE};
+} catch (error) { console.error(error.message); process.exitCode = error.goesOn ? ${PLAN_CHECK_GOES_ON_EXIT_CODE} : 1; }
 `;
 }
 

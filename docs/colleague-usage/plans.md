@@ -129,6 +129,15 @@ item, the item stays **Built** and says why and how to fix it, for example:
 A check that already passed on the same code is not run again. A refactor
 item needs no tests of its own; the plan's full run at its end covers it.
 
+An item's check runs its tests twice (on the session's code, then on the code
+before the plan), and a session's checks run one at a time, so the AI checks
+one item, then the next: starting several at once saves nothing. The check
+goes on by itself whatever happens to the AI's command. When it takes longer
+than 25 minutes (it may wait for a free place to run, or behind the session's
+other checks), the AI's command answers that it goes on, naming the checks it
+runs, and the AI asks again: that waits for the same check and gives its
+result, never starting a second one.
+
 What an item's check guarantees:
 
 - **"Before" is where the plan began.** The run before the plan's changes

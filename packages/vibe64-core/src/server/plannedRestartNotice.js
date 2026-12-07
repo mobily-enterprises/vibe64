@@ -148,31 +148,37 @@ function plannedRestartRefusalMessage(notice, operation, nowMs, { label = "", af
   return `${paused}: this workspace restarts at ${at}. ${after || "Try again after the restart."}`;
 }
 
-// What the AI must not start while a notice is in force, and what is paused.
-const PLANNED_RESTART_HOLDS = "Don't start new subagents, tests, builds, installs or migrations. Saves, Updates, " +
-  "Preview starts and deploys are paused.";
+// What the AI is asked to do while a notice is in force. It keeps working: a note that asked it to "stop long ones at a
+// safe point and tell your subagents to wrap up" made an AI stop a plan check that had run 19 minutes and end its turn
+// 2 minutes before the restart, and the check's work was thrown away (7 Dec 2026). What still runs at the restart is
+// stopped then, and the resumed turn's note names it (plannedRestartResumeMessage): stopping it early saves nothing.
+const PLANNED_RESTART_KEEP_WORKING = "Keep working: don't end your turn, and don't stop or skip commands, checks or " +
+  "subagents that are running. Whatever still runs at the restart is stopped, and Vibe64 resumes your turn afterwards, " +
+  "naming what was stopped.";
+// What the AI must not start, and what is paused. Only installs and migrations are held: a restart in their middle can
+// leave dependencies or a database half changed, where a test, build or subagent it stops is simply run again. The
+// paused operations are named so the AI does not try one the gate refuses.
+const PLANNED_RESTART_HOLDS = "Don't start installs or migrations: a restart in their middle can leave them half " +
+  "done. Saves, Updates, Preview starts and deploys are paused.";
+// The plan's Progress holds the one line the resumed turn, or the person, needs; then the work goes on. `by` is the
+// time to write it by, or none: at once.
+const progressLine = by => `${by ? `Before ${by}, write` : "Write"} one line in your plan's Progress${by ? "" : " now"}: ` +
+  "where you are and what's next. Then go on working.";
 
 /**
  * The note every AI turn running at notice time is steered with, and that leads every turn starting in the window. It
- * asks for the plan by the minute before the restart, in that last minute at once, and once the restart's time has
- * come says the workspace is restarting now.
+ * asks for a line of Progress by the minute before the restart, in that last minute at once, and once the restart's
+ * time has come says the workspace is restarting now.
  * @param {{ restartAtMs: number }} notice
  * @param {number} nowMs
  */
 function plannedRestartWarning(notice, nowMs) {
-  if (restartDue(notice, nowMs)) {
-    return "Vibe64: this workspace is restarting now. Everything running stops, including your commands and " +
-      `subagents. ${PLANNED_RESTART_HOLDS} Stop at a safe point and write where you are and what's next in your ` +
-      "plan now.";
-  }
+  const asks = `${PLANNED_RESTART_KEEP_WORKING} ${PLANNED_RESTART_HOLDS}`;
+  if (restartDue(notice, nowMs)) return `Vibe64: this workspace is restarting now. ${asks} ${progressLine("")}`;
   const minuteBeforeMs = notice.restartAtMs - 60_000;
-  const writePlan = nowMs < minuteBeforeMs
-    ? `Before ${restartClock(minuteBeforeMs)}, write where you are and what's next in your plan.`
-    : "Write where you are and what's next in your plan now.";
+  const writeProgress = progressLine(nowMs < minuteBeforeMs ? restartClock(minuteBeforeMs) : "");
   const at = restartClock(notice.restartAtMs);
-  return `Vibe64: this workspace restarts at ${at} (${restartIn(notice.restartAtMs, nowMs)}). Everything running then ` +
-    `stops, including your commands and subagents. ${PLANNED_RESTART_HOLDS} Let short commands finish; stop long ones ` +
-    `at a safe point and tell your subagents to wrap up. ${writePlan}`;
+  return `Vibe64: this workspace restarts at ${at} (${restartIn(notice.restartAtMs, nowMs)}). ${asks} ${writeProgress}`;
 }
 
 /** The note a steered AI gets when the restart did not happen. */

@@ -312,18 +312,18 @@ async function fixture(t, preferences = { mode: "auto" }, {
 export { fixture, planDocument, publishPlanFixture };
 
 /** The bound plan command, as the session's agent runs it, inside the request's own native turn. */
-async function planCommands(f, { checkRunner, planCheckStack } = {}) {
+async function planCommands(f, { checkRunner, planCheckStack, planCheckAnswerBy, publishSessionChanged = async () => {} } = {}) {
   f.context.runtime.store.readSessionSourceDescriptor = async () => ({ sessionId: "session-1", metadata: f.source?.metadata ||
     { source_kind: "session_clone", source_path_authority: "managed_session_source", source_path: `${f.context.runtime.stateRoot}/sessions/active/session-1/source` } });
   const handoffs = [];
-  const commands = createAgentSessionCommandService({ logger: silentLogger, publishSessionChanged: async () => {}, project: {
+  const commands = createAgentSessionCommandService({ logger: silentLogger, publishSessionChanged, project: {
     readCurrentProject: async () => ({ slug: "fixture", projectRoot: f.context.runtime.stateRoot }),
     createSessionStore: async () => f.context.runtime.store,
     runInProjectContext: async (_slug, operation) => operation()
   }, reportWorkflowOutcome: (id, input) => f.service.recordOutcome(id, input, f.context),
   handPlanToSenior: (id, input) => { handoffs.push(input); return f.service.handPlanToSenior(id, input, f.context); },
   handActionOn: (id, input) => f.service.handActionOn(id, input, f.context),
-  ...(checkRunner ? { checkRunner } : {}), ...(planCheckStack ? { planCheckStack } : {}) });
+  ...(checkRunner ? { checkRunner } : {}), ...(planCheckStack ? { planCheckStack } : {}), ...(planCheckAnswerBy ? { planCheckAnswerBy } : {}) });
   await commands.bindSession("session-1", { wrapperHostDir: f.context.runtime.stateRoot });
   async function plan(input) {
     const readNative = f.agent.sessionState;

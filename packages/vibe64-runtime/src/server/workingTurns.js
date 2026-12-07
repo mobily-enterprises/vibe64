@@ -10,6 +10,11 @@
 // answer until its file changes. Its folder names are those of projectState.js (EXTERNAL_PROJECT_LOCAL_ROOTS_DIR,
 // sessions) and sessionStoreLayout.js (active, agent-runs); tests/server/workingTurns.unit.test.js holds it to them
 // and to the session store's own answer.
+//
+// Which sessions have an active plan is read the same way (readVibe64ActivePlans): a session's Main chat plan as the
+// editor keeps it (assistantWorkPlan.js: plans/current.json naming the plan document, or an earlier release's
+// plans/current.md), whose Status line says active, and when the plan view says it was last brought up to date. It
+// reads only Status lines and times, never a plan's or Progress's words, and none of a plan larger than MAX_PLAN_BYTES.
 
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
@@ -29,6 +34,60 @@ const MAX_AGENT_RUN_BYTES = 4 * 1024 * 1024;
 const RUN_CACHE_LIMIT = 1024;
 /** Each run file's answer while its identity (device, inode, size, change times) is the same. */
 const runCache = new Map();
+const PLANS_DIR = "plans";
+/** The editor uses no plan larger than this (assistantWorkPlanFiles.js PLAN_LIMIT): a larger one is not active. */
+const MAX_PLAN_BYTES = 256 * 1024;
+/** The plan's current record names its plan document by revision; its update record keeps when (MARK_LIMIT). */
+const MAX_PLAN_RECORD_BYTES = 4 * 1024;
+const MAX_PLAN_MARK_BYTES = 1024 * 1024;
+const PLAN_REVISION = /^[a-f0-9]{64}$/u;
+/** Each plan document's and update record's answer while its identity is the same, as runCache. */
+const planCache = new Map();
+
+/** Keeps a file's answer, the oldest going once the cache holds RUN_CACHE_LIMIT. */
+function remember(cache, filePath, entry) {
+  cache.delete(filePath);
+  cache.set(filePath, entry);
+  if (cache.size > RUN_CACHE_LIMIT) cache.delete(cache.keys().next().value);
+}
+
+/** A file's identity (device, inode, size, change times), with its lstat, or null when it is not a regular file. */
+async function fileIdentity(filePath) {
+  const info = await lstat(filePath, { bigint: true }).catch(() => null);
+  if (!info?.isFile()) return null;
+  return { info, identity: `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` };
+}
+
+/**
+ * A regular file's text, opened without following a link and never read past `maxBytes`: `tooLarge` when it is
+ * larger, null when it is not a regular file, is gone, cannot be read or grew while read.
+ * @param {string} filePath
+ * @param {number} maxBytes
+ * @returns {Promise<{ text: string } | { tooLarge: true } | null>}
+ */
+async function readBoundedFile(filePath, maxBytes) {
+  let file;
+  try {
+    file = await open(filePath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+    const opened = await file.stat();
+    if (!opened.isFile()) return null;
+    if (opened.size > maxBytes) return { tooLarge: true };
+    // One byte more than the file held, so a file that grew since cannot make the read unbounded.
+    const buffer = Buffer.alloc(opened.size + 1);
+    let size = 0;
+    while (size < buffer.length) {
+      const { bytesRead } = await file.read(buffer, size, buffer.length - size, null);
+      if (!bytesRead) break;
+      size += bytesRead;
+    }
+    if (size > opened.size) return null;
+    return { text: buffer.subarray(0, size).toString("utf8") };
+  } catch {
+    return null;
+  } finally {
+    await file?.close();
+  }
+}
 
 /**
  * The turn a run record says is working, or null: it started at the first of the run's last events that are all in
@@ -56,37 +115,21 @@ function workingTurnOfRun(record) {
  * @returns {Promise<{ startedAt: string | null } | null>}
  */
 async function readRunTurn(filePath) {
-  const info = await lstat(filePath, { bigint: true }).catch(() => null);
-  if (!info?.isFile()) return null;
-  if (info.size > BigInt(MAX_AGENT_RUN_BYTES)) return { startedAt: null };
-  const identity = `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+  const file = await fileIdentity(filePath);
+  if (!file) return null;
+  if (file.info.size > BigInt(MAX_AGENT_RUN_BYTES)) return { startedAt: null };
   const cached = runCache.get(filePath);
-  if (cached?.identity === identity) return cached.turn;
-  let file;
+  if (cached?.identity === file.identity) return cached.turn;
+  const read = await readBoundedFile(filePath, MAX_AGENT_RUN_BYTES);
+  if (!read) return null;
+  if (read.tooLarge) return { startedAt: null };
   let turn;
   try {
-    file = await open(filePath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
-    const opened = await file.stat();
-    if (!opened.isFile()) return null;
-    if (opened.size > MAX_AGENT_RUN_BYTES) return { startedAt: null };
-    // One byte more than the file held, so a file that grew since cannot make the read unbounded.
-    const buffer = Buffer.alloc(opened.size + 1);
-    let size = 0;
-    while (size < buffer.length) {
-      const { bytesRead } = await file.read(buffer, size, buffer.length - size, null);
-      if (!bytesRead) break;
-      size += bytesRead;
-    }
-    if (size > opened.size) return null;
-    turn = workingTurnOfRun(JSON.parse(buffer.subarray(0, size).toString("utf8")));
+    turn = workingTurnOfRun(JSON.parse(read.text));
   } catch {
     return null;
-  } finally {
-    await file?.close();
   }
-  runCache.delete(filePath);
-  runCache.set(filePath, { identity, turn });
-  if (runCache.size > RUN_CACHE_LIMIT) runCache.delete(runCache.keys().next().value);
+  remember(runCache, filePath, { identity: file.identity, turn });
   return turn;
 }
 
@@ -138,4 +181,105 @@ async function readVibe64WorkingTurns({ systemRoot }) {
   return turns;
 }
 
-export { AGENT_RUNS_DIR, MAX_AGENT_RUN_BYTES, PROJECTS_DIR, readVibe64WorkingTurns, runStateIsActive };
+/**
+ * A file's answer from its text, remembered in planCache while its identity is the same: null when it is not a regular
+ * file, is larger than `maxBytes` or cannot be read.
+ * @template T
+ * @param {string} filePath
+ * @param {number} maxBytes
+ * @param {(text: string) => T} answer
+ * @returns {Promise<T | null>}
+ */
+async function readPlanFileAnswer(filePath, maxBytes, answer) {
+  const file = await fileIdentity(filePath);
+  if (!file || file.info.size > BigInt(maxBytes)) return null;
+  const cached = planCache.get(filePath);
+  if (cached?.identity === file.identity) return cached.value;
+  const read = await readBoundedFile(filePath, maxBytes);
+  if (typeof read?.text !== "string") return null;
+  const value = answer(read.text);
+  remember(planCache, filePath, { identity: file.identity, value });
+  return value;
+}
+
+/** Whether a plan document's Status line says active, as the editor reads it (its first Status line). */
+const planStatusIsActive = text => /^Status: (active|completed)\r?$/mu.exec(text)?.[1] === "active";
+
+/** When an update record says the plan was last brought up to date, or "" when it is not one the plan view reads. */
+function markTime(text) {
+  try {
+    const mark = JSON.parse(text);
+    return mark?.schemaVersion === 1 && typeof mark.at === "string" && Number.isFinite(Date.parse(mark.at)) ? mark.at : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * A session's active plan, or null: Main chat's current plan whose Status is active, with when the plan view says it
+ * was last brought up to date (its update record's time, or when the plan was last saved without one; null when its
+ * update record cannot be read, as the view then says nothing).
+ * @param {string} sessionRoot an active session's folder
+ * @returns {Promise<{ updatedAt: string | null } | null>}
+ */
+async function sessionActivePlan(sessionRoot) {
+  const plansRoot = path.join(sessionRoot, PLANS_DIR);
+  if (!(await lstat(plansRoot).catch(() => null))?.isDirectory()) return null;
+  const pairPath = path.join(plansRoot, "current.json");
+  const pair = await readBoundedFile(pairPath, MAX_PLAN_RECORD_BYTES);
+  let savedPath = pairPath;
+  let planPath;
+  if (pair?.text) {
+    let revision = "";
+    try {
+      revision = JSON.parse(pair.text)?.planRevision;
+    } catch {
+      return null;
+    }
+    const documents = path.join(plansRoot, "plan");
+    if (!PLAN_REVISION.test(revision || "") || !(await lstat(documents).catch(() => null))?.isDirectory()) return null;
+    planPath = path.join(documents, `${revision}.md`);
+  } else if (pair) {
+    return null;
+  } else {
+    // A plan from before plans were paired, which the editor still reads.
+    planPath = savedPath = path.join(plansRoot, "current.md");
+  }
+  if (!await readPlanFileAnswer(planPath, MAX_PLAN_BYTES, planStatusIsActive)) return null;
+  const markPath = path.join(plansRoot, "updated.json");
+  const marked = await lstat(markPath).catch(() => null);
+  if (marked) return { updatedAt: await readPlanFileAnswer(markPath, MAX_PLAN_MARK_BYTES, markTime) || null };
+  const saved = await lstat(savedPath).catch(() => null);
+  return saved ? { updatedAt: saved.mtime.toISOString() } : null;
+}
+
+/**
+ * The active plans in a system root's projects, by project folder and session folder, each with when its plan was
+ * last brought up to date (null when that cannot be read): what each session's plan view shows. A temporary chat's
+ * plan is not here, as its turns are not among the working turns.
+ * @param {{ systemRoot: string }} options
+ * @returns {Promise<Array<{ projectSlug: string, sessionId: string, updatedAt: string | null }>>}
+ */
+async function readVibe64ActivePlans({ systemRoot }) {
+  if (!path.isAbsolute(systemRoot || "")) throw new Error("Active plans are read from an absolute system root.");
+  const projectsRoot = path.join(systemRoot, PROJECTS_DIR);
+  const plans = [];
+  for (const projectSlug of await subfolderNames(projectsRoot)) {
+    const sessionsRoot = path.join(projectsRoot, projectSlug, ACTIVE_SESSIONS_DIR);
+    for (const sessionId of await subfolderNames(sessionsRoot)) {
+      const plan = await sessionActivePlan(path.join(sessionsRoot, sessionId));
+      if (plan) plans.push({ projectSlug, sessionId, updatedAt: plan.updatedAt });
+    }
+  }
+  return plans;
+}
+
+export {
+  AGENT_RUNS_DIR,
+  MAX_AGENT_RUN_BYTES,
+  MAX_PLAN_BYTES,
+  PROJECTS_DIR,
+  readVibe64ActivePlans,
+  readVibe64WorkingTurns,
+  runStateIsActive
+};

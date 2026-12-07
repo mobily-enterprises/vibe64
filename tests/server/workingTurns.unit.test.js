@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, symlink } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -9,11 +9,15 @@ import { resolveVibe64SessionPaths } from "@local/vibe64-runtime/server/sessionS
 import {
   AGENT_RUNS_DIR,
   MAX_AGENT_RUN_BYTES,
+  MAX_PLAN_BYTES,
   PROJECTS_DIR,
+  readVibe64ActivePlans,
   readVibe64WorkingTurns,
   runStateIsActive
 } from "@local/vibe64-runtime/server/workingTurns";
 import { EXTERNAL_PROJECT_LOCAL_ROOTS_DIR } from "../../packages/vibe64-core/src/server/projectState.js";
+import { manageWorkPlan, readWorkPlan, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { PLAN_LIMIT } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanFiles.js";
 
 // The working-turns reader (workingTurns.js) reads, from outside the editor, what the session list shows: the same
 // run states are working, the runs are where the session store writes them, and a session's runs as the store
@@ -107,4 +111,75 @@ test("each project's working sessions are listed, through no link, and a run too
   assert.equal((await demo.store.readAgentRunActivity("s2")).active, false);
   assert.deepEqual((await readVibe64WorkingTurns({ systemRoot: root }))[1], { projectSlug: "demo", sessionId: "s2", startedAt: null });
   await assert.rejects(readVibe64WorkingTurns({ systemRoot: "relative" }), /absolute system root/u);
+});
+
+// The active-plans reader (workingTurns.js) reads, from outside the editor, what each session's plan view shows: a
+// current plan whose Status is active, and when it was last brought up to date, as the plan's own reader says.
+
+/** A session's Main chat plan, as the editor keeps it, and the plan view's own answer. */
+async function sessionPlan(store, sessionId) {
+  await store.createSession({ sessionId, runtimeKind: "genesis" });
+  const context = { runtime: { store }, session: { sessionId, metadata: {} } };
+  const revisions = async () => {
+    const current = await readWorkPlan(context);
+    return { expectedRevision: current.revision, expectedProgressRevision: current.progressRevision || "" };
+  };
+  const view = async () => (await readWorkPlanPage(context)).current;
+  return { context, revisions, view, manage: (input, role, options) => manageWorkPlan(context, input, role, options) };
+}
+
+test("a session's active plan is listed exactly when its plan view shows one, with the view's last update", async (t) => {
+  const root = await systemRoot(t);
+  const { store } = await projectStore(root, "demo");
+  const sessionId = "2026-12-07_06-51-35";
+  const plan = await sessionPlan(store, sessionId);
+  const agree = async (label) => {
+    const current = await plan.view().catch(() => null);
+    const expected = current?.status === "active" ? [{ projectSlug: "demo", sessionId, updatedAt: current.updatedAt }] : [];
+    const plans = await readVibe64ActivePlans({ systemRoot: root });
+    assert.deepEqual(plans, expected, label);
+    assert.equal(JSON.stringify(plans).includes(SECRET), false, "no plan's words");
+    return plans;
+  };
+  assert.deepEqual(await agree("no plan yet"), []);
+  await plan.manage({ operation: "new", text: `# ${SECRET}\n\n- [ ] Store contact threads\n- [ ] List them\n` }, "senior");
+  const saved = await agree("a new plan, when it was saved");
+  assert.equal(saved.length, 1);
+  assert.ok(Number.isFinite(Date.parse(saved[0].updatedAt)));
+  // The AI writes where it is in Progress: the plan was brought up to date then.
+  const at = "2026-12-07T07:11:00.000Z";
+  await plan.manage({ operation: "progress-write", progressText: `# Progress\n\n${SECRET}: item 7's check runs next.\n`,
+    ...await plan.revisions() }, "junior", { sourceState: async () => ({ at, repositories: [] }) });
+  assert.deepEqual(await agree("Progress written"), [{ projectSlug: "demo", sessionId, updatedAt: at }]);
+  await plan.manage({ operation: "archive", ...await plan.revisions() }, "senior");
+  assert.deepEqual(await agree("the plan archived"), []);
+});
+
+test("active plans are read through no link and within their bound: a plan larger than any the editor uses is none", async (t) => {
+  const root = await systemRoot(t);
+  assert.equal(MAX_PLAN_BYTES, PLAN_LIMIT, "the editor's own limit");
+  const demo = await projectStore(root, "demo");
+  const other = await projectStore(root, "other");
+  const first = await sessionPlan(demo.store, "s1");
+  const second = await sessionPlan(other.store, "s2");
+  await first.manage({ operation: "new", text: "# One\n\n- [ ] Store\n" }, "senior");
+  await second.manage({ operation: "new", text: "# Two\n\n- [ ] List\n" }, "senior");
+  await demo.store.createSession({ sessionId: "s0", runtimeKind: "genesis" });
+  const active = [
+    { projectSlug: "demo", sessionId: "s1", updatedAt: (await first.view()).updatedAt },
+    { projectSlug: "other", sessionId: "s2", updatedAt: (await second.view()).updatedAt }
+  ];
+  assert.deepEqual(await readVibe64ActivePlans({ systemRoot: root }), active);
+  // A linked project, session or plans folder is not the system root's, and its plan is not read.
+  await symlink(demo.projectRuntimeRoot, path.join(root, PROJECTS_DIR, "linked"));
+  await symlink(path.join(demo.projectRuntimeRoot, "sessions/active/s1"), path.join(other.projectRuntimeRoot, "sessions/active/s9"));
+  await symlink(path.join(demo.projectRuntimeRoot, "sessions/active/s1/plans"), path.join(demo.projectRuntimeRoot, "sessions/active/s0/plans"));
+  assert.deepEqual(await readVibe64ActivePlans({ systemRoot: root }), active);
+  // A plan document past the bound is not read: the editor uses no such plan.
+  const plans = path.join(other.projectRuntimeRoot, "sessions/active/s2/plans");
+  const revision = "f".repeat(64);
+  await writeFile(path.join(plans, "plan", `${revision}.md`), `# Big\n\nStatus: active\n\n${"x".repeat(MAX_PLAN_BYTES)}\n`);
+  await writeFile(path.join(plans, "current.json"), JSON.stringify({ schemaVersion: 1, planRevision: revision, progressRevision: null }) + "\n");
+  assert.deepEqual(await readVibe64ActivePlans({ systemRoot: root }), active.slice(0, 1));
+  await assert.rejects(readVibe64ActivePlans({ systemRoot: "relative" }), /absolute system root/u);
 });

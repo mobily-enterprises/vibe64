@@ -551,7 +551,7 @@ function createService({
   // The host's planned restart notice: every running AI turn is told, and the restart's record keeps what it stopped.
   const plannedRestart = createServicePlannedRestart(
     { env, logger, state, project, sessionAccess, systemRoot: codexProviderOptions.systemRoot },
-    { assistantContext, sessionAgent, assistant, assistantRouting }
+    { assistantContext, sessionAgent, assistant, assistantRouting, sessionConversations }
   );
   const shutdown = createServiceShutdown({
     state,

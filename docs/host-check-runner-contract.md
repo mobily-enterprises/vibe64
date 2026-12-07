@@ -28,7 +28,7 @@ import {
 - The host's feature **provides** its runner under `TERMINALS_CHECK_RUNNER_TOKEN`.
   The terminals feature takes it as an optional capability and checks it with
   `assertCheckRunner` at setup: an object with the functions `runNamedFiles`
-  and `runWhole`, or nothing.
+  and `runWhole`, and optionally `endPlanCheck`, or nothing.
 - The terminals feature **provides** the check policy under
   `TERMINALS_CHECK_POLICY_TOKEN`. The host's feature requires it (or takes it
   as optional) and calls it from its own `vibe64-helper check` group.
@@ -55,6 +55,8 @@ Its `request` holds:
 | `listArgv` | string[] \| null | The runner's own listing, which runs no test: run it first, and run `runArgv` only when it lists exactly `files`. Null: the runner takes exactly the operands it is given (`node --test`), so they are its listing. |
 | `cwd` | string | The absolute folder to run in: the session source's root, or the before-change worktree inside it (below). |
 | `red` | boolean | True for the before-change run: Vibe64 expects it to fail. |
+| `itemCheck` | boolean, optional | True for a run of an item's own check, sent only to a runner that has `endPlanCheck` (below). Absent for a rerun of items' files after a failed plan Verification. |
+| `onStarted` | function, optional | Call it with the run's id (the `runId` it will answer) as soon as the host has made the run, before it waits or runs: a plan check that answers before its runs end names the checks it is still running. A host that never calls it still works; the answer then names no check. |
 
 It answers one of:
 
@@ -90,6 +92,24 @@ The host runs only the Stack's declared check, planned and listed as above,
 never `argv` as it is: a request whose check the Stack in `cwd` doesn't declare
 is a refusal, since its exit would prove an item.
 
+### `endPlanCheck({ session })` (optional)
+
+Vibe64 calls it once when an item's own check ends, after all its runs,
+however it ended: green failed, no red run was needed, a run was refused or
+threw, or both ran. `session` is as above. It may answer a promise, which
+Vibe64 awaits.
+
+It lets a host keep one place for an item's runs. Between a run with
+`itemCheck: true` and this call, the host may keep that run's place (its
+machine, its slot, the session's turn where the session's checks take turns)
+for the check's next run. That run then takes the place at once instead of
+queuing again behind other checks. This call lets the kept place go. A host
+should also let it go after a bounded time of its own, since a check whose
+process ends early never calls it.
+
+A runner without `endPlanCheck` gets no `itemCheck` field, and nothing else
+changes.
+
 ### `runWhole(request)`
 
 Runs the project's whole Verification once: every `- Verify` entry of the
@@ -121,8 +141,15 @@ Vibe64 passes the runner no time limit and no abort signal in this release.
 The host bounds each run with its own limits, as its `check` does, and answers
 `{ refusal }` when it stops a run (a time limit, the session closing, a machine
 lost). An answer that never comes keeps the plan's Verification running; a
-thrown error counts as a refusal, and an item's check records it on the item. `vibe64-helper plan check` waits up to 60
-minutes for its runs.
+thrown error counts as a refusal, and an item's check records it on the item.
+
+An item's check is Vibe64's own task, never its caller's: `vibe64-helper plan
+check --item N` waits for it at most 25 minutes, five under an agent command's
+30-minute limit. When the check is still going then, the command prints the
+ids its runs gave through `onStarted` and exits 76, the exit a host's own
+`vibe64-helper check` gives when its check outlives its call; the check goes
+on and records its result. Running the command again for that item waits for
+that check and gives its result, never starting a second one beside it.
 
 ### Where the runs happen
 

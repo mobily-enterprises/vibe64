@@ -2795,7 +2795,21 @@ that ran nothing (its host's reason, a red one prefixed "Its run before the
 change (on <commit>) ran nothing"), an unreadable Stack, a run that threw, an
 unknown runner or no host runner leaves it Built with the reason and fix, and a
 check that passed on the same tree returns its record. Records are written one
-check at a time, so items checked together each keep theirs. For the host's own check, the
+check at a time, so items checked together each keep theirs. The item's check is
+Vibe64's own task, never its caller's (`planCheckRuns.js`, 7 Dec 2026: checks
+that waited past an agent command's 30-minute limit were stopped with nothing to
+come back to, and started again beside themselves): the command waits for it at
+most `PLAN_CHECK_ANSWER_MS` (25 minutes, five under that limit), then answers
+`running: true` with the ids the host gave its runs (`onStarted`) and exits 76,
+the exit of a host check that outlives its call, while the check goes on, records
+its result and publishes the plan's change. A call for an item whose check is
+still going waits for that one, never starting another; a check that ended with
+no call waiting gives its result to the item's next call while the active plan's
+item still has the title and files it checked. A host runner with the optional
+`endPlanCheck` gets the item's runs marked `itemCheck` and is told once, after
+them, however the check ended (`checkPlanItem`'s `finally`), so it may keep one
+place (machine, slot, turn) for both runs and the red run never queues again; a
+runner without it gets its requests unchanged. For the host's own check, the
 terminals feature provides the check policy (`vibe64.terminals.check-policy`,
 `createCheckPolicy` in `hostChecks.js`, exported as
 `@local/vibe64-terminals/server/hostChecks` with the runner's token), keyed by
@@ -6138,7 +6152,9 @@ its own. After a planned restart
 ([planned restarts](../operations/planned-restarts.md)), a chat the notice told
 whose turn ended before the restart goes on too, once, through routing's
 `resumeAfterPlannedRestart`: the restart's note leads its follow-up, under the
-loop rule, unless the person stopped it. The last pass stops a chat's turn it
+loop rule, unless the person stopped it. When the restart doesn't happen, the
+same call with its `note` carries such a chat on once at the notice's end,
+"didn't happen; carry on" leading its follow-up, with no interruption entry. The last pass stops a chat's turn it
 still could not settle (its
 sender no longer authorized, its AI not reconciled), unless the run before
 still runs it: routing's `stopUnrecovered` leaves the request waiting with its

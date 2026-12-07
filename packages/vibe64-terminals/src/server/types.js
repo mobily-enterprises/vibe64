@@ -116,7 +116,7 @@
  * the whole Verification. Each answers what ran, or why nothing did.
  * @typedef {object} CheckRunner
  * @property {(request: { session: object, label: string, argv: string[], files: string[], runArgv: string[],
- *   listArgv: string[] | null, cwd: string, red: boolean }) => Promise<CheckRun>} runNamedFiles
+ *   listArgv: string[] | null, cwd: string, red: boolean, onStarted?: (runId: string) => void }) => Promise<CheckRun>} runNamedFiles
  * @property {(request: { session: object }) => Promise<CheckRun>} runWhole
  */
 /**

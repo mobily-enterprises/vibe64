@@ -65,10 +65,14 @@ that started before the notice finishes if it can.
 
 Every chat whose AI turn is running (Main chat and every temporary chat, in
 every open session) gets a note from Vibe64, shown as Vibe64's, never as yours:
-the restart time, that everything stops then, not to start new subagents,
-tests, builds, installs or migrations, to let short commands finish and stop
-long ones at a safe point, and to write where it is and what's next before
-the minute before the restart. A chat with no running turn is left alone; a
+the restart time, and to keep working. It must not end its turn, or stop or
+skip commands, checks or subagents that are running: whatever still runs at
+the restart is stopped then, and Vibe64 resumes the turn afterwards, naming
+what was stopped, so nothing is thrown away early. It must not start installs
+or migrations, which a restart in their middle could leave half done, and
+Saves, Updates, Preview starts and deploys are paused. Before the minute
+before the restart it writes one line of where it is and what's next in the
+plan's Progress, then goes on working. A chat with no running turn is left alone; a
 turn that starts before the restart gets the same note first. In the last
 minute the note asks the AI to write it at once, and from the restart's time
 it says the workspace is restarting now: it never names a time that has
@@ -113,7 +117,11 @@ If the host cancels the restart, or the workspace is still running when the
 notice runs out (at most 3 minutes after the restart's time, while the banner
 says it is restarting now), the banner goes, everything paused opens again, the
 steps that were waiting start, and each AI that was told hears "the planned
-restart didn't happen; carry on."
+restart didn't happen; carry on." An AI still working hears it at once. One
+that ended its turn before the restart goes on by itself, once, with that
+note, as the person who sent the request, and the chat shows no interruption.
+A turn you stopped yourself stays stopped, and the note waits for your next
+message.
 
 ## What Colleague can do
 

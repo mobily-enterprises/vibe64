@@ -61,10 +61,17 @@ null or `{ code, message, restartAt }`; `status()`), and its pages read
 
 When a notice comes, every chat whose turn runs (Main chat and temporary
 chats in every open session) is steered with Vibe64's note through its own
-steer; a turn starting in the window gets the note first. The note asks for
-the plan before the minute before the restart, at once in that last minute, and
-from the restart's time says the workspace is restarting now: none of its words
-names a time that has passed. Helper turns are not chats and are never steered. Each notice has a durable record,
+steer; a turn starting in the window gets the note first. The note keeps the AI
+working: not to end its turn, nor stop or skip the commands, checks or
+subagents that run (the restart stops what still runs, and the resumed turn's
+note names it), to start no install or migration (a restart in their middle can
+leave them half done), that Saves, Updates, Preview starts and deploys are
+paused, and to write one line of where it is and what's next in the plan's
+Progress before the minute before the restart, at once in that last minute. It
+once asked to stop long commands and tell subagents to wrap up, and an AI
+stopped a plan check that had run 19 minutes and ended its turn (7 Dec 2026).
+From the restart's time it says the workspace is restarting now: none of its
+words names a time that has passed. Helper turns are not chats and are never steered. Each notice has a durable record,
 `<systemRoot>/planned-restarts/<id>.json` (the newest 20 kept): the chats told,
 the crucial operations and session commands (each command whole, on one line)
 running at the notice and at the editor's stop (written synchronously as
@@ -87,8 +94,14 @@ why. `GET
 for 30 minutes (`restarted: { id, restartedAt, reason, sessions, stopped }`,
 with `active`; a stopped command is `{ label: "the command", command,
 sessionName }`). Otherwise the restart did not
-happen: every told chat hears "Vibe64: the planned restart didn't happen; carry
-on.", and owed steps start.
+happen (cancelled, or the notice ran out first): every told chat hears
+"Vibe64: the planned restart didn't happen; carry on.", and owed steps start. A
+running turn is steered with it. A told chat whose turn has ended goes on once
+with it leading its follow-up, as the person it ran for (routing's
+`resumeAfterPlannedRestart` with `note`), with no interruption entry, outside
+the loop rule; one the person stopped, a goal's, an AI task's or one owing a
+step is not, and Main chat's next message carries the note instead
+(`not_happened_told` logs how many were told and carried on).
 
 The shell layout shows the amber banner (time, countdown, reason) while a
 notice is in force. From the restart's time until the notice expires, the

@@ -460,7 +460,14 @@ of a message or an error. It imports only Node and the run states
 (`agentRunStates.js`, which `sessionRecordRules.js` validates by), opens runs
 without following links, and counts a run over 4 MiB, which it does not read,
 as working with its start unknown, so a tool deciding whether a restart would
-interrupt a turn does not take it for ended. Evidence:
+interrupt a turn does not take it for ended. The same module's
+`readVibe64ActivePlans({ systemRoot })` lists each active session whose Main
+chat plan's Status is active, `{ projectSlug, sessionId, updatedAt }`, where
+`updatedAt` is what the plan view says (its update record's time, or when the
+plan was last saved without one; null when that record cannot be read). It
+reads only Status lines and times, through no link, none of a plan over the
+editor's 256 KiB plan limit, and remembers each file's answer until it changes
+(as many as the runs). Evidence:
 `tests/server/workingTurns.unit.test.js`.
 The session-data owner
 applies newer turn events to every listed session and refreshes on reconnect.

@@ -84,6 +84,7 @@ import { handActionOver } from "./assistantActHandoff.js";
 import { commandLineFailure } from "./commandFailure.js";
 import { rememberAfterPlanBase } from "./afterPlanBase.js";
 import { NO_CHECK_RUNNER, checkPlanItem } from "./planItemChecks.js";
+import { createPlanCheckRuns } from "./planCheckRuns.js";
 import { createAgentCommandRepeats, createTurnCommandRepeats } from "./agentCommandRepeats.js";
 import { commandDatabaseServerWatch } from "./agentCommandDatabaseServers.js";
 import { removeTree } from "@local/vibe64-execution/server/removeTree";
@@ -187,6 +188,8 @@ const commandServers = createSessionCommandServers({
  * @param {import("./types.js").HelperCommandGroup[]} [dependencies.helperCommandGroups] a host's own vibe64-helper groups
  * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] how the host runs checks, for plan check
  * @param {(sourceRoot: string) => Promise<object>} [dependencies.planCheckStack] the Stack's checks; tests give their own
+ * @param {(signal: AbortSignal) => Promise<unknown>} [dependencies.planCheckAnswerBy] when plan check answers that its
+ *   item's check goes on (planCheckRuns.js); tests give their own
  * @param {import("./agentCommandRepeats.js").NoteAgent} dependencies.noteAgent Vibe64's note to the running Main turn
  * @param {ReturnType<typeof createAgentCommandRepeats>} [dependencies.commandRepeats] each Main turn's repeated commands
  * @param {() => number} [dependencies.now] the clock a command's duration for its repeats is read from
@@ -215,6 +218,7 @@ function createAgentSessionCommandService({
   helperCommandGroups = NO_HELPER_COMMAND_GROUPS,
   checkRunner = NO_CHECK_RUNNER,
   planCheckStack,
+  planCheckAnswerBy,
   noteAgent,
   commandRepeats = createAgentCommandRepeats(),
   now = Date.now,
@@ -230,6 +234,7 @@ function createAgentSessionCommandService({
   });
   const sessionExecutions = new Map();
   const sessionRuns = createSessionCommandRuns();
+  const planChecks = createPlanCheckRuns(planCheckAnswerBy ? { answerBy: planCheckAnswerBy } : {});
 
   async function bindSession(sessionId = "", options = {}) {
     const { wrapperHostDir = "" } = options;
@@ -458,8 +463,18 @@ function createAgentSessionCommandService({
         refuseUnreadFields(fields, { operation: "plan check", fields: ["item"] });
         const session = { ...descriptor, ...await store.readSession(sessionId), id: sessionId, sessionId };
         const stack = planCheckStack ? { stack: planCheckStack } : {};
-        const checked = await checkPlanItem(context, session, input.item, { runner: checkRunner, ...stack });
-        await publishSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: "" } });
+        // The check goes on without its caller, which waits for it only until its answer time (planCheckRuns.js).
+        const checked = await planChecks.check({
+          key: `${store.paths(sessionId).sessionRoot}\0${input.item}`,
+          context,
+          item: input.item,
+          runner: checkRunner,
+          async start(runner) {
+            const ended = await checkPlanItem(context, session, input.item, { runner, ...stack });
+            await publishSessionChanged(sessionId, { reason: "work-plan-changed", payload: { planNotice: "" } });
+            return ended;
+          }
+        });
         return { ok: true, ...checked };
       }
       // A deep run's tick is Vibe64's proof: checked against the session's source and its agents' transcripts.

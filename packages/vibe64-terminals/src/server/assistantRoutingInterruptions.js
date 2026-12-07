@@ -397,30 +397,67 @@ function createAssistantRoutingInterruptions({
 
   /**
    * Why a chat the planned restart's notice told is not resumed after it, or "" when it is: the person stopped it, it
-   * is at work or owes a step (its own recovery has it), this server has sent it since (resumed already, or a new
-   * message), or it is a temporary chat's AI task or a Main chat goal's turn.
+   * is at work or owes a step (its own recovery has it), this server has sent it since the restart (resumed already,
+   * or a new message), or it is a temporary chat's AI task or a Main chat goal's turn. With no restart, every request
+   * is this server's: `restarted` false leaves that check out.
    */
-  async function notResumedAfterPlannedRestart(sessionId, context, state) {
+  async function notResumedAfterPlannedRestart(sessionId, context, state, { restarted = true } = {}) {
     if (!state) return "no-request";
     if (context.routingConversationTask) return "ai-task";
     if (state.stopped) return "stopped-by-person";
     if (state.status === "working" || owesStep(state)) return "working";
-    if ((state.serverRunId || "") === serverRun.id) return "sent-since-restart";
+    if (restarted && (state.serverRunId || "") === serverRun.id) return "sent-since-restart";
     const goal = context.routingConversationId ? null : (await records.currentGoal(sessionId, context))?.goal;
     return assistantGoalIsActive(goal) ? "goal" : "";
+  }
+
+  /**
+   * A told chat whose turn ended although the restart did not happen (the host cancelled it, or it came after the
+   * notice ran out): nothing restarts to resume it, so its request goes on now, in the same conversation and as the
+   * person it ran for, with `note` leading its follow-up. Nothing interrupted the turn, so it gets no interruption
+   * entry and the loop rule does not count it; a notice ends once, so it goes on once. A refused send waits for
+   * Continue, or, when another notice paused it, is owed until that one ends (oweRefusedStep).
+   * @returns {Promise<{ resumed: true } | { waiting: true } | { skipped: true, reason: string }>} what it did
+   */
+  async function carryOnAfterPlannedRestart(sessionId, context, state, note) {
+    const reason = await notResumedAfterPlannedRestart(sessionId, context, state, { restarted: false });
+    if (reason) return { skipped: true, reason };
+    await records.prepareFollowup(context, state, state.stage ?? null, { resumeNote: `[${note}]` });
+    state.status = "working";
+    delete state.error;
+    delete state.resumeAt;
+    await records.save(context, state);
+    try {
+      await delivery.deliver(sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
+      return { resumed: true };
+    } catch (error) {
+      if (await oweRefusedStep(context, state, error)) return { waiting: true };
+      state.status = "waiting";
+      state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
+      state.error = error.message;
+      await records.save(context, state);
+      return { waiting: true };
+    }
   }
 
   /**
    * A chat the planned restart's notice told, whose turn ended before the restart, as an AI does once it has written
    * where it is (serviceTurnRecovery.js): its request goes on once now, in the same conversation and as the person it
    * ran for, with the restart's note leading its resume, under the loop rule (decideResume), and its entry says the
-   * work carried on.
+   * work carried on. With `note`, the restart did not happen (plannedRestartSteering.js): the chat carries on with
+   * that note instead (carryOnAfterPlannedRestart).
+   * @param {string} sessionId
+   * @param {{ note?: string, conversationId?: string }} [options] the routing options, and the note
    * @returns {Promise<{ resumed: true } | { waiting: true } | { skipped: true, reason: string }>} what it did
    */
-  async function resumeAfterPlannedRestart(sessionId, options) {
+  async function resumeAfterPlannedRestart(sessionId, { note: notHappened = "", ...options } = {}) {
     let result;
     await exclusiveAfterWrites(sessionId, options, async context => {
       const state = await read(context.runtime.store, sessionId);
+      if (notHappened) {
+        result = await carryOnAfterPlannedRestart(sessionId, context, state, notHappened);
+        return;
+      }
       const note = await plannedRestart().resumeNote({ sessionId });
       const reason = note ? await notResumedAfterPlannedRestart(sessionId, context, state) : "not-restarted";
       if (reason) {

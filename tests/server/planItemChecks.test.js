@@ -46,7 +46,7 @@ function fakeRunner({ always = null } = {}) {
   };
 }
 
-async function world(t, tests, { runner = fakeRunner(), stack = NODE, onBase = [] } = {}) {
+async function world(t, tests, { runner = fakeRunner(), stack = NODE, onBase = [], answerBy, published } = {}) {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
   await publishPlanFixture(f.context, PLAN(tests));
   // The item's change and its test, not committed yet: the commit before the plan's changes has neither.
@@ -58,7 +58,10 @@ async function world(t, tests, { runner = fakeRunner(), stack = NODE, onBase = [
   // Junior implements the plan: the turn the plan commands run in.
   const saved = await readWorkPlan(f.context);
   await f.service.send("session-1", { messageId: "implement-1", message: "Implement the plan.", submissionKind: "send", planRevision: saved.revision }, f.context);
-  const { plan } = await planCommands(f, { checkRunner: runner, planCheckStack: async (root) => (typeof stack === "function" ? stack(root) : stack) });
+  const { plan } = await planCommands(f, {
+    checkRunner: runner, planCheckStack: async (root) => (typeof stack === "function" ? stack(root) : stack), planCheckAnswerBy: answerBy,
+    ...(published ? { publishSessionChanged: async () => published() } : {})
+  });
   const check = (item) => plan({ operation: "check", item });
   return { f, plan, check, runner };
 }
@@ -372,6 +375,82 @@ test("a check that passed on the same tree is never run again: its record comes 
   const first = await check(1);
   const again = await check(1);
   assert.deepEqual([again.already, again.check.runId, runner.runs.length], [true, first.check.runId, 2]);
+});
+
+/**
+ * A host runner whose runs wait at a gate until the test opens it: each run says its check's id when it starts
+ * (`onStarted`, as a host's check is created before it runs), and `reached` resolves once the first run has started.
+ */
+function gatedRunner() {
+  const inner = fakeRunner();
+  let open;
+  let reach;
+  const gate = new Promise((resolve) => { open = resolve; });
+  const reached = new Promise((resolve) => { reach = resolve; });
+  const started = [];
+  return {
+    runs: inner.runs, started, open, reached,
+    async runNamedFiles(request) {
+      started.push(`check-${started.length + 1}`);
+      request.onStarted?.(started.at(-1));
+      reach();
+      await gate;
+      return inner.runNamedFiles(request);
+    },
+    runWhole: inner.runWhole
+  };
+}
+/** Lets pending I/O callbacks and promise reactions run, a bounded number of event loop turns, never a timed wait. */
+async function settle(done, turns = 200) {
+  for (let turn = 0; turn < turns && !done(); turn += 1) await new Promise((resolve) => { setImmediate(resolve); });
+}
+
+test("a plan check answers by its deadline while its check goes on, naming the check it runs, and a repeat call gives that check's result", async (t) => {
+  // 7 Dec 2026: an item's check waited past an agent command's 30-minute limit, so the command was stopped with
+  // nothing to come back to. The call answers before the limit (the deadline is the test's own here), the check goes
+  // on and records its result, and the next call of the same item gives that result without running it again.
+  const runner = gatedRunner();
+  // The call's deadline, reached when the test says (a call that never asks for one has none to reach).
+  let deadline = () => {};
+  const answerBy = () => new Promise((resolve) => { deadline = resolve; });
+  let end;
+  const ended = new Promise((resolve) => { end = resolve; });
+  const { f, check } = await world(t, "`tests/form.test.js`", { runner, onBase: ["tests/form.test.js"], answerBy, published: () => end() });
+  let answered = null;
+  const first = check(1).then((answer) => { answered = answer; });
+  await runner.reached;
+  deadline();
+  await settle(() => answered);
+  runner.open();
+  await first;
+  assert.deepEqual(answered, {
+    ok: true,
+    item: 1,
+    running: true,
+    checks: ["check-1"],
+    message: "Item 1's check goes on (running check check-1). Run vibe64-helper plan check --item 1 again: it waits for that check and gives its result, and starts no second one."
+  });
+  // The check went on without its caller, ran red and green and recorded its result.
+  await ended;
+  assert.deepEqual((await readItemChecks(f.context)).map((record) => [record.item, record.passed]), [[1, true]]);
+  const again = await check(1);
+  assert.deepEqual([again.check.passed, again.check.runId, again.already, runner.started.length], [true, "run-1", undefined, 2],
+    "the repeat call gives the check's own result and runs nothing again");
+});
+
+test("a plan check of an item whose check is still going waits for that check, never starting a second one beside it", async (t) => {
+  // 7 Dec 2026: an agent started the same item's check again while the first still ran, and the two clashed on the
+  // session's test databases.
+  const runner = gatedRunner();
+  const { check } = await world(t, "`tests/form.test.js`", { runner, onBase: ["tests/form.test.js"], answerBy: () => new Promise(() => {}) });
+  const first = check(1);
+  await runner.reached;
+  const second = check(1);
+  runner.open();
+  const [one, two] = await Promise.all([first, second]);
+  assert.equal(one.check.passed, true, JSON.stringify(one));
+  assert.deepEqual(two, one, "the second call gives the running check's own result");
+  assert.deepEqual(runner.started, ["check-1", "check-2"], "one green run and one red run, of one check");
 });
 
 test("the host's check asks Vibe64 first: no whole Verification during Implementation, and no rerun of a passed named check", async (t) => {

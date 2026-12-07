@@ -282,12 +282,13 @@ createInterface({ input: process.stdin }).on('line', async line => {
   }
   record(frame);
   emit(frame);
-  if (text.includes('APP-TOOLS') && (!text.includes('Keep working') || text.includes('Continue the authorised work'))) {
+  // The person's "Keep working on …" keeps a turn going; Vibe64's planned restart note, which says "Keep working:", does not.
+  if (text.includes('APP-TOOLS') && (!text.includes('Keep working on') || text.includes('Continue the authorised work'))) {
     toolTurns.set(frame.uuid + '-search', text);
     applicationTool('assistant_action_search', frame.uuid + '-search', {});
     return;
   }
-  if (text.includes('Keep working')) {
+  if (text.includes('Keep working on')) {
     emit({ type: 'stream_event', event: { type: 'message_start', message: { id: frame.uuid + '-reply' } } });
     return;
   }

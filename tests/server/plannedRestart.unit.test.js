@@ -46,6 +46,12 @@ async function withNoticeFolder(run) {
   }
 }
 
+// What every planned restart note asks of the AI, whatever the time.
+const KEEP_WORKING = "Keep working: don't end your turn, and don't stop or skip commands, checks or subagents that " +
+  "are running. Whatever still runs at the restart is stopped, and Vibe64 resumes your turn afterwards, naming what " +
+  "was stopped. Don't start installs or migrations: a restart in their middle can leave them half done. Saves, " +
+  "Updates, Preview starts and deploys are paused.";
+
 const clock = (startMs) => {
   const state = { ms: startMs };
   return { now: () => state.ms, set: ms => { state.ms = ms; } };
@@ -112,7 +118,7 @@ test("while a notice is in force every crucial operation is refused naming the r
       assert.throws(() => reader.beginCrucial(operation), { code: PLANNED_RESTART_REFUSAL_CODE });
     }
     assert.equal(reader.refusal({ operation: "backup", label: "A backup" }).message.startsWith("A backup is paused"), true);
-    assert.match(reader.warning(), /^Vibe64: this workspace restarts at 07:40 UTC \(in 5 minutes\)\..*Before 07:39 UTC, write where you are/u);
+    assert.match(reader.warning(), /^Vibe64: this workspace restarts at 07:40 UTC \(in 5 minutes\)\..*Before 07:39 UTC, write one line in your plan's Progress/u);
 
     time.set(Date.parse(NOTICE.expiresAt));
     for (const operation of Object.keys(CRUCIAL_OPERATIONS)) assert.equal(reader.refusal({ operation }), null, operation);
@@ -138,10 +144,8 @@ test("in the restart's last minute the AI's note names no passed time, and from 
     await reader.start();
     assert.equal(reader.refusal({ operation: "save" }).message,
       "Save is paused: this workspace restarts at 07:40 UTC. Try again after the restart.");
-    assert.equal(reader.warning(), "Vibe64: this workspace restarts at 07:40 UTC (in under a minute). Everything running " +
-      "then stops, including your commands and subagents. Don't start new subagents, tests, builds, installs or " +
-      "migrations. Saves, Updates, Preview starts and deploys are paused. Let short commands finish; stop long ones at " +
-      "a safe point and tell your subagents to wrap up. Write where you are and what's next in your plan now.");
+    assert.equal(reader.warning(), "Vibe64: this workspace restarts at 07:40 UTC (in under a minute). " + KEEP_WORKING +
+      " Write one line in your plan's Progress now: where you are and what's next. Then go on working.");
 
     for (const ms of [RESTART_AT, Date.parse(NOTICE.expiresAt) - 1]) {
       time.set(ms);
@@ -150,12 +154,38 @@ test("in the restart's last minute the AI's note names no passed time, and from 
       assert.equal(refused.restartAt, NOTICE.restartAt);
       assert.equal(reader.refusal({ operation: "plan-handoff", after: "It starts by itself after the restart." }).message,
         "Handing the plan to Senior is paused: this workspace is restarting now. It starts by itself after the restart.");
-      assert.equal(reader.warning(), "Vibe64: this workspace is restarting now. Everything running stops, including " +
-        "your commands and subagents. Don't start new subagents, tests, builds, installs or migrations. Saves, Updates, " +
-        "Preview starts and deploys are paused. Stop at a safe point and write where you are and what's next in your " +
-        "plan now.");
+      assert.equal(reader.warning(), "Vibe64: this workspace is restarting now. " + KEEP_WORKING +
+        " Write one line in your plan's Progress now: where you are and what's next. Then go on working.");
     }
     await reader.stop();
+  });
+});
+
+// A note that said "stop long ones at a safe point and tell your subagents to wrap up" made an AI stop a plan check
+// that had run 19 minutes and end its turn, 2 minutes before the restart; its turn was resumed afterwards, but the
+// check's work was thrown away (7 Dec 2026). The note now keeps the AI working: the restart stops what still runs, and
+// the resumed turn is told what that was. It holds only what a restart in its middle would leave half done.
+test("the AI's note keeps it working through the window and asks for one line of Progress, never to stop or wrap up", async () => {
+  await withNoticeFolder(async ({ noticeFile, recordsRoot }) => {
+    await writeFile(noticeFile, JSON.stringify(NOTICE));
+    const time = clock(RESTART_AT - 4 * 60_000);
+    const reader = createPlannedRestart({ noticeFile, recordsRoot, now: time.now, bootId: () => BOOT, pollMs: 0 });
+    await reader.start();
+    try {
+      assert.equal(reader.warning(), "Vibe64: this workspace restarts at 07:40 UTC (in 4 minutes). " + KEEP_WORKING +
+        " Before 07:39 UTC, write one line in your plan's Progress: where you are and what's next. Then go on working.");
+      for (const ms of [RESTART_AT - 4 * 60_000, RESTART_AT - 30_000, RESTART_AT]) {
+        time.set(ms);
+        const note = reader.warning();
+        assert.match(note, /Keep working: don't end your turn, and don't stop or skip commands, checks or subagents that are running\./u);
+        assert.match(note, /Vibe64 resumes your turn afterwards, naming what was stopped\./u);
+        assert.match(note, /Don't start installs or migrations: a restart in their middle can leave them half done\./u);
+        assert.match(note, /write one line in your plan's Progress/iu);
+        assert.doesNotMatch(note, /stop long|wrap up|safe point|Don't start new subagents|tests, builds/iu);
+      }
+    } finally {
+      await reader.stop();
+    }
   });
 });
 
