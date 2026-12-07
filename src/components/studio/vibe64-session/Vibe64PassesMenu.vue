@@ -61,7 +61,7 @@
               density="compact"
               :disabled="!runnable.length"
               :indeterminate="selected.length > 0 && !allSelected"
-              :model-value="allSelected"
+              :model-value="selected.length > 0"
               @update:model-value="toggleAll()"
             />
             <span class="text-label-large vibe64-passes__count" role="status">
@@ -145,8 +145,8 @@
         </template>
       </div>
     </v-card>
-    <!-- Run asks one thing: since each pass last ran (the default), or the full codebase. -->
-    <v-dialog v-model="choosing" max-width="400">
+    <!-- Run asks one thing: since each pass last ran (the default), or the full codebase. Named for what it runs. -->
+    <v-dialog v-model="choosing" :aria-label="runTitle" max-width="400">
       <v-card :title="runTitle" :subtitle="runSubtitle" rounded="lg">
         <v-card-text class="pt-2">
           <v-radio-group v-model="scope" class="vibe64-passes__scope" density="compact" hide-details>
@@ -281,7 +281,11 @@ async function runChosen() {
   if (passRun) await start(pass, passRun);
 }
 
-/** The bar's tick, as a mail list's: with anything selected it clears the selection, otherwise it selects every pass. */
+/**
+ * The bar's tick, as a mail list's: with anything selected it clears the selection, otherwise it selects every pass.
+ * It is ticked while anything is selected (with some, it shows its dash), so each click flips it as the browser's
+ * checkbox flips; ticked only with all selected, clearing some left the native box ticked and the next click lost.
+ */
 function toggleAll() {
   selected.value = selected.value.length ? [] : [...runnable.value];
 }

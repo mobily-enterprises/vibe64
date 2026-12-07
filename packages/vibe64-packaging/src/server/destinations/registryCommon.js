@@ -138,24 +138,40 @@ async function readCredentialText(file, label) {
   return value;
 }
 
+const REDIRECTS = 10;
+
+/**
+ * One request, its failure naming the host it could not reach. `sameOrigin` follows only redirects within the
+ * address's own origin and answers a redirect elsewhere as it came (7 Dec 2026: a Python index sends a project it
+ * lacks to public PyPI, whose files were then read as the index's own).
+ */
 async function httpRequest(url, options = {}) {
-  const { method = "GET", headers = {}, body, accept = "application/json", timeoutMs = HTTP_TIMEOUT_MS } = options;
-  let response;
-  try {
-    response = await fetch(url, {
-      method,
-      headers: { accept, "user-agent": "vibe64-publish", ...headers },
-      body,
-      redirect: "follow",
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-  } catch (error) {
-    throw publishError(
-      "VIBE64_PUBLISH_REGISTRY_UNREACHABLE",
-      `Could not reach ${new URL(url).host}: ${error?.cause?.code || error?.name || "network error"}.`
-    );
+  const { method = "GET", headers = {}, body, accept = "application/json", timeoutMs = HTTP_TIMEOUT_MS, sameOrigin = false } = options;
+  const signal = AbortSignal.timeout(timeoutMs);
+  let address = new URL(url);
+  for (let redirects = 0; ; redirects += 1) {
+    let response;
+    try {
+      response = await fetch(address, {
+        method,
+        headers: { accept, "user-agent": "vibe64-publish", ...headers },
+        body,
+        redirect: sameOrigin ? "manual" : "follow",
+        signal
+      });
+    } catch (error) {
+      throw publishError(
+        "VIBE64_PUBLISH_REGISTRY_UNREACHABLE",
+        `Could not reach ${address.host}: ${error?.cause?.code || error?.name || "network error"}.`
+      );
+    }
+    const location = sameOrigin && response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
+    if (!location) return response;
+    const next = new URL(location, address);
+    if (next.origin !== address.origin || redirects >= REDIRECTS) return response;
+    await response.body?.cancel();
+    address = next;
   }
-  return response;
 }
 
 async function httpJson(url, options = {}) {

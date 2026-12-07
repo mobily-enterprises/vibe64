@@ -147,11 +147,16 @@ function indexFiles(response) {
   return files;
 }
 
+/**
+ * The files the index itself lists for a project: only its own origin is read, so a project it sends elsewhere (to
+ * its fallback, public PyPI) has none here.
+ */
 async function readIndex({ index, project }) {
   const response = await httpJson(new URL(`${normalizeProjectName(project)}/`, index).href, {
-    accept: `${SIMPLE_JSON}, text/html;q=0.1`
+    accept: `${SIMPLE_JSON}, text/html;q=0.1`,
+    sameOrigin: true
   });
-  if (response.status === 404) return [];
+  if (response.status === 404 || (response.status >= 300 && response.status < 400)) return [];
   if (!response.ok) throw publishError("VIBE64_PUBLISH_PYPI_INDEX_FAILED", `The Python index answered ${response.status} for ${project}.`);
   return indexFiles(response);
 }

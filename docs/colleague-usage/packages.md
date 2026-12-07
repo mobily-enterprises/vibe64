@@ -148,7 +148,9 @@ Package registries Vibe64 releases to:
   earlier version (npm versions cannot be replaced).
 - **PyPI** (or TestPyPI): a `python-dist` package's sdist and wheel pass
   `twine check` first. Versions use PyPI's spelling, so `1.5.0-rc.1` is
-  published as `1.5.0rc1`. Vibe64 installs twine once, into its private
+  published as `1.5.0rc1`. Vibe64 reads only the index you give: a project the
+  index sends elsewhere (a private index's fallback to public PyPI) counts as
+  not published there. Vibe64 installs twine once, into its private
   folder, when it sets up the Python publishing tools. Undo means yanking the release on pypi.org, which
   Vibe64 links to; a file name can never be reused.
 - **GitHub Releases**: the built files are attached to the release of the tag

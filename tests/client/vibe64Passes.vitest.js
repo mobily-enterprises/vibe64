@@ -1,5 +1,12 @@
+import path from "node:path";
+import { readFileSync } from "node:fs";
+import * as Vue from "vue";
 import { createRenderer, nextTick, ref, ssrContextKey } from "vue";
+import { compileScript, compileTemplate, parse } from "@vue/compiler-sfc";
+import { transformSync } from "esbuild";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as AssistantFinishing from "@local/vibe64-runtime/shared/assistantFinishing";
+import * as PassesComposable from "../../src/composables/useVibe64Passes.js";
 
 const mocks = vi.hoisted(() => ({ resource: null }));
 vi.mock("@jskit-ai/http-web/client/composables/useEndpointResource", () => ({ useEndpointResource: (options) => {
@@ -341,4 +348,109 @@ it("a suggestion offers one Run, since the pass last completed or the full codeb
   expect(mount(Vibe64PassSuggestion, { passes: state, pass: since }).usualRun.id).toBe("since-last");
   expect(state.order.value, "a read without Genesis's order keeps its list order, without the Visual identity, run only when named")
     .toEqual(GENESIS_PASSES.filter(({ id }) => id !== "identity-pass").map(({ id }) => id));
+});
+
+// The menu as its template renders it, on a renderer that, as the browser's, sets an element's property only when the
+// rendered value changes. Vuetify's widgets are stand-ins; the checkbox keeps Vuetify 4's own rule: a click toggles the
+// native tick, and the new value is emitted only when it differs from model-value (VSelectionControl's onInput,
+// proxiedModel's setter), so a model-value a click leaves unchanged leaves the native tick wrong.
+function renderedMenu(state) {
+  const filename = path.resolve("src/components/studio/vibe64-session/Vibe64PassesMenu.vue");
+  const descriptor = parse(readFileSync(filename, "utf8"), { filename }).descriptor;
+  const script = compileScript(descriptor, { id: "passes-menu" });
+  const compiled = compileTemplate({ source: descriptor.template.content, filename, id: "passes-menu",
+    compilerOptions: { bindingMetadata: script.bindings } });
+  expect(compiled.errors).toEqual([]);
+  const slotOnly = { inheritAttrs: false, setup: (_props, { slots }) => () => slots.default?.() };
+  const imports = { vue: Vue, vuetify: { useDisplay: () => ({ xs: ref(false) }) }, "vuetify/components": { VBottomSheet: slotOnly, VMenu: slotOnly },
+    "@local/vibe64-runtime/shared/assistantFinishing": AssistantFinishing, "@/composables/useVibe64Passes.js": PassesComposable };
+  const module = { exports: {} };
+  new Function("require", "module", "exports", transformSync(script.content, { format: "cjs" }).code)((name) => imports[name], module, module.exports);
+  const template = { exports: {} };
+  new Function("require", "module", "exports", transformSync(compiled.code, { format: "cjs" }).code)(() => Vue, template, template.exports);
+  const component = { ...module.exports.default, render: template.exports.render };
+  const renderer = Vue.createRenderer({
+    createElement: (tag) => ({ tag, props: {}, children: [] }),
+    createText: (text) => ({ text, props: {}, children: [] }), createComment: (text) => ({ comment: text, props: {}, children: [] }),
+    insert(node, parent, anchor) {
+      if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1);
+      node.parent = parent;
+      const at = anchor ? parent.children.indexOf(anchor) : -1;
+      parent.children.splice(at < 0 ? parent.children.length : at, 0, node);
+    },
+    remove(node) { node.parent?.children.splice(node.parent.children.indexOf(node), 1); node.parent = null; },
+    parentNode: (node) => node.parent, nextSibling: (node) => node.parent?.children[node.parent.children.indexOf(node) + 1],
+    patchProp(node, key, _old, value) { node.props[key] = value; },
+    setElementText(node, text) { node.text = text; node.children = []; }, setText(node, text) { node.text = text; }
+  });
+  // Every slot, such as a radio's label, renders in its widget.
+  const widget = { setup: (_props, { attrs, slots }) => () => Vue.h("div", attrs, Object.values(slots).flatMap((slot) => slot())) };
+  const checkbox = { props: ["modelValue", "indeterminate"], emits: ["update:modelValue"], setup: (props, { attrs, emit }) => () => Vue.h("input", {
+    "aria-label": attrs["aria-label"], checked: props.modelValue === true, indeterminate: props.indeterminate,
+    onChange: (event) => { if (event.target.checked !== props.modelValue) emit("update:modelValue", event.target.checked); }
+  }) };
+  // Vuetify's dialog: role dialog and its own attributes, such as its name, on the same element.
+  const dialog = { props: ["modelValue"], setup: (props, { attrs, slots }) => () => Vue.h("div", { ...attrs, role: "dialog" }, props.modelValue ? slots.default?.() : []) };
+  const root = { props: {}, children: [] };
+  const app = renderer.createApp({ render: () => Vue.h(component, { passes: state }) });
+  for (const tag of ["v-btn", "v-card", "v-card-text", "v-card-actions", "v-alert", "v-skeleton-loader", "v-spacer", "v-radio-group", "v-radio"]) {
+    app.component(tag, widget);
+  }
+  app.component("VCheckboxBtn", checkbox);
+  app.component("VDialog", dialog);
+  app.directive("pending", {});
+  app.mount(root);
+  apps.push(app);
+  const all = (node) => [node, ...node.children.flatMap(all)];
+  const text = (node) => all(node).map((each) => each.text || "").join("").trim();
+  const find = (match) => all(root).find(match);
+  return {
+    find,
+    text,
+    count: () => text(find((node) => node.props.class === "text-label-large vibe64-passes__count")),
+    // A click on a native checkbox: the browser toggles its tick, then tells the page.
+    async click(input) {
+      input.props.checked = !input.props.checked;
+      input.props.onChange({ target: input.props });
+      await nextTick();
+    }
+  };
+}
+
+// The nightly @passes-menu (run 47724961321, public ebcf306c): with passes selected, the bar's tick cleared them, and the
+// next click read "Select passes to run" again. The tick showed all selected only, so clearing left its model-value false,
+// the native tick stayed ticked, and the next click unticked it without a change to emit.
+it("each click of the bar's tick flips it, as the browser's checkbox flips: from some selected it clears them, then selects all", async () => {
+  const { state } = passes();
+  const menu = renderedMenu(state);
+  await nextTick();
+  const tick = menu.find((node) => node.tag === "input" && node.props["aria-label"] === "Select all passes");
+  const line = (title) => menu.find((node) => node.props.class === "vibe64-passes__line" && menu.text(node).startsWith(title));
+  line("Review").props.onClick();
+  await nextTick();
+  expect(menu.count()).toBe("1 selected");
+  await menu.click(tick);
+  expect(menu.count(), "with some selected, the tick clears them").toBe("Select passes to run");
+  expect(tick.props.checked, "and shows no tick").toBe(false);
+  await menu.click(tick);
+  expect(menu.count(), "the next click selects every pass that runs with others").toBe(`${GENESIS_MASTER_PASS.passes.length} selected`);
+  expect(tick.props.checked).toBe(true);
+  await menu.click(tick);
+  expect(menu.count()).toBe("Select passes to run");
+  expect(tick.props.checked).toBe(false);
+});
+
+// The nightly @passes (run 47724961321): Run's dialog showed "Run Quality pass" as its title but had no name, so a screen
+// reader, and getByRole("dialog", { name }), could not tell it from any other dialog.
+it("Run's dialog is named for what it runs", async () => {
+  const { state } = passes();
+  const menu = renderedMenu(state);
+  await nextTick();
+  menu.find((node) => node.props.class === "vibe64-passes__line" && menu.text(node).startsWith("Quality pass")).props.onClick();
+  await nextTick();
+  menu.find((node) => node.tag === "div" && node.props.color === "primary" && menu.text(node) === "Run").props.onClick({ stopPropagation() {} });
+  await nextTick();
+  const dialog = menu.find((node) => node.props.role === "dialog");
+  expect(menu.text(dialog)).toContain("Since it last ran");
+  expect(dialog.props["aria-label"]).toBe("Run Quality pass");
 });

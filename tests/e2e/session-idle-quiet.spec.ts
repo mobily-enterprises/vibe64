@@ -11,11 +11,64 @@ const MAX_IDLE_LAYOUT_COUNT = 5;
 const MAX_IDLE_TASK_SECONDS = 0.25;
 
 type Metrics = Record<string, number>;
+type Window = typeof window & { __idle?: { recording: boolean, mutations: Record<string, number>, timers: Record<string, number> } };
+
+/**
+ * Records what the page does while it should be idle, so a failure names it: each DOM change by its kind and target,
+ * and each timer or animation frame callback that ran, by the code it ran.
+ */
+function recordIdleWork() {
+  const page = window as Window;
+  const seen = page.__idle = { recording: false, mutations: {}, timers: {} };
+  const named = (node: Node | null) => {
+    const element = node?.nodeType === 1 ? node as Element : node?.parentElement;
+    if (!element) return "?";
+    const classes = String(element.getAttribute("class") || "").split(/\s+/u).filter(Boolean).slice(0, 2).join(".");
+    return `${element.tagName.toLowerCase()}${classes ? `.${classes}` : ""}`;
+  };
+  const count = (into: Record<string, number>, key: string) => {
+    if (seen.recording) into[key] = (into[key] || 0) + 1;
+  };
+  new MutationObserver(list => {
+    for (const change of list) count(seen.mutations, `${change.type}${change.attributeName ? `:${change.attributeName}` : ""} ${named(change.target)}`);
+  }).observe(document, { subtree: true, attributes: true, childList: true, characterData: true });
+  for (const api of ["setTimeout", "setInterval", "requestAnimationFrame"] as const) {
+    const original = page[api] as (...args: unknown[]) => number;
+    (page as unknown as Record<string, unknown>)[api] = function (callback: unknown, ...rest: unknown[]) {
+      if (typeof callback !== "function") return original.call(this, callback, ...rest);
+      const key = `${api}(${api === "requestAnimationFrame" ? "" : rest[0] ?? 0}) ${String(callback).replace(/\s+/gu, " ").slice(0, 80)}`;
+      return original.call(this, function (this: unknown, ...args: unknown[]) {
+        count(seen.timers, key);
+        return (callback as (...a: unknown[]) => unknown).apply(this, args);
+      }, ...rest);
+    };
+  }
+}
+
+/** The page's recorded idle work and its running animations, each with its target and the properties it animates. */
+function idleWork() {
+  const seen = (window as Window).__idle!;
+  seen.recording = false;
+  const top = (counts: Record<string, number>) => Object.entries(counts).sort((one, other) => other[1] - one[1]).slice(0, 15);
+  return {
+    mutations: top(seen.mutations),
+    timers: top(seen.timers),
+    animations: document.getAnimations().filter(animation => animation.playState === "running").map(animation => {
+      const effect = animation.effect as KeyframeEffect | null;
+      const target = effect?.target as Element | null;
+      const properties = [...new Set((effect?.getKeyframes() || []).flatMap(frame => Object.keys(frame))
+        .filter(key => !["offset", "computedOffset", "easing", "composite"].includes(key)))];
+      const name = (animation as CSSAnimation).animationName || (animation as CSSTransition).transitionProperty || animation.constructor.name;
+      return `${name} on ${target?.tagName.toLowerCase()}.${String(target?.getAttribute("class") || "").split(/\s+/u).slice(0, 2).join(".")} [${properties}]`;
+    })
+  };
+}
 
 test.describe("an idle session keeps the main thread quiet", () => {
   test.use({ viewport: { width: 1280, height: 900 }, contextOptions: { reducedMotion: "no-preference" } });
 
   test("the avatar animates without restyling, relaying out or busying the main thread", async ({ page }) => {
+    await page.addInitScript(recordIdleWork);
     await mockDirectChatSession(page);
     await page.goto(`${BASE_URL}${DEVELOPMENT_PATH}?session=${directChatSessionId}`);
     await expect(page.locator(".merc-avatar:visible").first()).toBeVisible();
@@ -32,10 +85,12 @@ test.describe("an idle session keeps the main thread quiet", () => {
       await cdp.send("Performance.enable");
       const read = async (): Promise<Metrics> => Object.fromEntries(
         (await cdp.send("Performance.getMetrics")).metrics.map(({ name, value }) => [name, value]));
+      await page.evaluate(() => { (window as Window).__idle!.recording = true; });
       const before = await read();
       // jskit-test: fixed-wait - the measurement is what the page does while nothing happens, so only time passing shows it
       await page.waitForTimeout(IDLE_MS);
       const after = await read();
+      const work = await page.evaluate(idleWork);
       const delta = (name: string) => (after[name] ?? 0) - (before[name] ?? 0);
       const idle = {
         idleMs: IDLE_MS,
@@ -48,10 +103,13 @@ test.describe("an idle session keeps the main thread quiet", () => {
         scriptSeconds: delta("ScriptDuration")
       };
       console.log(`IDLE_METRICS ${JSON.stringify(idle)}`);
+      // What the page did meanwhile, named in each failure: its DOM changes, timers and animations.
+      const what = `\n${JSON.stringify(work, null, 2)}`;
+      console.log(`IDLE_WORK ${JSON.stringify(work)}`);
 
-      expect.soft(idle.recalcStyleCount, "style recalculations while idle").toBeLessThanOrEqual(MAX_IDLE_RECALC_STYLE_COUNT);
-      expect.soft(idle.layoutCount, "layouts while idle").toBeLessThanOrEqual(MAX_IDLE_LAYOUT_COUNT);
-      expect.soft(idle.taskSeconds, "main-thread task seconds while idle").toBeLessThanOrEqual(MAX_IDLE_TASK_SECONDS);
+      expect.soft(idle.recalcStyleCount, `style recalculations while idle${what}`).toBeLessThanOrEqual(MAX_IDLE_RECALC_STYLE_COUNT);
+      expect.soft(idle.layoutCount, `layouts while idle${what}`).toBeLessThanOrEqual(MAX_IDLE_LAYOUT_COUNT);
+      expect.soft(idle.taskSeconds, `main-thread task seconds while idle${what}`).toBeLessThanOrEqual(MAX_IDLE_TASK_SECONDS);
     } finally {
       await cdp.detach();
     }
