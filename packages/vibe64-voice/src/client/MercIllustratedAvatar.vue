@@ -1,4 +1,5 @@
 <script setup>
+import { computed } from "vue";
 import { useVoiceAvatar } from "@jskit-ai/assistant-voice/client";
 import { mercAvatar } from "../theme/palettes.js";
 
@@ -21,14 +22,17 @@ const props = defineProps({
   }
 });
 
-const { blinking, activeExpression, idleGesture, expression, visibleMouthPose } = useVoiceAvatar(props);
+const { blinking, activeExpression, idleGesture, expression, visibleMouthPose, reducedMotion } = useVoiceAvatar(props);
+// While idle the face's life (blinks, glances, nods, smiles) is CSS's own cycle on its layers (mercAvatarMotion.css):
+// nothing here then reads the timed expression, so nothing in the page changes between them.
+const idleCycle = computed(() => expression.value === "idle" && !props.still && !reducedMotion.value);
 </script>
 
 <template>
   <div
     aria-label="Illustrated AI avatar of Merc"
     class="merc-avatar"
-    :class="[
+    :class="idleCycle ? ['merc-avatar--idle', 'merc-avatar--idle-cycle', 'merc-avatar--mouth-soft-smile'] : [
       `merc-avatar--${expression}`,
       `merc-avatar--mouth-${visibleMouthPose}`,
       idleGesture ? `merc-avatar--gesture-${idleGesture}` : '',
@@ -107,7 +111,7 @@ const { blinking, activeExpression, idleGesture, expression, visibleMouthPose } 
             />
           </svg>
         </div>
-        <div class="merc-avatar__layer merc-avatar__layer-eyes" :class="{ 'merc-avatar__layer-eyes--closed': blinking }" style="transform-origin: 50% 41.25%">
+        <div class="merc-avatar__layer merc-avatar__layer-eyes" :class="{ 'merc-avatar__layer-eyes--closed': !idleCycle && blinking }" style="transform-origin: 50% 41.25%">
           <svg class="merc-avatar__art" viewBox="0 0 320 320" aria-hidden="true" focusable="false">
             <ellipse
               class="merc-avatar__eye-white"
@@ -117,27 +121,29 @@ const { blinking, activeExpression, idleGesture, expression, visibleMouthPose } 
               ry="11"
             />
           </svg>
-          <div class="merc-avatar__layer merc-avatar__layer-gaze" style="transform-origin: 0 0">
-            <svg class="merc-avatar__art" viewBox="0 0 320 320" aria-hidden="true" focusable="false">
-              <circle
-                class="merc-avatar__iris"
-                cx="132"
-                cy="132"
-                r="7.5"
-              />
-              <circle
-                class="merc-avatar__pupil"
-                cx="133"
-                cy="132"
-                r="3.6"
-              />
-              <circle
-                class="merc-avatar__eye-light"
-                cx="135"
-                cy="128"
-                r="1.8"
-              />
-            </svg>
+          <div class="merc-avatar__layer merc-avatar__layer-glance" style="transform-origin: 0 0">
+            <div class="merc-avatar__layer merc-avatar__layer-gaze" style="transform-origin: 0 0">
+              <svg class="merc-avatar__art" viewBox="0 0 320 320" aria-hidden="true" focusable="false">
+                <circle
+                  class="merc-avatar__iris"
+                  cx="132"
+                  cy="132"
+                  r="7.5"
+                />
+                <circle
+                  class="merc-avatar__pupil"
+                  cx="133"
+                  cy="132"
+                  r="3.6"
+                />
+                <circle
+                  class="merc-avatar__eye-light"
+                  cx="135"
+                  cy="128"
+                  r="1.8"
+                />
+              </svg>
+            </div>
           </div>
           <svg class="merc-avatar__art" viewBox="0 0 320 320" aria-hidden="true" focusable="false">
             <ellipse
@@ -148,27 +154,29 @@ const { blinking, activeExpression, idleGesture, expression, visibleMouthPose } 
               ry="11"
             />
           </svg>
-          <div class="merc-avatar__layer merc-avatar__layer-gaze" style="transform-origin: 0 0">
-            <svg class="merc-avatar__art" viewBox="0 0 320 320" aria-hidden="true" focusable="false">
-              <circle
-                class="merc-avatar__iris"
-                cx="188"
-                cy="132"
-                r="7.5"
-              />
-              <circle
-                class="merc-avatar__pupil"
-                cx="187"
-                cy="132"
-                r="3.6"
-              />
-              <circle
-                class="merc-avatar__eye-light"
-                cx="190"
-                cy="128"
-                r="1.8"
-              />
-            </svg>
+          <div class="merc-avatar__layer merc-avatar__layer-glance" style="transform-origin: 0 0">
+            <div class="merc-avatar__layer merc-avatar__layer-gaze" style="transform-origin: 0 0">
+              <svg class="merc-avatar__art" viewBox="0 0 320 320" aria-hidden="true" focusable="false">
+                <circle
+                  class="merc-avatar__iris"
+                  cx="188"
+                  cy="132"
+                  r="7.5"
+                />
+                <circle
+                  class="merc-avatar__pupil"
+                  cx="187"
+                  cy="132"
+                  r="3.6"
+                />
+                <circle
+                  class="merc-avatar__eye-light"
+                  cx="190"
+                  cy="128"
+                  r="1.8"
+                />
+              </svg>
+            </div>
           </div>
         </div>
         <svg class="merc-avatar__art" viewBox="0 0 320 320" aria-hidden="true" focusable="false">
@@ -192,36 +200,70 @@ const { blinking, activeExpression, idleGesture, expression, visibleMouthPose } 
           />
         </svg>
         <div class="merc-avatar__layer merc-avatar__layer-mouth" style="transform-origin: 50% 60.63%">
-          <svg class="merc-avatar__art" viewBox="0 0 320 320" aria-hidden="true" focusable="false">
-            <g>
-              <g class="merc-avatar__mouth">
-                <g v-if="visibleMouthPose === 'smile'" class="merc-avatar__mouth-pose">
-                  <path class="merc-avatar__mouth-inside" d="M132 183q28 24 56 0c-4 20-16 29-28 29s-24-9-28-29Z" />
-                  <path class="merc-avatar__teeth" d="M137 185q23 14 46 0c-4 9-13 13-23 13s-19-4-23-13Z" />
+          <template v-if="idleCycle">
+            <div class="merc-avatar__layer merc-avatar__layer-idle-mouth merc-avatar__layer-idle-mouth--soft" style="transform-origin: 50% 60.63%">
+              <svg class="merc-avatar__art" viewBox="0 0 320 320" aria-hidden="true" focusable="false">
+                <g>
+                  <g class="merc-avatar__mouth">
+                    <path class="merc-avatar__lip" d="M141 191q19 3 38 0" />
+                  </g>
                 </g>
-                <g v-else-if="visibleMouthPose === 'wide'" class="merc-avatar__mouth-pose">
-                  <path class="merc-avatar__mouth-inside" d="M130 185q30-13 60 0-5 25-30 25t-30-25Z" />
-                  <path class="merc-avatar__teeth" d="M135 186q25-8 50 0-8 8-25 8t-25-8Z" />
+              </svg>
+            </div>
+            <div class="merc-avatar__layer merc-avatar__layer-idle-mouth merc-avatar__layer-idle-mouth--warm" style="transform-origin: 50% 60.63%">
+              <svg class="merc-avatar__art" viewBox="0 0 320 320" aria-hidden="true" focusable="false">
+                <g>
+                  <g class="merc-avatar__mouth">
+                    <path class="merc-avatar__lip" d="M140 190q20 7 40 0" />
+                  </g>
                 </g>
-                <g v-else-if="visibleMouthPose === 'open'" class="merc-avatar__mouth-pose">
-                  <ellipse class="merc-avatar__mouth-inside" cx="160" cy="194" rx="19" ry="25" />
-                  <path class="merc-avatar__tongue" d="M145 207q15-11 30 0-5 10-15 10t-15-10Z" />
+              </svg>
+            </div>
+            <div class="merc-avatar__layer merc-avatar__layer-idle-mouth merc-avatar__layer-idle-mouth--smile" style="transform-origin: 50% 60.63%">
+              <svg class="merc-avatar__art" viewBox="0 0 320 320" aria-hidden="true" focusable="false">
+                <g>
+                  <g class="merc-avatar__mouth">
+                    <g class="merc-avatar__mouth-pose">
+                      <path class="merc-avatar__mouth-inside" d="M132 183q28 24 56 0c-4 20-16 29-28 29s-24-9-28-29Z" />
+                      <path class="merc-avatar__teeth" d="M137 185q23 14 46 0c-4 9-13 13-23 13s-19-4-23-13Z" />
+                    </g>
+                  </g>
                 </g>
-                <g v-else-if="visibleMouthPose === 'round'" class="merc-avatar__mouth-pose">
-                  <ellipse class="merc-avatar__mouth-inside" cx="160" cy="193" rx="12" ry="18" />
-                  <ellipse class="merc-avatar__lip-light" cx="160" cy="193" rx="16" ry="22" />
+              </svg>
+            </div>
+          </template>
+          <template v-else>
+            <svg class="merc-avatar__art" viewBox="0 0 320 320" aria-hidden="true" focusable="false">
+              <g>
+                <g class="merc-avatar__mouth">
+                  <g v-if="visibleMouthPose === 'smile'" class="merc-avatar__mouth-pose">
+                    <path class="merc-avatar__mouth-inside" d="M132 183q28 24 56 0c-4 20-16 29-28 29s-24-9-28-29Z" />
+                    <path class="merc-avatar__teeth" d="M137 185q23 14 46 0c-4 9-13 13-23 13s-19-4-23-13Z" />
+                  </g>
+                  <g v-else-if="visibleMouthPose === 'wide'" class="merc-avatar__mouth-pose">
+                    <path class="merc-avatar__mouth-inside" d="M130 185q30-13 60 0-5 25-30 25t-30-25Z" />
+                    <path class="merc-avatar__teeth" d="M135 186q25-8 50 0-8 8-25 8t-25-8Z" />
+                  </g>
+                  <g v-else-if="visibleMouthPose === 'open'" class="merc-avatar__mouth-pose">
+                    <ellipse class="merc-avatar__mouth-inside" cx="160" cy="194" rx="19" ry="25" />
+                    <path class="merc-avatar__tongue" d="M145 207q15-11 30 0-5 10-15 10t-15-10Z" />
+                  </g>
+                  <g v-else-if="visibleMouthPose === 'round'" class="merc-avatar__mouth-pose">
+                    <ellipse class="merc-avatar__mouth-inside" cx="160" cy="193" rx="12" ry="18" />
+                    <ellipse class="merc-avatar__lip-light" cx="160" cy="193" rx="16" ry="22" />
+                  </g>
+                  <g v-else-if="visibleMouthPose === 'small'" class="merc-avatar__mouth-pose">
+                    <ellipse class="merc-avatar__mouth-inside" cx="160" cy="191" rx="19" ry="10" />
+                    <path class="merc-avatar__lip" d="M142 191q18 12 36 0" />
+                  </g>
+                  <path v-else-if="visibleMouthPose === 'warm-smile'" class="merc-avatar__lip" d="M140 190q20 7 40 0" />
+                  <path v-else-if="visibleMouthPose === 'soft-smile'" class="merc-avatar__lip" d="M141 191q19 3 38 0" />
+                  <path v-else-if="visibleMouthPose === 'thoughtful'" class="merc-avatar__lip" d="M142 191q17-3 36 1" />
+                  <path v-else class="merc-avatar__lip" d="M141 191q19 1 38 0" />
                 </g>
-                <g v-else-if="visibleMouthPose === 'small'" class="merc-avatar__mouth-pose">
-                  <ellipse class="merc-avatar__mouth-inside" cx="160" cy="191" rx="19" ry="10" />
-                  <path class="merc-avatar__lip" d="M142 191q18 12 36 0" />
-                </g>
-                <path v-else-if="visibleMouthPose === 'warm-smile'" class="merc-avatar__lip" d="M140 190q20 7 40 0" />
-                <path v-else-if="visibleMouthPose === 'soft-smile'" class="merc-avatar__lip" d="M141 191q19 3 38 0" />
-                <path v-else-if="visibleMouthPose === 'thoughtful'" class="merc-avatar__lip" d="M142 191q17-3 36 1" />
-                <path v-else class="merc-avatar__lip" d="M141 191q19 1 38 0" />
               </g>
-            </g>
-          </svg>
+            </svg>
+          </template>
         </div>
         <div class="merc-avatar__layer merc-avatar__layer-earring" style="transform-origin: 26.25% 50%">
           <svg class="merc-avatar__art" viewBox="0 0 320 320" aria-hidden="true" focusable="false">

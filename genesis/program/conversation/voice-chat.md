@@ -41,7 +41,13 @@ preference control. Reactive voice changes reach subsequent replies through the
 JSKIT binding without replacing the conversation.
 The voice package owns the assistant avatar artwork: `Vibe64ColleagueAvatar`
 selects Merc (blond illustrated) or Yu (blue-haired manga) and animates blink,
-gestures, expressions and mouth from the host's mouthLevel/mouthPose/state.
+gestures, expressions and mouth from the host's mouthLevel/mouthPose/state. Each
+moving part is an HTML layer holding its own SVG, moved only by `transform` or
+`opacity`, so the motion is composited off the main thread. While idle (not still,
+no reduced motion) the face's life is one CSS cycle on those layers
+(`merc-avatar--idle-cycle`: the ten assistant-voice gestures in order, blinks with
+a double one, idle smiles cross-faded), so an idle page is written to and restyled
+by none of it; listening, thinking and speaking keep the timed expressions.
 Both artworks share one layout and motion stylesheet; each keeps its own colours.
 Its catalogue (`shared/avatars`) supplies the saved IDs, chooser labels and the
 per-target defaults: Merc for Colleague, Yu for project agents.

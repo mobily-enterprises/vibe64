@@ -4171,7 +4171,9 @@ test("chat source links open the editor and editor autosaves file changes", asyn
     name: "src/App.js:2"
   }).click();
 
-  await expect(page).toHaveURL(`${BASE_URL}${DASHBOARD_PATH}/files`);
+  // Since 7e04d6986 a file link opens through a Files address naming the session on screen;
+  // Files then drops the file from the address and keeps the session.
+  await expect(page).toHaveURL(`${BASE_URL}${DASHBOARD_PATH}/files?session=${SESSION_ID}`);
   await expect(page.getByLabel("Session source editor")).toBeVisible();
   await expect(page.locator(".vibe64-source-editor__title")).toContainText("App.js");
   await expect(page.locator(".vibe64-source-tree__button--active", {
@@ -4229,7 +4231,7 @@ test("chat source links open the editor and editor autosaves file changes", asyn
   await page.getByRole("tab", {
     name: "Dashboard"
   }).click();
-  await expect(page).toHaveURL(`${BASE_URL}${DASHBOARD_PATH}/files`);
+  await expect(page).toHaveURL(`${BASE_URL}${DASHBOARD_PATH}/files?session=${SESSION_ID}`);
   await expect(page.getByLabel("Session source editor")).toBeVisible();
   await expect(page.locator(".vibe64-source-editor__title")).toContainText("really-long-helper-file-name");
   await page.getByTitle("Collapse file list").click();
@@ -5088,6 +5090,12 @@ async function mockLaunchSession(page: Page, {
       await fulfillJson(route, { ok: true, areas: ["repo"] });
       return;
     }
+    // Since 7e04d6986 a chat file link asks the server where the file is before Files opens it.
+    if (sourceEditor && method === "GET" && url.pathname.endsWith(`/sessions/${SESSION_ID}/files/locate`)) {
+      const answer = sourceEditor.locate(url.searchParams.get("path") || "");
+      await fulfillJson(route, answer.body, { status: answer.status });
+      return;
+    }
     if (sourceEditor && method === "GET" && url.pathname.endsWith("/source-editor/tree")) {
       await fulfillJson(route, sourceEditor.readTree({
         limit: Number(url.searchParams.get("limit") || 20),
@@ -5540,6 +5548,23 @@ function createSourceEditorMock(initialFiles: Record<string, string>) {
     };
   }
 
+  // The session's Files locate, as the server answers it (tests/server/fileAreaLinks.unit.test.js):
+  // a path in the session's source is in Repo; anything else here is outside Files.
+  function locate(value: string) {
+    const linkPath = String(value || "").replaceAll("\\", "/");
+    const filePath = normalizeSourceEditorMockPath(linkPath);
+    if (!filePath || /^[/$]/u.test(linkPath) || linkPath.split("/").includes("..")) {
+      return {
+        body: { code: "vibe64_files_link_outside", error: "That is not in this session's or this project's Files.", ok: false },
+        status: 404
+      };
+    }
+    const type = files.has(filePath)
+      ? "file"
+      : sortedFilePaths().some((candidate) => candidate.startsWith(`${filePath}/`)) ? "directory" : "missing";
+    return { body: { area: "repo", ok: true, path: filePath, type }, status: 200 };
+  }
+
   return {
     getText(path: string) {
       return files.get(path) || "";
@@ -5548,6 +5573,7 @@ function createSourceEditorMock(initialFiles: Record<string, string>) {
       return [...treeRequests];
     },
     listFiles,
+    locate,
     readFile,
     readTree,
     resolvePath,

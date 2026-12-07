@@ -18,7 +18,7 @@ import {
 import {
   routeApiEndpoint
 } from "./support/base-shell/http";
-import { GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS } from "../fixtures/genesisPasses.js";
+import { GENESIS_MASTER_PASS, GENESIS_PASSES, GENESIS_UI_MASTERCLASS_PASS } from "../fixtures/genesisPasses.js";
 import { suppressAiOnboarding } from "./support/suppressAiOnboarding";
 import { touchTarget } from "./support/touch-target";
 import { atOtherWidths, expectUsable } from "./support/other-widths";
@@ -678,9 +678,18 @@ test.describe("direct chat", () => {
 
           await page.getByRole("button", { name: "Passes", exact: true }).click();
           const list = page.getByRole("dialog", { name: "Passes" });
-          // A tick per pass and no run on its line: Whole and Deep are gone, and Run is one button for those selected.
-          await expect(list.locator(".vibe64-passes__list").getByRole("button", { name: /^Run /u })).toHaveCount(0);
-          for (const pass of passes) await expect(list.getByRole("checkbox", { name: `Select ${pass.title}`, exact: true })).toBeEnabled();
+          // A tick per pass and no run on its line: Whole and Deep are gone, and Run is one button for those selected. The
+          // Visual identity runs only when named, so it sits under One-off passes with its own Run and no tick (1dbcc6ba5).
+          const regular = list.getByRole("list", { name: "Passes to run" });
+          const oneOff = list.getByRole("list", { name: "One-off passes" });
+          await expect(regular.getByRole("button", { name: /^Run /u })).toHaveCount(0);
+          for (const pass of passes.filter(({ id }) => id !== "identity-pass")) {
+            await expect(regular.getByRole("checkbox", { name: `Select ${pass.title}`, exact: true })).toBeEnabled();
+          }
+          await expect(oneOff.locator(".vibe64-passes__name")).toHaveText(["Visual identity"]);
+          await expect(oneOff.getByRole("button", { name: /^Run /u })).toHaveCount(1);
+          await expect(oneOff.getByRole("button", { name: "Run Visual identity", exact: true })).toBeEnabled();
+          await expect(list.getByRole("checkbox", { name: "Select Visual identity", exact: true })).toHaveCount(0);
           await expect(list.getByText(/\bDeep\b|Run several/u)).toHaveCount(0);
           await expect(list).toContainText("Never completed");
           const date = await page.evaluate((iso) => new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(new Date(iso)),
@@ -723,7 +732,10 @@ test.describe("direct chat", () => {
           await page.getByRole("button", { name: "Passes", exact: true }).click();
           await expect(list.getByRole("alert")).toHaveText(reason);
           await expect(list).toContainText("Data pass");
-          await expect(list.getByRole("button", { name: /^Run /u })).toHaveCount(0);
+          // No tick can be set, and the one-off line's Run stays, disabled (1dbcc6ba5); no other Run.
+          await expect(regular.getByRole("checkbox", { name: "Select Data pass", exact: true })).toBeDisabled();
+          await expect(list.getByRole("button", { name: /^Run /u })).toHaveCount(1);
+          await expect(oneOff.getByRole("button", { name: "Run Visual identity", exact: true })).toBeDisabled();
           await page.screenshot({ path: testInfo.outputPath(`passes-unavailable-${viewport.width}-${theme}.png`), animations: "disabled" });
         });
       }
@@ -3150,7 +3162,9 @@ for (const width of [390, 1280]) {
       snoozedUntil: "", dismissed: false }));
     let markDone: Record<string, boolean> = { review: true, deslop: true };
     const marked: unknown[] = [];
-    const read = () => ({ ok: true, sessionId: session.sessionId, unavailable: null, passes, markDone, recommendation: "quality-pass" });
+    // As the server reads it (projectPasses.js), with Genesis's Master pass order, which orders the list since 1dbcc6ba5.
+    const read = () => ({ ok: true, sessionId: session.sessionId, unavailable: null, passes, master: { passes: GENESIS_MASTER_PASS.passes },
+      markDone, recommendation: "quality-pass" });
     await routeApiEndpoint(page, `/vibe64/sessions/${session.sessionId}/passes`, route => fulfillJson(route, read()));
     // As the server does, Mark done answers with the passes read again.
     await routeApiEndpoint(page, `/vibe64/sessions/${session.sessionId}/passes/done`, async route => {
@@ -3842,7 +3856,11 @@ for (const width of [390, 820, 1280]) {
     await expect(indicator).toBeVisible();
     const resourceNotice = page.getByRole("button", { name: "Dismiss resource notification" });
     if (await resourceNotice.isVisible()) await resourceNotice.click();
-    expect(await indicator.evaluate(element => getComputedStyle(element).animationName)).toMatch(/^reasoning-dots/);
+    // The first dot stays; the second and third each fade in turn with an animation of their own.
+    expect(await indicator.locator(".studio-autopilot__reasoning-dot").evaluateAll(dots =>
+      dots.map(dot => getComputedStyle(dot).animationName))).toEqual([
+      "none", expect.stringMatching(/^reasoning-dot(?!-last)/), expect.stringMatching(/^reasoning-dot-last/)
+    ]);
     await expect(indicator.locator("..")).toHaveText("Assistant is working...");
     await expect(page.locator(".conversation-reasoning")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -3989,7 +4007,16 @@ test("@plan-freshness a question while the plan's last item is still open shows 
     await expect(card.locator(".vibe64-next-step__headline")).toHaveText("The assistant needs you");
     await expect(card).toContainText("It asked 1 question. Answer below; your reply goes back to it.");
     await expect(card).not.toContainText("working on");
-    await expect(card.getByRole("button")).toHaveCount(0);
+    // Since cfd0ce043 the card is one row and its supporting line sits behind More: More is its one button, never an action.
+    const more = card.getByRole("button", { name: "Show more", exact: true });
+    await expect(card.getByRole("button")).toHaveCount(1);
+    await expect(more).toBeVisible();
+    const asked = card.getByText("It asked 1 question. Answer below; your reply goes back to it.", { exact: true });
+    await expect(asked).toBeHidden();
+    await more.click();
+    await expect(asked).toBeVisible();
+    await expect(card.getByRole("button")).toHaveCount(1);
+    await expect(card.getByRole("button", { name: "Show less", exact: true })).toBeVisible();
     expect(server.state.messages).toEqual([]);
   } finally {
     await page.close();

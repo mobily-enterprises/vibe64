@@ -919,11 +919,18 @@ test("reasoning dots animate only for the confirmed phase", async ({ page }, inf
   await openChat(page);
   const dots = page.locator(".studio-autopilot__reasoning-dots:visible");
   await expect(dots).toBeVisible();
-  await expect.poll(() => dots.evaluate((element) => element.getAnimations().some((animation) =>
-    animation.playState === "running" && Number(animation.currentTime) > 0))).toBe(true);
+  // The second and third dots each run an animation of their own that moves only their opacity.
+  const runningDotAnimations = () => dots.evaluate((element) => element.getAnimations({ subtree: true })
+    .filter((animation) => animation.playState === "running" && Number(animation.currentTime) > 0)
+    .map((animation) => [...new Set((animation.effect as KeyframeEffect).getKeyframes().flatMap((frame) => Object.keys(frame))
+      .filter((key) => !["offset", "computedOffset", "easing", "composite"].includes(key)))].sort().join(",")));
+  await expect.poll(runningDotAnimations).toEqual(["opacity", "opacity"]);
   await page.screenshot({ path: info.outputPath("reasoning-dots.png") });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect.poll(() => dots.evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
+  // Reduced motion stops them and shows all three dots.
+  await expect.poll(() => dots.locator(".studio-autopilot__reasoning-dot").evaluateAll((elements) => elements.map((element) =>
+    `${getComputedStyle(element).animationName} ${getComputedStyle(element).opacity}`))).toEqual(["none 1", "none 1", "none 1"]);
+  expect(await runningDotAnimations()).toEqual([]);
   Object.assign(server.state.session.agentSession.turn, { phase: "tool" });
   server.publishTurn();
   await expect(dots).toHaveCount(0);

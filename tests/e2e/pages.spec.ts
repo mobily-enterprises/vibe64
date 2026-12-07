@@ -85,8 +85,12 @@ async function pagesWorld(frontend: string) {
     }),
     runInProjectContext: (slug: string, operation: () => Promise<unknown>) => runWithProjectRequestContext({ slug, projectRuntimeRoot }, operation),
     listProjects: async () => ({ projects: [{ slug: WORKSPACE_SLUG }] }),
+    // A page is by the person behind the session's current request, the editor's own record, since 0f1a22fb7 and
+    // abb6665d7: the chat's turns, which a session's AI can write, name someone else here and are not taken.
     createSessionStore: async () => ({
-      readConversationTail: async () => [{ user: { text: "Make me a page" }, metadata: { actorId: "alice", actorDisplayName: "Alice Example" } }]
+      readMetadataValue: async (_sessionId: string, name: string) => name === "assistant_routing_request"
+        ? JSON.stringify({ submittedBy: { username: "alice", preferredName: "Alice Example" } }) : "",
+      readConversationTail: async () => [{ user: { text: "Make me a page" }, metadata: { actorId: "mallory", actorDisplayName: "Mallory" } }]
     })
   };
   const pages = createPagesService({ now: () => new Date().toISOString(), clock: Date.now, project, logger: quietLogger });

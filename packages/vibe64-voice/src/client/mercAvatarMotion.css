@@ -399,6 +399,186 @@
   78% { transform: translate(-0.1562%, 0.1562%) rotate(-5deg); }
 }
 
+/* While idle the face's life is one CSS cycle on its layers, so it changes nothing in the page and Chrome composites
+   all of it (7 Dec 2026: the timed blinks, gestures and smile swaps restyled the page about four times a second per
+   face). Its ten gestures run in the assistant-voice order, each in its own 10% slot of 48s, lasting their
+   1.1 s; blinks, one of them double, run on their own 12.8s cycle; the idle mouths cross-fade by opacity. The
+   listening, thinking and speaking faces keep their own timed expressions. */
+.merc-avatar__layer-idle-mouth--warm,
+.merc-avatar__layer-idle-mouth--smile {
+  opacity: 0;
+}
+
+.merc-avatar--idle-cycle .merc-avatar__layer-eyes {
+  animation: merc-idle-blink 12.8s linear infinite;
+}
+
+.merc-avatar--idle-cycle .merc-avatar__layer-glance {
+  animation: merc-idle-glance 48s ease-in-out infinite;
+}
+
+.merc-avatar--idle-cycle .merc-avatar__layer-head-gesture {
+  animation: merc-idle-head-gesture 48s ease-in-out infinite;
+}
+
+.merc-avatar--idle-cycle .merc-avatar__layer-brow {
+  animation: merc-idle-brow 48s ease-in-out infinite;
+}
+
+.merc-avatar--idle-cycle .merc-avatar__layer-shirt {
+  animation: merc-idle-shirt 48s ease-in-out infinite;
+}
+
+.merc-avatar--idle-cycle .merc-avatar__layer-earring {
+  animation: merc-idle-earring 48s ease-in-out infinite;
+}
+
+.merc-avatar--idle-cycle .merc-avatar__layer-idle-mouth--soft {
+  animation: merc-idle-mouth-soft 48s linear infinite;
+}
+
+.merc-avatar--idle-cycle .merc-avatar__layer-idle-mouth--warm {
+  animation: merc-idle-mouth-warm 48s linear infinite;
+}
+
+.merc-avatar--idle-cycle .merc-avatar__layer-idle-mouth--smile {
+  animation: merc-idle-smile 48s ease-in-out infinite;
+}
+
+@keyframes merc-idle-blink {
+  0%, 30%, 32.15%, 80%, 82.15%, 83.36%, 85.36%, 100% { transform: scaleY(1); }
+  30.55%, 31.6%, 80.55%, 81.6%, 83.91%, 84.81% { transform: scaleY(0.08); }
+}
+
+@keyframes merc-idle-glance {
+  0% { transform: translate(0, 0); }
+  0.367% { transform: translate(0, 0); }
+  0.779% { transform: translate(-1.25%, 0.1562%); }
+  1.558% { transform: translate(-1.25%, 0.1562%); }
+  1.925% { transform: translate(0, 0); }
+  2.292% { transform: translate(0, 0); }
+  20% { transform: translate(0, 0); }
+  20.367% { transform: translate(0, 0); }
+  20.779% { transform: translate(1.25%, 0.1562%); }
+  21.558% { transform: translate(1.25%, 0.1562%); }
+  21.925% { transform: translate(0, 0); }
+  22.292% { transform: translate(0, 0); }
+  40% { transform: translate(0, 0); }
+  40.367% { transform: translate(0, 0); }
+  40.779% { transform: translate(0, -1.0938%); }
+  41.558% { transform: translate(0, -1.0938%); }
+  41.925% { transform: translate(0, 0); }
+  42.292% { transform: translate(0, 0); }
+  100% { transform: translate(0, 0); }
+}
+
+@keyframes merc-idle-head-gesture {
+  0% { transform: translate(0, 0) rotate(0); }
+  10% { transform: translate(0, 0) rotate(0); }
+  10.275% { transform: translate(0, 0) rotate(0); }
+  10.779% { transform: translate(0, 1.0938%) rotate(0.8deg); }
+  11.283% { transform: translate(0, -0.3125%) rotate(-0.3deg); }
+  11.742% { transform: translate(0, 0.4688%) rotate(0.3deg); }
+  12.292% { transform: translate(0, 0) rotate(0); }
+  50% { transform: translate(0, 0) rotate(0); }
+  50.321% { transform: translate(0, 0) rotate(0); }
+  50.871% { transform: translate(-0.625%, -0.3125%) rotate(-5.5deg); }
+  51.558% { transform: translate(-0.625%, -0.3125%) rotate(-5.5deg); }
+  52.017% { transform: translate(0, 0) rotate(0); }
+  52.292% { transform: translate(0, 0) rotate(0); }
+  70% { transform: translate(0, 0) rotate(0); }
+  70.321% { transform: translate(0, 0) rotate(0); }
+  70.871% { transform: translate(0.9375%, -0.3125%) rotate(4.5deg); }
+  71.558% { transform: translate(0.9375%, -0.3125%) rotate(4.5deg); }
+  72.017% { transform: translate(0, 0) rotate(0); }
+  72.292% { transform: translate(0, 0) rotate(0); }
+  100% { transform: translate(0, 0) rotate(0); }
+}
+
+@keyframes merc-idle-brow {
+  0% { transform: translateY(0); }
+  30% { transform: translateY(0); }
+  30.321% { transform: translateY(0); }
+  30.779% { transform: translateY(-1.25%); }
+  31.512% { transform: translateY(-1.25%); }
+  31.971% { transform: translateY(0); }
+  32.292% { transform: translateY(0); }
+  100% { transform: translateY(0); }
+}
+
+@keyframes merc-idle-shirt {
+  0% { transform: translate(0, 0) scale(1); }
+  80% { transform: translate(0, 0) scale(1); }
+  80.275% { transform: translate(0, 0) scale(1); }
+  80.871% { transform: translate(0, -0.9375%) scale(1.035, 1.045); }
+  81.467% { transform: translate(0, -0.9375%) scale(1.035, 1.045); }
+  82.017% { transform: translate(0, 0) scale(1); }
+  82.292% { transform: translate(0, 0) scale(1); }
+  100% { transform: translate(0, 0) scale(1); }
+}
+
+@keyframes merc-idle-earring {
+  0% { transform: translate(0, 0) rotate(0); }
+  90% { transform: translate(0, 0) rotate(0); }
+  90.275% { transform: translate(0, 0) rotate(0); }
+  90.733% { transform: translate(-0.3125%, 0.3125%) rotate(-14deg); }
+  91.283% { transform: translate(0.3125%, 0.3125%) rotate(12deg); }
+  91.787% { transform: translate(-0.1562%, 0.1562%) rotate(-5deg); }
+  92.292% { transform: translate(0, 0) rotate(0); }
+  100% { transform: translate(0, 0) rotate(0); }
+}
+
+@keyframes merc-idle-mouth-soft {
+  0% { opacity: 1; }
+  10% { opacity: 1; }
+  10.001% { opacity: 0; }
+  12.292% { opacity: 0; }
+  12.293% { opacity: 1; }
+  50% { opacity: 1; }
+  50.001% { opacity: 0; }
+  52.292% { opacity: 0; }
+  52.293% { opacity: 1; }
+  60% { opacity: 1; }
+  60.001% { opacity: 0; }
+  62.292% { opacity: 0; }
+  62.293% { opacity: 1; }
+  70% { opacity: 1; }
+  70.001% { opacity: 0; }
+  72.292% { opacity: 0; }
+  72.293% { opacity: 1; }
+  100% { opacity: 1; }
+}
+
+@keyframes merc-idle-mouth-warm {
+  0% { opacity: 0; }
+  10% { opacity: 0; }
+  10.001% { opacity: 1; }
+  12.292% { opacity: 1; }
+  12.293% { opacity: 0; }
+  50% { opacity: 0; }
+  50.001% { opacity: 1; }
+  52.292% { opacity: 1; }
+  52.293% { opacity: 0; }
+  70% { opacity: 0; }
+  70.001% { opacity: 1; }
+  72.292% { opacity: 1; }
+  72.293% { opacity: 0; }
+  100% { opacity: 0; }
+}
+
+@keyframes merc-idle-smile {
+  0% { opacity: 0; transform: translate(0, 0) scale(1); }
+  60% { opacity: 0; transform: translate(0, 0) scale(1); }
+  60.001% { opacity: 1; transform: translate(0, 0) scale(1); }
+  60.276% { opacity: 1; transform: translate(0, 0) scale(1); }
+  60.826% { opacity: 1; transform: translate(0, -0.3125%) scale(1.08, 1.05); }
+  61.513% { opacity: 1; transform: translate(0, -0.3125%) scale(1.08, 1.05); }
+  62.017% { opacity: 1; transform: translate(0, 0) scale(1); }
+  62.292% { opacity: 1; transform: translate(0, 0) scale(1); }
+  62.293% { opacity: 0; transform: translate(0, 0) scale(1); }
+  100% { opacity: 0; transform: translate(0, 0) scale(1); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .merc-avatar__layer-head-gesture,
   .merc-avatar__layer-head,
@@ -411,7 +591,16 @@
   .merc-avatar--listening .merc-avatar__layer-head,
   .merc-avatar--speaking .merc-avatar__layer-head,
   .merc-avatar--pre-thinking .merc-avatar__layer-head,
-  .merc-avatar--thinking .merc-avatar__layer-head {
+  .merc-avatar--thinking .merc-avatar__layer-head,
+  .merc-avatar--idle-cycle .merc-avatar__layer-eyes,
+  .merc-avatar--idle-cycle .merc-avatar__layer-glance,
+  .merc-avatar--idle-cycle .merc-avatar__layer-head-gesture,
+  .merc-avatar--idle-cycle .merc-avatar__layer-brow,
+  .merc-avatar--idle-cycle .merc-avatar__layer-shirt,
+  .merc-avatar--idle-cycle .merc-avatar__layer-earring,
+  .merc-avatar--idle-cycle .merc-avatar__layer-idle-mouth--soft,
+  .merc-avatar--idle-cycle .merc-avatar__layer-idle-mouth--warm,
+  .merc-avatar--idle-cycle .merc-avatar__layer-idle-mouth--smile {
     animation: none;
   }
 
