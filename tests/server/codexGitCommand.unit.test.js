@@ -1087,7 +1087,7 @@ test("the AI's Git runs local commands in a connected copy without a credential,
     for (const [command, args] of [["git", ["push", "origin", "HEAD:main"]], ["git", ["fetch", "origin"]], ["gh", ["pr", "list"]]]) {
       const refused = await service.run({ args, command, cwd: copyPath, sessionId: session.sessionId });
       assert.equal(refused.code, "vibe64_codex_git_command_connected_remote", `${command} ${args[0]}`);
-      assert.match(refused.error, /connected repository library .*Save publishes it and Update brings in its main/u);
+      assert.match(refused.error, /connected repository library .*Save saves it to its main and Update brings in its main/u);
     }
     const beside = await service.run({ args: ["status"], command: "git", cwd: path.join(sessionRoot, "connected", "other"), sessionId: session.sessionId });
     assert.equal(beside.code, "vibe64_codex_git_command_cwd_invalid");

@@ -128,32 +128,37 @@ test("the plan command reads no pass list from Genesis: a plan has no Passes sec
   assert.deepEqual(listed, []);
 });
 
-test("a turn that may only read the plan says which turn it is, that it only reads, and how the person gets the change, never the scope refusal", async t => {
+// The owner, 25 Nov 2026 ("THIS IS DRIVING ME BANANAS!!"): no turn is ever refused a tick. Every turn of the AI updates
+// ticks, State lines and Progress, a pass the person started on its own, a Custom or repair chat and a turn whose
+// request has ended included; only making, reopening or archiving a plan, and its scope, stay Senior's.
+test("every turn saves ticks and Progress; a turn without plan rights is refused only a new plan, saying which turn it is, and a scope change as Junior is", async t => {
   const f = await planCommand(t);
-  const refusedAs = async (fields, words) => {
+  const cases = [
+    [{ mode: "senior", resolvedMode: "senior", task: "deslop", reason: "review", stage: null },
+      /^This turn runs Deslop, which the person started on its own, outside the plan, so /u],
+    [{ mode: "senior", resolvedMode: "senior", task: "security-pass", reason: "review", stage: null },
+      /^This turn runs the pass security-pass, which the person started on its own, outside the plan, so /u],
+    [{ mode: "senior", resolvedMode: "senior", status: "complete" }, /^This turn belongs to no running request of this chat, so /u],
+    [{ mode: "senior", resolvedMode: "senior", status: "working", delivery: "uncertain" }, /^This turn belongs to no running request of this chat, so /u],
+    [{ mode: "custom", resolvedMode: "custom", stage: "implementation" }, /^This is a Custom chat, so /u],
+    [{ mode: "fix", resolvedMode: "fix", stage: null }, /chat, so /u]
+  ];
+  for (const [fields, words] of cases) {
     f.turn(fields);
-    for (const operation of ["write", "progress-write"]) {
-      await assert.rejects(f.write(operation, operation === "write" ? TICKED : "# Progress\n\nTicked.\n"), (error) => {
-        assert.equal(error.code, "vibe64_work_plan_read_only", `${operation}: ${error.message}`);
-        assert.match(error.message, words, operation);
-        assert.match(error.message, /, so it can only read the plan \(vibe64-helper plan read and history\): nothing was saved, ticks and Progress included\./u, operation);
-        assert.match(error.message, /Do not repeat the plan command\.$/u, operation);
-        assert.doesNotMatch(error.message, SCOPE_REFUSAL, operation);
-        return true;
-      });
-    }
-    assert.equal(await f.planText(), `Status: active\n${PLAN}`, "nothing changed");
-    assert.equal((await f.plan({ operation: "read" })).text, `Status: active\n${PLAN}`, "the turn still reads the plan");
-  };
-  // A pass the person started by itself, outside the plan, is a task: Senior's, and still read only.
-  await refusedAs({ mode: "senior", resolvedMode: "senior", task: "deslop", reason: "review", stage: null },
-    /^This turn runs Deslop, which the person started on its own, outside the plan, so .*the person gets it on the plan by asking for it in a new message once this turn ends\./u);
-  await refusedAs({ mode: "senior", resolvedMode: "senior", task: "security-pass", reason: "review", stage: null },
-    /^This turn runs the pass security-pass, which the person started on its own, outside the plan, so /u);
-  // A request that has ended, or a chat with none, runs no turn of its own.
-  await refusedAs({ mode: "senior", resolvedMode: "senior", status: "complete" },
-    /^This turn belongs to no running request of this chat, so .*they get it by asking for it in a new message in this chat\./u);
-  // A Custom chat has no plan rights at all, so it never hears that it may tick.
-  await refusedAs({ mode: "custom", resolvedMode: "custom", stage: "implementation" },
-    /^This is a Custom chat, so .*Tell the person that a Senior, Junior or Auto chat changes a plan \(Junior its ticks and Progress\), which they choose in Chat mode, and to ask again there\./u);
+    await f.write("write", TICKED);
+    assert.match(await f.planText(), /- \[x\] Save the supervisor\n- \[~\] Prove access restrictions/u, JSON.stringify(fields));
+    await f.write("progress-write", "# Progress\n\nTicked.\n");
+    assert.equal((await readWorkPlan(f.context)).progressText, "# Progress\n\nTicked.\n", JSON.stringify(fields));
+    await f.write("write", PLAN);
+    await assert.rejects(f.write("write", `${PLAN}- [ ] A new item\n`), { code: "vibe64_work_plan_content_senior_only" }, JSON.stringify(fields));
+    await assert.rejects(f.write("new", OTHER_PLAN), (error) => {
+      assert.equal(error.code, "vibe64_work_plan_read_only", error.message);
+      assert.match(error.message, words);
+      assert.match(error.message, /, so it can update ticks, State lines and Progress but can't make, reopen or archive a plan: that was not saved\./u);
+      assert.match(error.message, /Do not repeat the plan command\.$/u);
+      assert.doesNotMatch(error.message, SCOPE_REFUSAL);
+      return true;
+    }, JSON.stringify(fields));
+    assert.equal(await f.planText(), `Status: active\n${PLAN}`, "the new plan was not made");
+  }
 });

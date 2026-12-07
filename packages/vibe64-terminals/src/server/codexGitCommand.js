@@ -548,11 +548,11 @@ function createCodexGitCommandService({
       return runLocally();
     }
     const copy = placed.place.kind === "copy" ? placed.place.copy : null;
-    // Save publishes a copy and Update brings in its main, so only Git's local
+    // Save saves a copy to its main and Update brings in its main, so only Git's local
     // commands run in it, with no credential.
     if (copy && (command !== "git" || !gitCommandIsLocal(args))) {
       return finish(commandFailure(
-        `In connected repository ${copy.name} the AI's Git works on the copy only: Save publishes it and Update brings in its main.`,
+        `In connected repository ${copy.name} the AI's Git works on the copy only: Save saves it to its main and Update brings in its main.`,
         "vibe64_codex_git_command_connected_remote",
         { statusCode: 403 }
       ), actor);

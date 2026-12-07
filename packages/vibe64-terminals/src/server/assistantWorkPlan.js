@@ -640,8 +640,10 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
     if (!["new", "write", "progress-write", "complete", "archive", "reopen"].includes(operation)) {
       throw planError("Unknown plan operation.", "vibe64_work_plan_operation_unknown");
     }
+    // Every turn of the AI updates ticks, State lines and Progress (the owner, 25 Nov 2026: no turn is ever refused a
+    // tick); only Senior changes the scope below, or makes, reopens or archives a plan.
     const canEdit = ["senior", "review"].includes(role) ||
-      (role === "junior" && ["write", "progress-write"].includes(operation)) ||
+      ((agent || role === "junior") && ["write", "progress-write"].includes(operation)) ||
       (role === "user" && (operation === "archive" || (operation === "reopen" && Boolean(archiveId))));
     if (!canEdit) {
       throw planError(
@@ -685,7 +687,7 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
         next = "Status: active\n" + body + "\n";
         if (Buffer.byteLength(next) > PLAN_LIMIT) throw planError("The plan is too large.", "vibe64_work_plan_too_large");
         if (agent && current) refuseClaimedChecks(current.text, next);
-        if (role === "junior") {
+        if (!["senior", "review"].includes(role)) {
           const scopes = [current.text, next].map((text) => workPlanScope(text));
           if (scopes[0] !== scopes[1]) {
             throw planError(

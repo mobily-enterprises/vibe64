@@ -414,3 +414,43 @@ since every test file owns its state.
 - Focused local tests are not the whole proof. After a session's Save or a
   push to `main`, check that repository's GitHub CI run (`gh run list`,
   `gh run watch`) and, if it is red, fix it before moving on.
+
+## Finding The Same Bug Elsewhere
+
+A bug found is one instance of a wrong assumption. Before calling it fixed,
+find the other instances of the same class and fix or rule out each one.
+
+1. **Name the class, not the symptom.** Say the wrong assumption in one
+   sentence ("a key pressed as soon as a menu shows can come before the menu
+   listens", "a zombie leader means the process ended", "a whole suite fits
+   one process tree's task limit"). That sentence, not the stack trace, is
+   what you search for.
+2. **Search its shapes.** The same call, literal, comparison or idiom
+   (`git grep -n`, one pass over the tree); every other caller of the
+   function involved and every other producer and reader of the same field,
+   file, environment variable or event; parallel code that does the same job
+   in other words, in another package, engine, resource kind, execution kind
+   or host; the same assumption in tests, fixtures, docs and agent guidance;
+   and the other repository a change crosses (a connected copy, or the
+   repository that consumes this one).
+3. **Check each hit.** Decide from the code (or a test) whether it has the
+   bug, and record the hits ruled out with the reason. A hit you can't decide
+   gets a test, not a guess.
+4. **Fix the class in one place.** Prefer one owner (a function, a shared
+   test helper) that every instance goes through over the same patch repeated
+   at each site, so the next instance can't be written the old way.
+5. **Keep it fixed.** When the class can come back by someone writing the
+   old shape again, add a rule test that reads every source and test file and
+   refuses that shape outside its owner, with a reason for each allowed
+   exception: `tests/server/processEndedRule.unit.test.js`,
+   `commandFailureDetailRule.unit.test.js` and
+   `embeddedFunctionsRule.unit.test.js` are the pattern. When the shape can't
+   be matched in text, the owner's own test proves the behavior for every
+   instance it serves.
+6. **Report it.** The class in one sentence, where you searched, the
+   instances fixed, those ruled out and why, and the rule test or owner that
+   keeps it fixed.
+
+Genesis's sanity checks (`.agents/skills/genesis-project/references/sanity-checks.md`)
+and its review and deslop skills find repeated helpers and unowned rules
+generally; this section is for the one bug in hand.

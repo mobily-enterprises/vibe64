@@ -95,7 +95,7 @@ async function publishSaveCommit(runCommand, context, { canonicalCommit, saveCom
     verified = remote.split(/\s+/u)[0] || "";
   } catch (error) {
     throw saveError(
-      `Save publication could not be confirmed. Inspect work to recover the prepared commit before retrying. ${normalizeText(error.message)}`,
+      `Vibe64 could not confirm that Save reached GitHub. Inspect work to recover the prepared commit before retrying. ${normalizeText(error.message)}`,
       "vibe64_session_save_publication_unknown",
       {},
       { messageCode: "vibe64_session_save_publication_unconfirmed", messageParams: { reason: normalizeText(error.message) } }
@@ -116,7 +116,7 @@ async function publishSaveCommit(runCommand, context, { canonicalCommit, saveCom
         { messageCode: "vibe64_session_save_branch_changed_during_push" }
       );
     }
-    const reason = normalizeText(pushed?.stderr || pushed?.stdout || pushed?.output || pushed?.error) || "Git Save publication failed.";
+    const reason = normalizeText(pushed?.stderr || pushed?.stdout || pushed?.output || pushed?.error) || "Save could not push to GitHub.";
     if (context.mode === PROJECT_REPOSITORY_MODE_GITHUB && /changes must be made through a pull request/iu.test(reason)) {
       throw saveError(
         `GitHub requires a pull request to update ${context.branch}. Your work remains in this session.\n\n${reason}`,

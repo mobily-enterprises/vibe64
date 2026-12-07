@@ -157,7 +157,7 @@ function createServiceProjectRuntime({
     });
     const closeResult = await closeProjectRuntime({
       reason
-    });
+    }, { announceOnlyWhatStopped: true });
     return {
       closeResult,
       context,
@@ -439,8 +439,15 @@ function createServiceProjectRuntime({
     };
   }
 
+  /**
+   * @param {{ reason?: string }} [input]
+   * @param {{ dormant?: boolean, announceOnlyWhatStopped?: boolean }} [options] `announceOnlyWhatStopped`: a read that
+   *   found the project closed announces runtime-closed only when its Close stopped something or failed; each
+   *   announcement sends every tab on the project to the project list (7 Dec 2026: a tab kept bouncing there, since
+   *   every read of a project idle cleanup had closed announced it again).
+   */
   async function closeProjectRuntime(input, options = {}) {
-    const { dormant = false } = options;
+    const { dormant = false, announceOnlyWhatStopped = false } = options;
     const startedAtMs = Date.now();
     const context = sessionAccess.projectRuntimeContext();
     const projectScope = currentProjectScopeKey();
@@ -577,10 +584,13 @@ function createServiceProjectRuntime({
           });
           result.runtime = runtime;
         }
-        await publishProjectRuntimeChanged(result, {
-          action: "runtime-closed",
-          dormant
-        });
+        const stopped = agentProviderRuntimesStopped + projectCwdTerminalClosed + projectTerminalClosed + sessionTerminalClosed;
+        if (!announceOnlyWhatStopped || stopped > 0 || failed.length > 0) {
+          await publishProjectRuntimeChanged(result, {
+            action: "runtime-closed",
+            dormant
+          });
+        }
         vibe64SessionDebugLog("server.terminals.closeProjectRuntime.done", {
           ...result,
           durationMs: vibe64SessionDebugDurationMs(startedAtMs),

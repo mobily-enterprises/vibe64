@@ -185,6 +185,9 @@ const { conversation, working, voiceSession, staleVoice, voicePreview, bodyVisib
 // drawer and dialog stay closed until Stay here or the switch answers it.
 const frameOpen = computed(() => bodyVisible.value
   && !(voice.controller.state.nextTarget && isColleagueBinding(voice.controller.state.binding)));
+// The side drawer shows the Colleague beside the page; a phone shows it in a dialog instead. Closed, the drawer stays in
+// the page past the right edge, so it is inert: its off-screen buttons can't be focused, clicked or read.
+const drawerOpen = computed(() => frameOpen.value && !xs.value);
 // A shown Colleague stays shown and its voice controls follow to the new thread.
 watch(() => conversation.runtime.value?.identity.conversationId, (id, previous) => {
   if (!id || !previous || !staleVoice.value || !voice.controller.state.visible) return;
@@ -286,7 +289,7 @@ onBeforeUnmount(() => {
     />
   </Teleport>
   <VNavigationDrawer
-    :model-value="frameOpen && !xs" location="right" :width="380" :order="1" :mobile="false" :scrim="false"
+    :model-value="drawerOpen" :inert="!drawerOpen" location="right" :width="380" :order="1" :mobile="false" :scrim="false"
     disable-resize-watcher disable-route-watcher touchless tag="section" :aria-label="`${name} conversation`"
     @keydown.esc.stop="closeText"
   >

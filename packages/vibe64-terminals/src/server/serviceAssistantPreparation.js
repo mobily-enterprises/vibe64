@@ -1,4 +1,4 @@
-import { excludeAgentGuidanceFromPracticeHistory, isPracticeProjectRuntime } from "./practiceAgentGuidance.js";
+import { excludeAgentGuidanceFromPracticeHistory, excludeGenesisManagedCopies, isPracticeProjectRuntime } from "./practiceAgentGuidance.js";
 import {
   closeAssistantForChangeover,
   rememberAssistantBeforeChangeover,
@@ -188,6 +188,7 @@ function createServiceAssistantPreparation({
         const format = await inspectGenesisProjectFormat({ projectRoot });
         if (format.status !== "current") return;
         if (isPracticeProjectRuntime(context.runtime)) await excludeAgentGuidanceFromPracticeHistory(projectRoot);
+        else await excludeGenesisManagedCopies(projectRoot);
         await refreshAgentGuidance(sessionId, projectRoot);
       }, genesisTimeoutMs);
     } catch (error) {

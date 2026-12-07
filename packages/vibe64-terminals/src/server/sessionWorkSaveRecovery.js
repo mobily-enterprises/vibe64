@@ -93,7 +93,7 @@ async function recoverSessionWorkSave({
     } catch (error) {
       if (context.mode !== PROJECT_REPOSITORY_MODE_GITHUB) throw error;
       throw saveError(
-        `Save publication is still unknown. Restore repository access and inspect work again. ${normalizeText(error.message)}`,
+        `It is still unknown whether Save reached GitHub. Restore repository access and inspect work again. ${normalizeText(error.message)}`,
         "vibe64_session_save_publication_unknown",
         {},
         { messageCode: "vibe64_session_save_publication_still_unknown", messageParams: { reason: normalizeText(error.message) } }

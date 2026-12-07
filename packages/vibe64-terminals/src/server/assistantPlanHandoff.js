@@ -72,15 +72,15 @@ async function handPlanOver({ sessionId, request, handPlanToSenior }) {
 }
 
 /**
- * What a turn whose role may only read the plan hears when it changes the plan, ticks and Progress included: which
- * turn it is, that it only reads the plan, and how the person gets the change. Never the scope refusal, which sent a
+ * What a turn without plan rights hears when it makes, reopens or archives a plan (its ticks, State lines and Progress
+ * are saved): which turn it is, what it may change, and how the person gets the rest. Never the scope refusal, which sent a
  * Senior agent hunting for a scope change its ticks never made.
  * @param {object | null} request the saved routing request
  */
 function readOnlyPlanRefusal(request) {
   const purpose = assistantTaskPurpose(request?.task);
   const role = assistantPlanRole(request);
-  const only = ", so it can only read the plan (vibe64-helper plan read and history): nothing was saved, ticks and Progress included.";
+  const only = ", so it can update ticks, State lines and Progress but can't make, reopen or archive a plan: that was not saved.";
   const task = { deslop: "Deslop", ui_pass: "the UI pass" }[purpose] || `the pass ${request?.task}`;
   const next = purpose
     ? `This turn runs ${task}, which the person started on its own, outside the plan${only} Say in your reply what the ` +

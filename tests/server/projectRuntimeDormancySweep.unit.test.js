@@ -286,5 +286,19 @@ test("opening a project while a read of the closed project closes it waits for t
   assert.equal(reopened.runtime.open, true);
   assert.equal((await readProjectRuntimeOpenState({ projectRuntimeRoot: runtimeRoot })).open, true);
   assert.deepEqual(published.map((event) => event.realtime?.payload?.action).filter(Boolean),
-    ["runtime-closed", "runtime-opened"]);
+    ["runtime-opened"], "the read stopped nothing, so it announced no Close");
+});
+
+// G16, 7 Dec 2026: the owner's tab kept bouncing to the project list (projectClosed=whs2). Every read of a project that
+// idle cleanup had closed (the page's Preview status, the assistant's reads) closed it again and announced
+// runtime-closed again, and each announcement sends every tab on the project to the list. A read that finds a closed
+// project with nothing running announces nothing.
+test("reading a closed project with nothing running announces no Close, however often it is read", async (t) => {
+  const { outputs, published, session } = await startDormancyFixture(t);
+  await outputs.terminals.openProjectRuntime();
+  await outputs.terminals.closeDormantProjectRuntimes({ nowMs: Date.now() + 31 * 60 * 1000 });
+  assert.deepEqual(published.map((event) => event.realtime?.payload?.action).filter(Boolean), ["runtime-opened", "runtime-closed"]);
+  published.length = 0;
+  for (let read = 0; read < 3; read += 1) await outputs.terminals.outputTargetStatus(session.sessionId);
+  assert.deepEqual(published.map((event) => event.realtime?.payload?.action).filter(Boolean), []);
 });

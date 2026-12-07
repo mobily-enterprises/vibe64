@@ -223,7 +223,7 @@ function outsideFailure(place, tempRoot, { cwd = false } = {}) {
 function severalPlacesFailure(places) {
   const named = places.map((place) => place.kind === "copy" ? `connected repository ${place.copy.name}` : "this session's source");
   return commandFailure(
-    `This Git command acts on both ${named.join(" and ")}. Run it in one of them: Save publishes the copies and Update brings in their main.`,
+    `This Git command acts on both ${named.join(" and ")}. Run it in one of them: Save saves the copies to their main and Update brings in their main.`,
     "vibe64_codex_git_command_place_mixed",
     { statusCode: 403 }
   );
