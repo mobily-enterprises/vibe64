@@ -214,9 +214,11 @@ describe("Vibe64 direct session view", () => {
     // A stopped plan's Fix it and Retry, and the lost-progress Continue, which the chat's next step also reaches.
     const passes = { planFix: vi.fn(async () => true), planRetry: vi.fn(async () => true), error: vue.ref("") };
     const continueConversation = vi.fn(async () => {});
+    // The plan viewer, whose current plan Implement plan names; none open here, so the request's plan is named.
+    const workPlanViewer = vue.ref(null);
     const action = new Function("routingRequest", "routingActionSending", "routingFeedback", "props", "passes", "continueConversation",
-      "readRefOrGetterValue", `${owner}\nreturn sendRoutingAction;`)(routingRequest, routingActionSending, routingFeedback, props, passes,
-      continueConversation, readRefOrGetterValue);
+      "readRefOrGetterValue", "workPlanViewer", `${owner}\nreturn sendRoutingAction;`)(routingRequest, routingActionSending, routingFeedback,
+      props, passes, continueConversation, readRefOrGetterValue, workPlanViewer);
     const pending = action("implement");
     expect(routingActionSending.value).toBe("implement");
     await action("implement");

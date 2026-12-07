@@ -76,6 +76,8 @@ export default [
       ".jskit/static-server-provider-registry.mjs",
       "docs/site/.vitepress/dist/**",
       "node_modules/**",
+      // A helper's worktree of this repository (Git-ignored): its files are another checkout's, never this one's.
+      ".worktrees/**",
       "coverage/**",
       "test-results/**",
       ".vibe64/sessions/**",
