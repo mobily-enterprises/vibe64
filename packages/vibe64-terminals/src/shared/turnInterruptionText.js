@@ -252,5 +252,6 @@ export {
   turnInterruptionNamesDay,
   turnInterruptionOutcomeLine,
   turnInterruptionPlanned,
+  trimEnd as trimSentenceEnd,
   utcClock
 };

@@ -1,6 +1,7 @@
 import { assistantGoalIsActive } from "@local/vibe64-runtime/shared/assistantRouting";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
+import { trimSentenceEnd as trimEnd } from "../shared/turnInterruptionText.js";
 import { read, activeMessage, endWithPlan, planBound } from "./assistantRoutingRequests.js";
 import {
   INTERRUPTION_CAUSE,
@@ -15,7 +16,6 @@ import {
 /** @typedef {import("./types.js").AssistantRoutingRecords} AssistantRoutingRecords */
 /** @typedef {import("./types.js").AssistantRoutingDelivery} AssistantRoutingDelivery */
 
-const trimEnd = value => String(value || "").trim().replace(/[.\s]+$/u, "");
 // A resume after the restart that could not go: why, and the button that tries again (a chat request's Continue, a
 // stopped plan's Retry).
 const notResumed = (error, action) => `Vibe64 could not resume this turn after the restart: ${trimEnd(error)}. Choose ${action} to try again.`;
