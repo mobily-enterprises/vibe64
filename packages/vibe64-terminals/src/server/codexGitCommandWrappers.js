@@ -87,7 +87,7 @@ function wrapperScriptSource(controlFilePath) {
   return `#!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { fstatSync, readFileSync } from "node:fs";
-import http from "node:http";
+import net from "node:net";
 import path from "node:path";
 import tty from "node:tty";
 
@@ -138,55 +138,106 @@ function readStdin() {
   });
 }
 
+// The editor's answer to one request, from all the bytes of its HTTP response: null while they are incomplete (a
+// Content-Length body or chunked body not yet whole). The editor's server answers HTTP/1.1, and closes after it.
+function parseResponse(bytes) {
+  const split = bytes.indexOf("\\r\\n\\r\\n");
+  if (split < 0) return null;
+  const head = bytes.subarray(0, split).toString("latin1").split("\\r\\n");
+  const status = /^HTTP\\/1\\.[01] (\\d{3})/u.exec(head[0] || "");
+  if (!status) return null;
+  const headers = new Map(head.slice(1).map((line) => {
+    const colon = line.indexOf(":");
+    return [line.slice(0, colon).trim().toLowerCase(), line.slice(colon + 1).trim()];
+  }));
+  let body = bytes.subarray(split + 4);
+  if (/\\bchunked\\b/iu.test(headers.get("transfer-encoding") || "")) {
+    const parts = [];
+    for (;;) {
+      const lineEnd = body.indexOf("\\r\\n");
+      if (lineEnd < 0) return null;
+      const size = Number.parseInt(body.subarray(0, lineEnd).toString("latin1"), 16);
+      if (!Number.isInteger(size) || body.length < lineEnd + 2 + size + 2) return null;
+      if (size === 0) break;
+      parts.push(body.subarray(lineEnd + 2, lineEnd + 2 + size));
+      body = body.subarray(lineEnd + 2 + size + 2);
+    }
+    body = Buffer.concat(parts);
+  } else if (headers.has("content-length")) {
+    const length = Number(headers.get("content-length"));
+    if (body.length < length) return null;
+    body = body.subarray(0, length);
+  }
+  return { statusCode: Number(status[1]), text: body.toString("utf8") };
+}
+
+// The bytes a response needs before it can be whole: its head and Content-Length body, -1 for a chunked body (whole
+// once its last chunk comes), or 0 while its head is still coming.
+function responseLength(bytes) {
+  const split = bytes.indexOf("\\r\\n\\r\\n");
+  if (split < 0) return 0;
+  const head = bytes.subarray(0, split).toString("latin1");
+  if (/^transfer-encoding:.*\\bchunked\\b/imu.test(head)) return -1;
+  const length = /^content-length:\\s*(\\d+)/imu.exec(head);
+  return length ? split + 4 + Number(length[1]) : 0;
+}
+
+// One request on a plain socket: Node's HTTP client alone took 50-60 ms of every call to load (7 Dec 2026).
 function requestSocket({ body, socketPath }) {
-  const requestBody = JSON.stringify(body);
+  const requestBody = Buffer.from(JSON.stringify(body));
   return new Promise((resolve, reject) => {
     let connected = false;
-    const request = http.request({
-      headers: {
-        "Content-Length": Buffer.byteLength(requestBody),
-        "Content-Type": "application/json"
-      },
-      method: "POST",
-      path: "/codex-git-command/run",
-      socketPath
-    }, (response) => {
-      let text = "";
-      response.setEncoding("utf8");
-      response.on("data", (chunk) => {
-        text += chunk;
-      });
-      response.once("end", () => resolve({
-        statusCode: response.statusCode,
-        text
-      }));
-      response.once("error", rejectTransport);
-    });
+    let settled = false;
+    const chunks = [];
+    const socket = net.createConnection(socketPath);
     // Only connection establishment has a transport deadline. The executor
     // owns the command budget and must finish cleanup before returning a result.
     const connectionTimer = setTimeout(() => {
       const error = new Error("Managed Git control connection timed out.");
       error.code = "ETIMEDOUT";
-      request.destroy(error);
+      socket.destroy(error);
     }, ${CODEX_GIT_COMMAND_HEALTH_TIMEOUT_MS});
     function rejectTransport(error) {
+      if (settled) return;
+      settled = true;
       clearTimeout(connectionTimer);
       error.controlConnected = connected;
       reject(error);
     }
-    request.once("error", rejectTransport);
-    request.once("socket", (socket) => {
-      const onConnect = () => {
-        connected = true;
-        clearTimeout(connectionTimer);
-      };
-      if (socket.connecting) {
-        socket.once("connect", onConnect);
-      } else {
-        onConnect();
-      }
+    socket.once("error", rejectTransport);
+    socket.once("connect", () => {
+      connected = true;
+      clearTimeout(connectionTimer);
+      // Written, never ended: the editor's server closes a connection whose client half-closed before it answered.
+      socket.write(Buffer.concat([Buffer.from("POST /codex-git-command/run HTTP/1.1\\r\\nHost: localhost\\r\\n"
+        + "Content-Type: application/json\\r\\nContent-Length: " + requestBody.length + "\\r\\nConnection: close\\r\\n\\r\\n", "latin1"), requestBody]));
     });
-    request.end(requestBody);
+    // The answer once it is whole; the socket is then closed here.
+    let received = 0;
+    let needed = 0;
+    socket.on("data", (chunk) => {
+      chunks.push(chunk);
+      received += chunk.length;
+      // Read again only once it may be whole: its whole Content-Length, or a chunked body's last chunk, has come.
+      const lastChunk = () => Buffer.concat(chunks.slice(-2)).subarray(-5).toString("latin1") === "0\\r\\n\\r\\n";
+      if (settled || received < needed || (needed === -1 && !lastChunk())) return;
+      const bytes = Buffer.concat(chunks);
+      const answer = parseResponse(bytes);
+      if (!answer) {
+        needed = responseLength(bytes);
+        return;
+      }
+      settled = true;
+      socket.destroy();
+      resolve(answer);
+    });
+    // Closed before the answer was whole: a lost one, as Node's own client says it (ECONNRESET).
+    socket.once("close", () => {
+      if (settled) return;
+      const error = new Error("Managed Git control connection closed before its answer.");
+      error.code = "ECONNRESET";
+      rejectTransport(error);
+    });
   });
 }
 

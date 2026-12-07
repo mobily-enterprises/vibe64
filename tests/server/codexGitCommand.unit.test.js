@@ -2,7 +2,7 @@ import { silentLogger } from "@jskit-ai/kernel/server/runtime/logger";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -2066,5 +2066,50 @@ test("a local-source session with a GitHub upstream saves without the GitHub act
     assert.deepEqual(context.commandOptions, {});
     assert.equal(gatewayCalls.length, 0, "no gh auth token lookup");
     assert.ok(metadataReads.includes("repository_mode"));
+  });
+});
+
+// Every git and gh the AI runs starts this wrapper, so its own start is paid on every call: measured on 7 Dec 2026 at
+// about 85 ms for Node itself and 50-60 ms more for loading node:http, which its one local request to the editor never
+// needed. Its work is one request per call, on a plain socket, whatever the answer's size; nothing per call grows.
+test("the Git wrapper's per-call work is one plain-socket request to the editor: no HTTP client loaded, none repeated", async () => {
+  await withTemporaryRoot(async (root) => {
+    let requests = 0;
+    const big = "x".repeat(2 * 1024 * 1024);
+    const prepared = await prepareCodexGitCommand({
+      commandService: { logger: silentLogger, run: async (input) => {
+        requests += 1;
+        // The editor answers after its own work (reads, checks): never before the wrapper's request is whole.
+        for (let turn = 0; turn < 50; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+        return { ok: true, exitCode: 0, stdout: input.args[0] === "big" ? big : `call ${requests}` };
+      } },
+      env: { VIBE64_CODEX_ATTACHMENTS_ROOT: path.join(root, "attachments") },
+      sessionId: "wrapper-cost",
+      stateRoot: root
+    });
+    const loaded = path.join(root, "loaded.txt");
+    const probe = path.join(root, "probe.mjs");
+    await writeFile(probe, `import { appendFileSync } from "node:fs";
+process.on("exit", () => appendFileSync(${JSON.stringify(loaded)}, process.moduleLoadList.filter((name) => /^NativeModule (_?http|net)$/u.test(name)).join(",") + "\\n"));
+`);
+    const gh = (args) => runProcessWithInput(path.join(prepared.hostWrapperDir, "gh"), args, {
+      cwd: root, env: { ...process.env, ...prepared.env, NODE_OPTIONS: `--import=${pathToFileURL(probe).href}` }
+    });
+    for (const calls of [2, 8]) {
+      requests = 0;
+      await writeFile(loaded, "");
+      for (let index = 0; index < calls; index += 1) {
+        const result = await gh(["issue", "view", String(index)]);
+        assert.equal(result.exitCode, 0, result.stderr);
+        assert.equal(result.stdout, `call ${index + 1}`);
+      }
+      assert.equal(requests, calls, `${calls} calls make ${calls} requests, never more`);
+      const modules = (await readFile(loaded, "utf8")).trim().split("\n");
+      assert.equal(modules.length, calls);
+      for (const line of modules) assert.equal(line, "NativeModule net", "a plain socket, and no HTTP client is loaded");
+    }
+    const large = await gh(["big"]);
+    assert.equal(large.exitCode, 0, large.stderr);
+    assert.equal(large.stdout.length, big.length, "an answer of any size arrives whole");
   });
 });
