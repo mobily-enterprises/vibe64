@@ -3205,7 +3205,7 @@ unused and its end removes it, a plan handoff of the same turn removes it, and a
 new request replaces the whole record. Records written before it have none, which
 means no handoff. Focused evidence: `assistantActHandoff.test.js`.
 
-## Owed automatic steps (no upgrade)
+## Owed automatic steps (no upgrade; no longer read since 7 Dec 2026)
 
 A saved routing request's prepared follow-up (`assistant_routing_request`,
 schema version 8, its `followup`) may hold two optional fields, both written
@@ -3224,8 +3224,18 @@ by itself, and one without `lastUserMessageId` is held for the person's Continue
 rather than decided automatically, since what came after it is not known. No
 existing record is transformed or backfilled, so no numbered upgrade was
 needed. A step that was attempted (`attemptedMessageId`) is never owed, so
-nothing is sent twice. Focused evidence:
-`assistantOwedStepStop.unit.test.js` and `plannedRestartResume.unit.test.js`.
+nothing is sent twice.
+
+Since 7 Dec 2026 (the owner's simple model: nothing that stops starts again by
+itself) nothing writes or reads `owed`, `lastUserMessageId`, the follow-up's
+`awaitsAccount`, an interruption's `awaitsAccount`, the request's `resumeAt` or
+`accountSetDuringTurn`. A request an earlier editor saved with any of them is
+already in the one state they now mean, waiting with its step prepared for the
+person's Continue, so it reads as that with no conversion (the next step says
+"Stopped at …" with Continue, and nothing starts it by itself); the leftover
+fields are ignored, and its next follow-up or a new request leaves them behind. No numbered upgrade is needed. Focused
+evidence: `assistantNextStep.unit.test.js` and
+`assistantRoutingTurnResume.unit.test.js`.
 
 
 ## Held Main chat messages (no upgrade)

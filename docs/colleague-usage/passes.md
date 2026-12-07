@@ -163,8 +163,8 @@ judged again.
 A finished plan's **Review and Deslop** reviews and deslops the plan's changes.
 When that is provably exactly what Genesis's own **Review** and **Deslop**
 **Since last** runs would have covered, Vibe64 records them as completed in
-Genesis by itself, once a plan whose Verification passed where the host runs
-checks is finished (see [The plan's Verification](full-test-suite.md)). The proof is
+Genesis by itself, once a plan whose final check passed where the host runs
+checks is finished (see [The plan's final check](full-test-suite.md)). The proof is
 Git's: the plan's changes started at each pass's last recorded commit, and the
 session's source is saved (by **Automatically save changes** or your own Save)
 exactly as the review left it, clean and unchanged since, only Genesis's own

@@ -155,7 +155,8 @@ const Vibe64TerminalsFeature = defineFeature({
     fastify.addHook("onReady", async () => {
       // Every feature's boot hooks, including execution and sign-in configuration,
       // have completed before recovery can admit work.
-      // A turn the previous server left working is reconciled and resumed once (serviceTurnRecovery.js).
+      // A turn the previous server left working is reconciled: resumed once after an orderly restart, else stopped
+      // with its reason (serviceTurnRecovery.js).
       setImmediate(() => void terminals.recoverInterruptedTurns().catch(error => {
         logOperationalEvent(logger, "warn", {
           component: "vibe64.turn_resume",

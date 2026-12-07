@@ -10,7 +10,7 @@ import { createVibe64SessionStore } from "@local/vibe64-runtime/server/sessionSt
 import { fixture, planCommands, publishPlanFixture } from "../fixtures/assistantRouting.js";
 import { end, implement, noticeTexts, planWith } from "../fixtures/assistantPlanFlow.js";
 import { terminalsServiceCollaborators } from "../fixtures/terminalsServiceCollaborators.js";
-import { manageWorkPlan, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { manageWorkPlan, readPlanState, readWorkPlan } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { createService } from "../../packages/vibe64-terminals/src/server/service.js";
 import { assistantNextStep } from "../../packages/vibe64-terminals/src/shared/assistantNextStep.js";
 
@@ -37,7 +37,10 @@ function assertEnded(request, label) {
   assert.equal(nextStep(request), null, `${label}: the next step shows nothing for it`);
 }
 
-/** The person steers a question into the running turn, which answers it and ends without reporting: it waits. */
+/**
+ * The person steers a question into the running turn, which answers it and ends without reporting: the plan stops
+ * (shared/planState.js) and its request ends, nothing left to continue.
+ */
 async function steeredAndEnded(f) {
   const { turnId } = f.state();
   f.agent.sessionState = async () => ({ turn: { active: true, id: turnId } });
@@ -47,16 +50,16 @@ async function steeredAndEnded(f) {
     f.agent.sessionState = idle;
   }
   await f.service.afterTurn("session-1", end(f.state()), f.context);
-  assert.equal(f.state().status, "waiting");
-  assert.ok(f.state().followup);
+  assert.equal((await readPlanState(f.context)).state, "stopped");
+  assertEnded(f.state(), "the turn that ended without reporting");
 }
 
-/** Stop pauses the running step: it waits, stopped, for Continue. */
+/** Stop stops the running step and the plan: its request ends, and only the plan's Retry or Fix it goes on. */
 async function stopped(f) {
   const running = f.state();
   await f.service.stop("session-1", f.context);
   await f.service.afterTurn("session-1", end(running, "interrupted"), f.context);
-  assert.deepEqual([f.state().status, f.state().stopped], ["waiting", true]);
+  assert.deepEqual([f.state().status, f.state().stopped, (await readPlanState(f.context)).state], ["complete", true, "stopped"]);
 }
 
 /** The plan is archived the way an older release left it: by the person, with the request still waiting at its step. */
@@ -66,7 +69,7 @@ async function archivedUnderTheRequest(f) {
   assert.equal(await readWorkPlan(f.context), null);
 }
 
-// Each kind of step a plan's request can wait at, stopped or not.
+// Each way a plan's request ended at one of its steps, stopped or not.
 const WAITING = {
   "the plan's Review and Deslop, stopped": async (f) => { await implement(f); await stopped(f); },
   "the plan's Review and Deslop, after its turn ended without a confirmed outcome": async (f) => {
@@ -83,14 +86,14 @@ const WAITING = {
 };
 
 for (const [label, waitAt] of Object.entries(WAITING)) {
-  test(`Continue after the plan ended under ${label} ends that request, never refused and never reviving its step`, async (t) => {
+  test(`a request that ended at ${label} never revives its step after the plan ended`, async (t) => {
     const f = await fixture(t, { mode: "auto" }, { readyPlan: false, source: true });
     await waitAt(f);
     assert.equal(f.state().planInvolved, true, "its step belongs to the plan");
     await archivedUnderTheRequest(f);
     const sent = f.sends.length;
-    const answer = await f.service.send("session-1", { messageId: f.state().messageId, message: f.state().input.message, reviewAction: "retry" }, f.context);
-    assert.equal(answer.ok, true);
+    await assert.rejects(f.service.send("session-1", { messageId: f.state().messageId, message: f.state().input.message, reviewAction: "retry" }, f.context),
+      { code: "vibe64_assistant_routing_nothing_to_resume" });
     assert.equal(f.sends.length, sent, "nothing of the plan that is gone runs");
     assertEnded(f.state(), label);
   });

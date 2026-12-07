@@ -70,15 +70,16 @@ desktop and mobile.
   what changed, fixes what it finds within the plan, deslops the same changes,
   and either ticks every item and completes the plan (**Done**), asks you
   numbered questions (**Needs you**), or hands substantial rework back to the
-  implementation. Before it starts, Vibe64 runs the plan's Verification (the
-  full test suite) once; no other step runs it. If the review
-  can't start then (a goal, a message of yours, a question the turn asked), it
-  waits for your **Continue** above the message box. Junior and Custom never
-  complete a plan themselves. Once it is done, Vibe64 archives the plan and
-  **Save** runs last. See [A plan's steps](plan-steps.md#a-plans-steps).
+  implementation. Once it completes the plan, Vibe64 runs the plan's final
+  check (the full test suite) once; no other step runs it. If the review
+  can't start then (a goal, a lesson), or a question or a message of yours
+  stops the plan, **Retry** above the message box starts it again. Junior and
+  Custom never complete a plan themselves. Once the final check passes, Vibe64
+  archives the plan and **Save** runs last; when it fails, the plan stops until
+  you choose **Fix it** or **Retry**. See [A plan's steps](plan-steps.md#a-plans-steps).
 - **Once the plan is finished**: nothing more runs and nothing asks you; the
-  full test suite already ran once, as the plan's Verification. See [The plan's
-  Verification](full-test-suite.md).
+  full test suite already ran once, as the plan's final check. See [The plan's
+  final check](full-test-suite.md).
 
 Nothing is saved automatically when:
 

@@ -11,8 +11,9 @@ import {
   createServerRun,
   interruptionNotice,
   nextTurnInterruptions,
+  interruptionStop,
+  restartResumes,
   resumeNoteForAi,
-  resumePolicy,
   signInRefusedAgain,
   turnEnding
 } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
@@ -190,7 +191,7 @@ test("a sign-in refusal right after Vibe64 continued from one is refused again; 
     "Not resumed: stopped: the AI account was signed out three times in a row while it ran. Choose Continue to try again.");
 });
 
-test("what ended a turn this server sent, and when Vibe64 resumes each", () => {
+test("what ended a turn this server sent, and that a chat's turn resumes by itself only after an orderly restart", () => {
   const ended = (state, error = "", observationError = "") => turnEnding({ state, error, observationError });
   assert.equal(ended("completed"), null);
   assert.equal(ended("cancelled"), null);
@@ -207,8 +208,19 @@ test("what ended a turn this server sent, and when Vibe64 resumes each", () => {
   assert.equal(ended("failed", "Claude AI usage limit reached|1767225600").cause, "usage-limit");
   assert.equal(ended("failed", "Model refused the request.").cause, "failed");
   assert.equal(ended("timed_out").cause, "failed");
-  assert.deepEqual(["crash", "restart", "update", "engine", "connection", "overloaded", "sign-in", "usage-limit", "failed"].map(resumePolicy),
-    ["now", "now", "now", "now", "later", "later", "never", "never", "never"]);
+  assert.deepEqual(["crash", "restart", "update", "engine", "connection", "overloaded", "sign-in", "usage-limit", "failed"].map(restartResumes),
+    [false, true, true, false, false, false, false, false, false]);
+  // Every other end stops it: its red entry's outcome, its one plain message, and the words a stopped plan's bar shows.
+  assert.deepEqual(interruptionStop({ cause: "connection", detail: "The connection to Codex was lost." }), { outcome: "not-resumed",
+    error: "The connection to the AI was lost: The connection to Codex was lost. Choose Continue to try again.",
+    summary: "the connection to the AI was lost" });
+  assert.deepEqual(interruptionStop({ cause: "sign-in" }), { outcome: "sign-in",
+    error: "The AI account needs signing in again. Sign in to it again in AI Accounts, then choose Continue.",
+    summary: "the AI account is signed out" });
+  assert.deepEqual(interruptionStop({ cause: "usage-limit", detail: "You've hit your session limit" }), { outcome: "usage-limit",
+    error: "The AI account reached its usage limit: You've hit your session limit. Choose Continue once the limit resets.",
+    summary: "the AI account reached its usage limit" });
+  assert.equal(interruptionStop({ cause: "crash" }).error, "Vibe64 restarted (the server stopped unexpectedly). Choose Continue to try again.");
 });
 
 test("the red entry and the AI's note say what happened, with the time in UTC on the server and the viewer's own clock", () => {

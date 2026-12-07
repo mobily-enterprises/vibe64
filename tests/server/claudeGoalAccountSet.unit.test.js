@@ -4,8 +4,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { goalHarness } from "./claudeGoalTestHelpers.js";
 
 // A goal whose turn its AI account stopped is marked, on the goal's own interruption record, as stopped by the account,
-// and setting an account its person can use continues it once, through the same sweep that continues every turn so
-// marked (serviceTurnsAfterAccountSet.js), as the person's Continue would. A goal its person stopped or paused never is.
+// and setting an account its person can use continues it once, through the sweep that continues every goal so marked
+// (serviceGoalsAfterAccountSet.js), as the person's Continue would. A goal its person stopped or paused never is.
 
 const goalNotices = async h => (await h.store.readConversationLog("test"))
   .filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:goal:"));
@@ -30,12 +30,12 @@ test("a Claude goal whose turn a sign-out ended continues once, by itself, when 
     assert.equal(intent.error, "Sign in to the AI account again in AI Accounts, and Vibe64 continues the goal.",
       "the goal control says it waits for the sign-in");
     // Another account set while Claude is still signed out (another AI's, say) leaves it waiting.
-    await h.service.continueTurnsAfterAccountSet();
+    await h.service.continueGoalsAfterAccountSet();
     assert.equal(await h.goalCommands(), commandsBefore, "nothing is sent while the account can't be used");
     assert.equal((await goalNotices(h)).length, 1, "it is told once");
     // The owner signs in again: the events of that sign-in reach the sweep twice, at once.
     await h.setAccount(OWNER);
-    await Promise.all([h.service.continueTurnsAfterAccountSet(), h.service.continueTurnsAfterAccountSet()]);
+    await Promise.all([h.service.continueGoalsAfterAccountSet(), h.service.continueGoalsAfterAccountSet()]);
     await h.waitFor(async () => await h.goalCommands() === commandsBefore + 1, async () => `the goal continues: ${JSON.stringify({
       intent: await h.intent(), warnings: h.warnings })}`);
     await h.waitFor(() => h.turnActive(), "Claude works on the goal again");
@@ -45,7 +45,7 @@ test("a Claude goal whose turn a sign-out ended continues once, by itself, when 
     assert.equal(read.goal.status, "active");
     assert.equal(read.error, undefined, "the wait no longer shows");
     // A later account set finds nothing marked.
-    await h.service.continueTurnsAfterAccountSet();
+    await h.service.continueGoalsAfterAccountSet();
     // The sweep awaits every continuation it starts, and a goal command's start waits for Claude to acknowledge it,
     // which Claude's trace records first: a goal command this account set sent is counted once it has returned.
     assert.equal(await h.goalCommands(), commandsBefore + 1, "it continues once");
@@ -81,7 +81,7 @@ test("a Claude goal whose turn the AI ends as signed out while AI Accounts shows
     assert.equal(await h.goalCommands(), commandsBefore + 1, "it is not continued again by itself");
     // The person signs in again in AI Accounts: it continues once.
     await h.setAccount(OWNER);
-    await h.service.continueTurnsAfterAccountSet();
+    await h.service.continueGoalsAfterAccountSet();
     await h.waitFor(async () => await h.goalCommands() === commandsBefore + 2, async () => `the goal continues: ${JSON.stringify({
       intent: await h.intent(), warnings: h.warnings })}`);
     assert.equal((await h.service.readCanonicalAgentGoal("test", h.options)).error, undefined, "the wait no longer shows");
@@ -98,7 +98,7 @@ test("a Claude goal its person stopped is not continued when an account is set, 
     const commandsBefore = await h.goalCommands();
     await h.setAccount({ loggedIn: false });
     await h.setAccount(OWNER);
-    await h.service.continueTurnsAfterAccountSet();
+    await h.service.continueGoalsAfterAccountSet();
     // The sweep awaits every continuation it starts, and a goal command's start waits for Claude to acknowledge it,
     // which Claude's trace records first: a goal command this account set sent is counted once it has returned.
     assert.equal(await h.goalCommands(), commandsBefore, "nothing is sent");
@@ -120,7 +120,7 @@ test("a Claude goal its person paused while it waited for an account stays pause
     const paused = await h.service.updateCanonicalAgentGoal("test", { ...h.options, action: "pause",
       expectedSegmentId: read.target.segmentId, expectedGoalId: read.goal.id });
     assert.equal(paused.status, "paused", JSON.stringify(paused));
-    await h.service.continueTurnsAfterAccountSet();
+    await h.service.continueGoalsAfterAccountSet();
     // The sweep awaits every continuation it starts, and a goal command's start waits for Claude to acknowledge it,
     // which Claude's trace records first: a goal command this account set sent is counted once it has returned.
     assert.equal(await h.goalCommands(), commandsBefore, "nothing is sent");
@@ -151,12 +151,12 @@ test("a Claude goal a restart found signed out waits for an account, through lat
     assert.equal((await goalNotices(h)).length, 1, "it is told once");
     assert.equal(await h.goalCommands(), commandsBefore, "nothing was sent");
     await h.setAccount(OWNER);
-    await h.service.continueTurnsAfterAccountSet();
+    await h.service.continueGoalsAfterAccountSet();
     await h.waitFor(async () => await h.goalCommands() === commandsBefore + 1, async () => `the goal continues: ${JSON.stringify({
       intent: await h.intent(), warnings: h.warnings })}`);
     // It continues as the restart's continuation would have, the earlier server's run verified stopped first.
     assert.match((await goalNotices(h)).at(-1).system.text, /^Vibe64 was restarted at \d\d:\d\d UTC; the goal carried on\.$/u);
-    await h.service.continueTurnsAfterAccountSet();
+    await h.service.continueGoalsAfterAccountSet();
     // The sweep awaits every continuation it starts, and a goal command's start waits for Claude to acknowledge it,
     // which Claude's trace records first: a goal command this account set sent is counted once it has returned.
     assert.equal(await h.goalCommands(), commandsBefore + 1, "it continues once");

@@ -104,11 +104,9 @@ async function fixture(t, preferences = { mode: "auto" }, {
   serverRun,
   // What a turn ran in the shell (wholeSuiteRuns.js): none by default.
   turnShellRuns,
-  // The host's check runner (planItemChecks.js): by default one whose whole Verification passes, so a plan goes from
-  // its finished report to its Review and Deslop as before; null for a host with none.
-  checkRunner = PASSING_CHECK_RUNNER,
-  // The Stack's checks, as a rerun of named files reads them.
-  planCheckStack
+  // The host's check runner (planItemChecks.js): by default one whose whole Verification passes, so a plan its Review
+  // and Deslop completed is done; null for a host with none.
+  checkRunner = PASSING_CHECK_RUNNER
 } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "vibe64-routing-lifecycle-"));
   // A routed delivery that fails or is refused records a line on the session's timeline, which appends it inside this
@@ -253,7 +251,6 @@ async function fixture(t, preferences = { mode: "auto" }, {
   const routingOptions = { systemRoot: root, allowAuto, serverRun, agent, exclusive, logger: silentLogger, onPlanCompleted, prepareSelection: async () => {},
     ...(turnShellRuns ? { turnShellRuns } : {}),
     checkRunner,
-    ...(planCheckStack ? { planCheckStack } : {}),
     writesWhileAssistantWorks: writes,
     listPasses: async (options) => {
       passReads.count += 1;

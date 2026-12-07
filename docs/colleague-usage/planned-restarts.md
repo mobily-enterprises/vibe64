@@ -40,10 +40,6 @@ leave something half done:
 - adding, archiving or removing a project;
 - creating or archiving a session;
 - saving **Env** values;
-- the steps Vibe64 starts by itself after an AI turn (the next implementation
-  turn, a plan's Review and Deslop): they wait and start by themselves after
-  the restart;
-
 - the AI's own Git commit, push and rebase;
 - a host's own lasting operations, such as **Publish to staging** and
   **Deploy to production**.
@@ -58,8 +54,9 @@ time it says "Save is paused: this workspace is restarting now. Try again in a
 moment."
 
 Reading, browsing files, the chats, an already running Preview, and running
-commands all keep working. Nothing already running is stopped early: a Save
-that started before the notice finishes if it can.
+commands all keep working, and so does the AI: the notice is information only,
+so a plan's next turn starts as usual. Nothing already running is stopped
+early: a Save that started before the notice finishes if it can.
 
 ## What the AI is told
 
@@ -90,14 +87,14 @@ Once the workspace is back, every page shows a green message, once:
 A long command shows as its beginning, cut between words with an ellipsis;
 the AI's note in that session's chat has the whole command.
 
-The AI in each session that was working resumes by itself, told what was
-stopped ("Restarted at 07:40. This was stopped: your turn; the command
-`npm test`. Continue from your notes."). So does an AI that was told about the
-restart and ended its turn before it, as an AI does once it has written where
-it is: its chat goes on once, with the same note, as the person who sent the
-request. A turn you stopped yourself before the restart stays stopped;
-choose **Continue** or send a message when you want it to go on. Each chat is
-resumed once, never twice. The sessions resume two at a time, the one you have
+The restart keeps where the work was. The AI in each session whose turn was
+running resumes by itself, once, as the person who sent the request, told what
+was stopped ("Restarted at 07:40. This was stopped: your turn; the command
+`npm test`. Continue from your notes."), and a plan whose final check was
+running runs its whole check again. Nothing else starts: an AI that ended its
+turn before the restart, or a turn you stopped, stays as it was; choose
+**Continue** or send a message when you want it to go on. If a turn can't be
+resumed, it stops and says why, with **Continue** to try again. The sessions resume two at a time, the one you have
 on screen first, so with many sessions working the last ones go on a little
 later; none is skipped, and a session you switch to while it waits goes next.
 Commands that were stopped are not rerun for you;
@@ -115,13 +112,10 @@ editor cleanly and doesn't show it (see the Crashes guide).
 
 If the host cancels the restart, or the workspace is still running when the
 notice runs out (at most 3 minutes after the restart's time, while the banner
-says it is restarting now), the banner goes, everything paused opens again, the
-steps that were waiting start, and each AI that was told hears "the planned
-restart didn't happen; carry on." An AI still working hears it at once. One
-that ended its turn before the restart goes on by itself, once, with that
-note, as the person who sent the request, and the chat shows no interruption.
-A turn you stopped yourself stays stopped, and the note waits for your next
-message.
+says it is restarting now), the banner goes, everything paused opens again, and
+each AI that was told hears "the planned restart didn't happen; carry on." An
+AI still working hears it at once; in a chat whose turn has ended the note
+waits for your next message. Nothing was stopped, so nothing starts by itself.
 
 ## What Colleague can do
 

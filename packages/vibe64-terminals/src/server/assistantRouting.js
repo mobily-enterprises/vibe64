@@ -9,7 +9,7 @@ import { createAssistantRoutingAdmission } from "./assistantRoutingAdmission.js"
 import { createAssistantRoutingPlanFinish } from "./assistantRoutingPlanFinish.js";
 import { createAssistantRoutingOutcomes } from "./assistantRoutingOutcomes.js";
 import { NO_TURN_SHELL_RUNS } from "./wholeSuiteRuns.js";
-import { NO_CHECK_RUNNER, readStackChecks } from "./planItemChecks.js";
+import { NO_CHECK_RUNNER } from "./planItemChecks.js";
 import { createAssistantRoutingGoals } from "./assistantRoutingGoals.js";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
 import { NO_WRITES_WHILE_ASSISTANT_WORKS } from "./writesWhileAssistantWorks.js";
@@ -59,7 +59,6 @@ function followNoCompletedPlan() {
  *   request names, so a later run can tell a turn an earlier one left behind and how that run ended.
  * @param {import("./types.js").CheckRunner | null} [dependencies.checkRunner] the host's check runner, which runs a plan's
  *   Verification; none: an AI turn runs it
- * @param {(sourceRoot: string) => Promise<object>} [dependencies.planCheckStack] the Stack's checks, for a rerun of named files
  * @param {{ start: Function, wholeSuiteRuns: Function }} [dependencies.turnShellRuns] what a turn ran in the shell
  *   (wholeSuiteRuns.js): where its transcripts ended as it started, and the whole-suite runs since
  */
@@ -82,8 +81,7 @@ function createAssistantRouting({
   recordPass = recordGenesisPassDone,
   serverRun = NO_SERVER_RUN,
   turnShellRuns = NO_TURN_SHELL_RUNS,
-  checkRunner = NO_CHECK_RUNNER,
-  planCheckStack = readStackChecks
+  checkRunner = NO_CHECK_RUNNER
 }) {
   const routingState = createAssistantRoutingState({ systemRoot, allowAuto });
   // Every request this chat sends goes out here, the person's and Vibe64's alike (a workflow's or plan's step, a pass,
@@ -162,10 +160,10 @@ function createAssistantRouting({
     listPasses,
     onTiming,
     logger,
-    // The outcomes, made next, own the plan's Verification; the plan's Continue reaches it when it is sent.
-    planVerifier: {
-      begin: (...args) => outcomes.beginPlanVerification(...args),
-      run: (...args) => outcomes.runPlanVerification(...args)
+    // The outcomes, made next, own the plan's final check; the person's Retry reaches it when it is sent.
+    planChecker: {
+      begin: (...args) => outcomes.beginPlanCheck(...args),
+      run: (...args) => outcomes.runPlanCheck(...args)
     }
   });
   const outcomes = createAssistantRoutingOutcomes({
@@ -181,8 +179,7 @@ function createAssistantRouting({
     serverRun,
     logger,
     turnShellRuns,
-    checkRunner,
-    planCheckStack
+    checkRunner
   });
   const goals = createAssistantRoutingGoals({
     records,
@@ -202,13 +199,10 @@ function createAssistantRouting({
     handPlanToSenior: outcomes.handPlanToSenior,
     handActionOn: outcomes.handActionOn,
     afterTurn: outcomes.afterTurn,
-    decideOwed: outcomes.decideOwed,
     prepareGoal: goals.prepareGoal,
     applyGoalSelection: goals.applyGoalSelection,
     reconcile: outcomes.reconcile,
     stopUnrecovered: outcomes.stopUnrecovered,
-    resumeAfterPlannedRestart: outcomes.resumeAfterPlannedRestart,
-    continueAfterAccountSet: outcomes.continueAfterAccountSet,
     planEnded: planFinish.planEnded,
     close: admission.close
   });

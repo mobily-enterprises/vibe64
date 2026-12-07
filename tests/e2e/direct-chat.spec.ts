@@ -3119,39 +3119,6 @@ async function expectOneRow(card: Locator) {
 }
 
 for (const width of [390, 1280]) {
-  test(`@plan-review a built plan's next step is its Review and Deslop: one row with one Continue, which sends the plan's Continue, at ${width}px`, async ({ page }, info) => {
-    const errors: string[] = [];
-    page.on("pageerror", error => errors.push(error.message));
-    const { server, session } = await uiPassWorld(page, { width, preferences: { mode: "auto", ...SAVE_DEFAULTS } });
-    try {
-      await routePlan(page, session.sessionId, { step: "review" });
-      await page.goto(`${server.url}${DEVELOPMENT_PATH}`);
-      await expect(page.getByLabel("Message AI assistant")).toBeVisible();
-      const card = page.getByTestId("vibe64-next-step");
-      await expect(card.locator(".vibe64-next-step__headline")).toHaveText("Plan built: ready for Review and Deslop");
-      const next = card.getByRole("button", { name: "Continue", exact: true });
-      await expect(next).toBeEnabled();
-      await expect(page.getByRole("button", { name: /^Continue\b/u })).toHaveCount(1);
-      await expectOneRow(card);
-      // More opens the rest, and closes it again.
-      const more = card.getByRole("button", { name: "Show more", exact: true });
-      await expect(card.getByText("Continue starts it.", { exact: true })).toBeHidden();
-      await more.click();
-      await expect(card.getByText("Continue starts it.", { exact: true })).toBeVisible();
-      await card.getByRole("button", { name: "Show less", exact: true }).click();
-      await expect(card.getByText("Continue starts it.", { exact: true })).toBeHidden();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-      await page.screenshot({ path: info.outputPath(`plan-review-next-step-${width}.png`), animations: "disabled" });
-      await next.click();
-      await expect.poll(() => server.state.messages.length).toBe(1);
-      expect(server.state.messages[0]).toMatchObject({ message: "Continue the plan.", passAction: "continue" });
-      expect(errors).toEqual([]);
-    } finally {
-      await page.close();
-      await server.close();
-    }
-  });
-
   // The owner's Passes list was "intollerable" (5 Dec 2026): a block of ticks and notes per pass. Now each pass is one
   // line with a tick; its description waits behind its info button; the selected passes run from the bar's Run.
   test(`@passes-menu Passes is one line per pass, with no pass after a plan, and Mark done for what a plan's review covered, at ${width}px`, async ({ page }, info) => {
@@ -3239,89 +3206,41 @@ for (const width of [390, 1280]) {
 }
 
 // 5 Dec 2026, the owner's phone: the next step's card took two thirds of the screen while a plan was stopped. "I had a
-// ticket about having only one line and only read the rest if clicked." Running, waiting or stopped, it is one row.
+// ticket about having only one line and only read the rest if clicked." Running or waiting, it is one row; a stopped
+// plan is its one message (plan-stopped.spec.ts).
 for (const viewport of [{ width: 360, phone: true }, { width: 1280, phone: false }]) {
   test.describe(`one-line next step at ${viewport.width}px`, () => {
     test.use({ hasTouch: viewport.phone, isMobile: viewport.phone });
     for (const theme of ["light", "dark"] as const) {
-      test(`@one-continue a plan item waiting for its AI account, stopped, or running is one row with one action, in ${theme}`, async ({ page }, info) => {
+      test(`@one-continue a running plan is one row with its Stop, in ${theme}`, async ({ page }, info) => {
         const errors: string[] = [];
         page.on("pageerror", error => errors.push(error.message));
         await page.addInitScript((value) => window.localStorage.setItem("vibe64.appearance", JSON.stringify(value)), theme);
         const { server, session } = await uiPassWorld(page, { width: viewport.width, preferences: { mode: "senior", ...SAVE_DEFAULTS } });
-        const release = Promise.withResolvers<void>();
         try {
           const title = "Threads report: a panel beside the chats with a tab per open app, resizable and remembered";
-          await routePlan(page, session.sessionId, { step: "implementation", items: 6, built: 2, tested: 0, working: [], ready: [{ item: 3, title }], blocked: [], waiting: [] });
-          // Waiting: item 3 stopped when Claude signed out, and Claude is signed in again.
-          const waiting = { schemaVersion: 8, messageId: "plan-request", mode: "senior", resolvedMode: "senior", status: "waiting",
-            delivery: "pending", stage: "implementation", workflow: true, planInvolved: true, input: { message: "Implement the plan." },
-            followup: { messageId: "item-resume", message: "Continue the plan.", displayMessage: "Continue" },
-            interruptions: [{ at: new Date(Date.now() - 20 * 60_000).toISOString(), cause: "account", awaitsAccount: "item-resume" }],
-            error: "The AI account needs signing in again: Claude isn't connected." };
-          session.metadata.assistant_routing_request = JSON.stringify(waiting);
-          const sent: Record<string, unknown>[] = [];
-          await routeApiEndpoint(page, `/vibe64/sessions/${session.sessionId}/agent-message`, async route => {
-            sent.push(requestBodyWithoutOrigin(route.request()));
-            await release.promise;
-            await fulfillJson(route, { ok: true, delivered: true, messageId: waiting.messageId, sessionId: session.sessionId });
-          });
+          await routePlan(page, session.sessionId, { step: "implementation", items: 6, built: 2, tested: 0, working: [], ready: [{ item: 3, title }], blocked: [], waiting: [],
+            planState: { state: "building", at: new Date().toISOString() } });
+          // Running: item 3 being built, with its Stop on the row. A plan an interruption or the person stopped is one
+          // message, not a row: plan-stopped.spec.ts.
+          session.metadata.assistant_routing_request = JSON.stringify({ schemaVersion: 8, messageId: "plan-request", mode: "senior",
+            resolvedMode: "senior", status: "working", delivery: "accepted", stage: "implementation", workflow: true, planInvolved: true,
+            input: { message: "Implement the plan." }, followup: null, interruptions: [], error: "", turnId: "turn-3" });
+          session.agentSession.turn = { ...session.agentSession.turn, active: true, id: "turn-3", state: "inProgress" };
           await page.goto(`${server.url}${DEVELOPMENT_PATH}`);
           await expect(page.getByLabel("Message AI assistant")).toBeVisible();
           const card = page.getByTestId("vibe64-next-step");
-          await expect(card.locator(".vibe64-next-step__headline")).toHaveText(/^Stopped at \d\d:\d\d: 2 of 6 built, 0 tested · Threads report: /u);
+          await expect(card.locator(".vibe64-next-step__headline")).toHaveText("Plan: building · 2 of 6 built");
           await expectOneRow(card);
-          await expect(card.getByText("The AI account can be used again.", { exact: true })).toBeHidden();
-          const continueButton = card.getByRole("button", { name: "Continue", exact: true });
-          await expect(continueButton).toBeEnabled();
-          await expect(page.getByRole("button", { name: /^Continue\b/u })).toHaveCount(1);
-          await expect(card.locator(".v-btn--variant-flat")).toHaveCount(1);
           await expect(card.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
           // Every action is a 48dp target on a touch screen: JSKIT's own around each small button.
           if (viewport.phone) {
             for (const button of await card.getByRole("button").all()) expect((await touchTarget(button)).height).toBeGreaterThanOrEqual(48);
           }
-          await card.getByRole("button", { name: "Show more", exact: true }).click();
-          await expect(card.getByText("The AI account can be used again.", { exact: true })).toBeVisible();
-          await card.screenshot({ path: info.outputPath(`one-line-waiting-open-${viewport.width}-${theme}.png`), animations: "disabled" });
-          await card.getByRole("button", { name: "Show less", exact: true }).click();
-          await page.screenshot({ path: info.outputPath(`one-line-waiting-${viewport.width}-${theme}.png`), animations: "disabled" });
-          // Continue retries the waiting request, and keeps focus, labelled Continuing…, while it is sent.
-          await continueButton.click();
-          await expect.poll(() => sent.length).toBe(1);
-          expect(sent[0]).toMatchObject({ messageId: "plan-request", reviewAction: "retry" });
-          await expect(card.getByRole("button", { name: /Continuing…/u })).toBeFocused();
-          release.resolve();
-
-          // Stopped: the person's Stop of item 3, as the owner's card was when it filled the screen.
-          const stopped = { ...waiting, delivery: "accepted", stopped: true, followup: null, interruptions: [], turnId: "turn-3",
-            error: "Paused at your request." };
-          session.metadata.assistant_routing_request = JSON.stringify(stopped);
-          await page.reload();
-          await expect(card.locator(".vibe64-next-step__headline")).toHaveText(/^Paused: 2 of 6 built, 0 tested · Threads report: /u);
-          await expectOneRow(card);
-          await expect(card.getByRole("button", { name: "Continue", exact: true })).toBeEnabled();
-          await expect(card.getByText(/Continue carries it on/u)).toBeHidden();
-          await card.getByRole("button", { name: "Show more", exact: true }).click();
-          await expect(card.getByText(/Continue carries it on/u)).toBeVisible();
-          await page.screenshot({ path: info.outputPath(`one-line-stopped-open-${viewport.width}-${theme}.png`), animations: "disabled" });
-          await card.getByRole("button", { name: "Show less", exact: true }).click();
-          await expectOneRow(card);
-          await page.screenshot({ path: info.outputPath(`one-line-stopped-${viewport.width}-${theme}.png`), animations: "disabled" });
-
-          // Running: item 3 being built, with its Stop on the row.
-          session.metadata.assistant_routing_request = JSON.stringify({ ...waiting, status: "working", delivery: "accepted",
-            followup: null, interruptions: [], error: "", turnId: "turn-3" });
-          session.agentSession.turn = { ...session.agentSession.turn, active: true, id: "turn-3", state: "inProgress" };
-          await page.reload();
-          await expect(card.locator(".vibe64-next-step__headline")).toHaveText(/^Plan: 2 of 6 built, 0 tested · working on: Threads report/u);
-          await expectOneRow(card);
-          await expect(card.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
           await page.screenshot({ path: info.outputPath(`one-line-running-${viewport.width}-${theme}.png`), animations: "disabled" });
           expect(errors).toEqual([]);
         } finally {
-          release.resolve();
           await page.close();
           await server.close();
         }
@@ -3945,7 +3864,8 @@ for (const width of [390, 1280]) {
       const progressText = "# Progress\n\nImplementation has not started.\n";
       const current = { title: "Contact threads", status: "active", revision: "c".repeat(64), progressRevision: "d".repeat(64),
         step: { step: "implementation", items: 4, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Store contact threads" }], blocked: [],
-          waiting: [{ item: 2, title: "List a contact's threads" }, { item: 3, title: "Reply in a thread" }, { item: 4, title: "Move old messages into threads" }] },
+          waiting: [{ item: 2, title: "List a contact's threads" }, { item: 3, title: "Reply in a thread" }, { item: 4, title: "Move old messages into threads" }],
+          planState: { state: "building", at: new Date(Date.now() - 47 * 60_000).toISOString() } },
         updatedAt: new Date(Date.now() - 47 * 60_000).toISOString(), updatedHow: "updated", changedSince: { files: 12, more: false } };
       const total = Array.from(text).length + Array.from(progressText).length;
       await routeApiEndpoint(page, `/vibe64/sessions/${session.sessionId}/work-plan`, route => fulfillJson(route, {
@@ -3959,7 +3879,7 @@ for (const width of [390, 1280]) {
       await expect(page.getByText(note, { exact: true })).toHaveCount(1);
       // The chat's next step: where the plan is, and the fact that it is behind.
       await expect(page.getByTestId("vibe64-next-step").locator(".vibe64-next-step__headline"))
-        .toHaveText("Plan: 0 of 4 built, 0 tested · working on: Store contact threads · 12 files changed since the plan's last update");
+        .toHaveText("Plan: building · 0 of 4 built · 12 files changed since the plan's last update");
       await page.getByRole("button", { name: "View active plan", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Plan and history", exact: true });
       await expect(dialog).toBeVisible();

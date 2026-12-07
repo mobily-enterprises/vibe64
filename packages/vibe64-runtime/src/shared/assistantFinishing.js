@@ -2,10 +2,11 @@
  * How a chat's work finishes. A plan's steps are Implementation, Review and Deslop, and Completed. Its implementing turn
  * reports the plan finished once every item is built, and the server refuses that report while an item is open; that
  * report, and nothing else, starts the one step Vibe64 runs by itself: one Senior turn that reviews and deslops the
- * plan's changes (since the session's after-plan base), proves and full-ticks every item and completes the plan. Before it
- * starts, Vibe64 runs the plan's Verification once (the whole-project checks), on the host's check runner or in one AI
- * turn. Vibe64 then archives the plan and saves the work when Automatically save changes is on. No other pass, check or
- * review ever starts at a turn's end: the passes run when the person starts them.
+ * plan's changes (since the session's after-plan base), proves and full-ticks every item and completes the plan. Then
+ * Vibe64 runs the plan's final check once (the whole-project checks, stopping at the first failing part), on the host's
+ * check runner or in one AI turn; when it passes Vibe64 archives the plan and saves the work when Automatically save
+ * changes is on, and when it fails the plan stops until the person's Fix it or Retry. No other pass, check or review
+ * ever starts at a turn's end: the passes run when the person starts them.
  */
 
 // The two passes a plan's Review and Deslop runs over the plan's changes, by Genesis id, in the order it runs them.
@@ -71,7 +72,7 @@ function assistantAutoSaveNotice(key) {
 
 /**
  * What an implementation turn tells its agent when the work goes on after it: Auto's Junior working while a plan is
- * active (unless the person has it paused, planPaused) may be executing it, and its finished plan goes on to the plan's
+ * active may be executing it, and its finished plan goes on to the plan's
  * Review and Deslop, so its final reply reports instead of inviting the person to try or publish unfinished work.
  * Every other workflow turn ends normally.
  * @param {object} request the workflow request being delivered
@@ -79,7 +80,7 @@ function assistantAutoSaveNotice(key) {
  */
 function assistantContinuationInstruction(request) {
   const executingPlan = request?.stage === "implementation" && request.mode === "auto" &&
-    request.resolvedMode === "junior" && (request.planInvolved === true || request.workPlan?.status === "active") && !request.planPaused;
+    request.resolvedMode === "junior" && (request.planInvolved === true || request.workPlan?.status === "active");
   if (!executingPlan) return "";
   return "When you report continue or handoff, this piece of work continues automatically after your turn: end your final reply with what you changed and what you verified, and don't use it to ask the person to try, publish or deploy the work or to offer next steps.";
 }
@@ -136,8 +137,8 @@ const ASSISTANT_PLAN_REVIEW_MESSAGE = [
   "Read every page of BOTH Plan and Progress, including the complete technical implementation plan, and follow the rules and choices recorded there.",
   "Review: check the plan's changes against Plan and Progress: that they make sense and do what each item says. Verify EVERY checklist item against the code as it is now, not only the open ones: marks and earlier records do not establish completion. Check each against my request, accepted steering and the evidence, inspect the implementation, fix what you find within the plan's scope, each fix proven by a test that failed first, and run the focused tests for what changed.",
   "Deslop: then simplify the same changes without changing what they do (repeated helpers, unclear code, code that ignores the project's patterns), keeping every test's assertions as they are; a real defect you find is a separate fix with its own test.",
-  "Run no whole-project checks, such as one whole run of the test suite, even where a pass's guidance asks for one: run the focused tests for what you changed. The plan's Verification ran them once before this turn (this message says how it went), so never run or ask about them yourself, and never take either pass's PASS RECORD step: Vibe64 records Review and Deslop as completed itself when it can prove they cover the changes since their last recorded run." +
-    " An item that asks for them (\"the whole suite passes\", in a plan made before this rule) is not proven by focused tests, so never tick it on them: rewrite it with the plan helper, as a plan change within the agreed outcome, into what this review can prove (the focused tests for the plan's changes pass), record in Progress that the plan's Verification ran the whole suite once before this review, and report continue with the returned revisions: your next turn reviews the plan as it now stands and ticks what the evidence proves.",
+  "Run no whole-project checks, such as one whole run of the test suite, even where a pass's guidance asks for one: run the focused tests for what you changed. Vibe64 runs them once after this turn, as the plan's final check, so never run or ask about them yourself, and never take either pass's PASS RECORD step: Vibe64 records Review and Deslop as completed itself when it can prove they cover the changes since their last recorded run." +
+    " An item that asks for them (\"the whole suite passes\", in a plan made before this rule) is not proven by focused tests, so never tick it on them: rewrite it with the plan helper, as a plan change within the agreed outcome, into what this review can prove (the focused tests for the plan's changes pass), record in Progress that the plan's final check runs the whole suite once after this review, and report continue with the returned revisions: your next turn reviews the plan as it now stands and ticks what the evidence proves.",
   "Full-tick (- [x]) each item your review proves and move unsupported or regressed ones back to - [~] or - [ ]. Record in Progress, under Review and under Deslop, one line each saying what they fixed and proved.",
   `End one of three ways. Done: every item is - [x]; fix whatever Progress still holds that this session can fix, complete the plan with the plan helper, and report complete with the returned revisions. Your final reply is then the plan's one closing message: ${PLAN_CLOSING_MESSAGE} Vibe64 then archives the plan and saves the work. Needs you: numbered questions, each with a recommended answer, in your final reply and in Progress; report wait. Rework, or new items the plan gained: move them back to - [ ] or - [~], update the Technical details and Progress, and report handoff; the implementation goes on, and its next finished report starts a fresh Review and Deslop.`,
   PLAN_STEP_ENDINGS,

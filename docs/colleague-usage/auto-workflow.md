@@ -187,50 +187,18 @@ A late successful result cannot undo Stop. Choose **Continue** above the message
 this starts a fresh turn at that stage. A failed or interrupted turn, or
 one ending without a confirmed outcome, leaves **Waiting** with a concrete reason.
 
-Automatic continuation of the same request stays: its own **Continue**, the
-plan and implementation handoffs, a planned restart and an AI account's
-resume. Another turn can come before such a step, such as the plan's Review and
-Deslop: a message from another session gets its answer, or a turn is still
-running, or a question or approval is pending when the step is ready. The step
-is then not dropped, but it waits for your **Continue** above the message box;
-nothing decides it again at a later turn's end. A step is owed, and starts by
-itself later, only in two cases: a planned restart paused it, or its AI account
-refused it (below).
-
-When a planned restart pauses a step, or a server restart cuts off its
-scheduling (the turn ended while the server was down), the next step above the
-message box says, for example, **Next: the plan's Review and Deslop, after the
-restart** and **It starts by itself.**, with **Don't start it**. Once the
-restart window ends, or as the restarted server starts up again, Vibe64 decides
-the step again from the conversation and plan as they are then and starts it,
-once, with no page open. Only a message that may already have reached the
-assistant waits: **Retry** checks its original receipt without sending a second
-copy. Within one server run, opening a session never sends another turn. An owed
-step waits for you instead when:
-
-- something else holds the chat then, a turn, a question, an approval or a
-  goal (**Something else holds the chat now (a turn, a question, an approval or
-  a goal), so this step waits for you: Continue takes it**);
-- a message of your own came after Vibe64 decided the step (**A message came
-  after Vibe64 decided this step, so it waits for you: Continue takes it**):
-  your message is newer than the decision, so only your **Continue** starts it;
-- the answer that came first asks something (**The last answer asks something,
-  so this step waits for you: Continue takes it**);
-- the plan changed so that the step no longer fits it: send a new request.
-
-A step its AI account refuses before anything is sent (the account is signed
-out in **AI Accounts**, say, or the AI says it isn't signed in) waits for an
-account instead: the step's line gives the account's own words and then
-**Vibe64 starts this step once an AI account you can use is set in AI
-Accounts.** Once you set one there, Vibe64 decides the step again as above and
-starts it by itself, once; **Continue** still starts it at any time.
-
-Another session's messages and Vibe64's own notes are never your word on it.
-When the step waits for you, **Continue** above the message box takes it from
-the conversation as it now is.
-An unsent handoff shows **Stop** beside **Continue**. An owed step that starts
-by itself shows **Don't start it** instead, which keeps it from starting.
-Either preserves
+Nothing that stops a step starts it again by itself. A step its AI account
+refuses before anything is sent (the account is signed out in **AI Accounts**,
+say), a step another turn or message came before, or a turn an interruption
+ended (a lost connection, a usage limit, a crash) waits for your **Continue**
+above the message box, with the reason; setting an account or the limit
+resetting starts nothing. A planned restart's notice pauses no step: the next
+step starts in its window as usual, and the AI is told about the restart. After
+an orderly restart the turn that was running carries on by itself, once (see
+[Coding agent recovery](coding-agent-recovery.md#when-a-turn-is-interrupted)).
+Only a message that may already have reached the assistant waits differently:
+**Retry** checks its original receipt without sending a second copy.
+An unsent step shows **Stop** beside **Continue**. Either preserves
 history and file changes, and lets you send a new request; nothing starts by
 itself after it. A delivery check remains
 necessary for an uncertain attempt; stopping does not prove it was never delivered.
@@ -295,7 +263,7 @@ The next step is a card of one row: an icon, its headline, **More** and its
 actions. The headline ends in "…" where it runs out of room; pointing at it, or
 pressing and holding it on a touch screen, shows the whole of it. **More** opens
 the rest, and on a phone the secondary actions the row has no room for (**View
-plan**, **Don't start it**); **Stop** and **No** stay on the row (see [The next
+plan**); **Stop** and **No** stay on the row (see [The next
 step above the message box](plan-steps.md#the-next-step-above-the-message-box)).
 
 Without an active saved plan, paused Planning, Implementation or Review offers

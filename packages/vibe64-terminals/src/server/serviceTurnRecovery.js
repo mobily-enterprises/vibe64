@@ -6,17 +6,18 @@
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
 /** @typedef {import("@local/vibe64-project/server/types").ProjectService} ProjectService */
 
+import { setTimeout as delay } from "node:timers/promises";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
 import { VIBE64_SESSION_STATUS } from "@local/vibe64-runtime/server/sessionStore";
 import { sessionIsClosing } from "@local/vibe64-runtime/server/sessionLifecycle";
 import { openProjectRuntimeRecords } from "./serviceSessionAccess.js";
 import { sessionHasActiveAgentRun } from "./serviceSessionRecords.js";
-import { owesStep } from "./assistantRoutingRequests.js";
 
-// After a restart the AI can still be busy or slow to start, so a pass that could not check every session runs again
-// after each of these delays, as goal recovery does.
-const TURN_RECOVERY_RETRY_DELAYS_MS = Object.freeze([30_000, 2 * 60_000, 10 * 60_000]);
+// How long the recovery waits before its one more try of the chats its first try could not settle: at boot the AI
+// engine may not be ready yet, or the server before still stopping (7 Dec 2026: one failed try after an orderly
+// restart stopped the plan).
+const RECOVERY_RETRY_MS = 5_000;
 
 /**
  * A recovery pass's start, in the operational log. Production logs at warn, and a restart's recovery is what an
@@ -59,16 +60,14 @@ function logRecoveryResults(logger, component, results, nothingToDo) {
 }
 
 /**
- * Whether a chat's request was at work when an earlier server ended: being sent, or its turn running (and the
- * person had not stopped it), or waiting out the short wait before Vibe64 resumes it, or owing a step another turn
- * came before (assistantRoutingOwedSteps.js).
+ * Whether a chat's request was at work when an earlier server ended: being sent, or its turn running, and the person
+ * had not stopped it. A request that waits (stopped with a reason, or for the person's answer) is the person's: no
+ * restart starts it.
  * @param {Record<string, string> | undefined} metadata the chat's routing metadata
  */
 function requestWasWorking(metadata) {
   const request = assistantRoutingRequestForDisplay(metadata || {});
   if (!request || request.stopped === true) return false;
-  // A resume waiting out its backoff, or a step owed to a turn that came first, whose end the next server decides.
-  if (request.status === "waiting") return Boolean(request.resumeAt && request.followup) || owesStep(request);
   return request.status === "working" && ["accepted", "pending", "sending", "routing", "uncertain"].includes(request.delivery);
 }
 
@@ -85,17 +84,17 @@ function sessionWasWorking(session) {
 }
 
 /**
- * The restart recovery of the open projects' chat turns: each Main chat and temporary chat whose AI was at work when
- * the previous server ended is reconciled now, instead of when someone next opens it, as the person it ran for (the
- * request's sender). Reconciliation stops what is left of the old turn and ends it; routing then writes the red entry
- * and resumes the turn once, or says why not (assistantRoutingOutcomes.js). Its stale "working" state, which Save,
- * Update and the session list read, ends with it. After a planned restart (@local/vibe64-core/server/plannedRestart),
- * a chat its notice told whose turn ended before the restart, as an AI does once it has written where it is, goes on
- * too, once, with the restart's note, unless the person stopped it; a chat that was at work is resumed as an
- * interrupted turn alone. A temporary chat that holds an AI task is its task's to continue (vibe64-ai-tasks), and a
- * goal's turn its goal recovery's. The last pass stops a turn it could not settle, such as one whose sender the
- * project no longer authorizes: it waits for Continue with its red entry saying why, once, so no later restart tries
- * it again unseen. A turn the server before still runs is left to it.
+ * The restart recovery of the open projects' chat turns, one pass as the server starts: each Main chat and temporary
+ * chat whose AI was at work when the previous server ended is reconciled now, instead of when someone next opens it,
+ * as the person it ran for (the request's sender). Reconciliation stops what is left of the old turn and ends it;
+ * routing then writes the red entry and either resumes the turn once (an orderly restart keeps the state) or stops it
+ * with its reason (assistantRoutingInterruptions.js). Its stale "working" state, which Save, Update and the session
+ * list read, ends with it. A chat that was not at work is left as it is. A temporary chat that holds an AI task is its
+ * task's to continue (vibe64-ai-tasks), and a goal's turn its goal recovery's. A turn the pass can't settle, such as
+ * one whose sender the project no longer authorizes, is tried once more after a short wait (`retryAfterMs`), then
+ * stopped: it waits for Continue with its red entry saying why, once, so no later restart tries it again unseen. A
+ * turn the server before still runs at that second try is left to it, and to the chat's own reconcile when someone
+ * opens it.
  * @param {object} dependencies
  * @param {ServiceState} dependencies.state
  * @param {RuntimeLogger} dependencies.logger
@@ -103,13 +102,11 @@ function sessionWasWorking(session) {
  * @param {ServiceSessionAccess} dependencies.sessionAccess
  * @param {ServiceAssistantContext} dependencies.assistantContext
  * @param {(sessionId: string, options: object) => Promise<object>} dependencies.ensureAgentSession
- * @param {AssistantRouting} dependencies.mainChatRouting Main chat's routing: it stops a turn the last pass could not
- *   settle, and resumes a chat after a planned restart
+ * @param {AssistantRouting} dependencies.mainChatRouting Main chat's routing: it stops a turn the pass could not settle
  * @param {SessionConversations} dependencies.sessionConversations the temporary chats: their reconciliation, and the
- *   same two operations
- * @param {{ toldBeforeRestart: (chat: { sessionId: string, conversationId: string }) => Promise<boolean> }}
- *   dependencies.plannedRestart the planned restart reader: the chats the notice this server restarted for told
+ *   same stop
  * @param {import("./types.js").ServerRun} dependencies.serverRun
+ * @param {number} [dependencies.retryAfterMs] the wait before the one more try
  */
 function createServiceTurnRecovery({
   state,
@@ -120,17 +117,13 @@ function createServiceTurnRecovery({
   ensureAgentSession,
   mainChatRouting,
   sessionConversations,
-  plannedRestart,
-  serverRun
+  serverRun,
+  retryAfterMs = RECOVERY_RETRY_MS
 }) {
-  /** Stops a chat's turn the last pass could not settle ("" is Main chat). */
+  /** Stops a chat's turn the pass could not settle ("" is Main chat). */
   const stopUnrecoveredTurn = (sessionId, conversationId, input) => (conversationId
     ? sessionConversations.stopUnrecoveredTemporaryTurn(sessionId, { conversationId }, input)
     : mainChatRouting.stopUnrecovered(sessionId, {}, input));
-  /** Resumes a chat the planned restart's notice told whose turn ended before it, and says what it did. */
-  const resumeAfterPlannedRestart = (sessionId, conversationId, options) => (conversationId
-    ? sessionConversations.resumeTemporaryTurnAfterPlannedRestart(sessionId, { ...options, conversationId })
-    : mainChatRouting.resumeAfterPlannedRestart(sessionId, options));
 
   async function actorFor(request) {
     const sender = request?.submittedBy || null;
@@ -139,7 +132,7 @@ function createServiceTurnRecovery({
       : null;
   }
 
-  /** A request an earlier server still running sent is that server's: this pass is retried after it exits. */
+  /** A request an earlier server still running sent is that server's: the chat's own reconcile settles it later. */
   async function stillRunning(request) {
     if (await serverRun.isRunning(request?.serverRunId || "")) {
       throw Object.assign(
@@ -150,12 +143,25 @@ function createServiceTurnRecovery({
   }
 
   /**
-   * Settles each chat of a session whose turn was at work, as the person it ran for. A chat that cannot be settled is
-   * reported, and on the last pass stopped, while the session's other chats go on.
-   * @param {string} sessionId
-   * @param {boolean} last whether no pass follows this one
+   * A chat's second try failed: it is reported and stopped, unless the server before still runs it.
+   * @returns {Promise<Record<string, any>>} its result row
    */
-  async function recoverSessionTurns(sessionId, last) {
+  async function failedTwice(sessionId, chat, request, error) {
+    const stops = error?.code !== "vibe64_turn_previous_server_running";
+    const stopped = stops && await stopUnrecoveredTurn(sessionId, chat === "main" ? "" : chat, {
+      messageId: request?.messageId || "",
+      error: String(error?.message || "The turn could not be recovered.").slice(0, 500)
+    }).catch(() => false);
+    return { sessionId, chat, ok: false, code: error?.code, error: error?.message, ...(stopped ? { stopped: true } : {}) };
+  }
+
+  /**
+   * Settles each chat of a session whose turn was at work, as the person it ran for. A chat its first try cannot
+   * settle is left for the pass's one more try (`retry`), while the session's other chats go on.
+   * @param {string} sessionId
+   * @param {(retry: { sessionId: string, chat: string, request: object | null, attempt: () => Promise<object> }) => void} retry
+   */
+  async function recoverSessionTurns(sessionId, retry) {
     const context = await assistantContext.assistantSessionOptions(sessionId);
     const session = context.session;
     if (sessionIsClosing(session) || session.status === VIBE64_SESSION_STATUS.RENEWAL_QUIESCED ||
@@ -163,35 +169,23 @@ function createServiceTurnRecovery({
       return [{ sessionId, skipped: true, reason: "session-not-open" }];
     }
     const results = [];
+    let retried = false;
     // reconcile's result is what it did, or nothing when it reconciled the chat.
     const recover = async (chat, request, reconcile) => {
-      try {
+      const attempt = async () => {
         await stillRunning(request);
-        results.push({ sessionId, chat, ...(await reconcile(await actorFor(request)) || { reconciled: true }) });
-      } catch (error) {
-        const stops = last && error?.code !== "vibe64_turn_previous_server_running";
-        const stopped = stops && await stopUnrecoveredTurn(sessionId, chat === "main" ? "" : chat, {
-          messageId: request?.messageId || "",
-          error: String(error?.message || "The turn could not be recovered.").slice(0, 500)
-        }).catch(() => false);
-        results.push({ sessionId, chat, ok: false, code: error?.code, error: error?.message, ...(stopped ? { stopped: true } : {}) });
+        return { sessionId, chat, ...(await reconcile(await actorFor(request)) || { reconciled: true }) };
+      };
+      try {
+        results.push(await attempt());
+      } catch {
+        retry({ sessionId, chat, request, attempt });
+        retried = true;
       }
     };
-    /**
-     * One chat: at work, it is reconciled, which is also its resume after a planned restart; otherwise a chat the
-     * planned restart's notice told goes on, unless the person stopped it. Routing resumes it once: a request this
-     * server has sent since is not resumed again.
-     */
-    const settle = async (chat, conversationId, request, working, reconcile) => {
-      if (working) return recover(chat, request, reconcile);
-      if (!await plannedRestart.toldBeforeRestart({ sessionId, conversationId })) return undefined;
-      if (request?.stopped === true) {
-        results.push({ sessionId, chat, skipped: true, reason: "stopped-by-person" });
-        return undefined;
-      }
-      return recover(chat, request, actor => resumeAfterPlannedRestart(sessionId, conversationId, actor ? { vibe64User: actor } : {}));
-    };
-    await settle("main", "", assistantRoutingRequestForDisplay(session.metadata), sessionWasWorking(session), async actor => {
+    // One chat at work is reconciled, which resumes or stops its turn; any other is left as it is.
+    const settle = (chat, request, working, reconcile) => (working ? recover(chat, request, reconcile) : undefined);
+    await settle("main", assistantRoutingRequestForDisplay(session.metadata), sessionWasWorking(session), async actor => {
       const result = await ensureAgentSession(sessionId, actor ? { vibe64User: actor } : {});
       if (result?.ok === false) {
         throw Object.assign(new Error(result.error || "The session's AI could not be reconciled."), { code: result.code });
@@ -201,15 +195,14 @@ function createServiceTurnRecovery({
       if (record.state === "closing" || record.task) continue;
       const { conversationId, routingMetadata } = record;
       const request = assistantRoutingRequestForDisplay(routingMetadata);
-      await settle(conversationId, conversationId, request, requestWasWorking(routingMetadata), async actor => {
+      await settle(conversationId, request, requestWasWorking(routingMetadata), async actor => {
         await sessionConversations.reconcileTemporaryConversation(sessionId, { conversationId, ...(actor ? { vibe64User: actor } : {}) });
       });
     }
-    return results.length ? results : [{ sessionId, skipped: true, reason: "nothing-working" }];
+    return results.length || retried ? results : [{ sessionId, skipped: true, reason: "nothing-working" }];
   }
 
-  /** @param {boolean} retrying whether another pass follows this one */
-  async function recoverTurnsPass(retrying) {
+  async function recoverTurnsPass() {
     const results = [];
     const reportFailure = result => {
       results.push(result);
@@ -223,8 +216,10 @@ function createServiceTurnRecovery({
     const listed = await project.listProjects();
     if (listed?.ok === false) throw new Error(listed.error || "Turn recovery could not list projects.");
     const openProjects = openProjectRuntimeRecords(listed);
+    // The chats the first try could not settle, each tried once more after one wait.
+    const retries = [];
     logRecoveryPass(logger, "vibe64.turn_resume", "recovery_started", {
-      retrying, serverRunId: serverRun.id, openProjects: openProjects.map(record => record.slug)
+      serverRunId: serverRun.id, openProjects: openProjects.map(record => record.slug)
     }, "Vibe64 is checking the open projects for AI turns the previous server was running.");
     for (const projectRecord of openProjects) {
       if (state.lifecycle.closing) break;
@@ -233,7 +228,8 @@ function createServiceTurnRecovery({
           for (const session of await sessionAccess.listOpenProjectRuntimeSessions()) {
             if (state.lifecycle.closing) break;
             try {
-              for (const result of await recoverSessionTurns(session.sessionId, !retrying)) {
+              const retry = (entry) => retries.push({ projectSlug: projectRecord.slug, ...entry });
+              for (const result of await recoverSessionTurns(session.sessionId, retry)) {
                 const row = { projectSlug: projectRecord.slug, ...result };
                 if (row.ok === false) reportFailure(row);
                 else results.push(row);
@@ -247,36 +243,35 @@ function createServiceTurnRecovery({
         reportFailure(failure(error, { projectSlug: projectRecord.slug }));
       }
     }
+    if (retries.length && !state.lifecycle.closing) {
+      // Shutdown ends the wait, and with it the pass.
+      await delay(retryAfterMs, undefined, { signal: state.shutdownSignal?.signal }).catch(() => {});
+    }
+    for (const { projectSlug, sessionId, chat, request, attempt } of retries) {
+      if (state.lifecycle.closing) break;
+      try {
+        await project.runInProjectContext(projectSlug, async () => {
+          try {
+            results.push({ projectSlug, ...await attempt() });
+          } catch (error) {
+            reportFailure({ projectSlug, ...await failedTwice(sessionId, chat, request, error) });
+          }
+        });
+      } catch (error) {
+        reportFailure(failure(error, { projectSlug, sessionId }));
+      }
+    }
     logRecoveryResults(logger, "vibe64.turn_resume", results, result => result.reason === "nothing-working");
     return { ok: results.every(result => result.ok !== false), results };
   }
 
   /**
-   * Run once per server after every feature has booted, beside goal recovery. A session it could not reconcile is
-   * tried again after each retry delay, and the last pass stops a turn it still cannot settle; one already reconciled
-   * is no longer working and is skipped, so no turn is resumed twice. Shutdown cancels the next pass.
+   * Run once per server after every feature has booted, beside goal recovery: one pass, whose one more try of the chats
+   * it could not settle is its own end, and which nothing repeats.
+   * Shutdown stops it between sessions.
    */
-  function recoverInterruptedTurns({ retryDelaysMs = TURN_RECOVERY_RETRY_DELAYS_MS } = {}) {
-    if (state.lifecycle.turnRecovery) return state.lifecycle.turnRecovery;
-    const retryAfter = (failed, delays) => {
-      if (!failed || !delays.length || state.lifecycle.closing) return;
-      const [delay, ...later] = delays;
-      state.lifecycle.turnRecoveryTimer = setTimeout(() => {
-        if (state.lifecycle.closing) return;
-        state.lifecycle.turnRecoveryRetry = recoverTurnsPass(later.length > 0).then(result => retryAfter(!result.ok, later), error => {
-          logOperationalEvent(logger, "warn", {
-            component: "vibe64.turn_resume",
-            event: "vibe64.turn_resume.recovery_failed",
-            code: error?.code,
-            error: error?.message
-          }, "Interrupted turns could not be recovered after server restart.");
-          retryAfter(true, later);
-        });
-      }, delay);
-      state.lifecycle.turnRecoveryTimer.unref();
-    };
-    state.lifecycle.turnRecovery = recoverTurnsPass(retryDelaysMs.length > 0);
-    state.lifecycle.turnRecovery.then(result => retryAfter(!result.ok, retryDelaysMs), () => retryAfter(true, retryDelaysMs));
+  function recoverInterruptedTurns() {
+    if (!state.lifecycle.turnRecovery) state.lifecycle.turnRecovery = recoverTurnsPass();
     return state.lifecycle.turnRecovery;
   }
 
@@ -284,7 +279,6 @@ function createServiceTurnRecovery({
 }
 
 export {
-  TURN_RECOVERY_RETRY_DELAYS_MS,
   createServiceTurnRecovery,
   logRecoveryPass,
   logRecoveryResults,

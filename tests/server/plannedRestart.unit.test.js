@@ -152,8 +152,8 @@ test("in the restart's last minute the AI's note names no passed time, and from 
       const refused = reader.refusal({ operation: "save" });
       assert.equal(refused.message, "Save is paused: this workspace is restarting now. Try again in a moment.");
       assert.equal(refused.restartAt, NOTICE.restartAt);
-      assert.equal(reader.refusal({ operation: "plan-handoff", after: "It starts by itself after the restart." }).message,
-        "Handing the plan to Senior is paused: this workspace is restarting now. It starts by itself after the restart.");
+      assert.equal(reader.refusal({ operation: "update", after: "Choose Update again after the restart." }).message,
+        "Update this session is paused: this workspace is restarting now. Choose Update again after the restart.");
       assert.equal(reader.warning(), "Vibe64: this workspace is restarting now. " + KEEP_WORKING +
         " Write one line in your plan's Progress now: where you are and what's next. Then go on working.");
     }
@@ -228,18 +228,16 @@ test("the AI's git commit, push and rebase are refused in the window; its other 
 function fakeChats(chats) {
   const steered = [];
   const told = [];
-  const reopened = [];
   async function forEachChat(visit) {
     for (const chat of chats) {
       await visit({
         ...chat,
         steer: async message => { steered.push({ key: `${chat.sessionId}/${chat.conversationId}`, message }); return "delivered"; },
-        tell: async message => { told.push({ key: `${chat.sessionId}/${chat.conversationId}`, message }); },
-        reopen: async () => { reopened.push(`${chat.sessionId}/${chat.conversationId}`); }
+        tell: async message => { told.push({ key: `${chat.sessionId}/${chat.conversationId}`, message }); }
       });
     }
   }
-  return { forEachChat, reopened, steered, told };
+  return { forEachChat, steered, told };
 }
 
 const CHATS = [
@@ -248,7 +246,7 @@ const CHATS = [
   { sessionId: "s-working", conversationId: "side-1", sessionName: "Working", running: true }
 ];
 
-test("a running turn is steered with Vibe64's note and an idle chat is not; when the restart doesn't happen the steered chats hear so", async () => {
+test("a running turn is steered with Vibe64's note and an idle chat is not; when the restart doesn't happen the steered chats hear so, and nothing else happens", async () => {
   await withNoticeFolder(async ({ noticeFile, recordsRoot }) => {
     await writeFile(noticeFile, JSON.stringify(NOTICE));
     const reader = createPlannedRestart({ noticeFile, recordsRoot, now: () => RESTART_AT - 4 * 60_000, bootId: () => BOOT, pollMs: 0 });
@@ -263,7 +261,7 @@ test("a running turn is steered with Vibe64's note and an idle chat is not; when
     await rm(noticeFile);
     await reader.poll();
     assert.equal(reader.refusal({ operation: "update" }), null);
-    await until(() => chats.reopened.length === 3, "the reopened chats");
+    await until(() => chats.told.length === 2, "the told chats");
     await reader.settled();
     assert.deepEqual(chats.told, [
       { key: "s-working/", message: PLANNED_RESTART_CANCELLED_NOTE },
@@ -302,10 +300,6 @@ test("after the restart, the session that was working resumes with what the rest
       `the command \`${longCommand}\`. Continue from your notes.`);
     assert.equal(await after.resumeNote({ sessionId: "s-quiet" }),
       "Vibe64: Restarted at 07:39 UTC. This was stopped: your turn. Continue from your notes.");
-    // Recovery resumes a told chat even when its turn ended before the restart; a chat never told only when it worked.
-    assert.equal(await after.toldBeforeRestart({ sessionId: "s-working", conversationId: "" }), true);
-    assert.equal(await after.toldBeforeRestart({ sessionId: "s-working", conversationId: "side-1" }), false);
-    assert.equal(await after.toldBeforeRestart({ sessionId: "s-quiet" }), false);
     assert.equal(after.refusal({ operation: "save" }), null);
     const shown = after.status().restarted;
     assert.equal(shown.id, NOTICE.id);
@@ -335,8 +329,7 @@ test("an editor that starts again well before the restart time, the notice gone,
     after.onChange(event => ended.push(event));
     await after.start();
     assert.equal(after.restartedRecord(), null);
-    assert.equal(await after.resumeNote({ sessionId: "s-working" }), "");
-    assert.equal(await after.toldBeforeRestart({ sessionId: "s-working" }), false, "a restart that didn't happen resumes nothing");
+    assert.equal(await after.resumeNote({ sessionId: "s-working" }), "", "a restart that didn't happen resumes nothing");
     assert.deepEqual(ended.map(event => [event.type, event.cause, event.record.chats.length]), [["ended", "cancelled", 1]]);
     await after.stop();
   });
@@ -380,8 +373,6 @@ test("every crucial operation the editor runs keeps its gate where it starts", a
     "session-create": ["packages/vibe64-sessions/src/server/sessionCreation.js"],
     "session-delete": ["packages/vibe64-sessions/src/server/sessionArchive.js"],
     "env-save": ["packages/vibe64-project/src/server/service.js"],
-    "plan-handoff": ["packages/vibe64-terminals/src/server/assistantRoutingDelivery.js"],
-    "automatic-review": ["packages/vibe64-terminals/src/server/assistantRoutingDelivery.js"],
     "git-write": ["packages/vibe64-terminals/src/server/codexGitCommand.js"]
   };
   assert.deepEqual(Object.keys(CRUCIAL_OPERATIONS).filter(operation => !hostOperations.has(operation)).sort(), Object.keys(sites).sort());

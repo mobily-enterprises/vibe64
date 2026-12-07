@@ -303,12 +303,16 @@ it("the regular passes show in the order they run, then One-off passes: the Visu
   }
 });
 
-it("no pass runs after a plan: the menu has no After a plan or Deeply, and the plan's Continue only continues the plan", async () => {
+it("no pass runs after a plan: the menu has no After a plan or Deeply, and a stopped plan's Retry and Fix it only act on the plan", async () => {
   const { state, send } = passes();
   const menu = mount(Vibe64PassesMenu, { passes: state });
   expect(Object.keys(menu).filter((key) => /afterPlan|deeply|planLine|plansPasses/iu.test(key))).toEqual([]);
-  await state.planContinue();
-  expect(send).toHaveBeenLastCalledWith({ message: "Continue the plan.", passAction: "continue", submissionKind: "send" });
+  // Retry: the plan goes back to the state it stopped in. Fix it: the AI gets what stopped it and builds again.
+  await state.planRetry();
+  expect(send).toHaveBeenLastCalledWith({ message: "Retry the plan.", passAction: "continue", submissionKind: "send" });
+  await state.planFix();
+  expect(send).toHaveBeenLastCalledWith({ message: "Fix what stopped the plan.", passAction: "fix", submissionKind: "send" });
+  expect(state.planContinue, "the plan's only Continue is Retry").toBeUndefined();
 });
 
 it("Mark done shows only on the passes the server proved covered, records them through the session's passes, and keeps a refusal's reason", async () => {

@@ -1,21 +1,20 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { createAssistantRoutingStore } from "@local/vibe64-core/server/assistantRoutingStore";
-import { readWorkPlan } from "./assistantWorkPlan.js";
+import { readPlanState, readWorkPlan, writePlanState } from "./assistantWorkPlan.js";
+import { planStopRecord } from "../shared/planState.js";
 import {
   assistantModeLabel,
   assistantRoutingGoalFromMetadata,
   assistantRunsPlanReview,
   assistantWorkflowMessageIds
 } from "@local/vibe64-runtime/shared/assistantRouting";
-import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import {
   ASSISTANT_SENIOR_VERIFICATION_MESSAGE,
   PLAN_ITEMS_TOGETHER,
   assistantPlanReviewMessage
 } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { STATE_KEY, failure, usesWorkPlan, followupConversation } from "./assistantRoutingRequests.js";
-import { verificationLine } from "./planVerification.js";
 import { ACCOUNT_REFUSALS } from "./turnInterruptions.js";
 import { planReviewRequests } from "./planPasses.js";
 import { ASSISTANT_PLAN_CHANGE_MESSAGE, ASSISTANT_PLAN_HANDOFF_MESSAGE } from "./assistantPlanHandoff.js";
@@ -85,6 +84,43 @@ function createAssistantRoutingRecords({
   /** The delivery's switch of the main chat's assistant: its viewers read the session and its AI access again. */
   function announceSelection(context) {
     return publish(context.session.sessionId, { reason: "assistant-routing-changed", payload: { clientRefresh: { includeList: false } } });
+  }
+  // The final checks running now, by the session's routing key: a plan that stops while its check runs stops it.
+  const runningChecks = new Map();
+  /**
+   * The plan's state (shared/planState.js) is now `planState` (`{ state, part? }`, or null: not running); the plan
+   * view reads it again (work-plan-changed).
+   */
+  async function recordPlanState(context, planState) {
+    await writePlanState(context, planState ? { ...planState, at: new Date().toISOString() } : null);
+    await publish(context.session.sessionId, { reason: "work-plan-changed" });
+  }
+  /**
+   * Stops the plan with one reason (planStopRecord): the state Retry re-enters is the one it stopped in, unless
+   * `stoppedIn` says it. A final check still running stops (its runner's signal aborts) and its answer changes
+   * nothing. A plan not running stays as it is, and a plan already stopped keeps its first reason.
+   * @param {object} context under the session's lock, or a Stop without it
+   * @param {{ reason: string, message: string, stoppedIn?: "building" | "checking", summary?: string, part?: string,
+   *   firstLines?: string[], checkId?: string }} stop
+   * @returns {Promise<boolean>} whether this stopped it
+   */
+  async function stopPlan(context, stop) {
+    const current = await readPlanState(context).catch(() => null);
+    if (!["building", "checking"].includes(current?.state)) return false;
+    const key = keyFor(context.session.sessionId, context);
+    runningChecks.get(key)?.abort();
+    runningChecks.delete(key);
+    await recordPlanState(context, { state: "stopped", stopped: planStopRecord({ ...stop, stoppedIn: stop.stoppedIn || current.state }) });
+    return true;
+  }
+  /** Whether this server runs the session's final check now. */
+  const checkRunning = (context) => runningChecks.has(keyFor(context.session.sessionId, context));
+  /** A final check now running for the session: its signal aborts when the plan stops; `end` forgets it. */
+  function startCheck(context) {
+    const key = keyFor(context.session.sessionId, context);
+    const controller = new AbortController();
+    runningChecks.set(key, controller);
+    return { signal: controller.signal, end: () => runningChecks.get(key) === controller && runningChecks.delete(key) };
   }
   async function writeNotice(context, state, notice) {
     if (!notice) return;
@@ -177,11 +213,6 @@ function createAssistantRoutingRecords({
     if (stage === "implementation" && state.resumeImplementation) {
       lead = `Continue implementing the current plan: Senior has changed it, so read it again and work its remaining items. ${PLAN_ITEMS_TOGETHER} Preserve completed work and do not reduce scope.`;
     }
-    // The plan's Verification an AI turn runs goes on from where the last turn stopped, never from the start.
-    if (stage === "implementation" && assistantRunsWholeChecks(state)) {
-      displayMessage = "Continue the plan's Verification.";
-      lead = "Continue the plan's Verification from where the last turn stopped: it runs once, never again, and what it found is fixed.";
-    }
     if (handoff) lead = handoff.implementing ? ASSISTANT_PLAN_CHANGE_MESSAGE : ASSISTANT_PLAN_HANDOFF_MESSAGE;
     if (acting) lead = ASSISTANT_ACT_HANDOFF_MESSAGE;
     if (stage === "review" && !planReview) lead = ASSISTANT_SENIOR_VERIFICATION_MESSAGE;
@@ -192,8 +223,6 @@ function createAssistantRoutingRecords({
         "and handed this request on without acting.";
     }
     const told = [`Original request: ${state.input.message}`, `Accepted steering: ${JSON.stringify(state.steering || [])}`, previous];
-    // The plan's Review and Deslop sees the results of the plan's one Verification, which ran before it.
-    if (planReview && verificationLine(state.planVerification)) told.push(verificationLine(state.planVerification));
     // The plan's Review and Deslop ends with Genesis's two requests, where Genesis recognises each run.
     const message = planReview ? [...told, await planReviewMessage(context)].join("\n\n") : [lead, ...told].join("\n\n");
     state.followup = {
@@ -248,6 +277,10 @@ function createAssistantRoutingRecords({
     announce,
     announceSelection,
     writeNotice,
+    recordPlanState,
+    stopPlan,
+    startCheck,
+    checkRunning,
     currentGoal,
     cleanupHelper,
     releaseHelper,

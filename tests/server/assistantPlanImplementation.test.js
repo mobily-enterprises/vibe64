@@ -71,36 +71,7 @@ test("Junior hands a plan change to Senior while implementing; once Senior saves
   }
 });
 
-test("a plan change the person asks for while the implementation waits lets it go on once saved; after Stop it waits for Continue", async (t) => {
-  for (const stopped of [false, true]) {
-    const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
-    await implement(f);
-    if (stopped) {
-      const running = f.state();
-      await f.service.stop("session-1", f.context);
-      await f.service.afterTurn("session-1", end(running, "interrupted"), f.context);
-    } else {
-      await finish(f, "wait", { explanation: "1. Which contact id? Recommended: the email address." });
-    }
-    assert.equal(f.state().status, "waiting");
-    f.router.respond = async () => ({ ok: true, text: JSON.stringify({ mode: "senior", reason: "planning" }) });
-    await f.service.send("session-1", { messageId: "change-1", message: "Add an item to the plan: replies keep their attachments.", submissionKind: "send" }, f.context);
-    assert.deepEqual([f.state().stage, f.state().resolvedMode], ["planning", "senior"]);
-    assert.equal(f.state().resumeImplementation, stopped ? undefined : true);
-    await writePlan(f, (text) => text.replace("- [ ] Old messages move over", "- [ ] Old messages move over\n- [ ] Replies keep their attachments"), "senior");
-    if (stopped) {
-      await assert.rejects(reportOutcome(f, "handoff", { involved: true }), { code: "vibe64_assistant_workflow_planning_outcome_refused" });
-      continue;
-    }
-    const sent = f.sends.length;
-    await finish(f, "handoff");
-    assert.equal(f.sends.length, sent + 1);
-    assert.equal(f.sends.at(-1).selection.modelId, f.assignments.junior.modelId);
-    assert.deepEqual([f.state().stage, f.state().messageId], ["implementation", "change-1"]);
-  }
-});
-
-test("Continue after Stop resumes the implementation from the plan as it now is", async (t) => {
+test("Retry after Stop resumes the implementation from the plan as it now is", async (t) => {
   const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
   await implement(f);
   // The stopped turn had built the first item: the plan changed since the request started.
@@ -108,11 +79,11 @@ test("Continue after Stop resumes the implementation from the plan as it now is"
   const running = f.state();
   await f.service.stop("session-1", f.context);
   await f.service.afterTurn("session-1", end(running, "interrupted"), f.context);
-  assert.deepEqual([f.state().status, f.state().stopped], ["waiting", true]);
-  await f.service.send("session-1", { messageId: "implement-1", reviewAction: "retry" }, f.context);
+  assert.deepEqual([f.state().status, f.state().stopped], ["complete", true]);
+  await f.service.send("session-1", { messageId: "retry-1", message: "Retry the plan.", passAction: "continue", submissionKind: "send" }, f.context);
   assert.equal(f.sends.length, 2);
-  assert.deepEqual([f.state().status, f.state().stage, f.state().stopped], ["working", "implementation", false]);
-  assert.equal(f.state().followup.planRevision, (await readWorkPlan(f.context)).revision);
+  assert.deepEqual([f.state().status, f.state().stage], ["working", "implementation"]);
+  assert.equal(f.state().input.planRevision, (await readWorkPlan(f.context)).revision);
 });
 
 test("the plan stays in Implementation until every item is built: Junior's handoff to Senior's review is refused before", async (t) => {
@@ -139,7 +110,7 @@ test("Junior works independent items at the same time; no step of the plan runs 
   assert.ok(message.includes(PLAN_ITEMS_TOGETHER), "the implementing turn is told to split the plan's items, and each item, into subagents");
   assert.match(message, /each with its own helper or subagent, and inside each item split again into subagents\./u);
   assert.doesNotMatch(message, /in the plan's order/u);
-  assert.match(message, /No step of a plan runs the whole-project checks \(such as one whole run of the test suite\): not an implementation turn and not the plan's Review and Deslop\. Once every item is built and the plan is reported finished, Vibe64 runs the plan's Verification once itself, before the Review and Deslop/u);
+  assert.match(message, /No step of a plan runs the whole-project checks \(such as one whole run of the test suite\): not an implementation turn and not the plan's Review and Deslop\. Once the plan is reported finished and its Review and Deslop has completed it, Vibe64 runs them once itself as the plan's final check/u);
   assert.doesNotMatch(message, /final checks/u);
   // The plan's Review and Deslop, as its turn receives it, reads the changes and runs their focused tests, never the whole run.
   await writePlan(f, (text) => text.replaceAll("- [ ]", "- [~]"), "junior");
@@ -152,20 +123,4 @@ test("Junior works independent items at the same time; no step of the plan runs 
   assert.match(review, /Full-tick \(- \[x\]\) each item your review proves/u);
   assert.doesNotMatch(review, /final checks|Run the plan's|whole run of the test suite\. No implementation turn/u);
   assert.ok(review.includes(assistantPlanReviewMessage()), "the review's own message");
-});
-
-test("a turn that builds another of the plan's items gets a fresh allowance of automatic steps", async (t) => {
-  const f = await fixture(t, { mode: "auto" }, { readyPlan: false });
-  await implement(f);
-  const items = ["Store threads", "Replies join", "Old messages"];
-  // Nine turns, each reporting progress: those that build an item keep the plan going past eight steps.
-  for (let turn = 0; turn < 9; turn += 1) {
-    if (turn % 3 === 2) await writePlan(f, (text) => text.replace(`- [ ] ${items[(turn - 2) / 3]}`, `- [~] ${items[(turn - 2) / 3]}`), "junior");
-    await finish(f, "continue");
-    assert.equal(f.state().status, "working", `turn ${turn + 1}: ${f.state().error || ""}`);
-  }
-  // Turns that build nothing still stop at eight steps.
-  for (let turn = 0; turn < 8 && f.state().status === "working"; turn += 1) await finish(f, "continue");
-  assert.equal(f.state().status, "waiting");
-  assert.match(f.state().error, /Eight automatic workflow steps completed/u);
 });

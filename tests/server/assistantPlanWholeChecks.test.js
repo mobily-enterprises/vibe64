@@ -7,8 +7,8 @@ import { assistantNextStep } from "@local/vibe64-terminals/shared/assistantNextS
 import { GENESIS_PASSES } from "../fixtures/genesisPasses.js";
 import { ASSISTANT_WHOLE_CHECKS_INSTRUCTION, assistantWholeChecksInstructions } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 
-// No step of a plan runs the whole-project checks, Senior's review included: once every item is built, Vibe64 runs the
-// plan's one Verification itself, before its Review and Deslop (assistantPlanVerification.test.js), and a finished plan
+// No step of a plan runs the whole-project checks, Senior's review included: once its Review and Deslop has completed
+// the plan, Vibe64 runs them itself as the plan's final check (assistantPlanMachine.test.js), and a finished plan
 // (completed, archived and, with Automatically save changes on, saved) asks the person nothing. Through the real
 // routing service; its host check runner passes unless a test says otherwise.
 
@@ -20,7 +20,7 @@ async function change(f, operation, role, fields = {}) {
   return manageWorkPlan(f.context, { operation, expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "", ...fields }, role);
 }
 
-/** Auto: Junior builds the plan's work and reports it finished; its Verification passes and its Review and Deslop is the next turn. */
+/** Auto: Junior builds the plan's work and reports it finished; its Review and Deslop is the next turn. */
 async function toReview(t, preferences, plan = PLAN, options = {}) {
   const saves = [];
   const f = await fixture(t, preferences, { readyPlan: false, source: true, ...options, onPlanCompleted: async () => {
@@ -31,8 +31,6 @@ async function toReview(t, preferences, plan = PLAN, options = {}) {
   await f.service.send("session-1", request, f.context);
   await f.source.commit("Required-name validation");
   await finish(f, "handoff");
-  // Without a host runner, the AI's own turn runs the Verification first.
-  if (f.state().planVerification?.status === "ai") await finish(f, "complete");
   assert.equal(f.state().stage, "review");
   return { f, saves };
 }
@@ -50,7 +48,7 @@ test("a finished plan is completed, archived and saved, and nothing asks the per
   const { f, saves } = await finishedPlan(t);
   assert.equal(await readWorkPlan(f.context), null, "completed and archived");
   assert.deepEqual(saves, ["complete"], "and saved once");
-  assert.equal(f.sends.length, 2, "no turn ran the whole-project checks: the host's runner did, before the review");
+  assert.equal(f.sends.length, 2, "no turn ran the whole-project checks: the host's runner did, after the review");
   assert.deepEqual([f.state().status, f.state().wholeChecks], ["complete", undefined]);
   const notices = noticeTexts(f);
   const archived = notices.indexOf("Completed plan archived: Required-field validation.\n\n[View plan history](#vibe64-plan-history)");
@@ -86,6 +84,8 @@ test("a plan whose Verification passed on the host's runner records its Review a
     await writePlan(f, (text) => text.replace("- [~] Required-name", "- [x] Required-name"), "review");
     await completePlan(f);
     await finish(f, "complete");
+    // Without a host runner, the AI's own turn runs the final check and reports its pass.
+    if (!host) await finish(f, "complete", { explanation: "Every check passed." });
     const notes = noticeTexts(f).filter((text) => text.startsWith("Review and Deslop"));
     if (host) {
       assert.deepEqual(f.recordedPasses, ["review", "deslop"]);
@@ -103,10 +103,10 @@ test("an item that asks for the whole run, in a plan made before this rule: Seni
   const { f } = await toReview(t, { mode: "auto" }, legacy);
   assert.match(f.sends.at(-1).input.message, new RegExp("An item that asks for them \\(\"the whole suite passes\", in a plan made before this rule\\) " +
     "is not proven by focused tests, so never tick it on them: rewrite it with the plan helper, as a plan change within the agreed outcome, " +
-    "into what this review can prove \\(the focused tests for the plan's changes pass\\), record in Progress that the plan's Verification " +
-    "ran the whole suite once before this review, and report continue with the returned revisions", "u"));
+    "into what this review can prove \\(the focused tests for the plan's changes pass\\), record in Progress that the plan's final check " +
+    "runs the whole suite once after this review, and report continue with the returned revisions", "u"));
   await writePlan(f, (text) => text.replace("- [~] The whole test suite passes", "- [~] The focused tests for the plan's changes pass"), "review");
-  await change(f, "progress-write", "review", { progressText: "# Progress\n\nThe plan's Verification ran the whole suite once before this review.\n" });
+  await change(f, "progress-write", "review", { progressText: "# Progress\n\nThe plan's final check runs the whole suite once after this review.\n" });
   await finish(f, "continue");
   assert.equal(f.sends.length, 3);
   assert.match(f.sends[2].input.message, /The plan's Review and Deslop: /u);
@@ -121,11 +121,14 @@ test("an item that asks for the whole run, in a plan made before this rule: Seni
   assert.equal(f.state().wholeChecks, undefined, "and nothing asks about it");
 });
 
-test("the AI's Verification turn runs it in the session, reports with the plan's revisions, and explains every failure, never calling one pre-existing or environmental", () => {
+// The simple plan machine (7 Dec 2026): the AI's turn is the same Checking as the host's runner: it stops at the first
+// failing part, fixes nothing, and reports pass or fail.
+test("the AI's final check turn runs it in the session, stops at the first failure, fixes nothing, and reports pass or fail", () => {
   assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /through its own command, in this session, never detached to outlive it\./u);
-  assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /Explain every failure; never call one pre-existing or environmental: a missing tool or an environment's refusal is a defect to fix, reported with what is missing\./u);
-  const instructions = assistantWholeChecksInstructions({ autoSave: true });
+  assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /Stop at the first entry that fails: don't run the rest\./u);
+  assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /Fix nothing and change no file/u);
+  assert.match(ASSISTANT_WHOLE_CHECKS_INSTRUCTION, /never call one pre-existing or environmental/u);
+  const instructions = assistantWholeChecksInstructions();
   assert.match(instructions, /expectedRevision, expectedProgressRevision/u);
-  assert.match(instructions, /Record no pass as completed: Vibe64 does that itself\./u);
-  assert.match(instructions, /Either starts the plan's Review and Deslop\./u);
+  assert.match(instructions, /complete: every entry passed\. wait: an entry failed or couldn't run/u);
 });

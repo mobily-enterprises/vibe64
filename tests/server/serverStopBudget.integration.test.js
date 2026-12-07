@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import {
   INTERRUPTION_CAUSE,
   createServerRun,
-  resumePolicy
+  restartResumes
 } from "../../packages/vibe64-terminals/src/server/turnInterruptions.js";
 import { linuxProcessStat, processEnded } from "../../packages/vibe64-execution/src/server/runtime/processEnded.js";
 import { STOP_DRAIN_MS } from "../../server/lib/stopGate.js";
@@ -230,7 +230,7 @@ test("a busy editor's stop closes its listener and gate at once, starts nothing 
   await next.started;
   const end = await next.endOf(run.id);
   assert.equal(end.cause, INTERRUPTION_CAUSE.RESTART, JSON.stringify(end));
-  assert.equal(resumePolicy(end.cause), "now");
+  assert.equal(restartResumes(end.cause), true, "an orderly stop keeps the state: its turns resume");
 });
 
 test("a stop that overruns its deadline, even one that comes with its drain, ends what still runs and exits 1, but records no crash: it is the stop that was asked for", {

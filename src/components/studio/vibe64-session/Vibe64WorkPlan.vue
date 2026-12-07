@@ -116,7 +116,9 @@ onMounted(() => {
 });
 onBeforeUnmount(() => clearInterval(clock));
 const freshness = computed(() => workPlanFreshness(overview.value?.current, now.value));
-defineExpose({ showPlan, step, freshness });
+// The current plan's revision, which the chat's Implement plan approves.
+const revision = computed(() => overview.value?.current?.revision || "");
+defineExpose({ showPlan, step, freshness, revision });
 
 /** @type {import("@/lib/vibe64AssistantHost.js").ShellSlot<typeof planViewer>} */
 const colleaguePlan = inject(VIBE64_COLLEAGUE_PLAN_KEY);

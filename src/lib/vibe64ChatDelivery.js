@@ -40,6 +40,20 @@ function chatTurnsWithRouting(turns, request, checking = false, { working = fals
   return [...result, { turnId: notice.messageId, system: { role: "system", ...notice } }];
 }
 
+const OUTCOME_NOTICE = "assistant-routing-outcome:";
+
+/**
+ * A chat's turns with where its plan is now (the plan bar's own line: building, the final check and the part it runs,
+ * or stopped) in the newest Workflow details, the collapsed outcome a turn reported; the saved turns stay as they are.
+ * @param {Array<object>} turns
+ * @param {string} line the plan's line, empty while no plan runs or waits
+ */
+function chatTurnsWithPlanState(turns, line) {
+  const newest = line ? turns.findLastIndex((turn) => turn.system?.messageId?.startsWith(OUTCOME_NOTICE)) : -1;
+  if (newest < 0) return turns;
+  return turns.map((turn, index) => index === newest ? { ...turn, system: { ...turn.system, planState: line } } : turn);
+}
+
 // A Pending message the assistant has not taken while it works says what it waits for. The server's own reason stays,
 // except the held send's "Waiting for the assistant to start", which a running turn makes wrong.
 function withPendingReasons(turns, { working, steering }) {
@@ -106,4 +120,4 @@ function cancelOwnsMessage(message) {
   return Boolean(message?.cancelling || message?.cancelError);
 }
 
-export { cancelOwnsMessage, chatTurnsWithRouting, routedChatMessage, trackRoutedMessage };
+export { cancelOwnsMessage, chatTurnsWithPlanState, chatTurnsWithRouting, routedChatMessage, trackRoutedMessage };

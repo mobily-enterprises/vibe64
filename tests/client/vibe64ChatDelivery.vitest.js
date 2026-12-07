@@ -2,7 +2,7 @@ import { createSSRApp, defineComponent, h } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { describe, expect, it, vi } from "vitest";
 import { createAssistantMessageDelivery } from "@jskit-ai/assistant-core/client/conversation-delivery";
-import { chatTurnsWithRouting, routedChatMessage, trackRoutedMessage } from "../../src/lib/vibe64ChatDelivery.js";
+import { chatTurnsWithPlanState, chatTurnsWithRouting, routedChatMessage, trackRoutedMessage } from "../../src/lib/vibe64ChatDelivery.js";
 
 vi.mock("vuetify/components/VBtn", () => ({
   VBtn: defineComponent({ setup: (_props, { attrs, slots }) => () => h("button", attrs, slots.default?.()) })
@@ -159,6 +159,25 @@ it("collapses saved and projected workflow explanations without changing history
   }
   const html = await renderToString(createSSRApp(ConversationStatus, { message: { messageId: "recovery-error", blocks: [{ type: "paragraph", text: "Recovery failed." }] } }));
   expect(html).toContain("Recovery failed."); expect(html).not.toContain("<details");
+});
+
+// The simple plan machine (7 Dec 2026): the newest Workflow details say where the plan is now (Building, Checking and
+// the part running, or Stopped), in the plan bar's own words, without changing the saved history.
+it("shows the plan's state in the newest Workflow details, and the part a Checking plan runs", async () => {
+  const outcome = (decision) => ({ turnId: `assistant-routing-outcome:request:turn:${decision}`,
+    system: { role: "system", messageId: `assistant-routing-outcome:request:turn:${decision}`, text: "Work goes on." } });
+  const turns = [outcome("continue"), { turnId: "t1", user: { role: "user", messageId: "m1", text: "Hello" }, messages: [] }, outcome("handoff")];
+  const original = structuredClone(turns);
+  const line = "Plan: final check · part 2 of 4 (unit tests)";
+  const shown = chatTurnsWithPlanState(turns, line);
+  expect(shown[2].system.planState).toBe(line);
+  expect(shown[0].system.planState).toBeUndefined();
+  expect(turns).toEqual(original);
+  // No plan running: the turns as they are.
+  expect(chatTurnsWithPlanState(turns, "")).toBe(turns);
+  const message = { messageId: "assistant-routing-outcome:request:turn:handoff", blocks: [{ type: "paragraph", text: "Work goes on." }], planState: line };
+  const html = await renderToString(createSSRApp(ConversationStatus, { message }));
+  expect(html).toMatch(/<details[^>]*>[\s\S]*Plan: final check · part 2 of 4 \(unit tests\)[\s\S]*<\/details>/u);
 });
 
 describe("Pending while the assistant works", () => {

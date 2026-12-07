@@ -52,8 +52,8 @@ const seriesMessage = (titles, runId) => `Run ${titleList(titles)} ${SERIES_WORD
  * The chat's Passes: the passes Genesis offers with their runs, the one the server's rule suggests now,
  * the suggestion's Later and Dismiss, and Mark done for Review and Deslop when a finished plan's Review
  * and Deslop covered them exactly. Run and a series of ticked passes each send the person's own message,
- * a request of its own that never joins a plan; the plan's Continue starts a built plan's Review and
- * Deslop. Nothing here ever runs a pass by itself.
+ * a request of its own that never joins a plan; a stopped plan's Retry and Fix it act on the plan alone.
+ * Nothing here ever runs a pass by itself.
  * @param {{
  *   session: import("vue").MaybeRefOrGetter<object | null>,
  *   sessionsApiPath: import("vue").MaybeRefOrGetter<string>,
@@ -146,9 +146,14 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
     return sendPasses(`series:${runId}`, { message: seriesMessage(titles, runId), passes: ids, passRun: runId }, "The passes did not start.");
   }
 
-  /** The plan's Continue at a built plan, when nothing waits: it starts the plan's Review and Deslop. */
-  function planContinue() {
-    return sendPasses("plan:continue", { message: "Continue the plan.", passAction: "continue" }, "The plan did not continue.");
+  /** A stopped plan's Retry: the plan goes back to the state it stopped in (its turn, or its whole final check). */
+  function planRetry() {
+    return sendPasses("plan:retry", { message: "Retry the plan.", passAction: "continue" }, "The plan did not start again.");
+  }
+
+  /** A stopped plan's Fix it: the plan builds again, and the AI is told what stopped it. */
+  function planFix() {
+    return sendPasses("plan:fix", { message: "Fix what stopped the plan.", passAction: "fix" }, "The fix did not start.");
   }
 
   /**
@@ -206,7 +211,8 @@ function useVibe64Passes({ session, sessionsApiPath, enabled, idle, send }) {
     error,
     run,
     runSeries,
-    planContinue,
+    planRetry,
+    planFix,
     markPassesDone,
     snooze: (pass) => changeRecommendation(pass, "snooze"),
     dismiss: (pass) => changeRecommendation(pass, "dismiss"),

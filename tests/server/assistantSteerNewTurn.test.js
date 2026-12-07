@@ -124,19 +124,26 @@ test("a steer that joins the running turn leaves the request's turn as it is", a
 
 const noticeTexts = (f) => [...f.notices.values()].map((turn) => turn.system.text);
 
-test("a plan turn its engine stopped with a reason of its own resumes at once, as after a restart, instead of waiting for Resume", async (t) => {
+// The engine stopping a turn is an interruption like any other (7 Dec 2026): it stops with its reason, and only the
+// person's Continue resumes it.
+test("a plan turn its engine stopped with a reason of its own stops, saying so, until the person's Continue resumes it", async (t) => {
   const f = await implementing(t);
   f.agent.sessionState = idle;
   await f.service.afterTurn("session-1", end("turn-1", "interrupted", ACCOUNT_CHANGED), f.context);
-  assert.equal(f.sends.length, 2, f.state().error);
-  assert.equal(f.sends[1].input.displayMessage, "Continue after the interruption.");
-  assert.deepEqual([f.state().status, f.state().delivery, f.state().turnId], ["working", "accepted", "turn-2"]);
+  assert.equal(f.sends.length, 1, "nothing is sent by itself");
+  assert.deepEqual([f.state().status, f.state().delivery, f.state().error],
+    ["waiting", "pending", "The AI engine stopped: The signed-in Claude account changed. Choose Continue to try again."]);
   assert.equal(f.state().interruptions.at(-1).cause, "engine");
   const notice = noticeTexts(f).find((text) => text.includes(ACCOUNT_CHANGED));
-  assert.match(notice, /^The AI engine stopped at \d\d:\d\d UTC: The signed-in Claude account changed\.\nResumed/u);
-  // The same end published again resumes nothing twice.
+  assert.match(notice, /^The AI engine stopped at \d\d:\d\d UTC: The signed-in Claude account changed\.\nNot resumed: choose Continue to try again\.$/u);
+  // The same end published again decides nothing twice.
   await f.service.afterTurn("session-1", end("turn-1", "interrupted", ACCOUNT_CHANGED), f.context);
-  assert.equal(f.sends.length, 2);
+  assert.equal(f.sends.length, 1);
+  assert.equal(noticeTexts(f).filter((text) => text.includes(ACCOUNT_CHANGED)).length, 1);
+  await f.service.send("session-1", { ...request, reviewAction: "retry" }, f.context);
+  assert.equal(f.sends.length, 2, f.state().error);
+  assert.equal(f.sends[1].input.displayMessage, RESUME);
+  assert.deepEqual([f.state().status, f.state().delivery, f.state().turnId], ["working", "accepted", "turn-2"]);
 });
 
 test("a plan turn the person stopped stays paused whatever else ended it", async (t) => {
@@ -148,45 +155,23 @@ test("a plan turn the person stopped stays paused whatever else ended it", async
   assert.deepEqual([f.state().status, f.state().error], ["waiting", "Paused at your request."]);
 });
 
-test("the stopped turn's end decided before the steer is sent resumes the step once, and the steer joins that resumed turn", async (t) => {
-  const f = await implementing(t);
-  // turn-1's end is decided between the steer's admission, which saw turn-1 running, and its dispatch: the resume
-  // goes first, and the steer reaches the engine while the resumed turn runs, so it joins that turn.
-  f.agent.sessionState = idle;
-  await f.service.afterTurn("session-1", end("turn-1", "interrupted", ACCOUNT_CHANGED), f.context);
-  assert.deepEqual([f.sends.length, f.sends[1].input.displayMessage, f.state().turnId], [2, RESUME, "turn-2"]);
-  f.agent.sessionState = running("turn-1");
-  f.deliverNextAs({ deliveryMode: "steer", turnId: "turn-2" });
-  await f.service.send("session-1", steer, f.context);
-  assert.deepEqual([f.state().status, f.state().delivery, f.state().turnId], ["working", "accepted", "turn-2"]);
-  assert.deepEqual(f.state().steering.map(({ messageId }) => messageId), ["steer-1"]);
-  f.agent.sessionState = running("turn-2");
-  await reportOutcome(f, "continue", { involved: true });
-  f.agent.sessionState = idle;
-  await f.service.afterTurn("session-1", end("turn-2"), f.context);
-  assert.equal(f.sends.length, 4, "the plan's next turn, once");
-  assert.equal(f.sends[3].input.displayMessage, "Continue implementation.");
-  assert.equal(f.sends.filter(({ input }) => input.displayMessage === RESUME).length, 1);
-  await f.service.afterTurn("session-1", end("turn-1", "interrupted", ACCOUNT_CHANGED), f.context);
-  await f.service.afterTurn("session-1", end("turn-2"), f.context);
-  assert.equal(f.sends.length, 4);
-});
-
 // 28 Nov, 12:05: the person switched the workspace's Claude account while the plan's implementation turn ran. The
-// engine stopped the turn for it, and every resume of the plan's request, Vibe64's own and the person's Continue, was
-// refused: "The selected AI connection changed. Cancel this request and send it again." The request kept the
-// connection it was admitted on, though Main chat and a goal follow the account connected now.
+// engine stopped the turn for it, and every resume of the plan's request was refused: "The selected AI connection
+// changed. Cancel this request and send it again." The request kept the connection it was admitted on, though Main
+// chat and a goal follow the account connected now. The person's Continue now resumes it on the account connected now.
 const switchAccount = (f, change) => {
   const { engineId, modelProviderId } = f.assignments.senior;
   f.connections.set(`${engineId}:${modelProviderId}`, { connectionIdentity: "replacement-account", ...change });
 };
 const seniorConnection = (f) => (f.state().decision.seniorJuniorPair?.senior ?? f.state().decision).connectionIdentity;
 
-test("a plan turn the engine stopped because the signed-in account changed resumes on the account connected now", async (t) => {
+test("a plan turn the engine stopped because the signed-in account changed resumes, at the person's Continue, on the account connected now", async (t) => {
   const f = await implementing(t);
   switchAccount(f);
   f.agent.sessionState = idle;
   await f.service.afterTurn("session-1", end("turn-1", "interrupted", ACCOUNT_CHANGED), f.context);
+  assert.equal(f.sends.length, 1, "nothing is sent by itself");
+  await f.service.send("session-1", { ...request, reviewAction: "retry" }, f.context);
   assert.equal(f.sends.length, 2, f.state().error);
   assert.equal(f.sends[1].input.displayMessage, RESUME);
   assert.deepEqual([f.state().status, f.state().delivery, f.state().turnId], ["working", "accepted", "turn-2"]);

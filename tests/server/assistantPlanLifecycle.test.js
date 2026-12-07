@@ -210,7 +210,7 @@ test("plan guidance asks for a half tick once an item is built and a full tick o
     assert.match(guidance, /- \[ \] not done yet, - \[~\] built \(implemented, and its own focused checks pass\) and - \[x\] proven by the plan's Review and Deslop/);
     assert.match(guidance, /Half-tick each item \(- \[~\]\) as soon as it is implemented and its own focused checks pass/);
     assert.match(guidance, /full-tick it \(- \[x\]\) once the plan's Review and Deslop proves it: its reading of the changes against the plan and the focused tests for what changed, or the proof the plan states/);
-    assert.match(guidance, /Never write the whole-project checks \(such as one whole run of the test suite\) as a checklist item or a step: no step of a plan runs them: once every item is built Vibe64 runs the plan's Verification once itself, before the Review and Deslop/);
+    assert.match(guidance, /Never write the whole-project checks \(such as one whole run of the test suite\) as a checklist item or a step: no step of a plan runs them: once the plan is reported finished and its Review and Deslop has completed it, Vibe64 runs them once itself as the plan's final check/);
     assert.match(guidance, /Never ask the person whether to run the Review and Deslop, Save or the whole-project checks: Vibe64 does each itself/);
     assert.match(guidance, /a plan has no Passes section, so never write one/);
     assert.match(guidance, /Nothing else starts at a turn's end: no pass, no check, no review/);

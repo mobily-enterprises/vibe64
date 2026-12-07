@@ -1,4 +1,5 @@
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
+import { PLAN_STOP_SUMMARIES, workPlanState } from "./planState.js";
 
 /**
  * Keep checklist recognition identical in stored progress and the plan viewer.
@@ -190,14 +191,14 @@ function plainTitle(title) {
  * @returns {{ step: "implementation", items: number, built: number, tested: number,
  *   working: { item: number, title: string }[], ready: { item: number, title: string }[],
  *   blocked: { item: number, title: string, reason: string }[], waiting: { item: number, title: string }[] } |
- *   { step: "review" } | { step: "completed" } | null}
+ *   { step: "review", items: number } | { step: "completed" } | null}
  */
 function workPlanStep(plan, checks = {}) {
   if (!plan || typeof plan.text !== "string") return null;
   if (plan.status === "completed") return { step: "completed" };
   const { items } = workPlanItems(plan.text, checks);
   if (!items.length) return null;
-  if (items.every((entry) => entry.built)) return { step: "review" };
+  if (items.every((entry) => entry.built)) return { step: "review", items: items.length };
   const passed = new Set(checks.passed || []);
   const step = {
     step: "implementation",
@@ -281,26 +282,18 @@ function workPlanFreshness(current, now = Date.now()) {
 }
 
 /**
- * One line saying where an open plan is: its step, unless the chat's request is waiting: for the person's answer (or
- * questions the chat shows), for another turn to end before its next step starts by itself, or to go on. A stopped
- * request (the person's Stop) pauses the plan ("Paused: …"); one that waits for any other reason says "Waiting: …".
- * Either says what waits (the item, or the plan's Review and Deslop). The person's Stop at the plan's Review and
- * Deslop or at an item keeps it paused through their later messages, until
- * the plan's Continue (workPlanPausedStep): its line says so ("Choose Continue to go on"). Otherwise the action that
- * continues it is never named here: the chat's next step (assistantNextStep) shows the one that does,
- * and a waiting request it offers none for goes on with a message. It never says whose turn runs meanwhile: a message
- * the person sends replaces a waiting request, or joins the running turn as a steer, so the turn running beside one
- * is not a request of theirs. A plan behind its work says so: how many files changed since its last update. The chat's
- * next step and the problem report read it.
- * @param {ReturnType<typeof workPlanStep>} step
- * @param {{ questions?: number, request?: { status?: string, stage?: string | null, awaitingAnswer?: boolean,
- *   stopped?: boolean, followup?: { owed?: boolean } } | null,
- *   freshness?: ReturnType<typeof workPlanFreshness> }} [state]
- *   questions: the questions the chat offers answers for; freshness: the plan's
+ * One line saying where an open plan is, from its state (shared/planState.js): "Plan ready: …" until it runs, then
+ * "Plan: building · N of M built", "Plan: final check" (with the part the host runs, when it says), "Plan done", or
+ * "Plan stopped: <why>". It never names an action: the chat's next step (assistantNextStep) shows the one that goes
+ * on. A plan behind its work says so: how many files changed since its last update. The chat's next step and the
+ * problem report read it.
+ * @param {ReturnType<typeof workPlanStep> & { planState?: object }} step the plan's step, with its state record
+ * @param {{ request?: object | null, freshness?: ReturnType<typeof workPlanFreshness> }} [state] the saved request (an
+ *   earlier editor's says how far its plan got), and the plan's freshness
  */
-function workPlanStatusLine(step, { questions = 0, request = null, freshness = null } = {}) {
-  const line = workPlanStepLine(step, { questions, request });
-  if (!line || step.step === "completed" || !freshness?.behind) return line;
+function workPlanStatusLine(step, { request = null, freshness = null } = {}) {
+  const line = workPlanStepLine(step, request);
+  if (!line || line === PLAN_DONE || !freshness?.behind) return line;
   // No minutes here: the line is a live status, read out again whenever it changes.
   return `${line} · ${freshness.changed.replace(/ since$/u, " since the plan's last update")}`;
 }
@@ -336,10 +329,10 @@ function workPlanProgress(step, label = "", blockedLabel = "blocked: ") {
     .filter(Boolean).join(" · ");
 }
 
-// The plan's last step, as the person reads it.
+// The plan's last step before its final check, as the person reads it.
 const REVIEW_NAME = "Review and Deslop";
-// Every item built, but the plan's Verification failed: its implementation fixes what failed before the Review.
-const FIXING_NAME = "fixing what its Verification found";
+// A finished plan's line.
+const PLAN_DONE = "Plan done";
 
 /**
  * What a plan's step does, in words: the plan's change while a request changes it, its progress and the items it is
@@ -349,7 +342,7 @@ const FIXING_NAME = "fixing what its Verification found";
  */
 function workPlanWork(step, request = null) {
   if (request?.stage === "planning") return "changing the plan";
-  if (step.step === "review") return request?.planVerification?.status === "failed" ? FIXING_NAME : REVIEW_NAME;
+  if (step.step === "review") return REVIEW_NAME;
   return workPlanProgress(step);
 }
 
@@ -364,93 +357,23 @@ function workPlanWaitingWork(step) {
   return workPlanProgress(step, "working on: ", "waits for you on: ");
 }
 
-/**
- * The plan step the person stopped and has not continued since: their Stop at the plan's Review and Deslop, or at an
- * item of its implementation (any implementation turn: the plan's step is read against
- * the plan where it is used, workPlanPausedAt), which every request that replaces the stopped one keeps (`planPaused`,
- * assistantRoutingAdmission) until the person presses the plan's own Continue (or Implement plan). Meanwhile nothing
- * Vibe64 does by itself moves the plan on: a message is
- * answered as its own turn, and its report never involves the plan.
- * @param {{ planPaused?: { stage: string, title?: string, item?: string }, stopped?: boolean, stage?: string | null,
- *   planInvolved?: boolean } | null | undefined} request the saved request
- * @returns {{ stage: "review" | "implementation", title?: string, item?: string } | null}
- */
-function workPlanPausedStep(request) {
-  // A plan the person hasn't approved has not started: a Stop pauses nothing of it (workPlanAwaitsApproval).
-  if (request?.planAwaitsApproval) return null;
-  if (request?.planPaused) return request.planPaused;
-  if (request?.stopped !== true) return null;
-  // Who stopped it, and when, stays with the pause for the card that says so (assistantNextStep).
-  const by = request.stoppedBy ? { stoppedBy: request.stoppedBy } : {};
-  if (request.stage === "implementation") return { stage: "implementation", ...by };
-  return request.stage === "review" && request.planInvolved === true ? { stage: "review", ...by } : null;
-}
-
-/**
- * Whether the request holds a plan the person hasn't approved: Auto's planning request that saved it and waits for their
- * Implement plan, or a request that replaced one of those before they approved it (`planAwaitsApproval`, which
- * assistantRoutingAdmission carries from request to request with the plan's revision). They approve it with Implement
- * plan, or by asking in chat, once that message's turn works the plan (its report involves it, assistantRoutingOutcomes).
- * Until then nothing implements it: a Stop pauses nothing of it, the plan's Continue refuses, and the chat's next step
- * offers Implement plan.
- * @param {object | null | undefined} request the saved routing request
- */
-function workPlanAwaitsApproval(request) {
-  if (!request || request.helper) return false;
-  return Boolean(request.planAwaitsApproval) || request.mode === "auto" && request.stage === "planning" && request.status === "waiting" &&
-    ["pending", "accepted"].includes(request.delivery) && request.workPlan?.status === "active" && Boolean(request.workPlan.revision);
-}
-
-/**
- * Whether the plan's step is the one the person paused (workPlanPausedStep): its Review and Deslop, or its
- * implementation, with the Review and Deslop that follows it.
- * @param {ReturnType<typeof workPlanStep>} step
- * @param {ReturnType<typeof workPlanPausedStep>} paused
- */
-function workPlanPausedAt(step, paused) {
-  if (!paused || !step) return false;
-  return paused.stage === "implementation" ? ["implementation", "review"].includes(step.step) : step.step === "review";
-}
-
-function workPlanStepLine(step, { questions, request }) {
+function workPlanStepLine(step, request) {
   if (!step) return "";
-  if (step.step === "completed") return "Plan: completed";
-  const waiting = request?.status === "waiting";
-  if (waiting && request.awaitingAnswer || questions > 0) {
-    return `Plan: needs you${questions > 0 ? ` (${questions} ${questions === 1 ? "question" : "questions"})` : ""}`;
+  const current = workPlanState(step, request);
+  if (current.state === "done") return PLAN_DONE;
+  if (current.state === "stopped") return `Plan stopped: ${current.stopped?.summary || PLAN_STOP_SUMMARIES.ended}`;
+  if (current.state === "checking") {
+    const part = current.part;
+    return part ? `Plan: final check · part ${part.index} of ${part.count} (${part.label})` : "Plan: final check";
   }
-  // A plan the person hasn't approved, with nothing running: it starts once they approve it (workPlanAwaitsApproval).
-  if (request?.planAwaitsApproval && request.status !== "working" && step.step === "implementation") {
-    const ready = workPlanTitles(workPlanCurrent(step));
-    return ready ? `Plan ready: approve it to start ${ready}` : "Plan ready: approve it to start it";
-  }
-  // The person's Stop paused the plan: only its Continue goes on, never a message, which is answered as its own turn.
-  const paused = workPlanPausedStep(request);
-  if (workPlanPausedAt(step, paused)) {
-    const held = `Paused: ${workPlanWork(step, { planVerification: request?.planVerification })}`;
-    return `${held}${/[!?…]$/u.test(held) ? "" : "."} Choose Continue to go on`;
-  }
-  // A step a planned restart paused is owed: it starts by itself once the restart window ends (assistantRoutingOwedSteps.js).
-  // An item's title is set off by a comma, so the line never reads as part of the title.
-  if (waiting && request.followup?.owed && !request.stopped) {
-    const work = workPlanWork(step, request);
-    return `Plan: ${work}${step.step === "implementation" && request.stage !== "planning" ? "," : ""} starts after the restart`;
-  }
-  if (waiting) {
-    // A stopped request (the person's Stop) is paused; any other waits.
-    const held = `${request.stopped ? "Paused" : "Waiting"}: ${workPlanWork(step, request)}`;
-    // A title that ends with its own question or exclamation mark is a sentence already.
-    return `${held}${/[!?…]$/u.test(held) ? "" : "."} Send a message to go on`;
-  }
-  // Every item built: the plan's one Verification runs first (on the host's check runner, or in an AI turn), then its
-  // Review and Deslop starts once its implementing turn reports it finished; otherwise the next step's Continue starts it
-  // (assistantNextStep).
-  if (step.step === "review" && request?.status === "working" && ["running", "ai"].includes(request.planVerification?.status)) {
-    return "Plan: running its Verification";
-  }
-  if (step.step === "review" && request?.planVerification?.status === "failed") return `Plan: ${FIXING_NAME}`;
-  if (step.step === "review") return request?.status === "working" ? `Plan: ${REVIEW_NAME}` : `Plan: built, ready for ${REVIEW_NAME}`;
-  return `Plan: ${workPlanProgress(step, "working on: ")}`;
+  // A plan its Review and Deslop completed while that turn still runs has no items left to count.
+  if (current.state === "building" && step.step === "completed") return `Plan: building · ${REVIEW_NAME}`;
+  const built = step.step === "review" ? step.items : step.built;
+  if (current.state === "building") return `Plan: building · ${built} of ${step.items} built`;
+  // Not running: it starts once the person approves it (Implement plan, or asking in chat).
+  const ready = step.step === "implementation" ? workPlanTitles(workPlanCurrent(step)) : "";
+  if (step.step === "implementation" && !step.built) return ready ? `Plan ready: approve it to start ${ready}` : "Plan ready: approve it to start it";
+  return `Plan ready: ${built} of ${step.items} built`;
 }
 
 export {
@@ -461,10 +384,7 @@ export {
   workPlanItems,
   workPlanStartNote,
   workPlanTitles,
-  workPlanAwaitsApproval,
   workPlanFreshness,
-  workPlanPausedAt,
-  workPlanPausedStep,
   workPlanStatusLine,
   workPlanStep,
   workPlanTitleInText,

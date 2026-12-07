@@ -40,8 +40,6 @@ const CRUCIAL_OPERATIONS = Object.freeze({
   "session-create": "Creating a session",
   "session-delete": "Archiving a session",
   "env-save": "Saving Env",
-  "plan-handoff": "Handing the plan to Senior",
-  "automatic-review": "Starting the chat's next automatic step",
   "git-write": "A Git commit, push or rebase"
 });
 

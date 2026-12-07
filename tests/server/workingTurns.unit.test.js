@@ -16,7 +16,7 @@ import {
   runStateIsActive
 } from "@local/vibe64-runtime/server/workingTurns";
 import { EXTERNAL_PROJECT_LOCAL_ROOTS_DIR } from "../../packages/vibe64-core/src/server/projectState.js";
-import { manageWorkPlan, readWorkPlan, readWorkPlanPage } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
+import { manageWorkPlan, readWorkPlan, readWorkPlanPage, writePlanState } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import { PLAN_LIMIT } from "../../packages/vibe64-terminals/src/server/assistantWorkPlanFiles.js";
 
 // The working-turns reader (workingTurns.js) reads, from outside the editor, what the session list shows: the same
@@ -135,7 +135,7 @@ test("a session's active plan is listed exactly when its plan view shows one, wi
   const plan = await sessionPlan(store, sessionId);
   const agree = async (label) => {
     const current = await plan.view().catch(() => null);
-    const expected = current?.status === "active" ? [{ projectSlug: "demo", sessionId, updatedAt: current.updatedAt }] : [];
+    const expected = current?.status === "active" ? [{ projectSlug: "demo", sessionId, updatedAt: current.updatedAt, state: null }] : [];
     const plans = await readVibe64ActivePlans({ systemRoot: root });
     assert.deepEqual(plans, expected, label);
     assert.equal(JSON.stringify(plans).includes(SECRET), false, "no plan's words");
@@ -150,7 +150,7 @@ test("a session's active plan is listed exactly when its plan view shows one, wi
   const at = "2026-12-07T07:11:00.000Z";
   await plan.manage({ operation: "progress-write", progressText: `# Progress\n\n${SECRET}: item 7's check runs next.\n`,
     ...await plan.revisions() }, "junior", { sourceState: async () => ({ at, repositories: [] }) });
-  assert.deepEqual(await agree("Progress written"), [{ projectSlug: "demo", sessionId, updatedAt: at }]);
+  assert.deepEqual(await agree("Progress written"), [{ projectSlug: "demo", sessionId, updatedAt: at, state: null }]);
   await plan.manage({ operation: "archive", ...await plan.revisions() }, "senior");
   assert.deepEqual(await agree("the plan archived"), []);
 });
@@ -166,8 +166,8 @@ test("active plans are read through no link and within their bound: a plan large
   await second.manage({ operation: "new", text: "# Two\n\n- [ ] List\n" }, "senior");
   await demo.store.createSession({ sessionId: "s0", runtimeKind: "genesis" });
   const active = [
-    { projectSlug: "demo", sessionId: "s1", updatedAt: (await first.view()).updatedAt },
-    { projectSlug: "other", sessionId: "s2", updatedAt: (await second.view()).updatedAt }
+    { projectSlug: "demo", sessionId: "s1", updatedAt: (await first.view()).updatedAt, state: null },
+    { projectSlug: "other", sessionId: "s2", updatedAt: (await second.view()).updatedAt, state: null }
   ];
   assert.deepEqual(await readVibe64ActivePlans({ systemRoot: root }), active);
   // A linked project, session or plans folder is not the system root's, and its plan is not read.
@@ -182,4 +182,37 @@ test("active plans are read through no link and within their bound: a plan large
   await writeFile(path.join(plans, "current.json"), JSON.stringify({ schemaVersion: 1, planRevision: revision, progressRevision: null }) + "\n");
   assert.deepEqual(await readVibe64ActivePlans({ systemRoot: root }), active.slice(0, 1));
   await assert.rejects(readVibe64ActivePlans({ systemRoot: "relative" }), /absolute system root/u);
+});
+
+// A host's report of its active plans (work.plans[].state): each plan's state in the simple plan machine (shared/planState.js), as
+// the plan view reads it; a plan its Review and Deslop completed is still listed while its final check runs or stopped.
+test("each active plan says its state: building, checking or stopped, or null when it isn't running", async (t) => {
+  const root = await systemRoot(t);
+  const { store } = await projectStore(root, "demo");
+  const plan = await sessionPlan(store, "s1");
+  await plan.manage({ operation: "new", text: "# One\n\n- [~] Store\n" }, "senior");
+  const states = async () => (await readVibe64ActivePlans({ systemRoot: root })).map((entry) => entry.state);
+  assert.deepEqual(await states(), [null], "a plan not running");
+  await writePlanState(plan.context, { state: "building", at: "2026-12-07T08:00:00.000Z" });
+  assert.deepEqual(await states(), ["building"]);
+  // Its Review and Deslop completed it: the final check runs, then the plan stops at a failing part.
+  await plan.manage({ operation: "write", text: "Status: active\n# One\n\n- [x] Store\n", ...await plan.revisions() }, "review");
+  await plan.manage({ operation: "complete", ...await plan.revisions() }, "review");
+  await writePlanState(plan.context, { state: "checking", at: "2026-12-07T08:10:00.000Z" });
+  assert.deepEqual(await states(), ["checking"]);
+  await writePlanState(plan.context, { state: "stopped", at: "2026-12-07T08:20:00.000Z", stopped: { reason: "check-failed", message: "" } });
+  assert.deepEqual(await states(), ["stopped"]);
+  // Done: a completed plan with no state is not listed.
+  await writePlanState(plan.context, null);
+  assert.deepEqual(await states(), []);
+});
+
+test("an earlier editor's failed Verification record lists its plan as stopped", async (t) => {
+  const root = await systemRoot(t);
+  const { store, projectRuntimeRoot } = await projectStore(root, "demo");
+  const plan = await sessionPlan(store, "s1");
+  await plan.manage({ operation: "new", text: "# One\n\n- [~] Store\n" }, "senior");
+  await writeFile(path.join(projectRuntimeRoot, "sessions/active/s1/plans/verification.json"),
+    JSON.stringify({ schemaVersion: 1, status: "failed", verification: { status: "failed" } }) + "\n");
+  assert.deepEqual((await readVibe64ActivePlans({ systemRoot: root })).map((entry) => entry.state), ["stopped"]);
 });

@@ -23,7 +23,7 @@ import { AGENT_WRITE_WAIT_MS, createServiceSessionAccess } from "./serviceSessio
 import { createServiceState } from "./serviceState.js";
 import { createServerRun } from "./turnInterruptions.js";
 import { createServiceTurnRecovery } from "./serviceTurnRecovery.js";
-import { createServiceTurnsAfterAccountSet } from "./serviceTurnsAfterAccountSet.js";
+import { createServiceGoalsAfterAccountSet } from "./serviceGoalsAfterAccountSet.js";
 import { createServiceWorkspacePreparation } from "./serviceWorkspacePreparation.js";
 import { createServiceAssistantContext } from "./serviceAssistantContext.js";
 import { createServiceAssistantPreparation } from "./serviceAssistantPreparation.js";
@@ -551,7 +551,7 @@ function createService({
   // The host's planned restart notice: every running AI turn is told, and the restart's record keeps what it stopped.
   const plannedRestart = createServicePlannedRestart(
     { env, logger, state, project, sessionAccess, systemRoot: codexProviderOptions.systemRoot },
-    { assistantContext, sessionAgent, assistant, assistantRouting, sessionConversations }
+    { assistantContext, sessionAgent, assistant }
   );
   const shutdown = createServiceShutdown({
     state,
@@ -709,11 +709,11 @@ function createService({
     recoverInterruptedTurns: plannedRestart.afterRecoveryStarts(createServiceTurnRecovery({
       ...openChats,
       serverRun,
-      ensureAgentSession,
-      plannedRestart: plannedRestart.reader
+      ensureAgentSession
     })),
-    // A turn its AI account stopped continues once an AI account is set (vibe64-accounts tells it).
-    continueTurnsAfterAccountSet: createServiceTurnsAfterAccountSet({ ...openChats, goals }),
+    // A goal its AI account stopped continues once an AI account is set (vibe64-accounts tells it); an interrupted
+    // chat request waits for the person's Retry.
+    continueGoalsAfterAccountSet: createServiceGoalsAfterAccountSet({ ...openChats, goals }),
     openBrowserConversation: assistant.openBrowserConversation,
     openTemporaryBrowserConversation: assistant.openTemporaryBrowserConversation,
     agentSessionState: assistant.agentSessionState,

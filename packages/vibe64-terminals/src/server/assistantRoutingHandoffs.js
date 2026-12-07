@@ -18,12 +18,10 @@ import { assistantActHandoffNotice, assistantActingRole } from "./assistantActHa
  * @param {SessionAgentManager} dependencies.agent
  * @param {(sessionId: string, options: object, operation: (context: object) => Promise<unknown>) => Promise<object>}
  *   dependencies.exclusiveAfterWrites The lock for what a turn leaves behind, which waits out a Save or Update.
- * @param {(context: object, state: object, ended: string) => Promise<void>} dependencies.continueRecovered the owed
- *   step a server's recovery prepared (assistantRoutingOwedSteps.js)
  * @param {(context: object, state: object, error: any) => Promise<void>} dependencies.settleRefusedStep a refused
- *   automatic step, owed or waiting (assistantRoutingOwedSteps.js)
+ *   automatic step, which waits for the person's Continue (assistantRoutingOutcomes.js)
  */
-function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAfterWrites, continueRecovered, settleRefusedStep }) {
+function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAfterWrites, settleRefusedStep }) {
   /**
    * The plan command refused Auto's running turn a plan change only Senior may make (creating a plan, changing its
    * scope, reopening or archiving it), or the turn handed it over itself: the request is Senior's once this turn ends.
@@ -58,7 +56,7 @@ function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAft
    * the conversation, and then follows planning's own outcomes. Handed over while implementing, the implementation
    * goes on once Senior saves the change.
    */
-  async function continueWithSeniorPlan(context, state, { recovered, live, ended }) {
+  async function continueWithSeniorPlan(context, state) {
     Object.assign(state, { resolvedMode: "senior", reason: "planning", workflow: false, review: false, planInvolved: false });
     // An action the turn handed on too is the planning turn's to hand on once the plan is saved.
     delete state.actHandoff;
@@ -72,7 +70,6 @@ function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAft
     state.status = "working";
     await records.save(context, state);
     await records.writeNotice(context, state, notice);
-    if (recovered && !live) return continueRecovered(context, state, ended);
     try {
       await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
     } catch (error) {
@@ -105,7 +102,7 @@ function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAft
    * turn, Junior's after Auto's planning and the turn's own role otherwise, as Router's implementation would have, and
    * then follows implementation's own outcomes. Whatever plan the work involves its own outcome says.
    */
-  async function continueActing(context, state, { recovered, live, ended }) {
+  async function continueActing(context, state) {
     Object.assign(state, {
       resolvedMode: assistantActingRole(state),
       reason: "implementation",
@@ -122,7 +119,6 @@ function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAft
     state.status = "working";
     await records.save(context, state);
     await records.writeNotice(context, state, notice);
-    if (recovered && !live) return continueRecovered(context, state, ended);
     try {
       await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
     } catch (error) {
@@ -137,21 +133,20 @@ function createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAft
    * @param {object} context
    * @param {object} state the saved routing request
    * @param {{ state?: string }} run the ended turn
-   * @param {{ recovered: boolean, live: boolean, ended: string }} schedule
    * @returns {Promise<boolean>} whether the request continued
    */
-  async function continueHandedOn(context, state, run, schedule) {
+  async function continueHandedOn(context, state, run) {
     const completed = !state.stopped && run.state === "completed";
     if (state.planHandoff) {
       if (state.planHandoff.turnId === state.turnId && completed) {
-        await continueWithSeniorPlan(context, state, schedule);
+        await continueWithSeniorPlan(context, state);
         return true;
       }
       delete state.planHandoff;
     }
     if (state.actHandoff) {
       if (state.actHandoff.turnId === state.turnId && completed) {
-        await continueActing(context, state, schedule);
+        await continueActing(context, state);
         return true;
       }
       delete state.actHandoff;

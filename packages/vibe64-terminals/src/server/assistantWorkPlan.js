@@ -1,6 +1,7 @@
 import { lstat, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { parseWorkPlanLines, workPlanItems, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
+import { PLAN_STATES, planStopRecord } from "../shared/planState.js";
 import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { refuseUnreadFields } from "@local/vibe64-core/server/commandInput";
 import { createKeyedQueue } from "@local/vibe64-core/server/keyedOperations";
@@ -113,25 +114,59 @@ function writeItemCheck(context, record) {
     if (itemCheckWrites.get(file) === write) itemCheckWrites.delete(file);
   });
 }
-// The plan's one Verification (planVerification.js): whether it ran for the current plan (passed, reported by the AI's
-// turn, or failed, with the items that failed), so it runs once per plan whichever request reaches the plan's end. A
-// plan replaced or archived drops it.
-function planVerificationPath(context) {
+// The plan's state (shared/planState.js): Building, Checking or Stopped, with why it stopped; none while the plan is
+// not running. A plan replaced or archived drops it. An earlier editor kept only how the plan's Verification went
+// (verification.json): one that failed is read as Stopped in Checking, anything else as no state, and the first write
+// of the state removes it.
+function planStatePath(context) {
+  return path.join(planDirectory(context), "state.json");
+}
+function earlierVerificationPath(context) {
   return path.join(planDirectory(context), "verification.json");
 }
-/** The current plan's Verification record, or null when none ran (or its record can't be read). */
-async function readPlanVerification(context) {
-  const source = await readPlanFile(planVerificationPath(context), { plainText: true, limit: ITEM_CHECKS_LIMIT }).catch(() => null);
+/** A small JSON record beside the plan, or null when it is missing or can't be read. */
+async function readPlanRecord(file) {
+  const source = await readPlanFile(file, { plainText: true, limit: ITEM_CHECKS_LIMIT }).catch(() => null);
   try {
-    const parsed = source === null ? null : JSON.parse(source);
-    return parsed?.schemaVersion === 1 && typeof parsed.status === "string" ? parsed.verification ?? null : null;
+    return source === null ? null : JSON.parse(source);
   } catch {
     return null;
   }
 }
-/** Records how the current plan's Verification went. */
-async function writePlanVerification(context, verification) {
-  await writePlan(planVerificationPath(context), JSON.stringify({ schemaVersion: 1, status: verification.status, verification }) + "\n");
+/** An earlier editor's failed Verification, as the Stopped record it reads as. */
+function earlierFailedVerification(verification) {
+  const run = verification?.run || {};
+  const items = (Array.isArray(verification?.failed) ? verification.failed : [])
+    .map((entry) => `item ${entry.item}, “${entry.title}”${entry.failing?.length ? `: ${entry.failing.join(", ")}` : ""}`);
+  return planStopRecord({
+    reason: "check-failed",
+    stoppedIn: "checking",
+    message: `The plan's final check failed: ${run.command || "its Verification"} exited ${run.exit ?? "with a failure"}` +
+      `${items.length ? ` (${items.join("; ")})` : ""}.`,
+    checkId: typeof run.runId === "string" ? run.runId.split(" ").at(-1) : ""
+  });
+}
+/**
+ * The current plan's state, `{ state, at, part?, stopped? }`, or null when it is not running (or its record can't be
+ * read). An earlier editor's failed Verification reads as Stopped in Checking.
+ */
+async function readPlanState(context) {
+  const record = await readPlanRecord(planStatePath(context));
+  if (record?.schemaVersion === 1 && PLAN_STATES.includes(record.state)) {
+    const { schemaVersion: _version, ...planState } = record;
+    return planState;
+  }
+  const earlier = await readPlanRecord(earlierVerificationPath(context));
+  if (earlier?.schemaVersion === 1 && earlier.status === "failed") {
+    return { state: "stopped", at: "", stopped: earlierFailedVerification(earlier.verification) };
+  }
+  return null;
+}
+/** Records the current plan's state (null: not running), and drops an earlier editor's Verification record. */
+async function writePlanState(context, planState) {
+  if (planState) await writePlan(planStatePath(context), JSON.stringify({ schemaVersion: 1, ...planState }) + "\n");
+  else await rm(planStatePath(context), { force: true });
+  await rm(earlierVerificationPath(context), { force: true });
 }
 /** The records that still describe the plan's items: the same item, title and named test files. */
 function currentItemChecks(text, records) {
@@ -329,6 +364,12 @@ async function readWorkPlanHistoryUnlocked(context) {
   const history = read.filter(Boolean).sort((a, b) => b.archivedAt.localeCompare(a.archivedAt));
   return { history, problems: problems.sort((a, b) => a.path.localeCompare(b.path)) };
 }
+/** The plan's step with its state (planState: Building, Checking or Stopped, absent when not running). */
+async function stepWithState(context, current, checks) {
+  const step = workPlanStep(current, { passed: passedItems(current.text, checks) });
+  const planState = step && await readPlanState(context);
+  return planState ? { ...step, planState } : step;
+}
 /**
  * The current plan's summary carries its step, read from the plan each time, for the chat's status line, and when it
  * was last brought up to date: when the AI last updated its ticks or Progress, or checked it (updatedHow "updated" or
@@ -348,7 +389,7 @@ async function currentPlanSummary(context, current) {
     status: current.status,
     revision: current.revision,
     progressRevision: current.progressRevision || "",
-    step: workPlanStep(current, { passed: passedItems(current.text, checks) }),
+    step: await stepWithState(context, current, checks),
     updatedAt: mark ? mark.at : saved,
     updatedHow: mark ? mark.how : mark === null ? "saved" : ""
   };
@@ -664,13 +705,6 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
         if (!current.total) throw planError("A plan needs acceptance requirements before Senior can complete it.", "vibe64_work_plan_requirements_missing");
         const unproven = parseWorkPlanLines(current.text).filter((item) => item.checked === false);
         if (unproven.length) throw unprovenItemsError(unproven);
-        // An item whose tests failed in the plan's Verification keeps the plan from completing until they pass again.
-        const failed = currentItemChecks(current.text, await readItemChecks(context))
-          .filter((record) => record.verificationFailed === true);
-        if (failed.length) {
-          throw planError(`The plan can't complete: ${failed.map((record) => `item ${record.item}, “${record.title}”: ${record.reason}`).join("; ")} ` +
-            "Its implementation fixes them, and Vibe64 runs only those items' tests again.", "vibe64_work_plan_verification_failed");
-        }
         next = current.text.replace(/^Status: active\r?$/mu, "Status: completed");
         break;
       }
@@ -707,7 +741,8 @@ async function manageWorkPlan(context, input, role, { sourceState, agent = false
     if (replacing || operation === "archive") {
       await rm(markPath(context), { force: true });
       await rm(itemChecksPath(context), { force: true });
-      await rm(planVerificationPath(context), { force: true });
+      await rm(planStatePath(context), { force: true });
+      await rm(earlierVerificationPath(context), { force: true });
       await removeRecord(planDirectory(context));
     }
     if (operation === "archive") await rm(pairPath(context));
@@ -842,9 +877,9 @@ export {
   acceptDeepRunPartAsIs,
   currentItemChecks,
   readItemChecks,
-  readPlanVerification,
+  readPlanState,
   writeItemCheck,
-  writePlanVerification,
+  writePlanState,
   readDeepRunStatus,
   readWorkPlan,
   readWorkPlanMark,

@@ -22,7 +22,7 @@ import { writeFileAtomic } from "@local/vibe64-core/server/atomicFile";
 import { sha256Hex } from "@local/vibe64-core/server/sha256Hex";
 import { sessionSourcePath } from "@local/vibe64-core/server/sessionSourcePath";
 import { workPlanItems, workPlanStep } from "../shared/assistantWorkPlan.js";
-import { readItemChecks, readPlanVerification, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
+import { readItemChecks, readPlanState, readWorkPlan, writeItemCheck } from "./assistantWorkPlan.js";
 import { commitNamed, planStartCommit, sourceGit } from "./afterPlanBase.js";
 import { turnSourceStart } from "./planSourceChanges.js";
 
@@ -157,7 +157,7 @@ async function runNamed(runner, session, runs, files, cwd, red) {
     counts: countsOf(ran),
     exit: ran.find((run) => run.exit !== 0)?.exit ?? 0,
     runId: ran.map((run) => run.runId).join(" "),
-    // Each check's own end and the failed files its output named (planVerification.js reads failures from them).
+    // Each check's own end and the failed files its output named.
     parts: ran.map(({ label, command, exit, runId, failedFiles, files }) => ({ label, command, exit, runId, failedFiles, files }))
   };
 }
@@ -411,11 +411,11 @@ async function wholeCheckRefusal(context) {
     return "The whole Verification runs once, at the plan's end, once every item is built: during Implementation, run an item's own " +
       "tests with vibe64-helper plan check --item N.";
   }
-  // Every item built, but its Verification failed: Vibe64 runs it again (or only the failed items' tests) once the fix
-  // is reported finished.
-  if ((await readPlanVerification(context).catch(() => null))?.status === "failed") {
-    return "The plan's Verification failed and Vibe64 runs it again itself once the fix is reported finished: run the failed items' own " +
-      "tests with vibe64-helper plan check --item N.";
+  // Every item built while the plan is Building (its Review and Deslop, or a fix after its final check failed): Vibe64
+  // runs the whole Verification itself, as the plan's final check, once the plan is reported finished.
+  if ((await readPlanState(context).catch(() => null))?.state === "building") {
+    return "The whole Verification runs once, as the plan's final check, once the plan is reported finished: Vibe64 runs it itself. " +
+      "Run an item's own tests with vibe64-helper plan check --item N.";
   }
   return null;
 }

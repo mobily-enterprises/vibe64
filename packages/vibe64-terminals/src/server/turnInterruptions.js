@@ -1,5 +1,7 @@
 // A turn that ends without finishing and without the person stopping it: what ended it, the permanent entry in its
-// chat's history, the note its AI gets when Vibe64 resumes it, when Vibe64 resumes it, and the rule that stops a loop.
+// chat's history, the note its AI gets when it is resumed, and the words that stop it. A chat's turn is resumed by
+// itself only after an orderly restart (restartResumes); every other end stops it for the person's Retry
+// (assistantRoutingInterruptions.js). Goals and AI tasks keep their own resume and the rule that stops a loop.
 //
 // A server run is one editor process's life. Each writes a small record in the system root as it starts and adds its
 // stop as it shuts down; a run whose record has no stop ended without shutting down. A turn's request names the run
@@ -33,8 +35,6 @@ import {
  * time.
  */
 const TURN_RESUME_LOOP_WINDOW_MS = 10 * 60_000;
-/** A turn the AI service's overload or a lost connection ended is resumed after this wait, which lets it recover. */
-const TURN_RESUME_BACKOFF_MS = 30_000;
 const SERVER_RUNS_DIR = "server-runs";
 const SERVER_RUNS_KEPT = 20;
 // Enough for the longest run the loop rule reads: the planned stops before the last one it allows.
@@ -394,28 +394,65 @@ function turnEnding(run = {}, { now = Date.now(), history = [] } = {}) {
 }
 
 /**
- * When Vibe64 resumes a turn this cause ended: at once, later (after the backoff, or once a usage limit resets when
- * its engine named the reset), or never by itself (a turn signed out of its AI account waits for the account to be set
- * again, assistantRoutingInterruptions.js; one at a usage limit with no reset named for the person; one the AI's error
- * ended for the person to read it).
+ * Whether a chat's turn this cause ended is resumed by itself: only after Vibe64 stopped in order and started again (a
+ * restart or an update), which keeps the state. A crash, the AI engine, a lost connection, an overloaded service, a
+ * sign-out, a usage limit and the AI's own error stop it for the person's Retry (7 Dec 2026: "A failure ... should
+ * stop things, with the correct message, and then the retry is up to the user").
  * @param {string} cause
- * @param {{ resetAt?: string }} [interruption] resetAt: when its usage limit resets
- * @returns {"now" | "later" | "never"}
  */
-function resumePolicy(cause, { resetAt = "" } = {}) {
-  if ([INTERRUPTION_CAUSE.CRASH, INTERRUPTION_CAUSE.RESTART, INTERRUPTION_CAUSE.UPDATE, INTERRUPTION_CAUSE.ENGINE].includes(cause)) return "now";
-  if ([INTERRUPTION_CAUSE.CONNECTION, INTERRUPTION_CAUSE.OVERLOADED].includes(cause)) return "later";
-  if (cause === INTERRUPTION_CAUSE.USAGE_LIMIT && resetAt) return "later";
-  return "never";
+const restartResumes = cause => turnInterruptionPlanned(cause);
+
+// The words a stopped plan's bar shows after "Plan stopped: ", by what ended its turn.
+const STOP_SUMMARIES = Object.freeze({
+  [INTERRUPTION_CAUSE.CRASH]: "Vibe64 stopped unexpectedly",
+  [INTERRUPTION_CAUSE.ENGINE]: "the AI engine stopped",
+  [INTERRUPTION_CAUSE.CONNECTION]: "the connection to the AI was lost",
+  [INTERRUPTION_CAUSE.OVERLOADED]: "the AI service was overloaded",
+  [INTERRUPTION_CAUSE.FAILED]: "the AI stopped with an error"
+});
+
+/**
+ * How a chat's turn this interruption stopped reads: its red entry's outcome (an entry the chat already renders), the
+ * plain error beside the button that goes on, and the few words a stopped plan's bar shows after "Plan stopped: ".
+ * @param {{ cause: string, detail?: string, crashMessage?: string, unknownRun?: boolean }} interruption
+ * @param {{ action?: "Continue" | "Retry" }} [options] the button the error names: a chat request's Continue, or a
+ *   stopped plan's Retry (its only button where nothing failed for the AI to fix, shared/assistantNextStep.js)
+ * @returns {{ outcome: string, error: string, summary: string }}
+ */
+function interruptionStop(interruption, { action = "Continue" } = {}) {
+  // The plain words of what ended it, without the time its red entry shows.
+  const headline = turnInterruptionHeadline({ ...interruption, at: "" }, utcClock);
+  if (interruption.cause === INTERRUPTION_CAUSE.SIGN_IN) {
+    const error = `${headline} Sign in to it again in AI Accounts, then choose ${action}.`;
+    return { outcome: "sign-in", error, summary: "the AI account is signed out" };
+  }
+  if (interruption.cause === INTERRUPTION_CAUSE.USAGE_LIMIT) {
+    const error = `${headline} Choose ${action} once the limit resets.`;
+    return { outcome: "usage-limit", error, summary: "the AI account reached its usage limit" };
+  }
+  const summary = STOP_SUMMARIES[interruption.cause] || "the turn was interrupted";
+  return { outcome: "not-resumed", error: `${headline} Choose ${action} to try again.`, summary };
 }
 
 /**
- * The second line's outcome for a cause Vibe64 never resumes, other than a sign-out, which waits for the account.
- * @param {string} cause
+ * A chat request's interruptions with this one recorded once, newest last and bounded: an interruption seen before
+ * (another pass, another process) is `repeated` and decides nothing again. Its usage limit's reset stays, which tells a
+ * later turn's context error while the limit holds (turnEnding).
+ * @param {Array<{ key: string }> | undefined} history
+ * @param {{ key: string, at: string, cause: string, resetAt?: string }} interruption
+ * @param {boolean} resumed whether it is resumed (a restart's)
  */
-function neverResumedOutcome(cause) {
-  if (cause === INTERRUPTION_CAUSE.USAGE_LIMIT) return "usage-limit";
-  return "not-resumed";
+function recordInterruption(history, interruption, resumed) {
+  const previous = Array.isArray(history) ? history : [];
+  if (previous.some(entry => entry?.key === interruption.key)) return { history: previous, repeated: true };
+  const entry = {
+    key: interruption.key,
+    at: interruption.at,
+    cause: interruption.cause,
+    resumedAt: resumed ? new Date().toISOString() : null,
+    ...(interruption.resetAt ? { resetAt: interruption.resetAt } : {})
+  };
+  return { history: [...previous, entry].slice(-INTERRUPTIONS_KEPT), repeated: false };
 }
 
 /**
@@ -558,16 +595,16 @@ export {
   INTERRUPTION_CAUSE,
   NO_SERVER_RUN,
   awaitsAccount,
-  TURN_RESUME_BACKOFF_MS,
   TURN_RESUME_LOOP_LIMIT,
   TURN_RESUME_LOOP_WINDOW_MS,
   TURN_RESUME_PLANNED_LOOP_LIMIT,
   createServerRun,
   interruptionNotice,
-  neverResumedOutcome,
+  interruptionStop,
   nextTurnInterruptions,
+  recordInterruption,
+  restartResumes,
   resumeNoteForAi,
-  resumePolicy,
   signInRefusedAgain,
   turnEnding,
   turnInterruptionLoopError as interruptionLoopError

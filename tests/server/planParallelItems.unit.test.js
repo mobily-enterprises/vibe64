@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
 import {
-  WORK_PLAN_ITEM_STATUS, workPlanItems, workPlanItemsKey, workPlanScope, workPlanStartNote, workPlanStatusLine, workPlanStep
+  WORK_PLAN_ITEM_STATUS, workPlanItems, workPlanItemsKey, workPlanScope, workPlanStartNote, workPlanStatusLine, workPlanStep, workPlanWork
 } from "../../packages/vibe64-terminals/src/shared/assistantWorkPlan.js";
 
 // A plan runs every item whose dependencies are built together: each item says what it depends on ("Depends on:"),
@@ -23,9 +23,9 @@ test("two independent ready items both start: the plan's step names both, and th
     step: "implementation", items: 2, built: 0, tested: 0, working: [],
     ready: [entry(1, "Console message"), entry(2, "Credit grants")], blocked: [], waiting: []
   });
-  assert.equal(workPlanStatusLine(step), "Plan: 0 of 2 built, 0 tested · working on: Console message and Credit grants");
-  assert.equal(workPlanStatusLine(step, { request: { status: "working", stage: "implementation" } }),
-    "Plan: 0 of 2 built, 0 tested · working on: Console message and Credit grants");
+  assert.equal(workPlanWork(step), "0 of 2 built, 0 tested · Console message and Credit grants");
+  // The plan bar says only how far it is (shared/planState.js); the items it is on are its progress's.
+  assert.equal(workPlanStatusLine({ ...step, planState: { state: "building" } }), "Plan: building · 0 of 2 built");
   const note = workPlanStartNote(step);
   assert.match(note, /Start these plan items now, together: item 1, “Console message”, and item 2, “Credit grants”\./u);
   assert.ok(note.includes(PLAN_ITEMS_TOGETHER), "the start note carries the plan's split, in its owner's words");
@@ -36,10 +36,10 @@ test("two independent ready items both start: the plan's step names both, and th
     "- [ ] Credit grants", "  Depends on: none", "  State: working"
   ]));
   assert.deepEqual([started.working, started.ready], [[entry(1, "Console message"), entry(2, "Credit grants")], []]);
-  assert.equal(workPlanStatusLine(started), "Plan: 0 of 2 built, 0 tested · working on: Console message and Credit grants");
+  assert.equal(workPlanWork(started), "0 of 2 built, 0 tested · Console message and Credit grants");
   // One started while the other waits its turn (they share a file): only the working one is named.
   const one = workPlanStep(plan(["- [ ] Console message", "  Depends on: none", "  State: working", "- [ ] Credit grants", "  Depends on: none"]));
-  assert.equal(workPlanStatusLine(one), "Plan: 0 of 2 built, 0 tested · working on: Console message");
+  assert.equal(workPlanWork(one), "0 of 2 built, 0 tested · Console message");
 });
 
 test("an item waits until every item it depends on is built; a plan without Depends on lines keeps its order", () => {
@@ -50,7 +50,7 @@ test("an item waits until every item it depends on is built; a plan without Depe
   ]);
   const before = workPlanStep(dependent(" "));
   assert.deepEqual([before.ready, before.waiting], [[entry(1, "Store threads")], [entry(2, "Replies join their thread"), entry(3, "Export threads")]]);
-  assert.equal(workPlanStatusLine(before), "Plan: 0 of 3 built, 0 tested · working on: Store threads");
+  assert.equal(workPlanWork(before), "0 of 3 built, 0 tested · Store threads");
   const after = workPlanStep(dependent("~"));
   assert.deepEqual([after.built, after.ready, after.waiting], [1, [entry(2, "Replies join their thread")], [entry(3, "Export threads")]]);
   // An item with no Depends on line depends on every earlier item, so a plan written before the line keeps today's order.
@@ -75,13 +75,13 @@ test("an item blocked on the person never holds back the others, only the items 
     blocked: [{ item: 3, title: "Storage bucket", reason: "the owner binds a storage bucket" }],
     waiting: [entry(5, "Upload avatars")]
   });
-  assert.equal(workPlanStatusLine(step), "Plan: 1 of 5 built, 0 tested · working on: Console message and Credit grants · blocked: Storage bucket");
+  assert.equal(workPlanWork(step), "1 of 5 built, 0 tested · Console message and Credit grants · blocked: Storage bucket");
   const note = workPlanStartNote(step);
   assert.match(note, /item 2, “Console message”, and item 4, “Credit grants”/u);
   assert.match(note, /Item 3, “Storage bucket”, is blocked on the person \(the owner binds a storage bucket\): it holds back only the items that depend on it/u);
   // Only blocked items left: the line says so, and nothing is started.
   const stuck = workPlanStep(plan(["- [~] Signup form", "- [ ] Storage bucket", "  Depends on: none", "  State: blocked: the owner binds a bucket"]));
-  assert.equal(workPlanStatusLine(stuck), "Plan: 1 of 2 built, 0 tested · blocked: Storage bucket");
+  assert.equal(workPlanWork(stuck), "1 of 2 built, 0 tested · blocked: Storage bucket");
   assert.equal(workPlanStartNote(stuck), "");
 });
 
@@ -90,7 +90,7 @@ test("the plan's Review and Deslop comes only at the end: never while an item is
     "  State: blocked: the owner binds a bucket"]));
   assert.equal(blockedLeft.step, "implementation");
   // A working mark on a built item is history: the mark says it is done.
-  assert.deepEqual(workPlanStep(plan(["- [~] Console message", "  State: working", "- [x] Credit grants", "  Depends on: none"])), { step: "review" });
+  assert.deepEqual(workPlanStep(plan(["- [~] Console message", "  State: working", "- [x] Credit grants", "  Depends on: none"])), { step: "review", items: 2 });
 });
 
 test("Junior may change an item's State and Checked lines as it changes ticks; every other Plan line stays Senior's", () => {
@@ -126,7 +126,7 @@ test("each item reads as one of plain statuses, and an agent's Checked line neve
     "- [ ] Export", "  Depends on: 3", "- [ ] Archive", "  Depends on: 3"
   ]));
   assert.deepEqual([step.built, step.tested], [2, 0]);
-  assert.equal(workPlanStatusLine(step), "Plan: 2 of 6 built, 0 tested · working on: Upload avatars and Receipts");
+  assert.equal(workPlanWork(step), "2 of 6 built, 0 tested · Upload avatars and Receipts");
 });
 
 test("an item's moves are what the implementing turn records: its mark, State and Checked lines, never other wording", () => {
@@ -145,17 +145,10 @@ test("the status line shows progress, not position, with every item in progress 
     "- [ ] Link [the docs](https://example.com/docs)", "  Depends on: none", "  State: working",
     "- [ ] Grant __credits__ to *new* accounts", "  Depends on: none", "  State: working"
   ]));
-  assert.equal(workPlanStatusLine(step),
-    "Plan: 1 of 4 built, 0 tested · working on: Send the welcome email, Link the docs and Grant credits to new accounts");
-  const waiting = { status: "waiting", stage: "implementation", delivery: "pending", followup: { messageId: "followup" } };
-  assert.equal(workPlanStatusLine(step, { request: waiting }),
-    "Waiting: 1 of 4 built, 0 tested · Send the welcome email, Link the docs and Grant credits to new accounts. Send a message to go on");
-  assert.equal(workPlanStatusLine(step, { request: { ...waiting, stopped: true } }),
-    "Paused: 1 of 4 built, 0 tested · Send the welcome email, Link the docs and Grant credits to new accounts. Choose Continue to go on");
+  assert.equal(workPlanWork(step), "1 of 4 built, 0 tested · Send the welcome email, Link the docs and Grant credits to new accounts");
+  assert.equal(workPlanStatusLine({ ...step, planState: { state: "building" } }), "Plan: building · 1 of 4 built");
   const unstarted = workPlanStep(plan(["- [ ] Console message", "  Depends on: none", "- [ ] Credit grants", "  Depends on: none"]));
-  assert.equal(workPlanStatusLine(unstarted, { request: { status: "complete", planAwaitsApproval: { revision: "r" } } }),
-    "Plan ready: approve it to start Console message and Credit grants");
-  assert.equal(workPlanStatusLine({ step: "review" }), "Plan: built, ready for Review and Deslop");
-  assert.equal(workPlanStatusLine({ step: "review" }, { request: { status: "working", stage: "review" } }), "Plan: Review and Deslop");
-  assert.equal(workPlanStatusLine(workPlanStep(plan(["- [x] Console message"], "completed"))), "Plan: completed");
+  assert.equal(workPlanStatusLine(unstarted, { request: { status: "complete" } }), "Plan ready: approve it to start Console message and Credit grants");
+  assert.equal(workPlanStatusLine({ step: "review", items: 1, planState: { state: "building" } }), "Plan: building · 1 of 1 built");
+  assert.equal(workPlanStatusLine(workPlanStep(plan(["- [x] Console message"], "completed"))), "Plan done");
 });

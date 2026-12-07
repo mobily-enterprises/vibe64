@@ -57,13 +57,21 @@ it("keeps the document open while live ticks and unticks arrive, and keeps compl
 });
 
 it("exposes the current plan's step from its summary read, for the chat's status line, as the plan changes", async () => {
-  const implementing = { step: "implementation", items: 1, built: 0, tested: 0, working: [{ item: 1, title: "Prove privacy" }], ready: [], blocked: [], waiting: [] };
+  // The plan's state rides on its step (planState), so the line follows Building, Checking and Stopped.
+  const at = "2026-12-07T09:12:03.000Z";
+  const implementing = { step: "implementation", items: 1, built: 0, tested: 0, working: [{ item: 1, title: "Prove privacy" }], ready: [], blocked: [], waiting: [],
+    planState: { state: "building", at } };
   const f = mount({ ...active, current: { status: "active", step: implementing } });
   expect(f.exposed().step).toEqual(implementing);
-  expect(workPlanStatusLine(f.exposed().step)).toBe("Plan: 0 of 1 built, 0 tested · working on: Prove privacy");
-  mocks.resource.data.value = { ...active, current: { status: "active", step: { step: "review" } } };
+  expect(workPlanStatusLine(f.exposed().step)).toBe("Plan: building · 0 of 1 built");
+  mocks.resource.data.value = { ...active, current: { status: "active", step: { ...implementing, built: 1, working: [],
+    planState: { state: "checking", at, part: { index: 2, count: 4, label: "unit tests" } } } } };
   await nextTick();
-  expect(workPlanStatusLine(f.exposed().step)).toBe("Plan: built, ready for Review and Deslop");
+  expect(workPlanStatusLine(f.exposed().step)).toBe("Plan: final check · part 2 of 4 (unit tests)");
+  mocks.resource.data.value = { ...active, current: { status: "active", step: { ...implementing, built: 1, working: [],
+    planState: { state: "stopped", at, stopped: { reason: "check-failed", summary: "unit tests failed", message: "", stoppedIn: "checking" } } } } };
+  await nextTick();
+  expect(workPlanStatusLine(f.exposed().step)).toBe("Plan stopped: unit tests failed");
   mocks.resource.data.value = { available: false, current: null, history: [] };
   await nextTick();
   expect(f.exposed().step).toBe(null);
@@ -73,13 +81,14 @@ it("exposes the current plan's step from its summary read, for the chat's status
 it("exposes how current the plan is from its summary's facts, for the dialog and the status line, as the clock and the plan move", async () => {
   vi.useFakeTimers({ now: Date.parse("2026-11-24T12:00:00Z") });
   try {
-    const step = { step: "implementation", items: 1, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Prove privacy" }], blocked: [], waiting: [] };
+    const step = { step: "implementation", items: 1, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Prove privacy" }], blocked: [], waiting: [],
+      planState: { state: "building", at: "2026-11-24T11:00:00Z" } };
     const behind = { status: "active", step, updatedAt: "2026-11-24T11:13:00Z", updatedHow: "updated", changedSince: { files: 12, more: false } };
     const f = mount({ ...active, current: behind });
     expect(f.exposed().freshness).toEqual({ text: "Updated 47 min ago · 12 files changed since", updated: "Updated 47 min ago",
       changed: "12 files changed since", behind: true });
     expect(workPlanStatusLine(f.exposed().step, { freshness: f.exposed().freshness }))
-      .toBe("Plan: 0 of 1 built, 0 tested · working on: Prove privacy · 12 files changed since the plan's last update");
+      .toBe("Plan: building · 0 of 1 built · 12 files changed since the plan's last update");
     vi.advanceTimersByTime(60_000);
     await nextTick();
     expect(f.exposed().freshness.updated).toBe("Updated 48 min ago");
@@ -89,7 +98,7 @@ it("exposes how current the plan is from its summary's facts, for the dialog and
     await nextTick();
     expect(f.exposed().freshness).toEqual({ text: "Checked just now · no files changed since", updated: "Checked just now",
       changed: "no files changed since", behind: false });
-    expect(workPlanStatusLine(f.exposed().step, { freshness: f.exposed().freshness })).toBe("Plan: 0 of 1 built, 0 tested · working on: Prove privacy");
+    expect(workPlanStatusLine(f.exposed().step, { freshness: f.exposed().freshness })).toBe("Plan: building · 0 of 1 built");
     // A plan read without the facts (an older server) or not active shows none.
     mocks.resource.data.value = { ...active, current: { status: "active", step } };
     await nextTick();

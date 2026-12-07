@@ -7,8 +7,50 @@
     data-testid="vibe64-next-step"
     :data-state="step.state"
   >
+    <!-- A stopped plan is one message, all of it in view: what stopped it, the failing part's first error lines, where
+         the full log is, and its actions (Fix it and Retry, or Retry alone). Nothing else is offered. -->
+    <template v-if="step.stopped">
+      <div class="vibe64-next-step__row">
+        <v-icon class="vibe64-next-step__icon vibe64-next-step__icon--stopped" :icon="step.icon" size="20" aria-hidden="true" />
+        <p class="text-title-small vibe64-next-step__headline vibe64-next-step__headline--whole">{{ step.headline }}</p>
+      </div>
+      <div class="vibe64-next-step__stopped" data-testid="vibe64-plan-stopped">
+        <p v-if="step.stopped.message" class="text-body-small">{{ step.stopped.message }}</p>
+        <pre v-if="firstLines" class="vibe64-next-step__lines" aria-label="First error lines">{{ firstLines }}</pre>
+        <template v-if="step.stopped.log">
+          <p class="text-body-small vibe64-next-step__muted">Full log:</p>
+          <Vibe64CopyCommand :command="step.stopped.log" label="Copy the log command" />
+        </template>
+        <p v-if="waits" :id="waitsId" class="text-body-small vibe64-next-step__muted">{{ waits }}</p>
+        <p v-if="actionError" class="text-body-small vibe64-next-step__error" role="alert">{{ actionError }}</p>
+        <div class="vibe64-next-step__stopped-actions">
+          <v-btn
+            v-if="step.secondary"
+            v-pending="retrying"
+            size="small"
+            variant="text"
+            :disabled="step.secondary.enabled === false && !retrying"
+            @click="press('secondary')"
+          >
+            {{ retrying ? step.secondary.progress || "Retrying…" : step.secondary.label }}
+          </v-btn>
+          <v-btn
+            v-if="step.primary"
+            v-pending="pending"
+            color="primary"
+            size="small"
+            variant="flat"
+            :disabled="!step.primary.enabled && !pending"
+            :aria-describedby="waits ? waitsId : undefined"
+            @click="press('primary')"
+          >
+            {{ pending ? step.primary.progress : step.primary.label }}
+          </v-btn>
+        </div>
+      </div>
+    </template>
     <!-- Closed, the card is one row: icon, headline cut with an ellipsis, More, and its actions. Nothing on it wraps. -->
-    <div class="vibe64-next-step__row">
+    <div v-else class="vibe64-next-step__row">
       <v-icon class="vibe64-next-step__icon" :icon="step.icon" size="20" aria-hidden="true" />
       <div class="vibe64-next-step__text">
         <!-- The status is one line, cut with an ellipsis; its tooltip shows the whole of it (useTruncatedTooltip). -->
@@ -69,7 +111,7 @@
       </div>
     </div>
     <!-- Opened: the rest of what the card says, and the actions the row has no room for on a phone or a narrow column. -->
-    <v-expand-transition>
+    <v-expand-transition v-if="!step.stopped">
       <div v-show="open" :id="moreId" class="vibe64-next-step__more-text">
         <p v-if="step.supporting" class="text-body-small">{{ step.supporting }}</p>
         <p v-if="step.next" class="text-body-small vibe64-next-step__muted">{{ step.next }}</p>
@@ -102,6 +144,7 @@ import { useShellWebErrorRuntime } from "@jskit-ai/shell-web/client/error";
 import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
 import { useProblemReport } from "@/composables/useProblemReport.js";
 import { useTruncatedTooltip } from "@/composables/useTruncatedTooltip.js";
+import Vibe64CopyCommand from "@/components/common/Vibe64CopyCommand.vue";
 
 // The one next step above Main chat's message box (assistantNextStep): what waits or runs, and the one action that
 // continues it, with the action that stops it starting by itself beside it. A tonal card that is one row however it
@@ -109,7 +152,10 @@ import { useTruncatedTooltip } from "@/composables/useTruncatedTooltip.js";
 // its actions, the next step the one filled button. More opens the rest: its supporting line, what comes next, why an
 // action waits, its Details and, on a phone or in a chat column too narrow for them, the secondary actions the row has
 // no room for (Stop and No stay on it). It closes again whenever the step changes; an action's error stays in view as
-// one cut line.
+// one cut line. A stopped plan is the one card that is not a row (the owner's simple plan machine, 7 Dec 2026: "A
+// failure in the tests should stop things, with the correct message, and then the retry is up to the user"): its
+// headline, what stopped it, the failing part's first error lines in monospace, the command that follows the full log,
+// and Retry beside the filled Fix it, all in view, with nothing behind More.
 const props = defineProps({
   // assistantNextStep's step, null when nothing waits or runs.
   step: { type: Object, default: null },
@@ -119,14 +165,27 @@ const props = defineProps({
   // A refused action, kept beside it until the person acts again or the request moves on.
   actionError: { type: String, default: "" },
   // The work's Stop is being pressed, here or beside the message box.
-  stopping: Boolean
+  stopping: Boolean,
+  // The action being sent (the chat's routingActionSending): a stopped plan's Retry says Retrying… meanwhile.
+  pendingAction: { type: String, default: "" }
 });
-// primary: the filled action's kind; secondary: stop, skip, no or view-plan.
+// primary: the filled action's kind; secondary: stop, view-plan, or a stopped plan's retry.
 const emit = defineEmits(["primary", "secondary"]);
 const feedback = useShellWebErrorRuntime();
 const problemReport = useProblemReport();
 const waitsId = `vibe64-next-step-waits-${useId()}`;
 const pending = computed(() => Boolean(props.step?.primary?.progress));
+// A stopped plan shows only the first few lines of its failing part's output: the full log is where it says.
+const FIRST_LINES = 6;
+const firstLines = computed(() => (props.step?.stopped?.firstLines || []).slice(0, FIRST_LINES).join("\n"));
+const retrying = computed(() => props.step?.secondary?.kind === "retry" && props.pendingAction === "retry");
+/**
+ * A stopped plan's Fix it or Retry, by where the step puts it: its primary action or its secondary one.
+ * @param {"primary" | "secondary"} place
+ */
+function press(place) {
+  emit(place, props.step[place].kind);
+}
 // While its Stop goes, nothing else is offered.
 const stoppingNow = computed(() => props.stopping && props.step?.secondary?.kind === "stop");
 // A held action's reason: "Continue is available when this answer ends."
@@ -150,7 +209,7 @@ const compact = computed(() => phone.value || cardWidth.value > 0 && cardWidth.v
 const moreId = `vibe64-next-step-more-${useId()}`;
 const open = ref(false);
 // No secondary action is offered while the primary is submitted. Stop stays one tap away on the row; any other
-// (View plan, Don't start it), and Report a problem, move behind More when the row has no room for them.
+// (View plan), and Report a problem, move behind More when the row has no room for them.
 const pinned = computed(() => props.step?.secondary?.kind === "stop");
 const offersSecondary = computed(() => Boolean(props.step?.secondary) && !pending.value);
 const rowSecondary = computed(() => offersSecondary.value && (pinned.value || !compact.value));
@@ -237,6 +296,45 @@ watch(() => [props.request?.messageId, props.request?.status], ([id, status], [p
 
 .vibe64-next-step__label-pending {
   visibility: hidden;
+}
+
+.vibe64-next-step__icon--stopped {
+  color: rgb(var(--v-theme-error));
+}
+
+/* The stopped plan's headline is short ("Plan stopped: unit tests failed") and wraps rather than being cut. */
+.vibe64-next-step__headline--whole {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 6px 0;
+}
+
+.vibe64-next-step__stopped {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 0 0 4px 28px;
+}
+
+/* The first error lines keep the browser's monospace and wrap, so a phone never scrolls sideways. */
+.vibe64-next-step__lines {
+  background: rgb(var(--v-theme-surface-container-highest));
+  border-radius: 8px;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  margin: 0;
+  max-width: 100%;
+  padding: 8px 12px;
+  white-space: pre-wrap;
+}
+
+.vibe64-next-step__stopped-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
 }
 
 summary {

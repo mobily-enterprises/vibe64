@@ -6,7 +6,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { fixture, planCommands, publishPlanFixture } from "../fixtures/assistantRouting.js";
 import {
-  readItemChecks, readWorkPlan, readWorkPlanPage, writeItemCheck, writePlanVerification
+  readItemChecks, readWorkPlan, readWorkPlanPage, writeItemCheck, writePlanState
 } from "../../packages/vibe64-terminals/src/server/assistantWorkPlan.js";
 import {
   NO_CHECK_RUNNER, assertCheckRunner, namedCheckRecord, recordNamedCheck, wholeCheckRefusal
@@ -484,12 +484,14 @@ test("the host's check reaches the rules by session id through the check policy,
   assert.equal((await policy.namedCheckRecord("session-1", check))?.runId, "host-run-1");
   await writeFile(path.join(f.source.source, "form.js"), "export const form = { name: 'required', trimmed: true };\n");
   assert.equal(await policy.namedCheckRecord("session-1", check), null, "a changed tree runs it again");
-  // Once every item is built, the whole run may go.
+  // Once every item is built, while the plan is Building (its Review and Deslop, or a fix after its final check failed)
+  // Vibe64 runs the whole Verification itself as the plan's final check, so the AI runs only items' tests.
   const plan = await readWorkPlan(f.context);
   await (await import("../../packages/vibe64-terminals/src/server/assistantWorkPlan.js")).manageWorkPlan(f.context, { operation: "write",
     text: plan.text.replace("- [ ] Show the refusal", "- [~] Show the refusal"), expectedRevision: plan.revision, expectedProgressRevision: plan.progressRevision || "" }, "junior");
+  await writePlanState(f.context, { state: "building", at: "2026-12-07T09:00:00.000Z" });
+  assert.match((await policy.wholeCheckRefusal("session-1")).refusal.reason, /as the plan's final check, once the plan is reported finished/u);
+  // A built plan not running (stopped, say): the whole run may go.
+  await writePlanState(f.context, null);
   assert.equal(await policy.wholeCheckRefusal("session-1"), null);
-  // Its Verification failed: Vibe64 runs it again itself once the fix is reported, so the fix runs only items' tests.
-  await writePlanVerification(f.context, { status: "failed", run: { command: "npm run verify", exit: 1, runId: "whole-1" }, failed: [] });
-  assert.match((await policy.wholeCheckRefusal("session-1")).refusal.reason, /Verification failed and Vibe64 runs it again itself/u);
 });

@@ -489,31 +489,30 @@ is now, fixes what it finds within the plan, each fix proven by a test that
 failed first, then deslops the same changes without changing what they do, runs
 the focused tests for what changed and ends Done, completing the plan, Needs
 you, or with rework handed back to the implementation, whose next finished
-report starts a fresh Review and Deslop. When it can't start then (a goal, a
-person's message since the turn began, a question the turn asked, a refused
-delivery), it waits for the person's Continue and is never decided again at a
-later turn's end; the plan's Continue at a built plan (every item built, nothing
-waiting) starts it too. Fix it with AI and lessons never run it. Once it is
-Done, the plan and its Progress automatically move together to History. No step
-of a plan runs the whole-project checks (such as one whole run of the test
-suite) but one: the plan's Verification, which Vibe64 runs once, by itself, when
-the implementing turn's finished report is accepted (every item built) and
-before the Review and Deslop, which then sees its results. Where the host runs
-checks (its check runner, a capability a host provides; see
-docs/host-check-runner-contract.md), the host runs the whole Verification once
-and Vibe64 reads each item's result from it by the test files the item names:
-an item whose tests failed drops back to Built with the failure named, the plan
-can't complete while one has, the implementation goes on to fix it, and its next
-finished report runs only the failed items' files again, never the whole
-Verification; when nothing failed the Review and Deslop starts. Where the host
-runs no checks, one AI turn on Senior runs each entry of the project's
-Verification once, reports the results plainly and fixes what they find, and
-items stay Built with the reason "This host runs no checks for Vibe64"; then the
-Review and Deslop starts. It runs once per plan, however the plan reaches its
-end: the plan's Continue at a built plan whose Verification never ran runs it
-first. Nothing asks the person about it, and a question an
-earlier release left in a chat ("Run the full test suite?") is no longer shown
-or answered. When the Verification passed on the host's runner and the plan
+report starts a fresh Review and Deslop. When it can't start by itself (a lesson, Fix it with AI or
+a goal holding the chat, or a refused delivery) the plan stops there, and the
+person's Retry starts it: Deslop never rewrites a learner's code without the
+learner's Retry. Once it is Done, the plan is Checking: the project's whole
+Verification runs once, part by part, and stops at its first failing part. No
+other step of a plan runs the whole-project checks (such as one whole run of
+the test suite). Where the host runs checks (its check runner, a capability a
+host provides; see docs/host-check-runner-contract.md) the host runs it;
+elsewhere one AI turn on Senior runs it and reports pass or fail. A pass is
+Done: the plan and its Progress move together to History and the work is
+saved. A failure, or a check that couldn't run, stops the plan with one
+message: the failing part, its first error lines and where its full log is
+(`vibe64-helper check follow <id>`), with Fix it (Building again, the AI told
+what failed; its finished report goes through the Review and Deslop and the
+final check again) and Retry (the state it stopped in: Checking runs the whole
+check again). Nothing reruns a part or hands a failure to the AI by itself (the
+owner, 7 Dec 2026: "A failure in the tests should stop things, with the correct
+message, and then the retry is up to the user"; docs/design/simple-plan-machine.md).
+A message the person sends while the plan builds or checks, steered into its
+running turn too, is never refused: it stops the plan ("you sent a message", a
+running check with it) and reaches the AI at once; a Retry or Fix it sent while
+the plan runs starts nothing. Nothing asks the person about the check, and a
+question an earlier release left in a chat ("Run the full test suite?") is no
+longer shown or answered. When the final check passed on the host's runner and the plan
 finishes, Vibe64 records Review and Deslop as completed in Genesis, but only when Git
 proves the plan's Review and Deslop covered exactly what Genesis's own Review
 and Deslop since their last recorded run would have: the plan's changes started
@@ -522,14 +521,15 @@ the review, only Genesis's own record of completed passes differing in either
 comparison. Otherwise they stay unrecorded and the chat says why. An item that
 names the whole run, in a plan made before this rule, is never ticked on focused
 tests: the plan's Review and Deslop rewrites it into what the review proves and
-records in Progress that the plan's Verification ran the whole suite before it. Chat links to that session's plan
+records in Progress that the plan's final check runs the whole suite after it. Chat links to that session's plan
 history. While a plan is open, the next step above the message box says how far
-it is, read from the plan itself ("Plan: 2 of 6 built, 0 tested · working on:
-A and B · blocked: C", titles as plain words without Markdown; "tested" counts
-only items a test run Vibe64 recorded passed), its
-Review and Deslop (or ready for it, with Continue, when nothing runs it), needs
-you with the number of questions, paused or stopped with Continue, ready with
-Implement plan, or finished. A
+it is, read from the plan itself ("Plan: building · 2 of 6 built", or, with
+nothing running, "2 of 6 built, 0 tested · working on: A and B · blocked: C",
+titles as plain words without Markdown; "tested" counts only items a test run
+Vibe64 recorded passed), its final check with the part running ("Plan: final
+check · part 2 of 4 (unit tests)"), needs you with the number of questions,
+stopped with its one message and Fix it or Retry, ready with Implement plan (or
+Retry, when items are built and nothing runs it), or done. A
 plan behind its work never looks current: the plan says when the AI last brought
 it up to date and how many of the session's files changed since ("Updated 47 min
 ago · 12 files changed since"), and the next step adds the count while files
@@ -1439,25 +1439,29 @@ A native turn ending or a fully checked checklist does not complete the workflow
 Explanations appear as Status messages in chat. Real blockers and explicit pauses
 leave Waiting at the retained stage; clarifications and status questions do not
 abandon ongoing review. Automatic continuation of the same request stays: its
-own continue, the plan and implementation handoffs, a planned restart and the AI
-account's resume. A step is owed only when a planned restart paused it or a
-restart cut off its scheduling, or when its AI account refused it: the server
-decides it again once, when the restart window ends, at the restarted server's
-recovery or once an AI account the person can use is set, from the conversation
-and plan as they are then, with no page open, and never at a later turn's end.
-A step any other turn or message came before waits for the person's Continue
-instead, as does an owed step when a message of the person's own came since it
-was decided, an answer asks something, or the plan no longer fits it. Two turns without reported progress or eight automatic
-steps wait for inspection and Continue. Stop suppresses late automatic
+own continue and the plan and implementation handoffs. Nothing that stops a
+turn or a step starts it again by itself (the owner, 7 Dec 2026: "A failure ...
+should stop things, with the correct message, and then the retry is up to the
+user"): a lost connection, an overloaded AI service, a usage limit, a sign-out
+or an account the person can't use, a crash, the AI engine stopping or the AI's
+error stops it with that reason and one plain message, and only the person's
+Continue (or a new message) goes on; setting an account or a limit resetting
+starts nothing. The one automatic step is a restart's: an update or orderly
+restart keeps the state, so the turn that was running resumes once, and a plan
+whose final check was running runs it again; a resume that can't be sent stops,
+saying why. A step any other turn or message came before waits for the person's
+Continue instead. Two turns without reported progress stop the work for
+inspection and the person's Continue (a plan's: Fix it or Retry); no limit
+counts automatic steps. Stop suppresses late automatic
 work. Recovery never replays a sent message: Retry checks its original
 receipt; a next step whose scheduling a restart cut off, nothing of it sent, is
-decided at the restarted server's recovery.
+sent at the restarted server's recovery.
 A failed unsent handoff can be replaced by a new request without claiming its work
 completed. Continuation rechecks the original submitting user's access and
 captured connection. Completed work remains available when access is removed.
 Direct Senior, Junior and Custom chats keep their own agent without Router or a
 separate review turn: their work continues by itself as Auto's does (its own
-continue, a restart's or an AI account's resume), and a plan they report finished goes to the plan's Review and Deslop
+continue, or a restart's resume), and a plan they report finished goes to the plan's Review and Deslop
 like Auto's. Goals require a concrete
 mode and model, with Auto and a plan's Review and Deslop unavailable. In Auto, the goal
 menu explains that a concrete
@@ -1474,15 +1478,16 @@ restart must not cut (Save, Update, Preview starts, Publish to staging, Deploy
 to production, the AI's own commit, push and rebase) is refused with a message
 naming that time, or once it has come saying the workspace is restarting now,
 while work already running goes on.
-Every running chat is told to wind down and write where it is in its plan, and a
-turn that starts in the window is told first. Helper turns such as prompt
-suggestions are not told and end with the restart. Once the editor is back, the
-chats that were working continue on their own with what the restart stopped,
-and each open editor shows one calm green message, **Restarted for an update at
-HH:MM. Nothing was lost.**, with **Reload** only when the editor's page itself
-changed. A told chat whose AI wound down and ended its turn before the restart
-continues too, once, unless the person stopped it. A notice withdrawn before its time tells the chats the restart didn't
-happen.
+Every running chat is told to keep working and write where it is in its plan, and a
+turn that starts in the window is told first; for the chats the notice is
+information only, holding back no step and starting none. Helper turns such as
+prompt suggestions are not told and end with the restart. Once the editor is
+back, the turns that were running continue on their own, once, with what the
+restart stopped, and each open editor shows one calm green message, **Restarted
+for an update at HH:MM. Nothing was lost.**, with **Reload** only when the
+editor's page itself changed. A chat whose turn had ended before the restart
+stays as it was. A notice withdrawn before its time tells the chats the restart
+didn't happen; nothing else starts.
 Custom AI controls open from Chat mode. Failed saves remain visible in that
 dialog and can be retried. Model changes wait for the active turn to
 finish. An idle paused goal permits Custom, Senior or Junior changes within its
@@ -1698,12 +1703,8 @@ to carry on waiting work: one Continue for one waiting thing, the same word
 everywhere, whether it carries on a waiting request (planning, implementation,
 the plan's Review and Deslop, a pass, the full test suite), a built plan's
 Review and Deslop, a waiting goal, or a turn whose progress Vibe64 lost track
-of, also when Vibe64 will
-continue it by itself shortly ("Vibe64 continues it at 13:35."). It says what
-waits and why, holds a request's status and error in Details with Report a
-problem, and offers Stop to keep waiting work from starting by itself, or Don't
-start it for a step a planned restart paused, which starts by itself once the
-restart is over. A held action says
+of. It says what waits and why, holds a request's status and error in Details
+with Report a problem, and offers Stop to leave waiting work. A held action says
 when it becomes available ("Continue is available when this answer ends."). The
 Passes list and the Goal menu point to it instead of offering their own
 Continue or Resume, and prompt hints wait while it offers an action. The

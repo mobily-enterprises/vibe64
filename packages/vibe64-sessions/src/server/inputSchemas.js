@@ -158,8 +158,9 @@ const agentMessageFields = {
     required: false
   },
   passRun: { type: "string", enum: ["whole", "since-last", "deep"], required: false },
-  // The open plan's Continue, Run this pass again (passId) and Restart from the first pass.
-  passAction: { type: "string", enum: ["continue", "again", "restart"], required: false },
+  // The plan's Retry (continue) and Fix it (fix) at a stopped plan, Run this pass again (passId) and Restart from the
+  // first pass.
+  passAction: { type: "string", enum: ["continue", "fix", "again", "restart"], required: false },
   passId: { type: "string", pattern: /^[a-z][a-z0-9-]{0,63}$/u, noTrim: false, required: false },
   message: {
     type: "string",

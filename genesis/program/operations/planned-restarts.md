@@ -3,8 +3,9 @@
 A host that restarts the editor's machine for an update gives notice through a
 file, which names the restart's time. The editor pauses the work a restart must
 not cut, tells every running AI turn, records what the restart stops, and afterwards
-resumes the work and says what happened, so a planned restart costs nothing
-but the minutes it takes.
+resumes the turns that were running and says what happened, so a planned restart
+costs nothing but the minutes it takes. For the chats the notice is information
+only (7 Dec 2026, the owner's simple model): it holds back no step and starts none.
 
 ## Sources
 
@@ -17,7 +18,6 @@ but the minutes it takes.
 - `packages/vibe64-terminals/src/server/serviceTurnRecovery.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingDelivery.js`
 - `packages/vibe64-terminals/src/server/assistantRoutingInterruptions.js`
-- `packages/vibe64-terminals/src/server/assistantRoutingOwedSteps.js`
 - `packages/vibe64-terminals/src/server/codexGitCommand.js`
 - `packages/vibe64-terminals/src/server/agentSessionCommandRun.js`
 - `packages/studio-health/src/server/studioHealthActions.js`
@@ -27,6 +27,7 @@ but the minutes it takes.
 - `src/lib/vibe64ClientUpdateOffer.js`
 - `tests/server/plannedRestart.unit.test.js`
 - `tests/server/plannedRestartResume.unit.test.js`
+- `tests/server/assistantRoutingTurnResume.unit.test.js`
 - `tests/client/vibe64PlannedRestartPresentation.vitest.js`
 - `tests/client/usePlannedRestart.vitest.js`
 - `tests/client/vibe64ClientUpdateOffer.vitest.js`
@@ -50,11 +51,9 @@ moment.") and `details.restartAt`; nothing already running is stopped. The one l
 `CRUCIAL_OPERATIONS` in `plannedRestartNotice.js`: Save, Update, Publish to
 staging, Deploy to production, workspace preparation, an output's Prepare
 steps, adding, archiving and restoring a project, creating and archiving a
-session, Env saves, the plan handoff and a chat request's other automatic next
-steps (`automatic-review`: the next implementation turn, a review, the plan's
-Review and Deslop; owed, started after the restart, while a resume goes ahead),
-and the AI's `git` commit, push and rebase through
-the Git gateway. A host gates its own operations through the container token
+session, Env saves, and the AI's `git` commit, push and rebase through the Git
+gateway. A chat's own steps are not among them: a plan's next turn starts in the
+window as usual, led by the note. A host gates its own operations through the container token
 `vibe64.planned-restart` (`refusal({ operation, label?, typicalMs? })` returns
 null or `{ code, message, restartAt }`; `status()`), and its pages read
 `usePlannedRestart()`.
@@ -78,30 +77,23 @@ running at the notice and at the editor's stop (written synchronously as
 shutdown begins), and how it ended.
 
 An editor that starts at or after a minute before `restartAt`, finding a
-record still in force and no notice file, restarted: the turns it recovers
-resume with "Vibe64: Restarted at HH:MM UTC. This was stopped: …. Continue from
-your notes.", and so does each chat the record says was told whose turn ended
-before the restart (its request no longer working, sent by an earlier run, not
-stopped by the person, not a goal's or an AI task's), in the same conversation
-as its sender, its entry the planned "carried on" line (`toldBeforeRestart`,
-routing's `resumeAfterPlannedRestart`). A told chat at work is resumed as an
-interrupted turn alone, and a request this server has sent since is never
-resumed again (`sent-since-restart`), so no chat is resumed twice however often
-recovery checks again; a chat the person stopped is skipped as
-`stopped-by-person`, and `recovery_finished` names each skipped session and
-why. `GET
-/api/studio/health/planned-restart` reports the restart
-for 30 minutes (`restarted: { id, restartedAt, reason, sessions, stopped }`,
-with `active`; a stopped command is `{ label: "the command", command,
-sessionName }`). Otherwise the restart did not
-happen (cancelled, or the notice ran out first): every told chat hears
-"Vibe64: the planned restart didn't happen; carry on.", and owed steps start. A
-running turn is steered with it. A told chat whose turn has ended goes on once
-with it leading its follow-up, as the person it ran for (routing's
-`resumeAfterPlannedRestart` with `note`), with no interruption entry, outside
-the loop rule; one the person stopped, a goal's, an AI task's or one owing a
-step is not, and Main chat's next message carries the note instead
-(`not_happened_told` logs how many were told and carried on).
+record still in force and no notice file, restarted. A restart keeps the state,
+as any orderly restart does (Direct chat's interruptions): the one recovery pass
+as the server starts (`serviceTurnRecovery.js`) reconciles each chat whose turn
+was at work, and routing resumes that turn once, its follow-up led by "Vibe64:
+Restarted at HH:MM UTC. This was stopped: …. Continue from your notes."
+(`resumeNote`), its entry the planned "carried on" line; a plan whose final
+check was running runs its whole check again. Nothing else starts: a told chat
+whose turn ended before the restart was not stopped by it, and a chat the person
+stopped stays stopped. `recovery_finished` names each skipped session and why.
+`GET /api/studio/health/planned-restart` reports the restart for 30 minutes
+(`restarted: { id, restartedAt, reason, sessions, stopped }`, with `active`; a
+stopped command is `{ label: "the command", command, sessionName }`).
+Otherwise the restart did not happen (cancelled, or the notice ran out first):
+every told chat hears "Vibe64: the planned restart didn't happen; carry on.", a
+running turn through its steer and Main chat otherwise with its next message
+(`not_happened_told` logs how many were told). Nothing was stopped, so nothing
+carries on by itself.
 
 The shell layout shows the amber banner (time, countdown, reason) while a
 notice is in force. From the restart's time until the notice expires, the

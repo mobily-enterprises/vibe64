@@ -1,5 +1,5 @@
-import { parseWorkPlanLines, workPlanItems, workPlanItemsKey, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
-import { readPlanVerification, readWorkPlan, writePlanVerification } from "./assistantWorkPlan.js";
+import { workPlanItemsKey, workPlanScope, workPlanStep } from "../shared/assistantWorkPlan.js";
+import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { turnChangedFiles } from "./planSourceChanges.js";
 import {
   assistantGoalIsActive,
@@ -11,14 +11,12 @@ import {
   assistantReplyAsksPerson,
   latestAssistantQuestionsAwaitingUserReply
 } from "@local/vibe64-runtime/shared/conversationQuestions";
-import { read, endWithPlan, failure, activeMessage, receiptTurnId, savesAutomatically, usesWorkPlan } from "./assistantRoutingRequests.js";
+import { read, endWithPlan, failure, activeMessage, planBound, receiptTurnId, savesAutomatically, usesWorkPlan } from "./assistantRoutingRequests.js";
 import { createAssistantRoutingHandoffs } from "./assistantRoutingHandoffs.js";
 import { createAssistantRoutingInterruptions } from "./assistantRoutingInterruptions.js";
-import { createAssistantRoutingOwedSteps } from "./assistantRoutingOwedSteps.js";
-import { NO_CHECK_RUNNER, readStackChecks } from "./planItemChecks.js";
-import {
-  attributeFailure, itemResults, recordNoRunner, recordResults, rerunFailed, runFacts, verificationFailedTexts
-} from "./planVerification.js";
+import { NO_CHECK_RUNNER } from "./planItemChecks.js";
+import { interruptionStop, restartResumes } from "./turnInterruptions.js";
+import { createAssistantRoutingPlanChecks } from "./assistantRoutingPlanChecks.js";
 import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinishing";
 
@@ -30,12 +28,8 @@ import { PLAN_ITEMS_TOGETHER } from "@local/vibe64-runtime/shared/assistantFinis
 /** @typedef {import("./types.js").AssistantRoutingAdmission} AssistantRoutingAdmission */
 /** @typedef {import("./types.js").AssistantRoutingPlanFinish} AssistantRoutingPlanFinish */
 
-const MAX_WORKFLOW_STEPS = 8;
-// The items a plan has built: a turn that builds one more starts a fresh allowance of steps.
-const builtItems = (plan) => typeof plan?.text === "string"
-  ? parseWorkPlanLines(plan.text).filter((entry) => entry.built).length : 0;
-// What the request says while the plan's Review and Deslop waits for the person's Continue.
-const REVIEW_WAITS = "The plan is finished: Continue starts its Review and Deslop.";
+// A turn's end waits this long between tries for a lock another operation holds, so the tries never spin.
+const TURN_END_RETRY_MS = 250;
 
 /**
  * Whether a request's turn may report the plan finished, which the server refuses while an item is open: an
@@ -141,8 +135,7 @@ function refusePlanningOutcome(state, input) {
  *   outcome is recorded.
  * @param {{ start: Function, wholeSuiteRuns: Function }} dependencies.turnShellRuns what a turn ran in the shell
  * @param {import("./types.js").CheckRunner | null} dependencies.checkRunner the host's check runner, which runs the plan's
- *   Verification; null: an AI turn runs it
- * @param {(sourceRoot: string) => Promise<object>} dependencies.planCheckStack the Stack's checks, for a rerun of named files
+ *   final check; null: an AI turn runs it
  */
 function createAssistantRoutingOutcomes({
   routingState,
@@ -157,28 +150,53 @@ function createAssistantRoutingOutcomes({
   serverRun,
   logger,
   turnShellRuns,
-  checkRunner = NO_CHECK_RUNNER,
-  planCheckStack = readStackChecks
+  checkRunner = NO_CHECK_RUNNER
 }) {
-  // An automatic step another turn or message came before: owed, then decided again (assistantRoutingOwedSteps.js).
-  const owed = createAssistantRoutingOwedSteps({ routingState, records, delivery, admission, agent, exclusiveAfterWrites });
-  const { exclusiveAtTurnEnd, oweRefusedStep, settleRefusedStep, continueAfterAccount, owesStep, continueOwed, continueRecovered } = owed;
-  // What follows a turn an interruption ended: its red entry, and its resume once (assistantRoutingInterruptions.js).
-  const interruptions = createAssistantRoutingInterruptions({
-    routingState,
-    records,
-    decisions,
-    delivery,
-    admission,
-    exclusiveAfterWrites,
-    oweRefusedStep,
-    continueAfterAccount,
-    serverRun,
-    logger
-  });
-  const { interruptionOf, afterInterruption, resumeUnsent, scheduleResume, stopUnrecovered } = interruptions;
+  /**
+   * The lock for what follows a Main chat turn, which is never lost to a busy lock, whoever holds it: it queues again
+   * until it runs or routing closes, as it does behind a Save or Update, so nothing waits for a page to reconcile the
+   * request. A temporary chat's turn end retries a busy lock itself (temporaryConversationLifecycle.js).
+   */
+  async function exclusiveAtTurnEnd(sessionId, options, operation) {
+    for (;;) {
+      try {
+        return await exclusiveAfterWrites(sessionId, options, operation);
+      } catch (error) {
+        // Only Main chat's routing allows Auto.
+        if (error?.code !== "vibe64_agent_write_mode_busy" || !routingState.allowAuto || admission.isClosing()) throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, TURN_END_RETRY_MS));
+    }
+  }
+
+  /**
+   * A refused automatic step (the request's next turn): it waits for the person's Continue, its delivery uncertain
+   * when its message may have left. Nothing starts it by itself later.
+   */
+  async function settleRefusedStep(context, state, error) {
+    state.status = "waiting";
+    state.delivery = state.attemptedMessageId ? "uncertain" : "pending";
+    state.error = error.message;
+    await records.save(context, state);
+  }
+
+  // What follows a turn an interruption ended: its red entry, then its resume after an orderly restart, or its stop
+  // with the reason (assistantRoutingInterruptions.js).
+  const interruptions = createAssistantRoutingInterruptions({ records, delivery, exclusiveAfterWrites, serverRun, logger });
+  const { interruptionOf, afterInterruption, resumeUnsent, stopUnrecovered } = interruptions;
   // A turn's request handed on to the turn that may do it (assistantRoutingHandoffs.js).
-  const handoffs = createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAfterWrites, continueRecovered, settleRefusedStep });
+  const handoffs = createAssistantRoutingHandoffs({ records, delivery, agent, exclusiveAfterWrites, settleRefusedStep });
+  // The plan's final check, Checking, and the stop that ends a plan's request (assistantRoutingPlanChecks.js).
+  const planChecks = createAssistantRoutingPlanChecks({
+    records,
+    delivery,
+    planFinish,
+    exclusiveAtTurnEnd,
+    checkRunner,
+    settleRefusedStep,
+    serverRun,
+    reviewFirst
+  });
 
   /**
    * The active agent declares an outcome; this does not dispatch while its turn runs. Its identity is the workflow a
@@ -204,9 +222,12 @@ function createAssistantRoutingOutcomes({
       // A plan change made while the plan is being implemented hands the implementation back once it is saved.
       const resumes = state.stage === "planning" && state.resumeImplementation === true && input.decision === "handoff";
       if (!resumes) refusePlanningOutcome(state, input);
-      // A request while the person has the plan paused (planPaused) is its own, whatever its report names: the plan
-      // waits for its Continue, so the report neither moves it on nor is refused for leaving it unfinished.
-      const involvesPlan = !state.planPaused && (resumes || input.expectedRevision !== undefined || state.planInvolved);
+      // A request while the plan is stopped is its own, whatever its report names: only the person's Fix it or Retry
+      // goes on with the plan, so the report neither moves it on nor is refused for leaving it unfinished.
+      const planState = await readPlanState(context).catch(() => null);
+      const involvesPlan = planState?.state !== "stopped" && (resumes || input.expectedRevision !== undefined || state.planInvolved);
+      // The AI's turn that runs the plan's final check, without a host runner: complete is its pass, any other its failure.
+      const checks = assistantRunsWholeChecks(state);
       // The plan's Review and Deslop: the one turn that completes a plan.
       const planReview = assistantRunsPlanReview(state);
       const plan = await readWorkPlan(context);
@@ -217,12 +238,12 @@ function createAssistantRoutingOutcomes({
       // A plan is finished only when its implementing turn says so: complete from an implementation turn on the
       // active plan is that report, as handoff is, and starts the plan's Review and Deslop, which alone completes it.
       // Only Senior's own complete counts so: Auto's Junior never completes (refused below).
-      const finishReport = involvesPlan && reportsPlanFinished(state) && plan?.status === "active" &&
+      const finishReport = !checks && involvesPlan && reportsPlanFinished(state) && plan?.status === "active" &&
         (input.decision === "handoff" || input.decision === "complete" && assistantWorkflowRole(state) === "senior");
       const decision = finishReport ? "handoff" : input.decision;
       // Only Senior completes work in Auto; a direct chat's agent completes only work that changed no files and
       // involves no plan, and Senior's review of a plan completes it.
-      if (decision === "complete" && assistantWorkflowRole(state) !== "senior") {
+      if (decision === "complete" && assistantWorkflowRole(state) !== "senior" && !checks) {
         if (state.mode === "auto") throw failure("Only Senior can complete the work.", "vibe64_assistant_workflow_completion_senior_only");
         if (involvesPlan && !planReview) {
           throw failure("Only the plan's Review and Deslop completes a plan: leave it active and report handoff once its work is finished.", "vibe64_assistant_workflow_plan_handoff_required");
@@ -252,14 +273,14 @@ function createAssistantRoutingOutcomes({
           "changed (new items) or needs rework, move those items back and report handoff.";
         throw failure(message, "vibe64_assistant_workflow_plan_incomplete");
       }
-      if (involvesPlan && decision !== "complete" && plan.status !== "active") {
+      if (involvesPlan && !checks && decision !== "complete" && plan.status !== "active") {
         throw failure("The involved plan is no longer active.", "vibe64_assistant_workflow_plan_inactive");
       }
-      // A turn that built another of the plan's items has made progress: its next steps get a fresh allowance.
-      if (involvesPlan && builtItems(plan) > builtItems(state.workPlan)) state.steps = 0;
       state.planInvolved = involvesPlan;
-      // A turn that worked a plan the person hadn't approved did so at their word (they asked in chat): it is approved.
-      if (involvesPlan && state.stage !== "planning") delete state.planAwaitsApproval;
+      // A turn that worked a plan not running did so at the person's word (they asked in chat): the plan is Building.
+      if (involvesPlan && !planState && plan.status === "active" && state.stage !== "planning") {
+        await records.recordPlanState(context, { state: "building" });
+      }
       state.workPlan = involvesPlan ? plan : null;
       state.outcome = {
         decision,
@@ -284,189 +305,53 @@ function createAssistantRoutingOutcomes({
   }
 
   /**
-   * The plan's Review and Deslop, the one step that starts by itself: once a turn that may report its plan finished
-   * (reportsPlanFinished) reported it, with every item built (recordOutcome refuses the report before), at that turn's
-   * end, once. One Senior turn reviews and deslops the plan's changes and completes the plan. It waits for the
-   * person's Continue instead when it can't start now: the request's step limit or stall rule (`held`, why), a chat
-   * without automatic steps, a request that doesn't review its plan by itself (Auto's in a lesson or a goal:
-   * `reviewsPlan` false), a goal, a person's message since the turn began, a question the turn asked, or a refused
-   * delivery. Nothing decides it again at a later turn's end. A restart
-   * that cut off this turn's scheduling leaves it to the next server's recovery, as any next step.
+   * The plan's Review and Deslop, Building's last step: once a turn that may report its plan finished
+   * (reportsPlanFinished) reported it with every item built (recordOutcome refuses the report before), one Senior turn
+   * reviews and deslops the plan's changes, proves each item and completes the plan; its final check follows
+   * (assistantRoutingPlanChecks.js), so the check proves the reviewed code. Where it can't start by itself (a chat
+   * without automatic steps, a request that doesn't review its plan: a lesson's, a goal's or Fix it with AI's, or a
+   * goal running) the plan stops there, and Retry starts it; so does a refused delivery.
    * @returns {Promise<void>}
    */
-  async function startPlanReview(context, state, plan, { recovered, live, ended }, held = "") {
+  async function startPlanReview(context, state, plan) {
     Object.assign(state, { planReview: true, planInvolved: true, workPlan: plan });
-    state.steps = (state.steps || 0) + 1;
-    await records.prepareFollowup(context, state, "review");
-    const wait = async (message) => {
-      Object.assign(state, { status: "waiting", error: message });
-      await records.save(context, state);
-    };
-    if (held) return wait(`${held} ${REVIEW_WAITS}`);
     if (!routingState.allowAuto || state.reviewsPlan !== true ||
-        assistantGoalIsActive((await records.currentGoal(context.session.sessionId, context)).goal)) return wait(REVIEW_WAITS);
+        assistantGoalIsActive((await records.currentGoal(context.session.sessionId, context)).goal)) {
+      await planChecks.stopWithRequest(context, state, {
+        reason: "ended",
+        summary: "its Review and Deslop waits for Retry",
+        message: "Every item is built. Its Review and Deslop doesn't start by itself in this chat: Retry starts it."
+      });
+      return;
+    }
+    await records.prepareFollowup(context, state, "review");
     state.status = "working";
     await records.save(context, state);
     await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
-    if (recovered && !live) return continueRecovered(context, state, ended);
     try {
       await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
     } catch (error) {
-      await settleRefusedStep(context, state, error);
+      await planChecks.refusedStep(context, state, error);
     }
   }
 
   /**
-   * The plan's one Verification, which runs once every item is built, when its implementing turn's finished report is
-   * accepted, before the plan's Review and Deslop (planVerification.js): with the host's check runner Vibe64 runs it
-   * after the lock (runPlanVerification), the whole Verification the first time and only the failed items' files
-   * after a fix; without one, one AI turn on Senior runs it. The plan keeps how it went (readPlanVerification), so it
-   * runs once per plan whichever request reaches the plan's end, the plan's Continue at a built plan included: one that
-   * passed, or that the AI's turn reported, is not run again, and the Review and Deslop starts.
-   * @returns {Promise<"verified" | "ai" | { messageId: string, session: object, rerun: object[] | null, schedule: object }>}
+   * A plan an earlier editor sent to its check before its Review and Deslop completed it (stage implementation, the
+   * plan still active): the plan is Building again and that review runs (startPlanReview), so the check that follows
+   * proves the reviewed code; the earlier check's fields go with it.
    */
-  async function beginPlanVerification(context, state, plan, schedule) {
-    const recorded = await readPlanVerification(context);
-    if (recorded && !["running", "ai"].includes(state.planVerification?.status)) state.planVerification = recorded;
-    const status = state.planVerification?.status;
-    if (["passed", "reported"].includes(status) || !routingState.allowAuto) return "verified";
-    if (checkRunner) {
-      // Only the failed items' tests run again; a run that failed outside them runs whole again.
-      const rerun = status === "failed" && state.planVerification.failed?.length ? state.planVerification.failed : null;
-      state.planVerification = { ...state.planVerification, status: "running" };
-      state.status = "working";
-      await records.save(context, state);
-      await records.writeNotice(context, state, {
-        messageId: `assistant-plan-verification:${state.messageId}:${state.steps || 0}`,
-        text: rerun ? "Vibe64 runs the failed items' tests again, only theirs." : "Every item is built: Vibe64 runs the plan's Verification once."
-      });
-      // Each item naming test files, should a failed whole run need telling which of them failed (planVerification.js).
-      const items = workPlanItems(plan.text).items.filter((entry) => entry.tests?.files?.length)
-        .map(({ item, title, tests }) => ({ item, title, files: tests.files }));
-      return { messageId: state.messageId, session: context.session, rerun, items, schedule };
-    }
-    await deliverAiVerification(context, state, plan, schedule);
-    return "ai";
+  async function reviewFirst(context, state, plan) {
+    delete state.planVerification;
+    delete state.wholeChecks;
+    await records.recordPlanState(context, { state: "building" });
+    await startPlanReview(context, state, plan);
   }
 
-  /** Without a host runner: one AI turn on Senior runs the project's Verification once and reports. */
-  async function deliverAiVerification(context, state, plan, { recovered, live, ended }, reason = "") {
-    await recordNoRunner(context, plan.text);
-    Object.assign(state, {
-      planVerification: { status: "ai", ...(reason ? { reason } : {}) },
-      wholeChecks: { status: "run" },
-      planReview: false,
-      resolvedMode: ["custom", "fix"].includes(state.mode) ? state.mode : "senior"
-    });
-    state.steps = (state.steps || 0) + 1;
-    await records.prepareFollowup(context, state, "implementation");
-    state.followup = {
-      ...state.followup,
-      displayMessage: "Run the plan's Verification.",
-      message: `Every item of the plan is built: run the plan's Verification now, once.${reason ? ` (${reason})` : ""}\n\n${state.followup.message}`
-    };
-    state.status = "working";
-    await records.save(context, state);
-    await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
-    if (recovered && !live) return continueRecovered(context, state, ended);
-    try {
-      await delivery.deliver(context.session.sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
-    } catch (error) {
-      await settleRefusedStep(context, state, error);
-    }
-  }
-
-  /**
-   * After the lock: the host's check runner runs the plan's Verification (or the failed items' files again), and then,
-   * under the lock, each item's result is recorded and the plan goes on: to its Review and Deslop when nothing failed,
-   * else back to its implementation, told what failed. A runner that can't run it hands the Verification to an AI turn.
-   * A request the person stopped or replaced meanwhile is left as it is.
-   * @param {string} sessionId
-   * @param {{ messageId: string, session: object, rerun: object[] | null, schedule: object } | null} pending
-   */
-  async function runPlanVerification(sessionId, pending) {
-    if (!pending || typeof pending !== "object") return;
-    let answer = null;
-    // The items' own runs that tell which failed in a whole run that failed without saying (attributeFailure).
-    let attributed = null;
-    let problem = "";
-    try {
-      answer = pending.rerun ? await rerunFailed(checkRunner, pending.session, planCheckStack, pending.rerun)
-        : await checkRunner.runWhole({ session: pending.session });
-      if (answer?.refusal) problem = answer.refusal.reason;
-      else if (!pending.rerun) attributed = await attributeFailure(checkRunner, pending.session, planCheckStack, answer, pending.items);
-      // A run of items' files the host refused proves nothing either way: one AI turn runs the Verification instead.
-      const refused = (attributed || (pending.rerun ? answer : null))?.runs.find((run) => run.refusal);
-      if (refused) problem = refused.refusal.reason;
-    } catch (error) {
-      problem = error.message;
-    }
-    await exclusiveAtTurnEnd(sessionId, {}, async context => {
-      const state = await read(context.runtime.store, sessionId);
-      if (state?.messageId !== pending.messageId || state.planVerification?.status !== "running" || state.stopped) return;
-      const plan = await readWorkPlan(context);
-      if (plan?.status !== "active" || workPlanStep(plan)?.step !== "review") {
-        Object.assign(state, { status: "waiting", error: "The plan changed while its Verification ran. Continue goes on with it." });
-        delete state.planVerification;
-        await records.save(context, state);
-        return;
-      }
-      if (problem) {
-        await deliverAiVerification(context, state, plan, pending.schedule, `The host's check runner could not run it: ${problem}`);
-        return;
-      }
-      const whole = pending.rerun ? state.planVerification.run : runFacts(answer);
-      const results = pending.rerun ? answer : attributed || itemResults(plan.text);
-      await recordResults(context, whole, results);
-      // A whole run that failed while every item's own tests pass failed outside them: it is fixed and runs whole again.
-      const outside = !pending.rerun && whole.exit !== 0 && results.failed.length === 0;
-      if (results.failed.length || outside) {
-        const failed = results.failed.map(({ item, title, files, failing, run }) =>
-          ({ item, title, files, failing, ...(run ? { run } : {}) }));
-        state.planVerification = { status: "failed", run: whole, failed };
-        await writePlanVerification(context, state.planVerification);
-        Object.assign(state, { stage: "implementation", planReview: false });
-        if (state.mode === "auto") state.resolvedMode = "junior";
-        state.steps = (state.steps || 0) + 1;
-        await records.prepareFollowup(context, state, "implementation");
-        const { told, notice } = verificationFailedTexts(failed, whole, outside);
-        state.followup = { ...state.followup, displayMessage: "Fix what the plan's Verification found.", message: `${told}\n\n${state.followup.message}` };
-        state.status = "working";
-        await records.save(context, state);
-        await records.writeNotice(context, state, { messageId: `assistant-plan-verification-failed:${state.followup.messageId}`, text: notice });
-        try {
-          await delivery.deliver(sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
-        } catch (error) {
-          await settleRefusedStep(context, state, error);
-        }
-        return;
-      }
-      state.planVerification = { status: "passed", run: whole, ...(pending.rerun ? { rerun: answer.runs.filter((run) => !run.refusal) } : {}) };
-      await writePlanVerification(context, state.planVerification);
-      await records.writeNotice(context, state, {
-        messageId: `assistant-plan-verification-passed:${state.messageId}:${state.steps || 0}`,
-        text: pending.rerun ? `The failed items' tests passed: ${answer.runs.map((run) => run.command).join(", ")}.`
-          : `The plan's Verification passed: ${whole.command} (run ${whole.runId}).`
-      });
-      await startPlanReview(context, state, plan, pending.schedule);
-    });
-  }
-
-  /** Main chat's owed step, decided again when the planned restart that paused it did not happen. */
-  async function decideOwed(sessionId) {
-    await exclusiveAtTurnEnd(sessionId, {}, async context => {
-      if (admission.isClosing() || routingState.running.has(records.keyFor(sessionId, context))) return;
-      const state = await read(context.runtime.store, sessionId);
-      if (owesStep(state)) await continueOwed(context, state);
-    });
-  }
-
-  async function afterTurn(sessionId, payload, routingOptions, options = {}) {
-    const { recovered = false } = options;
+  async function afterTurn(sessionId, payload, routingOptions) {
     const run = payload?.payload?.agentRun;
     if (!run || run.active) return;
     let completed;
-    let verifying = null;
+    let checking = null;
     await exclusiveAtTurnEnd(sessionId, routingOptions, async context => {
       const key = records.keyFor(sessionId, context);
       if (admission.isClosing() || routingState.running.has(key)) return;
@@ -496,17 +381,13 @@ function createAssistantRoutingOutcomes({
         return;
       }
       if (state.turnId !== (run.providerTurnId || run.turnId)) return;
-      const live = routingState.liveFollowupRequests.get(key) === state.messageId;
-      routingState.liveFollowupRequests.delete(key);
-      // The message the ended turn was sent as.
-      const ended = activeMessage(state).messageId || state.messageId;
       // A turn that handed its request on (a plan change only Senior may make, or an action a turn that may only answer
       // or plan was asked for) makes it that handoff's next turn, unless the person stopped it or the turn did not complete.
-      if (await handoffs.continueHandedOn(context, state, run, { recovered, live, ended })) return;
+      if (await handoffs.continueHandedOn(context, state, run)) return;
       // A step of a plan this turn ended (it archived the plan, as the person asked, say) ends with it: nothing resumes it.
       if (await planFinish.endedWithPlan(context, state)) return;
       const interruption = await interruptionOf(state, run);
-      if (interruption && await afterInterruption(sessionId, context, state, interruption, routingOptions)) return;
+      if (interruption && await afterInterruption(sessionId, context, state, interruption)) return;
       if (!state.workflow && state.stage !== "planning") {
         state.status = run.state === "completed" ? "complete" : "waiting";
         await records.save(context, state);
@@ -516,19 +397,25 @@ function createAssistantRoutingOutcomes({
       // answer, whatever outcome was reported, also when the AI added a short
       // message after them. The tail holds every message since the person's latest
       // one, as far as the lookback can read. Their reply is a new request; a plan
-      // whose turn reported it finished then waits for its Continue.
+      // this turn worked stops ("the AI asked you something") until the person's Fix it or Retry.
       if (!state.stopped && run.state === "completed" && assistantReplyAsksPerson(latestAssistantQuestionsAwaitingUserReply(
         await context.runtime.store.readConversationTail(sessionId, { userLimit: 1 })
       ))) {
         Object.assign(state, { status: "waiting", awaitingAnswer: true, error: "Waiting for your answer. Reply in chat to continue." });
+        if (planBound(state)) await records.stopPlan(context, { reason: "question", message: "The AI asked you something: answer it in chat, then Retry." });
         await records.save(context, state);
         return;
       }
       const outcome = state.outcome;
-      const schedule = { recovered, live, ended };
+      // The AI's turn that ran the plan's final check, without a host runner: its report is the check's result.
+      if (assistantRunsWholeChecks(state) && planBound(state)) {
+        const reported = !state.stopped && run.state === "completed" && outcome?.turnId === state.turnId ? outcome : null;
+        completed = await planChecks.checkTurnEnded(context, state, reported);
+        return;
+      }
       // A direct chat's implementation turn that ends without reporting is an ordinary reply: nothing follows it.
       if (state.mode !== "auto" && state.stage === "implementation" && !state.stopped && run.state === "completed" &&
-          outcome?.turnId !== state.turnId) {
+          outcome?.turnId !== state.turnId && !planBound(state)) {
         state.status = "complete";
         await records.save(context, state);
         return;
@@ -536,6 +423,15 @@ function createAssistantRoutingOutcomes({
       const plan = usesWorkPlan(state) ? await readWorkPlan(context) : null;
       if (state.stopped || run.state !== "completed" || !outcome || outcome.turnId !== state.turnId ||
           (plan?.revision || null) !== outcome.planRevision || (plan?.progressRevision || null) !== outcome.progressRevision) {
+        // A turn of the plan that ended without finishing stops it: only the person's Fix it or Retry goes on.
+        if (planBound(state)) {
+          const how = run.state === "completed" ? "ended without reporting how far it got" : run.state || "stopped";
+          await planChecks.stopWithRequest(context, state, {
+            reason: state.stopped ? "stop" : "ended",
+            message: state.stopped ? "Stopped at your request." : `The ${state.stage} turn ${how}.`
+          });
+          return;
+        }
         state.status = "waiting";
         state.error = state.stopped ? "Paused at your request." : run.state !== "completed" ? `The ${state.stage} turn ${run.state || "stopped"}. Resume when ready.`
           : "The turn ended without a confirmed workflow outcome. Resume the retained stage to finish it.";
@@ -557,19 +453,10 @@ function createAssistantRoutingOutcomes({
           return;
         }
       }
-      // The AI's turn that ran the plan's Verification, without a host runner, reported it: the Review and Deslop starts.
-      if (assistantRunsWholeChecks(state) && state.planVerification?.status === "ai" && ["complete", "handoff"].includes(outcome.decision) &&
-          plan?.status === "active" && workPlanStep(plan)?.step === "review") {
-        state.planVerification = { ...state.planVerification, status: "reported" };
-        await writePlanVerification(context, state.planVerification);
-        delete state.wholeChecks;
-        await startPlanReview(context, state, plan, schedule);
-        return;
-      }
       if (outcome.decision === "complete") {
-        // The plan's Review and Deslop completed the plan: Vibe64 archives it and saves the work.
+        // The plan's Review and Deslop completed the plan: its final check runs, then Vibe64 archives it and saves the work.
         if (assistantRunsPlanReview(state) && plan?.status === "completed") {
-          completed = await planFinish.finishPlan(context, state, plan);
+          checking = await planChecks.beginPlanCheck(context, state);
           return;
         }
         // A plan found completed but not archived (an earlier archive failed) is archived at once, and the request ends
@@ -584,6 +471,10 @@ function createAssistantRoutingOutcomes({
         if (state.stage === "review") completed = await saveAfter(context, state);
         return;
       }
+      if (outcome.decision === "wait" && planBound(state)) {
+        await planChecks.stopWithRequest(context, state, { reason: "ended", message: outcome.explanation });
+        return;
+      }
       if (outcome.decision === "wait") {
         state.status = "waiting";
         state.error = outcome.explanation;
@@ -593,22 +484,22 @@ function createAssistantRoutingOutcomes({
         return;
       }
       state.stalledTurns = outcome.progress ? 0 : (state.stalledTurns || 0) + 1;
-      const held = state.stalledTurns >= 2 ? "Two turns reported no progress. Inspect the blocker before resuming."
-        : state.steps >= MAX_WORKFLOW_STEPS ? "Eight automatic workflow steps completed. Inspect progress before resuming." : "";
-      // A plan its implementing turn reported finished goes to its Review and Deslop (recordOutcome refused the report
-      // while an item was open), the one step that starts by itself; at the step limit or the stall rule it is the step
-      // that waits for the person's Continue.
-      if (outcome.decision === "handoff" && state.stage === "implementation" && state.planInvolved && reportsPlanFinished(state) &&
-          plan?.status === "active" && workPlanStep(plan)?.step === "review") {
-        // Its one Verification first, unless the step limit or the stall rule holds the plan for the person's Continue.
-        const verification = held ? "verified" : await beginPlanVerification(context, state, plan, schedule);
-        if (verification === "verified") await startPlanReview(context, state, plan, schedule, held);
-        else if (verification !== "ai") verifying = verification;
+      const stalled = state.stalledTurns >= 2 ? "Two turns reported no progress. Inspect the blocker before resuming." : "";
+      if (stalled && planBound(state)) {
+        await planChecks.stopWithRequest(context, state, { reason: "stalled", message: `Two turns reported no progress: ${outcome.explanation}` });
         return;
       }
-      if (held) {
+      // A plan its implementing turn reported finished goes to its Review and Deslop (recordOutcome refused the report
+      // while an item was open), Building's last step, a fix after a failed final check included: the final check
+      // follows the review, so it proves the reviewed code.
+      if (outcome.decision === "handoff" && state.stage === "implementation" && state.planInvolved && reportsPlanFinished(state) &&
+          plan?.status === "active" && workPlanStep(plan)?.step === "review") {
+        await startPlanReview(context, state, plan);
+        return;
+      }
+      if (stalled) {
         state.status = "waiting";
-        state.error = held;
+        state.error = stalled;
         await records.prepareFollowup(context, state, state.stage);
         await records.save(context, state);
         return;
@@ -633,32 +524,32 @@ function createAssistantRoutingOutcomes({
           return;
         }
       }
-      state.steps = (state.steps || 0) + 1;
       await records.prepareFollowup(context, state, nextStage);
       if (nextStage === "implementation") delete state.resumeImplementation;
       state.status = "working";
       await records.save(context, state);
       await records.writeNotice(context, state, assistantRoutingOutcomeNotice(state));
-      // A restart cut off this turn's scheduling: the next server's recovery decides the step as an owed one.
-      if (recovered && !live) return continueRecovered(context, state, ended);
       try {
         await delivery.deliver(sessionId, { ...context, vibe64User: state.submittedBy }, state, true);
       } catch (error) {
-        await settleRefusedStep(context, state, error);
+        // A plan's next turn that can't start stops the plan, unless its message may have left.
+        if (planBound(state)) await planChecks.refusedStep(context, state, error);
+        else await settleRefusedStep(context, state, error);
       }
     });
-    // After the lock: the plan's Verification runs on the host's check runner, and finished work's automatic save runs
+    // After the lock: the plan's final check runs on the host's check runner, and finished work's automatic save runs
     // last, once the turn has ended.
-    await runPlanVerification(sessionId, verifying);
+    await planChecks.runPlanCheck(sessionId, checking);
     await planFinish.saveFinished(sessionId, completed);
   }
 
   async function reconcile(sessionId, options) {
     let outcome;
+    let checking = null;
     await exclusive(sessionId, options, async context => {
       const state = await read(context.runtime.store, sessionId);
       if (!state || routingState.running.has(records.keyFor(sessionId, context))) return;
-      // An earlier server still running (a brief overlap at restart) owns what it sent; recovery tries again later.
+      // An earlier server still running (a brief overlap at restart) owns what it sent; a later reconcile settles it.
       if (await serverRun.isRunning(state.serverRunId || "")) return;
       if (state.helper) {
         try {
@@ -671,6 +562,24 @@ function createAssistantRoutingOutcomes({
           return;
         }
         await records.save(context, state);
+      }
+      // The plan's final check on the host's runner: this server runs it now, or an earlier one did. Only an orderly
+      // restart (a planned stop or an update) keeps the plan's state, so its check runs again from the start; a crash
+      // is a failure like any other: the plan stops, and nothing runs until the person's Retry (a check that crashed
+      // the editor must never rerun itself in a loop).
+      if (state.status === "working" && state.planVerification?.status === "running" && !assistantRunsWholeChecks(state) && !state.stopped) {
+        if (records.checkRunning(context) || (state.serverRunId || "") === serverRun.id) return;
+        const ended = await serverRun.endOf(state.serverRunId || "");
+        if (!ended || restartResumes(ended.cause)) {
+          checking = await planChecks.beginPlanCheck(context, state);
+        } else {
+          await planChecks.stopWithRequest(context, state, {
+            reason: "interrupted",
+            summary: interruptionStop(ended).summary,
+            message: "The editor stopped unexpectedly while the plan's final check ran: Retry runs it again."
+          });
+        }
+        return;
       }
       if (["sending", "uncertain"].includes(state.delivery) && state.attemptedMessageId &&
           await context.runtime.store.conversationMessageIdExists(sessionId, state.attemptedMessageId)) {
@@ -694,13 +603,6 @@ function createAssistantRoutingOutcomes({
           await resumeUnsent(sessionId, context, state)) {
         return;
       }
-      if (state.status === "waiting" && state.resumeAt && state.followup && !state.stopped) {
-        // A resume waiting out its backoff, which an earlier run (or this one) scheduled: it is resumed at its time.
-        scheduleResume(sessionId, state, options);
-        return;
-      }
-      // An owed step an earlier server left is decided at recovery; within one run only a turn's end decides it.
-      if (owesStep(state) && (state.serverRunId || "") !== serverRun.id) return continueOwed(context, state);
       if (state.status === "working" && state.delivery === "accepted") {
         const run = state.turnId && context.session.agentRuns?.find(row => (row.providerTurnId || row.turnId) === state.turnId);
         if (run && !["starting", "active", "finalizing"].includes(run.state)) {
@@ -725,7 +627,8 @@ function createAssistantRoutingOutcomes({
         }
       }
     });
-    if (outcome) await afterTurn(sessionId, { payload: { agentRun: outcome } }, options, { recovered: true });
+    await planChecks.runPlanCheck(sessionId, checking);
+    if (outcome) await afterTurn(sessionId, { payload: { agentRun: outcome } }, options);
   }
 
   return Object.freeze({
@@ -733,13 +636,10 @@ function createAssistantRoutingOutcomes({
     handPlanToSenior: handoffs.handPlanToSenior,
     handActionOn: handoffs.handActionOn,
     afterTurn,
-    decideOwed,
     reconcile,
     stopUnrecovered,
-    resumeAfterPlannedRestart: interruptions.resumeAfterPlannedRestart,
-    continueAfterAccountSet: interruptions.continueAfterAccountSet,
-    beginPlanVerification,
-    runPlanVerification
+    beginPlanCheck: planChecks.beginPlanCheck,
+    runPlanCheck: planChecks.runPlanCheck
   });
 }
 

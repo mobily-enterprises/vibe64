@@ -4,7 +4,9 @@ import { assistantGoalIsActive, assistantWorkflowMessageIds } from "@local/vibe6
 import {
   read,
   activeMessage,
+  endWithPlan,
   failure,
+  planBound,
   readCancelled,
   CANCELLED_KEY,
   MAX_CANCELLED_MESSAGES,
@@ -20,6 +22,9 @@ import { conversationStopFields } from "./conversationStop.js";
 /** @typedef {import("./types.js").AssistantRoutingDecisions} AssistantRoutingDecisions */
 /** @typedef {import("./types.js").AssistantRoutingDelivery} AssistantRoutingDelivery */
 /** @typedef {import("@jskit-ai/kernel/server/types").RuntimeLogger} RuntimeLogger */
+
+// The plan the person's Stop stops (records.stopPlan).
+const STOPPED_PLAN = Object.freeze({ reason: "stop", message: "Stopped at your request: Retry goes on with the plan." });
 
 /**
  * Stop's mark on the saved request: stopped and waiting for Continue, its outcome gone, and no longer waiting for the
@@ -119,7 +124,6 @@ function createAssistantRoutingCancellation({
           throw failure("The routing request changed. Retry the assistant selection.", "vibe64_assistant_routing_request_changed");
         }
         const task = routingState.running.get(records.keyFor(sessionId, context));
-        routingState.liveFollowupRequests.delete(records.keyFor(sessionId, context));
         if (task) {
           task.cancelled = true;
           stop = task.stop;
@@ -127,6 +131,12 @@ function createAssistantRoutingCancellation({
         }
         if (!state) return false;
         const pending = markStopped(state, conversationStopFields(routingOptions));
+        // The person's Stop of a request working the plan stops the plan (shared/planState.js), its final check too,
+        // and ends the request: only the plan's Retry or Fix it goes on.
+        if (planBound(state)) {
+          await records.stopPlan(context, STOPPED_PLAN);
+          endWithPlan(state);
+        }
         await records.save(context, state);
         if (!task && state.helper) {
           await records.releaseHelper(context, state);
@@ -216,7 +226,6 @@ function createAssistantRoutingCancellation({
     const store = context.runtime.store;
     const key = records.keyFor(sessionId, context);
     const task = routingState.running.get(key);
-    routingState.liveFollowupRequests.delete(key);
     if (task) {
       task.cancelled = true;
       // readable-check: allow optional-call - optional operation: a routing task has a stop once its helper has started
@@ -228,6 +237,7 @@ function createAssistantRoutingCancellation({
       state = await read(store, sessionId);
       if (!state) return;
       pending = markStopped(state, conversationStopFields(routingOptions));
+      if (planBound(state)) endWithPlan(state);
       for (const messageId of assistantWorkflowMessageIds(state)) {
         routingState.stopping.add(records.cancelKey(sessionId, context, messageId));
       }
@@ -235,6 +245,7 @@ function createAssistantRoutingCancellation({
     });
     if (!state) return false;
     await records.announce(context, state);
+    if (planBound(state)) await records.stopPlan(context, STOPPED_PLAN);
     if (!task && state.helper) {
       const releasing = exclusive(sessionId, routingOptions, async current => {
         const latest = await read(current.runtime.store, sessionId);
@@ -276,10 +287,7 @@ function createAssistantRoutingCancellation({
       if (unsent) delete route.error;
       await store.writeMetadataValue(sessionId, STATE_KEY, JSON.stringify(route));
     });
-    if (route) {
-      routingState.liveFollowupRequests.delete(key);
-      await records.announce(context, route);
-    }
+    if (route) await records.announce(context, route);
     const task = routingState.running.get(key);
     if (task?.messageId === messageId) {
       task.cancelled = true;

@@ -9,6 +9,7 @@ vi.mock("@jskit-ai/shell-web/client/error", () => ({ useShellWebErrorRuntime: ()
 const problemReport = vi.hoisted(() => ({ available: false, open: vi.fn() }));
 vi.mock("../../src/composables/useProblemReport.js", () => ({ useProblemReport: () => problemReport }));
 import { assistantNextStep } from "@local/vibe64-terminals/shared/assistantNextStep";
+import { workPlanStatusLine } from "@local/vibe64-terminals/shared/assistantWorkPlan";
 import NextStep from "../../src/components/studio/vibe64-session/Vibe64NextStep.vue";
 
 // The next step above Main chat's message box, rendered from assistantNextStep as the chat gives it: what waits, its
@@ -215,11 +216,11 @@ it("offers Stop for running work, a small JSKIT button that shows Stopping… an
   // The owner's card for running work had no Stop (29 Nov 2026): "Even if the answer is 'Just use the stop button in
   // the chat', we STILL need one here."
   const running = request("implementation", "accepted", { status: "working", followup: undefined });
-  const step = assistantNextStep({ request: running, step: { step: "implementation", items: 2, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Required-name validation" }], blocked: [], waiting: [] },
-    running: true, mode: "auto" });
+  const step = assistantNextStep({ request: running, step: { step: "implementation", items: 2, built: 0, tested: 0, working: [], ready: [{ item: 1, title: "Required-name validation" }], blocked: [], waiting: [],
+    planState: { state: "building", at: "2026-12-07T09:12:03.000Z" } }, running: true, mode: "auto" });
   const card = (props) => renderToString(createSSRApp(NextStep, { request: running, step, ...props }).use(vuetify()));
   const html = await card();
-  expect(html).toContain("Plan: 0 of 2 built, 0 tested · working on: Required-name validation"); expect(html).toMatch(STOP);
+  expect(html).toContain("Plan: building · 0 of 2 built"); expect(html).toMatch(STOP);
   // JSKIT's own small button, which keeps the 48dp touch target on a touch screen.
   expect(html).toMatch(/<button[^>]*v-btn--size-small[^>]*>[\s\S]*?>\s*Stop\s*</u);
   // Pressed: Stopping…, pending rather than disabled, so the button keeps keyboard focus (v-pending).
@@ -237,16 +238,14 @@ it("offers Stop for running work, a small JSKIT button that shows Stopping… an
 });
 
 // The owner, 5 Dec 2026, of the long card a stopped plan showed: "This takes 2/3 of the screen on my phone! I had a ticket
-// about having only one line and only read the rest if clicked." Running, stopped, paused or waiting, on a phone and a
-// computer, the card is one row; More opens the rest.
-it("is one row whether its work runs, is stopped, paused or waits, with the rest behind More, closed", async () => {
+// about having only one line and only read the rest if clicked." Running, stopped or waiting, on a phone and a
+// computer, the card is one row; More opens the rest. A stopped plan is the one exception: its one message, in view.
+it("is one row whether its work runs, is stopped or waits, with the rest behind More, closed", async () => {
   const plan = { step: "implementation", items: 6, built: 2, tested: 0, working: [], ready: [{ item: 3, title: LONG_TITLE }], blocked: [], waiting: [] };
   const runningRequest = { messageId: "item-3", status: "working", stage: "implementation", workflow: true, delivery: "accepted", mode: "auto" };
   const cases = [
     ["running", runningRequest, { step: plan, running: true }],
     ["stopped", request("implementation", "accepted", { stopped: true, followup: null, error: "Paused at your request." }), { step: plan }],
-    ["paused plan", { messageId: "answer", status: "complete", planPaused: { stage: "implementation", stoppedBy: null } },
-      { step: plan, running: true }],
     ["waiting", request("implementation", "pending", { error: "Scheduling disconnected before the handoff was sent." }), { step: plan }],
     ["plan ready", request("planning", "pending", { workflow: false, workPlan: { status: "active", revision: "saved-plan" } }),
       { step: { ...plan, built: 0 } }]
@@ -282,7 +281,7 @@ it("is one row whether its work runs, is stopped, paused or waits, with the rest
 });
 
 // The chat's column on a computer can be narrowed to 320 px (useVibe64ChatColumnResize), narrower than a phone's screen:
-// the card's own width, not the window's, decides whether View plan, Don't start it and Report a problem fit on its row.
+// the card's own width, not the window's, decides whether View plan and Report a problem fit on its row.
 it("moves the secondary actions behind More when the chat's column is too narrow for them, on a computer too", async () => {
   const ready = request("planning", "pending", { workflow: false, workPlan: { status: "active", revision: "saved-plan" } });
   mount(ready, { width: 1280 });
@@ -294,14 +293,10 @@ it("moves the secondary actions behind More when the chat's column is too narrow
   expect([card.rowSecondary, card.movedSecondary]).toEqual([true, false]);
 });
 
-it("keeps Stop on the row on a phone, and moves Don't start it and Report a problem behind More", async () => {
+it("keeps Stop on the row on a phone, and moves Report a problem behind More", async () => {
   problemReport.available = true;
-  const owed = request("review", "pending", { followup: { messageId: "f", owed: true }, error: "Paused for the planned restart." });
   const waiting = request("implementation", "pending", { error: "Scheduling disconnected before the handoff was sent." });
   for (const width of [360, 1280]) {
-    const skip = await render(owed, null, { width });
-    expect(width === 360 ? more(skip) : row(skip), `Don't start it at ${width} px`).toContain("Don&#39;t start it");
-    expect(width === 360 ? row(skip) : more(skip), `Don't start it at ${width} px`).not.toContain("Don&#39;t start it");
     const report = await render(waiting, null, { width });
     expect(row(report)).toMatch(STOP); expect(row(report)).toMatch(CONTINUE);
     expect(width === 360 ? more(report) : row(report), `Report a problem at ${width} px`).toContain("Report a problem");
@@ -333,17 +328,17 @@ const LONG_TITLE = "On a computer: a panel beside the chats with a tab per open 
 it("shows every status on one line, cut with an ellipsis, with a tooltip of the whole of it, which screen readers read too", async () => {
   const running = { messageId: "item-3", status: "working", stage: "implementation", workflow: true, delivery: "accepted",
     resolvedMode: "junior", mode: "auto" };
-  const implementing = assistantNextStep({ request: running, step: { step: "implementation", items: 6, built: 2, tested: 0, working: [], ready: [{ item: 3, title: LONG_TITLE }], blocked: [], waiting: [] },
-    freshness: { behind: true, changed: "17 files changed since" }, running: true, busy: "turn", mode: "auto" });
-  const headline = `Plan: 2 of 6 built, 0 tested · working on: ${LONG_TITLE} · 17 files changed since the plan's last update`;
-  expect(implementing.headline).toBe(headline);
-  // Every card the bar shows has the one status line: running work with its Stop, a plan's line, a paused step with
-  // Continue, a step waiting for a restart, and a plan waiting for Implement plan.
+  const freshness = { behind: true, changed: "17 files changed since" };
+  const implementing = assistantNextStep({ request: running, step: { step: "implementation", items: 6, built: 2, tested: 0, working: [], ready: [{ item: 3, title: LONG_TITLE }], blocked: [], waiting: [],
+    planState: { state: "building", at: "2026-12-07T09:12:03.000Z" } }, freshness, running: true, busy: "turn", mode: "auto" });
+  expect(implementing.headline).toBe("Plan: building · 2 of 6 built · 17 files changed since the plan's last update");
+  // A plan not started yet names the items Implement plan starts: the longest line the bar shows.
+  const headline = workPlanStatusLine({ step: "implementation", items: 6, built: 0, tested: 0, working: [], ready: [{ item: 3, title: LONG_TITLE }], blocked: [], waiting: [] }, { freshness });
+  expect(headline).toBe(`Plan ready: approve it to start ${LONG_TITLE} · 17 files changed since the plan's last update`);
+  // Every card the bar shows as a row has the one status line: running work with its Stop, a plan's line, and a plan
+  // waiting for Implement plan.
   const steps = [implementing,
     { state: "plan", icon: "$checklist", headline, supporting: "", next: "" },
-    { state: "paused", icon: "$pending", headline: `Paused: 2 of 6 built, 0 tested · ${LONG_TITLE}`, supporting: "It was stopped. Continue carries it on.",
-      next: "", primary: { kind: "plan", label: "Continue", enabled: true, waits: "", progress: "" }, secondary: { kind: "stop", label: "Stop" } },
-    { state: "owed", icon: "$skipNext", headline: "After the restart: Review and Deslop", supporting: "It starts by itself.", next: "" },
     { state: "plan-ready", icon: "$checklist", headline: "Plan ready: 6 items", supporting: `Implement plan starts ${LONG_TITLE}.`, next: "",
       primary: { kind: "implement", label: "Implement plan", enabled: true, waits: "", progress: "" }, secondary: { kind: "view-plan", label: "View plan" } }];
   for (const step of steps) {
@@ -412,5 +407,102 @@ it("opens the status's tooltip as Material 3 does: on hover and keyboard focus w
     scope.stop();
   } finally {
     vi.useRealTimers();
+  }
+});
+
+// The owner's simple plan machine (7 Dec 2026): "A failure in the tests should stop things, with the correct message,
+// and then the retry is up to the user." A stopped plan's card is one message: what stopped it, the failing part's first
+// error lines, where the full log is, and Fix it and Retry. Nothing else is offered.
+const FIRST_LINES = ["✖ tests/threads.test.js", "  AssertionError: expected 2 to equal 3", "    at threads.test.js:41:7",
+  "  4 passing", "  1 failing", "npm error code 1", "npm error path /source", "a line past the first few"];
+const stoppedStep = ({ reason = "check-failed", primary = { kind: "fix", label: "Fix it" }, secondary = { kind: "retry", label: "Retry" },
+  headline = "Plan stopped: unit tests failed", message = "The plan's final check stopped at its first failing part: unit tests (npm test) exited 1.",
+  firstLines = FIRST_LINES, log = "vibe64-helper check follow c-1234" } = {}) => ({
+  state: "stopped", icon: "$stopCircle", headline, supporting: message, next: "",
+  primary: primary && { ...primary, enabled: true, waits: "", progress: "" }, secondary, label: "", details: "", report: false,
+  stopped: { reason, message, part: "unit tests", firstLines, ...(log ? { log } : {}) }
+});
+const renderStopped = (step, props = {}, width = 1280) =>
+  renderToString(createSSRApp(NextStep, { request: null, step, ...props }).use(vuetify(width)));
+const text = (html) => html.replace(/<[^>]+>/gu, " ").replaceAll("&#39;", "'").replaceAll("&quot;", "\"").replace(/\s+/gu, " ");
+
+it("shows a stopped plan as one message: what stopped it, its first error lines in monospace, where the full log is, Fix it and Retry", async () => {
+  for (const width of [390, 1280]) {
+    const label = `at ${width} px`;
+    const html = await renderStopped(stoppedStep(), {}, width);
+    expect(html, label).toMatch(/data-state="stopped"/u);
+    expect(text(html), label).toContain("Plan stopped: unit tests failed");
+    expect(text(html), label).toContain("The plan's final check stopped at its first failing part: unit tests (npm test) exited 1.");
+    // The first few error lines, as the host gave them, in a monospace block; never the whole log.
+    const lines = html.match(/<pre\b[^>]*vibe64-next-step__lines[^>]*>([\s\S]*?)<\/pre>/u);
+    expect(lines, label).toBeTruthy();
+    expect(lines[1].split("\n").length, label).toBeLessThanOrEqual(6);
+    expect(lines[1], label).toContain("✖ tests/threads.test.js");
+    expect(html, label).not.toContain("a line past the first few");
+    // Where the whole log is: the command that follows it, with its copy button.
+    expect(text(html), label).toContain("Full log");
+    expect(html, label).toMatch(/<code[^>]*>vibe64-helper check follow c-1234<\/code>/u);
+    // All of it in view: nothing behind More, no Details, no Stop, no Report a problem.
+    expect(html, label).not.toContain("Show more");
+    expect(html, label).not.toContain("display:none");
+    expect(html, label).not.toContain("Details");
+    expect(html, label).not.toMatch(STOP);
+    // Two actions: Fix it, the one filled button, and Retry beside it.
+    const buttons = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gu)].map(([, attributes, inner]) => ({ attributes, label: text(inner).trim() }))
+      .filter(({ label: name }) => !/^Copy/u.test(name) && name);
+    expect(buttons.map(({ label: name }) => name), label).toEqual(["Retry", "Fix it"]);
+    expect(buttons[1].attributes, label).toMatch(/v-btn--variant-flat/u);
+    expect(buttons[0].attributes, label).not.toMatch(/v-btn--variant-flat/u);
+  }
+});
+
+it("a stopped plan's Fix it and Retry tell the chat which was pressed, and a pressed one keeps its focus while it is sent", async () => {
+  // This suite renders on the server, where nothing is clicked: the card's own press of each action is what its two
+  // buttons call (the browser spec plan-stopped.spec.ts clicks them).
+  const pressed = [];
+  const step = stoppedStep();
+  const props = ref({ step, active: true, onPrimary: (kind) => pressed.push(["primary", kind]), onSecondary: (kind) => pressed.push(["secondary", kind]) });
+  const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode() {}, nextSibling() {} });
+  app = renderer.createApp({ render: () => h({ ...NextStep, render: () => null }, props.value) });
+  app.use(createVuetify());
+  app.provide(ssrContextKey, { modules: new Set() });
+  app.mount({});
+  const card = app._instance.subTree.component.setupState;
+  card.press("secondary");
+  card.press("primary");
+  expect(pressed).toEqual([["secondary", "retry"], ["primary", "fix"]]);
+  // Retry pressed: it says Retrying… and keeps its focus (v-pending), and Fix it waits.
+  const retrying = await renderStopped(step, { pendingAction: "retry" });
+  expect(retrying).toContain("Retrying…");
+  expect(retrying).not.toMatch(/<button[^>]*disabled[^>]*>[\s\S]*?Retry/u);
+  // Fix it pressed: its own progress label, from the step.
+  const fixing = await renderStopped({ ...step, primary: { ...step.primary, progress: "Starting…" } }, { pendingAction: "fix" });
+  expect(fixing).toContain("Starting…");
+});
+
+it("a plan stopped by the person's message says so, with Retry alone, and no error lines or log", async () => {
+  const step = stoppedStep({ reason: "message", headline: "Plan stopped: you sent a message", primary: { kind: "retry", label: "Retry" },
+    secondary: null, message: "Your message went to the AI at once. Retry carries the plan on.", firstLines: [], log: "" });
+  for (const width of [390, 1280]) {
+    const html = await renderStopped(step, {}, width);
+    expect(text(html)).toContain("Plan stopped: you sent a message");
+    // What it says is in view, not behind More.
+    expect(text(html)).toContain(step.stopped.message);
+    expect(html).not.toContain("display:none");
+    expect(html).not.toContain("vibe64-next-step__lines");
+    expect(html).not.toContain("Full log");
+    expect(text(html)).not.toContain("Fix it");
+    expect(html).toMatch(/<button[^>]*v-btn--variant-flat[^>]*>[\s\S]*?Retry/u);
+  }
+});
+
+it("a refused Fix it or Retry says why beside them", async () => {
+  for (const width of [390, 1280]) {
+    const html = await renderStopped(stoppedStep(), { actionError: "The plan isn't stopped any more." }, width);
+    // Whole, beside the actions: never cut to one line, as the one-row card cuts its own.
+    const alert = html.match(/<p\b([^>]*)role="alert"([^>]*)>The plan isn&#39;t stopped any more\.<\/p>/u);
+    expect(alert, `at ${width} px`).toBeTruthy();
+    expect(alert[1] + alert[2], `at ${width} px`).not.toContain("text-truncate");
+    expect(html.split("The plan isn&#39;t stopped any more.").length - 1, "said once").toBe(1);
   }
 });

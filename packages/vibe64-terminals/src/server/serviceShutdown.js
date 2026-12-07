@@ -89,9 +89,7 @@ function createServiceShutdown({
       Promise.resolve().then(() => outputTarget.close())
     ]);
     clearTimeout(state.lifecycle.goalRecoveryTimer);
-    clearTimeout(state.lifecycle.turnRecoveryTimer);
-    await Promise.allSettled([state.lifecycle.goalRecovery, state.lifecycle.goalRecoveryRetry,
-      state.lifecycle.turnRecovery, state.lifecycle.turnRecoveryRetry]);
+    await Promise.allSettled([state.lifecycle.goalRecovery, state.lifecycle.goalRecoveryRetry, state.lifecycle.turnRecovery]);
     const failures = [];
     const agentResult = agentClose.status === "fulfilled"
       ? agentClose.value

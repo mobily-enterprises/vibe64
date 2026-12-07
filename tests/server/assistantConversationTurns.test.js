@@ -183,7 +183,10 @@ for (const mode of DIRECT_MODES) for (const result of ["failed", "interrupted"])
   await f.service.afterTurn("session-1", ended(f.state(), result), f.context);
   const state = f.state();
   assert.equal(state.status, "waiting"); assert.equal(state.stage, "implementation");
-  assert.match(state.error, new RegExp(`The implementation turn ${result}`, "u"));
+  // The AI's own error is an interruption that stops the turn with its one plain message (interruptionStop, 7 Dec
+  // 2026: nothing resumes it by itself); an interrupted turn with nothing to say is not one, and reads as its stage's.
+  if (result === "failed") assert.equal(state.error, "The AI stopped with an error. Choose Continue to try again.");
+  else assert.match(state.error, new RegExp(`The implementation turn ${result}`, "u"));
   assert.equal(state.delivery, "pending", "Continue implementation is offered"); assert.equal(f.sends.length, 1);
 });
 

@@ -1,16 +1,16 @@
 // A planned restart, as everything in the editor's process sees it (plannedRestartNotice.js has the notice's rules).
 // One reader follows the host's notice file: while a valid notice is in force, every crucial operation is refused
-// with a plain sentence naming the restart time, and what already runs is left alone. The reader keeps its own
+// with a plain sentence naming the restart time, and what already runs is left alone. For the chats the notice is
+// information only: it holds back none of their steps and starts none. The reader keeps its own
 // durable record of each notice, keyed by its id, in the editor's state: the chats told about it, the crucial
 // operations and session commands running when it came and when the editor stopped, and how it ended.
 //
 // How a notice ends:
 // - The editor stops while it is in force and starts again at or after a minute before its restart time, finding no
-//   notice file: it restarted. The chats that were working resume (their resume names what was stopped), and so does
-//   each chat it told whose turn ended before the restart, as an AI does once it has written where it is
-//   (toldBeforeRestart). The editor's banner says so once.
+//   notice file: it restarted. The chats that were working resume once, as after any orderly restart (their resume
+//   names what was stopped). The editor's banner says so once.
 // - It expires, or the host removes it, while the editor runs, or the editor starts again earlier than that: it did
-//   not happen. The chats told about it hear so; nothing needs clearing.
+//   not happen. The chats told about it hear so; nothing was stopped, so nothing carries on or needs clearing.
 //
 // One process runs one editor server at a time: each server configures the reader as it starts
 // (configurePlannedRestart), and everything else reads that one (plannedRestart()).
@@ -434,17 +434,6 @@ function createPlannedRestart({
     return plannedRestartResumeMessage(at, stoppedIn(restarted, String(sessionId || "")));
   }
 
-  /**
-   * Whether the notice this process restarted for told the chat (steered it, or led a turn of it with the note), so
-   * restart recovery resumes it even when its turn ended before the restart (serviceTurnRecovery.js).
-   * @param {{ sessionId: string, conversationId?: string }} chat
-   */
-  async function toldBeforeRestart(chat) {
-    await (ready || Promise.resolve());
-    const key = chatKey(chat);
-    return Boolean(restarted?.chats.some(told => chatKey(told) === key));
-  }
-
   /** What the editor's banner shows: the notice in force, and for a while after the restart what it stopped. */
   function status() {
     const active = current();
@@ -496,7 +485,6 @@ function createPlannedRestart({
     start,
     status,
     stop,
-    toldBeforeRestart,
     trackCommand,
     warning
   });

@@ -4,9 +4,9 @@ Vibe64 decides when a plan's tests run and what their results mean; a host runs
 them. A host that runs checks (on test machines, or where the session is)
 provides Vibe64 a **check runner**, and its own `vibe64-helper check` group
 calls Vibe64's **check policy** before and after each run. Without a check
-runner, Vibe64 runs no test itself: a plan's items stay **Built** with the
-reason "This host runs no checks for Vibe64.", and one AI turn runs the plan's
-Verification at its end.
+runner, Vibe64 runs no test itself: an item's own check says the host runs no
+checks, and one AI turn runs the plan's final check, the same Checking state,
+reporting pass or fail.
 
 What Vibe64 does with them is in the Program
 (`genesis/program/conversation/direct-chat.md`) and, for the person, in
@@ -40,8 +40,7 @@ import {
 Runs exactly the named test files of one Verification check. Vibe64 calls it
 for an item's own check (`vibe64-helper plan check --item N`): once on the
 session's tree (green) and, for an item that adds behaviour, once on the
-before-change worktree (red). It also calls it after a failed plan Verification,
-for the failed items' files only.
+before-change worktree (red).
 
 Its `request` holds:
 
@@ -55,7 +54,7 @@ Its `request` holds:
 | `listArgv` | string[] \| null | The runner's own listing, which runs no test: run it first, and run `runArgv` only when it lists exactly `files`. Null: the runner takes exactly the operands it is given (`node --test`), so they are its listing. |
 | `cwd` | string | The absolute folder to run in: the session source's root, or the before-change worktree inside it (below). |
 | `red` | boolean | True for the before-change run: Vibe64 expects it to fail. |
-| `itemCheck` | boolean, optional | True for a run of an item's own check, sent only to a runner that has `endPlanCheck` (below). Absent for a rerun of items' files after a failed plan Verification. |
+| `itemCheck` | boolean, optional | True for a run of an item's own check, sent only to a runner that has `endPlanCheck` (below). |
 | `onStarted` | function, optional | Call it with the run's id (the `runId` it will answer) as soon as the host has made the run, before it waits or runs: a plan check that answers before its runs end names the checks it is still running. A host that never calls it still works; the answer then names no check. |
 
 It answers one of:
@@ -112,36 +111,52 @@ changes.
 
 ### `runWhole(request)`
 
-Runs the project's whole Verification once: every `- Verify` entry of the
-Stack, each through its own command, as one whole run of `vibe64-helper check`
-does. Vibe64 calls it once per plan, when the implementing turn's finished
-report is accepted (every item built), before the plan's Review and Deslop. It
-never calls it again for that plan: a rerun after a fix uses `runNamedFiles`.
+Runs the project's whole Verification once, as the plan's final check (its
+Checking state): every `- Verify` entry of the Stack, each through its own
+command, in the Stack's order, as one whole run of `vibe64-helper check` does,
+**stopping at the first part that fails**. Vibe64 calls it once the plan's
+Review and Deslop has completed the plan, and again only when the person
+chooses Retry, or after an orderly restart (a planned stop or an update) while
+it ran; never after a crash, and never for a part or an item's files after a
+failure.
 
-Its `request` holds `session`, as above.
+Its `request` holds:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `session` | object | As above. |
+| `signal` | AbortSignal | Aborts when the plan stops while the check runs (the person sent a message or pressed Stop). Stop the run and answer anything (a refusal, say): Vibe64 ignores it. |
+| `onPart` | function, optional | Call it with `{ label, index, count }` as each part starts (`index` 1-based, `count` the declared parts): the plan bar shows "Plan: final check · part N of M (label)". |
 
 It answers one of:
 
-- `{ command, counts, exit, runId, failedFiles, parts, files }`, with
+- `{ command, counts, exit, runId, failedFiles, parts, notRun? }`, with
   `command`, `counts`, `exit`, `runId` and `failedFiles` as above (`exit` the
   first failing part's), and:
-  - `parts` (array): each Verification check's own run, in the Stack's order:
-    `{ label, command, exit, counts, runId, failedFiles }`, `label` as the
-    Stack declares it.
-  - `files` (object, optional): each test file the run reported, from the
-    session source's root, mapped to `"passed"` or `"failed"`.
+  - `parts` (array): each part that ran, in the Stack's order:
+    `{ label, command, exit, counts, runId, failedFiles, firstLines? }`,
+    `label` as the Stack declares it. `firstLines` (string[], optional): a
+    failed part's first error lines from its own output, at most 20, colours
+    removed.
+  - `notRun` (string[], optional): the labels of the parts not run because an
+    earlier one failed.
+- `{ refusal: { reason, fix, part?, runId? } }`, the check couldn't run (refused,
+  lost, stopped by a time limit): `part` the part it was in, `runId` the run to
+  follow.
 
-  Vibe64 reads each item's result from the failed files these name (below).
-- `{ refusal: { reason, fix } }`, nothing ran. Vibe64 then runs the plan's
-  Verification in an AI turn instead, telling it the reason.
+Vibe64 reads only the first failing part (or the refusal): the plan stops with
+one message naming that part, its command and exit, the files its output named,
+its `firstLines`, the parts `notRun`, and `vibe64-helper check follow <runId>`
+(the part's `runId`) for the full log. A pass finishes the plan.
 
 ### Timeouts and cancellation
 
-Vibe64 passes the runner no time limit and no abort signal in this release.
-The host bounds each run with its own limits, as its `check` does, and answers
-`{ refusal }` when it stops a run (a time limit, the session closing, a machine
-lost). An answer that never comes keeps the plan's Verification running; a
-thrown error counts as a refusal, and an item's check records it on the item.
+Vibe64 passes the runner no time limit; `runWhole` gets an abort `signal`
+(above). The host bounds each run with its own limits, as its `check` does, and
+answers `{ refusal }` when it stops a run (a time limit, the session closing, a
+machine lost). An answer that never comes keeps the plan Checking until the
+person's message, Stop or Retry; a thrown error counts as a refusal (the plan
+stops: the check couldn't run), and an item's check records it on the item.
 
 An item's check is Vibe64's own task, never its caller's: `vibe64-helper plan
 check --item N` waits for it at most 25 minutes, five under an agent command's
@@ -226,20 +241,11 @@ and runs no item check.
   <commit>) ran nothing: <the host's reason>". Every check that doesn't pass
   records why on the item: a Stack that can't be read, a run that threw, a
   worktree that couldn't be made.
-- **The plan's Verification**: an item fails with exactly those of its files
-  that `runWhole` names as failed (`failedFiles`, each part's in `parts`, or
-  `"failed"` in `files`); nothing runs again for them. When a part failed
-  naming no file (a setup step, a crash, a time limit), every other item runs
-  its files once more through `runNamedFiles` and fails only when that run
-  fails, with the files its output names, or saying its tests' run failed
-  without naming a failed test file. A failed item drops back to **Built** with the failure named,
-  and the plan can't complete while one has. After the fix, only the failed
-  items' files run again through `runNamedFiles`; each item passes when its run
-  exits `0`, and gets back what its own check proved. A run that failed while
-  every item's tests pass failed outside them: the implementation is told each
-  failed part's command, exit and named files, fixes it, and the whole
-  Verification runs again. A `runNamedFiles` refusal in either case
-  hands the Verification to an AI turn, as a `runWhole` refusal does.
+- **The plan's final check** maps to no item: its first failing part, or its
+  refusal, stops the whole plan with one message (above). Nothing runs again by
+  itself; the person's Fix it (the AI fixes what failed, then the plan's Review
+  and Deslop and the final check run again) or Retry (the final check again)
+  goes on.
 
 ## The check policy
 
@@ -257,12 +263,14 @@ Call it before running a whole Verification (`vibe64-helper check -- <command>`
 with no files).
 
 - Answers `{ refusal: { reason, fix } }` while the session's plan is in
-  Implementation (an item not built yet). The host prints both and runs
-  nothing (exit 2, as for its other refusals). `reason`: "The whole
-  Verification runs once, at the plan's end, once every item is built: during
-  Implementation, run an item's own tests with vibe64-helper plan check
-  --item N." `fix`: "run an item's own tests with vibe64-helper plan check
-  --item N".
+  Implementation (an item not built yet), or Building once every item is built
+  (its Review and Deslop, or a fix after a failed final check). The host prints
+  both and runs nothing (exit 2, as for its other refusals). `reason`: "The
+  whole Verification runs once, at the plan's end, once every item is built:
+  during Implementation, run an item's own tests with vibe64-helper plan check
+  --item N." (Building: "The whole Verification runs once, as the plan's final
+  check, once the plan is reported finished: Vibe64 runs it itself. …") `fix`:
+  "run an item's own tests with vibe64-helper plan check --item N".
 - Answers `null` otherwise: the host runs it.
 
 ### `namedCheckRecord(sessionId, { check, files })`

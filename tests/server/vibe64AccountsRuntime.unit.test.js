@@ -869,13 +869,13 @@ test("connection publisher invalidates every client without exposing connection 
   assert.equal(JSON.stringify(events[0]).includes("apiKey"), false);
 });
 
-test("an AI account set tells the terminals service to continue the turns its account stopped, once per change", async () => {
+test("an AI account set tells the terminals service to continue the goals its account stopped, once per change", async () => {
   let continued = 0;
   const feature = await startAccountsFeature({
-    terminals: { ...ACCOUNTS_TERMINALS, continueTurnsAfterAccountSet: async () => { continued += 1; } }
+    terminals: { ...ACCOUNTS_TERMINALS, continueGoalsAfterAccountSet: async () => { continued += 1; } }
   });
   try {
-    const listener = feature.registeredListeners.find(({ id }) => id === "vibe64.accounts.turns-after-account-set");
+    const listener = feature.registeredListeners.find(({ id }) => id === "vibe64.accounts.goals-after-account-set");
     // The runtime's events reach the listener as JSKIT's do: each event it matches, handled.
     const events = { async publish(event) { if (listener.matches(event)) await listener.handle(event); return event; } };
     const publishAccountChanged = createVibe64AccountsChangedPublisher({ events });

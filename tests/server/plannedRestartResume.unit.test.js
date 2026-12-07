@@ -7,13 +7,13 @@ import { PLANNED_RESTART_CANCELLED_NOTE, readBootId } from "@local/vibe64-core/s
 import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/assistantRouting";
 import { goalHarness } from "./claudeGoalTestHelpers.js";
 
-// After a planned restart, a chat's work goes on by itself: a turn the notice told (steered, or led by its note) that
-// ended before the restart, as the AI does once it has written where it is, is resumed once with the restart's note,
-// as the person it ran for, in Main chat and in a temporary chat alike; one the person stopped is not; and one still
-// running at the restart is resumed by the recovery of interrupted turns alone, once, however often the recovery
-// checks again. The real terminals service,
-// its planned restart reader and its recovery run here (claudeGoalTestHelpers.js); only Claude is synthetic, and a
-// steer ends its turn. The reader's own rules are plannedRestart.unit.test.js.
+// A planned restart keeps the state: a turn still running at the restart is resumed once by the recovery of
+// interrupted turns, with the restart's note, as the person it ran for. The notice is information only: a turn it told
+// that ended before the restart (as an AI may once it has written where it is) was not stopped by it, so nothing
+// resumes it, after the restart or when the restart doesn't happen; the chat hears that it didn't happen. One the
+// person stopped stays stopped. The real terminals service, its planned restart reader and its recovery run here
+// (claudeGoalTestHelpers.js); only Claude is synthetic, and a steer ends its turn. The reader's own rules are
+// plannedRestart.unit.test.js.
 
 // The server started again counts as the restarted one when it starts at or after a minute before the restart time,
 // and every server in this process starts at the process's start: the restart time is a minute after it.
@@ -56,8 +56,6 @@ const carryOns = async h => (await messages(h)).filter(text => text.includes(PLA
 /** The note Main chat keeps for the next message sent to it, or "". */
 const waitingNote = async h => String((await h.store.readSession("test")).metadata?.main_chat_note || "");
 const request = async h => assistantRoutingRequestForDisplay((await h.store.readSession("test")).metadata);
-const temporaryRequest = async (h, conversationId) =>
-  assistantRoutingRequestForDisplay((await h.store.readSessionConversation("test", conversationId))?.routingMetadata || {});
 const finishedChecks = h => h.warnings.filter(record => record?.event === "vibe64.turn_resume.recovery_finished");
 
 /** A Senior request the person sent, working in Main chat. */
@@ -73,12 +71,12 @@ async function preparedHarness(t) {
   if (!readBootId()) return null;
   await h.inProject(async () => {
     await h.routeAsSenior();
-    assert.equal((await h.service.recoverInterruptedTurns({ retryDelaysMs: [] })).ok, true, JSON.stringify(h.warnings));
+    assert.equal((await h.service.recoverInterruptedTurns()).ok, true, JSON.stringify(h.warnings));
   });
   return h;
 }
 
-test("a turn the notice steered that ended before the restart goes on after it, once, with the restart's note", { timeout: 60_000 }, async t => {
+test("a turn the notice steered that ended before the restart is not resumed after it: the notice stopped nothing", { timeout: 60_000 }, async t => {
   const h = await preparedHarness(t);
   if (!h) return t.skip("this machine has no boot id, so no planned restart notice is obeyed");
   await h.inProject(async () => {
@@ -90,57 +88,19 @@ test("a turn the notice steered that ended before the restart goes on after it, 
       () => JSON.stringify(h.warnings));
     await h.waitFor(async () => !await h.turnActive() && (await request(h))?.status !== "working", "the steered turn ends");
 
+    const ended = await request(h);
     await restartForTheNotice(h);
-    const recovery = await h.service.recoverInterruptedTurns({ retryDelaysMs: [] });
+    const recovery = await h.service.recoverInterruptedTurns();
     assert.equal(recovery.ok, true, JSON.stringify({ recovery, warnings: h.warnings }));
-    assert.deepEqual(recovery.results.map(({ chat, resumed }) => ({ chat, resumed })), [{ chat: "main", resumed: true }],
+    assert.deepEqual(recovery.results.map(({ chat, reason }) => ({ chat, reason })), [{ chat: undefined, reason: "nothing-working" }],
       JSON.stringify(recovery));
-    const [resumed, ...again] = await resumes(h);
-    assert.deepEqual(again, [], "it is resumed once");
-    assert.match(resumed, /Vibe64: Restarted at \d\d:\d\d UTC\. This was stopped: your turn\. Continue from your notes\./u);
-    assert.match(resumed, /Original request: Keep working on the report/u, "the request it ran goes on");
-    await h.waitFor(() => h.turnActive(), "Claude works on the request again");
-    const session = await h.store.readSession("test");
-    assert.equal(assistantRoutingRequestForDisplay(session.metadata).submittedBy?.username, h.actor.username,
-      "as the person it ran for");
-    const entries = (await h.store.readConversationLog("test")).filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:"));
-    assert.deepEqual(entries.map(turn => turn.system.text.replace(/\d\d:\d\d/u, "HH:MM")),
-      ["Vibe64 was restarted at HH:MM UTC; this turn carried on."]);
+    assert.deepEqual(await resumes(h), [], "nothing is resumed");
+    assert.equal(await h.turnActive(), false);
+    assert.deepEqual([(await request(h)).status, (await request(h)).messageId], [ended.status, ended.messageId], "the request is as its turn left it");
   });
 });
 
-test("a temporary chat's turn the notice steered that ended before the restart goes on after it, once, with the restart's note", { timeout: 60_000 }, async t => {
-  const h = await preparedHarness(t);
-  if (!h) return t.skip("this machine has no boot id, so no planned restart notice is obeyed");
-  await h.inProject(async () => {
-    // The owner's temporary chat follows Main chat's Senior routing; its request works until the notice steers it.
-    await h.service.createTemporaryConversation("test", { conversationId: "side-1" }, h.options);
-    const sent = await h.service.startTemporaryConversationTurn("test",
-      { conversationId: "side-1", messageId: "side-before-notice", message: "Keep working on the side report", vibe64User: h.actor }, h.options);
-    assert.notEqual(sent?.ok, false, JSON.stringify(sent));
-    await h.waitFor(async () => (await temporaryRequest(h, "side-1"))?.delivery === "accepted" &&
-      (await temporaryRequest(h, "side-1")).status === "working", async () => JSON.stringify(await temporaryRequest(h, "side-1")));
-    await giveNotice(h, "temporary-steered-then-ended");
-    await h.waitFor(() => h.warnings.some(record => record?.event === "vibe64.planned_restart.steered" && record.steered === 1),
-      () => JSON.stringify(h.warnings));
-    await h.waitFor(async () => (await temporaryRequest(h, "side-1"))?.status !== "working",
-      async () => JSON.stringify(await temporaryRequest(h, "side-1")));
-
-    await restartForTheNotice(h);
-    const recovery = await h.service.recoverInterruptedTurns({ retryDelaysMs: [] });
-    assert.equal(recovery.ok, true, JSON.stringify({ recovery, warnings: h.warnings }));
-    assert.deepEqual(recovery.results.map(({ chat, resumed }) => ({ chat, resumed })), [{ chat: "side-1", resumed: true }],
-      JSON.stringify(recovery));
-    const [resumed, ...again] = await resumes(h);
-    assert.deepEqual(again, [], "it is resumed once");
-    assert.match(resumed, /Vibe64: Restarted at \d\d:\d\d UTC\./u);
-    assert.match(resumed, /Original request: Keep working on the side report/u, "the request it ran goes on");
-    await h.waitFor(async () => (await temporaryRequest(h, "side-1"))?.status === "working", "the temporary chat works on it again");
-    assert.equal((await temporaryRequest(h, "side-1")).submittedBy?.username, h.actor.username, "as the person it ran for");
-  });
-});
-
-test("a turn the person stopped during the notice is not resumed after the restart, and the recovery says why", { timeout: 60_000 }, async t => {
+test("a turn the person stopped during the notice is not resumed after the restart", { timeout: 60_000 }, async t => {
   const h = await preparedHarness(t);
   if (!h) return t.skip("this machine has no boot id, so no planned restart notice is obeyed");
   await h.inProject(async () => {
@@ -153,73 +113,40 @@ test("a turn the person stopped during the notice is not resumed after the resta
     await h.waitFor(async () => !await h.turnActive() && (await request(h))?.stopped === true, "the person's Stop ends the turn");
 
     await restartForTheNotice(h);
-    const recovery = await h.service.recoverInterruptedTurns({ retryDelaysMs: [] });
+    const recovery = await h.service.recoverInterruptedTurns();
     assert.equal(recovery.ok, true, JSON.stringify({ recovery, warnings: h.warnings }));
-    assert.deepEqual(recovery.results.map(({ chat, skipped, reason }) => ({ chat, skipped, reason })),
-      [{ chat: "main", skipped: true, reason: "stopped-by-person" }], JSON.stringify(recovery));
     assert.deepEqual(finishedChecks(h).at(-1).skipped,
-      [{ projectSlug: "claude-goal-restart", sessionId: "test", chat: "main", reason: "stopped-by-person" }]);
+      [{ projectSlug: "claude-goal-restart", sessionId: "test", reason: "nothing-working" }], JSON.stringify(recovery));
     assert.deepEqual(await resumes(h), [], "nothing is resumed");
     assert.equal((await request(h)).stopped, true);
   });
 });
 
-test("a turn the notice led that was still running at the restart is resumed once, however often the recovery checks again", { timeout: 60_000 }, async t => {
+test("a turn the notice led that was still running at the restart is resumed once, with the restart's note", { timeout: 60_000 }, async t => {
   const h = await preparedHarness(t);
   if (!h) return t.skip("this machine has no boot id, so no planned restart notice is obeyed");
   await h.inProject(async () => {
     await giveNotice(h, "running-at-restart");
     await sendWork(h, "in-window");
     await restartForTheNotice(h);
-
-    // Another open project the first check cannot reach, so the recovery checks again; on its second check that
-    // project holds it until the resumed turn has ended.
-    const { listProjects, runInProjectContext } = h.project;
-    let hold = null;
-    let held = null;
-    h.project.listProjects = async () => ({ ok: true, projects: [{ slug: "unreachable", runtime: { open: true } }, ...(await listProjects()).projects] });
-    h.project.runInProjectContext = async (slug, operation) => {
-      if (slug !== "unreachable") return runInProjectContext(slug, operation);
-      [held, hold] = [hold, null];
-      await held?.promise;
-      throw Object.assign(new Error("This project could not be read."), { code: "test_project_unreachable" });
-    };
-    try {
-      const checksBefore = finishedChecks(h).length;
-      const first = await h.service.recoverInterruptedTurns({ retryDelaysMs: [1] });
-      // Set before the second check starts, a timer's turn after the first one ends.
-      hold = Promise.withResolvers();
-      assert.equal(first.ok, false, JSON.stringify(first));
-      assert.equal(first.results.find(result => result.chat === "main")?.reconciled, true, JSON.stringify(first));
-      await h.waitFor(async () => (await resumes(h)).length === 1, async () => JSON.stringify({ messages: await messages(h), warnings: h.warnings }));
-      await h.waitFor(() => h.turnActive(), "Claude works on the resumed turn");
-
-      // The resumed turn ends before the second check reaches the session (a steer ends the synthetic turn).
-      await h.waitFor(() => held !== null, "the second check reaches the project that holds it");
-      await h.service.noteMainChat("test", { message: "Vibe64: a note for the running turn." }, h.options);
-      await h.waitFor(async () => !await h.turnActive() && (await request(h))?.status !== "working",
-        async () => JSON.stringify({ request: await request(h), messages: await messages(h) }));
-      held.resolve();
-      await h.waitFor(() => finishedChecks(h).length === checksBefore + 2, () => JSON.stringify(h.warnings));
-
-      // The second check finds the chat the notice told sent since the restart: it is not resumed again.
-      assert.equal((await resumes(h)).length, 1, "the turn is resumed once");
-      assert.deepEqual(finishedChecks(h).at(-1).skipped,
-        [{ projectSlug: "claude-goal-restart", sessionId: "test", chat: "main", reason: "sent-since-restart" }],
-        JSON.stringify(finishedChecks(h).at(-1)));
-    } finally {
-      // A check still held lets go, so the server's stop never waits for it.
-      hold?.resolve();
-      held?.resolve();
-      Object.assign(h.project, { listProjects, runInProjectContext });
-    }
+    const recovery = await h.service.recoverInterruptedTurns();
+    assert.equal(recovery.ok, true, JSON.stringify({ recovery, warnings: h.warnings }));
+    assert.equal(recovery.results.find(result => result.chat === "main")?.reconciled, true, JSON.stringify(recovery));
+    await h.waitFor(async () => (await resumes(h)).length === 1, async () => JSON.stringify({ messages: await messages(h), warnings: h.warnings }));
+    await h.waitFor(() => h.turnActive(), "Claude works on the resumed turn");
+    const [resumed] = await resumes(h);
+    assert.match(resumed, /Vibe64: Restarted at \d\d:\d\d UTC\. This was stopped: your turn\. Continue from your notes\./u);
+    assert.equal((await request(h)).submittedBy?.username, h.actor.username, "as the person it ran for");
+    // The recovery runs once per server: asked again, it does nothing more.
+    await h.service.recoverInterruptedTurns();
+    assert.equal((await resumes(h)).length, 1, "the turn is resumed once");
   });
 });
 
 // A told AI may still end its turn before the restart, as it did on 7 Dec 2026. When the restart then doesn't happen
-// (the host cancels it, or it comes after the notice ran out), nothing restarts to resume the turn: the chat goes on
-// once now, with "carry on" leading its resume, instead of waiting for the person's next message.
-test("a steered turn that ended before a restart that didn't happen goes on once with 'carry on'", { timeout: 60_000 }, async t => {
+// (the host cancels it, or it comes after the notice ran out), nothing was stopped, so nothing carries on: the chat
+// hears that the restart didn't happen with its next message, as a chat the person stopped does.
+test("a steered turn that ended before a restart that didn't happen is told so, and not carried on", { timeout: 60_000 }, async t => {
   const h = await preparedHarness(t);
   if (!h) return t.skip("this machine has no boot id, so no planned restart notice is obeyed");
   await h.inProject(async () => {
@@ -229,19 +156,13 @@ test("a steered turn that ended before a restart that didn't happen goes on once
       () => JSON.stringify(h.warnings));
     await h.waitFor(async () => !await h.turnActive() && (await request(h))?.status !== "working", "the steered turn ends");
 
+    const ended = await request(h);
     await cancelNotice(h);
-    await h.waitFor(async () => (await carryOns(h)).length === 1,
-      async () => JSON.stringify({ messages: await messages(h), waitingNote: await waitingNote(h), warnings: h.warnings }));
-    await h.waitFor(() => h.turnActive(), "Claude works on the request again");
-    const [carriedOn, ...again] = await carryOns(h);
-    assert.deepEqual(again, [], "it goes on once");
-    assert.match(carriedOn, /\[Vibe64: the planned restart didn't happen; carry on\.\]/u);
-    assert.match(carriedOn, /Original request: Keep working on the report/u, "the request it ran goes on");
-    assert.deepEqual(await resumes(h), [], "no restart's note: nothing restarted");
-    assert.equal((await request(h)).submittedBy?.username, h.actor.username, "as the person it ran for");
-    assert.equal(await waitingNote(h), "", "the note is not kept for the next message too");
-    const entries = (await h.store.readConversationLog("test")).filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:"));
-    assert.deepEqual(entries, [], "nothing interrupted the turn, so the chat shows no interruption");
+    await h.waitFor(async () => (await waitingNote(h)).includes(PLANNED_RESTART_CANCELLED_NOTE),
+      async () => JSON.stringify({ waitingNote: await waitingNote(h), warnings: h.warnings }));
+    assert.deepEqual(await carryOns(h), [], "nothing is sent");
+    assert.equal(await h.turnActive(), false);
+    assert.equal((await request(h)).status, ended.status, "the request is as its turn left it");
   });
 });
 
@@ -261,32 +182,5 @@ test("a turn the person stopped is not carried on when the restart doesn't happe
     assert.deepEqual(await carryOns(h), [], "nothing is sent");
     assert.equal(await h.turnActive(), false);
     assert.equal((await request(h)).stopped, true);
-  });
-});
-
-test("a temporary chat's steered turn that ended before a restart that didn't happen goes on once with 'carry on'", { timeout: 60_000 }, async t => {
-  const h = await preparedHarness(t);
-  if (!h) return t.skip("this machine has no boot id, so no planned restart notice is obeyed");
-  await h.inProject(async () => {
-    await h.service.createTemporaryConversation("test", { conversationId: "side-1" }, h.options);
-    const sent = await h.service.startTemporaryConversationTurn("test",
-      { conversationId: "side-1", messageId: "side-before-notice", message: "Keep working on the side report", vibe64User: h.actor }, h.options);
-    assert.notEqual(sent?.ok, false, JSON.stringify(sent));
-    await h.waitFor(async () => (await temporaryRequest(h, "side-1"))?.delivery === "accepted" &&
-      (await temporaryRequest(h, "side-1")).status === "working", async () => JSON.stringify(await temporaryRequest(h, "side-1")));
-    await giveNotice(h, "temporary-steered-then-cancelled");
-    await h.waitFor(() => h.warnings.some(record => record?.event === "vibe64.planned_restart.steered" && record.steered === 1),
-      () => JSON.stringify(h.warnings));
-    await h.waitFor(async () => (await temporaryRequest(h, "side-1"))?.status !== "working",
-      async () => JSON.stringify(await temporaryRequest(h, "side-1")));
-
-    await cancelNotice(h);
-    await h.waitFor(async () => (await carryOns(h)).length === 1,
-      async () => JSON.stringify({ messages: await messages(h), warnings: h.warnings }));
-    const [carriedOn] = await carryOns(h);
-    assert.match(carriedOn, /Original request: Keep working on the side report/u, "the request it ran goes on");
-    await h.waitFor(async () => (await temporaryRequest(h, "side-1"))?.status === "working" &&
-      (await temporaryRequest(h, "side-1")).delivery === "accepted", async () => JSON.stringify(await temporaryRequest(h, "side-1")));
-    assert.equal((await temporaryRequest(h, "side-1")).submittedBy?.username, h.actor.username, "as the person it ran for");
   });
 });

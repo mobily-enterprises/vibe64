@@ -314,7 +314,9 @@ for (const mode of ["senior", "junior"]) {
       assert.equal(f.state().stage, "review");
     }
     assert.equal(f.sends.length, mode === "junior" ? 2 : 1);
-    assert.equal(f.state().status, "waiting");
+    // Senior's planning waits for the person; the plan's Review and Deslop that waits stops the plan, its request ended
+    // (shared/planState.js), and the plan's Retry goes on.
+    assert.equal(f.state().status, mode === "junior" ? "complete" : "waiting");
   });
 }
 

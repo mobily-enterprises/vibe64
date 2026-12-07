@@ -14320,10 +14320,10 @@ test("a Codex goal paused by an account change resumes on the current account on
       .filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:goal:")).map(turn => turn.system.text);
     assert.equal(waiting.length, 1, JSON.stringify(waiting));
     assert.match(waiting[0], /^The AI engine stopped at \d\d:\d\d UTC: The signed-in AI account changed\.\nNot resumed yet: .+\. Vibe64 continues it once an AI account you can use is set in AI Accounts\.$/u);
-    // Signing Codex in again sets an account: the sweep that continues every turn an account stopped continues it, once.
+    // Signing Codex in again sets an account: the sweep that continues every goal an account stopped continues it, once.
     terminals.configureAssistantRuntime({ codexConnectionStatus: async () => true });
-    await terminals.continueTurnsAfterAccountSet();
-    await terminals.continueTurnsAfterAccountSet();
+    await terminals.continueGoalsAfterAccountSet();
+    await terminals.continueGoalsAfterAccountSet();
     assert.deepEqual(writes, [["set", threadId], ["active", threadId]]);
     const intent = JSON.parse((await store.readSession(sessionId)).metadata.assistant_goal_intent);
     assert.equal(intent.active, true);

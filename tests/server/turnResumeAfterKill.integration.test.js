@@ -7,11 +7,12 @@ import { assistantRoutingRequestForDisplay } from "@local/vibe64-runtime/shared/
 import { sessionAssistantWorking } from "../../packages/vibe64-terminals/src/server/serviceSessionRecords.js";
 import { goalHarness } from "./claudeGoalTestHelpers.js";
 
-// The server-level proof that an interrupted turn is resumed: a real Vibe64 server process whose Main chat turn is
-// working is killed (SIGKILL, by its own pid), and the next server resumes that turn once, in the same Claude
-// conversation, with Vibe64's note leading its message and a red entry in the chat's history; a planned restart at
-// once after that resume is carried on through too, told in one informational line. Claude is the goal harness's synthetic one (claudeGoalTestHelpers.js); the routing rules'
-// other cases are assistantRoutingTurnResume.unit.test.js.
+// The server-level proof of what an interrupted turn does: a real Vibe64 server process whose Main chat turn is
+// working is killed (SIGKILL, by its own pid), and the next server stops that turn with its reason, a red entry in the
+// chat's history, sending nothing; the person's Continue resumes it, once, in the same Claude conversation, with
+// Vibe64's note leading its message; and an orderly restart then keeps the state: the turn carries on, told in one
+// informational line. Claude is the goal harness's synthetic one (claudeGoalTestHelpers.js); the routing rules' other
+// cases are assistantRoutingTurnResume.unit.test.js.
 
 const SERVER = fileURLToPath(new URL("./fixtures/turnResumeServer.mjs", import.meta.url));
 const NOTE = "[Vibe64 note: your previous turn was interrupted.";
@@ -32,7 +33,7 @@ async function startKillableServer(t, root) {
   return { server, exited };
 }
 
-test("a Main chat turn whose server was killed mid-turn resumes once on the next server, and carries on through a planned restart at once", { timeout: 60_000 }, async t => {
+test("a Main chat turn whose server was killed mid-turn stops until the person's Continue, and then carries on through an orderly restart", { timeout: 60_000 }, async t => {
   // This harness's server only sets the session up; the server process it starts runs the turn and is killed.
   const h = await goalHarness(t);
   const { server, exited } = await startKillableServer(t, h.root);
@@ -48,30 +49,41 @@ test("a Main chat turn whose server was killed mid-turn resumes once on the next
   const notices = async () => (await h.store.readConversationLog("test"))
     .filter(turn => turn.system?.messageId?.startsWith("vibe64-turn-interrupted:"));
   const conversationOf = args => args[args.indexOf(args.includes("--resume") ? "--resume" : "--session-id") + 1];
+  const request = async () => assistantRoutingRequestForDisplay((await h.store.readSession("test")).metadata);
   await h.inProject(async () => {
     const [killed] = await starts();
-    const recovery = await h.service.recoverInterruptedTurns({ retryDelaysMs: [] });
+    const recovery = await h.service.recoverInterruptedTurns();
     assert.equal(recovery.ok, true, JSON.stringify({ recovery, warnings: h.warnings }));
+    const [stopped] = await notices();
+    assert.match(stopped.system.text,
+      /^Vibe64 restarted at \d\d:\d\d UTC \(the server stopped unexpectedly\)\.\nNot resumed: choose Continue to try again\.$/u);
+    assert.equal(stopped.metadata.vibe64TurnInterruption.outcome, "not-resumed");
+    assert.deepEqual(await resumes(), [], "nothing is sent by itself");
+    assert.equal(await h.turnActive(), false);
+    const waiting = await request();
+    assert.equal(waiting.status, "waiting");
+    assert.equal(waiting.error, "Vibe64 restarted (the server stopped unexpectedly). Choose Continue to try again.");
+    assert.equal(sessionAssistantWorking(await h.store.readSession("test")), false, "the stopped turn is not the AI at work");
+
+    // The person's Continue resumes it.
+    const continued = await h.sendAsPerson({ messageId: waiting.messageId, message: "Continue", reviewAction: "retry" });
+    assert.notEqual(continued.ok, false, JSON.stringify(continued));
     await h.waitFor(async () => (await resumes()).length === 1, async () => JSON.stringify({ trace: await h.trace(), warnings: h.warnings }));
     await h.waitFor(() => h.turnActive(), "Claude works on the turn again");
     // The same Claude conversation continues it.
     const resumedBy = (await starts()).at(-1);
     assert.ok(resumedBy.args.includes("--resume"), JSON.stringify(resumedBy));
     assert.equal(conversationOf(resumedBy.args), conversationOf(killed.args));
-    const [resumed] = await notices();
-    assert.match(resumed.system.text,
-      /^Vibe64 restarted at (\d\d:\d\d) UTC \(the server stopped unexpectedly\)\.\nResumed after Vibe64 restarted at \1 UTC\.$/u);
-    assert.equal(resumed.metadata.vibe64TurnInterruption.outcome, "resumed");
     const events = h.warnings.map(record => record?.event);
-    for (const event of ["vibe64.turn_resume.recovery_started", "vibe64.turn_resume.resumed", "vibe64.turn_resume.recovery_finished"]) {
+    for (const event of ["vibe64.turn_resume.recovery_started", "vibe64.turn_resume.stopped", "vibe64.turn_resume.recovery_finished"]) {
       assert.ok(events.includes(event), JSON.stringify(h.warnings));
     }
     assert.equal(sessionAssistantWorking(await h.store.readSession("test")), true, "the resumed turn is the AI at work");
 
-    // Stopped and started again at once, in order, as a release or its rollback stops it: the turn carries on, told
-    // in one informational line, however soon after its resume.
+    // Stopped and started again at once, in order, as a release or its rollback stops it: the state is kept, so the
+    // turn carries on, told in one informational line, however soon after its resume.
     await h.restart();
-    assert.equal((await h.service.recoverInterruptedTurns({ retryDelaysMs: [] })).ok, true, JSON.stringify(h.warnings));
+    assert.equal((await h.service.recoverInterruptedTurns()).ok, true, JSON.stringify(h.warnings));
     await h.waitFor(async () => (await resumes()).length === 2, async () => JSON.stringify({ notices: await notices(), warnings: h.warnings }));
     const carried = await h.waitFor(async () => (await notices()).find(turn => turn.metadata?.vibe64TurnInterruption?.cause === "restart"),
       async () => JSON.stringify({ notices: await notices(), warnings: h.warnings }));
@@ -99,8 +111,8 @@ test("a Main chat turn no attempt after a restart could recover stops once, sayi
     // The person who sent it is removed from the project while Vibe64 restarts: no attempt can resume it as them.
     h.removeSender();
     await h.restart();
-    // The last attempt (here the only one) fails.
-    const recovery = await h.service.recoverInterruptedTurns({ retryDelaysMs: [] });
+    // The recovery's one attempt fails.
+    const recovery = await h.service.recoverInterruptedTurns();
     assert.equal(recovery.ok, false, JSON.stringify(recovery));
     assert.equal(recovery.results.find(result => result.chat === "main")?.stopped, true, JSON.stringify({ recovery, warnings: h.warnings }));
     const stopped = await request();
@@ -118,7 +130,7 @@ test("a Main chat turn no attempt after a restart could recover stops once, sayi
     // Later restarts leave it alone: no attempt, no entry and no log line of its own.
     for (let restart = 0; restart < 2; restart += 1) {
       await h.restart();
-      const later = await h.service.recoverInterruptedTurns({ retryDelaysMs: [] });
+      const later = await h.service.recoverInterruptedTurns();
       assert.equal(later.ok, true, JSON.stringify({ later, warnings: h.warnings }));
       assert.equal(later.results.find(result => result.sessionId === "test")?.reason, "nothing-working", JSON.stringify(later));
     }

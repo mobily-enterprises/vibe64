@@ -9,9 +9,9 @@ import {
   assistantWorkflowRole
 } from "@local/vibe64-runtime/shared/assistantRouting";
 import { assistantTaskPurpose } from "@local/vibe64-runtime/shared/assistantExplicitTask";
+import { assistantRunsWholeChecks } from "@local/vibe64-runtime/shared/assistantWholeChecks";
 import { ASSISTANT_FINISHING_DEFAULTS } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { workPlanStep } from "../shared/assistantWorkPlan.js";
-import { assistantAwaitsAccount } from "../shared/assistantNextStep.js";
 
 /** @typedef {import("@local/vibe64-runtime/server/types").Vibe64SessionStore} Vibe64SessionStore */
 
@@ -56,8 +56,8 @@ function joinSteering(request, input, steeredTurnId, result) {
   if (result?.deliveryMode !== "new_turn" || !turnId || turnId === request.turnId || !steeredTurnId ||
       request.turnId !== steeredTurnId || request.stopped || request.cancelled || !(undecided || settled)) return;
   Object.assign(request, { turnId, status: "working", delivery: "accepted" });
-  // What the replaced turn's end prepared for Continue, or for its timed resume, belongs to that turn.
-  for (const field of ["error", "followup", "awaitingAnswer", "resumeAt"]) delete request[field];
+  // What the replaced turn's end prepared for Continue belongs to that turn.
+  for (const field of ["error", "followup", "awaitingAnswer"]) delete request[field];
 }
 
 /**
@@ -105,7 +105,7 @@ const usesWorkPlan = state => state.planInvolved === true;
 const planBound = (request) => Boolean(request) && usesWorkPlan(request) && ["review", "implementation"].includes(request.stage);
 // What a request keeps only while its step can go on: what Continue would send, the reported outcome it would act on,
 // and what it waits for.
-const STEP_FIELDS = Object.freeze(["followup", "outcome", "error", "awaitingAnswer", "resumeAt"]);
+const STEP_FIELDS = Object.freeze(["followup", "outcome", "error", "awaitingAnswer"]);
 /**
  * The key a request's chat notices share: its latest turn's id, or its own messageId for a request that sent nothing
  * (a Continue that ended with its plan, say), so each request's notices are its own.
@@ -213,8 +213,6 @@ function prepareCopiedAssistantRouting(metadata = {}) {
 }
 // The visible messages an automatic step is decided on, which its delivery compares with the conversation then.
 const FOLLOWUP_SNAPSHOT_MESSAGES = 5;
-// How many of the latest user messages are read back for the person's own since an automatic step was decided.
-const PERSON_LOOKBACK_MESSAGES = 20;
 
 /** Whether the turn's user message is Vibe64's own (a note to the main chat is the app's) or a request's follow-up. */
 const automaticTurn = (turn) => turn.metadata?.actorId === "app" || Boolean(turn.metadata?.assistantRouting?.parentMessageId);
@@ -237,81 +235,14 @@ async function recentVisibleMessages(store, sessionId, limit) {
 
 /**
  * What an automatic step is decided on in the conversation: its latest visible messages, which its delivery compares
- * with the conversation then, and its latest user message, after which any message is one the conversation gained
- * since.
+ * with the conversation then.
  * @param {Vibe64SessionStore} store
  * @param {string} sessionId
  */
 async function followupConversation(store, sessionId) {
   const turns = await store.readConversationTail(sessionId, { userLimit: FOLLOWUP_SNAPSHOT_MESSAGES });
-  return {
-    messages: visibleMessages(turns, FOLLOWUP_SNAPSHOT_MESSAGES),
-    lastUserMessageId: turns.findLast((turn) => turn.user?.messageId)?.user.messageId || ""
-  };
+  return { messages: visibleMessages(turns, FOLLOWUP_SNAPSHOT_MESSAGES) };
 }
-
-/** Whether the turn's user message is the person's own: neither Vibe64's nor a message from another session. */
-const personTurn = (turn) => Boolean(turn.user) && !automaticTurn(turn) && turn.metadata?.projectMessage?.direction !== "received";
-
-/**
- * The turns with a user message the conversation gained after the user message `messageId`; null when that message
- * can't be found (none recorded, or beyond the lookback), so what came since is not known.
- * @param {Vibe64SessionStore} store
- * @param {string} sessionId
- * @param {string} messageId
- */
-async function userTurnsSince(store, sessionId, messageId) {
-  if (!messageId) return null;
-  const turns = await store.readConversationTail(sessionId, { userLimit: PERSON_LOOKBACK_MESSAGES });
-  const since = turns.findIndex((turn) => turn.user?.messageId === messageId);
-  return since < 0 ? null : turns.slice(since + 1).filter((turn) => turn.user);
-}
-
-/**
- * The latest user message of the request's turn sent as `messageId`: that message, or the last of its steers that
- * follow it with no other message between; "" when it is beyond the lookback, so what came after is not known.
- * @param {Vibe64SessionStore} store
- * @param {string} sessionId
- * @param {object} state the saved routing request, with its accepted steering
- * @param {string} messageId the turn's own message
- */
-async function turnLastUserMessageId(store, sessionId, state, messageId) {
-  const steered = new Set((state.steering || []).map((entry) => entry.messageId));
-  const turns = (await store.readConversationTail(sessionId, { userLimit: PERSON_LOOKBACK_MESSAGES + steered.size }))
-    .filter((turn) => turn.user);
-  let last = turns.findIndex((turn) => turn.user.messageId === messageId);
-  if (last < 0) return "";
-  while (steered.has(turns[last + 1]?.user.messageId)) last += 1;
-  return turns[last].user.messageId;
-}
-
-/**
- * Whether the saved request still owes its step to a planned restart (assistantRoutingOwedSteps.js): waiting with the
- * step unsent (never attempted, so never sent twice), not stopped or cancelled.
- * @param {object | null} state the saved routing request
- */
-const owesStep = (state) => Boolean(state?.followup?.owed) && state.status === "waiting" && state.delivery === "pending" &&
-  !state.attemptedMessageId && !state.stopped && !state.cancelled;
-
-/** Whether the saved request waits for an AI account its person can use: the next step's rule (assistantNextStep.js). */
-const waitsForAccount = assistantAwaitsAccount;
-
-/**
- * Whether the saved request's turn is at work: sent and accepted, its end not yet decided, and not stopped. An AI
- * account set now may come before that end (continueAfterAccountSet notes it on the request).
- * @param {object | null} state the saved routing request
- */
-const turnAtWork = (state) => state?.status === "working" && state.delivery === "accepted" && Boolean(state.turnId) &&
-  !state.stopped && !state.cancelled;
-
-/**
- * Whether `input` is another session's message while the request owes its step: not the person's word, it never
- * replaces that step, and runs as its own turn as written (assistantRoutingAdmission.js).
- * @param {object | null} state the saved routing request
- * @param {{ messageId: string, turnMetadata?: object }} input the message being admitted
- */
-const passesOwedStep = (state, input) => state?.messageId !== input.messageId && owesStep(state) &&
-  input.turnMetadata?.projectMessage?.direction === "received";
 
 /**
  * Whether the request's prepared step still fits the plan, when it involves one: Senior's review fits any active plan
@@ -328,6 +259,8 @@ function followupFitsPlan(state, plan, { continued = false } = {}) {
   if (state.stage === "review") {
     return plan?.status === "active" && (unchanged || workPlanStep(plan)?.step === "review") || plan?.status === "completed" && unchanged;
   }
+  // The AI's turn that runs the plan's final check checks the plan its Review and Deslop completed, as it was.
+  if (assistantRunsWholeChecks(state)) return unchanged;
   return plan?.status === "active" && (unchanged || continued && state.stage === "implementation");
 }
 function withSelection(context, selection) {
@@ -362,21 +295,14 @@ export {
   followupConversation,
   followupFitsPlan,
   joinSteering,
-  owesStep,
-  passesOwedStep,
-  personTurn,
   planBound,
   prepareCopiedAssistantRouting,
   read,
   readCancelled,
   receiptTurnId,
   recentVisibleMessages,
-  turnLastUserMessageId,
   savesAutomatically,
   worksInParallel,
-  turnAtWork,
-  userTurnsSince,
   usesWorkPlan,
-  waitsForAccount,
   withSelection
 };

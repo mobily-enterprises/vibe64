@@ -1,6 +1,6 @@
 import path from "node:path";
 import { doNothing } from "@local/vibe64-core/shared/doNothing";
-import { readWorkPlan } from "./assistantWorkPlan.js";
+import { readPlanState, readWorkPlan } from "./assistantWorkPlan.js";
 import { workPlanItemsKey, workPlanStartNote, workPlanStep } from "../shared/assistantWorkPlan.js";
 import { turnSourceStart } from "./planSourceChanges.js";
 import { workPlanInstructions } from "./assistantWorkPlanInstructions.js";
@@ -30,19 +30,19 @@ import {
   activeMessage,
   withSelection,
   usesWorkPlan,
+  planBound,
   receiptTurnId,
   recentVisibleMessages,
   savesAutomatically
 } from "./assistantRoutingRequests.js";
 import { logOperationalEvent } from "@local/vibe64-core/server/logging";
 import { plannedRestart } from "@local/vibe64-core/server/plannedRestart";
-import { PLANNED_RESTART_REFUSAL_CODE } from "@local/vibe64-core/server/plannedRestartNotice";
 import { runWithoutActionRequest } from "@local/vibe64-core/server/projectRequestContext";
 
-// What the turn of a message the person sent while they have the plan paused (planPaused) hears before it.
-const PLAN_PAUSED_NOTE = "The person stopped this chat's plan: it stays paused until they choose Continue above the message box. " +
-  "Answer the message below as a request of its own: don't continue the plan's items or its Review and Deslop, and report " +
-  "your outcome without the plan's revisions. If the person asks to continue the plan, tell them to choose Continue.";
+// What the turn of a message the person sent while the plan is stopped (shared/planState.js) hears before it.
+const PLAN_STOPPED_NOTE = "This chat's plan is stopped: it stays stopped until the person chooses Retry or Fix it above the " +
+  "message box. Answer the message below as a request of its own: don't continue the plan's items or its Review and Deslop, " +
+  "and report your outcome without the plan's revisions. If the person asks to go on with the plan, tell them to choose Retry or Fix it.";
 
 /**
  * The names of the session's own copies of its connected repositories, each at ../connected/<name>.
@@ -186,15 +186,6 @@ function createAssistantRoutingDelivery({
       throw failure("Automatic follow-ups run in Main chat only. Cancel this follow-up and send a new request.", "vibe64_assistant_routing_followup_main_chat_only");
     }
     if (state.stopped) throw failure("This request was stopped. Send a new request to continue.", "vibe64_assistant_routing_delivery_stopped");
-    // Vibe64's own next step (a plan handoff, Senior's review, the plan's Review and Deslop, the whole-project checks)
-    // does not start while a planned restart is near: it is owed, and starts by itself once the window ends. A resume
-    // goes ahead.
-    const restartRefusal = followup && state.followup?.resume !== true && plannedRestart().refusal({
-      operation: state.stage === "planning" ? "plan-handoff" : "automatic-review",
-      label: state.stage === "planning" ? "" : followupLabel,
-      after: "It starts by itself after the restart."
-    });
-    if (restartRefusal) throw failure(restartRefusal.message, PLANNED_RESTART_REFUSAL_CODE);
     await decisions.validateDecision(context, state, followup);
     holdToDecision();
     records.mark(state.messageId, "deliver-validated");
@@ -226,7 +217,8 @@ function createAssistantRoutingDelivery({
       if ((plan?.revision || null) !== state.followup.planRevision ||
           JSON.stringify(messages) !== JSON.stringify(state.followup.messages) || usesWorkPlan(state) &&
             plan?.status !== "active" &&
-            !(state.stage === "review" && plan?.status === "completed")) {
+            // The plan's Review and Deslop, and the AI turn that runs its final check, work a plan that review completed.
+            !((state.stage === "review" || checks) && plan?.status === "completed")) {
         throw failure("The conversation or plan changed before continuation. Stop this handoff and send a new request.", "vibe64_assistant_routing_continuation_changed");
       }
     }
@@ -243,17 +235,13 @@ function createAssistantRoutingDelivery({
     // receives, as a commit range in the message is Deslop's. A run sent by
     // name, as Run in Passes sends Genesis's own request, goes verbatim.
     let request = state.task === "ui-pass" && !state.input.genesisTask ? uiPassRequest(input.message) : input.message;
-    // The plan's Review and Deslop that the person's message starts: their reply to it, which waited for them, or the
-    // plan's Continue, which adds no words of its own; then its request, with Genesis's requests last.
-    const reviewStarted = planReview && !followup;
-    if (reviewStarted) {
-      const reply = state.reviewReply
-        ? `${input.message}\n\n[Vibe64: the message above is the person's reply to the plan's Review and Deslop, which waited for them. Continue it with that reply.]\n\n`
-        : "";
-      request = reply + await records.planReviewMessage(context);
+    // The plan's Review and Deslop that the person's Retry starts, which adds no words of its own: its request, with
+    // Genesis's requests last.
+    if (planReview && !followup) request = await records.planReviewMessage(context);
+    // A message the person sent while the plan is stopped is a request of its own: its turn hears so.
+    if (!followup && !planBound(state) && (await readPlanState(context).catch(() => null))?.state === "stopped") {
+      request = `[Vibe64: ${PLAN_STOPPED_NOTE}]\n\n${request}`;
     }
-    // A message the person sent while they have the plan paused is a request of its own: its turn hears so.
-    if (state.planPaused && !followup) request = `[Vibe64: ${PLAN_PAUSED_NOTE}]\n\n${request}`;
     // An implementation turn starts with the active plan's items as they are and the session's source, so its report
     // can tell whether it changed files without moving an item (assistantRoutingOutcomes, refuseUnmovedPlan); one that
     // implements the plan hears which of its items to start now, every ready one together.
@@ -268,7 +256,7 @@ function createAssistantRoutingDelivery({
           transcripts: await turnShellRuns.start(context).catch(() => null)
         };
       }
-      const startNote = state.planInvolved === true && !state.planPaused ? workPlanStartNote(step) : "";
+      const startNote = state.planInvolved === true ? workPlanStartNote(step) : "";
       if (startNote) request = `[Vibe64: ${startNote}]\n\n${request}`;
     }
     let intent = taskPurpose || (state.stage === "review" ? "review" : state.mode === "auto" ? state.reason : "");
@@ -290,7 +278,7 @@ function createAssistantRoutingDelivery({
       connected: taskPurpose || planReview ? connectedCopyNames(context.session) : [],
       runsPass: planReview,
       planInstructions: checks
-        ? assistantWholeChecksInstructions({ autoSave: savesAutomatically(context.session.metadata) })
+        ? assistantWholeChecksInstructions()
         : planReview ? [planInstructions, outcomeInstructions].filter(Boolean).join("\n") : planInstructions
     });
     // A turn that starts while a planned restart is near hears about it first, as the turns running when it came did.
@@ -343,8 +331,6 @@ function createAssistantRoutingDelivery({
         state.attemptedMessageId = messageId;
         // The run that sends a turn is the one whose end can interrupt it.
         state.serverRunId = serverRun.id;
-        // A turn sent now is no longer waiting to be resumed later.
-        delete state.resumeAt;
         // Persist the attempt before dispatch, but keep a live send in progress.
         // Only a lost response or restart makes its delivery uncertain.
         await records.save(context, state);
@@ -376,9 +362,6 @@ function createAssistantRoutingDelivery({
     state.delivery = "accepted";
     state.serverRunId = serverRun.id;
     state.turnId = receiptTurnId(result);
-    if (state.workflow === true || state.mode === "auto" && state.stage === "planning") {
-      routingState.liveFollowupRequests.set(records.keyFor(sessionId, context), state.messageId);
-    }
     delete state.error;
     await records.save(context, state);
     return { ...result, assistantRoutingRequest: state };

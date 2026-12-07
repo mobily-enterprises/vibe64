@@ -13,8 +13,10 @@
 //
 // Which sessions have an active plan is read the same way (readVibe64ActivePlans): a session's Main chat plan as the
 // editor keeps it (assistantWorkPlan.js: plans/current.json naming the plan document, or an earlier release's
-// plans/current.md), whose Status line says active, and when the plan view says it was last brought up to date. It
-// reads only Status lines and times, never a plan's or Progress's words, and none of a plan larger than MAX_PLAN_BYTES.
+// plans/current.md), whose Status line says active, and when the plan view says it was last brought up to date, with
+// the plan's state (the terminals' shared/planState.js: plans/state.json, building, checking or stopped), so a plan its
+// Review and Deslop completed is still listed while its final check runs or after it stopped. It reads only Status
+// lines, states and times, never a plan's or Progress's words, and none of a plan larger than MAX_PLAN_BYTES.
 
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, readdir } from "node:fs/promises";
@@ -35,6 +37,9 @@ const RUN_CACHE_LIMIT = 1024;
 /** Each run file's answer while its identity (device, inode, size, change times) is the same. */
 const runCache = new Map();
 const PLANS_DIR = "plans";
+/** A plan's state record (plans/state.json) and an earlier editor's Verification record are this small. */
+const MAX_PLAN_STATE_BYTES = 1024 * 1024;
+const PLAN_STATES = Object.freeze(["building", "checking", "stopped"]);
 /** The editor uses no plan larger than this (assistantWorkPlanFiles.js PLAN_LIMIT): a larger one is not active. */
 const MAX_PLAN_BYTES = 256 * 1024;
 /** The plan's current record names its plan document by revision; its update record keeps when (MARK_LIMIT). */
@@ -202,8 +207,40 @@ async function readPlanFileAnswer(filePath, maxBytes, answer) {
   return value;
 }
 
-/** Whether a plan document's Status line says active, as the editor reads it (its first Status line). */
-const planStatusIsActive = text => /^Status: (active|completed)\r?$/mu.exec(text)?.[1] === "active";
+/** A plan document's Status, as the editor reads it (its first Status line): "active", "completed" or "". */
+const planStatus = text => /^Status: (active|completed)\r?$/mu.exec(text)?.[1] || "";
+
+/** A plan state record's state, or "" when it is not one the editor reads. */
+function recordedState(text) {
+  try {
+    const record = JSON.parse(text);
+    return record?.schemaVersion === 1 && PLAN_STATES.includes(record.state) ? record.state : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Whether an earlier editor's Verification record says it failed: the editor reads that plan as stopped. */
+function earlierFailed(text) {
+  try {
+    const record = JSON.parse(text);
+    return record?.schemaVersion === 1 && record.status === "failed";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The plan's state as the editor reads it: its state record's, else "stopped" for an earlier editor's failed
+ * Verification, else null (not running).
+ * @param {string} plansRoot
+ * @returns {Promise<"building" | "checking" | "stopped" | null>}
+ */
+async function planState(plansRoot) {
+  const recorded = await readPlanFileAnswer(path.join(plansRoot, "state.json"), MAX_PLAN_STATE_BYTES, recordedState);
+  if (recorded) return recorded;
+  return await readPlanFileAnswer(path.join(plansRoot, "verification.json"), MAX_PLAN_STATE_BYTES, earlierFailed) ? "stopped" : null;
+}
 
 /** When an update record says the plan was last brought up to date, or "" when it is not one the plan view reads. */
 function markTime(text) {
@@ -216,11 +253,12 @@ function markTime(text) {
 }
 
 /**
- * A session's active plan, or null: Main chat's current plan whose Status is active, with when the plan view says it
- * was last brought up to date (its update record's time, or when the plan was last saved without one; null when its
- * update record cannot be read, as the view then says nothing).
+ * A session's active plan, or null: Main chat's current plan whose Status is active, or one its Review and Deslop
+ * completed whose final check runs or stopped, with when the plan view says it was last brought up to date (its update
+ * record's time, or when the plan was last saved without one; null when its update record cannot be read, as the view
+ * then says nothing) and its state.
  * @param {string} sessionRoot an active session's folder
- * @returns {Promise<{ updatedAt: string | null } | null>}
+ * @returns {Promise<{ updatedAt: string | null, state: "building" | "checking" | "stopped" | null } | null>}
  */
 async function sessionActivePlan(sessionRoot) {
   const plansRoot = path.join(sessionRoot, PLANS_DIR);
@@ -245,20 +283,25 @@ async function sessionActivePlan(sessionRoot) {
     // A plan from before plans were paired, which the editor still reads.
     planPath = savedPath = path.join(plansRoot, "current.md");
   }
-  if (!await readPlanFileAnswer(planPath, MAX_PLAN_BYTES, planStatusIsActive)) return null;
+  const status = await readPlanFileAnswer(planPath, MAX_PLAN_BYTES, planStatus);
+  if (!status) return null;
+  const state = await planState(plansRoot);
+  if (status !== "active" && !["checking", "stopped"].includes(state)) return null;
   const markPath = path.join(plansRoot, "updated.json");
   const marked = await lstat(markPath).catch(() => null);
-  if (marked) return { updatedAt: await readPlanFileAnswer(markPath, MAX_PLAN_MARK_BYTES, markTime) || null };
+  if (marked) return { updatedAt: await readPlanFileAnswer(markPath, MAX_PLAN_MARK_BYTES, markTime) || null, state };
   const saved = await lstat(savedPath).catch(() => null);
-  return saved ? { updatedAt: saved.mtime.toISOString() } : null;
+  return saved ? { updatedAt: saved.mtime.toISOString(), state } : null;
 }
 
 /**
  * The active plans in a system root's projects, by project folder and session folder, each with when its plan was
- * last brought up to date (null when that cannot be read): what each session's plan view shows. A temporary chat's
- * plan is not here, as its turns are not among the working turns.
+ * last brought up to date (null when that cannot be read) and its state (building, checking or stopped; null while it
+ * isn't running): what each session's plan view shows. A temporary chat's plan is not here, as its turns are not among
+ * the working turns.
  * @param {{ systemRoot: string }} options
- * @returns {Promise<Array<{ projectSlug: string, sessionId: string, updatedAt: string | null }>>}
+ * @returns {Promise<Array<{ projectSlug: string, sessionId: string, updatedAt: string | null,
+ *   state: "building" | "checking" | "stopped" | null }>>}
  */
 async function readVibe64ActivePlans({ systemRoot }) {
   if (!path.isAbsolute(systemRoot || "")) throw new Error("Active plans are read from an absolute system root.");
@@ -268,7 +311,7 @@ async function readVibe64ActivePlans({ systemRoot }) {
     const sessionsRoot = path.join(projectsRoot, projectSlug, ACTIVE_SESSIONS_DIR);
     for (const sessionId of await subfolderNames(sessionsRoot)) {
       const plan = await sessionActivePlan(path.join(sessionsRoot, sessionId));
-      if (plan) plans.push({ projectSlug, sessionId, updatedAt: plan.updatedAt });
+      if (plan) plans.push({ projectSlug, sessionId, updatedAt: plan.updatedAt, state: plan.state });
     }
   }
   return plans;

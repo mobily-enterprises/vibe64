@@ -35,15 +35,10 @@ function steerOutcome(promise) {
  * @param {object} chats.assistantContext the service's assistant context (serviceAssistantContext.js)
  * @param {import("./types.js").SessionAgentManager} chats.sessionAgent
  * @param {{ sendAgentMessage: Function, startTemporaryConversationTurn: Function }} chats.assistant
- * @param {{ decideOwed: (sessionId: string) => Promise<void>, resumeAfterPlannedRestart: Function }}
- *   chats.assistantRouting Main chat's step a planned restart paused, decided again, and its told request carried on
- *   when the restart did not happen
- * @param {{ resumeTemporaryTurnAfterPlannedRestart: Function }} chats.sessionConversations a temporary chat's told
- *   request, carried on the same way
  */
 function createServicePlannedRestart(
   { env, logger, state, project, sessionAccess, systemRoot },
-  { assistantContext, sessionAgent, assistant, assistantRouting, sessionConversations }
+  { assistantContext, sessionAgent, assistant }
 ) {
   const noteMainChat = createMainChatNote({ assistantContext, logger, sendAgentMessage: assistant.sendAgentMessage, sessionAgent });
   const reader = configurePlannedRestart({
@@ -82,10 +77,8 @@ function createServicePlannedRestart(
       running: sessionWasWorking(context.session) &&
         Boolean((await sessionAgent.sessionState(sessionId, context).catch(() => null))?.turn?.active),
       steer: message => steerOutcome(noteMainChat(sessionId, { message }, mainOptions)),
-      // The restart did not happen: Main chat hears so, its told request carries on, and a step it paused starts now.
-      tell: message => noteMainChat(sessionId, { message, nextTurn: true }, mainOptions),
-      carryOn: note => assistantRouting.resumeAfterPlannedRestart(sessionId, { ...mainOptions, note }),
-      reopen: () => assistantRouting.decideOwed(sessionId)
+      // The restart did not happen: Main chat hears so, now or with its next message.
+      tell: message => noteMainChat(sessionId, { message, nextTurn: true }, mainOptions)
     });
     for (const record of await context.runtime.store.listSessionConversations(sessionId)) {
       if (record.state === "closing") continue;
@@ -105,12 +98,7 @@ function createServicePlannedRestart(
         sessionName,
         running: requestWasWorking(record.routingMetadata),
         steer,
-        tell: steer,
-        carryOn: note => sessionConversations.resumeTemporaryTurnAfterPlannedRestart(
-          sessionId,
-          { ...options, conversationId: record.conversationId, note }
-        ),
-        reopen: async () => {}
+        tell: steer
       });
     }
   }

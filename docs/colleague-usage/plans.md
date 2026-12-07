@@ -174,18 +174,15 @@ session's, the item says "base dependencies differ from the session's". The
 AI never runs the whole test suite while the plan is being implemented: a turn
 that does has its report refused, naming the command.
 
-No item is the full test suite: Vibe64 runs it once, as the plan's
-Verification, when every item is built and before the plan's Review and Deslop
-(see [The plan's Verification](full-test-suite.md)). An item whose tests fail
-there shows **Built** with the failure named, the plan can't complete until
-they pass, and after the fix only that item's tests run again. An item is sent
-back only for the test files the run's own output names as failed. When a part
-failed without naming one (a setup step, a crash, a time limit), Vibe64 runs
-each other item's tests once to find out. When every item's tests pass
-but the run failed (lint, say), the failure is fixed and the whole run goes
-again. Meanwhile the plan's line reads "Plan: fixing what its Verification
-found", and the whole Verification is refused to the AI: Vibe64 runs it again
-itself.
+No item is the full test suite: Vibe64 runs it once, as the plan's final check,
+after the plan's Review and Deslop (see [The plan's final check](full-test-suite.md)).
+It runs part by part and stops at the first part that fails. Then the plan stops
+with one message: the part that failed, its first error lines, and where its
+full log is (`vibe64-helper check follow <id>`). Nothing runs again by itself:
+choose **Fix it** (the AI is told what failed, fixes it, and the Review and
+Deslop and the final check run again) or **Retry** (the final check runs again).
+While the plan is building, the whole Verification is refused to the AI: Vibe64
+runs it itself.
 
 Checklist wording stays stable while the marks update during development. The AI
 never leaves a built item empty, and a partly done item stays empty. Review moves
@@ -201,8 +198,8 @@ plan. Updates appear while the viewer is open.
 The AI ticks each item the moment it is built and its own checks pass, not at
 the end of its turn, and the last item too. It never asks you whether to start
 the plan's Review and Deslop, save or run the full test suite: the review is
-the plan's next step once every item is built and the plan's Verification
-ran, and Vibe64 saves the work when the plan completes. When work on one item also builds others (a foundation
+the plan's next step once every item is built, the final check follows it, and
+Vibe64 saves the work when that check passes. When work on one item also builds others (a foundation
 item, say, that the later items use), it walks the whole checklist and
 half-ticks each item that is built, notes in Progress what is only partly built,
 and never holds every tick until the first item is finished. Senior splits a
@@ -216,8 +213,9 @@ update the plan first; writing Progress alone doesn't count.
 The implementing turn reports the plan finished once every item is built;
 Vibe64 refuses that report while an item is still not built, naming it. Then
 the plan's Review and Deslop starts on Senior: it verifies every item against
-the work and ticks it. If it can't start then (a goal, a message of yours, a
-question the turn asked), **Continue** above the message box starts it (see
+the work, ticks it and completes the plan; then the final check runs. If the
+review can't start then (a goal, a lesson), or a question or a message of yours
+stops the plan, **Retry** above the message box starts it again (see
 [The next step above the message box](plan-steps.md#the-next-step-above-the-message-box)).
 An item whose last proof can't run in the session (a real phone, a suite only
 CI runs) stays half-ticked until the review asks you about it: **Needs you**,
@@ -239,9 +237,13 @@ many.
 
 ## A plan's steps
 
-A plan goes through **Implementation**, **Review and Deslop** and
-**Completed**, and the next step above the message box says where it is; see
-[Follow a plan's steps](plan-steps.md).
+Once approved, a plan is **Building** (its items, then its Review and
+Deslop), then **Checking** (its final check), then **Done**; or **Stopped**,
+with its reason, until you choose **Fix it** or **Retry**. The card above the
+message box says which: **Plan: building · 2 of 6 built**, **Plan: final
+check · part 2 of 4 (unit tests)**, **Plan done** or **Plan stopped: unit
+tests failed**, and a stopped plan's card shows the first error lines and
+where the full log is. See [Follow a plan's steps](plan-steps.md#the-next-step-above-the-message-box).
 
 ## Automatic completion and archival
 
@@ -255,7 +257,7 @@ opens History when there is no current plan. With **Automatically save
 changes** on (the default; see [Choose what happens once work is
 finished](chat-settings.md)), Vibe64 then runs the ordinary **Save** once and
 notes the result in chat. When the review is stopped or needs you, the plan
-stays current and active, and nothing is saved automatically.
+stays current, the plan is stopped, and nothing is saved automatically.
 
 Nothing else runs by itself after a plan: no pass, and no review of work done
 without a plan. Ask for those from [Passes](passes.md) or by typing the request
