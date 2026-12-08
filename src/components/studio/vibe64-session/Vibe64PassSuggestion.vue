@@ -33,6 +33,7 @@
 // never completed), Later hides it for a week and Dismiss until it completes again. It only offers; the pass starts on
 // Run alone.
 import { computed } from "vue";
+import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
 import { runKey, scopeRun } from "@/composables/useVibe64Passes.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;

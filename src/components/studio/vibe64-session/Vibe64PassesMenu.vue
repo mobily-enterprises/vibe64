@@ -193,6 +193,7 @@
 import { computed, ref, watch } from "vue";
 import { useDisplay } from "vuetify";
 import { VBottomSheet, VMenu } from "vuetify/components";
+import { vPending } from "@jskit-ai/shell-web/client/directives/vPending";
 import { passRunsOnlyWhenNamed } from "@local/vibe64-runtime/shared/assistantFinishing";
 import { runKey, scopeRun, titleList } from "@/composables/useVibe64Passes.js";
 

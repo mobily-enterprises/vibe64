@@ -367,7 +367,9 @@ function renderedMenu(state) {
   expect(compiled.errors).toEqual([]);
   const slotOnly = { inheritAttrs: false, setup: (_props, { slots }) => () => slots.default?.() };
   const imports = { vue: Vue, vuetify: { useDisplay: () => ({ xs: ref(false) }) }, "vuetify/components": { VBottomSheet: slotOnly, VMenu: slotOnly },
-    "@local/vibe64-runtime/shared/assistantFinishing": AssistantFinishing, "@/composables/useVibe64Passes.js": PassesComposable };
+    "@local/vibe64-runtime/shared/assistantFinishing": AssistantFinishing, "@/composables/useVibe64Passes.js": PassesComposable,
+    // v-pending is the menu's own directive import; its busy look is not what these tests read.
+    "@jskit-ai/shell-web/client/directives/vPending": { vPending: {} } };
   const module = { exports: {} };
   new Function("require", "module", "exports", transformSync(script.content, { format: "cjs" }).code)((name) => imports[name], module, module.exports);
   const template = { exports: {} };
